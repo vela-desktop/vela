@@ -3,7 +3,9 @@
 
 #include "systemstatus.h"
 
+#include "batteryicon.h"
 #include "bluetooth/bluetooth.h"
+#include "upowerbatteries.h"
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -71,7 +73,7 @@ void dbusSet(QDBusConnection bus, const QString& service, const QString& path, c
 
 } // namespace
 
-SystemStatus::SystemStatus(vela::bluetooth::Bluetooth* bluetooth, QObject* parent)
+SystemStatus::SystemStatus(vela::bluetooth::Bluetooth* bluetooth, UPowerBatteries* batteries, QObject* parent)
     : QObject(parent)
     , m_bluetooth(bluetooth)
 {
@@ -86,10 +88,19 @@ SystemStatus::SystemStatus(vela::bluetooth::Bluetooth* bluetooth, QObject* paren
     m_networkReady = !system.isConnected();
     refreshNetwork();
 
-    // --- Battery: UPower's "display" device.
-    system.connect(QStringLiteral("org.freedesktop.UPower"), QStringLiteral("/org/freedesktop/UPower/devices/DisplayDevice"),
-        propertiesInterface, QStringLiteral("PropertiesChanged"), this, SLOT(refreshBattery()));
-    refreshBattery();
+    // --- Battery: the same snapshot used for system alerts.
+    const bool ownBatteries = !batteries;
+    if (ownBatteries) {
+        batteries = new UPowerBatteries(system, this);
+    }
+    connect(batteries, &UPowerBatteries::powerChanged, this, [this, batteries] {
+        m_power = batteries->powerState();
+        emit batteryChanged();
+    });
+    m_power = batteries->powerState();
+    if (ownBatteries) {
+        batteries->start();
+    }
 
     // --- Power profiles.
     system.connect(QStringLiteral("org.freedesktop.UPower.PowerProfiles"), QStringLiteral("/org/freedesktop/UPower/PowerProfiles"),
@@ -259,42 +270,47 @@ void SystemStatus::setAirplaneMode(bool on)
 
 // ----------------------------------------------------------------- battery --
 
-void SystemStatus::refreshBattery()
+int SystemStatus::batteryPercent() const
 {
-    const int generation = ++m_batteryGeneration;
-    const QString service = QStringLiteral("org.freedesktop.UPower");
-    const QString path = QStringLiteral("/org/freedesktop/UPower/devices/DisplayDevice");
-    const QString device = QStringLiteral("org.freedesktop.UPower.Device");
-    asyncGetAll(QDBusConnection::systemBus(), service, path, device, this,
-        [this, generation](std::optional<QVariantMap> props) {
-            if (generation != m_batteryGeneration) {
-                return;
-            }
-            if (!props) {
-                m_batteryPresent = false;
-                m_batteryPercent = 0;
-                m_batteryCharging = false;
-                m_batteryCharged = false;
-                emit batteryChanged();
-                return;
-            }
-            // Type 2: battery (a desktop's DisplayDevice says "not present").
-            m_batteryPresent = props->value(QStringLiteral("IsPresent")).toBool()
-                && props->value(QStringLiteral("Type")).toUInt() == 2;
-            m_batteryPercent = int(std::lround(props->value(QStringLiteral("Percentage")).toDouble()));
-            const uint state = props->value(QStringLiteral("State")).toUInt();
-            m_batteryCharging = state == 1 || state == 4; // charging, charged
-            m_batteryCharged = state == 4;
-            emit batteryChanged();
-        });
+    const double percent = m_power.battery.percentage;
+    return percent >= 0 && percent <= 100 ? int(std::lround(percent)) : -1;
 }
 
-QString SystemStatus::batteryState() const
+QString SystemStatus::batteryIconName() const
 {
-    if (m_batteryCharged) {
-        return QStringLiteral("charged");
+    const int percent = batteryPercent();
+    if (percent < 0) {
+        return QStringLiteral("battery-missing-symbolic|battery-missing");
     }
-    return m_batteryCharging ? QStringLiteral("charging") : QStringLiteral("discharging");
+    // A full pack can be offline. Only use its charged icon with confirmed line power.
+    const bool fullOnAC =
+        m_power.battery.state == BatteryReading::State::FullyCharged && m_power.source == PowerSource::PluggedIn;
+    return vela::battery::iconName(percent, batteryCharging() || fullOnAC);
+}
+
+QString SystemStatus::powerSourceLabel() const
+{
+    switch (m_power.source) {
+    case PowerSource::Battery: return QString::fromLatin1(QT_TR_NOOP("On battery"));
+    case PowerSource::PluggedIn: return QString::fromLatin1(QT_TR_NOOP("Plugged in"));
+    case PowerSource::Unknown: return QString::fromLatin1(QT_TR_NOOP("Power source unknown"));
+    }
+    Q_UNREACHABLE();
+}
+
+QString SystemStatus::batteryStateLabel() const
+{
+    using State = BatteryReading::State;
+    switch (m_power.battery.state) {
+    case State::Charging: return QString::fromLatin1(QT_TR_NOOP("Charging"));
+    case State::Discharging: return QString::fromLatin1(QT_TR_NOOP("Discharging"));
+    case State::Empty: return QString::fromLatin1(QT_TR_NOOP("Empty"));
+    case State::FullyCharged: return QString::fromLatin1(QT_TR_NOOP("Fully charged"));
+    case State::PendingCharge: return QString::fromLatin1(QT_TR_NOOP("Charging paused"));
+    case State::PendingDischarge: return QString::fromLatin1(QT_TR_NOOP("Discharging paused"));
+    case State::Unknown: return QString::fromLatin1(QT_TR_NOOP("Battery state unknown"));
+    }
+    Q_UNREACHABLE();
 }
 
 // ---------------------------------------------------------- power profiles --

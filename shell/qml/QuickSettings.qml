@@ -1209,22 +1209,45 @@ Window {
                 bottomLeftRadius: panel.radius
                 bottomRightRadius: panel.radius
 
-                Row {
+                Button {
+                    id: batteryButton
                     visible: Status.batteryPresent
-                    anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
-                    spacing: 8
-                    Icon {
-                        name: Status.batteryIconName
-                        size: 18
+                    anchors {
+                        left: parent.left; leftMargin: 6
+                        right: settingsButton.left; rightMargin: 6
+                        verticalCenter: parent.verticalCenter
                     }
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Status.batteryPercent + "%"
-                        color: Theme.text
-                        font.pixelSize: Theme.fontCaption
+                    height: 36
+                    outerRadius: panel.radius
+                    outerGap: 6
+                    subtle: true
+                    leftPadding: 10
+                    rightPadding: 10
+                    text: qsTranslate("SystemStatus", Status.powerSourceLabel)
+                        + (Status.batteryPercent >= 0 ? " · " + Status.batteryPercent + "%" : "")
+                        + " · " + qsTranslate("SystemStatus", Status.batteryStateLabel)
+                    onClicked: root.openSettings("power")
+                    contentItem: Row {
+                        spacing: 8
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: Status.batteryIconName
+                            size: 18
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: batteryButton.availableWidth - 18 - parent.spacing
+                            text: batteryButton.text
+                            color: Theme.text
+                            font.pixelSize: Theme.fontCaption
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
                     }
                 }
                 Button {
+                    id: settingsButton
                     // 6 from the footer's edges, in the panel's corner.
                     anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
                     outerRadius: panel.radius

@@ -10,6 +10,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Quick Settings and the Power page show the power source separately from
+  the battery's charge and state. A laptop can be plugged in while charging
+  is paused or the battery is discharging. Selecting the battery in Quick
+  Settings opens Power. Battery alerts also follow the laptop's own packs
+  when UPower displays a UPS.
+
 - Tooltips, menus and window previews are no longer hidden. The tooltips of the
   icons in the taskbar's hidden icons panel appeared behind it and now rest
   beside it, and the taskbar's tooltips and previews show above open panels such

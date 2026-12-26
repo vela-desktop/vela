@@ -15,12 +15,15 @@
 #include <QDBusMessage>
 #include <QDBusObjectPath>
 #include <QDBusVirtualObject>
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QProcess>
+#include <QSignalSpy>
 #include <QTest>
 #include <QTimer>
 
 #include <memory>
+#include <utility>
 
 namespace {
 
@@ -31,14 +34,19 @@ const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Propert
 const QString mousePath = QStringLiteral("/org/freedesktop/UPower/devices/battery_hidpp_battery_0");
 const QString headsetPath = QStringLiteral("/org/freedesktop/UPower/devices/headset_dev_7C_E9_13_88_42_BE");
 const QString bat0Path = QStringLiteral("/org/freedesktop/UPower/devices/battery_BAT0");
+const QString acPath = QStringLiteral("/org/freedesktop/UPower/devices/line_power_AC");
 
-// UPower: EnumerateDevices, each device's GetAll, and the signals the
-// tests make it send. It counts the GetAll calls per device.
+// UPower: EnumerateDevices, GetAll on the daemon and each device, and
+// the signals the tests make it send.
 class FakeUPower : public QDBusVirtualObject {
 public:
     QString busName;
+    QVariantMap daemon { { QStringLiteral("OnBattery"), true } };
     QMap<QString, QVariantMap> devices; // the DisplayDevice too
     QHash<QString, int> reads;
+    // Keep one reply until the test has observed the newer reading.
+    QString holdNext;
+    QDBusMessage held;
     // The next GetAll of a device answered this late (ms), with the
     // properties it had when asked.
     QHash<QString, int> delayNext;
@@ -62,16 +70,22 @@ public:
             connection.send(message.createReply(QVariant::fromValue(paths)));
             return true;
         }
+        const bool atRoot = message.path() == root;
         if (message.interface() == propertiesInterface && message.member() == QLatin1String("GetAll")
-            && devices.contains(message.path())) {
+            && (atRoot || devices.contains(message.path()))
+            && message.arguments().value(0).toString() == (atRoot ? service : deviceInterface)) {
             ++reads[message.path()];
             if (int& failing = failNext[message.path()]; failing > 0) {
                 --failing;
                 connection.send(message.createErrorReply(QDBusError::NoReply, QStringLiteral("busy")));
                 return true;
             }
-            const QDBusMessage reply = message.createReply(QVariant(devices.value(message.path())));
-            if (const int delay = delayNext.take(message.path())) {
+            const QDBusMessage reply = message.createReply(QVariant(atRoot ? daemon : devices.value(message.path())));
+            if (holdNext == message.path()) {
+                message.setDelayedReply(true);
+                held = reply;
+                holdNext.clear();
+            } else if (const int delay = delayNext.take(message.path())) {
                 message.setDelayedReply(true);
                 QTimer::singleShot(delay, this, [connection, reply] { connection.send(reply); });
             } else {
@@ -87,11 +101,12 @@ public:
 
     void set(const QString& path, const QVariantMap& changes)
     {
+        QVariantMap& properties = path == root ? daemon : devices[path];
         for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
-            devices[path][it.key()] = it.value();
+            properties[it.key()] = it.value();
         }
         QDBusMessage signal = QDBusMessage::createSignal(path, propertiesInterface, QStringLiteral("PropertiesChanged"));
-        signal << deviceInterface << QVariant(changes) << QStringList();
+        signal << (path == root ? service : deviceInterface) << QVariant(changes) << QStringList();
         bus().send(signal);
     }
 
@@ -258,8 +273,8 @@ private Q_SLOTS:
         QCOMPARE(summaries(qobject_cast<QAbstractItemModel*>(server.history())), QStringList());
     }
 
-    // Each PropertiesChanged reads only the device that sent it; BAT0, never
-    // a battery to tell about, isn't followed after its first reading.
+    // Follow BAT0 even when it is already included in the DisplayDevice.
+    // Each PropertiesChanged still reads only the device that sent it.
     void onlyTheSenderIsRead()
     {
         NotificationServer server;
@@ -273,8 +288,214 @@ private Q_SLOTS:
         m_fake->set(headsetPath, { { QStringLiteral("Percentage"), 90.0 } });
         QTRY_COMPARE(m_fake->reads.value(headsetPath), 2);
         QCOMPARE(m_fake->reads.value(mousePath), 2);
-        QCOMPARE(m_fake->reads.value(bat0Path), 1);
+        QTRY_COMPARE(m_fake->reads.value(bat0Path), 2);
         QCOMPARE(m_fake->reads.value(UPowerBatteries::displayDevice), 1);
+    }
+
+    void linePowerNegotiation()
+    {
+        const QString& display = UPowerBatteries::displayDevice;
+        m_fake->daemon[QStringLiteral("OnBattery")] = false;
+        m_fake->devices[acPath] = { { QStringLiteral("Type"), 1u }, { QStringLiteral("Online"), true } };
+        m_fake->devices[display] = battery(80, 1, 5);
+        QList<PowerSource> sources;
+        UPowerBatteries batteries(client());
+        const PowerState& power = batteries.powerState();
+        batteries.start();
+        QTRY_COMPARE(power.source, PowerSource::PluggedIn);
+        QCOMPARE(power.battery.state, BatteryReading::State::PendingCharge);
+        QCOMPARE(power.battery.percentage, 80.0);
+        QCOMPARE(power.packCount, 1);
+
+        // Discharge on a weak charger and ordinary percentage changes do
+        // not indicate a source change, even transiently.
+        connect(&batteries, &UPowerBatteries::powerChanged, &batteries, [&] { sources << power.source; });
+        m_fake->set(display, { { QStringLiteral("State"), 2u } });
+        QTRY_COMPARE(power.battery.state, BatteryReading::State::Discharging);
+        m_fake->set(display, { { QStringLiteral("Percentage"), 79.0 } });
+        QTRY_COMPARE(power.battery.percentage, 79.0);
+        QVERIFY(!sources.isEmpty());
+        for (PowerSource source : std::as_const(sources)) {
+            QCOMPARE(source, PowerSource::PluggedIn);
+        }
+
+        // Invalidate before GetAll replies. A late offline reply must not
+        // overturn the result of a newer negotiation on the same line.
+        m_fake->holdNext = acPath;
+        m_fake->set(acPath, { { QStringLiteral("Online"), false } });
+        QTRY_VERIFY(m_fake->holdNext.isEmpty());
+        QCOMPARE(power.source, PowerSource::Unknown);
+        QElapsedTimer negotiation;
+        negotiation.start();
+        m_fake->set(acPath, { { QStringLiteral("Online"), true } });
+        QTRY_COMPARE(power.source, PowerSource::PluggedIn);
+        QVERIFY(negotiation.elapsed() >= 1000);
+        QVERIFY(m_fake->bus().send(m_fake->held));
+        m_fake->set(display, { { QStringLiteral("Percentage"), 78.0 } });
+        QTRY_COMPARE(power.battery.percentage, 78.0);
+        QCOMPARE(power.source, PowerSource::PluggedIn);
+
+        // OnBattery can stay false when a full pack is unplugged.
+        m_fake->set(display, battery(100, 1, 4));
+        m_fake->set(acPath, { { QStringLiteral("Online"), false } });
+        QTRY_COMPARE(power.source, PowerSource::Battery);
+        QCOMPARE(power.battery.state, BatteryReading::State::FullyCharged);
+
+        // Charging contradicts an offline line. Invalidate the settled
+        // source as soon as the signal arrives, before GetAll completes.
+        m_fake->holdNext = display;
+        m_fake->set(display, { { QStringLiteral("State"), 1u } });
+        QTRY_VERIFY(m_fake->holdNext.isEmpty());
+        QCOMPARE(power.source, PowerSource::Unknown);
+        QVERIFY(m_fake->bus().send(m_fake->held));
+        QTRY_COMPARE(power.battery.state, BatteryReading::State::Charging);
+        QCOMPARE(power.source, PowerSource::Unknown);
+    }
+
+    void incompleteLineIsReadAgain()
+    {
+        m_fake->daemon[QStringLiteral("OnBattery")] = false;
+        m_fake->devices[acPath] = { { QStringLiteral("Type"), 1u } };
+        UPowerBatteries batteries(client());
+        batteries.start();
+        QTRY_VERIFY(m_fake->reads.value(acPath) > 0);
+        QCOMPARE(batteries.powerState().source, PowerSource::Unknown);
+        // Online becomes available without another PropertiesChanged.
+        m_fake->devices[acPath][QStringLiteral("Online")] = true;
+        QTRY_COMPARE_WITH_TIMEOUT(batteries.powerState().source, PowerSource::PluggedIn, 5000);
+        QVERIFY(m_fake->reads.value(acPath) > 1);
+    }
+
+    void upsConflictRechecksThePhysicalPack()
+    {
+        m_fake->devices[UPowerBatteries::displayDevice][QStringLiteral("Type")] = 3u;
+        m_fake->devices[acPath] = { { QStringLiteral("Type"), 1u }, { QStringLiteral("Online"), false } };
+        m_fake->devices[bat0Path] = battery(70, 1, 1);
+        UPowerBatteries batteries(client());
+        batteries.start();
+        QTRY_COMPARE(batteries.powerState().battery.state, BatteryReading::State::Charging);
+        QCOMPARE(batteries.powerState().source, PowerSource::Unknown);
+        // Firmware catches up after AC goes offline, without another signal.
+        m_fake->devices[bat0Path] = battery(69);
+        QTRY_COMPARE_WITH_TIMEOUT(batteries.powerState().source, PowerSource::Battery, 5000);
+        QCOMPARE(batteries.powerState().battery.percentage, 69.0);
+        QCOMPARE(m_fake->reads.value(mousePath), 1);
+    }
+
+    void rescanDiscardsTheOldAlertReading()
+    {
+        const QString& display = UPowerBatteries::displayDevice;
+        m_fake->devices[display] = battery(14);
+        NotificationServer server;
+        BatteryNotices notices(&server, client());
+        notices.configure({ .system = false });
+        notices.start();
+        QTRY_COMPARE(notices.monitor()->powerState().battery.percentage, 14.0);
+        m_fake->devices[display] = battery(65);
+        m_fake->holdNext = display;
+        notices.monitor()->rescan();
+        QTRY_VERIFY(m_fake->holdNext.isEmpty());
+        notices.configure({ .system = true });
+        QCOMPARE(summaries(&server), QStringList());
+        QVERIFY(m_fake->bus().send(m_fake->held));
+        QTRY_COMPARE(notices.monitor()->powerState().battery.percentage, 65.0);
+        QCOMPARE(summaries(&server), QStringList());
+    }
+
+    void powerAfterRestartAndResume()
+    {
+        UPowerBatteries batteries(client());
+        const PowerState& power = batteries.powerState();
+        batteries.start();
+        QTRY_COMPARE(power.source, PowerSource::Battery); // OnBattery, no line
+        stopUPower();
+        QTRY_COMPARE(power.source, PowerSource::Unknown);
+        QCOMPARE(power.battery.percentage, -1.0);
+        QCOMPARE(power.machine, MachineType::Laptop);
+        QCOMPARE(power.packCount, 1);
+
+        m_fake->daemon[QStringLiteral("OnBattery")] = false;
+        m_fake->devices[UPowerBatteries::displayDevice] = battery(60);
+        QVERIFY(startUPower());
+        QTRY_COMPARE(power.battery.percentage, 60.0);
+        QCOMPARE(power.source, PowerSource::Unknown);
+        m_fake->set(root, { { QStringLiteral("OnBattery"), true } });
+        QTRY_COMPARE(power.source, PowerSource::Battery);
+        m_fake->holdNext = root;
+        m_fake->set(root, { { QStringLiteral("OnBattery"), false } });
+        QTRY_VERIFY(m_fake->holdNext.isEmpty());
+        QCOMPARE(power.source, PowerSource::Unknown);
+
+        // Changes while asleep, without signals. The outstanding pre-sleep
+        // reply arrives only after the new snapshot has settled.
+        m_fake->daemon[QStringLiteral("OnBattery")] = true;
+        m_fake->devices[UPowerBatteries::displayDevice] = battery(45);
+        QVERIFY(m_fake->bus().registerService(QStringLiteral("org.freedesktop.login1")));
+        QDBusMessage wake = QDBusMessage::createSignal(QStringLiteral("/org/freedesktop/login1"),
+            QStringLiteral("org.freedesktop.login1.Manager"), QStringLiteral("PrepareForSleep"));
+        wake << false;
+        QVERIFY(m_fake->bus().send(wake));
+        QCOMPARE(power.packCount, 1);
+        QTRY_COMPARE(power.battery.percentage, 45.0);
+        QTRY_COMPARE(power.source, PowerSource::Battery);
+        QVERIFY(m_fake->bus().send(m_fake->held));
+        m_fake->set(UPowerBatteries::displayDevice, { { QStringLiteral("Percentage"), 44.0 } });
+        QTRY_COMPARE(power.battery.percentage, 44.0);
+        QCOMPARE(power.source, PowerSource::Battery);
+    }
+
+    void waitForDisplayBeforeAlerting()
+    {
+        m_fake->holdNext = UPowerBatteries::displayDevice;
+        m_fake->devices[bat0Path] = battery(4, 4);
+        NotificationServer server;
+        BatteryNotices notices(&server, client());
+        QSignalSpy popups(&server, &QAbstractItemModel::rowsInserted);
+        notices.start();
+        QTRY_VERIFY(m_fake->holdNext.isEmpty() && m_fake->reads.value(bat0Path) > 0);
+        QVERIFY(m_fake->bus().send(m_fake->held));
+        QTRY_COMPARE(notices.monitor()->powerState().battery.percentage, 80.0);
+        // Even a popup withdrawn by the aggregate's reply is a false alarm.
+        QVERIFY(popups.isEmpty());
+    }
+
+    void upsDoesNotReplaceSystemAlerts()
+    {
+        const QString& display = UPowerBatteries::displayDevice;
+        m_fake->devices[display] = battery(2, 4);
+        m_fake->devices[display][QStringLiteral("Type")] = 3u;
+        m_fake->devices[bat0Path] = battery(15);
+        NotificationServer server;
+        BatteryNotices notices(&server, client());
+        notices.start();
+        QTRY_COMPARE(summaries(&server), QStringList { pcLow });
+        QCOMPARE(body(&server, pcLow), QStringLiteral("15% remaining. Plug in your PC."));
+        // An already identified peripheral fails both its read and retry.
+        // The UPS fallback must keep following the system pack.
+        const int before = m_fake->reads.value(mousePath);
+        m_fake->failNext[mousePath] = 100;
+        m_fake->set(mousePath, { { QStringLiteral("Percentage"), 45.0 } });
+        QTRY_VERIFY(m_fake->reads.value(mousePath) >= before + 2);
+        m_fake->set(bat0Path, battery(4, 4));
+        QTRY_COMPARE(summaries(&server), QStringList { pcCritical });
+        QCOMPARE(body(&server, pcCritical), QStringLiteral("4% remaining. Plug in your PC now."));
+
+        const PowerState& power = notices.monitor()->powerState();
+        QCOMPARE(power.machine, MachineType::Laptop);
+        QCOMPARE(power.packCount, 1);
+        m_fake->remove(bat0Path);
+        QTRY_COMPARE(power.packCount, 0);
+        QCOMPARE(power.machine, MachineType::Laptop);
+        QCOMPARE(power.battery.percentage, -1.0);
+        m_fake->add(bat0Path, battery(4, 4));
+        QTRY_COMPARE(power.battery.percentage, 4.0);
+        QCOMPARE(power.packCount, 1);
+        QCOMPARE(summaries(&server), QStringList { pcCritical });
+
+        // On UPS removal the aggregate takes over the same system alert.
+        m_fake->set(display, battery(80, 1, 1));
+        QTRY_COMPARE(summaries(&server), QStringList());
+        QCOMPARE(summaries(qobject_cast<QAbstractItemModel*>(server.history())), QStringList());
     }
 
     void bouncingAndReconnecting()

@@ -2931,18 +2931,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Beste Leistung</translation>
     </message>
     <message>
-        <source>Charging</source>
-        <translation>Wird geladen</translation>
-    </message>
-    <message>
-        <source>Fully charged</source>
-        <translation>Vollständig geladen</translation>
-    </message>
-    <message>
-        <source>On battery</source>
-        <translation>Akkubetrieb</translation>
-    </message>
-    <message>
         <source>Battery</source>
         <translation>Akku</translation>
     </message>
@@ -4522,6 +4510,49 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Device specifications, rename your PC, operating system specifications</source>
         <translation>Gerätespezifikationen, PC umbenennen, Betriebssystemspezifikationen</translation>
+    </message>
+</context>
+<context>
+    <name>SystemStatus</name>
+    <message>
+        <source>On battery</source>
+        <translation>Akkubetrieb</translation>
+    </message>
+    <message>
+        <source>Plugged in</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Power source unknown</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Charging</source>
+        <translation>Wird geladen</translation>
+    </message>
+    <message>
+        <source>Discharging</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Empty</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fully charged</source>
+        <translation>Vollständig geladen</translation>
+    </message>
+    <message>
+        <source>Charging paused</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Discharging paused</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Battery state unknown</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

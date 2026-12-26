@@ -7,15 +7,19 @@
 // chain against a fake UPower is in batterynotices.cpp.
 
 #include "batteryalerts.h"
+#include "powerstate.h"
 #include "upowerbatteries.h"
 
+#include <QDBusVariant>
 #include <QTest>
 
+#include <iterator>
 #include <limits>
 
 using Action = BatteryAlerts::Action;
 using Level = BatteryAlerts::Level;
 using Warning = BatteryReading::Warning;
+using State = BatteryReading::State;
 
 namespace {
 
@@ -50,6 +54,21 @@ QVariantMap laptop(double percentage, uint warning = 1, uint state = 2)
         { QStringLiteral("WarningLevel"), warning },
         { QStringLiteral("Percentage"), percentage },
     };
+}
+
+QVariantMap ups()
+{
+    QVariantMap device = laptop(3, 5);
+    device[QStringLiteral("Type")] = 3u;
+    return device;
+}
+
+QVariantMap pack(double energy, double full, uint state = 2)
+{
+    QVariantMap device = laptop(50, 1, state);
+    device[QStringLiteral("Energy")] = energy;
+    device[QStringLiteral("EnergyFull")] = full;
+    return device;
 }
 
 BatteryReading device(Warning warning, const QString& id = QStringLiteral("mouse"))
@@ -201,6 +220,11 @@ private Q_SLOTS:
 
     void chargingStates()
     {
+        const State states[] = { State::Unknown, State::Charging, State::Discharging, State::Empty, State::FullyCharged,
+            State::PendingCharge, State::PendingDischarge, State::Unknown };
+        for (uint state = 0; state < std::size(states); ++state) {
+            QCOMPARE(UPowerBatteries::read(UPowerBatteries::displayDevice, laptop(50, 1, state)).state, states[state]);
+        }
         for (const uint state : { 1u, 4u, 5u }) {
             const BatteryReading r = UPowerBatteries::read(UPowerBatteries::displayDevice, laptop(50, 1, state));
             QVERIFY(r.charging && !r.discharging);
@@ -211,6 +235,137 @@ private Q_SLOTS:
         }
         const BatteryReading unknown = UPowerBatteries::read(UPowerBatteries::displayDevice, laptop(50, 1, 0));
         QVERIFY(!unknown.charging && !unknown.discharging);
+    }
+
+    void powerSource()
+    {
+        const QVariantMap yes { { QStringLiteral("OnBattery"), true } };
+        const QVariantMap no { { QStringLiteral("OnBattery"), false } };
+        const QVariantMap malformed { { QStringLiteral("OnBattery"), QStringLiteral("true") } };
+        const QVariantMap on { { QStringLiteral("Type"), 1u }, { QStringLiteral("Online"), true } };
+        const QVariantMap off { { QStringLiteral("Type"), 1u }, { QStringLiteral("Online"), false } };
+        const QVariantMap bad { { QStringLiteral("Type"), 1u }, { QStringLiteral("Online"), QStringLiteral("false") } };
+        const QVariantMap missing { { QStringLiteral("Type"), 1u } };
+        const QVariantMap bat = laptop(80);
+        const QVariantMap full = laptop(100, 1, 4);
+        const QVariantMap paused = laptop(80, 1, 5);
+        const QVariantMap charging = laptop(80, 1, 1);
+        struct Case {
+            const char* name;
+            QVariantMap root;
+            QVariantMap display;
+            QList<QVariantMap> devices;
+            PowerSource expected;
+        };
+        const Case cases[] = {
+            { "weak charger", no, bat, { bat, off, on }, PowerSource::PluggedIn },
+            { "paused", no, paused, { paused, on }, PowerSource::PluggedIn },
+            { "full unplugged", no, full, { full, off }, PowerSource::Battery },
+            { "root unavailable", {}, bat, { bat, off }, PowerSource::Battery },
+            { "no lines", yes, bat, { bat }, PowerSource::Battery },
+            { "false alone", no, bat, { bat }, PowerSource::Unknown },
+            { "invalid root", malformed, bat, { bat }, PowerSource::Unknown },
+            { "missing root", {}, bat, { bat }, PowerSource::Unknown },
+            { "root conflicts", yes, bat, { bat, on }, PowerSource::Unknown },
+            { "charging offline", no, charging, { charging, off }, PowerSource::Unknown },
+            { "missing Online", yes, bat, { bat, off, missing }, PowerSource::Unknown },
+            { "bad Online", no, bat, { bat, bad }, PowerSource::Unknown },
+            { "unidentified device", no, bat, { bat, off, {} }, PowerSource::Unknown },
+            { "UPS alone", yes, ups(), { ups(), on }, PowerSource::Unknown },
+            { "UPS on battery", yes, ups(), { bat, ups() }, PowerSource::Unknown },
+            { "UPS on battery with AC", yes, ups(), { bat, ups(), on }, PowerSource::PluggedIn },
+            { "UPS offline", no, ups(), { bat, ups(), off }, PowerSource::Battery },
+            { "display only", yes, bat, {}, PowerSource::Unknown },
+            { "peripheral only", no, {}, { mx(), on }, PowerSource::Unknown },
+        };
+        for (const Case& test : cases) {
+            const PowerState power = resolvePower(test.root, test.display, test.devices, true);
+            QVERIFY2(power.source == test.expected, test.name);
+            QCOMPARE(resolvePower(test.root, test.display, test.devices, false).source, PowerSource::Unknown);
+        }
+    }
+
+    void packInventory()
+    {
+        QVariantMap empty = laptop(0);
+        empty[QStringLiteral("IsPresent")] = false;
+        QVariantMap accessory = laptop(2, 4);
+        accessory[QStringLiteral("PowerSupply")] = false;
+        const PowerState none = resolvePower({}, ups(), { empty, accessory, mx(), ups() }, true);
+        QCOMPARE(none.packCount, 0);
+        QCOMPARE(none.machine, MachineType::Desktop);
+        QCOMPARE(resolvePower({}, ups(), { mx() }, false).machine, MachineType::Unknown);
+        QCOMPARE(resolvePower({}, {}, {}, true).machine, MachineType::Unknown);
+        QCOMPARE(resolvePower({}, laptop(60), {}, true).machine, MachineType::Unknown);
+        QVERIFY(none.battery.system && !none.battery.present);
+        QCOMPARE(none.battery.id, QStringLiteral("system"));
+        QCOMPARE(none.battery.percentage, -1.0);
+        QCOMPARE(none.battery.warning, Warning::Unknown);
+
+        QVariantMap physical = laptop(42);
+        physical[QStringLiteral("PowerSupply")] = QVariant::fromValue(QDBusVariant(true));
+        const PowerState one = resolvePower({}, ups(), { empty, physical, accessory, mx(), ups() }, true);
+        QCOMPARE(one.packCount, 1);
+        QCOMPARE(one.machine, MachineType::Laptop);
+        QCOMPARE(one.battery, UPowerBatteries::read(UPowerBatteries::displayDevice, physical));
+        QVERIFY(!resolvePower({}, ups(), { physical }, false).battery.present);
+        physical[QStringLiteral("PowerSupply")] = QStringLiteral("true");
+        QCOMPARE(resolvePower({}, ups(), { physical }, true).packCount, 0);
+    }
+
+    void displayHasPriority()
+    {
+        // A missing DisplayDevice reply does not authorize a per-pack alert.
+        QVERIFY(!resolvePower({}, {}, { laptop(4, 4) }, true).battery.present);
+        QVariantMap partial = laptop(4, 4);
+        partial.remove(QStringLiteral("PowerSupply"));
+        QVERIFY(UPowerBatteries::ignored(QStringLiteral("/bat"), partial));
+        partial.insert(QStringLiteral("PowerSupply"), false);
+        QVERIFY(!UPowerBatteries::ignored(QStringLiteral("/bat"), partial));
+        const QVariantMap display = laptop(6, 4);
+        const BatteryReading reading = UPowerBatteries::read(UPowerBatteries::displayDevice, display);
+        QCOMPARE(resolvePower({}, display, {}, false).battery, reading);
+        QCOMPARE(resolvePower({}, display, { laptop(80), laptop(9) }, true).battery, reading);
+        BatteryAlerts alerts;
+        QCOMPARE(said(alerts.update(resolvePower({}, display, {}, true).battery)),
+            QStringList { QStringLiteral("show:system:critical") });
+    }
+
+    void weightedPacks()
+    {
+        QVariantMap small = pack(1, 10);
+        small[QStringLiteral("WarningLevel")] = 4u;
+        const QVariantMap large = pack(6, 30);
+        const PowerState power = resolvePower({}, ups(), { small, large, ups() }, true);
+        QCOMPARE(power.packCount, 2);
+        QCOMPARE(power.battery.percentage, 17.5);
+        QCOMPARE(power.battery.state, State::Discharging);
+        QCOMPARE(power.battery.warning, Warning::Unknown);
+        QCOMPARE(BatteryAlerts::classify(power.battery, {}), std::optional { Level::Low });
+        QCOMPARE(resolvePower({}, ups(), { large, small }, true), power);
+        const BatteryReading critical = resolvePower({}, ups(), { small, small }, true).battery;
+        QCOMPARE(BatteryAlerts::classify(critical, {}), std::optional { Level::Critical });
+        const BatteryReading mixed = resolvePower({}, ups(), { small, pack(5, 30, 1) }, true).battery;
+        QCOMPARE(mixed.percentage, 15.0);
+        QCOMPARE(mixed.state, State::Unknown);
+        QVERIFY(!mixed.charging && !mixed.discharging);
+        QVERIFY(!BatteryAlerts::classify(mixed, {}));
+        const BatteryReading active = resolvePower({}, ups(), { small, pack(30, 30, 4) }, true).battery;
+        QCOMPARE(active.state, State::Discharging);
+        QVERIFY(active.discharging && !active.charging);
+    }
+
+    void incompleteEnergy()
+    {
+        const QVariantMap large = pack(20, 30);
+        for (const QVariantMap& bad :
+            { laptop(10), pack(-1, 10), pack(11, 10), pack(0, 0), pack(std::numeric_limits<double>::quiet_NaN(), 10),
+                pack(1, std::numeric_limits<double>::infinity()) }) {
+            const PowerState power = resolvePower({}, ups(), { large, bad }, true);
+            QCOMPARE(power.packCount, 2);
+            QCOMPARE(power.battery.percentage, -1.0);
+            QVERIFY(!BatteryAlerts::classify(power.battery, {}));
+        }
     }
 
     void whatIsNeverFollowed()

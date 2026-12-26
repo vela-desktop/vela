@@ -11,6 +11,7 @@
 #include "bluetooth/bluetooth.h"
 #include "requested.h"
 #include "systemstatus.h"
+#include "upowerbatteries.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -34,7 +35,10 @@ const QString nmPath = QStringLiteral("/org/freedesktop/NetworkManager");
 constexpr QLatin1StringView nmActivePath("/org/freedesktop/NetworkManager/ActiveConnection/1");
 constexpr QLatin1StringView nmApPath("/org/freedesktop/NetworkManager/AccessPoint/1");
 constexpr QLatin1StringView upower("org.freedesktop.UPower");
+constexpr QLatin1StringView upowerRoot("/org/freedesktop/UPower");
 constexpr QLatin1StringView upowerDisplayPath("/org/freedesktop/UPower/devices/DisplayDevice");
+constexpr QLatin1StringView packPath("/org/freedesktop/UPower/devices/battery_BAT0");
+constexpr QLatin1StringView linePath("/org/freedesktop/UPower/devices/line_power_AC");
 constexpr QLatin1StringView powerProfiles("org.freedesktop.UPower.PowerProfiles");
 constexpr QLatin1StringView powerProfilesPath("/org/freedesktop/UPower/PowerProfiles");
 const QString properties = QStringLiteral("org.freedesktop.DBus.Properties");
@@ -55,6 +59,9 @@ public:
     std::atomic<int> getAllDelayMs { 0 };
     std::atomic<bool> activeWifi { false };
     std::atomic<bool> batteryPresent { false };
+    std::atomic<uint> batteryState { 1 };
+    std::atomic<int> chargeTenths { 644 };
+    std::atomic<bool> pluggedIn { true };
     std::atomic<bool> powerProfilesEnabled { false };
     QString bus;
 
@@ -62,6 +69,12 @@ public:
 
     bool handleMessage(const QDBusMessage& message, const QDBusConnection& connection) override
     {
+        if (message.interface() == upower && message.member() == QLatin1String("EnumerateDevices")) {
+            const QList<QDBusObjectPath> paths { QDBusObjectPath(QString(packPath)),
+                QDBusObjectPath(QString(linePath)) };
+            connection.send(message.createReply(QVariant::fromValue(paths)));
+            return true;
+        }
         if (message.interface() != properties) {
             return false;
         }
@@ -87,13 +100,27 @@ public:
                     QDBusConnection(connection).send(message.createReply(QVariant::fromValue(active)));
                     return;
                 }
-                if (path == upowerDisplayPath) {
+                if (path == upowerRoot) {
+                    // A full pack can report OnBattery false even on an offline line.
+                    QVariantMap root { { QStringLiteral("OnBattery"), false } };
+                    connection.send(message.createReply(QVariant::fromValue(root)));
+                    return;
+                }
+                if (path == linePath) {
+                    QVariantMap line { { QStringLiteral("Type"), 1u }, { QStringLiteral("Online"), bool(pluggedIn) } };
+                    connection.send(message.createReply(QVariant::fromValue(line)));
+                    return;
+                }
+                if (path == upowerDisplayPath || path == packPath) {
                     QVariantMap device {
                         { QStringLiteral("IsPresent"), bool(batteryPresent) },
+                        { QStringLiteral("PowerSupply"), true },
                         { QStringLiteral("Type"), 2u },
-                        { QStringLiteral("Percentage"), 64.4 },
-                        { QStringLiteral("State"), 1u },
+                        { QStringLiteral("State"), uint(batteryState) },
                     };
+                    if (const int tenths = chargeTenths.load(); tenths >= 0) {
+                        device.insert(QStringLiteral("Percentage"), tenths / 10.0);
+                    }
                     QDBusConnection(connection).send(message.createReply(QVariant::fromValue(device)));
                     return;
                 }
@@ -231,6 +258,9 @@ private slots:
         fake->getAllDelayMs = 0;
         fake->activeWifi = false;
         fake->batteryPresent = false;
+        fake->batteryState = 1;
+        fake->chargeTenths = 644;
+        fake->pluggedIn = true;
         fake->powerProfilesEnabled = false;
     }
 
@@ -401,14 +431,73 @@ private slots:
         QVERIFY(status.networkWireless());
         QTRY_COMPARE_WITH_TIMEOUT(status.wifiStrength(), 82, 1500);
         QCOMPARE(status.networkIcon(), QStringLiteral("network-wireless-signal-excellent"));
-        QTRY_VERIFY_WITH_TIMEOUT(status.batteryPresent(), 1500);
-        QCOMPARE(status.batteryPercent(), 64);
+        QTRY_COMPARE_WITH_TIMEOUT(status.batteryPercent(), 64, 1500);
+        QVERIFY(status.batteryPresent());
         QVERIFY(status.batteryCharging());
-        QCOMPARE(status.batteryState(), QStringLiteral("charging"));
+        QCOMPARE(status.batteryStateLabel(), QStringLiteral("Charging"));
         QTRY_VERIFY_WITH_TIMEOUT(status.powerSaverAvailable(), 1500);
         QCOMPARE(status.powerProfile(), QStringLiteral("balanced"));
         QCOMPARE(status.powerProfiles(),
             (QStringList { QStringLiteral("power-saver"), QStringLiteral("balanced"), QStringLiteral("performance") }));
+    }
+
+    // The shell connects to an observer that may already have a reading.
+    // A weak charger can keep supplying power even as the battery discharges.
+    void sourceAndChargeAreIndependent()
+    {
+        fake->batteryPresent = true;
+        fake->batteryState = 5; // pending charge
+        fake->chargeTenths = 800;
+        UPowerBatteries batteries;
+        batteries.start();
+        QTRY_COMPARE(batteries.powerState().source, PowerSource::PluggedIn);
+
+        vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
+        SystemStatus status(&bluetooth, &batteries);
+        QCOMPARE(status.powerSourceLabel(), QStringLiteral("Plugged in"));
+        QCOMPARE(status.batteryPercent(), 80);
+        QCOMPARE(status.batteryStateLabel(), QStringLiteral("Charging paused"));
+        QVERIFY(!status.batteryCharging());
+        QVERIFY(!status.batteryIconName().contains(QStringLiteral("-charging")));
+
+        auto update = [this](uint state, int tenths) {
+            fake->batteryState = state;
+            fake->chargeTenths = tenths;
+            FakeServices::changed(QDBusConnection(fake->bus), QString(upowerDisplayPath),
+                QStringLiteral("org.freedesktop.UPower.Device"), { { QStringLiteral("State"), state } });
+        };
+        QSignalSpy changes(&status, &SystemStatus::batteryChanged);
+        update(2, 790);
+        QTRY_COMPARE(status.batteryStateLabel(), QStringLiteral("Discharging"));
+        QVERIFY(!changes.isEmpty());
+        QTRY_COMPARE(status.powerSourceLabel(), QStringLiteral("Plugged in"));
+        QCOMPARE(status.batteryPercent(), 79);
+
+        update(6, 790);
+        QTRY_COMPARE(status.batteryStateLabel(), QStringLiteral("Discharging paused"));
+        update(3, 0);
+        QTRY_COMPARE(status.batteryStateLabel(), QStringLiteral("Empty"));
+        QCOMPARE(status.batteryPercent(), 0);
+        update(0, -1);
+        QTRY_COMPARE(status.batteryStateLabel(), QStringLiteral("Battery state unknown"));
+        QVERIFY(status.batteryPresent());
+        QCOMPARE(status.batteryPercent(), -1);
+        QVERIFY(status.batteryIconName().contains(QStringLiteral("battery-missing")));
+    }
+
+    void fullPackOffline()
+    {
+        fake->batteryPresent = true;
+        fake->batteryState = 4;
+        fake->chargeTenths = 1000;
+        fake->pluggedIn = false;
+        vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
+        SystemStatus status(&bluetooth);
+        QCOMPARE(status.powerSourceLabel(), QStringLiteral("Power source unknown"));
+        QTRY_COMPARE(status.powerSourceLabel(), QStringLiteral("On battery"));
+        QCOMPARE(status.batteryStateLabel(), QStringLiteral("Fully charged"));
+        QVERIFY(!status.batteryCharging());
+        QVERIFY(!status.batteryIconName().contains(QStringLiteral("-charging")));
     }
 };
 

@@ -2929,18 +2929,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Melhor desempenho</translation>
     </message>
     <message>
-        <source>Charging</source>
-        <translation>Carregando</translation>
-    </message>
-    <message>
-        <source>Fully charged</source>
-        <translation>Carga completa</translation>
-    </message>
-    <message>
-        <source>On battery</source>
-        <translation>Na bateria</translation>
-    </message>
-    <message>
         <source>Battery</source>
         <translation>Bateria</translation>
     </message>
@@ -4520,6 +4508,49 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Device specifications, rename your PC, operating system specifications</source>
         <translation>Especificações do dispositivo, renomear seu PC, especificações do sistema operacional</translation>
+    </message>
+</context>
+<context>
+    <name>SystemStatus</name>
+    <message>
+        <source>On battery</source>
+        <translation>Na bateria</translation>
+    </message>
+    <message>
+        <source>Plugged in</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Power source unknown</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Charging</source>
+        <translation>Carregando</translation>
+    </message>
+    <message>
+        <source>Discharging</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Empty</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fully charged</source>
+        <translation>Carga completa</translation>
+    </message>
+    <message>
+        <source>Charging paused</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Discharging paused</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Battery state unknown</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

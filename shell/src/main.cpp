@@ -762,7 +762,7 @@ int main(int argc, char* argv[])
     QObject::connect(&power, &SleepGuard::unlockedChanged, &crashNotices,
         [&power, &crashNotices] { crashNotices.setUnlocked(power.unlocked()); });
     crashNotices.setUnlocked(power.unlocked());
-    SystemStatus status(&bluetooth);
+    SystemStatus status(&bluetooth, batteries.monitor());
     Brightness brightness; // every output's, the compositor's (docs/brightness.md §9)
     // Who shares the screen (docs/screen-sharing.md §5): apps named as in Start.
     ScreenSharing sharing([&apps](const QStringList& candidates) {

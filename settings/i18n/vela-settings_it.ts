@@ -2931,18 +2931,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Prestazioni migliori</translation>
     </message>
     <message>
-        <source>Charging</source>
-        <translation>In carica</translation>
-    </message>
-    <message>
-        <source>Fully charged</source>
-        <translation>Carica completa</translation>
-    </message>
-    <message>
-        <source>On battery</source>
-        <translation>A batteria</translation>
-    </message>
-    <message>
         <source>Battery</source>
         <translation>Batteria</translation>
     </message>
@@ -4522,6 +4510,49 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Device specifications, rename your PC, operating system specifications</source>
         <translation>Specifiche del dispositivo, rinomina il PC, specifiche del sistema operativo</translation>
+    </message>
+</context>
+<context>
+    <name>SystemStatus</name>
+    <message>
+        <source>On battery</source>
+        <translation>A batteria</translation>
+    </message>
+    <message>
+        <source>Plugged in</source>
+        <translation>Alimentazione esterna</translation>
+    </message>
+    <message>
+        <source>Power source unknown</source>
+        <translation>Alimentazione sconosciuta</translation>
+    </message>
+    <message>
+        <source>Charging</source>
+        <translation>In carica</translation>
+    </message>
+    <message>
+        <source>Discharging</source>
+        <translation>In scarica</translation>
+    </message>
+    <message>
+        <source>Empty</source>
+        <translation>Scarica</translation>
+    </message>
+    <message>
+        <source>Fully charged</source>
+        <translation>Carica completa</translation>
+    </message>
+    <message>
+        <source>Charging paused</source>
+        <translation>Ricarica in pausa</translation>
+    </message>
+    <message>
+        <source>Discharging paused</source>
+        <translation>Scarica in pausa</translation>
+    </message>
+    <message>
+        <source>Battery state unknown</source>
+        <translation>Stato batteria sconosciuto</translation>
     </message>
 </context>
 <context>

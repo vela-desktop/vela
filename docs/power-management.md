@@ -1,11 +1,12 @@
 # Laptop power management in Vela 0.3
 
-> **Status:** Proposed for 0.3. **Checked:** 26 December 2026, `669e380f`.
-> The implementation baseline assumes [#391](https://github.com/vela-desktop/vela/pull/391)
-> (`org.freedesktop.ScreenSaver`, reviewed at `2924fd7c`) lands first.
+> **Status:** 0.3 in progress. P0.1 implements source detection, charge
+> reporting and the system battery inventory. The remaining items are
+> proposed. **Baseline:** 26 December 2026, `669e380f`. The inhibition
+> design assumes [#391](https://github.com/vela-desktop/vela/pull/391)
+> (`org.freedesktop.ScreenSaver`, reviewed at `2924fd7c`) lands before P0.4.
 >
-> **Remaining:** Review the defaults and service boundaries, implement the
-> [three stages](#implementation-stages) and collect
+> **Remaining:** Continue from [P0.2](#p0--daily-use) and collect
 > [physical evidence](#release-evidence) on Intel and AMD laptops.
 
 The goal for 0.3 is to recommend Vela for everyday use on a laptop with
@@ -28,7 +29,7 @@ the [project philosophy](philosophy.md#on-battery).
 | Physical controls | [Lid and button](#lid-and-power-button), [screen and keyboard brightness](#display-and-keyboard-lighting) |
 | What to build and verify | [P0](#p0--daily-use), [P1](#p1--mobile-work), [P2](#p2--battery-care), [release evidence](#release-evidence) |
 
-## What ships today
+## Starting point
 
 | Area | Baseline including #391 | Boundary of the change |
 |---|---|---|
@@ -217,11 +218,10 @@ energy into a laptop percentage. A laptop at 80% with confirmed external
 power and pending charge shows **Plugged in · 80% · Charging paused**.
 Attribute the pause to a limit only when confirmed by the device.
 
-Share one interpretation of UPower readings between SystemStatus and
-[UPowerBatteries](../shell/src/upowerbatteries.cpp). The latter already
-recognizes pending states. The former currently displays every state
-other than charging or fully charged as discharging. Preserve unknown,
-empty, pending charge and pending discharge as distinct states. Keep
+The shell shares one [UPower observer](../shell/src/upowerbatteries.cpp)
+between SystemStatus and battery notices. Settings uses the same
+[resolution rules](../shell/src/powerstate.cpp) in its own process.
+Unknown, empty, pending charge and pending discharge are distinct states. Keep
 the aggregate and peripheral [alert rules](battery-notifications.md#4-when-to-tell)
 and never count a physical pack twice.
 
@@ -847,7 +847,7 @@ force a setting at login or restore an old ceiling on logout.
 The 18 proposed features for 0.3 share one additional prerequisite,
 protection across sleep. Priorities order implementation and testing.
 Each row describes a user-visible result to demonstrate.
-Existing features in [the baseline](#what-ships-today) stay covered
+Existing features in [the baseline](#starting-point) stay covered
 throughout. Hardware-dependent controls appear only where supported.
 
 ### P0 — Daily use
@@ -933,6 +933,12 @@ in the normal supported install. Check the Arch, Fedora, Debian-family
 and NixOS packages explicitly before enabling defaults. Never depend on
 another desktop pulling these services in. A profile provider is optional.
 Respect the distribution's existing choice.
+
+P0.1 includes UPower in both Arch packages and recommends it in the RPM
+and DEB packages. NixOS already enables it by default. This supplies
+battery reporting on a standalone laptop without another desktop installed.
+On minimal installations that omit recommendations, install UPower for
+these readings. The profile provider remains independent.
 
 Check capability loss on the running session as well as clean startup.
 Without UPower keep local screen controls and hide unavailable battery

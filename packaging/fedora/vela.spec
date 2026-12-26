@@ -121,6 +121,7 @@ Recommends:     udisks2
 Recommends:     kf6-kimageformats
 Recommends:     qt6-qtmultimedia
 Recommends:     power-profiles-daemon
+Recommends:     upower
 
 %description
 Vela is an experimental Wayland desktop environment with a custom compositor,

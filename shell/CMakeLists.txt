@@ -29,12 +29,13 @@ vela_add_model(vela-network network vela-process Qt6::DBus)
 add_library(vela-system-status STATIC src/systemstatus.cpp src/systemstatus.h)
 target_include_directories(vela-system-status PUBLIC ${PROJECT_SOURCE_DIR}/common/src)
 target_compile_options(vela-system-status PRIVATE -Wall -Wextra)
-target_link_libraries(vela-system-status PUBLIC vela-bluetooth-client)
+target_link_libraries(vela-system-status PUBLIC vela-bluetooth-client vela-battery)
 vela_add_model(vela-brightness-model brightness Qt6::Network)
 vela_add_model(vela-thumbnails filethumbnails Qt6::Quick)
 
 add_library(vela-battery STATIC
     src/batteryalerts.cpp src/batteryalerts.h
+    src/powerstate.cpp src/powerstate.h
     src/upowerbatteries.cpp src/upowerbatteries.h)
 target_compile_options(vela-battery PRIVATE -Wall -Wextra)
 target_link_libraries(vela-battery PUBLIC Qt6::DBus)

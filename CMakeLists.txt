@@ -388,7 +388,7 @@ if(VELA_PACKAGE_DEB)
     # screen capture (session/vela-portals.conf). qml6-module-qtmultimedia
     # powers File Explorer's video/audio quick preview, matching Arch and Fedora.
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS
-        "bluez, konsole | x-terminal-emulator, qml6-module-qtmultimedia, xdg-desktop-portal, xdg-desktop-portal-gtk")
+        "bluez, konsole | x-terminal-emulator, qml6-module-qtmultimedia, upower, xdg-desktop-portal, xdg-desktop-portal-gtk")
     # Unlike the native Arch/Fedora specs, CPack installs these explicitly.
     if(VELA_BUILD_UPDATER)
         install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update"

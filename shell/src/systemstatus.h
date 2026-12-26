@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "batteryicon.h"
+#include "powerstate.h"
 #include "requested.h"
 
 #include <QDBusObjectPath>
@@ -16,6 +16,8 @@
 namespace vela::bluetooth {
 class Bluetooth;
 }
+
+class UPowerBatteries;
 
 // System status for the taskbar icons and quick settings (Win+A), like Windows
 // 11: network (NetworkManager), battery (UPower), power saving profile
@@ -39,9 +41,9 @@ class SystemStatus : public QObject {
     Q_PROPERTY(bool batteryPresent READ batteryPresent NOTIFY batteryChanged)
     Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY batteryChanged)
     Q_PROPERTY(bool batteryCharging READ batteryCharging NOTIFY batteryChanged)
-    // "discharging", "charging" or "charged" (full on its charger, where
-    // batteryCharging is true too).
-    Q_PROPERTY(QString batteryState READ batteryState NOTIFY batteryChanged)
+    // QML translates both labels in the SystemStatus context on language changes.
+    Q_PROPERTY(QString powerSourceLabel READ powerSourceLabel NOTIFY batteryChanged)
+    Q_PROPERTY(QString batteryStateLabel READ batteryStateLabel NOTIFY batteryChanged)
     // Its icon at its charge (batteryicon.h).
     Q_PROPERTY(QString batteryIconName READ batteryIconName NOTIFY batteryChanged)
     // Power saving
@@ -56,7 +58,9 @@ class SystemStatus : public QObject {
 
 public:
     // `bluetooth`: the process's client of vela-bluetooth, for airplane mode.
-    explicit SystemStatus(vela::bluetooth::Bluetooth* bluetooth, QObject* parent = nullptr);
+    // The shell shares its running UPower observer with battery alerts. Settings starts its own.
+    explicit SystemStatus(
+        vela::bluetooth::Bluetooth* bluetooth, UPowerBatteries* batteries = nullptr, QObject* parent = nullptr);
     ~SystemStatus() override;
 
     bool networkReady() const { return m_networkReady; }
@@ -73,11 +77,12 @@ public:
     Q_INVOKABLE bool airplaneMode() const;
     Q_INVOKABLE void setAirplaneMode(bool on);
 
-    bool batteryPresent() const { return m_batteryPresent; }
-    int batteryPercent() const { return m_batteryPercent; }
-    bool batteryCharging() const { return m_batteryCharging; }
-    QString batteryState() const;
-    QString batteryIconName() const { return vela::battery::iconName(m_batteryPercent, m_batteryCharging); }
+    bool batteryPresent() const { return m_power.machine == MachineType::Laptop || m_power.battery.present; }
+    int batteryPercent() const; // -1 when unavailable
+    bool batteryCharging() const { return m_power.battery.state == BatteryReading::State::Charging; }
+    QString powerSourceLabel() const;
+    QString batteryStateLabel() const;
+    QString batteryIconName() const;
 
     bool powerSaverAvailable() const { return m_powerProfilesAvailable; }
     bool powerSaver() const { return m_powerProfile == QLatin1String("power-saver"); }
@@ -97,7 +102,6 @@ signals:
 
 private Q_SLOTS:
     void refreshNetwork();
-    void refreshBattery();
     void refreshPowerProfile();
     void onPropertiesChanged(const QString& interface, const QVariantMap& changed, const QStringList& invalidated);
     void refreshBluetooth();
@@ -117,16 +121,12 @@ private:
     bool m_bluetoothWasPresent = false;
     bool m_bluetoothWasPowered = false; // last confirmed value while the daemon is absent
 
-    bool m_batteryPresent = false;
-    int m_batteryPercent = 0;
-    bool m_batteryCharging = false;
-    bool m_batteryCharged = false;
+    PowerState m_power;
 
     bool m_powerProfilesAvailable = false;
     QString m_powerProfile;
     QStringList m_powerProfiles;
 
     int m_networkGeneration = 0;
-    int m_batteryGeneration = 0;
     int m_powerProfileGeneration = 0;
 };

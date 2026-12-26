@@ -2157,6 +2157,49 @@
     </message>
 </context>
 <context>
+    <name>SystemStatus</name>
+    <message>
+        <source>On battery</source>
+        <translation>A batteria</translation>
+    </message>
+    <message>
+        <source>Plugged in</source>
+        <translation>Alimentazione esterna</translation>
+    </message>
+    <message>
+        <source>Power source unknown</source>
+        <translation>Alimentazione sconosciuta</translation>
+    </message>
+    <message>
+        <source>Charging</source>
+        <translation>In carica</translation>
+    </message>
+    <message>
+        <source>Discharging</source>
+        <translation>In scarica</translation>
+    </message>
+    <message>
+        <source>Empty</source>
+        <translation>Scarica</translation>
+    </message>
+    <message>
+        <source>Fully charged</source>
+        <translation>Carica completa</translation>
+    </message>
+    <message>
+        <source>Charging paused</source>
+        <translation>Ricarica in pausa</translation>
+    </message>
+    <message>
+        <source>Discharging paused</source>
+        <translation>Scarica in pausa</translation>
+    </message>
+    <message>
+        <source>Battery state unknown</source>
+        <translation>Stato batteria sconosciuto</translation>
+    </message>
+</context>
+<context>
     <name>TaskView</name>
     <message>
         <source>&amp;New desktop</source>
