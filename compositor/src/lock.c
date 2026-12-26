@@ -749,7 +749,10 @@ static bool idle_is_inhibited_except(const struct vela_lock *lock, const struct 
     struct wlr_idle_inhibitor_v1 *inhibitor;
     wl_list_for_each(inhibitor, &lock->idle_inhibit->inhibitors, link)
     {
-        if (inhibitor != ignore && inhibitor_is_active(inhibitor)) {
+        if (ignore && inhibitor == ignore) {
+            continue;
+        }
+        if (inhibitor_is_active(inhibitor)) {
             return true;
         }
     }
