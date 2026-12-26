@@ -519,7 +519,12 @@ Window {
                 Drag.proposedAction: Qt.MoveAction
                 Drag.mimeData: ({ "text/uri-list": icons.dragUrls.join("\r\n") })
                 Drag.imageSource: Theme.fileIcons + encodeURIComponent(icon.iconName)
-                Drag.imageSourceSize: Qt.size(Desktop.iconPixels, Desktop.iconPixels)
+                // Qt 6.7 has no imageSourceSize. On newer Qt keep the
+                // drag image in sync when the desktop icon size changes.
+                Component.onCompleted: {
+                    if (Drag.imageSourceSize !== undefined)
+                        Drag.imageSourceSize = Qt.binding(() => Qt.size(Desktop.iconPixels, Desktop.iconPixels))
+                }
                 Drag.hotSpot: Qt.point(Desktop.iconPixels / 2, Desktop.iconPixels / 2)
 
                 // A folder or the Recycle Bin: files can be dropped on it.

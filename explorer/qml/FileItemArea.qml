@@ -28,7 +28,12 @@ OpenArea {
         Drag.proposedAction: Qt.MoveAction
         Drag.mimeData: ({ "text/uri-list": area.tab.dragUrls(area.entry.index).join("\r\n") })
         Drag.imageSource: Theme.fileIcons + encodeURIComponent(area.entry.iconName)
-        Drag.imageSourceSize: Qt.size(area.dragIconSize, area.dragIconSize)
+        // Qt 6.7 has no imageSourceSize. An unconditional binding keeps
+        // both file views from loading, even for touch-only interaction.
+        Component.onCompleted: {
+            if (Drag.imageSourceSize !== undefined)
+                Drag.imageSourceSize = Qt.size(area.dragIconSize, area.dragIconSize)
+        }
     }
     onPressed: mouse => {
         if (!touch.touching)

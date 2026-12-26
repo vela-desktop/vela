@@ -96,6 +96,37 @@ class TouchShell(test_shell.RealShell):
         self.vela.wait_for(lambda _: os.path.exists(marker), read_state=False, what="desktop shortcut opened")
         self.check_desktop()
 
+    def test_drag_a_resized_desktop_icon_and_cancel(self):
+        # The file starts with the medium icon size. Enlarge it in place
+        # through View > Large icons, then drag the same file with a finger.
+        with open(os.path.join(self.vela.directory, "Desktop", "note.txt"), "w") as file:
+            file.write("Desktop drag")
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        with self.input_session() as send:
+            send("move", 300, 240)
+            self.touch_at(900, 360, hold=0.65)
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-context-menu"), what="the desktop menu")
+            send("key", "Home", "key", "Right", "sleep", 200, "key", "Home", "key", "Return")
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-context-menu"), what="large icons selected")
+
+        # A stale 48px drag image with the new 48px hotspot would end
+        # at the finger. A 96px image extends on both sides.
+        before = self.vela.pixels()
+        self.vela.touch("screen", "down", 0, 66 / 1920, 196 / 1080)
+        self.vela.touch("screen", "move", 0, 110 / 1920, 196 / 1080)
+        self.vela.wait_for_log(".start_drag(")
+        self.vela.touch("screen", "move", 0, 0.5, 0.5)
+
+        def changed():
+            shot = self.vela.pixels()
+            return [shot.at(960, y) != before.at(960, y) for y in (510, 570)]
+
+        self.vela.wait_for(lambda _: all(changed()), read_state=False, what="a large drag image under the finger")
+        self.vela.touch("screen", "cancel")
+        self.vela.wait_for(lambda _: not any(changed()), read_state=False, what="the drag image gone")
+        self.check_desktop()
+
     def test_cancelling_a_desktop_drag_leaves_no_selection_box(self):
         self.vela.touch("add", "screen")
         self.vela.wait_for_log(".get_touch(")
