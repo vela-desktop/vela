@@ -65,6 +65,7 @@ Item {
     }
     MouseArea {
         id: mouse
+        TouchPress { id: touch }
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
@@ -84,7 +85,7 @@ Item {
             const p = mapToItem(null, event.x, event.y)
             dragX = p.x - pressPoint.x
             dragY = p.y - pressPoint.y
-            if (!dragging && Math.hypot(dragX, dragY) > 8) {
+            if (!dragging && Math.hypot(dragX, dragY) > (touch.touching ? touch.tolerance : 8)) {
                 dragging = true
                 root.clearTooltip()
             }
@@ -103,15 +104,16 @@ Item {
             dragging = false
         }
         onClicked: event => {
-            if (dragged) {
+            if (dragged || (touch.touching && touch.moved)) {
                 dragged = false
                 return
             }
-            root.invoked(event.button)
+            root.invoked(touch.held() ? Qt.RightButton : event.button)
         }
         onWheel: event => Tray.scroll(root.entry.row, event.angleDelta.y)
-        onContainsMouseChanged: {
-            if (containsMouse && root.entry.title !== "") delay.restart()
+        readonly property bool pointing: containsMouse && !touch.touching
+        onPointingChanged: {
+            if (pointing && root.entry.title !== "") delay.restart()
             else root.clearTooltip()
         }
     }

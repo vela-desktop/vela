@@ -518,6 +518,32 @@ class TaskbarEdges(test_shell.RealShell):
         time_end, date_end = self.line_ends()
         self.assertLessEqual(abs(time_end - date_end), 2, "the time still ends with the date")
 
+    def test_tapping_a_task_group_toggles_previews_on_each_edge(self):
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        first = self.vela.open_window(app_id="taskbar-touch")
+        second = self.vela.open_window(app_id="taskbar-touch")
+        preview = "vela-taskbar-preview"
+        for position in ("bottom", "left", "right", "top"):
+            with self.subTest(position=position):
+                self.move_to(position)
+                bar = self.layer(self.vela.state(), "vela-taskbar")
+                vertical = position in ("left", "right")
+                # Start, Task View, group. The middle of the third button.
+                x = (bar["x"] + bar["w"] // 2 + (0 if vertical else 48)) / 1920
+                y = (bar["y"] + bar["h"] // 2 + (44 if vertical else 0)) / 1080
+                self.vela.touch("screen", "down", 0, x, y)
+                self.vela.touch("screen", "up", 0)
+                s = self.vela.wait_for(lambda s: s["focusedLayer"] == preview, what="a latched group preview")
+                self.assertEqual(self.layer(s, preview)["output"], bar["output"])
+                time.sleep(0.65)
+                self.assertTrue(self.mapped(self.vela.state(), preview))
+                self.vela.touch("screen", "down", 0, x, y)
+                self.vela.touch("screen", "up", 0)
+                self.vela.wait_for(lambda s: not self.mapped(s, preview), what="the second tap closes previews")
+                self.assertIn(self.vela.state()["focused"], (first, second))
+        self.check_desktop()
+
 
 class TaskbarDrag(test_shell.RealShell):
     shell_settings = "[taskbar]\npinned=\nalignment=left\n"

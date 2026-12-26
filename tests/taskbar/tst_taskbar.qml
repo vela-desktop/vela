@@ -379,6 +379,75 @@ Item {
             verify(!start.active)
         }
 
+        function tap(item) {
+            const finger = touchEvent(item)
+            finger.press(0, item, item.width / 2, item.height / 2).commit()
+            finger.release(0, item, item.width / 2, item.height / 2).commit()
+            wait(25)
+        }
+
+        function test_tap_always_previews_a_group() {
+            addApps(2)
+            Tasks.setProperty(0, "windowCount", 2)
+            const b = bar(1280)
+            const first = child(b, "taskButton-0")
+            for (const [active, attention, click] of [[false, false, "previews"], [true, false, "previews"],
+                                                       [true, false, "next"], [false, true, "next"]]) {
+                Tasks.setProperty(0, "windowActive", active)
+                Tasks.setProperty(0, "attention", attention)
+                Config.taskbarClickActive = click
+                tap(first)
+                verify(Menus.preview && Menus.preview.latched && Menus.preview.touch)
+                compare(Menus.preview.button, first)
+                compare(Menus.preview.screen, b.screenName)
+                tap(first)
+                compare(Menus.preview, null)
+                compare(Tasks.activatedRows.length, 0)
+            }
+            tap(child(b, "taskButton-1"))
+            compare(Tasks.activatedRows, [1])
+        }
+
+        function test_holding_a_task_opens_the_menu_on_release() {
+            addApps(2)
+            const b = bar(1280)
+            const task = child(b, "taskButton-0")
+            const finger = touchEvent(task)
+            finger.press(0, task, 18, 18).commit()
+            wait(620)
+            compare(Menus.entries.length, 0)
+            compare(Menus.preview, null)
+            compare(Menus.tooltip, null)
+            finger.release(0, task, 18, 18).commit()
+            verify(Menus.entries.some(e => e.key === "taskbar.launch"))
+            compare(Tasks.activatedRows.length, 0)
+            wait(530)
+            compare(Menus.preview, null)
+            compare(Menus.tooltip, null)
+        }
+
+        function test_holding_an_empty_part_and_the_clock() {
+            const b = bar(1280)
+            const finger = touchEvent(b.contentItem)
+            finger.press(0, b.contentItem, 160, 20).commit()
+            wait(600)
+            finger.release(0, b.contentItem, 160, 20).commit()
+            verify(Menus.entries.some(e => e.icon === "configure"))
+            Menus.entries = []
+            const clock = child(b, "taskbarClock")
+            finger.press(0, clock, 20, 20).commit()
+            wait(600)
+            finger.release(0, clock, 20, 20).commit()
+            verify(Menus.entries.some(e => e.icon === "clock"))
+            Menus.entries = []
+            const start = child(b, "startButton")
+            finger.press(0, start, 20, 20).commit()
+            wait(600)
+            finger.release(0, start, 20, 20).commit()
+            verify(Menus.entries.some(e => e.key === "winx.system"))
+            verify(!Shell.startMenuOpen)
+        }
+
         function test_multiwindow_click_and_shortcuts() {
             addApps(16)
             Tasks.setProperty(0, "windowCount", 2)
@@ -633,6 +702,26 @@ Item {
             compare(b.draggedTrayKey, "tray-1")
             mouseRelease(icon, 10, 40)
             compare(b.draggedTrayKey, "")
+        }
+
+        function test_holding_a_tray_icon_never_shows_a_tooltip() {
+            addTray(1)
+            showTray(1)
+            const b = bar(1000)
+            const icon = child(b, "trayIcon-0")
+            const finger = touchEvent(icon)
+            finger.press(0, icon, 8, 10).commit()
+            wait(610)
+            compare(Menus.tooltip, null)
+            compare(Tray.menuRequest, null)
+            finger.release(0, icon, 8, 10).commit()
+            compare(Tray.menuRequest.row, 0)
+            verify(Tray.menuRequest.always)
+            compare(Tray.activatedRow, -1)
+            wait(550)
+            compare(Menus.tooltip, null)
+            mouseMove(icon, 8, 10)
+            tryVerify(() => Menus.tooltip && Menus.tooltip.owner === icon)
         }
 
         function test_tray_menu_moves_an_icon() {

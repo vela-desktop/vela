@@ -256,19 +256,20 @@ Window {
         }
     }
 
-    function openPreviews(task, latched, cycling, spring) {
+    function openPreviews(task, latched, cycling, spring, touch) {
         Menus.preview = { button: task, center: root.centerOnScreen(task), screen: root.screenName, latched: latched,
-                          cycling: !!cycling, startingWindow: cycling ? task.cycleWindow : "", spring: !!spring }
+                          cycling: !!cycling, startingWindow: cycling ? task.cycleWindow : "", spring: !!spring,
+                          touch: !!touch }
     }
 
-    function activateButton(task) {
+    function activateButton(task, touch) {
         previewDelay.stop()
         if (Menus.tooltip && Menus.tooltip.owner === task) Menus.tooltip = null
         if (Menus.preview && Menus.preview.latched && Menus.preview.button === task) {
             Menus.preview = null
-        } else if (task.windowActive && task.windowCount > 1 && !task.attention
-                   && Config.taskbarClickActive !== "next") {
-            openPreviews(task, true)
+        } else if (task.windowCount > 1 && (touch || (task.windowActive && !task.attention
+                                                    && Config.taskbarClickActive !== "next"))) {
+            openPreviews(task, true, false, false, touch)
         } else {
             Menus.preview = null
             root.taskModel.activate(task.index)
@@ -618,8 +619,10 @@ Window {
         MouseArea {
             id: emptyArea
             anchors.fill: parent
-            acceptedButtons: Qt.RightButton
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            TouchPress { id: emptyTouch }
             onClicked: mouse => {
+                if (mouse.button !== Qt.RightButton && !emptyTouch.held()) return
                 root.openFromBar([
                     { text: qsTr("Task &manager"), icon: "office-chart-area", enabled: System.available("task-manager"), action: () => System.trigger("task-manager") },
                     { text: qsTr("Taskbar &settings"), icon: "configure", enabled: System.available("taskbar-settings"), action: () => System.trigger("taskbar-settings") }
@@ -828,7 +831,7 @@ Window {
                         flashAttention: Theme.animationEffects && !Notifications.silenced
                         running: windowCount > 0
                         active: windowActive
-                        onClicked: root.activateButton(task)
+                        onClicked: root.activateButton(task, touching)
                         onMiddleClicked: {
                             root.taskModel.launchNew(index)
                             Menus.windowChosen()
@@ -1324,11 +1327,11 @@ Window {
             x: sharingIcon.x + sharingIcon.width - 5
             y: sharingIcon.y + sharingIcon.height - 6
         }
-        MouseArea {
+        IndicatorArea {
             id: sharingMouse
             anchors.fill: parent
             hoverEnabled: true
-            onContainsMouseChanged: containsMouse ? sharingTooltipDelay.restart() : screenSharing.hideTooltip()
+            onPointingChanged: pointing ? sharingTooltipDelay.restart() : screenSharing.hideTooltip()
             onClicked: {
                 screenSharing.hideTooltip()
                 screenSharing.openMenu()
@@ -1384,11 +1387,11 @@ Window {
             anchors.centerIn: parent
             name: "audio-input-microphone"
         }
-        MouseArea {
+        IndicatorArea {
             id: microphoneMouse
             anchors.fill: parent
             hoverEnabled: true
-            onContainsMouseChanged: containsMouse ? tooltipDelay.restart() : microphone.hideTooltip()
+            onPointingChanged: pointing ? tooltipDelay.restart() : microphone.hideTooltip()
             onClicked: {
                 microphone.hideTooltip()
                 System.trigger("sound-settings")
@@ -1481,12 +1484,12 @@ Window {
             opacity: Access.caffeine ? 1 : 0.45
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         }
-        MouseArea {
+        IndicatorArea {
             id: caffeineMouse
             anchors.fill: parent
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onContainsMouseChanged: containsMouse ? caffeineTooltipDelay.restart() : caffeine.hideTooltip()
+            onPointingChanged: pointing ? caffeineTooltipDelay.restart() : caffeine.hideTooltip()
             onClicked: {
                 caffeine.hideTooltip()
                 caffeine.openMenu()
@@ -1537,11 +1540,13 @@ Window {
         }
         MouseArea {
             id: systemMouse
+            TouchPress { id: systemTouch }
             anchors.fill: parent
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onClicked: mouse => {
-                if (mouse.button === Qt.LeftButton) {
+                if (systemTouch.touching && systemTouch.moved) return
+                if (mouse.button === Qt.LeftButton && !systemTouch.held()) {
                     root.fromHere()
                     Shell.quickSettingsRequested()
                     return
@@ -1700,11 +1705,13 @@ Window {
 
         MouseArea {
             id: clockMouse
+            TouchPress { id: clockTouch }
             anchors.fill: parent
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onClicked: mouse => {
-                if (mouse.button === Qt.LeftButton) {
+                if (clockTouch.touching && clockTouch.moved) return
+                if (mouse.button === Qt.LeftButton && !clockTouch.held()) {
                     root.fromHere()
                     Shell.notificationCenterRequested()
                     return
@@ -1756,7 +1763,7 @@ Window {
             id: showDesktopTooltipDelay
             interval: 500
             onTriggered: {
-                if (root.visible && showDesktop.visible && showDesktopMouse.containsMouse) {
+                if (root.visible && showDesktop.visible && showDesktopMouse.pointing) {
                     showDesktop.showTooltip()
                 }
             }
@@ -1771,13 +1778,13 @@ Window {
             opacity: showDesktopMouse.containsMouse ? 0.9 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         }
-        MouseArea {
+        IndicatorArea {
             id: showDesktopMouse
             anchors.fill: parent
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton
-            onContainsMouseChanged: {
-                if (containsMouse) {
+            onPointingChanged: {
+                if (pointing) {
                     showDesktopTooltipDelay.restart()
                 } else {
                     showDesktop.hideTooltip()
@@ -1788,6 +1795,12 @@ Window {
                 Tasks.toggleDesktop()
             }
         }
+    }
+
+    // MouseArea also reports containsMouse while a finger is down.
+    component IndicatorArea: MouseArea {
+        TouchPress { id: contact }
+        readonly property bool pointing: containsMouse && !contact.touching
     }
 
     // A vertical bar (docs/taskbar.md §11.2): the tray's pieces stacked from

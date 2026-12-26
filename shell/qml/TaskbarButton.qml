@@ -13,7 +13,8 @@ Item {
     id: root
 
     property string tooltip: ""
-    readonly property bool hovered: mouse.containsMouse
+    readonly property bool touching: touch.touching
+    readonly property bool hovered: mouse.containsMouse && !touching
     property bool active: false
     property string shortcutNumber: ""
     property string countBadge: ""
@@ -180,6 +181,7 @@ Item {
 
     MouseArea {
         id: mouse
+        TouchPress { id: touch }
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
@@ -200,7 +202,7 @@ Item {
         onPositionChanged: mouse => {
             if (!pressed || !root.draggable || !(pressedButtons & Qt.LeftButton)) return
             dragX = alongOf(mouse) - pressX
-            if (!dragging && Math.abs(dragX) > 8) dragging = true
+            if (!dragging && Math.abs(dragX) > (touch.touching ? touch.tolerance : 8)) dragging = true
         }
         onReleased: mouse => {
             if (dragging) {
@@ -209,15 +211,19 @@ Item {
                 root.dropped(dragX)
             }
         }
+        onCanceled: {
+            dragging = false
+            dragX = 0
+        }
         onWheel: wheel => root.wheeled(wheel.angleDelta.y)
         onClicked: mouse => {
-            if (dragged) {
+            if (dragged || (touch.touching && touch.moved)) {
                 dragged = false
                 return
             }
             if (mouse.button === Qt.MiddleButton) {
                 root.middleClicked()
-            } else if (mouse.button === Qt.RightButton) {
+            } else if (mouse.button === Qt.RightButton || touch.held()) {
                 root.rightClicked(mouse.modifiers & Qt.ShiftModifier)
             } else {
                 root.clicked()

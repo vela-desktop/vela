@@ -253,9 +253,9 @@ Window {
                 }
             }
         }
-        // Close, at the top right on hover.
+        // A group opened by touch has no hover to reveal Close.
         Fill {
-            visible: card.closable && cardHover.hovered
+            visible: card.closable && (cardHover.hovered || !!(Menus.preview && Menus.preview.touch))
             anchors { right: parent.right; top: parent.top; margins: 4 }
             width: 28
             height: 24
