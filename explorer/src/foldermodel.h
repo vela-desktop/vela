@@ -21,6 +21,7 @@
 class FolderModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(QString path READ path WRITE setPath NOTIFY pathChanged)
+    Q_PROPERTY(QString directoryId READ directoryId NOTIFY pathChanged)
     Q_PROPERTY(QString search READ search WRITE setSearch NOTIFY searchChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(bool exists READ exists NOTIFY pathChanged)
@@ -91,6 +92,11 @@ public:
     Q_INVOKABLE void sortBy(int column, bool descending);
 
     Q_INVOKABLE void reload();
+    QString directoryId() const { return m_directoryId; }
+    Q_INVOKABLE bool matchesDirectory(const QString& path, const QString& id) const;
+    Q_INVOKABLE QString expectArrival();
+    Q_INVOKABLE void cancelArrival();
+    Q_INVOKABLE void receiveArrival(const QString& path, bool rename, const QString& request, bool active);
     Q_INVOKABLE QString pathAt(int row) const;
     Q_INVOKABLE bool isDirAt(int row) const;
     Q_INVOKABLE int indexOf(const QString& path) const;
@@ -128,7 +134,7 @@ signals:
     void currentIndexChanged();
     // The awaited entry (selectPath) appeared: the view goes there and, if
     // asked, has it renamed.
-    void pathAppeared(int row);
+    void pathAppeared(int row, bool rename);
 
 private:
     void start(bool refresh);
@@ -161,6 +167,10 @@ private:
     QSet<QString> m_cut;
     int m_selectionVersion = 0;
     QString m_pendingSelect;
+    QString m_directoryId;
+    QString m_arrival;
+    bool m_selectingArrival = false;
+    bool m_renameArrival = false;
 
     QCollator m_collator;
     std::shared_ptr<std::atomic<quint64>> m_generation;

@@ -26,6 +26,14 @@ Item {
     readonly property string viewMode: isFolder ? win.viewModeFor(location) : "details"
     property bool viewFocused: keys.activeFocus
     readonly property Item focusTarget: keys
+    readonly property bool currentView: !!win && (win.current === undefined || win.current === page)
+    property int viewRevision: 0
+
+    function forgetArrival() {
+        ++viewRevision
+        folder.cancelArrival()
+    }
+    onCurrentViewChanged: if (!currentView) forgetArrival()
 
     // --- history ---
     property var history: []
@@ -36,6 +44,7 @@ Item {
 
     function navigate(loc, select, fromHistory) {
         if (loc === "") return
+        forgetArrival()
         if (!fromHistory) {
             const h = history.slice(0, historyIndex + 1)
             if (h[h.length - 1] !== loc) h.push(loc)
@@ -95,7 +104,7 @@ Item {
     }
     function openInNewTab(loc) { if (loc !== "") win.newTab(loc, "") }
     function search(text) { if (isFolder) folder.search = text }
-    function focusView() { keys.forceActiveFocus() }
+    function focusView() { if (currentView && !win.inputBlocked) keys.forceActiveFocus() }
     function focusAddress() { addressBar.focusAddress() }
     function focusSearch() { addressBar.focusSearch() }
     function showError(message) { win.showError(message) }
@@ -103,23 +112,17 @@ Item {
     FolderModel {
         id: folder
         showHidden: page.showHidden
-        onPathAppeared: row => {
-            const path = folder.pathAt(row)
-            contentLoader.item && contentLoader.item.ensureVisible && contentLoader.item.ensureVisible(row)
-            if (path === page.renameWhenAppears) {
-                page.renameWhenAppears = ""
-                page.renamingPath = path
-            }
+        onPathAppeared: (row, rename) => {
+            contentLoader.item?.ensureVisible?.(row)
+            if (rename && page.currentView && !win.inputBlocked && !page.renamingPath)
+                page.renamingPath = folder.pathAt(row)
         }
     }
     Connections {
         target: Ops
-        // A file just created or pasted in this folder: it's selected (and
-        // renamed).
-        function onCreated(path, rename) {
-            if (!page.isFolder || path.substring(0, path.lastIndexOf("/")) !== page.location) return
-            if (rename) page.renameWhenAppears = path
-            folder.selectPath(path)
+        function onCreated(path, rename, request) {
+            if (page.isFolder)
+                folder.receiveArrival(path, rename, request, page.currentView && !page.renamingPath && !win.inputBlocked)
         }
     }
 
@@ -185,12 +188,44 @@ Item {
 
     // --- operations ---
     property string renamingPath: ""
-    property string renameWhenAppears: ""
     property string retryRenamePath: ""
     property string retryRenameText: ""
     function copySelection() { if (folder.selectionCount > 0) Ops.copy(folder.selectedPaths()) }
     function cutSelection() { if (folder.selectionCount > 0 && writable) Ops.cut(folder.selectedPaths()) }
-    function paste() { if (writable) Ops.paste(location) }
+    // Resolve the original destination even after navigation. A command
+    // can still run there, but may only take the selection of its original
+    // view. A replaced folder or clipboard, or a closed tab, cancels it.
+    function atDestination(call, clipboard) {
+        const owner = page
+        const destination = location
+        const identity = folder.directoryId
+        const revision = viewRevision
+        const clip = clipboard ? Ops.clipboardToken : ""
+        return () => {
+            if (!owner || !owner.win || (owner.win.tabs && !owner.win.tabs.includes(owner)))
+                return
+            if (clipboard && (!Ops.canPaste || clip !== Ops.clipboardToken))
+                return
+            if (!destination.startsWith("/") || destination === Places.trash
+                    || !folder.matchesDirectory(destination, identity))
+                return
+            const current = revision === owner.viewRevision && owner.currentView && owner.location === destination
+            call(destination, current ? folder.expectArrival() : "")
+        }
+    }
+
+    function paste() {
+        if (writable)
+            atDestination((directory, request) => Ops.paste(directory, request), true)()
+    }
+    function createFolder() {
+        if (writable)
+            atDestination((directory, request) => Ops.createFolder(directory, request))()
+    }
+    function dropHere(urls, action) {
+        if (writable)
+            atDestination((directory, request) => Ops.drop(urls, directory, action, request))()
+    }
     function renameSelection() {
         if (writable && folder.selectionCount === 1) {
             retryRenamePath = ""
@@ -274,12 +309,12 @@ Item {
     }
     function newEntries() {
         const entries = [
-            { get text() { return qsTr("&Folder") }, icon: "folder-new", get shortcut() { return qsTr("Ctrl+Shift+N") }, action: () => Ops.createFolder(page.location) },
-            { get text() { return qsTr("&Shortcut") }, icon: "insert-link", action: () => Ops.newShortcut(page.location) },
+            { get text() { return qsTr("&Folder") }, icon: "folder-new", get shortcut() { return qsTr("Ctrl+Shift+N") }, action: atDestination((dir, request) => Ops.createFolder(dir, request)) },
+            { get text() { return qsTr("&Shortcut") }, icon: "insert-link", action: atDestination(dir => Ops.newShortcut(dir)) },
             { separator: true },
-            { get text() { return qsTr("&Text Document") }, icon: "text-plain", action: () => Ops.createFile(page.location, "") }
+            { get text() { return qsTr("&Text Document") }, icon: "text-plain", action: atDestination((dir, request) => Ops.createFile(dir, "", request)) }
         ]
-        Ops.templates().forEach(t => entries.push({ text: t.name.replace(/&/g, "&&"), icon: t.icon, action: () => Ops.createFile(page.location, t.path) }))
+        Ops.templates().forEach(t => entries.push({ text: t.name.replace(/&/g, "&&"), icon: t.icon, action: atDestination((dir, request) => Ops.createFile(dir, t.path, request)) }))
         return entries
     }
     function sortEntries() {
@@ -308,13 +343,14 @@ Item {
         ]
     }
     function moreEntries() {
+        const directory = page.location
         const propertyTargets = folder.selectionCount > 0 ? folder.selectedPaths() : [page.location]
         return [
             { get text() { return qsTr("Select &all") }, icon: "edit-select-all", shortcut: "Ctrl+A", action: () => folder.selectAll() },
             { get text() { return qsTr("Select &none") }, icon: "edit-select-none", action: () => folder.clearSelection() },
             { get text() { return qsTr("&Invert selection") }, icon: "edit-select-invert", action: () => folder.invertSelection() },
             { separator: true },
-            { get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", enabled: page.isFolder, action: () => System.openTerminal(page.location) },
+            { get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", enabled: page.isFolder, action: () => System.openTerminal(directory) },
             { get text() { return qsTr("P&roperties") }, icon: "document-properties", get shortcut() { return qsTr("Alt+Enter") },
               action: () => Ops.showProperties(propertyTargets) }
         ]
@@ -377,16 +413,16 @@ Item {
             entries.push({ key: "file.terminal", get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", action: () => System.openTerminal(single) })
         }
         if (single !== "" && Ops.isArchive(single)) {
-            entries.push({ key: "file.extract", get text() { return qsTr("Extract &all...") }, icon: "archive-extract", action: () => Ops.extractAll(single) })
+            entries.push({ key: "file.extract", get text() { return qsTr("Extract &all...") }, icon: "archive-extract", action: atDestination((dir, request) => Ops.extractAll(single, request)) })
         }
         entries.push(
             { key: "file.compress", get text() { return qsTr("Co&mpress to") }, icon: "archive-insert", children: [
-                { get text() { return qsTr("&ZIP file") }, icon: "application-zip", action: () => Ops.compress(paths, "zip") },
-                { get text() { return qsTr("&7z file") }, icon: "application-x-7z-compressed", action: () => Ops.compress(paths, "7z") },
-                { get text() { return qsTr("&TAR file") }, icon: "application-x-tar", action: () => Ops.compress(paths, "tar") }
+                { get text() { return qsTr("&ZIP file") }, icon: "application-zip", action: atDestination((dir, request) => Ops.compress(paths, "zip", request)) },
+                { get text() { return qsTr("&7z file") }, icon: "application-x-7z-compressed", action: atDestination((dir, request) => Ops.compress(paths, "7z", request)) },
+                { get text() { return qsTr("&TAR file") }, icon: "application-x-tar", action: atDestination((dir, request) => Ops.compress(paths, "tar", request)) }
             ] },
             { key: "file.copyPath", get text() { return qsTr("Copy as &path") }, icon: "edit-copy-path", get shortcut() { return qsTr("Ctrl+Shift+C") }, action: () => Ops.copyAsPath(paths) },
-            { key: "file.createShortcut", get text() { return qsTr("Create &shortcut") }, icon: "insert-link", enabled: writable, action: () => Ops.createLinks(paths) })
+            { key: "file.createShortcut", get text() { return qsTr("Create &shortcut") }, icon: "insert-link", enabled: writable, action: atDestination((dir, request) => Ops.createLinks(paths, request)) })
         const services = serviceEntries(paths)
         if (services.length > 0) entries.push({ separator: true }, ...services)
         entries.push(
@@ -400,6 +436,7 @@ Item {
         openMenu(backgroundEntries(), x, y, keyboard)
     }
     function backgroundEntries() {
+        const directory = page.location
         if (isTrash) {
             return [
                 { key: "folder.view", get text() { return qsTr("&View") }, icon: "view-list-icons", children: viewEntries() },
@@ -424,20 +461,20 @@ Item {
                            action: () => Ops.undoOffered(token) })
         }
         entries.push(
-            { key: "folder.paste", get text() { return qsTr("&Paste") }, icon: "edit-paste", shortcut: "Ctrl+V", enabled: Ops.canPaste, action: () => page.paste() })
+            { key: "folder.paste", get text() { return qsTr("&Paste") }, icon: "edit-paste", shortcut: "Ctrl+V", enabled: Ops.canPaste, action: atDestination((dir, request) => Ops.paste(dir, request), true) })
         if (Ops.canPaste) {
-            entries.push({ key: "folder.pasteShortcut", get text() { return qsTr("Paste &shortcut") }, icon: "insert-link", action: () => Ops.pasteLinks(page.location) })
+            entries.push({ key: "folder.pasteShortcut", get text() { return qsTr("Paste &shortcut") }, icon: "insert-link", action: atDestination((dir, request) => Ops.pasteLinks(dir, request), true) })
         }
         entries.push(
             { separator: true },
             { key: "folder.new", get text() { return qsTr("&New") }, icon: "list-add", children: newEntries() },
             { separator: true },
-            { key: "folder.terminal", get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", action: () => System.openTerminal(page.location) })
+            { key: "folder.terminal", get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", action: () => System.openTerminal(directory) })
         const services = serviceEntries([page.location])
         if (services.length > 0) entries.push({ separator: true }, ...services)
         entries.push(
             { separator: true },
-            { key: "folder.properties", get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([page.location]) })
+            { key: "folder.properties", get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([directory]) })
         return entries
     }
 
@@ -466,7 +503,7 @@ Item {
             else if (event.key === Qt.Key_F5 || (ctrl && event.key === Qt.Key_R)) page.refresh()
             else if (alt && event.key === Qt.Key_P) win.togglePane(shift ? "details" : "preview")
             else if (!page.isFolder) event.accepted = false
-            else if (ctrl && shift && event.key === Qt.Key_N) Ops.createFolder(page.location)
+            else if (ctrl && shift && event.key === Qt.Key_N) page.createFolder()
             else if (ctrl && shift && event.key === Qt.Key_C) Ops.copyAsPath(folder.selectedPaths())
             else if (ctrl && shift && ViewKeys.viewModeFor(event.key, event.nativeScanCode) !== "")
                 win.setViewMode(page.location, ViewKeys.viewModeFor(event.key, event.nativeScanCode))

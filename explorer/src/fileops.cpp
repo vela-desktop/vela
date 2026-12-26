@@ -2145,8 +2145,8 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
         const QString result = error.isEmpty() && cancelled ? QCoreApplication::translate("Files", "Canceled") : error;
         QMetaObject::invokeMethod(
             qApp,
-            [self, step, firstArrived, fromDesktop = transfer.fromDesktop, recordUndo = transfer.recordUndo,
-                id = job->id, ok = error.isEmpty() && !cancelled] {
+            [self, step, firstArrived, request = transfer.request, fromDesktop = transfer.fromDesktop,
+                recordUndo = transfer.recordUndo, id = job->id, ok = error.isEmpty() && !cancelled] {
                 if (!self) {
                     return;
                 }
@@ -2168,7 +2168,7 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                     }
                 }
                 if (!firstArrived.isEmpty()) {
-                    emit self->created(firstArrived, false);
+                    emit self->created(firstArrived, false, request);
                 }
                 // Finished fine: the panel disappears by itself after a
                 // moment.
@@ -2289,7 +2289,7 @@ QSet<QString> FileOps::cutPaths() const
     return out;
 }
 
-void FileOps::paste(const QString& directory)
+void FileOps::paste(const QString& directory, const QString& request)
 {
     const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
     if (!mime || !mime->hasUrls()) {
@@ -2297,6 +2297,7 @@ void FileOps::paste(const QString& directory)
     }
     Transfer transfer;
     transfer.directory = directory;
+    transfer.request = request;
     transfer.move = clipboardIsCut(mime);
     for (const QUrl& url : mime->urls()) {
         if (url.isLocalFile() && QFileInfo::exists(url.toLocalFile())) {
@@ -2333,17 +2334,18 @@ int FileOps::dropActionFromModifiers() const
     return dropActionForModifiers(QGuiApplication::queryKeyboardModifiers());
 }
 
-void FileOps::drop(const QStringList& urls, const QString& directory, int action)
+void FileOps::drop(const QStringList& urls, const QString& directory, int action, const QString& request)
 {
-    dropInternal(urls, directory, action, false);
+    dropInternal(urls, directory, action, false, request);
 }
 
 void FileOps::dropFromDesktop(const QStringList& urls, const QString& directory, int action)
 {
-    dropInternal(urls, directory, action, true);
+    dropInternal(urls, directory, action, true, {});
 }
 
-void FileOps::dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop)
+void FileOps::dropInternal(
+    const QStringList& urls, const QString& directory, int action, bool fromDesktop, const QString& request)
 {
     QStringList paths;
     for (const QString& text : urls) {
@@ -2362,6 +2364,7 @@ void FileOps::dropInternal(const QStringList& urls, const QString& directory, in
     Transfer transfer;
     transfer.directory = directory;
     transfer.fromDesktop = fromDesktop;
+    transfer.request = request;
     transfer.move = action == 2 || (action == 0 && sameDevice(paths.first(), directory));
     for (const QString& path : std::as_const(paths)) {
         // Dropped in the folder they're already in: nothing to do.
@@ -2376,7 +2379,7 @@ void FileOps::dropInternal(const QStringList& urls, const QString& directory, in
 
 // ----------------------------------------------------------------- new --
 
-QString FileOps::createFolder(const QString& directory)
+QString FileOps::createFolder(const QString& directory, const QString& request)
 {
     const QString name = uniqueNameIn(directory, QCoreApplication::translate("Files", "New folder"));
     if (!QDir(directory).mkdir(name)) {
@@ -2388,11 +2391,11 @@ QString FileOps::createFolder(const QString& directory)
     step.label = QCoreApplication::translate("Files", "New");
     step.created.append(path);
     pushUndo(step);
-    emit created(path, true);
+    emit created(path, true, request);
     return path;
 }
 
-QString FileOps::createFile(const QString& directory, const QString& templatePath)
+QString FileOps::createFile(const QString& directory, const QString& templatePath, const QString& request)
 {
     const QString name = uniqueNameIn(directory,
         templatePath.isEmpty() ? QCoreApplication::translate("Files", "New Text Document.txt") : QFileInfo(templatePath).fileName());
@@ -2412,7 +2415,7 @@ QString FileOps::createFile(const QString& directory, const QString& templatePat
     step.label = QCoreApplication::translate("Files", "New");
     step.created.append(path);
     pushUndo(step);
-    emit created(path, true);
+    emit created(path, true, request);
     return path;
 }
 
@@ -2701,7 +2704,7 @@ void FileOps::restoreFromTrash(const QStringList& paths)
 
 // -------------------------------------------------------- compressing --
 
-void FileOps::compress(const QStringList& paths, const QString& format)
+void FileOps::compress(const QStringList& paths, const QString& format, const QString& request)
 {
     if (paths.isEmpty()) {
         return;
@@ -2748,7 +2751,7 @@ void FileOps::compress(const QStringList& paths, const QString& format)
     auto job = createJob(QCoreApplication::translate("Files", "Compressing to %1").arg(archiveName),
         QCoreApplication::translate("Files", "Compressed to %1").arg(archiveName), paths, directory);
     runArchiveJob(job, arguments, directory, archivePath, archiveName, QCoreApplication::translate("Files", "Compress"),
-        QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(archiveName), false);
+        QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(archiveName), false, request);
 }
 
 bool FileOps::isArchive(const QString& path) const
@@ -2760,7 +2763,7 @@ bool FileOps::isArchive(const QString& path) const
         [&](const QString& s) { return path.endsWith(s, Qt::CaseInsensitive); });
 }
 
-void FileOps::extractAll(const QString& path)
+void FileOps::extractAll(const QString& path, const QString& request)
 {
     // "Extract all": into a folder named after the archive, next to it.
     const QFileInfo info(path);
@@ -2780,12 +2783,12 @@ void FileOps::extractAll(const QString& path)
         QCoreApplication::translate("Files", "Extracted %1").arg(info.fileName()), { path }, target);
     runArchiveJob(job, { QStringLiteral("-xf"), info.absoluteFilePath() }, info.absolutePath(), target, info.fileName(),
         QCoreApplication::translate("Files", "Extract"),
-        QCoreApplication::translate("Files", "Couldn't extract \"%1\".").arg(info.fileName()), true);
+        QCoreApplication::translate("Files", "Couldn't extract \"%1\".").arg(info.fileName()), true, request);
 }
 
 void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments,
     const QString& workingDirectory, const QString& output, const QString& current, const QString& undoLabel,
-    const QString& failure, bool extracting)
+    const QString& failure, bool extracting, const QString& request)
 {
     QPointer<FileOps> self(this);
     auto post = [self, id = job->id](qint64 done, qint64 total, QString current, bool finished, QString error) {
@@ -2799,7 +2802,7 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             Qt::QueuedConnection);
     };
     m_transferPool.start(
-        [self, job, arguments, workingDirectory, output, current, undoLabel, failure, post, extracting] {
+        [self, job, arguments, workingDirectory, output, current, undoLabel, failure, post, extracting, request] {
             post(0, 0, current, false, QString());
             QString published = output;
             QStringList args = arguments;
@@ -2863,7 +2866,7 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             post(ok ? 1 : 0, 1, QString(), true, error);
             QMetaObject::invokeMethod(
                 qApp,
-                [self, output = published, undoLabel, id = job->id, ok] {
+                [self, output = published, undoLabel, id = job->id, ok, request] {
                     if (!self || !ok) {
                         return;
                     }
@@ -2871,7 +2874,7 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
                     step.label = undoLabel;
                     step.created.append(output);
                     self->pushUndo(step);
-                    emit self->created(output, false);
+                    emit self->created(output, false, request);
                     QTimer::singleShot(1500, self, [self, id] {
                         if (self) {
                             self->dismissJob(id);
@@ -3103,7 +3106,7 @@ void FileOps::newShortcut(const QString& directory)
 
 // ---------------------------------------------------------- shortcuts --
 
-void FileOps::createLinks(const QStringList& paths)
+void FileOps::createLinks(const QStringList& paths, const QString& request)
 {
     UndoStep step;
     step.label = QCoreApplication::translate("Files", "New");
@@ -3124,11 +3127,11 @@ void FileOps::createLinks(const QStringList& paths)
     }
     if (!step.created.isEmpty()) {
         pushUndo(step);
-        emit created(last, false);
+        emit created(last, false, request);
     }
 }
 
-void FileOps::pasteLinks(const QString& directory)
+void FileOps::pasteLinks(const QString& directory, const QString& request)
 {
     const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
     if (!mime || !mime->hasUrls()) {
@@ -3155,7 +3158,7 @@ void FileOps::pasteLinks(const QString& directory)
         return;
     }
     pushUndo(step);
-    emit created(last, false);
+    emit created(last, false, request);
 }
 
 bool FileOps::isLink(const QString& path) const

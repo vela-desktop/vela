@@ -28,6 +28,7 @@ class FileOps : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.vela.Files.Transfers")
     Q_PROPERTY(bool canPaste READ canPaste NOTIFY clipboardChanged)
+    Q_PROPERTY(QString clipboardToken READ clipboardToken NOTIFY clipboardChanged)
     Q_PROPERTY(QString undoText READ undoText NOTIFY undoChanged)
     Q_PROPERTY(QString undoToken READ undoToken NOTIFY undoChanged)
     // [{id, title, done, total, current, finished, error}]
@@ -42,6 +43,7 @@ public:
     bool canPaste() const;
     QSet<QString> cutPaths() const;
     QString undoText() const;
+    QString clipboardToken() const { return QString::number(m_clipboardRevision); }
     QVariantList jobs() const;
     QAbstractItemModel* jobModel() const;
     int activeJobCount() const;
@@ -59,11 +61,11 @@ public:
 
     Q_INVOKABLE void copy(const QStringList& paths);
     Q_INVOKABLE void cut(const QStringList& paths);
-    Q_INVOKABLE void paste(const QString& directory);
+    Q_INVOKABLE void paste(const QString& directory, const QString& request = {});
     Q_INVOKABLE void copyAsPath(const QStringList& paths);
     // Files dropped here (dragged): `action` 1 copy, 2 move, 0 automatic
     // (moved if on the same disk, otherwise copied).
-    Q_INVOKABLE void drop(const QStringList& urls, const QString& directory, int action);
+    Q_INVOKABLE void drop(const QStringList& urls, const QString& directory, int action, const QString& request = {});
     // The `action` for drop() from the keys held now: Ctrl copies, Shift
     // moves, otherwise automatic. QML's DragEvent carries no modifiers.
     Q_INVOKABLE int dropActionFromModifiers() const;
@@ -71,8 +73,8 @@ public:
     void dropFromDesktop(const QStringList& urls, const QString& directory, int action);
 
     // New: they return the path, to rename it right away.
-    Q_INVOKABLE QString createFolder(const QString& directory);
-    Q_INVOKABLE QString createFile(const QString& directory, const QString& templatePath);
+    Q_INVOKABLE QString createFolder(const QString& directory, const QString& request = {});
+    Q_INVOKABLE QString createFile(const QString& directory, const QString& templatePath, const QString& request = {});
     Q_INVOKABLE QVariantList templates() const; // [{name, icon, path}]
     // The new name, or an error message starting with "!".
     Q_INVOKABLE QString rename(const QString& path, const QString& newName);
@@ -83,9 +85,9 @@ public:
     Q_INVOKABLE void restoreFromTrash(const QStringList& paths); // files in …/Trash/files
     Q_INVOKABLE QString originalLocation(const QString& trashedPath) const;
 
-    Q_INVOKABLE void compress(const QStringList& paths, const QString& format);
+    Q_INVOKABLE void compress(const QStringList& paths, const QString& format, const QString& request = {});
     Q_INVOKABLE bool isArchive(const QString& path) const;
-    Q_INVOKABLE void extractAll(const QString& path);
+    Q_INVOKABLE void extractAll(const QString& path, const QString& request = {});
 
     Q_INVOKABLE void undo();
     QString undoToken() const { return QString::number(m_undoRevision); }
@@ -111,8 +113,8 @@ public:
     // Shortcuts (links.h): "Create shortcut" puts them next to the originals
     // (or on the desktop, when that isn't writable); "Paste shortcut" creates
     // here those of the files on the clipboard.
-    Q_INVOKABLE void createLinks(const QStringList& paths);
-    Q_INVOKABLE void pasteLinks(const QString& directory);
+    Q_INVOKABLE void createLinks(const QStringList& paths, const QString& request = {});
+    Q_INVOKABLE void pasteLinks(const QString& directory, const QString& request = {});
     Q_INVOKABLE bool isLink(const QString& path) const;
     Q_INVOKABLE QString linkTarget(const QString& path) const;
 
@@ -144,9 +146,9 @@ signals:
     void jobsChanged();
     // The destination already has something with the same name: the view asks.
     void conflict(int count, const QString& firstName, const QString& directory);
-    // A file just created or arrived: the view selects it (and has it
-    // renamed).
-    void created(const QString& path, bool rename);
+    // Every matching folder refreshes. Only the initiating view may
+    // select or rename the result of its most recent request.
+    void created(const QString& path, bool rename, const QString& request);
     void failed(const QString& message);
 
 private:
@@ -194,6 +196,7 @@ private:
         // Undo bring an item back under its original name).
         QString targetName;
         QHash<QString, Conflict> conflicts;
+        QString request;
     };
 
     void publishJob(int id, bool snapshot = false) const;
@@ -203,12 +206,13 @@ private:
     void requestTransfer(const Transfer& transfer);
     void promptNextConflict();
     void applyUndo(std::shared_ptr<const UndoStep> result);
-    void dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop);
+    void dropInternal(
+        const QStringList& urls, const QString& directory, int action, bool fromDesktop, const QString& request);
     void sendShellFileDialog(const QByteArray& action, const QStringList& paths);
     // Compression claims its file up front. Extraction publishes a staged folder on success.
     void runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments, const QString& workingDirectory,
         const QString& output, const QString& current, const QString& undoLabel, const QString& failure,
-        bool extracting);
+        bool extracting, const QString& request);
     std::shared_ptr<Job> createJob(const QString& title, const QString& doneTitle, const QStringList& sources = {},
         const QString& destination = {});
     void updateJob(int id, qint64 done, qint64 total, const QString& current, bool finished, const QString& error);

@@ -45,6 +45,7 @@ QString pdf; // three pages, empty without QtPdf
 class TestTransferOps : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool canPaste READ canPaste CONSTANT)
+    Q_PROPERTY(QString clipboardToken MEMBER m_clipboardToken NOTIFY clipboardChanged)
     Q_PROPERTY(bool launchOK MEMBER m_launchOK)
     Q_PROPERTY(QString undoToken MEMBER m_undoToken NOTIFY undoChanged)
     Q_PROPERTY(QString undoText READ undoText CONSTANT)
@@ -130,6 +131,28 @@ public:
 
     QString undoText() const { return QStringLiteral("Copy"); }
     Q_INVOKABLE QVariantList templates() const { return {}; }
+    Q_INVOKABLE QString disposableDirectory(bool remove) const
+    {
+        const QString path = QFileInfo(folder).absolutePath() + QStringLiteral("/disposable");
+        return (remove ? QDir().rmdir(path) : QDir().mkpath(path)) ? path : QString();
+    }
+    Q_INVOKABLE void createFolder(const QString& path, const QString& request)
+    {
+        emit asked(QStringLiteral("folder"), { path, request });
+    }
+    Q_INVOKABLE void createFile(const QString& path, const QString&, const QString& request)
+    {
+        emit asked(QStringLiteral("file"), { path, request });
+    }
+    Q_INVOKABLE void newShortcut(const QString& path) { emit asked(QStringLiteral("shortcut"), { path }); }
+    Q_INVOKABLE void pasteLinks(const QString& path, const QString& request)
+    {
+        emit asked(QStringLiteral("links"), { path, request });
+    }
+    Q_INVOKABLE void paste(const QString& path, const QString& request)
+    {
+        emit asked(QStringLiteral("paste"), { path, request });
+    }
     Q_INVOKABLE void undo() { emit asked(QStringLiteral("undo"), { m_undoToken }); }
     Q_INVOKABLE bool undoOffered(const QString& token)
     {
@@ -212,7 +235,8 @@ signals:
     void undoChanged();
     void failed(const QString& message);
     void asked(const QString& operation, const QStringList& paths);
-    void created(const QString& path, bool rename); // a test makes a file
+    void clipboardChanged();
+    void created(const QString& path, bool rename, const QString& request); // a test makes a file
     void jobsChanged();
     void cancelledChanged();
     void previewRequestsChanged();
@@ -224,6 +248,7 @@ private:
     QStandardItemModel m_model;
     bool m_launchOK = true;
     QString m_undoToken;
+    QString m_clipboardToken = QStringLiteral("initial");
     int m_lastCancelled = -1;
     int m_previewRequests = 0;
 };

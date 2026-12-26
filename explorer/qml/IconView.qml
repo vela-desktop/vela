@@ -320,7 +320,7 @@ Item {
         onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
         onDropped: drop => {
             const act = Ops.dropActionFromModifiers()
-            Ops.drop(drop.urls.map(u => u.toString()), view.tab.location, act)
+            view.tab.dropHere(drop.urls.map(u => u.toString()), act)
             drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
         }
     }

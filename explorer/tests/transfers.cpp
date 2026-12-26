@@ -2992,6 +2992,26 @@ private slots:
         QVERIFY(QDir(m_dir->path()).entryList({ ".vela-extract-*" }, QDir::Hidden | QDir::Dirs).isEmpty());
     }
 
+    void createdKeepsRequestThroughConflictAndWorker()
+    {
+        QSignalSpy created(m_ops, &FileOps::created);
+        const auto first = m_ops->createFolder(m_dir->path(), QStringLiteral("folder"));
+        QVERIFY(!first.isEmpty());
+        QCOMPARE(created.takeFirst().at(2).toString(), QStringLiteral("folder"));
+        write(path("a/input.txt"), "new");
+        write(first + QStringLiteral("/input.txt"), "old");
+        m_ops->copy({ path("a/input.txt") });
+        m_ops->paste(first, QStringLiteral("paste"));
+        QTRY_COMPARE(created.size(), 1);
+        const auto reply = created.takeFirst();
+        QCOMPARE(reply.at(2).toString(), QStringLiteral("paste"));
+        QVERIFY(!reply.at(1).toBool());
+        QCOMPARE(read(reply.first().toString()), QByteArray("new"));
+        m_ops->drop({ QUrl::fromLocalFile(path("a/input.txt")).toString() }, m_dir->path(), 1, QStringLiteral("drop"));
+        QTRY_COMPARE(created.size(), 1);
+        QCOMPARE(created.takeFirst().at(2).toString(), QStringLiteral("drop"));
+    }
+
     void undoOnlyTheOfferedStep()
     {
         const QString first = m_ops->createFolder(m_dir->path());

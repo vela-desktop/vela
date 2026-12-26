@@ -73,6 +73,53 @@ private slots:
         QVERIFY(!QIcon::hasThemeIcon(QStringLiteral("text-plain")));
     }
 
+    void refreshBothViewsAndSelectOnlyInOrigin()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("new.txt"));
+        FolderModel origin;
+        FolderModel other;
+        origin.setPath(dir.path());
+        other.setPath(dir.path());
+        QTRY_VERIFY(!origin.loading() && !other.loading());
+        QSignalSpy appeared(&origin, &FolderModel::pathAppeared);
+        QSignalSpy foreign(&other, &FolderModel::pathAppeared);
+        const auto token = origin.expectArrival();
+        origin.receiveArrival(path, true, token, true);
+        other.receiveArrival(path, true, token, true);
+        writeFile(path);
+        QTRY_COMPARE(origin.count(), 1);
+        QTRY_COMPARE(other.count(), 1);
+        QCOMPARE(origin.selectedPaths(), QStringList { path });
+        QCOMPARE(other.selectionCount(), 0);
+        QCOMPARE(appeared.size(), 1);
+        QVERIFY(appeared.first().at(1).toBool());
+        QCOMPARE(foreign.size(), 0);
+        const QString later = dir.filePath(QStringLiteral("later.txt"));
+        origin.receiveArrival(later, true, origin.expectArrival(), true);
+        origin.cancelArrival();
+        writeFile(later);
+        QTRY_COMPARE(origin.count(), 2);
+        QCOMPARE(appeared.size(), 1);
+        QCOMPARE(origin.selectedPaths(), QStringList { path });
+    }
+
+    void queuedDestinationRejectsReplacement()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("target"));
+        QVERIFY(QDir().mkpath(path));
+        FolderModel model;
+        model.setPath(path);
+        const auto key = model.directoryId();
+        QVERIFY(model.matchesDirectory(path, key));
+        QVERIFY(QDir().rename(path, dir.filePath(QStringLiteral("moved"))));
+        QVERIFY(!model.matchesDirectory(path, key));
+        QVERIFY(QDir().mkdir(path));
+        QVERIFY(!model.matchesDirectory(path, key));
+    }
+
     void cleanup()
     {
         QIcon::setThemeName(QStringLiteral("vela-test"));

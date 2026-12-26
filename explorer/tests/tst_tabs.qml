@@ -95,6 +95,113 @@ Item {
             }
         }
 
+        function test_destination_data() {
+            const cases = []
+            for (const command of ["folder", "file", "shortcut", "paste", "links"]) {
+                for (const change of ["navigate", "switch", "close", "remove", "clipboard"]) {
+                    if (change === "clipboard" && command !== "paste" && command !== "links")
+                        continue
+                    for (const when of ["inMenu", "queued"])
+                        cases.push({ tag: [command, change, when].join("-"), command, change, when })
+                }
+            }
+            return cases
+        }
+
+        function test_destination(data) {
+            Ops.clipboardToken = "first"
+            const origin = data.change === "remove" ? Ops.disposableDirectory(false) : TestFolder
+            verify(origin.length > 0)
+            if (origin !== TestFolder)
+                c.navigate(origin)
+            const menus = c.menus
+            const entries = c.backgroundEntries()
+            const create = entries.find(e => e.key === "folder.new")
+            const target = data.command === "paste" ? entries.find(e => e.key === "folder.paste")
+                : data.command === "links" ? entries.find(e => e.key === "folder.pasteShortcut")
+                : create.children[{ folder: 0, shortcut: 1, file: 3 }[data.command]]
+            menus.open([target], 20, 20, { keyboard: true })
+            const change = () => {
+                if (data.change === "navigate") c.navigate(directory)
+                if (data.change === "switch") win.currentIndex = 1
+                if (data.change === "close") win.closeTab(2)
+                if (data.change === "remove") compare(Ops.disposableDirectory(true), origin)
+                if (data.change === "clipboard") Ops.clipboardToken = "changed"
+            }
+            if (data.when === "inMenu") {
+                change()
+                wait(10)
+            }
+            menus.panels[0].trigger(0, true)
+            if (data.when === "queued")
+                change()
+            wait(20)
+            if (["close", "remove", "clipboard"].includes(data.change)) {
+                compare(asked.count, 0)
+            } else {
+                compare(asked.count, 1)
+                compare(asked.signalArguments[0][0], data.command)
+                compare(asked.signalArguments[0][1][0], origin)
+                if (data.command !== "shortcut")
+                    compare(asked.signalArguments[0][1][1], "", "no selection in a different view")
+            }
+        }
+
+        function test_arrival_data() {
+            return ["active", "rename", "switch", "navigate", "reopen", "superseded"].map(tag => ({ tag }))
+        }
+
+        function test_arrival(data) {
+            const first = TestFolder + "/file-000.txt"
+            const second = TestFolder + "/file-001.txt"
+            const result = TestFolder + "/file-002.txt"
+            tryVerify(() => a.model.count === 300 && c.model.count === 300)
+            a.model.select(a.model.indexOf(first))
+            c.model.select(c.model.indexOf(second))
+            c.paste()
+            compare(asked.count, 1)
+            const request = asked.signalArguments[0][1][1]
+            verify(request.length > 0)
+            if (data.tag === "switch") {
+                win.currentIndex = 0
+                a.renamingPath = first
+            } else if (data.tag === "navigate") {
+                c.navigate(directory)
+                c.navigate(TestFolder, second)
+            } else if (data.tag === "reopen") {
+                win.closeTab(2)
+                win.newTab(TestFolder, second)
+                c = win.current
+            } else if (data.tag === "superseded") {
+                c.paste()
+                verify(asked.signalArguments[1][1][1] !== request)
+            }
+            tryVerify(() => c.model.selectedPaths()[0] === second)
+            Ops.created(result, data.tag !== "active", request)
+            const selected = ["active", "rename"].includes(data.tag)
+            compare(a.model.selectedPaths(), [first])
+            compare(c.model.selectedPaths(), [selected ? result : second])
+            compare(c.renamingPath, data.tag === "rename" ? result : "")
+            if (data.tag === "switch") {
+                compare(a.renamingPath, first)
+                compare(win.current, a)
+            } else if (data.tag === "superseded") {
+                Ops.created(result, false, asked.signalArguments[1][1][1])
+                compare(c.model.selectedPaths(), [result])
+            }
+            if (data.tag === "rename")
+                c.cancelRename()
+            if (data.tag === "switch") {
+                wait(350) // A filesystem refresh must leave the other editor alone.
+                compare(a.renamingPath, first)
+                a.cancelRename()
+            }
+            // Replaying the same notification cannot steal the selection.
+            c.model.select(c.model.indexOf(second))
+            Ops.created(result, false, request)
+            compare(c.model.selectedPaths(), [second])
+        }
+
         function test_drag_resolves_both_tabs() {
             win.queueTabMove(b, c)
             win.moveTab(0, 2)
