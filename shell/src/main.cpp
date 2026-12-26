@@ -941,6 +941,9 @@ int main(int argc, char* argv[])
         } else if (qstrcmp(panel.qml, "NotificationPopups") == 0) {
             notificationPopups = window;
         }
+        if (window == notificationPopups || qstrcmp(panel.qml, "NotificationCenter") == 0) {
+            notificationActivation.watch(window, window == notificationPopups);
+        }
     }
     placeStartMenu(startMenu, config.taskbarAlignment(), config.taskbarPosition(), style->theme(), style->light());
     const auto replaceStartMenu = [&config, startMenu, style] {

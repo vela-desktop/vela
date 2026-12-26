@@ -25,7 +25,7 @@ class NotificationActivation(test_shell.RealShell):
 
     # ------------------------------------------------------------ the app --
 
-    def start_app(self, platform):
+    def start_app(self, platform, *options):
         """vela-notifier on "wayland" or "xcb"; its window's identifier."""
         env = dict(self.vela.client_env, QT_QPA_PLATFORM=platform, QT_WAYLAND_RECONNECT="0")
         env.pop("QT_WAYLAND_SHELL_INTEGRATION", None)
@@ -38,7 +38,7 @@ class NotificationActivation(test_shell.RealShell):
         self.app_log = os.path.join(self.vela.directory, f"notifier-{platform}.log")
         before = {w["id"] for w in self.vela.state().windows}
         with open(self.app_log, "w") as log:
-            self.app = subprocess.Popen([tool("vela-notifier")], env=env, stdin=subprocess.PIPE,
+            self.app = subprocess.Popen([tool("vela-notifier"), *options], env=env, stdin=subprocess.PIPE,
                                         stdout=log, stderr=subprocess.STDOUT, text=True)
         self.addCleanup(self.app.stdin.close)
         self.vela.clients.append(self.app)
@@ -73,23 +73,61 @@ class NotificationActivation(test_shell.RealShell):
         popup = self.layer(state, "vela-notifications")
         self.vela.input("move", popup["x"] + 100, popup["y"] + popup["h"] - 40, "sleep", 150, "click", "left")
 
-    def assert_opened(self, window, notification):
+    def popup_point(self, left=100):
+        self.vela.wait_for(lambda s: self.layer(s, "vela-notifications"), timeout=8, what="a popup")
+        time.sleep(0.4)  # entrance
+        state = self.vela.state()
+        popup = self.layer(state, "vela-notifications")
+        return (popup["x"] + left) / state.output["w"], (popup["y"] + popup["h"] - 40) / state.output["h"]
+
+    def add_touch(self):
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+
+    def assert_touch_serial(self, offset):
+        # A pointer click would open the app too. Require the actual
+        # wl_touch down and its own serial, even if a mouse intervened.
+        trace = self.vela.log_text()[offset:]
+        down = re.search(r"wl_touch[#@]\d+\.down\((\d+),", trace)
+        self.assertIsNotNone(down)
+        token = re.search(rf"(xdg_activation_token_v1[#@]\d+)\.set_serial\({down[1]},", trace)
+        self.assertIsNotNone(token)
+        self.assertNotIn(f"{token[1]}.set_surface(", trace)
+
+    def touch_popup(self, left=100, hover=False):
+        x, y = self.popup_point(left)
+        if hover:
+            output = self.vela.state().output
+            self.vela.input("move", round(x * output["w"]), round(y * output["h"]), "sleep", 100)
+        focused = self.vela.state()["focused"]
+        offset = len(self.vela.log_text())
+        self.vela.touch("screen", "down", 0, x, y)
+        self.assertEqual(self.vela.state()["focused"], focused)
+        self.vela.touch("screen", "up", 0)
+        self.vela.wait_for(lambda _: ".set_serial(" in self.vela.log_text()[offset:], read_state=False,
+                           what="a notification activation token")
+        self.assert_touch_serial(offset)
+
+    def assert_opened(self, window, notification, action="default"):
         self.vela.wait_for(lambda s: s["focused"] == window and not s.window(window)["minimized"],
                            timeout=5, what="the notification's app in front")
         self.vela.wait_for(lambda _: f"closed {notification} 2" in self.app_events(), read_state=False,
                            what="the notification closed")
         events = [line for line in self.app_events().splitlines()
                   if re.match(rf"(token|action|closed) {notification}\b", line)]
-        self.assertEqual(events, [f"token {notification}", f"action {notification} default",
+        self.assertEqual(events, [f"token {notification}", f"action {notification} {action}",
                                   f"closed {notification} 2"])
 
     # ----------------------------------------------------------- the cases --
 
-    def check_popup_opens(self, platform):
+    def check_popup_opens(self, platform, touch=False):
         app = self.start_app(platform)
+        if touch:
+            self.add_touch()
+        invoke = self.touch_popup if touch else self.click_popup
         self.cover()
         notification = self.notify("Behind another window")
-        self.click_popup()
+        invoke()
         self.assert_opened(app, notification)
 
         with self.subTest("minimized"):
@@ -97,7 +135,7 @@ class NotificationActivation(test_shell.RealShell):
             self.vela.command(f"window {app} minimize")
             self.vela.wait_for(lambda s: s.window(app)["minimized"], what="the app minimized")
             notification = self.notify("Minimized")
-            self.click_popup()
+            invoke()
             self.assert_opened(app, notification)
 
         with self.subTest("on another desktop"):
@@ -105,7 +143,7 @@ class NotificationActivation(test_shell.RealShell):
             self.cover()
             self.assertNotEqual(self.vela.state()["focused"], app)
             notification = self.notify("On another desktop")
-            self.click_popup()
+            invoke()
             self.assert_opened(app, notification)
 
         with self.subTest("behind a fullscreen app"):
@@ -113,7 +151,7 @@ class NotificationActivation(test_shell.RealShell):
             self.vela.wait_for(lambda s: s["focused"] == fullscreen and s.window(fullscreen)["fullscreen"],
                                what="a fullscreen app")
             notification = self.notify("Over a fullscreen app")
-            self.click_popup()
+            invoke()
             self.assert_opened(app, notification)
         self.check_desktop()
 
@@ -123,14 +161,163 @@ class NotificationActivation(test_shell.RealShell):
     def test_popup_opens_an_x11_app(self):
         self.check_popup_opens("xcb")
 
-    def check_center_opens(self, platform):
+    def test_tapping_a_popup_opens_a_wayland_app(self):
+        self.check_popup_opens("wayland", touch=True)
+
+    def test_tapping_a_popup_opens_an_x11_app(self):
+        self.check_popup_opens("xcb", touch=True)
+
+    def test_tapping_an_action_button_under_the_pointer(self):
+        app = self.start_app("wayland", "--button")
+        self.cover()
+        self.add_touch()
+        notification = self.notify("Button")
+        self.touch_popup(65, hover=True)
+        self.assert_opened(app, notification, "reply")
+
+    def test_an_ignored_touch_token_leaves_the_keyboard_where_it_was(self):
+        self.start_app("wayland", "--ignore")
+        other = self.cover()
+        self.add_touch()
+        notification = self.notify("Ignore")
+        self.touch_popup()
+        self.vela.wait_for(lambda _: f"closed {notification} 2" in self.app_events(), read_state=False,
+                           what="the ignored action")
+        self.assertIn(f"token {notification}", self.app_events())
+        self.assertIn(f"action {notification} default", self.app_events())
+        self.assertEqual(self.vela.state()["focused"], other)
+
+    def test_an_app_requesting_activation_without_the_touch_token_only_gets_attention(self):
+        app = self.start_app("wayland", "--without-token")
+        other = self.cover()
+        self.add_touch()
+        notification = self.notify("Without a token")
+        self.touch_popup()
+        self.vela.wait_for(lambda _: f"closed {notification} 2" in self.app_events(), read_state=False,
+                           what="the default action")
+        self.assertIn(f"token {notification}", self.app_events())
+        self.vela.wait_for(lambda _: app in self.vela.query("workspaces")["attention"],
+                           read_state=False, what="attention only")
+        self.assertEqual(self.vela.state()["focused"], other)
+
+    def test_a_pointer_enter_during_a_tap_and_a_click_after_it(self):
+        app = self.start_app("wayland")
+        self.cover()
+        self.add_touch()
+        notification = self.notify("With a mouse")
+        x, y = self.popup_point()
+        output = self.vela.state().output
+        self.vela.touch("screen", "down", 0, x, y)
+        time.sleep(0.08)
+        self.vela.input("move", round(x * output["w"]), round(y * output["h"]), "sleep", 100)
+        self.vela.touch("screen", "up", 0)
+        self.assert_opened(app, notification)
+        self.vela.wait_for(lambda s: not self.mapped(s, "vela-notifications"), what="the popup gone")
+        self.cover()
+        notification = self.notify("Mouse alone")
+        self.click_popup()
+        self.assert_opened(app, notification)
+
+    def test_a_click_on_the_desktop_during_a_tap_keeps_the_touch_serial(self):
+        app = self.start_app("wayland")
+        self.cover()
+        self.add_touch()
+        notification = self.notify("While clicking")
+        x, y = self.popup_point()
+        offset = len(self.vela.log_text())
+        self.vela.touch("screen", "down", 0, x, y)
+        time.sleep(0.08)
+        self.vela.input("move", 700, 150, "sleep", 100, "click", "left", "sleep", 100)
+        self.vela.touch("screen", "up", 0)
+        self.assert_opened(app, notification)
+        self.assert_touch_serial(offset)
+
+    def test_swiping_a_touch_popup_sends_only_a_close(self):
+        self.start_app("wayland", "--button")
+        other = self.cover()
+        self.add_touch()
+        notification = self.notify("Swipe")
+        x, y = self.popup_point(65)  # on the action, not the body
+        width = self.vela.state().output["w"]
+        # Cover both consecutive frames and a cancel once the toast has
+        # followed the finger. Qt may report a release after that cancel.
+        for dx, cancel in ((46, False), (-45, False), (170, True), (170, False)):
+            self.vela.touch("screen", "down", 0, x, y)
+            for step in (0.25, 0.6, 1):
+                self.vela.touch("screen", "move", 0, x + dx * step / width, y)
+                if cancel:
+                    time.sleep(0.04)
+            if cancel:
+                self.vela.touch("screen", "cancel")
+            else:
+                self.vela.touch("screen", "up", 0)
+            if dx < 100 or cancel:
+                time.sleep(0.45)
+                self.assertTrue(self.mapped(self.vela.state(), "vela-notifications"))
+                self.assertNotIn("closed ", self.app_events())
+        self.vela.wait_for(lambda _: f"closed {notification} 2" in self.app_events(), read_state=False,
+                           what="a rightward swipe dismissing the popup")
+        self.assertNotIn("action ", self.app_events())
+        self.assertNotIn("token ", self.app_events())
+        self.assertEqual(self.vela.state()["focused"], other)
+
+    def test_finger_and_pointer_both_pause_popup_expiry(self):
+        self.start_app("wayland", "--brief")
+        self.add_touch()
+        self.notify("Pause")
+        x, y = self.popup_point()
+        self.vela.touch("screen", "down", 0, x, y)
+        time.sleep(1.6)
+        self.assertTrue(self.mapped(self.vela.state(), "vela-notifications"))
+        output = self.vela.state().output
+        self.vela.input("move", round(x * output["w"]), round(y * output["h"]), "sleep", 100)
+        self.vela.touch("screen", "cancel")
+        time.sleep(1.6)
+        self.assertTrue(self.mapped(self.vela.state(), "vela-notifications"))
+        self.vela.input("move", 200, 200)
+        self.vela.wait_for(lambda s: not self.mapped(s, "vela-notifications"), what="the timer resumed")
+        self.assertNotIn("action ", self.app_events())
+        self.assertNotIn("token ", self.app_events())
+
+        self.notify("Cancel the last contact")
+        x, y = self.popup_point()
+        self.vela.touch("screen", "down", 0, x, y)
+        self.vela.touch("screen", "cancel")
+        self.vela.wait_for(lambda s: not self.mapped(s, "vela-notifications"), what="the timer after a cancel")
+        self.assertNotIn("action ", self.app_events())
+        self.assertNotIn("token ", self.app_events())
+
+    def test_expiry_waits_for_the_last_finger(self):
+        self.start_app("wayland", "--brief")
+        self.add_touch()
+        self.notify("Two contacts")
+        x, y = self.popup_point(6)  # transparent margin
+        self.vela.touch("screen", "down", 0, x, y)
+        self.vela.touch("screen", "down", 1, x + 0.05, y)
+        self.vela.touch("screen", "up", 0)
+        time.sleep(1.6)
+        self.assertTrue(self.mapped(self.vela.state(), "vela-notifications"))
+        self.vela.touch("screen", "cancel")
+        self.vela.wait_for(lambda s: not self.mapped(s, "vela-notifications"), what="the timer after the last finger")
+        self.assertNotIn("action ", self.app_events())
+
+    def check_center_opens(self, platform, touch=False):
         app = self.start_app(platform)
         self.cover()
         notification = self.notify("In the center")
         with self.input_session() as send:
             _, left, top = self.open_notification_center(send)
-            send("move", left + 145, top + 100, "sleep", 150, "click", "left")
+            if touch:
+                self.add_touch()
+                output = self.vela.state().output
+                offset = len(self.vela.log_text())
+                self.vela.touch("screen", "down", 0, (left + 145) / output["w"], (top + 100) / output["h"])
+                self.vela.touch("screen", "up", 0)
+            else:
+                send("move", left + 145, top + 100, "sleep", 150, "click", "left")
             self.assert_opened(app, notification)
+            if touch:
+                self.assert_touch_serial(offset)
         self.vela.wait_for(lambda s: not self.mapped(s, "vela-notification-center"), timeout=8,
                            what="the notification center closed")
         # The center closing doesn't give the keyboard back to the other app.
@@ -142,6 +329,9 @@ class NotificationActivation(test_shell.RealShell):
 
     def test_center_opens_an_x11_app(self):
         self.check_center_opens("xcb")
+
+    def test_tapping_the_center_opens_a_wayland_app(self):
+        self.check_center_opens("wayland", touch=True)
 
     def test_a_click_opens_an_x11_app_once(self):
         """Neither a notification nor an old click lets it take the focus."""

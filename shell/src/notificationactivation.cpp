@@ -12,6 +12,7 @@
 #include <QDBusPendingReply>
 #include <QGuiApplication>
 #include <QLocalSocket>
+#include <QMouseEvent>
 #include <QTimer>
 #include <QWindow>
 #include <QtDebug>
@@ -45,7 +46,7 @@ public:
         }
     }
 
-    void requestToken(QWindow* clicked)
+    void requestToken(QWindow* clicked, uint touchSerial)
     {
         auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
         if (!wayland || !wayland->lastInputSeat() || !clicked || !m_activation->isActive()) {
@@ -53,8 +54,17 @@ public:
             return;
         }
         // The click's, now: another may come before the surface does.
-        const uint serial = wayland->lastInputSerial();
         wl_seat* seat = wayland->lastInputSeat();
+        if (touchSerial) {
+            // A native touch on a popup leaves both pointer and keyboard
+            // where they are. Ask with the touch serial alone: wlroots
+            // rejects a source surface that has neither kind of focus.
+            init(m_activation->get_activation_token());
+            set_serial(touchSerial, seat);
+            commit();
+            return;
+        }
+        const uint serial = wayland->lastInputSerial();
         SurfaceWatch* watch = SurfaceWatch::get(clicked);
         if (wl_surface* surface = watch->surface()) {
             // Queue the token synchronously while the pointer is still on the
@@ -170,11 +180,57 @@ NotificationActivation::~NotificationActivation()
     }
 }
 
+void NotificationActivation::watch(QWindow* window, bool popups)
+{
+    if (popups) {
+        m_popups = window;
+    }
+    window->installEventFilter(this);
+}
+
+// Observe the window before Quick turns a touch into a click, including
+// clicks on action buttons, whose clicked() carries no device.
+bool NotificationActivation::eventFilter(QObject* window, QEvent* event)
+{
+    Input& input = window == m_popups ? m_popupInput : m_centerInput;
+    switch (event->type()) {
+    case QEvent::TouchBegin: {
+        // A click in another shell window changes lastInputSerial even
+        // when this finger has not lifted. Keep the original down serial.
+        auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+        input.touchSerial = wayland ? wayland->lastInputSerial() : 0;
+        input.fromTouch = true;
+        break;
+    }
+    case QEvent::TouchUpdate:
+    case QEvent::TouchEnd: input.fromTouch = true; break;
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick:
+    case QEvent::MouseButtonRelease:
+        input.fromTouch =
+            static_cast<QMouseEvent*>(event)->pointingDevice()->type() == QInputDevice::DeviceType::TouchScreen;
+        break;
+    case QEvent::KeyPress: input.fromTouch = false; break;
+    case QEvent::TouchCancel:
+    case QEvent::Hide: input = {}; break;
+    default: break;
+    }
+    // TouchEnd is the last contact on this window, even over different
+    // buttons. A PointHandler on the stack would only follow the first.
+    if (window == m_popups
+        && (event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchEnd
+            || event->type() == QEvent::TouchCancel || event->type() == QEvent::Hide)) {
+        window->setProperty("touching", event->type() == QEvent::TouchBegin);
+    }
+    return false;
+}
+
 void NotificationActivation::prepare(
     const QString& sender, QWindow* clicked, std::function<void(const QString& token)> done)
 {
     auto* click = new Click(this, std::move(done));
-    click->requestToken(clicked);
+    const Input& input = clicked == m_popups ? m_popupInput : m_centerInput;
+    click->requestToken(clicked, input.fromTouch ? input.touchSerial : 0);
     click->requestX11(sender);
 }
 

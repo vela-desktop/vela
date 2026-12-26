@@ -186,6 +186,39 @@ Item {
             compare(invoked.count, 2, "Close invokes nothing")
         }
 
+        function test_toast_swipe() {
+            const t = toast()
+            const invoked = createTemporaryObject(spy, root, { target: t, signalName: "invoked" })
+            const dismissed = createTemporaryObject(spy, root, { target: t, signalName: "dismissed" })
+            tryCompare(t.transform[0], "x", 0, 5000)
+            const finger = touchEvent(root)
+            for (const distance of [50, -45, 170]) {
+                finger.press(0, root, 120, 45).commit()
+                for (const step of [0.25, 0.6, 1])
+                    finger.move(0, root, 120 + step * distance, 45).commit()
+                compare(dismissed.count, 0)
+                finger.release(0, root, 120 + distance, 45).commit()
+                compare(invoked.count, 0)
+                if (distance < 100)
+                    tryCompare(t.transform[0], "x", 0, 5000)
+            }
+            compare(dismissed.count, 1)
+        }
+
+        function test_touch_on_an_invisible_close_button_opens_the_notification() {
+            const t = toast()
+            const invoked = createTemporaryObject(spy, root, { target: t, signalName: "invoked" })
+            const dismissed = createTemporaryObject(spy, root, { target: t, signalName: "dismissed" })
+            tryCompare(t.transform[0], "x", 0, 5000)
+            const close = findButton(t, "", "Close")
+            compare(close.opacity, 0)
+            const finger = touchEvent(t)
+            finger.press(0, close, 12, 12).commit()
+            finger.release(0, close, 12, 12).commit()
+            compare(invoked.count, 1)
+            compare(dismissed.count, 0)
+        }
+
         function test_toast_texts() {
             const t = toast({ body: "" })
             const texts = textsOf(t)

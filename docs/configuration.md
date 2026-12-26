@@ -258,13 +258,14 @@ The shell's own choices (wallpaper, accent, mode, taskbar, Start, desktop) are i
 An already-running app cannot raise a background window merely because a
 message arrived. This applies with ordinary windows and fullscreen games.
 Wayland activation requires a single-use token issued with a valid seat input
-serial and the keyboard-focused source surface. A valid grant can be passed
-to another app even after its launcher closes. Legacy X11 activation requests
+serial and, outside the panel cases below, the keyboard-focused source surface.
+A valid grant can be passed to another app even after its launcher closes.
+Legacy X11 activation requests
 carry no such grant, so only the foreground window and its transients may
 request focus while another surface has the keyboard; minimized windows and
 windows on another desktop stay where they are.
 
-Clicking a notification or one of its buttons, in its popup or in the
+Clicking or tapping a notification or one of its buttons, in its popup or in the
 notification center, lets the app that sent it come to the front, also when its
 window is minimized, on another desktop or behind a fullscreen app. Whether it
 does is the app's choice: it must offer the action and raise its window. The
@@ -275,9 +276,12 @@ the click:
   the `ActivationToken` signal of the notification specification. The popups
   never take the keyboard, so a token is also valid when it carries the serial
   of the last button press and names the layer surface under the pointer.
-  Ordinary windows don't get this exception: an app could otherwise raise
-  itself because the pointer happens to be over it. An app or toolkit that
-  ignores the signal still only asks for attention.
+  A native tap leaves the pointer in place. In that case the panel's client
+  can request one token with the seat and the touch-down serial alone, within
+  two seconds of lifting the finger. A later panel touch replaces this grant.
+  Cancellation gives none, and locking the screen clears it. Ordinary windows
+  get neither exception. An app or toolkit that ignores the signal still
+  only asks for attention.
 - **X11.** The shell names the sender's process to the compositor
   (`allow-activation <pid>` on the command socket). The next activation request
   from a window of that process, as the X server reports it, is approved, once

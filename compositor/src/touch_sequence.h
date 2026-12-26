@@ -30,6 +30,8 @@ struct vela_touch_finger {
     // On wl_touch (§5.3). touch.c keeps there its surface's origin in the
     // layout and its density, updated for later motion.
     bool native;
+    uint32_t tap_serial; // native panel down, until the finger leaves the tap tolerance
+    double down_x, down_y;
     double origin_x, origin_y, density;
     // Reaches nobody any more: cancelled, or its sequence taken back. It is
     // still tracked until it lifts.

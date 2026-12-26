@@ -34,6 +34,7 @@ struct World {
     bool allowSwipe = true;
     enum vela_touch_edge edge = VELA_EDGE_COUNT;
     std::vector<uint32_t> times;
+    std::vector<uint32_t> releasedSerials;
     bool sameTarget = true;
     bool locked = false;
     bool timers = true; // arm_release() succeeds
@@ -68,6 +69,9 @@ struct World {
             .show_cursor = [](void *data) { static_cast<World *>(data)->record("show"); },
             .native_down =
                 [](void *data, vela_touch_finger *finger, uint32_t t) {
+                    if (static_cast<World *>(data)->shell) {
+                        finger->tap_serial = t;
+                    }
                     static_cast<World *>(data)->times.push_back(t);
                     static_cast<World *>(data)->record("native-down " + std::to_string(finger->seat_id));
                 },
@@ -78,6 +82,7 @@ struct World {
                 },
             .native_up =
                 [](void *data, vela_touch_finger *finger, uint32_t t) {
+                    static_cast<World *>(data)->releasedSerials.push_back(finger->tap_serial);
                     static_cast<World *>(data)->times.push_back(t);
                     static_cast<World *>(data)->record("native-up " + std::to_string(finger->seat_id));
                 },
@@ -827,6 +832,23 @@ TEST(TouchSequence, NativeFingersAreTheirOwnPoints)
         w.take(), (Log { "hide", "native-down 0", "native-down 1", "native-motion 0", "native-up 0", "native-up 1" }));
     EXPECT_FALSE(w.screen.active);
     EXPECT_FALSE(vela_touch_sequence_ring_wanted(&w.screen, false));
+}
+
+TEST(TouchSequence, OnlyAPanelTapKeepsItsDownSerial)
+{
+    World w;
+    w.route = VELA_TOUCH_ROUTE_NATIVE;
+    w.shell = true;
+    w.down(1, 100, 100, 1000);
+    w.down(2, 140, 100, 1010);
+    w.move(1, 108, 100, 1020);
+    w.move(2, 134, 106, 1030);
+    w.move(2, 140, 100, 1040);
+    w.up(1, 1050);
+    w.up(2, 1060);
+    w.down(3, 100, 100, 2000);
+    vela_touch_sequence_cancel(&w.core, &w.screen, 3, 2020);
+    EXPECT_EQ(w.releasedSerials, (std::vector<uint32_t> { 1000, 0 }));
 }
 
 TEST(TouchSequence, NativeSecondFingerOffATouchSurfaceReachesNobody)

@@ -6,6 +6,7 @@
 #include "touch_feedback.h"
 #include "touch_sequence.h"
 
+#include "activation.h"
 #include "alloc/alloc.h"
 #include "config.h"
 #include "decoration.h"
@@ -573,7 +574,13 @@ static void op_native_down(void *data, struct vela_touch_finger *finger, uint32_
     finger->origin_y = finger->ly - hit->sy / finger->density;
     // A popup grab gets first refusal. Focusing the window underneath it
     // first would dismiss the popup and also deliver the same touch there.
-    if (wlr_seat_touch_notify_down(server->seat, hit->surface, time_msec, finger->seat_id, hit->sx, hit->sy)) {
+    uint32_t serial =
+        wlr_seat_touch_notify_down(server->seat, hit->surface, time_msec, finger->seat_id, hit->sx, hit->sy);
+    if (serial) {
+        const struct vela_owner *owner = hit->owner;
+        if (owner && owner->kind == VELA_OWNER_LAYER) {
+            finger->tap_serial = serial;
+        }
         focus_touched(touch, hit);
     } else {
         finger->ignored = true;
@@ -618,6 +625,10 @@ static void op_native_up(void *data, struct vela_touch_finger *finger, uint32_t 
 {
     struct vela_touch *touch = data;
     struct wlr_seat *seat = touch->server->seat;
+    struct wlr_touch_point *point = wlr_seat_touch_get_point(seat, finger->seat_id);
+    if (finger->tap_serial && !seat->drag && point && point->surface && point->surface->mapped) {
+        vela_activation_grant_touch(touch->server, point->surface, finger->tap_serial);
+    }
     // An app-local drag can have no data source. Finish its grab here:
     // wlroots' touch drop path expects a transfer to finish.
     if (seat->drag && seat->drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH

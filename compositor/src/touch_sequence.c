@@ -337,6 +337,8 @@ void vela_touch_sequence_interrupt_gesture(
 static void native_down(struct vela_touch_core *core, struct vela_touch_finger *finger, uint32_t time_msec)
 {
     finger->native = true;
+    finger->down_x = finger->lx;
+    finger->down_y = finger->ly;
     core->ops.native_down(core->ops.data, finger, time_msec);
 }
 
@@ -633,6 +635,9 @@ void vela_touch_sequence_motion(struct vela_touch_core *core, struct vela_touch_
     }
     finger->lx = lx;
     finger->ly = ly;
+    if (finger->tap_serial && hypot(lx - finger->down_x, ly - finger->down_y) > sequence->settings.tolerance) {
+        finger->tap_serial = 0;
+    }
     if (swipe_motion(core, sequence, time_msec)) {
         if (sequence->pair && !finger->ignored) {
             // A failed three-finger swipe must not become a two-finger tap.

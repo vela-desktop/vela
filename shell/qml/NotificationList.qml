@@ -73,6 +73,7 @@ ListView {
         // Passive right-click handling works across child controls
         // without changing their left-button actions.
         TapHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
             acceptedButtons: Qt.RightButton
             onTapped: list.dismissed(item.notificationId)
         }
