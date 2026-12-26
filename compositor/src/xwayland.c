@@ -605,7 +605,7 @@ static void handle_unmanaged_map(struct wl_listener *listener, void *data)
     // override-redirect window must never take focus while locked, over a
     // modal layer or system prompt, or from a non-XWayland client.
     struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
-    if (!menu->x11->below && !server->locked && !vela_focus_modal_layer(server) && !vela_views_system_prompt(server)
+    if (!menu->x11->below && !server->locked && !vela_focus_is_modal(server) && !vela_views_system_prompt(server)
         && focused && wlr_xwayland_surface_try_from_wlr_surface(focused)
         && wlr_xwayland_surface_override_redirect_wants_focus(menu->x11)) {
         vela_input_keyboard_enter(server->input, menu->x11->surface);

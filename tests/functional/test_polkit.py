@@ -438,6 +438,98 @@ class PromptLosesItsOutput(unittest.TestCase):
         self.assertEqual(prompt.wait_exit(), 0)
 
 
+class KeyboardWithoutTheDialog(unittest.TestCase):
+    """While the dialog changes output the keyboard goes to nobody: what the
+    user is typing is a password. SIGSTOP keeps the prompt from showing it
+    again, and the wait as long as the test needs."""
+
+    def setUp(self):
+        self.bus = PrivateBus()
+        self.vela = Session(env={"DBUS_SESSION_BUS_ADDRESS": self.bus.start()})
+        self.addCleanup(self.bus.stop)
+        self.vela.start()
+        self.addCleanup(self.vela.stop)
+        self.vela.input = self.enterContext(self.vela.input_session())
+        self.app_log = self.vela.next_client_log()
+        self.window = self.vela.open_window(command=[tool("vela-pattern"), "--log-keys", "400", "300"])
+        self.vela.wait_for(lambda s: s["focused"] == self.window, what="the window with the keyboard")
+        self.prompt = Prompt(self.vela)
+        self.addCleanup(self.resume)
+
+    def resume(self):
+        if self.prompt.process.poll() is None:
+            self.prompt.process.send_signal(signal.SIGCONT)
+
+    def keys(self):
+        with open(self.app_log, encoding="utf-8", errors="replace") as log_file:
+            return re.findall(r"key \d+ 1$", log_file.read(), re.M)
+
+    def lose_the_dialog(self, spare):
+        if spare:
+            self.vela.command("test-output add 1920x1080")
+            self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
+        output = layer(self.prompt.show(), "vela-polkit")["output"]
+        self.vela.input("sleep", KEYMAP_PAUSE, "type", PASSWORD[:4], "sleep", "80")
+        self.prompt.process.send_signal(signal.SIGSTOP)
+        self.vela.command(f"test-output remove {output}")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == (1 if spare else 0) and layer(s, "vela-polkit") is None,
+                           what="the dialog gone with its output")
+
+    def answer(self):
+        """The dialog is back, with the four letters typed before."""
+        self.vela.wait_for(dialog_shown, what="the dialog back")
+        type_and_enter(self.vela, PASSWORD[4:])
+        self.assertEqual(self.prompt.read_line(), "response " + PASSWORD)
+        self.assertEqual(self.keys(), [])
+        self.prompt.send("done")
+        self.assertEqual(self.prompt.wait_exit(), 0)
+        # Only now is it the window's again, with the shortcuts.
+        self.vela.wait_for(lambda s: s["focused"] == self.window, what="the window with the keyboard again")
+        self.vela.input("type", "x", "sleep", "80")
+        self.assertEqual(len(self.keys()), 1)
+
+    def test_no_window_gets_keys_while_the_dialog_moves(self):
+        self.lose_the_dialog(spare=True)
+        self.vela.input("type", "secret", "sleep", "80")
+        # Nor one that opens now or is clicked, and shortcuts stay off.
+        other = self.vela.open_window(command=[tool("vela-pattern"), "--log-keys", "300", "200"])
+        self.vela.input("type", "secret", "sleep", "40", "key", "super+Left", "sleep", "80")
+        state = self.vela.state()
+        self.assertIsNone(state["focused"])
+        self.assertIsNone(state.window(other)["snap"])
+        self.vela.close_window(other)
+        self.resume()
+        self.answer()
+
+    def test_no_window_gets_keys_without_outputs(self):
+        self.lose_the_dialog(spare=False)
+        # Longer than the limit there is with an output.
+        time.sleep(2.5)
+        self.vela.input("type", "secret", "sleep", "80")
+        self.assertEqual(self.keys(), [])
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 1, what="an output back")
+        self.vela.input("type", "secret", "sleep", "80")
+        self.assertEqual(self.keys(), [])
+        self.resume()
+        self.answer()
+
+    def test_the_keyboard_comes_back_if_the_prompt_ends(self):
+        self.lose_the_dialog(spare=True)
+        self.prompt.process.kill()
+        self.prompt.process.wait()
+        self.vela.wait_for(lambda s: s["focused"] == self.window, timeout=1, what="the window with the keyboard")
+        self.vela.input("type", "x", "sleep", "80")
+        self.assertEqual(len(self.keys()), 1)
+
+    def test_the_keyboard_comes_back_if_the_dialog_does_not(self):
+        self.lose_the_dialog(spare=True)
+        self.assertIsNone(self.vela.state()["focused"])
+        self.vela.wait_for(lambda s: s["focused"] == self.window, timeout=4, what="the window with the keyboard")
+        self.vela.input("type", "x", "sleep", "80")
+        self.assertEqual(len(self.keys()), 1)
+
+
 class PromptOnTwoOutputs(unittest.TestCase):
     def test_dialog_under_the_pointer_and_veils_elsewhere(self):
         with PrivateBus() as bus, Session(scale="HEADLESS-1=1,HEADLESS-2=1",

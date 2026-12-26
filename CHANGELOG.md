@@ -11,9 +11,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 ## Unreleased
 
 - Unplugging or disabling the monitor that shows the authentication dialog, or
-  closing a laptop's lid over it, no longer loses it. The dialog moves to another monitor, or waits for one, with what you had
-  typed. Before, it disappeared, the app kept waiting and later requests queued
-  behind it.
+  closing a laptop's lid over it, no longer loses it. The dialog moves to
+  another monitor, or waits for one, with what you had typed. Before, it
+  disappeared, the app kept waiting and later requests queued behind it. What
+  you type while it moves reaches no window.
 
 - Steam, SDL games and media players can keep the screen on and prevent
   automatic locking through `org.freedesktop.ScreenSaver`. Closing the app

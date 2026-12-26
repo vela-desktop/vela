@@ -716,7 +716,7 @@ static void handle_swipe_begin(struct wl_listener *listener, void *data)
     input->swipe.action = event->fingers == 3 ? input->three_fingers
         : event->fingers == 4                 ? input->four_fingers
                                               : VELA_SWIPE_NONE;
-    input->swipe.ours = input->swipe.action != VELA_SWIPE_NONE && !server->locked && !vela_focus_modal_layer(server)
+    input->swipe.ours = input->swipe.action != VELA_SWIPE_NONE && !server->locked && !vela_focus_is_modal(server)
         && !vela_input_shortcuts_inhibited(input);
     if (!input->swipe.ours) {
         wlr_pointer_gestures_v1_send_swipe_begin(input->gestures, server->seat, event->time_msec, event->fingers);
@@ -947,6 +947,9 @@ static bool popup_grab_authorized(struct vela_server *server, struct wl_client *
     if (modal) {
         return modal->wlr->surface->resource && wl_resource_get_client(modal->wlr->surface->resource) == grab_client;
     }
+    if (vela_focus_modal_held(server)) {
+        return false;
+    }
     struct vela_view *prompt = vela_views_system_prompt(server);
     if (prompt) {
         struct wlr_surface *ps = vela_view_surface(prompt);
@@ -1070,6 +1073,8 @@ void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *sur
         if (!surface || !wlr_session_lock_surface_v1_try_from_wlr_surface(surface)) {
             return;
         }
+    } else if (vela_focus_modal_held(server) && surface && !wlr_layer_surface_v1_try_from_wlr_surface(surface)) {
+        return; // the polkit dialog is changing output: no window in the meantime
     }
 
     const bool privileged = surface_is_privileged_focus(server, surface);
