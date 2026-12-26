@@ -1279,6 +1279,59 @@ private slots:
         QSKIP("No second mounted filesystem available");
     }
 
+    void desktopCompression()
+    {
+        using namespace vela::files;
+        using namespace vela::files::removal;
+        const auto location = path("Desktop");
+        const auto source = location + "/-note.txt";
+        write(source, "source");
+        const auto keys = QStringList { entryKey(source) };
+        TransferRequest request;
+        for (auto format : { "zip", "7z", "tar" }) {
+            const auto args = transferArguments(TransferAction::Compress, location, { source }, format, keys);
+            QVERIFY(parseTransferArguments(args, &request));
+            QCOMPARE(request.format, QString::fromLatin1(format));
+            QCOMPARE(request.action, TransferAction::Compress);
+            QCOMPARE(request.sourceKeys, keys);
+            QCOMPARE(request.sources, QStringList { source });
+            QVERIFY(!parseTransferArguments(args.mid(0, args.size() - 1), &request));
+            auto wrong = args;
+            wrong[2] = location + "/another";
+            QVERIFY(!parseTransferArguments(wrong, &request));
+        }
+        QVERIFY(transferArguments(TransferAction::Compress, location, { source }, "zip", {}).isEmpty());
+        QVERIFY(transferArguments(TransferAction::Compress, location, { source }, "other", keys).isEmpty());
+
+        const auto previous = qgetenv("WAYLAND_DISPLAY");
+        const auto restore = qScopeGuard([&] { qputenv("WAYLAND_DISPLAY", previous); });
+        const QByteArray display = "archive-" + QFileInfo(m_dir->path()).fileName().toUtf8();
+        qputenv("WAYLAND_DISPLAY", display);
+        QLocalServer server;
+        server.setSocketOptions(QLocalServer::UserAccessOption);
+        QVERIFY(server.listen(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/vela-shell-"
+            + QString::fromUtf8(display) + ".sock"));
+        const auto output = location + "/-note.tar";
+        m_ops->compressFromDesktop(request.sources, request.format, request.sourceKeys);
+        QCOMPARE(m_ops->activeJobCount(), 1);
+        QVERIFY(!server.hasPendingConnections());
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto* socket = server.nextPendingConnection();
+        QTRY_VERIFY(socket->canReadLine());
+        const auto message = socket->readLine();
+        QVERIFY(message.startsWith("desktop-transfer-undo "));
+        const auto object = QJsonDocument::fromJson(message.mid(sizeof("desktop-transfer-undo ") - 1)).object();
+        QVERIFY(QFileInfo(output).size() > 0);
+        QCOMPARE(object["selectKey"].toString(), entryKey(output));
+        QCOMPARE(object["entries"].toObject()[output].toString(), publication(output).undo);
+        QVERIFY(QFile::rename(source, location + "/old"));
+        write(source, "new");
+        m_ops->compressFromDesktop(request.sources, request.format, request.sourceKeys);
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(!server.hasPendingConnections());
+        QVERIFY(!QFileInfo::exists(location + "/-note (2).tar"));
+    }
+
     void desktopUndoReportsCommittedConflictNames()
     {
         const QString original = path("in/note.txt");
@@ -3934,10 +3987,66 @@ private slots:
         QCOMPARE(read(path("b/two (2).txt")), QByteArray("new2"));
     }
 
+    void shortcutOwnership_data()
+    {
+        QTest::addColumn<QString>("what");
+        for (auto what : { "batch", "new", "paste" }) {
+            QTest::newRow(what) << QString::fromLatin1(what);
+        }
+    }
+
+    void shortcutOwnership()
+    {
+        QFETCH(QString, what);
+        const auto first = path("source/note.txt");
+        const auto folder = what == "paste" ? path("dest") : path("source");
+        write(first, "source");
+        if (what == "paste") {
+            QVERIFY(QDir().mkdir(folder));
+        }
+        QString originalKey;
+        QString shortcut;
+        auto replace = [&] {
+            for (const auto& file : QDir(folder).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot)) {
+                if (file.isSymLink()) {
+                    shortcut = file.absoluteFilePath();
+                    originalKey = vela::files::removal::entryKey(shortcut);
+                    QVERIFY(QFile::remove(shortcut));
+                    write(shortcut + "/mine", "later");
+                    return;
+                }
+            }
+            QFAIL("no link");
+        };
+        QSignalSpy created(m_ops, &FileOps::created);
+        if (what == "batch") {
+            // The second shortcut exceeds NAME_MAX. A competing writer
+            // saves into the first name while the error is displayed.
+            const auto second = path("source/") + QString(254, u'x');
+            write(second, "also here");
+            connect(m_ops, &FileOps::failed, this, replace, Qt::SingleShotConnection);
+            m_ops->createLinks({ first, second });
+        } else {
+            connect(m_ops, &FileOps::undoChanged, this, replace, Qt::SingleShotConnection);
+            if (what == "paste") {
+                m_ops->copy({ first });
+                m_ops->pasteLinks(folder);
+            } else {
+                m_ops->createLinks({ first });
+            }
+        }
+        QVERIFY(!originalKey.isEmpty());
+        QCOMPARE(created.size(), 1);
+        m_ops->undo();
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QCOMPARE(read(shortcut + "/mine"), QByteArray("later"));
+        QCOMPARE(created.first().at(3).toString(), originalKey);
+    }
+
     void archivePublishedOnce_data()
     {
         QTest::addColumn<QString>("what");
-        for (auto what : { "success", "failure", "cancel", "parent" }) {
+        for (auto what : { "success", "failure", "cancel", "parent", "source" }) {
             QTest::newRow(what) << QString::fromLatin1(what);
         }
     }
@@ -3967,7 +4076,10 @@ private slots:
             QVERIFY(QFile::rename(output, path("reserved")));
         }
         write(output, "external save");
-        if (what == "failure") {
+        if (what == "source") {
+            QVERIFY(QFile::rename(input, path("previous")));
+            write(input, "unrelated");
+        } else if (what == "failure") {
             QVERIFY(QFile::remove(input));
         } else if (what == "cancel") {
             m_ops->cancelJob(m_ops->jobs().constLast().toMap().value("id").toInt());

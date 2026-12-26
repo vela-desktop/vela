@@ -101,7 +101,7 @@ Identity identify(const QString& path);
 
 // The payload and its .trashinfo form one choice. Keep the pair
 // across both worker queues and the interval before Undo.
-QList<Target> binTargets(const QStringList& paths, const QVariant& snapshot, bool restore);
+QList<Target> commandTargets(const QStringList& paths, const QVariant& snapshot, bool restore);
 bool removeRecord(const Target& source);
 struct BinEntry {
     QString path;

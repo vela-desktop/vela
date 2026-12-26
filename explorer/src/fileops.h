@@ -94,9 +94,11 @@ public:
         const QStringList& paths, const QVariant& snapshot = {}); // files in …/Trash/files
     Q_INVOKABLE QString originalLocation(const QString& trashedPath) const;
 
-    Q_INVOKABLE void compress(const QStringList& paths, const QString& format, const QString& request = {});
+    Q_INVOKABLE void compress(
+        const QStringList& paths, const QString& format, const QString& request = {}, const QVariant& snapshot = {});
+    void compressFromDesktop(const QStringList& paths, const QString& format, const QStringList& keys);
     Q_INVOKABLE bool isArchive(const QString& path) const;
-    Q_INVOKABLE void extractAll(const QString& path, const QString& request = {});
+    Q_INVOKABLE void extractAll(const QString& path, const QString& request = {}, const QVariant& snapshot = {});
 
     Q_INVOKABLE void undo();
     QString undoToken() const { return QString::number(m_undoRevision); }
@@ -122,7 +124,7 @@ public:
     // Shortcuts (links.h): "Create shortcut" puts them next to the originals
     // (or on the desktop, when that isn't writable); "Paste shortcut" creates
     // here those of the files on the clipboard.
-    Q_INVOKABLE void createLinks(const QStringList& paths, const QString& request = {});
+    Q_INVOKABLE void createLinks(const QStringList& paths, const QString& request = {}, const QVariant& snapshot = {});
     Q_INVOKABLE void pasteLinks(const QString& directory, const QString& request = {}, const QString& directoryId = {});
     Q_INVOKABLE bool isLink(const QString& path) const;
     Q_INVOKABLE QString linkTarget(const QString& path) const;
@@ -223,7 +225,9 @@ private:
 
     void publishJob(int id, bool snapshot = false) const;
     void publishRemoved(int id) const;
-    void pushUndo(UndoStep step);
+    void makeLinks(const QList<vela::files::removal::Target>& sources, const std::shared_ptr<const Destination>& chosen,
+        const QString& request);
+    void pushUndo(UndoStep step, bool fromDesktop = false, const QString& selectKey = {});
     QString documentCreated(const QString& path, const QString& request, const vela::files::removal::Publication& item);
     void startTransfer(Transfer transfer, const QString& policy);
     void requestTransfer(Transfer transfer);
@@ -232,10 +236,13 @@ private:
     void dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop,
         const QString& request, const QString& directoryId = {});
     void sendShellFileDialog(const QByteArray& action, const QStringList& paths, const QString& directoryId = {});
+    void startCompression(const QStringList& paths, const QString& format, const QString& request,
+        const QStringList& keys, bool fromDesktop);
     // Both archive operations publish a staged result on success.
     void runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments,
         const std::shared_ptr<const Destination>& destination, const QString& output, const QString& current,
-        const QString& undoLabel, const QString& failure, bool extracting, const QString& request);
+        const QString& undoLabel, const QString& failure, bool extracting, const QString& request,
+        const QStringList& keys, bool fromDesktop = false);
     std::shared_ptr<Job> createJob(const QString& title, const QString& doneTitle, const QStringList& sources = {},
         const QString& destination = {});
     void updateJob(int id, qint64 done, qint64 total, const QString& current, bool finished, const QString& error);

@@ -3,6 +3,7 @@
 
 #include "processlaunch.h"
 #include "fileops.h"
+#include "../../common/filetransferrequest.h"
 #include "newitem.h"
 #include "permanentremoval.h"
 #include "../../common/executablefile.h"
@@ -1265,6 +1266,41 @@ struct FileOps::Destination {
             == 0;
     }
 
+    vela::files::removal::Publication shortcut(const QString& path, const QString& target) const
+    {
+        using namespace vela::files::removal;
+        const auto owner = directoryObject(fd);
+        const QByteArray source = QFile::encodeName(QFileInfo(target).absoluteFilePath());
+        const auto temporary = vela::files::temporaryName(path);
+        const auto temp = QFile::encodeName(QFileInfo(temporary).fileName());
+        if (!matches() || ::symlinkat(source.constData(), fd, temp.constData()) != 0) {
+            return {};
+        }
+        // symlinkat returns no handle. Pin and verify the private name
+        // before publication. Undo must never adopt the next occupant.
+        const int pin = ::openat(fd, temp.constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
+        if (pin < 0) {
+            return {};
+        }
+        const auto closeLink = qScopeGuard([pin] { ::close(pin); });
+        QByteArray bytes(source.size() + 1, Qt::Uninitialized);
+        if (::readlinkat(pin, "", bytes.data(), bytes.size()) != source.size() || !bytes.startsWith(source)) {
+            return {};
+        }
+        if (!publish(temporary, path, RENAME_NOREPLACE)) {
+            const auto held = identify(pin, owner);
+            if (held.valid() && identify(QDir(anchored()).filePath(QFile::decodeName(temp))) == held) {
+                ::unlinkat(fd, temp.constData(), 0);
+            }
+            return {};
+        }
+        const auto item = publication(path);
+        if (!item.identity.valid() || item.identity != identify(pin, owner)) {
+            return {};
+        }
+        return item;
+    }
+
     const QString directory;
     const QByteArray bytes;
     const int fd;
@@ -2382,23 +2418,7 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                     return;
                 }
                 if (recordUndo && (!step.moves.isEmpty() || !step.created.isEmpty())) {
-                    self->pushUndo(step);
-                    if (fromDesktop) {
-                        QJsonArray moves;
-                        for (const auto& [current, original] : step.moves) {
-                            moves.append(QJsonArray { current, original });
-                        }
-                        QJsonObject entries;
-                        for (auto it = step.entries.cbegin(); it != step.entries.cend(); ++it) {
-                            entries.insert(it.key(), it.value());
-                        }
-                        QJsonObject payload { { QStringLiteral("entries"), entries },
-                            { QStringLiteral("label"), step.label }, { QStringLiteral("moves"), moves },
-                            { QStringLiteral("created"), QJsonArray::fromStringList(step.created) } };
-                        // Report only committed operations, including the
-                        // successful subset of a later failed transfer.
-                        sendToShell("desktop-transfer-undo " + QJsonDocument(payload).toJson(QJsonDocument::Compact));
-                    }
+                    self->pushUndo(step, fromDesktop);
                 }
                 if (!firstArrived.isEmpty()) {
                     emit self->created(firstArrived, false, request, arrivalKey);
@@ -2762,7 +2782,7 @@ QVariantMap FileOps::rename(const QString& path, const QString& newName, const Q
 
 void FileOps::trash(const QStringList& paths, const QVariant& snapshot)
 {
-    const auto targets = vela::files::removal::binTargets(paths, snapshot, false);
+    const auto targets = vela::files::removal::commandTargets(paths, snapshot, false);
     if (targets.isEmpty()) {
         return;
     }
@@ -2997,7 +3017,7 @@ QString FileOps::originalLocation(const QString& trashedPath) const
 
 void FileOps::restoreFromTrash(const QStringList& paths, const QVariant& snapshot)
 {
-    const auto targets = vela::files::removal::binTargets(paths, snapshot, true);
+    const auto targets = vela::files::removal::commandTargets(paths, snapshot, true);
     if (targets.isEmpty()) {
         return;
     }
@@ -3073,9 +3093,31 @@ void FileOps::restoreFromTrash(const QStringList& paths, const QVariant& snapsho
 
 // -------------------------------------------------------- compressing --
 
-void FileOps::compress(const QStringList& paths, const QString& format, const QString& request)
+static QStringList archiveKeys(const QStringList& paths, const QVariant& snapshot)
 {
-    if (paths.isEmpty() || (format != "tar" && format != "zip" && format != "7z")) {
+    using namespace vela::files::removal;
+    QStringList keys;
+    for (const auto& source : commandTargets(paths, snapshot, false)) {
+        keys.append(entryKey(source.identity));
+    }
+    return keys;
+}
+
+void FileOps::compress(
+    const QStringList& paths, const QString& format, const QString& request, const QVariant& snapshot)
+{
+    startCompression(paths, format, request, archiveKeys(paths, snapshot), false);
+}
+
+void FileOps::compressFromDesktop(const QStringList& paths, const QString& format, const QStringList& keys)
+{
+    startCompression(paths, format, {}, keys, true);
+}
+
+void FileOps::startCompression(
+    const QStringList& paths, const QString& format, const QString& request, const QStringList& keys, bool fromDesktop)
+{
+    if (paths.isEmpty() || !vela::files::archiveFormat(format)) {
         return;
     }
     const QFileInfo first(paths.first());
@@ -3118,7 +3160,8 @@ void FileOps::compress(const QStringList& paths, const QString& format, const QS
         QCoreApplication::translate("Files", "Compressed to %1").arg(archiveName), paths, directory);
     runArchiveJob(job, arguments, destination, archivePath, archiveName,
         QCoreApplication::translate("Files", "Compress"),
-        QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(archiveName), false, request);
+        QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(archiveName), false, request, keys,
+        fromDesktop);
 }
 
 bool FileOps::isArchive(const QString& path) const
@@ -3130,8 +3173,9 @@ bool FileOps::isArchive(const QString& path) const
         [&](const QString& s) { return path.endsWith(s, Qt::CaseInsensitive); });
 }
 
-void FileOps::extractAll(const QString& path, const QString& request)
+void FileOps::extractAll(const QString& path, const QString& request, const QVariant& snapshot)
 {
+    const auto keys = archiveKeys({ path }, snapshot);
     // "Extract all": into a folder named after the archive, next to it.
     const QFileInfo info(path);
     QString base = info.fileName();
@@ -3154,12 +3198,13 @@ void FileOps::extractAll(const QString& path, const QString& request)
         QCoreApplication::translate("Files", "Extracted %1").arg(info.fileName()), { path }, target);
     runArchiveJob(job, { QStringLiteral("-xf"), info.absoluteFilePath() }, destination, target, info.fileName(),
         QCoreApplication::translate("Files", "Extract"),
-        QCoreApplication::translate("Files", "Couldn't extract \"%1\".").arg(info.fileName()), true, request);
+        QCoreApplication::translate("Files", "Couldn't extract \"%1\".").arg(info.fileName()), true, request, keys);
 }
 
 void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments,
     const std::shared_ptr<const Destination>& destination, const QString& output, const QString& current,
-    const QString& undoLabel, const QString& failure, bool extracting, const QString& request)
+    const QString& undoLabel, const QString& failure, bool extracting, const QString& request, const QStringList& keys,
+    bool fromDesktop)
 {
     QPointer<FileOps> self(this);
     auto post = [self, id = job->id](qint64 done, qint64 total, QString current, bool finished, QString error) {
@@ -3173,11 +3218,23 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             Qt::QueuedConnection);
     };
     m_transferPool.start(
-        [self, job, arguments, destination, output, current, undoLabel, failure, post, extracting, request] {
+        [self, job, arguments, destination, output, current, undoLabel, failure, post, extracting, request, keys,
+            fromDesktop] {
             using namespace vela::files::removal;
             const auto cancelled = [] { return QCoreApplication::translate("Files", "Canceled"); };
             post(0, 0, current, false, QString());
-            if (!destination->matches() || job->cancelled) {
+            const auto stillSelected = [&] {
+                if (keys.size() != job->sources.size() || keys.contains(QString())) {
+                    return false;
+                }
+                for (qsizetype i = 0; i < keys.size(); ++i) {
+                    if (job->cancelled || keys.at(i) != entryKey(job->sources.at(i))) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            if (!destination->matches() || !stillSelected()) {
                 post(0, 0, {}, true, job->cancelled ? cancelled() : failure);
                 return;
             }
@@ -3237,6 +3294,10 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
                     }
                 });
             }
+            if (!stillSelected()) {
+                post(0, 0, {}, true, job->cancelled ? cancelled() : failure);
+                return;
+            }
             proc.start(QStringLiteral("bsdtar"), arguments);
             QString error;
             if (!proc.waitForStarted(5000)) {
@@ -3275,7 +3336,7 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             const auto parent = directoryObject(destination->fd);
             const auto base = QFileInfo(output).fileName();
             for (int attempt = 0; error.isEmpty() && !job->cancelled && attempt < 1000; ++attempt) {
-                if (!destination->matches() || !stillOurs()) {
+                if (!destination->matches() || !stillOurs() || !stillSelected()) {
                     break;
                 }
                 const auto name = uniqueNameIn(destination->anchored(), base);
@@ -3304,7 +3365,8 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             }
             QMetaObject::invokeMethod(
                 qApp,
-                [self, output = published, item, error, extracting, job, undoLabel, id = job->id, request] {
+                [self, output = published, item, error, extracting, job, undoLabel, id = job->id, request,
+                    fromDesktop] {
                     if (!self) {
                         return;
                     }
@@ -3321,8 +3383,9 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
                     step.label = undoLabel;
                     step.created.append(output);
                     step.entries.insert(output, item.undo);
-                    self->pushUndo(step);
-                    emit self->created(output, false, request, vela::files::removal::entryKey(item.identity));
+                    const auto key = vela::files::removal::entryKey(item.identity);
+                    self->pushUndo(step, fromDesktop, key);
+                    emit self->created(output, false, request, key);
                     QTimer::singleShot(1500, self, [self, id] {
                         if (self) {
                             self->dismissJob(id);
@@ -3335,20 +3398,31 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
 
 // ---------------------------------------------------------------- undo --
 
-void FileOps::pushUndo(UndoStep step)
+void FileOps::pushUndo(UndoStep step, bool fromDesktop, const QString& selectKey)
 {
+    // A caller that cannot identify an item at publication cannot
+    // authorize its later removal by reading the same name again.
     if (step.entries.isEmpty()) {
-        // Synchronous commands capture here. Workers keep their snapshot
-        // through delivery to avoid binding Undo to a new directory entry.
-        for (const auto& move : std::as_const(step.moves)) {
-            step.entries.insert(move.first, vela::files::removal::publication(move.first).undo);
+        return;
+    }
+    if (fromDesktop) {
+        QJsonArray moves;
+        for (const auto& [current, original] : step.moves) {
+            moves.append(QJsonArray { current, original });
         }
-        for (const auto& path : std::as_const(step.created)) {
-            step.entries.insert(path, vela::files::removal::publication(path).undo);
+        QJsonObject entries;
+        for (auto it = step.entries.cbegin(); it != step.entries.cend(); ++it) {
+            entries.insert(it.key(), it.value());
         }
-        for (const auto& path : std::as_const(step.trashed)) {
-            step.entries.insert(path, vela::files::removal::publication(path).undo);
+        QJsonObject payload { { QStringLiteral("entries"), entries }, { QStringLiteral("label"), step.label },
+            { QStringLiteral("moves"), moves },
+            { QStringLiteral("created"), QJsonArray::fromStringList(step.created) } };
+        if (!selectKey.isEmpty()) {
+            payload.insert(QStringLiteral("selectKey"), selectKey);
         }
+        // Report only committed operations, including the
+        // successful subset of a later failed transfer.
+        sendToShell("desktop-transfer-undo " + QJsonDocument(payload).toJson(QJsonDocument::Compact));
     }
     m_undo.append(std::move(step));
     if (m_undo.size() > 30) {
@@ -3582,29 +3656,9 @@ void FileOps::newShortcut(const QString& directory, const QString& directoryId)
 
 // ---------------------------------------------------------- shortcuts --
 
-void FileOps::createLinks(const QStringList& paths, const QString& request)
+void FileOps::createLinks(const QStringList& paths, const QString& request, const QVariant& snapshot)
 {
-    UndoStep step;
-    step.label = QCoreApplication::translate("Files", "New");
-    QString last;
-    for (const QString& path : paths) {
-        QString directory = QFileInfo(path).absolutePath();
-        if (!QFileInfo(directory).isWritable()) {
-            // Fall back to the desktop when the source folder is read-only.
-            directory = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
-        }
-        const QString link = createLink(path, directory);
-        if (link.isEmpty()) {
-            emit failed(QCoreApplication::translate("Files", "Couldn't create a shortcut to \"%1\".").arg(QFileInfo(path).fileName()));
-            continue;
-        }
-        step.created.append(link);
-        last = link;
-    }
-    if (!step.created.isEmpty()) {
-        pushUndo(step);
-        emit created(last, false, request, vela::files::removal::entryKey(last));
-    }
+    makeLinks(vela::files::removal::commandTargets(paths, snapshot, false), {}, request);
 }
 
 void FileOps::pasteLinks(const QString& directory, const QString& request, const QString& directoryId)
@@ -3618,31 +3672,51 @@ void FileOps::pasteLinks(const QString& directory, const QString& request, const
     if (!mime || !mime->hasUrls()) {
         return;
     }
+    QStringList paths;
+    for (const QUrl& url : mime->urls()) {
+        if (url.isLocalFile() && QFileInfo::exists(url.toLocalFile())) {
+            paths.append(url.toLocalFile());
+        }
+    }
+    makeLinks(vela::files::removal::commandTargets(paths, {}, false), destination, request);
+}
+
+void FileOps::makeLinks(const QList<vela::files::removal::Target>& sources,
+    const std::shared_ptr<const Destination>& chosen, const QString& request)
+{
+    using namespace vela::files::removal;
     UndoStep step;
     step.label = QCoreApplication::translate("Files", "New");
-    QString last;
-    for (const QUrl& url : mime->urls()) {
-        if (!url.isLocalFile() || !QFileInfo::exists(url.toLocalFile())) {
+    QString selection;
+    for (const auto& source : sources) {
+        const QFileInfo info(source.path);
+        auto destination = chosen;
+        if (!destination) {
+            // Fall back to the desktop when the source folder is read-only.
+            destination = std::make_shared<Destination>(QFileInfo(info.absolutePath()).isWritable()
+                    ? info.absolutePath()
+                    : QStandardPaths::writableLocation(QStandardPaths::DesktopLocation));
+        }
+        const auto name = chosen && info.absolutePath() != destination->directory ? info.fileName() : linkNameFor(info);
+        const auto path = QDir(destination->directory).filePath(freeNameIn(destination->anchored(), name));
+        const auto item = source.identity.valid() && source.identity == identify(source.path)
+            ? destination->shortcut(path, source.path)
+            : Publication {};
+        if (item.undo.isEmpty()) {
+            emit failed(
+                QCoreApplication::translate("Files", "Couldn't create a shortcut to \"%1\".").arg(info.fileName()));
             continue;
         }
-        const QFileInfo info(url.toLocalFile());
-        // In the original's own folder the name says it's a shortcut.
-        if (!destination->matches()) {
-            break;
-        }
-        const QString link = createLink(info.absoluteFilePath(), destination->anchored(),
-            info.absolutePath() == QDir(directory).absolutePath() ? QString() : info.fileName());
-        if (!link.isEmpty() && destination->matches()) {
-            last = QDir(directory).filePath(QFileInfo(link).fileName());
-            step.created.append(last);
-        }
+        step.created.append(path);
+        step.entries.insert(path, item.undo);
+        selection = entryKey(item.identity);
     }
-    if (step.created.isEmpty()) {
+    if (!step.created.isEmpty()) {
+        pushUndo(step);
+        emit created(step.created.last(), false, request, selection);
+    } else if (chosen && sources.isEmpty()) {
         emit failed(QCoreApplication::translate("Files", "Couldn't create shortcuts here."));
-        return;
     }
-    pushUndo(step);
-    emit created(last, false, request, vela::files::removal::entryKey(last));
 }
 
 bool FileOps::isLink(const QString& path) const

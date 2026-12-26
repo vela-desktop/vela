@@ -691,7 +691,7 @@ Identity identify(const QString& path)
     return identify(path, directoryObject(QFileInfo(path).absolutePath()));
 }
 
-QList<Target> binTargets(const QStringList& paths, const QVariant& snapshot, bool restore)
+QList<Target> commandTargets(const QStringList& paths, const QVariant& snapshot, bool restore)
 {
     if (!snapshot.isValid()) {
         // Direct C++ requests such as an external drop have no listed row.

@@ -123,18 +123,16 @@ bool runDetached(const QString& program, const QStringList& arguments, const QSt
 // A tracked Explorer window owns the transfer and stays open until completion;
 // launching detached cp/mv loses progress, cancellation and error reporting.
 /** Start a tracked Files transfer so its window owns progress, cancellation and errors. */
-bool launchFileTransfer(const QStringList& sources, const QString& directory,
-    vela::files::TransferAction action, qint64* pid)
+bool launchFileTransfer(const QStringList& arguments, const QString& directory, qint64* pid)
 {
-    if (sources.isEmpty()) {
+    if (arguments.isEmpty()) {
         return false;
     }
     QString executable = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("vela-files"));
     if (!QFileInfo(executable).isExecutable()) {
         executable = QStringLiteral("vela-files"); // development / separate install prefix
     }
-    const bool launched = vela::process::startDetached(
-        executable, vela::files::transferArguments(action, directory, sources), directory, pid);
+    const bool launched = vela::process::startDetached(executable, arguments, directory, pid);
     if (!launched) {
         qWarning("vela-shell: unable to start the tracked file transfer in vela-files");
         vela::files::notifyTransferStartupFailure(
@@ -160,10 +158,13 @@ void notifyProgramLaunchFailure(const QString& filename, const QString& detail)
 
 } // namespace
 
-bool DesktopModel::startTrackedTransfer(const QStringList& sources, const QString& directory, int action)
+bool DesktopModel::startTrackedTransfer(
+    const QStringList& sources, const QString& directory, int action, const QString& format, const QStringList& keys)
 {
+    const auto args = vela::files::transferArguments(
+        static_cast<vela::files::TransferAction>(action), directory, sources, format, keys);
     qint64 pid = 0;
-    if (!launchFileTransfer(sources, directory, static_cast<vela::files::TransferAction>(action), &pid)) {
+    if (sources.isEmpty() || !launchFileTransfer(args, directory, &pid)) {
         return false;
     }
     if (pid > 0) {
@@ -718,7 +719,7 @@ void DesktopModel::trash(const QStringList& paths, const QVariant& snapshot)
     UndoStep step;
     step.label = QCoreApplication::translate("Desktop", "Delete");
     BinBatch batch;
-    const auto targets = binTargets(paths, snapshot, false);
+    const auto targets = commandTargets(paths, snapshot, false);
     for (const auto& source : targets) {
         if (source.path == trashPath) {
             continue;
@@ -780,15 +781,10 @@ void DesktopModel::emptyTrash(const QVariant& value)
 
 void DesktopModel::pushUndo(UndoStep step)
 {
+    // Older transfer clients send only paths. Keep Undo in their
+    // originating window rather than adopting the current occupants.
     if (step.entries.isEmpty()) {
-        // Synchronous commands capture here. Workers keep their snapshot
-        // through delivery to avoid binding Undo to a new directory entry.
-        for (const auto& move : std::as_const(step.moves)) {
-            step.entries.insert(move.first, vela::files::removal::publication(move.first).undo);
-        }
-        for (const auto& path : std::as_const(step.created)) {
-            step.entries.insert(path, vela::files::removal::publication(path).undo);
-        }
+        return;
     }
     m_undo.append(std::move(step));
     if (m_undo.size() > 20) {
@@ -836,7 +832,15 @@ void DesktopModel::recordExternalTransfer(const QByteArray& json)
     if (step.label.isEmpty() || (step.moves.isEmpty() && step.created.isEmpty())) {
         return;
     }
+    const auto selectKey = data.value(QStringLiteral("selectKey")).toString();
+    const auto path = step.created.size() == 1 ? step.created.first() : QString();
     pushUndo(std::move(step));
+    if (!selectKey.isEmpty() && !path.isEmpty() && QFileInfo(path).absolutePath() == m_dir) {
+        reload();
+        if (selectKey == listedKey(path)) {
+            emit created(path, false);
+        }
+    }
 }
 
 // Even two adjacent operations called "Copy" are different offers. A
@@ -1036,32 +1040,15 @@ void DesktopModel::copyAsPath(const QStringList& paths)
     QGuiApplication::clipboard()->setText(vela::shellArguments(files));
 }
 
-void DesktopModel::compress(const QStringList& paths, const QString& format)
+void DesktopModel::compress(const QStringList& paths, const QString& format, const QVariant& snapshot)
 {
-    QStringList names;
-    for (const QString& path : paths) {
-        if (path != trashPath) {
-            names.append(QFileInfo(path).fileName());
-        }
+    using namespace vela::files;
+    const auto targets = removal::commandTargets(paths, snapshot, false);
+    QStringList keys;
+    for (const auto& source : targets) {
+        keys.append(removal::entryKey(source.identity));
     }
-    if (names.isEmpty()) {
-        return;
-    }
-    // The archive takes the name of the first item, like in Windows.
-    const QFileInfo first(paths.first());
-    const QString base = first.isDir() ? first.fileName() : first.completeBaseName();
-    const QString archive = uniqueName(base + u'.' + format);
-    // bsdtar picks the format from the extension (-a): zip, 7z, tar.
-    QStringList arguments { QStringLiteral("-a"), QStringLiteral("-cf"), archive, QStringLiteral("--") };
-    arguments.append(names);
-    if (runDetached(QStringLiteral("bsdtar"), arguments, m_dir)) {
-        UndoStep step;
-        step.label = QCoreApplication::translate("Desktop", "Compress");
-        step.created.append(QDir(m_dir).filePath(archive));
-        pushUndo(step);
-        m_pendingSelect = QDir(m_dir).filePath(archive);
-        m_pendingRename = false;
-    }
+    startTrackedTransfer(paths, m_dir, int(TransferAction::Compress), format, keys);
 }
 
 // ----------------------------------------------------------- dragging --

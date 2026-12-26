@@ -470,16 +470,16 @@ PageLayout {
             entries.push({ key: "file.terminal", get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", action: () => System.openTerminal(single) })
         }
         if (single !== "" && Ops.isArchive(single)) {
-            entries.push({ key: "file.extract", get text() { return qsTr("Extract &all...") }, icon: "archive-extract", action: atDestination((dir, request) => Ops.extractAll(single, request)) })
+            entries.push({ key: "file.extract", get text() { return qsTr("Extract &all...") }, icon: "archive-extract", action: atDestination((dir, request) => Ops.extractAll(single, request, removal)) })
         }
         entries.push(
             { key: "file.compress", get text() { return qsTr("Co&mpress to") }, icon: "archive-insert", children: [
-                { get text() { return qsTr("&ZIP file") }, icon: "application-zip", action: atDestination((dir, request) => Ops.compress(paths, "zip", request)) },
-                { get text() { return qsTr("&7z file") }, icon: "application-x-7z-compressed", action: atDestination((dir, request) => Ops.compress(paths, "7z", request)) },
-                { get text() { return qsTr("&TAR file") }, icon: "application-x-tar", action: atDestination((dir, request) => Ops.compress(paths, "tar", request)) }
+                { get text() { return qsTr("&ZIP file") }, icon: "application-zip", action: atDestination((dir, request) => Ops.compress(paths, "zip", request, removal)) },
+                { get text() { return qsTr("&7z file") }, icon: "application-x-7z-compressed", action: atDestination((dir, request) => Ops.compress(paths, "7z", request, removal)) },
+                { get text() { return qsTr("&TAR file") }, icon: "application-x-tar", action: atDestination((dir, request) => Ops.compress(paths, "tar", request, removal)) }
             ] },
             { key: "file.copyPath", get text() { return qsTr("Copy as &path") }, icon: "edit-copy-path", get shortcut() { return qsTr("Ctrl+Shift+C") }, action: () => Ops.copyAsPath(paths) },
-            { key: "file.createShortcut", get text() { return qsTr("Create &shortcut") }, icon: "insert-link", enabled: writable, action: atDestination((dir, request) => Ops.createLinks(paths, request)) })
+            { key: "file.createShortcut", get text() { return qsTr("Create &shortcut") }, icon: "insert-link", enabled: writable, action: atDestination((dir, request) => Ops.createLinks(paths, request, removal)) })
         const services = serviceEntries(paths)
         if (services.length > 0) entries.push({ separator: true }, ...services)
         entries.push(

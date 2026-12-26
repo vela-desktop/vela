@@ -125,7 +125,7 @@ public:
     // on the same disk, otherwise copied.
     Q_INVOKABLE void drop(const QStringList& urls, const QString& target, qreal x, qreal y);
     // Compress to: "zip", "7z" or "tar".
-    Q_INVOKABLE void compress(const QStringList& paths, const QString& format);
+    Q_INVOKABLE void compress(const QStringList& paths, const QString& format, const QVariant& snapshot);
 
 signals:
     void trashRemovalFailed();
@@ -175,7 +175,8 @@ private:
     void pushUndo(UndoStep step);
     QString createItem(const QString& name, bool folder, const QString& source = {}, const QString& key = {});
     QString itemCreated(const QString& name, bool folder, const vela::files::removal::Publication& item);
-    bool startTrackedTransfer(const QStringList& sources, const QString& directory, int action);
+    bool startTrackedTransfer(const QStringList& sources, const QString& directory, int action,
+        const QString& format = {}, const QStringList& keys = {});
 
     AppModel* m_apps;
     QObject* m_trashSelection;

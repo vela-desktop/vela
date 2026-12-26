@@ -188,9 +188,9 @@ Window {
         entries.push(
             favoriteEntry(items.filter(i => !i.isTrash && !i.isDir).map(i => i.path)),
             { key: "file.compress", get text() { return qsTr("Co&mpress to") }, icon: "archive-insert", children: [
-                { get text() { return qsTr("&ZIP file") }, icon: "application-zip", action: () => Desktop.compress(files, "zip") },
-                { get text() { return qsTr("&7z file") }, icon: "application-x-7z-compressed", action: () => Desktop.compress(files, "7z") },
-                { get text() { return qsTr("&TAR file") }, icon: "application-x-tar", action: () => Desktop.compress(files, "tar") }
+                { get text() { return qsTr("&ZIP file") }, icon: "application-zip", action: () => Desktop.compress(files, "zip", removal) },
+                { get text() { return qsTr("&7z file") }, icon: "application-x-7z-compressed", action: () => Desktop.compress(files, "7z", removal) },
+                { get text() { return qsTr("&TAR file") }, icon: "application-x-tar", action: () => Desktop.compress(files, "tar", removal) }
             ] },
             { key: "file.copyPath", get text() { return qsTr("Copy as &path") }, icon: "edit-copy-path", get shortcut() { return qsTr("Ctrl+Shift+C") }, action: () => Desktop.copyAsPath(files) },
             { key: "file.createShortcut", get text() { return qsTr("Create &shortcut") }, icon: "insert-link", action: () => { FileActions.createLinks(files, Desktop.directory); Desktop.refresh() } }

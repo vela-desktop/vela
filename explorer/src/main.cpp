@@ -187,7 +187,7 @@ int main(int argc, char* argv[])
         QStringList urls;
         for (const QString& source : externalTransfer.sources) {
             const QFileInfo info(source);
-            if (info.exists()) {
+            if (info.exists() || info.isSymLink()) {
                 urls.append(QUrl::fromLocalFile(info.absoluteFilePath()).toString());
             }
         }
@@ -198,7 +198,11 @@ int main(int argc, char* argv[])
             return 2;
         }
         QTimer::singleShot(0, &ops, [&ops, urls, externalTransfer] {
-            ops.dropFromDesktop(urls, externalTransfer.directory, static_cast<int>(externalTransfer.action));
+            if (externalTransfer.action == vela::files::TransferAction::Compress) {
+                ops.compressFromDesktop(externalTransfer.sources, externalTransfer.format, externalTransfer.sourceKeys);
+            } else {
+                ops.dropFromDesktop(urls, externalTransfer.directory, static_cast<int>(externalTransfer.action));
+            }
             vela::files::acknowledgeTransferStartup();
         });
     }

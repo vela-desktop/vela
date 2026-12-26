@@ -238,7 +238,7 @@ public:
     Q_INVOKABLE void trash(const QStringList& paths, const QVariant& snapshot)
     {
         using namespace vela::files::removal;
-        const auto targets = binTargets(paths, snapshot, false);
+        const auto targets = commandTargets(paths, snapshot, false);
         for (const auto& target : targets) {
             if (BinBatch().current(target)) {
                 emit asked(QStringLiteral("trash"), { target.path });
