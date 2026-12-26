@@ -28,6 +28,7 @@
 #include <QLocalSocket>
 #include <QProcess>
 #include <QSemaphore>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStorageInfo>
 #include <QStandardPaths>
@@ -2823,6 +2824,37 @@ private slots:
         write(path("a/photo.jpg"), "x");
         QCOMPARE(transfer({ path("a/photo.jpg") }, path("a"), 1), QString());
         QCOMPARE(read(path("a/photo - Copy.jpg")), QByteArray("x"));
+    }
+
+    void nestedTrashFileHasNoTopLevelRecord()
+    {
+        const auto previous = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] {
+            if (previous.isNull()) {
+                qunsetenv("XDG_DATA_HOME");
+            } else {
+                qputenv("XDG_DATA_HOME", previous);
+            }
+        });
+        qputenv("XDG_DATA_HOME", m_dir->path().toUtf8());
+        const QString top = path("Trash/files/report.txt");
+        const QString nested = path("Trash/files/folder/report.txt");
+        const QString record = path("Trash/info/report.txt.trashinfo");
+        const QByteArray metadata = "[Trash Info]\nPath=/original/report.txt\n";
+        write(top, "keep");
+        write(nested, "nested");
+        write(record, metadata);
+        QCOMPARE(m_ops->originalLocation(top), QStringLiteral("/original/report.txt"));
+        const QString nestedLocation = m_ops->originalLocation(nested);
+        m_ops->deletePermanently({ nested });
+        QTRY_VERIFY(!QFileInfo::exists(nested) && m_ops->activeJobCount() == 0);
+        QCOMPARE(read(top), QByteArray("keep"));
+        QCOMPARE(read(record), metadata);
+        QVERIFY(nestedLocation.isEmpty());
+
+        m_ops->deletePermanently({ top });
+        QTRY_VERIFY(!QFileInfo::exists(top) && m_ops->activeJobCount() == 0);
+        QVERIFY(!QFileInfo::exists(record));
     }
 
     void emptyTrashRemovesFilesAndMetadata()

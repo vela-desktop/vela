@@ -698,6 +698,11 @@ QString trashOriginalLocation(const QString& trashedPath)
 {
     const QFileInfo trashedInfo(trashedPath);
     const QString trashBase = trashDir();
+    // A nested search result shares its top-level folder's record.
+    // A separate top-level item can have exactly the same basename.
+    if (trashedInfo.absolutePath() != trashBase + QStringLiteral("/files")) {
+        return {};
+    }
     QFile info(trashBase + QStringLiteral("/info/") + trashedInfo.fileName() + QStringLiteral(".trashinfo"));
     if (!info.open(QIODevice::ReadOnly)) {
         return {};
@@ -2585,7 +2590,7 @@ void FileOps::deletePermanently(const QStringList& paths)
             const bool ok = info.isDir() && !info.isSymLink() ? QDir(path).removeRecursively() : QFile::remove(path);
             if (!ok) {
                 failures.append(info.fileName());
-            } else if (path.startsWith(trashBase + QStringLiteral("/files/"))) {
+            } else if (info.absolutePath() == trashBase + QStringLiteral("/files") && !entryExists(path)) {
                 // From the Recycle Bin: its info record goes too.
                 QFile::remove(trashBase + QStringLiteral("/info/") + info.fileName() + QStringLiteral(".trashinfo"));
             }
