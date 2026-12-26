@@ -141,8 +141,8 @@ On the tested guest, compositor-owned Vulkan buffers import successfully,
 but a VirGL/EGL shell buffer aborts in Venus's `vn_GetMemoryFdPropertiesKHR`
 (`vn_call_vkGetMemoryResourcePropertiesMESA`). The shell's Qt Vulkan backend
 avoided that abort. The guest test used OpenGL through **Zink on Venus**
-for Files. Since 0.3 Files and Settings also require Vulkan, so repeat the
-guest test with their new renderer. Other OpenGL clients still need Zink.
+for Files. Since 0.3 Files, Settings and the authentication dialog also require
+Vulkan, so repeat the guest test with their new renderer. Other OpenGL clients still need Zink.
 On AMD DRM native context (`virtio-gpu-gl` with `drm_native_context=on` and
 Mesa `amdgpu-virtio`), Mesa 26.3.x `radeonsi` disables modifiers on
 `virtio_gpu` (Mesa issue 16922, fixed on Mesa `main` by MR !46503), so GBM

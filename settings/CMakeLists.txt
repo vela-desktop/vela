@@ -3,7 +3,7 @@
 
 # Vela's Settings app: Qt Quick, like the shell, whose pieces it partly reuses
 # (installed apps, system programs, system status).
-find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Svg WaylandClient)
 
 qt_standard_project_setup(REQUIRES 6.5)
 

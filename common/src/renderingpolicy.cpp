@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
+#include <QSurfaceFormat>
 
 #include <mutex>
 
@@ -50,6 +51,13 @@ void selectVulkan()
 {
     QQuickWindow::setSceneGraphBackend(QStringLiteral("rhi"));
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Vulkan);
+    // A surface that is covered, or on a dark output, gets no Wayland frame
+    // callbacks. A FIFO present waits for one: the render thread stops there
+    // and the GUI thread with it at the next synchronization, for every window
+    // of the process. Prefer mailbox.
+    QSurfaceFormat format = QSurfaceFormat::defaultFormat();
+    format.setSwapInterval(0);
+    QSurfaceFormat::setDefaultFormat(format);
 }
 
 void requireVulkan(QQuickWindow* window)

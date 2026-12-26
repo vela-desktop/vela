@@ -8,6 +8,7 @@ import re
 import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 from harness import BUILD, TIME_SCALE, PrivateBus, Session
@@ -52,6 +53,30 @@ class Vulkan(unittest.TestCase):
 
 
 @unittest.skipUnless(os.path.exists(SETTINGS) and os.path.exists(FILES), "Desktop apps not built")
+class DarkScreens(unittest.TestCase):
+    """With every screen off no surface gets a frame callback. A FIFO present
+    would wait for one, and the whole app with it (docs/development.md, "Debugging rendering")."""
+
+    def test_files_keeps_working_while_the_screens_are_off(self):
+        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            directory = os.path.join(vela.directory, "Changing")
+            os.makedirs(directory)
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland")
+            window = vela.open_window(command=[FILES, directory], env=env, timeout=15)
+            client = vela.clients[-1]
+            vela.wait_still(window)
+            vela.command(f"window {window} maximize")
+            vela.wait_still(window)
+            vela.command("test-power off")
+            # The listing changes and asks for frames nobody will show.
+            for i in range(20):
+                with open(os.path.join(directory, f"{i}.txt"), "w", encoding="utf-8"):
+                    pass
+                time.sleep(0.05)
+            vela.command(f"window {window} close")
+            self.assertEqual(client.wait(timeout=5 * TIME_SCALE), 0)
+
+
 class Recovery(unittest.TestCase):
     """The same process and window after the compositor restarts.
 

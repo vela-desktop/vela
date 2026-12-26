@@ -398,6 +398,28 @@ class PromptOnTwoOutputs(unittest.TestCase):
             vela.wait_for(no_prompt, what="dialog and veils gone")
 
 
+class PromptLosesTheVeil(unittest.TestCase):
+    def test_the_dialog_works_after_the_other_output_goes_mid_fade(self):
+        # The veil is still fading in when its output goes: no more frame
+        # callbacks. A FIFO present would wait for one for ever, and the
+        # dialog with it, holding the keyboard.
+        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            for delay in (0.08, 0.15, 0.2):
+                with self.subTest(delay=delay):
+                    vela.command("test-output add 1920x1080")
+                    state = vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
+                    names = {output["name"] for output in state["outputs"]}
+                    prompt = Prompt(vela)
+                    dialog = layer(prompt.show(), "vela-polkit")["output"]
+                    time.sleep(delay)
+                    vela.command(f"test-output remove {(names - {dialog}).pop()}")
+                    vela.wait_for(lambda s: len(s["outputs"]) == 1, what="the veil's output gone")
+                    type_and_enter(vela, PASSWORD)
+                    self.assertEqual(prompt.read_line(), "response " + PASSWORD)
+                    prompt.send("done")
+                    self.assertEqual(prompt.wait_exit(), 0)
+
+
 class PromptAcrossARestart(unittest.TestCase):
     """The compositor goes away under the prompt: the prompt ends by itself,
     without crashing in Qt or Vulkan, and answers nothing."""
