@@ -1661,7 +1661,8 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
         UndoStep step;
         step.label = transfer.move ? QCoreApplication::translate("Files", "Move") : QCoreApplication::translate("Files", "Copy");
         QString firstArrived;
-        QString arrivalKey;
+        vela::files::removal::Publication firstItem;
+        bool mergingIntoFirst = false;
         bool consumed = false;
         const auto owner = vela::files::removal::directoryObject(transfer.destination->fd);
         const auto publication = [&](const QString& path, ino_t inode) {
@@ -1672,10 +1673,12 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
             }
             return result;
         };
-        const auto arrived = [&](const QString& path, const vela::files::removal::Publication& item) {
+        const auto arrived = [&](const QString& path, const vela::files::removal::Publication& item,
+                                 bool merging = false) {
             if (firstArrived.isEmpty()) {
                 firstArrived = path;
-                arrivalKey = vela::files::removal::entryKey(item.identity);
+                firstItem = item;
+                mergingIntoFirst = merging;
             }
         };
 
@@ -1781,7 +1784,7 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                 visibleInode = inode;
             } else if (firstArrived.isEmpty()) {
                 // A merge can already be visible even on partial failure.
-                arrived(visibleRoot, publication(visibleRoot, visibleInode));
+                arrived(visibleRoot, publication(visibleRoot, visibleInode), true);
             }
             if (!transfer.move) {
                 return true;
@@ -2045,7 +2048,7 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                     if (to == visibleRoot) {
                         visibleInode = preparedInode;
                     } else if (!replace && firstArrived.isEmpty()) {
-                        arrived(visibleRoot, publication(visibleRoot, visibleInode));
+                        arrived(visibleRoot, publication(visibleRoot, visibleInode), true);
                     }
                 }
                 const auto children = sourceChildren(from, job->cancelled);
@@ -2486,6 +2489,17 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
             firstArrived.clear();
             if (error.isEmpty()) {
                 error = QCoreApplication::translate("Files", "Couldn't write to %1").arg(transfer.directory);
+            }
+        }
+        QString arrivalKey;
+        if (!firstArrived.isEmpty() && firstItem.identity.valid()) {
+            // Adding children to a merge or moving another hard link
+            // changes ctime. Capture the final key of the same entry in
+            // the worker. A new owner at this path cannot claim the edit.
+            const auto finalItem = publication(firstArrived, firstItem.identity.item.inode);
+            if (firstItem.identity.sameEntry(finalItem.identity)
+                && (mergingIntoFirst || finalItem.undo == firstItem.undo)) {
+                arrivalKey = vela::files::removal::entryKey(finalItem.identity);
             }
         }
         const bool restored = !transfer.trashInfoToRemove.isEmpty() && !step.moves.isEmpty();

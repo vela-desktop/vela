@@ -73,6 +73,77 @@ private slots:
         QVERIFY(!QIcon::hasThemeIcon(QStringLiteral("text-plain")));
     }
 
+    void identityUpdateUnderSort_data()
+    {
+        QTest::addColumn<int>("column");
+        QTest::newRow("date") << 1;
+        QTest::newRow("type") << 2;
+        QTest::newRow("size") << 3;
+    }
+
+    void identityUpdateUnderSort()
+    {
+        QFETCH(int, column);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("file.txt");
+        writeFile(path);
+        FolderModel model;
+        model.sortBy(column, false);
+        model.setPath(dir.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 1);
+        model.select(0);
+        const auto before = model.deletionPlan({ path }).value<vela::files::removal::Plan>();
+        QTest::qWait(12);
+        QVERIFY(QFile::setPermissions(path, QFile::ReadOwner));
+        model.reload();
+        QTRY_VERIFY(!model.loading());
+        QCOMPARE(model.selectedPaths(), QStringList { path });
+        const auto fresh = model.deletionPlan({ path }).value<vela::files::removal::Plan>();
+        QCOMPARE(fresh.targets.size(), 1);
+        QVERIFY(fresh.targets.first().identity == vela::files::removal::identify(path));
+        QVERIFY(fresh.targets.first().identity != before.targets.first().identity);
+    }
+
+    void blockedArrival_data()
+    {
+        QTest::addColumn<bool>("replace");
+        QTest::newRow("replaced") << true;
+        QTest::newRow("unchanged") << false;
+    }
+
+    void blockedArrival()
+    {
+        QFETCH(bool, replace);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("new.txt");
+        FolderModel model;
+        model.setPath(dir.path());
+        QTRY_VERIFY(!model.loading());
+        QSignalSpy appeared(&model, &FolderModel::pathAppeared);
+        model.setArrivalsBlocked(true);
+        writeFile(path);
+        model.receiveArrival(path, true, model.expectArrival(), true, vela::files::removal::entryKey(path));
+        QTRY_VERIFY(!model.loading() && model.count() == 1);
+        QCOMPARE(appeared.size(), 0);
+        if (replace) {
+            QVERIFY(QFile::rename(path, dir.filePath("saved")));
+            writeFile(path);
+        }
+        // Unblock before the file watcher has delivered its change.
+        model.setArrivalsBlocked(false);
+        if (replace) {
+            QTRY_VERIFY(!model.loading() && model.count() == 2);
+            QCOMPARE(appeared.size(), 0);
+            QVERIFY(model.selectedPaths().isEmpty());
+        } else {
+            QTRY_COMPARE(appeared.size(), 1);
+            QVERIFY(appeared.first().at(1).toBool());
+            QCOMPARE(model.selectedPaths(), QStringList { path });
+        }
+    }
+
     void refreshBothViewsAndSelectOnlyInOrigin()
     {
         QTemporaryDir dir;

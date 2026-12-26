@@ -665,8 +665,10 @@ void FolderModel::merge(QList<Entry> fresh)
         const bool changed = trashChanged || it->identity != old.identity || it->size != old.size
             || it->modified != old.modified || it->type != old.type || it->isDir != old.isDir;
         if (changed) {
-            // With sorting by date or size it may need to move.
-            if (m_sortColumn != 0 || it->isDir != old.isDir) {
+            // A new ctime alone updates the deletion snapshot. Do
+            // not remove and reinsert an unchanged sort key on chmod.
+            if ((m_sortColumn == 1 && it->modified != old.modified) || (m_sortColumn == 2 && it->type != old.type)
+                || (m_sortColumn == 3 && it->size != old.size) || it->isDir != old.isDir) {
                 removeAt(row);
                 continue; // it stays in byPath: put back in the right place
             }
@@ -963,8 +965,13 @@ void FolderModel::setArrivalsBlocked(bool blocked)
         return;
     }
     m_arrivalsBlocked = blocked;
+    if (!blocked && !m_arrived.isEmpty()) {
+        // A modal can outlive a whole refresh. Another process can
+        // change the name again before its watch event reaches us.
+        m_arrivalGeneration = m_generation->load() + 1;
+        m_refresh.start();
+    }
     emit arrivalsBlockedChanged();
-    finishArrival();
 }
 
 void FolderModel::finishArrival()

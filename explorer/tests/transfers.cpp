@@ -1612,6 +1612,8 @@ private slots:
 
     void mergeFolders()
     {
+        QSignalSpy created(m_ops, &FileOps::created);
+        fault.afterRename = [](const char*, const char*, unsigned) { QTest::qSleep(12); };
         write(path("a/photo/new.jpg"), "new");
         write(path("a/photo/common.jpg"), "updated");
         write(path("b/photo/old.jpg"), "old");
@@ -1620,6 +1622,8 @@ private slots:
         QCOMPARE(read(path("b/photo/new.jpg")), QByteArray("new"));
         QCOMPARE(read(path("b/photo/old.jpg")), QByteArray("old"));
         QCOMPARE(read(path("b/photo/common.jpg")), QByteArray("updated"));
+        QCOMPARE(created.size(), 1);
+        QCOMPARE(created.first().at(3).toString(), vela::files::removal::entryKey(path("b/photo")));
         QVERIFY(leftovers(m_dir->path()).isEmpty());
     }
 
@@ -4024,7 +4028,10 @@ private slots:
                 items.append(path("alias"));
                 fault.afterRename = [](const char*, const char*, unsigned) { QTest::qSleep(12); };
             }
+            QSignalSpy created(m_ops, &FileOps::created);
             QCOMPARE(transfer(items, path("b"), 2), QString());
+            QCOMPARE(created.size(), 1);
+            QCOMPARE(created.first().at(3).toString(), vela::files::removal::entryKey(path("b/") + name));
             if (what == "moves") {
                 QTest::qWait(12);
                 QCOMPARE(transfer({ path("b/") + name }, path("c"), 2), QString());
