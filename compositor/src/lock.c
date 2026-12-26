@@ -24,6 +24,7 @@
 #include "scene/scene.h"
 #include "scene/surface.h"
 #include "server.h"
+#include "screensaver.h"
 #include "bluetooth.h"
 #include "path_security.h"
 #include "util.h"
@@ -576,6 +577,7 @@ static void handle_unlock(struct wl_listener *listener, void *data)
     server->locked = false;
     // Only now may a crash restart the session unlocked.
     vela_lock_state_store(server->lock_state, false);
+    vela_lock_update_idle_inhibit(lock);
     vela_bluetooth_report_lock(server, false);
     if (server->runtime_dir_fd >= 0
         && !vela_lock_marker_remove_at(server->runtime_dir_fd, server->socket_name)) {
@@ -731,9 +733,14 @@ static bool inhibitor_is_active(const struct wlr_idle_inhibitor_v1 *inhibitor)
     return state && state->pacing != NULL;
 }
 
-static bool idle_is_inhibited(const struct vela_lock *lock)
+static bool session_inhibited(const struct vela_lock *lock)
 {
-    if (lock->caffeine) {
+    return lock->caffeine || (lock->dbus_inhibited && !lock->server->locked);
+}
+
+static bool idle_is_inhibited_except(const struct vela_lock *lock, const struct wlr_idle_inhibitor_v1 *ignore)
+{
+    if (session_inhibited(lock)) {
         return true;
     }
     if (!lock->idle_inhibit) {
@@ -742,6 +749,9 @@ static bool idle_is_inhibited(const struct vela_lock *lock)
     struct wlr_idle_inhibitor_v1 *inhibitor;
     wl_list_for_each(inhibitor, &lock->idle_inhibit->inhibitors, link)
     {
+        if (ignore && inhibitor == ignore) {
+            continue;
+        }
         if (inhibitor_is_active(inhibitor)) {
             return true;
         }
@@ -749,23 +759,33 @@ static bool idle_is_inhibited(const struct vela_lock *lock)
     return false;
 }
 
-void vela_lock_update_idle_inhibit(struct vela_lock *lock)
+static bool idle_is_inhibited(const struct vela_lock *lock)
 {
-    if (!lock) {
-        return;
-    }
-    const bool inhibited = idle_is_inhibited(lock);
+    return idle_is_inhibited_except(lock, NULL);
+}
+
+static void sync_idle_inhibit(struct vela_lock *lock, const struct wlr_idle_inhibitor_v1 *ignore, bool rearm_timer)
+{
+    const bool inhibited = idle_is_inhibited_except(lock, ignore);
     if (lock->idle_notifier) {
         wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, inhibited);
     }
     // Rearm the idle timer only on an active -> inactive transition (e.g. a
     // video player closing or unmapping its window) while unlocked and screens
     // are on; never on unmapped inhibitor churn.
-    if (lock->was_inhibited && !inhibited && !lock->server->locked && !lock->screens_off && lock->idle_timer
-        && lock->screen_off_ms > 0) {
+    if (rearm_timer && lock->was_inhibited && !inhibited && !lock->server->locked && !lock->locking
+        && !lock->screens_off && lock->idle_timer && lock->screen_off_ms > 0) {
         wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
     }
     lock->was_inhibited = inhibited;
+}
+
+void vela_lock_update_idle_inhibit(struct vela_lock *lock)
+{
+    if (!lock) {
+        return;
+    }
+    sync_idle_inhibit(lock, NULL, true);
 }
 
 static void handle_inhibitor_destroy(struct wl_listener *listener, void *data)
@@ -776,25 +796,7 @@ static void handle_inhibitor_destroy(struct wl_listener *listener, void *data)
     struct wlr_idle_inhibitor_v1 *dying = watch->inhibitor;
     wl_list_remove(&watch->destroy.link);
     free(watch);
-    bool still = lock->caffeine;
-    if (!still && lock->idle_inhibit) {
-        struct wlr_idle_inhibitor_v1 *other;
-        wl_list_for_each(other, &lock->idle_inhibit->inhibitors, link)
-        {
-            if (other != dying && inhibitor_is_active(other)) {
-                still = true;
-                break;
-            }
-        }
-    }
-    if (lock->idle_notifier) {
-        wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, still);
-    }
-    if (lock->was_inhibited && !still && !lock->server->locked && !lock->screens_off && lock->idle_timer
-        && lock->screen_off_ms > 0) {
-        wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
-    }
-    lock->was_inhibited = still;
+    sync_idle_inhibit(lock, dying, true);
 }
 
 static void handle_new_inhibitor(struct wl_listener *listener, void *data)
@@ -900,6 +902,18 @@ void vela_lock_note_activity(struct vela_lock *lock)
     }
 }
 
+void vela_lock_screensaver_update(struct vela_lock *lock, bool inhibited)
+{
+    lock->dbus_inhibited = inhibited;
+    // A background app must not wake a dark display or postpone power-off
+    // after a manual lock. Start a fresh timeout after the last release.
+    const bool note = !lock->server->locked && !lock->locking && !lock->screens_off;
+    sync_idle_inhibit(lock, NULL, !note);
+    if (note) {
+        vela_lock_note_activity(lock);
+    }
+}
+
 // Arm from the monotonic deadline, rounding up whole milliseconds.
 static bool arm_caffeine_timer(struct vela_lock *lock, int64_t deadline_ns)
 {
@@ -926,9 +940,7 @@ void vela_lock_set_caffeine(struct vela_lock *lock, bool on)
     if (lock->caffeine_timer) {
         wl_event_source_timer_update(lock->caffeine_timer, 0);
     }
-    if (lock->idle_notifier) {
-        vela_lock_update_idle_inhibit(lock);
-    }
+    sync_idle_inhibit(lock, NULL, false);
     // Turning it on wakes the outputs; turning it off starts the wait from zero.
     vela_lock_note_activity(lock);
     wlr_log(WLR_INFO, "Caffeine %s", on ? "on" : "off");
@@ -956,7 +968,7 @@ bool vela_lock_set_caffeine_for(struct vela_lock *lock, double minutes)
     lock->caffeine_until_ns = deadline_ns;
     lock->caffeine_duration_s = (int)ceil(minutes * 60.0);
     lock->caffeine = true;
-    vela_lock_update_idle_inhibit(lock);
+    sync_idle_inhibit(lock, NULL, false);
     vela_lock_note_activity(lock);
     wlr_log(WLR_INFO, "Caffeine on for %.2f minutes", minutes);
     return true;
@@ -1055,6 +1067,12 @@ struct vela_lock *vela_lock_create(struct vela_server *server)
         }
         vela_lock_load_settings(lock);
     }
+#ifdef VELA_HAVE_LOGIND
+    // Nested and headless sessions may share the host desktop's bus.
+    if (server->session) {
+        lock->screensaver = vela_screensaver_create(lock);
+    }
+#endif
     return lock;
 }
 
@@ -1065,6 +1083,9 @@ void vela_lock_destroy(struct vela_lock *lock)
     if (!lock) {
         return;
     }
+#ifdef VELA_HAVE_LOGIND
+    vela_screensaver_destroy(lock->screensaver);
+#endif
     if (lock->server && lock->server->scene && lock->server->scene->pacing_changed_data == lock) {
         lock->server->scene->pacing_changed = NULL;
         lock->server->scene->pacing_changed_data = NULL;
@@ -1117,6 +1138,7 @@ void vela_lock_engage(struct vela_lock *lock)
     // First, before anything else can fail or crash: from here on a restart
     // starts locked even if the marker below cannot be created.
     vela_lock_state_store(server->lock_state, true);
+    vela_lock_update_idle_inhibit(lock);
     // The fatal path is reachable from now on: reserve what it needs.
     lock_reserve_fatal_waiting(lock);
     vela_bluetooth_report_lock(server, true);
