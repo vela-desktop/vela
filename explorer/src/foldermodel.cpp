@@ -314,6 +314,7 @@ void FolderModel::start(bool refresh)
         m_filtered.clear();
         m_selected.clear();
         m_current = -1;
+        setRangeAnchor(-1);
         endResetModel();
         emit countChanged();
         ++m_selectionVersion;
@@ -845,6 +846,7 @@ void FolderModel::select(int row)
         m_selected.insert(row);
         changed.insert(row);
     }
+    setRangeAnchor(row);
     setCurrentIndex(row);
     emitSelection(changed);
 }
@@ -858,8 +860,35 @@ void FolderModel::toggle(int row)
     if (!m_selected.remove(row)) {
         m_selected.insert(row);
     }
+    setRangeAnchor(row);
     setCurrentIndex(row);
     emitSelection({ row });
+}
+
+void FolderModel::setRangeAnchor(int row)
+{
+    m_anchorPath = pathAt(row);
+    m_anchorHint = m_anchorPath.isEmpty() ? -1 : row;
+    if (m_anchorHint >= 0) {
+        m_anchorIdentity = m_items.at(row).identity;
+    }
+}
+
+void FolderModel::extendSelection(int to, bool add)
+{
+    if (to < 0 || to >= m_items.size()) {
+        return;
+    }
+    // An insertion, a new sort order or a refresh can move the anchor.
+    // Reuse the row only while it still names the original entry.
+    int from = m_anchorHint;
+    if (from >= 0 && pathAt(from) != m_anchorPath) {
+        from = indexOf(m_anchorPath);
+    }
+    if (from < 0 || !m_items.at(from).identity.sameEntry(m_anchorIdentity)) {
+        from = to;
+    }
+    selectRange(from, to, add);
 }
 
 void FolderModel::selectRange(int from, int to, bool add)
@@ -875,6 +904,7 @@ void FolderModel::selectRange(int from, int to, bool add)
         m_selected.insert(row);
         changed.insert(row);
     }
+    setRangeAnchor(from);
     setCurrentIndex(to);
     emitSelection(changed);
 }
@@ -892,6 +922,9 @@ void FolderModel::selectRows(const QList<int>& rows, bool add)
             changed.insert(row);
         }
     }
+    if (!add) {
+        setRangeAnchor(rows.isEmpty() ? -1 : rows.first());
+    }
     emitSelection(changed);
 }
 
@@ -905,6 +938,7 @@ void FolderModel::clearSelection()
     cancelArrival();
     const QSet<int> changed = m_selected;
     m_selected.clear();
+    setRangeAnchor(-1);
     emitSelection(changed);
 }
 
@@ -918,6 +952,7 @@ void FolderModel::invertSelection()
         }
     }
     m_selected = inverted;
+    setRangeAnchor(-1);
     QSet<int> all;
     for (int row = 0; row < m_items.size(); ++row) {
         all.insert(row);

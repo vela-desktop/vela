@@ -50,6 +50,29 @@ Item {
             return b.menus.panels[0]
         }
 
+        function test_shift_follows_the_entry_across_sorting() {
+            tryCompare(c.model, "count", 300)
+            c.model.sortBy(0, false)
+            const start = c.model.pathAt(2)
+            c.pressItem(2, Qt.LeftButton, Qt.NoModifier)
+            c.releaseItem(2, Qt.LeftButton, Qt.NoModifier)
+            c.model.sortBy(0, true)
+            const row = c.model.indexOf(start)
+            verify(row > 10)
+            c.pressItem(row - 1, Qt.LeftButton, Qt.ShiftModifier)
+            c.releaseItem(row - 1, Qt.LeftButton, Qt.ShiftModifier)
+            compare(c.model.selectionCount, 2)
+            compare(c.model.selectedPaths(), [c.model.pathAt(row - 1), start])
+
+            // A release at the previous coordinates must not collapse
+            // the selection onto a different row that moved underneath.
+            c.pressItem(row, Qt.LeftButton, Qt.NoModifier)
+            c.model.sortBy(0, false)
+            c.releaseItem(row, Qt.LeftButton, Qt.NoModifier)
+            compare(c.model.selectionCount, 2)
+            verify(c.model.isSelected(2))
+        }
+
         function test_modal_blocks_external_drags() {
             const target = findChild(win.contentItem, "fileTab:1")
             tryVerify(() => target.width > 0)

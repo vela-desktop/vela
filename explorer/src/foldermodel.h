@@ -128,7 +128,8 @@ public:
     Q_INVOKABLE bool isSelected(int row) const;
     Q_INVOKABLE void select(int row); // only this one
     Q_INVOKABLE void toggle(int row);
-    Q_INVOKABLE void selectRange(int from, int to, bool add);
+    Q_INVOKABLE void extendSelection(int to, bool add);
+    void selectRange(int from, int to, bool add);
     Q_INVOKABLE void selectRows(const QList<int>& rows, bool add);
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void clearSelection();
@@ -154,6 +155,7 @@ signals:
     void entryRetiring(const QString& path);
 
 private:
+    void setRangeAnchor(int row);
     void start(bool refresh);
     void receive(quint64 generation, const QString& directory, QList<Entry> entries, bool finished);
     void finishArrival();
@@ -183,6 +185,9 @@ private:
     bool m_refreshing = false;
     QSet<int> m_selected; // rows
     int m_current = -1;
+    QString m_anchorPath;
+    vela::files::removal::Identity m_anchorIdentity;
+    int m_anchorHint = -1;
     QSet<QString> m_cut;
     int m_selectionVersion = 0;
     QString m_pendingSelect;

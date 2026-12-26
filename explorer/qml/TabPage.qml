@@ -130,33 +130,31 @@ PageLayout {
     }
 
     // --- mouse selection ---
-    property int anchorRow: -1
-    property int pendingSingle: -1
+    property string pendingSingle: ""
     function pressItem(row, button, modifiers) {
+        pendingSingle = ""
         focusView()
         if (button === Qt.RightButton || button === Qt.MiddleButton) {
-            if (!folder.isSelected(row)) { folder.select(row); anchorRow = row }
+            if (!folder.isSelected(row)) folder.select(row)
             return
         }
         if (modifiers & Qt.ShiftModifier) {
-            folder.selectRange(anchorRow >= 0 ? anchorRow : row, row, (modifiers & Qt.ControlModifier) !== 0)
+            folder.extendSelection(row, (modifiers & Qt.ControlModifier) !== 0)
         } else if (modifiers & Qt.ControlModifier) {
             folder.toggle(row)
-            anchorRow = row
         } else if (!folder.isSelected(row)) {
             folder.select(row)
-            anchorRow = row
         } else {
             folder.currentIndex = row
-            pendingSingle = row // among several selected: on release only it stays (if not dragging)
+            pendingSingle = folder.pathAt(row) // among several selected: on release only it stays (if not dragging)
         }
     }
     function releaseItem(row, button, modifiers) {
-        if (pendingSingle === row && button === Qt.LeftButton && !(modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
+        if (pendingSingle && pendingSingle === folder.pathAt(row) && folder.isSelected(row)
+                && button === Qt.LeftButton && !(modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
             folder.select(row)
-            anchorRow = row
         }
-        pendingSingle = -1
+        pendingSingle = ""
     }
     function dragUrls(row) {
         folder.selectionVersion // reread when the selection changes
@@ -619,9 +617,9 @@ PageLayout {
     onRenamingPathChanged: if (renamingPath !== "") peek?.hide()
     function moveTo(row, shift, ctrl) {
         if (row < 0 || row >= folder.count) return
-        if (shift) folder.selectRange(anchorRow >= 0 ? anchorRow : folder.currentIndex, row, ctrl)
+        if (shift) folder.extendSelection(row, ctrl)
         else if (ctrl) folder.currentIndex = row
-        else { folder.select(row); anchorRow = row }
+        else folder.select(row)
         if (contentLoader.item && contentLoader.item.ensureVisible) contentLoader.item.ensureVisible(row)
     }
 

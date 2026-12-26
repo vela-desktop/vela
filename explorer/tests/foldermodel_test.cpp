@@ -376,6 +376,41 @@ private slots:
         QCOMPARE(model.find(QStringLiteral("ap"), std::numeric_limits<int>::max()), 0);
     }
 
+    void rangeFollowsTheOriginalEntry()
+    {
+        QTemporaryDir root;
+        const auto start = root.filePath(QStringLiteral("b"));
+        const auto end = root.filePath(QStringLiteral("d"));
+        writeFile(start);
+        writeFile(root.filePath(QStringLiteral("c")));
+        writeFile(end);
+        FolderModel model;
+        model.setPath(root.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 3);
+        model.select(0);
+        writeFile(root.filePath(QStringLiteral("a")));
+        model.reload();
+        QTRY_VERIFY(!model.loading() && model.count() == 4);
+        model.extendSelection(model.indexOf(end), false);
+        QCOMPARE(model.selectedRows(), (QList<int> { 1, 2, 3 }));
+        model.sortBy(0, true);
+        model.extendSelection(-1, false);
+        model.extendSelection(7, false);
+        QCOMPARE(model.selectionCount(), 3);
+        model.extendSelection(1, false);
+        QCOMPARE(model.selectedRows(), (QList<int> { 1, 2 }));
+        model.extendSelection(0, true);
+        QCOMPARE(model.selectedRows(), (QList<int> { 0, 1, 2 }));
+
+        // A replacement with the same name must not inherit the anchor.
+        QVERIFY(QFile::rename(start, root.filePath(QStringLiteral("old"))));
+        writeFile(start);
+        model.reload();
+        QTRY_VERIFY(!model.loading() && model.count() == 5);
+        model.extendSelection(model.indexOf(end), false);
+        QCOMPARE(model.selectedPaths(), QStringList { end });
+    }
+
     void listingKeepsLinkAndTargetMetadataSeparate()
     {
         QTemporaryDir directory;

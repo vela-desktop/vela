@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Shift-click and Shift-arrow selection in File Explorer now follow the
+  original file when the folder is sorted or new files appear.
+
 - File Explorer no longer crashes when you type a name with no matching
   first letter before selecting a file.
 
