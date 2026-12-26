@@ -11,6 +11,7 @@
 #include <QDragLeaveEvent>
 #include <QMetaObject>
 #include <QMouseEvent>
+#include <QTabletEvent>
 
 namespace {
 
@@ -137,6 +138,18 @@ Buttons* Buttons::instance()
 bool Buttons::eventFilter(QObject* watched, QEvent* event)
 {
     const QEvent::Type type = event->type();
+    // A stationary pointer can still be over a control when a finger
+    // touches another window. Dismiss its tip until real hover resumes.
+    // In particular, Qt can synthesize mouse moves from that same touch.
+    if (m_hoverAllowed && (type == QEvent::TouchBegin || type == QEvent::TabletPress)) {
+        m_hoverAllowed = false;
+        emit hoverAllowedChanged();
+    } else if (!m_hoverAllowed
+        && ((type == QEvent::MouseMove && static_cast<QMouseEvent*>(event)->source() == Qt::MouseEventNotSynthesized)
+            || (type == QEvent::TabletMove && !static_cast<QTabletEvent*>(event)->buttons()))) {
+        m_hoverAllowed = true;
+        emit hoverAllowedChanged();
+    }
     if (type == QEvent::DragEnter || type == QEvent::DragMove || type == QEvent::DragLeave || type == QEvent::Drop) {
         auto* window = qobject_cast<QWindow*>(watched);
         auto* route = window ? existingRoute(window) : nullptr;

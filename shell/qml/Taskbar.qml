@@ -247,7 +247,7 @@ Window {
         property var task: null
         interval: 450
         onTriggered: {
-            if (!task || !task.hovered || !appStrip.fullyVisible(task)) return
+            if (!Navigation.hoverAllowed || !task || !task.hovered || !appStrip.fullyVisible(task)) return
             if (task.windowCount > 0) {
                 root.openPreviews(task, false)
             } else {

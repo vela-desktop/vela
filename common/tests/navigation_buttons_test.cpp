@@ -8,6 +8,7 @@
 #include <QMouseEvent>
 #include <QPair>
 #include <QSignalSpy>
+#include <QTabletEvent>
 #include <QTest>
 #include <QWindow>
 
@@ -40,6 +41,40 @@ class NavigationButtonsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void penAndMouseHover()
+    {
+        auto* buttons = vela::navigation::Buttons::instance();
+        RecordingWindow window;
+        const QPointF pos(50, 20);
+        QPointingDevice pen(QStringLiteral("Pen"), 42, QInputDevice::DeviceType::Stylus,
+            QPointingDevice::PointerType::Pen, QInputDevice::Capability::Position | QInputDevice::Capability::Pressure,
+            1, 1);
+        auto tablet = [&](QEvent::Type type, bool down) {
+            const auto button = down ? Qt::LeftButton : Qt::NoButton;
+            QTabletEvent event(type, &pen, pos, pos, down ? 0.8 : 0.0, 0, 0, 0, 0, 0, Qt::NoModifier, button, button);
+            QCoreApplication::sendEvent(&window, &event);
+        };
+        auto move = [&](Qt::MouseEventSource source) {
+            QMouseEvent event(QEvent::MouseMove, pos, pos, pos, Qt::NoButton, Qt::NoButton, Qt::NoModifier, source);
+            QCoreApplication::sendEvent(&window, &event);
+        };
+
+        tablet(QEvent::TabletPress, true);
+        QVERIFY(!buttons->hoverAllowed());
+        tablet(QEvent::TabletMove, true);
+        move(Qt::MouseEventSynthesizedByQt);
+        QVERIFY(!buttons->hoverAllowed());
+        tablet(QEvent::TabletRelease, false);
+        QTest::keyClick(&window, Qt::Key_A);
+        QVERIFY(!buttons->hoverAllowed());
+        tablet(QEvent::TabletMove, false);
+        QVERIFY(buttons->hoverAllowed());
+        tablet(QEvent::TabletPress, true);
+        tablet(QEvent::TabletRelease, false);
+        move(Qt::MouseEventNotSynthesized);
+        QVERIFY(buttons->hoverAllowed());
+    }
+
     void activeWindowDispatchesAndSwallowsSideButtons()
     {
         auto* buttons = vela::navigation::Buttons::instance();

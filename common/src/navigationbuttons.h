@@ -49,9 +49,11 @@ private:
 // consumes these buttons everywhere. Apps can opt in per window.
 class Buttons : public QObject {
     Q_OBJECT
+    Q_PROPERTY(bool hoverAllowed READ hoverAllowed NOTIFY hoverAllowedChanged)
 
 public:
     ~Buttons() override;
+    bool hoverAllowed() const { return m_hoverAllowed; }
 
     // Returns the application-wide dispatcher, creating it and installing it
     // as an event filter on QCoreApplication::instance() on first use.
@@ -60,6 +62,7 @@ public:
     Q_INVOKABLE Route* forWindow(QWindow* window);
 
 signals:
+    void hoverAllowedChanged();
     void backRequested(QWindow* window);
     void forwardRequested(QWindow* window);
 
@@ -77,6 +80,7 @@ private:
     void dispatch(const Press& press);
 
     bool m_registeredOnly = false;
+    bool m_hoverAllowed = true;
     Press m_waiting;
     QElapsedTimer m_since;
 };

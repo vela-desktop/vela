@@ -120,6 +120,35 @@ Item {
             compare(newTab.signalArguments[0][0], "/home/ada/Pictures")
         }
 
+        function test_touch_context_on_release() {
+            const docs = place("/home/ada/Documents")
+            const finger = touchEvent(docs)
+            finger.press(0, docs, 60, 16).commit()
+            wait(Qt.styleHints.mousePressAndHoldInterval + 150)
+            compare(menu.count, 0)
+            finger.release(0, docs, 60, 16).commit()
+            compare(menu.count, 1)
+            compare(navigated.count, 0)
+            compare(menu.signalArguments[0][0].map(e => e.text).indexOf("&Open"), 0)
+            wait(40)
+            finger.press(0, docs, 60, 16).commit()
+            finger.release(0, docs, 60, 16).commit()
+            compare(menu.count, 1)
+            compare(navigated.count, 1)
+        }
+
+        function test_flick_cancels_context() {
+            const docs = place("/home/ada/Documents")
+            const finger = touchEvent(docs)
+            finger.press(0, docs, 60, 16).commit()
+            wait(Qt.styleHints.mousePressAndHoldInterval + 150)
+            finger.move(0, docs, 64, 66).commit()
+            finger.release(0, docs, 64, 88).commit()
+            compare(menu.count, 0)
+            compare(navigated.count, 0)
+            verify(!docs.pressed)
+        }
+
         function test_an_unmounted_drive_is_mounted() {
             let usb = null
             for (let i = 0; i < pane.contentItem.children[0].children.length; ++i) {

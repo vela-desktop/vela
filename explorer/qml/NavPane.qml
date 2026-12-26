@@ -54,7 +54,17 @@ NavigationPane {
             if (volume !== "") placesPane.openVolume(volume)
             else placesPane.navigate(location)
         }
-        onPressAndHold: openMenu(width / 2, height / 2, false)
+        // The hold only arms the row. A flick can still cancel it and
+        // the release must never land in the newly opened menu.
+        property string held
+        onPressAndHold: held = pressedDestination
+        onCanceled: held = ""
+        onReleased: {
+            const armed = held
+            held = ""
+            if (armed && armed === destination && enabled)
+                openMenu(width / 2, height / 2, false)
+        }
         hasMenu: true
         onKeyboardMenu: openMenu(width / 2, height, true)
         MouseArea {

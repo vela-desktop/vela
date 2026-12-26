@@ -33,9 +33,17 @@ Window {
     readonly property string text: Menus.tooltip ? Menus.tooltip.text : ""
 
     Connections {
+        target: Navigation
+        function onHoverAllowedChanged() {
+            if (!Navigation.hoverAllowed)
+                Menus.tooltip = null
+        }
+    }
+
+    Connections {
         target: Menus
         function onTooltipChanged() {
-            if (Menus.tooltip) {
+            if (Menus.tooltip && Navigation.hoverAllowed) {
                 root.show(Menus.tooltip)
             } else {
                 motion.close()
