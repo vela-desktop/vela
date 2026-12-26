@@ -32,6 +32,13 @@ bool vela_command_test_only(const char *line);
 // with SO_PEERPIDFD (Linux 6.5): without it, unknown.
 enum vela_sandbox vela_peer_sandbox(int socket_fd, pid_t pid);
 
+// Experimental KGSL compatibility only: PRoot may prevent inspection of a
+// peer's /proc root or expose a kernel without SO_PEERPIDFD. Allow an unknown
+// peer only if the kernel's SO_PEERCRED names our own live, supervised shell
+// of the same UID. Never allow a known sandbox. This is not equivalent to the
+// normal peer-pidfd trust model and must remain opt-in for local testing.
+bool vela_kgsl_shell_peer(bool enabled, enum vela_sandbox sandbox, int socket_fd, pid_t shell_pid, int shell_pidfd);
+
 // System credential prompts (KWallet and ksecretd, KDE's polkit agent,
 // pinentry, GNOME's keyring prompt) stay above full-screen windows and take
 // the keyboard back. A window gets that place only if both hold:

@@ -107,8 +107,18 @@ counts as unsandboxed. These cases count as sandboxed:
   `SO_PEERPIDFD` (Linux 6.5 and later) provides that tie: the inspected pid
   must be the pidfd's own process, still alive after the inspection.
 
-Vela therefore needs Linux 6.5 or later. On older kernels every peer counts as
-sandboxed, so the shell can't use the command socket.
+Normal Vela sessions therefore need Linux 6.5 or later. On older kernels
+every peer counts as sandboxed, so the shell can't use the command socket.
+
+The opt-in [experimental KGSL nested mode](development.md#experimental-androidtermux-kgsl-nested-only)
+is a local developer exception: only an otherwise unknown peer whose kernel
+`SO_PEERCRED` matches the live shell child supervised by the compositor,
+including the same UID, can receive privileged protocols and use the command
+socket. Known Flatpak/Snap peers and Wayland security-context clients remain
+restricted. Other unknown clients remain restricted. Without
+`SO_PEERPIDFD`, numeric peer PIDs cannot provide the same connection-bound
+identity guarantee (e.g. PID reuse); this mode must not be used as a security
+boundary or with untrusted clients. Normal sessions never enable this fallback.
 
 The same rule applies to the command socket. The global filter hides the
 globals from the registry and libwayland refuses to bind them, so a client

@@ -70,7 +70,8 @@ struct vela_vulkan {
     uint32_t queue_family;
     char name[256];
 
-    int render_fd; // the render node of the same GPU, ours
+    bool kgsl; // experimental Turnip/KGSL nested mode, no DRM render node
+    int render_fd; // the render node of the same GPU, ours; -1 on KGSL
     // (format, modifier) importable as dmabuf and usable as a render target.
     struct wlr_drm_format_set render_formats;
     // (format, modifier) of the dmabufs we can read as textures: those we
@@ -90,7 +91,7 @@ struct vela_vulkan {
     // The GPU can export and import semaphores as sync_files (implicit sync
     // with the kernel, §7.3).
     bool sync_file;
-    // Venus or AMD DRM native context: allocate with Vulkan, then export to the output.
+    // Venus, AMD DRM native context or KGSL: allocate with Vulkan, then export to the output.
     bool export_buffers;
     bool venus;
     bool amd_native_context;
