@@ -67,6 +67,8 @@ Flickable {
             id: rowMouse
             anchors.fill: parent
             itemKey: row.modelData.path
+            touch: rowTouch
+            TouchPress { id: rowTouch }
             onActivated: Ops.open([row.modelData.path])
             onContextRequested: p => {
                 const path = row.modelData.path
@@ -142,6 +144,8 @@ Flickable {
                         id: tileMouse
                         anchors.fill: parent
                         itemKey: tile.modelData.path
+                        touch: tileTouch
+                        TouchPress { id: tileTouch }
                         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
                         onMiddleClicked: page.tab.openInNewTab(tile.modelData.path)
                         onActivated: page.tab.navigate(tile.modelData.path)

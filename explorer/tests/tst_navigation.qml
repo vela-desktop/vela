@@ -68,6 +68,7 @@ Item {
     SignalSpy { id: volume; target: pane; signalName: "openVolume" }
     SignalSpy { id: volumeNewTab; target: pane; signalName: "openVolumeInNewTab" }
     SignalSpy { id: menu; target: pane; signalName: "contextMenu" }
+    SignalSpy { id: operation; target: Ops; signalName: "asked" }
     Component { id: homePage; HomePage {} }
     Component { id: pcPage; ThisPcPage {} }
 
@@ -83,7 +84,7 @@ Item {
             tab.menus.opened = []
             pane.current = "/home/ada/Documents"
             bar.editing = false
-            for (const spy of [navigated, newTab, volume, volumeNewTab, menu])
+            for (const spy of [navigated, newTab, volume, volumeNewTab, menu, operation])
                 spy.clear()
         }
 
@@ -171,6 +172,8 @@ Item {
         }
         function test_touch_open_data() {
             return [{tag: "pinned", page: homePage, key: "/home/ada/Documents"},
+                    {tag: "recent", page: homePage, key: "/home/ada/Notes", file: true},
+                    {tag: "folder", page: pcPage, key: "/home/ada/Pictures", noMenu: true},
                     {tag: "drive", page: pcPage, key: "/"}]
         }
         function test_touch_open(row) {
@@ -180,19 +183,27 @@ Item {
             verify(item)
             waitForRendering(page)
             const f = touchEvent(item)
-            f.press(0, item, 44, 30).commit()
+            const y = item.height / 2
+            f.press(0, item, 44, y).commit()
             wait(600)
             compare(tab.menus.opened, [])
-            f.release(0, item, 44, 30).commit()
-            compare(tab.menus.opened.length, 1)
+            f.release(0, item, 44, y).commit()
+            compare(tab.menus.opened.length, row.noMenu ? 0 : 1)
             compare(tab.asked, [])
+            compare(operation.count, 0)
             for (let i = 0; i < 2; ++i) {
                 wait(40)
-                f.press(0, item, 44, 30).commit()
+                f.press(0, item, 44, y).commit()
                 compare(tab.asked, [])
-                f.release(0, item, 44, 30).commit()
+                compare(operation.count, 0)
+                f.release(0, item, 44, y).commit()
             }
-            compare(tab.asked, ["navigate " + row.key])
+            compare(tab.asked, row.file ? [] : ["navigate " + row.key])
+            compare(operation.count, row.file ? 1 : 0)
+            if (row.file) {
+                compare(operation.signalArguments[0][0], "open")
+                compare(operation.signalArguments[0][1], [row.key])
+            }
         }
 
         function test_context_menu_pins() {

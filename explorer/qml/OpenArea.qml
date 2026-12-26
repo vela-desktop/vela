@@ -7,9 +7,10 @@ import Vela.Controls
 // The second press may still become a hold or a flick. MouseArea may
 // suppress clicked after a synthesized double click, so decide on release.
 MouseArea {
-    id: area
     required property string itemKey
-    property TouchPress touch: TouchPress { parent: area }
+    // On Qt 6.7 a handler assigned directly to a property misses the
+    // press. Use a child handler or the view's shared scroll handler.
+    required property TouchPress touch
     property bool stopping: false
     property string pressedKey
     signal tapped(int button, int modifiers)
