@@ -59,7 +59,7 @@ public:
     // as an event filter on QCoreApplication::instance() on first use.
     static Buttons* instance();
     void useRegisteredWindows() { m_registeredOnly = true; }
-    Q_INVOKABLE Route* forWindow(QWindow* window);
+    Q_INVOKABLE vela::navigation::Route* forWindow(QWindow* window);
 
 signals:
     void hoverAllowedChanged();

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Window
@@ -99,14 +101,19 @@ Window {
         focus: true
         Keys.onEscapePressed: Request.cancel()
 
-        RectangularShadow {
+        Loader {
+            // Like Vela.Controls.Shadow, do not allocate a shader effect
+            // when the scene graph cannot render one in offscreen tests.
+            active: GraphicsInfo.api === GraphicsInfo.Vulkan
             anchors.fill: panel
-            radius: panel.radius
-            blur: 48
-            offset: Qt.vector2d(0, 16)
-            color: Qt.rgba(0, 0, 0, 0.45)
             opacity: panel.opacity
             scale: panel.scale
+            sourceComponent: RectangularShadow {
+                radius: panel.radius
+                blur: 48
+                offset: Qt.vector2d(0, 16)
+                color: Qt.rgba(0, 0, 0, 0.45)
+            }
         }
 
         Rectangle {

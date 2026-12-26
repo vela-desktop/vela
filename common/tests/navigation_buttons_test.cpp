@@ -62,6 +62,18 @@ private slots:
         tablet(QEvent::TabletPress, true);
         QVERIFY(!buttons->hoverAllowed());
         tablet(QEvent::TabletMove, true);
+        // MouseMove is also used for single-point events synthesized
+        // during direct manipulation. It does not imply QMouseEvent.
+        struct Point final : QSinglePointEvent {
+            Point()
+                : QSinglePointEvent(QEvent::MouseMove, QPointingDevice::primaryPointingDevice(), QPointF(), QPointF(),
+                      QPointF(), Qt::NoButton, Qt::NoButton, Qt::NoModifier)
+            {
+            }
+        } point;
+        QObject receiver;
+        QCoreApplication::sendEvent(&receiver, &point);
+        QVERIFY(!buttons->hoverAllowed());
         move(Qt::MouseEventSynthesizedByQt);
         QVERIFY(!buttons->hoverAllowed());
         tablet(QEvent::TabletRelease, false);

@@ -71,7 +71,7 @@
 #include <QLocale>
 #include <QLoggingCategory>
 #include <QMetaEnum>
-#include <QMouseEvent>
+#include <QSinglePointEvent>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -114,8 +114,8 @@ protected:
     {
         if (watched == m_window && (event->type() == QEvent::MouseButtonPress
                 || event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::MouseMove)) {
-            const auto* mouse = static_cast<QMouseEvent*>(event);
-            if (mouse->button() == Qt::LeftButton || (mouse->buttons() & Qt::LeftButton)) {
+            const auto* mouse = dynamic_cast<const QSinglePointEvent*>(event);
+            if (mouse && (mouse->button() == Qt::LeftButton || (mouse->buttons() & Qt::LeftButton))) {
                 const QPointF local = mouse->position();
                 const QPointF global = mouse->globalPosition();
                 const QString screenName = m_window->screen() ? m_window->screen()->name() : QStringLiteral("none");

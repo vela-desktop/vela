@@ -11,7 +11,7 @@
 #include <QDragLeaveEvent>
 #include <QMetaObject>
 #include <QMouseEvent>
-#include <QTabletEvent>
+#include <QSinglePointEvent>
 
 namespace {
 
@@ -144,11 +144,16 @@ bool Buttons::eventFilter(QObject* watched, QEvent* event)
     if (m_hoverAllowed && (type == QEvent::TouchBegin || type == QEvent::TabletPress)) {
         m_hoverAllowed = false;
         emit hoverAllowedChanged();
-    } else if (!m_hoverAllowed
-        && ((type == QEvent::MouseMove && static_cast<QMouseEvent*>(event)->source() == Qt::MouseEventNotSynthesized)
-            || (type == QEvent::TabletMove && !static_cast<QTabletEvent*>(event)->buttons()))) {
-        m_hoverAllowed = true;
-        emit hoverAllowedChanged();
+    } else if (!m_hoverAllowed && (type == QEvent::MouseMove || type == QEvent::TabletMove)) {
+        // Qt Quick also delivers MouseMove as a single-point event during
+        // a touch sequence. Only an actual mouse event has a source().
+        const auto* mouse = dynamic_cast<const QMouseEvent*>(event);
+        const auto* point = dynamic_cast<const QSinglePointEvent*>(event);
+        if ((mouse && mouse->source() == Qt::MouseEventNotSynthesized)
+            || (type == QEvent::TabletMove && point && !point->buttons())) {
+            m_hoverAllowed = true;
+            emit hoverAllowedChanged();
+        }
     }
     if (type == QEvent::DragEnter || type == QEvent::DragMove || type == QEvent::DragLeave || type == QEvent::Drop) {
         auto* window = qobject_cast<QWindow*>(watched);
@@ -209,7 +214,11 @@ bool Buttons::eventFilter(QObject* watched, QEvent* event)
     if (!window) {
         return false;
     }
-    const Qt::MouseButton button = static_cast<QMouseEvent*>(event)->button();
+    const auto* point = dynamic_cast<const QSinglePointEvent*>(event);
+    if (!point) {
+        return false;
+    }
+    const Qt::MouseButton button = point->button();
     if (button != Qt::BackButton && button != Qt::ForwardButton) {
         return false;
     }
