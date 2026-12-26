@@ -165,11 +165,23 @@ component already has an independent implementation.
 The current header-only resolver and scattered `Theme.themed()` lookups are
 migration-compatible foundations, **not yet** the final shared snapshot API.
 
-The [0.3 toolkit proposal](ui-toolkit.md#live-theme-changes-in-03) stages
-this work. Each process publishes a complete set of roles to its own
-consumers and keeps the last usable set on a failed load. Verify that
-the processes converge after a change. Coordinated rollback across
-processes and the timed desktop preview remain separate follow-up work.
+The [0.3 toolkit](ui-toolkit.md#live-theme-changes-in-03) stages
+this work. `Appearance` publishes one snapshot per process and increments
+`Style.generation` after resolving the mode, wallpaper, accent, palette,
+motion, theme and all the surface styles. QML reads the applied package
+names from `Style.appliedTheme` and `Style.appliedStyles`. If a package
+is missing, unreadable, too large, has an unsupported schema or has a
+broken chain, the previous layers stay in use. A cold start uses the
+built-in defaults. Watch the candidate even on rejection, including an
+unsupported parent edited in place. Each invalid key still falls back
+individually. The user's motion policy remains independent.
+
+The icon cache gets one delayed refresh for the latest mode and icon
+theme after KDE's invalidation signal. `shell-appearance-effects` tests
+rapid reversals, rejection and recovery. `controls` switches the live
+theme and font with an open menu, a dialog and an input method edit.
+Coordinated rollback across processes and the timed desktop preview
+remain separate follow-up work.
 
 ## Preview and user interaction
 

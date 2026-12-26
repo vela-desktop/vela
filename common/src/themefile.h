@@ -496,6 +496,29 @@ struct Resolved {
     QStringList files;
     QList<Problem> problems;
 
+    // Keep an unreadable parent separate from the files that contributed
+    // tokens. A live consumer must be able to follow its repair too.
+    QString unreadable;
+
+    bool complete() const
+    {
+        if (!unreadable.isEmpty()) {
+            return false;
+        }
+        for (const Problem& problem : problems) {
+            switch (problem.kind) {
+            case Problem::InvalidParent:
+            case Problem::MissingParent:
+            case Problem::InheritanceCycle:
+            case Problem::ChainTooLong:
+            case Problem::UnsupportedSchema:
+            case Problem::TooLarge: return false;
+            default: break; // an invalid key only loses that key
+            }
+        }
+        return true;
+    }
+
     bool operator==(const Resolved&) const = default;
 };
 
@@ -513,9 +536,14 @@ inline Resolved resolve(const QString& name, Layer layer = Theme)
         }
         QFile in(path);
         if (!in.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            resolved.unreadable = current;
             break;
         }
         File file = read(in, current, layer);
+        if (in.error() != QFileDevice::NoError) {
+            resolved.unreadable = current;
+            break;
+        }
         resolved.problems += file.problems;
         const auto problem = [&resolved, &current](Problem::Kind kind, int line, const QString& value) {
             resolved.problems.append({ kind, current, line, {}, value });
@@ -681,6 +709,33 @@ struct Loaded {
             all += layer.files;
         }
         return all;
+    }
+    // A configured package must be present in full. Vela Official also
+    // works from the controls' built-in defaults in a standalone build.
+    bool complete(const Choice& choice) const
+    {
+        for (int i = 0; i < LayerCount; ++i) {
+            if (!layers[i].complete()
+                || (layers[i].files.isEmpty() && !choice[i].isEmpty() && (i != Theme || choice[i] != defaultTheme()))) {
+                return false;
+            }
+        }
+        return true;
+    }
+    QStringList watchedFiles() const
+    {
+        QStringList paths = files();
+        for (const Resolved& layer : layers) {
+            if (!layer.unreadable.isEmpty()) {
+                paths.append(layer.unreadable);
+            }
+            for (const Problem& problem : layer.problems) {
+                if (problem.kind == Problem::UnsupportedSchema || problem.kind == Problem::TooLarge) {
+                    paths.append(problem.file);
+                }
+            }
+        }
+        return paths;
     }
     bool operator==(const Loaded&) const = default;
 };

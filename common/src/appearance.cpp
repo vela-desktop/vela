@@ -85,6 +85,24 @@ Appearance::Appearance(QObject* parent, Mode mode)
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(100);
     connect(&m_debounce, &QTimer::timeout, this, &Appearance::watchAndReload);
+    // Coalesce cache invalidation. In particular A -> B -> A cannot
+    // publish a late B to QML once A is current again.
+    m_iconRefresh.setSingleShot(true);
+    m_iconRefresh.setInterval(300);
+    connect(&m_iconRefresh, &QTimer::timeout, this, [this] {
+        const QString mode = light() ? QStringLiteral("l/") : QStringLiteral("d/");
+        const bool modeChanged = mode != m_iconMode;
+        const bool revised = m_current.iconTheme != m_publishedIconTheme;
+        m_iconMode = mode;
+        m_publishedIconTheme = m_current.iconTheme;
+        if (revised) {
+            ++m_iconRevision;
+            emit iconRevisionChanged();
+        }
+        if (modeChanged) {
+            emit iconModeChanged();
+        }
+    });
     reload();
 }
 
@@ -120,7 +138,7 @@ void Appearance::watch()
         vela::language::configPath() };
     // KDE's icon theme and font, in kdeglobals or a Global Theme's defaults.
     paths += vela::kde::configFiles(QStringLiteral("kdeglobals"));
-    paths += m_loaded.files();
+    paths += m_watchedThemes;
     for (const QString& path : std::as_const(paths)) {
         if (path.isEmpty()) {
             continue;
@@ -154,6 +172,15 @@ void Appearance::watchAndReload()
     // In this order: a change between the two is read or announced.
     watch();
     reload();
+}
+
+QVariantMap Appearance::appliedStyles() const
+{
+    QVariantMap styles;
+    for (int i = vela::themes::Taskbar; i < vela::themes::LayerCount; ++i) {
+        styles.insert(QLatin1String(vela::themes::layerInfo(vela::themes::Layer(i)).directory), m_current.choice[i]);
+    }
+    return styles;
 }
 
 QStringList Appearance::chosenStyles() const
@@ -193,7 +220,12 @@ QVariantMap Appearance::tonalOf(const QColor& source, bool light) const
 
 QColor Appearance::schemeSource(bool light) const
 {
-    return vela::accent::schemeSource(m_theme, light, m_accentSource, m_chosenAccent, m_wallpaperColor);
+    return m_current.schemeSource(light);
+}
+
+QColor Appearance::Snapshot::schemeSource(bool mode) const
+{
+    return vela::accent::schemeSource(theme, mode, accentSource, chosenAccent, wallpaperColor);
 }
 
 void Appearance::applySystemFont()
@@ -257,98 +289,76 @@ void Appearance::reload()
     }
     const QString key =
         m_mode == Mode::Shell ? QStringLiteral("appearance/shellTheme") : QStringLiteral("appearance/appTheme");
-    const bool light = shell.value(key).toString() == QLatin1String("light");
-    QColor chosen(shell.value(QStringLiteral("appearance/accent")).toString());
-    if (!chosen.isValid()) {
-        chosen = vela::defaults::accent();
+    Snapshot next;
+    next.light = shell.value(key).toString() == QLatin1String("light");
+    next.chosenAccent = QColor(shell.value(QStringLiteral("appearance/accent")).toString());
+    if (!next.chosenAccent.isValid()) {
+        next.chosenAccent = vela::defaults::accent();
     }
-    const vela::accent::Source source =
+    next.accentSource =
         vela::accent::sourceFromString(shell.value(QStringLiteral("appearance/accentSource")).toString());
-    const QColor wallpaper = cachedWallpaperColor();
+    next.wallpaperColor = cachedWallpaperColor();
     const QColor tint = cachedWallpaperTint();
-    const QColor mica = micaFromTint(tint, true, light);
-    const QColor micaInactive = micaFromTint(tint, false, light);
-    const vela::conf::Motion motion = vela::conf::motion(vela::conf::read(vela::language::configPath()));
-    // The icon theme chosen in Settings (or in KDE): a new one reloads the
-    // icons as a new mode does.
-    const QString iconTheme = configuredIconTheme();
-    const bool iconThemeChanged = iconTheme != m_iconTheme;
-    vela::themes::Loaded loaded = vela::themes::loadConfigured(vela::language::configPath());
-    const QStringList files = loaded.files();
-    const bool filesChanged = files != m_loaded.files();
-    if (filesChanged) {
-        for (const QString& file : m_loaded.files()) {
+    next.mica = micaFromTint(tint, true, next.light);
+    next.micaInactive = micaFromTint(tint, false, next.light);
+    const QString path = vela::language::configPath();
+    const vela::conf::Motion motion = vela::conf::motion(vela::conf::read(path));
+    next.animationEffects = motion.effects;
+    next.animationDuration = motion.duration;
+    next.iconTheme = configuredIconTheme();
+
+    const auto choice = vela::themes::configured(path);
+    next.loaded = vela::themes::load(choice);
+    const QStringList files = next.loaded.watchedFiles();
+    if (files != m_watchedThemes) {
+        for (const QString& file : std::as_const(m_watchedThemes)) {
             if (!files.contains(file)) {
                 m_watcher.removePath(file);
             }
         }
-    }
-    const QVariantMap theme = loaded.merged();
-    // A style chosen or dropped changes the blur look even with the same keys.
-    const bool themeChanged = theme != m_theme || loaded.layers != m_loaded.layers;
-    m_loaded = std::move(loaded);
-    m_theme = theme;
-    if (filesChanged && m_watching) {
-        watch();
-    }
-    // The accent after the theme: it may ask for the wallpaper's.
-    m_accentSource = source;
-    m_chosenAccent = chosen;
-    const bool wallpaperChanged = wallpaper != m_wallpaperColor;
-    m_wallpaperColor = wallpaper;
-    const QColor accent = vela::accent::userAccent(theme, light, source, chosen, wallpaper).color;
-    // The palette only when its source or the mode changed: the quantized
-    // wallpaper is cached, but a scheme is still some HCT solving.
-    const QColor tonalSource = schemeSource(light);
-    const bool tonalChanged = m_tonal.isEmpty() || tonalSource != m_tonalSource || light != m_light;
-    if (tonalChanged) {
-        m_tonalSource = tonalSource;
-        m_tonal = tonalOf(tonalSource, light);
-    }
-    // The other mode's palette too: with the shell dark and the apps light,
-    // the title bars take the light palette's surface, whose source may
-    // change (the chosen accent) while this mode's stays (the wallpaper's).
-    const QColor otherSource = schemeSource(!light);
-    const bool otherChanged = otherSource != m_otherTonalSource;
-    m_otherTonalSource = otherSource;
-    if (light == m_light && accent == m_accent && mica == m_mica && micaInactive == m_micaInactive
-        && !iconThemeChanged) {
-        // Only the theme, the palette, the wallpaper's color (Settings shows
-        // it) or the motion: the icons stay as they are.
-        if (themeChanged || tonalChanged || otherChanged || wallpaperChanged || motion.effects != m_animationEffects
-            || motion.duration != m_animationDuration) {
-            m_animationEffects = motion.effects;
-            m_animationDuration = motion.duration;
-            emit changed();
+        m_watchedThemes = files;
+        if (m_watching) {
+            watch();
         }
+    }
+    // Reject the package as a unit, retaining the last good layers (or
+    // built-in defaults on startup). Keep following the rejected files
+    // and honor independent changes such as disabling animation.
+    if (next.loaded.complete(choice)) {
+        next.choice = choice;
+    } else {
+        next.loaded = m_current.loaded;
+        next.choice = m_current.choice;
+    }
+    next.theme = next.loaded.merged();
+    next.accent =
+        vela::accent::userAccent(next.theme, next.light, next.accentSource, next.chosenAccent, next.wallpaperColor)
+            .color;
+    next.tonalSource = next.schemeSource(next.light);
+    next.otherTonalSource = next.schemeSource(!next.light);
+    // HCT solving is only necessary for a new source or mode.
+    next.tonal =
+        next.tonalSource == m_current.tonalSource && next.light == m_current.light && !m_current.tonal.isEmpty()
+        ? m_current.tonal
+        : tonalOf(next.tonalSource, next.light);
+    if (next == m_current) {
         return;
     }
-    m_animationEffects = motion.effects;
-    m_animationDuration = motion.duration;
-    const bool first = !m_accent.isValid();
-    m_light = light;
-    m_accent = accent;
-    m_mica = mica;
-    m_micaInactive = micaInactive;
-    m_iconTheme = iconTheme;
-    applyIconTheme(light); // before QML asks for the icons
-    const QString mode = light ? QStringLiteral("l/") : QStringLiteral("d/");
-    if (first) {
-        m_iconMode = mode;
-        return;
+    const bool first = !m_generation;
+    const bool icons = first || next.light != light() || next.iconTheme != m_current.iconTheme;
+    m_current = std::move(next);
+    ++m_generation;
+    if (icons) {
+        applyIconTheme(light(), m_current.iconTheme);
+        if (first) {
+            m_iconMode = light() ? QStringLiteral("l/") : QStringLiteral("d/");
+            m_publishedIconTheme = m_current.iconTheme;
+        } else {
+            // KIconLoader empties its own cache on receipt of a D-Bus signal.
+            m_iconRefresh.start();
+        }
     }
-    emit changed();
-    // The image://icon prefix a moment later, when the icon caches
-    // (KIconLoader's too, which gets the D-Bus signal) are empty: only then
-    // QML asks for the icons again.
-    QTimer::singleShot(300, this, [this, mode, iconThemeChanged] {
-        if (mode != m_iconMode) {
-            m_iconMode = mode;
-            emit iconModeChanged();
-        }
-        if (iconThemeChanged) {
-            ++m_iconRevision;
-            emit iconRevisionChanged();
-        }
-    });
+    if (!first) {
+        emit changed();
+    }
 }

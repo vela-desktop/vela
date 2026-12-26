@@ -23,6 +23,7 @@
 // Icons follow the mode (applyIconTheme).
 class Appearance : public QObject {
     Q_OBJECT
+    Q_PROPERTY(quint64 generation READ generation NOTIFY changed)
     Q_PROPERTY(bool light READ light NOTIFY changed)
     // The user's accent: the chosen one, or the wallpaper's when the user or
     // the theme asks (accentsource.h, steps 2-3). Theme.qml puts a theme's
@@ -45,6 +46,8 @@ class Appearance : public QObject {
     // names. Theme.qml and Styles.qml fall back to their own for what they
     // leave out.
     Q_PROPERTY(QVariantMap theme READ theme NOTIFY changed)
+    Q_PROPERTY(QString appliedTheme READ appliedTheme NOTIFY changed)
+    Q_PROPERTY(QVariantMap appliedStyles READ appliedStyles NOTIFY changed)
     // The surfaces with a look of their own, a style or the theme's keys for
     // them: "taskbar", "startmenu", "notifications" (Styles.qml: their blur
     // is rounded, glass from 4%).
@@ -65,29 +68,36 @@ public:
     enum class Mode { Apps, Shell };
     explicit Appearance(QObject* parent = nullptr, Mode mode = Mode::Apps);
 
-    bool light() const { return m_light; }
-    QColor accent() const { return m_accent; }
-    QVariantMap tonal() const { return m_tonal; }
-    QColor wallpaperColor() const { return m_wallpaperColor; }
+    quint64 generation() const { return m_generation; }
+    bool light() const { return m_current.light; }
+    QColor accent() const { return m_current.accent; }
+    QVariantMap tonal() const { return m_current.tonal; }
+    QColor wallpaperColor() const { return m_current.wallpaperColor; }
     // The roles of another source color or mode, as tonal (Settings'
     // previews, the title bars in the apps' mode).
     Q_INVOKABLE QVariantMap tonalOf(const QColor& source, bool light) const;
     // The palette's source color in a mode (accentsource.h's schemeSource()).
     QColor schemeSource(bool light) const;
-    QColor mica() const { return m_mica; }
-    QColor micaInactive() const { return m_micaInactive; }
-    bool animationEffects() const { return m_animationEffects; }
-    qreal animationDuration() const { return m_animationDuration; }
+    QColor mica() const { return m_current.mica; }
+    QColor micaInactive() const { return m_current.micaInactive; }
+    bool animationEffects() const { return m_current.animationEffects; }
+    qreal animationDuration() const { return m_current.animationDuration; }
     int iconRevision() const { return m_iconRevision; }
     // Called when the exported icon directories or their contents change.
     void setApplicationIconPaths(const QStringList& paths);
     QString iconMode() const { return m_iconMode; }
     QStringList hiddenMenuEntries() const { return m_hiddenMenuEntries; }
-    QVariantMap theme() const { return m_theme; }
+    QVariantMap theme() const { return m_current.theme; }
+    QString appliedTheme() const { return m_current.choice[vela::themes::Theme]; }
+    QVariantMap appliedStyles() const;
+    Q_INVOKABLE bool styledLayout(bool light) const
+    {
+        return vela::themes::setsTaskbarLayout(m_current.loaded.layers[vela::themes::Taskbar].tokens, light);
+    }
     // The theme with only one surface's style (its blur look, main.cpp).
-    QVariantMap themeFor(vela::themes::Layer layer) const { return m_loaded.withStyle(layer); }
+    QVariantMap themeFor(vela::themes::Layer layer) const { return m_current.loaded.withStyle(layer); }
     // Whether a surface has a look of its own (themefile.h's Loaded::styled()).
-    bool styleChosen(vela::themes::Layer layer) const { return m_loaded.styled(layer); }
+    bool styleChosen(vela::themes::Layer layer) const { return m_current.loaded.styled(layer); }
     QStringList chosenStyles() const;
 
     // The taskbar's layout in these tokens (theme above, or a theme's that
@@ -119,23 +129,34 @@ private:
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;
     bool m_watching = false;
-    bool m_light = false;
-    QColor m_accent;
-    // What the accent rule read (accentsource.h).
-    vela::accent::Source m_accentSource = vela::accent::Source::Theme;
-    QColor m_chosenAccent;
-    QColor m_wallpaperColor;
-    QVariantMap m_tonal;
-    QColor m_tonalSource; // the palette is computed again only when it or the mode change
-    QColor m_otherTonalSource; // the other mode's: the apps' title bars may use it (the shell's sendLook)
-    QColor m_mica;
-    QColor m_micaInactive;
-    QVariantMap m_theme;
-    vela::themes::Loaded m_loaded; // the chosen theme and styles; their files are watched
-    bool m_animationEffects = true;
-    qreal m_animationDuration = 1.0;
+    struct Snapshot {
+        bool light = false;
+        QColor accent;
+        // What the accent rule read (accentsource.h).
+        vela::accent::Source accentSource = vela::accent::Source::Theme;
+        QColor chosenAccent;
+        QColor wallpaperColor;
+        QVariantMap tonal;
+        QColor tonalSource; // the palette is computed again only when it or the mode change
+        QColor otherTonalSource; // the other mode's: the apps' title bars may use it (the shell's sendLook)
+        QColor mica;
+        QColor micaInactive;
+        QVariantMap theme;
+        vela::themes::Choice choice { vela::themes::defaultTheme() };
+        vela::themes::Loaded loaded; // the chosen theme and styles; their files are watched
+        bool animationEffects = true;
+        qreal animationDuration = 1.0;
+        QString iconTheme;
+
+        QColor schemeSource(bool mode) const;
+        bool operator==(const Snapshot&) const = default;
+    };
+    Snapshot m_current;
+    quint64 m_generation = 0;
+    QStringList m_watchedThemes;
+    QTimer m_iconRefresh;
     QString m_iconMode = QStringLiteral("d/");
-    QString m_iconTheme;
+    QString m_publishedIconTheme;
     QStringList m_addedIconPaths;
     int m_iconRevision = 0;
     QString m_systemFont; // kdeglobals' [General] font, as last applied ("": none)

@@ -579,6 +579,74 @@ private slots:
         QTRY_COMPARE(appearance.theme().value(QStringLiteral("radius")).toDouble(), 12.0);
     }
 
+    void rejectsBrokenInheritanceAndRetriesInPlace()
+    {
+        QVERIFY(writeTheme(QStringLiteral("usable"), "radius=9\naccent=#d43d33\n"));
+        QVERIFY(writeConf("theme=usable\n"));
+        Appearance style;
+        style.watch();
+        const QVariantMap before = style.theme();
+        const quint64 first = style.generation();
+        QVERIFY(writeTheme(QStringLiteral("broken"), "inherits=parent\nradius=3\n"));
+        QVERIFY(writeTheme(QStringLiteral("parent"), "schema-version=42\naccent=#482a58\n"));
+        QVERIFY(writeConf("theme=broken\n"));
+        QSignalSpy changes(&style, &Appearance::changed);
+        style.watchAndReload();
+        QCOMPARE(style.theme(), before);
+        QCOMPARE(style.appliedTheme(), QStringLiteral("usable"));
+        QCOMPARE(style.generation(), first);
+        QCOMPARE(changes.count(), 0);
+        const Appearance cold;
+        QVERIFY(cold.theme().isEmpty());
+
+        // Directory notifications from the writes have already settled.
+        QTest::qWait(350);
+        QFile parent(qEnvironmentVariable("XDG_CONFIG_HOME") + QStringLiteral("/vela/themes/parent.conf"));
+        QVERIFY(parent.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(parent.write("schema-version=1\naccent=#482a58\nunknown=5\n") > 0);
+        parent.close();
+        QTRY_COMPARE(changes.count(), 1);
+        QCOMPARE(style.generation(), first + 1);
+        QCOMPARE(style.appliedTheme(), QStringLiteral("broken"));
+        QCOMPARE(style.theme().value(QStringLiteral("radius")).toDouble(), 3.0);
+        QCOMPARE(style.theme().value(QStringLiteral("accent")).value<QColor>(), QColor("#482a58"));
+
+        const QVariantMap corrected = style.theme();
+        QVERIFY(writeConf("theme=usable\ntaskbar-style=absent\nanimation-effects=no\n"));
+        style.watchAndReload();
+        QCOMPARE(style.theme(), corrected);
+        QVERIFY(!style.animationEffects());
+        QVERIFY(writeTheme(QStringLiteral("parent"), "inherits=broken\n"));
+        QVERIFY(writeConf("theme=broken\n"));
+        style.watchAndReload();
+        QCOMPARE(style.theme(), corrected);
+        QVERIFY(style.animationEffects());
+    }
+
+    void rapidModeChanges()
+    {
+        QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+        const QString key = QStringLiteral("appearance/appTheme");
+        const auto restore = qScopeGuard([&] {
+            shell.remove(key);
+            shell.sync();
+        });
+        Appearance style;
+        const QString prefix = style.iconMode();
+        const bool light = style.light();
+        QStringList prefixes;
+        connect(&style, &Appearance::iconModeChanged, this, [&] { prefixes.append(style.iconMode()); });
+        for (const bool mode : { !light, light }) {
+            shell.setValue(key, mode ? "light" : "dark");
+            shell.sync();
+            style.watchAndReload();
+            QCOMPARE(style.light(), mode);
+        }
+        QTest::qWait(600);
+        QCOMPARE(style.iconMode(), prefix);
+        QVERIFY(prefixes.isEmpty());
+    }
+
     // A new icon theme in kdeglobals (Settings, or KDE's own settings): the
     // image://icon prefix changes a moment later, so that QML asks for the
     // icons again; the light or dark part of it stays.
