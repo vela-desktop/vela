@@ -35,7 +35,7 @@ sudo pacman -S --needed base-devel git cmake ninja pkgconf wlroots0.20 wayland w
 <summary><b>Fedora</b></summary>
 
 ```sh
-sudo dnf install git cmake ninja-build gcc gcc-c++ pkgconf-pkg-config \
+sudo dnf install git cmake ninja-build gcc gcc-c++ pkgconf-pkg-config bsdtar \
     wlroots-devel wayland-devel wayland-protocols-devel libxkbcommon-devel \
     pixman-devel libinput-devel libdrm-devel mesa-libgbm-devel \
     qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel \

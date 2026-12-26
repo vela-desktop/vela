@@ -1311,6 +1311,9 @@ private slots:
     {
         using namespace vela::files;
         using namespace vela::files::removal;
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            QSKIP("bsdtar not available");
+        }
         const auto location = path("Desktop");
         const auto source = location + "/-note.txt";
         write(source, "source");
@@ -1351,7 +1354,7 @@ private slots:
         const auto object = QJsonDocument::fromJson(message.mid(sizeof("desktop-transfer-undo ") - 1)).object();
         QVERIFY(QFileInfo(output).size() > 0);
         QCOMPARE(object["selectKey"].toString(), entryKey(output));
-        QCOMPARE(object["entries"].toObject()[output].toString(), publication(output).undo);
+        QCOMPARE(object["entries"].toObject().value(output).toString(), publication(output).undo);
         QVERIFY(QFile::rename(source, location + "/old"));
         write(source, "new");
         m_ops->compressFromDesktop(request.sources, request.format, request.sourceKeys);
@@ -3004,7 +3007,7 @@ private slots:
         QCOMPARE(jobs.size(), 2);
         const int staleId = jobs.first().toMap().value("id").toInt();
         QTRY_COMPARE(m_ops->deletionResults(staleId).size(), 1);
-        QCOMPARE(m_ops->deletionResults(staleId).first().toMap().value("status").toString(), "changed");
+        QCOMPARE(m_ops->deletionResults(staleId).constFirst().toMap().value("status").toString(), "changed");
         QCOMPARE(m_ops->activeJobCount(), 1);
         QVERIFY(QFile::rename(second, path("original2")));
         write(second, "different");
@@ -3014,7 +3017,7 @@ private slots:
         QCOMPARE(read(first), QByteArray("replaced"));
         QCOMPARE(read(second), QByteArray("different"));
         const int validId = jobs.last().toMap().value("id").toInt();
-        QCOMPARE(m_ops->deletionResults(validId).first().toMap().value("status").toString(), "changed");
+        QCOMPARE(m_ops->deletionResults(validId).constFirst().toMap().value("status").toString(), "changed");
     }
 
     void permanentDeletionRace_data()
@@ -3054,7 +3057,7 @@ private slots:
         SyncGate& pause = *(between ? fault.cleanup : fault.gate);
         const auto unblock = qScopeGuard([&] { pause.resume.release(); });
         m_ops->deletePermanently(planFor({ first, second }));
-        const auto id = m_ops->jobs().last().toMap().value("id").toInt();
+        const auto id = m_ops->jobs().constLast().toMap().value("id").toInt();
         QTRY_VERIFY(pause.waiting.available() > 0);
         if (phase == "cancel") {
             m_ops->cancelJob(id);
@@ -3110,7 +3113,7 @@ private slots:
             0);
         m_ops->deletePermanently(planFor({ path("folder/one"), path("folder"), path("hardlink"), path("dangling") }));
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
-        const auto job = m_ops->jobs().last().toMap();
+        const auto job = m_ops->jobs().constLast().toMap();
         const auto results = m_ops->deletionResults(job.value("id").toInt());
         QCOMPARE(results.size(), 4);
         for (const auto& result : results) {
@@ -3192,7 +3195,7 @@ private slots:
         m_ops->deletePermanently(planFor({ path("folder") }));
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
         QCOMPARE(read(path("folder/bound/keep")), QByteArray("keep"));
-        QVERIFY(!m_ops->jobs().last().toMap().value("error").toString().isEmpty());
+        QVERIFY(!m_ops->jobs().constLast().toMap().value("error").toString().isEmpty());
     }
 
     void permanentDeletionCancelInsideTree()
@@ -3202,7 +3205,7 @@ private slots:
         fault.cleanup = std::make_unique<SyncGate>();
         const auto resume = qScopeGuard([&] { fault.cleanup->resume.release(); });
         m_ops->deletePermanently(planFor({ path("folder"), path("folder/one"), path("folder/two") }));
-        const auto id = m_ops->jobs().last().toMap().value("id").toInt();
+        const auto id = m_ops->jobs().constLast().toMap().value("id").toInt();
         QTRY_VERIFY(fault.cleanup->waiting.available() > 0);
         m_ops->cancelJob(id);
         fault.cleanup->resume.release();
@@ -3211,7 +3214,8 @@ private slots:
         const auto results = m_ops->deletionResults(id);
         QCOMPARE(results.size(), 3);
         QCOMPARE(results.first().toMap().value("status").toString(), QStringLiteral("partial"));
-        for (const auto& entry : results.mid(1)) {
+        const auto remaining = results.mid(1);
+        for (const auto& entry : remaining) {
             const auto row = entry.toMap();
             const auto expected = QFileInfo::exists(row.value("path").toString()) ? "cancelled" : "deleted";
             QCOMPARE(row.value("status").toString(), QString::fromLatin1(expected));
@@ -3284,8 +3288,8 @@ private slots:
         m_ops->deletePermanently(planFor({ file }));
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
         QVERIFY(!QFileInfo::exists(file));
-        const auto job = m_ops->jobs().last().toMap();
-        const auto row = m_ops->deletionResults(job.value("id").toInt()).first().toMap();
+        const auto job = m_ops->jobs().constLast().toMap();
+        const auto row = m_ops->deletionResults(job.value("id").toInt()).constFirst().toMap();
         QCOMPARE(row.value("status").toString(), QStringLiteral("record"));
         QCOMPARE(job.value("done").toInt(), 1);
         QVERIFY(!job.value("error").toString().isEmpty());
@@ -3513,7 +3517,7 @@ private slots:
         QCOMPARE(read(old + "/doc"), QByteArray("old"));
         QVERIFY(!QFileInfo::exists(folder + "/doc"));
         QVERIFY(!errors.isEmpty()
-            || (!m_ops->jobs().isEmpty() && !m_ops->jobs().last().toMap().value("error").toString().isEmpty()));
+            || (!m_ops->jobs().isEmpty() && !m_ops->jobs().constLast().toMap().value("error").toString().isEmpty()));
         if (!copy) {
             QVERIFY(m_ops->cutPaths().contains(source));
         }
@@ -3526,7 +3530,7 @@ private slots:
         const auto old = path("saved");
         write(source, "source");
         QVERIFY(QDir().mkdir(folder));
-        fault.beforePublication = [&] {
+        fault.beforePublication = [this, folder, old] {
             if (!fault.inserted) {
                 fault.inserted = QDir().rename(folder, old) && QDir().mkdir(folder)
                     && createConcurrentFile(QFile::encodeName(folder + "/doc"));
@@ -3568,7 +3572,7 @@ private slots:
         write(first, "one");
         write(last, "two");
         QVERIFY(QDir().mkdir(path("b")));
-        fault.afterRename = [&](const char*, const char* name, unsigned) {
+        fault.afterRename = [this, output, batch](const char*, const char* name, unsigned) {
             if (!fault.inserted && QFile::decodeName(name) == (batch ? path("b/other") : output)) {
                 fault.inserted =
                     __real_rename(QFile::encodeName(output).constData(), QFile::encodeName(path("saved")).constData())
@@ -3602,7 +3606,7 @@ private slots:
         const auto source = path("a/file");
         write(source, "original");
         QVERIFY(QDir().mkdir(path("b")));
-        fault.beforePublication = [&] {
+        fault.beforePublication = [this, source] {
             if (!fault.inserted) {
                 fault.inserted =
                     __real_rename(QFile::encodeName(source).constData(), QFile::encodeName(path("saved")).constData())
@@ -3618,7 +3622,7 @@ private slots:
         // second rename may relocate a racing writer at the destination.
         QCOMPARE(read(path("b/file")), "concurrent");
         QCOMPARE(read(path("saved")), "original");
-        QVERIFY(!m_ops->jobs().last().toMap().value("error").toString().isEmpty());
+        QVERIFY(!m_ops->jobs().constLast().toMap().value("error").toString().isEmpty());
         QVERIFY(m_ops->undoText().isEmpty());
         QVERIFY(!m_ops->cutPaths().contains(source));
     }
@@ -3719,15 +3723,15 @@ private slots:
             QVERIFY(::link(before.constData(), QFile::encodeName(path("a/alias")).constData()) == 0);
         } else if (kind == "writer" || kind == "source-writer" || kind == "two-writers") {
             write(path("other"), "writer");
-            const auto replace = [&, other = QFile::encodeName(path("other"))](const QByteArray& name) {
+            const auto replace = [this, other = QFile::encodeName(path("other"))](const QByteArray& name) {
                 if (!fault.inserted) {
                     fault.inserted = __real_rename(other.constData(), name.constData()) == 0;
                 }
             };
             if (kind == "writer") {
-                fault.beforePublication = [&, replace] { replace(after); };
+                fault.beforePublication = [after, replace] { replace(after); };
             } else {
-                fault.beforeClaim = [&, replace](const char* name) {
+                fault.beforeClaim = [before, replace](const char* name) {
                     if (QByteArray(name) == "file") {
                         replace(before);
                     }
@@ -3813,7 +3817,7 @@ private slots:
         write(path("b/file"), "old");
         const auto folder = QFile::encodeName(path("b"));
         const auto restore = qScopeGuard([&] { ::chmod(folder.constData(), 0700); });
-        fault.afterRename = [&](const char*, const char*, unsigned flags) {
+        fault.afterRename = [this, folder](const char*, const char*, unsigned flags) {
             if (flags == RENAME_EXCHANGE) {
                 fault.inserted = ::chmod(folder.constData(), 0500) == 0;
             }
@@ -3846,22 +3850,22 @@ private slots:
         write(source, "source");
         write(output, "old");
         write(path("other"), "replacement");
-        SyncGate gate;
-        fault.afterRename = [&](const char*, const char*, unsigned flags) {
-            if (flags == RENAME_EXCHANGE && ++gate.arrivals == 1) {
-                gate.waiting.release();
-                fault.inserted = gate.resume.tryAcquire(1, 10000);
+        const auto gate = std::make_shared<SyncGate>();
+        fault.afterRename = [this, gate](const char*, const char*, unsigned flags) {
+            if (flags == RENAME_EXCHANGE && ++gate->arrivals == 1) {
+                gate->waiting.release();
+                fault.inserted = gate->resume.tryAcquire(1, 10000);
             }
         };
-        const auto unblock = qScopeGuard([&] { gate.resume.release(); });
+        const auto unblock = qScopeGuard([gate] { gate->resume.release(); });
         m_ops->drop({ QUrl::fromLocalFile(source).toString() }, path("b"), 2);
-        QVERIFY(QTest::qWaitFor([&] { return gate.waiting.tryAcquire(); }, 5000));
+        QVERIFY(QTest::qWaitFor([&] { return gate->waiting.tryAcquire(); }, 5000));
         QCOMPARE(__real_rename(QFile::encodeName(path("other")).constData(), QFile::encodeName(source).constData()), 0);
         write(output, "edited");
         if (cancel) {
             m_ops->cancelJob(m_ops->jobs().constLast().toMap().value("id").toInt());
         }
-        gate.resume.release();
+        gate->resume.release();
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
         QVERIFY(fault.inserted);
         QCOMPARE(read(source), "replacement");
@@ -3888,20 +3892,21 @@ private slots:
         QFETCH(bool, edit);
         write(path("a/file"), "source");
         write(path("b/file"), "old");
-        SyncGate gate;
-        fault.afterRename = [&](const char*, const char*, unsigned flags) {
-            if (flags == RENAME_EXCHANGE && ++gate.arrivals == 1) {
-                gate.waiting.release();
-                fault.inserted = gate.resume.tryAcquire(1, 10000);
+        const auto gate = std::make_shared<SyncGate>();
+        fault.afterRename = [this, gate](const char*, const char*, unsigned flags) {
+            if (flags == RENAME_EXCHANGE && ++gate->arrivals == 1) {
+                gate->waiting.release();
+                fault.inserted = gate->resume.tryAcquire(1, 10000);
             }
         };
+        const auto unblock = qScopeGuard([gate] { gate->resume.release(); });
         m_ops->drop({ QUrl::fromLocalFile(path("a/file")).toString() }, path("b"), action);
-        QVERIFY(QTest::qWaitFor([&] { return gate.waiting.tryAcquire(); }, 5000));
+        QVERIFY(QTest::qWaitFor([&] { return gate->waiting.tryAcquire(); }, 5000));
         if (edit) {
             write(path("b/file"), "edited");
         }
         m_ops->cancelJob(m_ops->jobs().constLast().toMap().value("id").toInt());
-        gate.resume.release();
+        gate->resume.release();
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
         QVERIFY(fault.inserted);
         QCOMPARE(read(path("a/file")), "source");
@@ -3932,7 +3937,7 @@ private slots:
         write(source, "source");
         write(output, "before");
         write(path("other"), "writer");
-        fault.beforePublication = [&] {
+        fault.beforePublication = [this, output] {
             if (!fault.inserted) {
                 fault.inserted =
                     __real_rename(QFile::encodeName(path("other")).constData(), QFile::encodeName(output).constData())
@@ -4035,7 +4040,8 @@ private slots:
         QString originalKey;
         QString shortcut;
         auto replace = [&] {
-            for (const auto& file : QDir(folder).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot)) {
+            const auto contents = QDir(folder).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot);
+            for (const auto& file : contents) {
                 if (file.isSymLink()) {
                     shortcut = file.absoluteFilePath();
                     originalKey = vela::files::removal::entryKey(shortcut);
@@ -4076,8 +4082,7 @@ private slots:
         const auto input = path("dir/item.txt");
         const auto folder = path("dir");
         write(input, "item");
-        QString sentinel;
-        fault.beforeStat = [&, name = QFile::encodeName(input)](const char* entry) {
+        fault.beforeStat = [this, folder, input, name = QFile::encodeName(input)](const char* entry) {
             if (name != entry) {
                 return;
             }
@@ -4086,16 +4091,17 @@ private slots:
                 return;
             }
             const auto stage = folder + "/" + paths.first();
-            sentinel = stage + "/mine";
             fault.inserted = QDir().rename(stage, path("previous")) && QFile::rename(input, path("saved"));
             if (fault.inserted) {
-                write(sentinel, "unrelated");
+                write(stage + "/mine", "unrelated");
             }
         };
         m_ops->compress({ input }, "zip");
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
         QVERIFY(fault.inserted);
-        QCOMPARE(read(sentinel), QByteArray("unrelated"));
+        const auto paths = QDir(folder).entryList({ ".vela-archive-*" }, QDir::Hidden | QDir::Dirs);
+        QCOMPARE(paths.size(), 1);
+        QCOMPARE(read(folder + "/" + paths.first() + "/mine"), QByteArray("unrelated"));
         QVERIFY(!QFileInfo::exists(path("dir/item.zip")));
     }
 
@@ -4256,7 +4262,7 @@ private slots:
             QVERIFY(
                 ::link(QFile::encodeName(path("saved/file")).constData(), QFile::encodeName(source).constData()) == 0);
         } else if (what == "race") {
-            fault.afterRename = [&](const char*, const char*, unsigned) {
+            fault.afterRename = [this, target](const char*, const char*, unsigned) {
                 if (!fault.inserted) {
                     fault.inserted = __real_rename(QFile::encodeName(target).constData(),
                                          QFile::encodeName(path("saved")).constData())
@@ -4391,17 +4397,16 @@ private slots:
         QFETCH(QString, kind);
         using namespace vela::files::removal;
         QSignalSpy created(m_ops, &FileOps::created);
-        QString original;
         const auto old = path("original");
         const auto source = path("source/example.txt");
         write(source, "from template");
         connect(
             m_ops, &FileOps::undoChanged, this,
-            [&] {
+            [this, old] {
                 if (m_ops->m_undo.isEmpty()) {
                     return;
                 }
-                original = m_ops->m_undo.last().created.constFirst();
+                const auto original = m_ops->m_undo.constLast().created.constFirst();
                 QVERIFY(QDir().rename(original, old));
                 write(original, "new owner");
             },
@@ -4412,8 +4417,8 @@ private slots:
             m_ops->createFile(m_dir->path(), kind == "template" ? source : QString());
         }
         QTRY_COMPARE(created.size(), 1);
+        const auto original = created.first().at(0).toString();
         QVERIFY(!original.isEmpty());
-        QCOMPARE(created.first().at(0).toString(), original);
         QVERIFY(created.first().at(1).toBool());
         const auto key = created.first().at(3).toString();
         QVERIFY(!key.isEmpty());

@@ -35,6 +35,7 @@ ExclusiveArch:  x86_64
 
 BuildRequires:  cmake
 BuildRequires:  ninja-build
+BuildRequires:  bsdtar
 BuildRequires:  gcc
 BuildRequires:  gcc-c++
 BuildRequires:  pkgconf-pkg-config
