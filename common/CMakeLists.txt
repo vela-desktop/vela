@@ -37,6 +37,9 @@ add_library(vela-rendering STATIC src/renderingpolicy.cpp)
 target_include_directories(vela-rendering PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(vela-rendering PRIVATE -Wall -Wextra)
 target_link_libraries(vela-rendering PUBLIC Qt6::Quick PRIVATE vela-process)
+# Some Qt packages export all graphics libraries on Qt6::Quick. Retain
+# only the ones the client uses, even without distribution linker flags.
+target_link_options(vela-rendering INTERFACE "LINKER:--as-needed")
 
 # vela-color: Material's HCT color space, tonal palettes, the Tonal Spot
 # scheme and a wallpaper's source color, ported from Material Color

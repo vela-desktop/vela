@@ -10,3 +10,13 @@ execute_process(
     COMMAND "@CMAKE_NM@" -D -C -u "${CMAKE_ARGV4}"
     COMMAND "@Python3_EXECUTABLE@" "@VELA_QT_IMPORT_CHECK@"
     COMMAND_ERROR_IS_FATAL ANY)
+
+# Qt Quick exports its optional graphics backends on the CMake link
+# interface. A Vela scene graph client must not import one directly.
+execute_process(
+    COMMAND "@CMAKE_READELF@" -d "${CMAKE_ARGV4}"
+    OUTPUT_VARIABLE dynamic
+    COMMAND_ERROR_IS_FATAL ANY)
+if(dynamic MATCHES "libQt6Quick[.]so" AND dynamic MATCHES "lib(Qt6OpenGL|OpenGL|GL|GLX|EGL|GLESv[12])[.]so")
+    message(FATAL_ERROR "${CMAKE_ARGV4} needs ${CMAKE_MATCH_1} directly. Vela uses Vulkan.")
+endif()

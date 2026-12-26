@@ -332,7 +332,7 @@ Qml, Quick, QuickControls2, QuickTest, Svg and LinguistTools), pkg-config, Wayla
 client headers, wayland-scanner and the wayland-protocols package with
 `staging/ext-background-effect/ext-background-effect-v1.xml`. Keep the
 [discovery protocol](../protocols/vela-surface-discovery-v1.xml) in the
-tree. The import tests use Python 3 and the toolchain's nm. The gallery starts a private session bus using `dbus-daemon`.
+tree. The import tests use Python 3 and the toolchain's nm and readelf. The gallery starts a private session bus using `dbus-daemon`.
 
 Include the module and call `vela_add_toolkit()` once in a standalone
 project. Link `Vela::Controls`, import `Vela.Controls` from QML and use
