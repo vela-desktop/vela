@@ -17,12 +17,13 @@ PointHandler {
     property point origin
     property point position
     property double began: 0
+    property double sequence: 0
     property int delay: 0
     property real tolerance: 0
     property var previousTap: null
 
     function held() {
-        return touching && !moved && delay > 0 && Date.now() - began >= delay
+        return touching && !moved && delay > 0 && TouchEvents.elapsed(began) >= delay
     }
     function choose(click, menu) {
         if (touching && moved)
@@ -39,10 +40,12 @@ PointHandler {
         previousTap = null
         if (!touching || moved || held())
             return false
-        if (last && last.key === key && began >= last.time && began - last.time <= Style.touchDoubleTapTime
+        // A press anywhere else, even in the gap between icons, breaks a pair.
+        if (last && last.key === key && ((sequence - last.sequence) >>> 0) === 1
+                && ((began - last.time) >>> 0) <= Style.touchDoubleTapTime
                 && Math.hypot(origin.x - last.x, origin.y - last.y) <= 2 * tolerance)
             return true
-        previousTap = { key: key, time: began, x: origin.x, y: origin.y }
+        previousTap = { key: key, sequence: sequence, time: began, x: origin.x, y: origin.y }
         return false
     }
     function clear() {
@@ -51,7 +54,6 @@ PointHandler {
     }
     onActiveChanged: {
         if (active) {
-            began = Date.now()
             delay = Style.touchHoldTime
             tolerance = Style.touchTolerance
             origin = point.scenePressPosition
@@ -69,6 +71,12 @@ PointHandler {
                                           point.scenePosition.y - origin.y) > tolerance) {
             moved = true
             previousTap = null
+        }
+    }
+    onGrabChanged: (transition, contact) => {
+        if (transition === PointerDevice.GrabPassive) {
+            sequence = TouchEvents.observe(parent)
+            began = contact.timestamp
         }
     }
     onCanceled: previousTap = null

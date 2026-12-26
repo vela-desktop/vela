@@ -66,6 +66,7 @@ class TouchShell(test_shell.RealShell):
         self.check_desktop()
 
     def test_double_tap_opens_a_desktop_shortcut_on_the_second_release(self):
+        self.config("touch-double-tap-time=1500")
         marker = os.path.join(self.vela.directory, "opened")
         shortcut = os.path.join(self.vela.directory, "Desktop", "touch.desktop")
         with open(shortcut, "w", encoding="utf-8") as file:
@@ -75,6 +76,12 @@ class TouchShell(test_shell.RealShell):
         self.vela.wait_for_log(".get_touch(")
         time.sleep(0.5 * TIME_SCALE)
         # Second icon in the first column, below the Recycle Bin.
+        self.touch_at(48, 134)
+        self.touch_at(48, 40)
+        self.touch_at(48, 134)
+        self.touch_at(520, 360)
+        time.sleep(0.25)
+        self.assertFalse(os.path.exists(marker), "the taps must be consecutive")
         self.touch_at(48, 134)
         time.sleep(0.07)
         self.vela.touch("screen", "down", 0, 48 / 1920, 134 / 1080)

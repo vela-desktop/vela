@@ -518,6 +518,22 @@ class TaskbarEdges(test_shell.RealShell):
         time_end, date_end = self.line_ends()
         self.assertLessEqual(abs(time_end - date_end), 2, "the time still ends with the date")
 
+    def test_hold_counts_the_time_spent_waiting_at_the_edge(self):
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        self.vela.open_window(app_id="taskbar-touch")
+        self.vela.open_window(app_id="taskbar-touch")
+        self.move_to("bottom")
+        # In the bottom 16 px Vela waits 200 ms for a possible swipe. The
+        # whole 600 ms, including that wait, counts towards the 500 ms hold.
+        self.vela.touch("screen", "down", 0, (960 + 48) / 1920, 1070 / 1080)
+        time.sleep(0.6)
+        self.assertFalse(self.mapped(self.vela.state(), "vela-context-menu"))
+        self.vela.touch("screen", "up", 0)
+        state = self.vela.wait_for(lambda s: s["focusedLayer"] in ("vela-context-menu", "vela-taskbar-preview"),
+                                   what="an action on the task group")
+        self.assertEqual(state["focusedLayer"], "vela-context-menu")
+
     def test_tapping_a_task_group_toggles_previews_on_each_edge(self):
         self.vela.touch("add", "screen")
         self.vela.wait_for_log(".get_touch(")
