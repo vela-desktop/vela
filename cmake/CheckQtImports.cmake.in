@@ -10,3 +10,16 @@ execute_process(
     COMMAND "@CMAKE_NM@" -D -C -u "${CMAKE_ARGV4}"
     COMMAND "@Python3_EXECUTABLE@" "@PROJECT_SOURCE_DIR@/scripts/check-qt-imports.py"
     COMMAND_ERROR_IS_FATAL ANY)
+
+# Vela's own programs draw with Vulkan or on the CPU. Qt may still load an
+# OpenGL library for itself, but none of them needs one directly.
+execute_process(
+    COMMAND "@CMAKE_READELF@" -d "${CMAKE_ARGV4}"
+    OUTPUT_VARIABLE dynamic
+    COMMAND_ERROR_IS_FATAL ANY)
+if(NOT dynamic MATCHES "NEEDED")
+    message(FATAL_ERROR "No dynamic section to check in ${CMAKE_ARGV4}")
+endif()
+if(dynamic MATCHES "lib(Qt6OpenGL|OpenGL|GL|GLX|EGL|GLESv[12])[.]so")
+    message(FATAL_ERROR "${CMAKE_ARGV4} needs lib${CMAKE_MATCH_1} directly. Vela draws with Vulkan.")
+endif()

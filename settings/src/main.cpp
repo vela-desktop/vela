@@ -37,6 +37,7 @@
 #include "servicemenus.h"
 #include "systemactions.h"
 #include "systemstatus.h"
+#include "windowrecovery.h"
 
 #include <QCommandLineParser>
 #include <QGuiApplication>
@@ -131,6 +132,7 @@ int main(int argc, char* argv[])
     vela::install_new_handler("vela-settings");
     vela::rendering::configureApplication();
     QGuiApplication app(argc, argv);
+    vela::rendering::selectVulkan();
     QGuiApplication::setApplicationName(QStringLiteral("vela-settings"));
     QQmlApplicationEngine* qmlEngine = nullptr;
     KeyboardLayouts* keyboardLayouts = nullptr;
@@ -273,6 +275,8 @@ int main(int argc, char* argv[])
     // Attach external theme/KDE directory watchers after the first frame is
     // presented so they never delay startup.
     if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst())) {
+        vela::rendering::requireVulkan(window);
+        vela::controls::recoverAfterReconnect(window);
         EffectsForeign::instance->registerWindow(window);
         auto connection = std::make_shared<QMetaObject::Connection>();
         *connection = QObject::connect(

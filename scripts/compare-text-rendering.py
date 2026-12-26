@@ -75,7 +75,7 @@ physical pixel. All three columns use the same font, size, pose and background.
 Each policy runs in a fresh process. Expand a size/scale to compare its frames.</p>
 <p>These captures support visual review; they do not score legibility or measure
 session frame pacing or GPU memory. The native column reproduces the previous
-renderer. OpenGL ES may already choose grayscale for the default-AA column.</p>
+renderer. The Qt default may already use grayscale on this device.</p>
 <pre>""", html.escape("\n".join(diagnostics)), "</pre>"]
     for scale in SCALES:
         for size in SIZES:

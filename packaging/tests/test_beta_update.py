@@ -308,7 +308,9 @@ class BetaUpdateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("pkgname=vela", capture.read_text())
         pager_options = json.loads(options.read_text())
-        self.assertIn("q: close and continue", " ".join(pager_options["args"]))
+        args = pager_options["args"]
+        self.assertEqual(args[args.index("-P") + 1],
+                         "Scroll with arrows or PgUp/PgDn | [q] Close and continue")
         self.assertEqual(pager_options["secure"], "1")
         self.assertEqual(pager_options["options"], "")
         self.assertTrue(self.verified.exists())

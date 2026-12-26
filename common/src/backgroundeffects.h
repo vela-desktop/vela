@@ -36,6 +36,10 @@ class BackgroundEffects : public QObject {
 public:
     explicit BackgroundEffects(QObject* parent = nullptr);
     ~BackgroundEffects() override;
+    // Either side of a Wayland reconnect (windowrecovery.cpp). Registered
+    // windows and their regions are kept.
+    void shutdown();
+    void bindDisplay();
 
     // Register before showing. A layer reads its requested output on each
     // show. An empty scope selects the app's single xdg_toplevel.
@@ -63,7 +67,6 @@ private:
     void updateAvailability();
     void apply(Entry& entry, wl_surface* surface = nullptr);
     void drop(Entry& entry);
-    void shutdown();
 
     uint32_t m_discoveryName = 0;
     vela_surface_discovery_v1* m_discovery = nullptr;

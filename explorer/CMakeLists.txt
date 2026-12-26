@@ -6,7 +6,7 @@
 # ("Open with"), thumbnails, KDE service menus, system actions and the
 # right-click menu component (MenuStack.qml, with MenuPanel.qml and
 # menufilter.js).
-find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Svg WaylandClient)
 
 qt_standard_project_setup(REQUIRES 6.5)
 

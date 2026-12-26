@@ -140,7 +140,7 @@ Other documents link here instead of restating the requirements.
   blockers until fixed, explicitly retested and reclassified.
 - **Pass means:** the workflows actually build the selected revision on
   the expected hardware, run the full `gpu`-labeled CTest suite, and reject
-  missing, failed or skipped test cases. Qt Quick's separate OpenGL
+  missing, failed or skipped test cases. Qt Quick's separate Vulkan
   `text-rendering-rhi` test belongs to hosted Mesa/Xvfb CI, not to the
   real-hardware compositor GPU suite, and is still mandatory there.
   `vulkaninfo` by itself is not a pass; a headless GPU pass does not certify

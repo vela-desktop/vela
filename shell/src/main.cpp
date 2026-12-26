@@ -78,7 +78,6 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
-#include <QSGRendererInterface>
 #include <QPointer>
 #include <QScreen>
 #include <QStyleHints>
@@ -94,7 +93,6 @@
 #include <chrono>
 #include <cstdio>
 #include <memory>
-#include <mutex>
 
 Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
 Q_IMPORT_QML_PLUGIN(Vela_Bluetooth_UiPlugin)
@@ -281,16 +279,7 @@ void setupTaskbar(QQuickWindow* window, QScreen* screen, const Config* config)
     QObject::connect(window, &QWindow::heightChanged, window, place);
     QObject::connect(window, &QWindow::widthChanged, window, place);
     QObject::connect(config, &Config::taskbarChanged, window, place);
-    QObject::connect(
-        window, &QQuickWindow::sceneGraphInitialized, window,
-        [window] {
-            if (window->rendererInterface()->graphicsApi() != QSGRendererInterface::Vulkan) {
-                qFatal("vela-shell requires the Vulkan scene graph");
-            }
-            static std::once_flag logged;
-            std::call_once(logged, [] { qInfo("vela-shell: Qt Quick renders with Vulkan"); });
-        },
-        Qt::DirectConnection);
+    vela::rendering::requireVulkan(window);
 }
 
 void setupWallpaper(QQuickWindow* window, QScreen* screen)
@@ -478,14 +467,7 @@ int main(int argc, char* argv[])
     vela::rendering::configureApplication();
     QGuiApplication app(argc, argv);
     // Select the shell renderer locally so launched applications keep their own Qt settings.
-    QQuickWindow::setSceneGraphBackend(QStringLiteral("rhi"));
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::Vulkan);
-    // A covered layer surface can stop receiving Wayland frame callbacks.
-    // Prefer mailbox so a FIFO present on that surface cannot stall the other
-    // windows during Qt Quick's GUI/render thread synchronization.
-    QSurfaceFormat format = QSurfaceFormat::defaultFormat();
-    format.setSwapInterval(0);
-    QSurfaceFormat::setDefaultFormat(format);
+    vela::rendering::selectVulkan();
     QGuiApplication::setApplicationName(QStringLiteral("vela-shell"));
     QGuiApplication::setOrganizationName(QStringLiteral("Vela"));
     QGuiApplication::setQuitOnLastWindowClosed(false);
