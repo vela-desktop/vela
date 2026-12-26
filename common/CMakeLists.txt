@@ -194,6 +194,8 @@ set(CONTROLS_QML_FILES
     controls/MenuPanel.qml
     controls/menufilter.js
     controls/StartIcon.qml
+    controls/NavigationPane.qml
+    controls/NavigationRow.qml
     controls/NavigationShortcuts.qml
     controls/WheelScroll.qml)
 foreach(file IN LISTS CONTROLS_QML_FILES)

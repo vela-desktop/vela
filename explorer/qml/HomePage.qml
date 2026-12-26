@@ -73,10 +73,11 @@ Flickable {
                 if (mouse.button === Qt.RightButton) {
                     const p = mapToItem(null, mouse.x, mouse.y)
                     const path = row.modelData.path
+                    const location = row.modelData.location
                     const favorite = Places.isFavorite(path)
                     page.tab.menus.open([
                         { key: "file.open", get text() { return qsTr("&Open") }, icon: "document-open", action: () => Ops.open([path]) },
-                        { key: "file.location", get text() { return qsTr("Open file &location") }, icon: "folder-open-symbolic", action: () => page.tab.navigate(row.modelData.location, path) },
+                        { key: "file.location", get text() { return qsTr("Open file &location") }, icon: "folder-open-symbolic", action: () => page.tab.navigate(location, path) },
                         { separator: true },
                         favorite
                             ? { key: "file.favorite", get text() { return qsTr("Remove from &Favorites") }, icon: "starred-symbolic", action: () => Places.setFavorite(path, false) }
@@ -153,12 +154,13 @@ Flickable {
                                 page.tab.openInNewTab(tile.modelData.path)
                             } else if (mouse.button === Qt.RightButton) {
                                 const p = mapToItem(null, mouse.x, mouse.y)
+                                const path = tile.modelData.path
                                 page.tab.menus.open([
-                                    { get text() { return qsTr("&Open") }, icon: "document-open", action: () => page.tab.navigate(tile.modelData.path) },
-                                    { get text() { return qsTr("Open in new &tab") }, icon: "tab-new", action: () => page.tab.openInNewTab(tile.modelData.path) },
+                                    { get text() { return qsTr("&Open") }, icon: "document-open", action: () => page.tab.navigate(path) },
+                                    { get text() { return qsTr("Open in new &tab") }, icon: "tab-new", action: () => page.tab.openInNewTab(path) },
                                     { separator: true },
-                                    { get text() { return qsTr("&Unpin from Quick access") }, icon: "window-unpin", action: () => Places.unpin(tile.modelData.path) },
-                                    { get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([tile.modelData.path]) }
+                                    { get text() { return qsTr("&Unpin from Quick access") }, icon: "window-unpin", action: () => Places.unpin(path) },
+                                    { get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([path]) }
                                 ], p.x, p.y)
                             }
                         }

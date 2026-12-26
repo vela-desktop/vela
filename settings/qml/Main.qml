@@ -259,24 +259,22 @@ AppWindow {
             }
         }
 
-        ListView {
+        NavigationPane {
             id: sectionList
             anchors { top: search.bottom; topMargin: 12; left: parent.left; right: parent.right; bottom: parent.bottom }
-            leftMargin: 8
-            rightMargin: 8
-            interactive: contentHeight > height
-            boundsBehavior: Flickable.StopAtBounds
-            WheelScroll {}
-            model: root.sections
-            spacing: 2
-            delegate: NavigationEntry {
-                required property string modelData
-                objectName: "navigation:" + modelData
-                width: sectionList.width - 16
-                title: root.pages[modelData].title
-                icon: root.pages[modelData].icon
-                selected: root.section === modelData
-                onActivated: root.navigate(modelData)
+            verticalInset: 4
+            Repeater {
+                model: root.sections
+                delegate: NavigationRow {
+                    required property string modelData
+                    pane: sectionList
+                    destination: modelData
+                    objectName: "navigation:" + modelData
+                    text: root.pages[modelData].title
+                    icon.name: root.pages[modelData].icon
+                    selected: root.section === modelData
+                    onActivated: root.navigate(modelData)
+                }
             }
         }
 

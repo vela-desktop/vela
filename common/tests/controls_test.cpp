@@ -9,6 +9,7 @@
 
 #include "accessibleprobe.h"
 #include "controls.h"
+#include "iconprovider.h"
 #include "quicktest.h"
 
 #include <QAccessible>
@@ -27,6 +28,7 @@ public slots:
         // reader is there.
         QAccessible::setActive(true);
         vela::controls::install(*engine, Appearance::Mode::Apps);
+        engine->addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
     }
 };
 

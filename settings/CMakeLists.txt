@@ -87,7 +87,6 @@ set(SETTINGS_QML_FILES
     qml/Main.qml
     qml/SettingsSearch.qml
     qml/NetworkStartup.qml
-    qml/NavigationEntry.qml
     qml/Card.qml
     qml/BrightnessCard.qml
     qml/CardGroup.qml

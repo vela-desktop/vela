@@ -140,6 +140,25 @@ Item {
             compare(newTab.count, 0)
         }
 
+        function test_keyboard_menu_keeps_its_volume() {
+            const before = Places.drives
+            const item = place("")
+            verify(item)
+            item.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_F10, Qt.ShiftModifier)
+            compare(menu.count, 1)
+            const open = menu.signalArguments[0][0][0]
+            verify(menu.signalArguments[0][3])
+            Places.drives = [before[1], before[0]]
+            tryVerify(() => place("")?.activeFocus)
+            verify(open.enabled)
+            open.action()
+            compare(volume.count, 1)
+            compare(volume.signalArguments[0][0], "usb-1")
+            Places.drives = [before[0]]
+            compare(open.enabled, false)
+            Places.drives = before
+        }
         function test_context_menu_pins() {
             mouseClick(place("/home/ada/Documents"), 60, 16, Qt.RightButton)
             compare(menu.count, 1)

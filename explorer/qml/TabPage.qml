@@ -622,7 +622,7 @@ Item {
             onEmptyTrashRequested: page.askEmptyTrash()
             onOpenVolume: volume => page.openVolume(volume)
             onOpenVolumeInNewTab: volume => page.openVolumeInNewTab(volume)
-            onContextMenu: (entries, x, y) => page.openMenu(entries, x, y)
+            onContextMenu: (entries, x, y, keyboard) => page.openMenu(entries, x, y, keyboard)
         }
         // The pane's border: drag to widen it.
         Rectangle {
