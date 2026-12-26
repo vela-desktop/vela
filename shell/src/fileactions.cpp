@@ -145,14 +145,19 @@ QString FileActions::shortcutName(const QString& target, const QString& director
     return info.isDir() ? info.fileName() : info.completeBaseName();
 }
 
-void FileActions::createLinks(const QStringList& paths, const QString& directory) const
+void FileActions::createLinks(const QStringList& paths, const QString& directory, const QVariant& snapshot) const
 {
-    for (const QString& path : paths) {
-        createLink(path, directory);
+    using namespace vela::files::removal;
+    const auto selected = commandTargets(paths, snapshot, false);
+    for (const auto& source : selected) {
+        if (source.identity.valid() && source.identity == identify(source.path)) {
+            ::createShortcut(directory, source.path, linkNameFor(QFileInfo(source.path)), nullptr,
+                directoryKey(source.identity.parent));
+        }
     }
 }
 
-bool FileActions::pasteLinks(const QString& directory) const
+bool FileActions::pasteLinks(const QString& directory, const QString& directoryId) const
 {
     const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
     if (!mime || !mime->hasUrls()) {
@@ -162,10 +167,9 @@ bool FileActions::pasteLinks(const QString& directory) const
     for (const QUrl& url : mime->urls()) {
         if (url.isLocalFile() && QFileInfo::exists(url.toLocalFile())) {
             const QFileInfo info(url.toLocalFile());
-            any = !createLink(info.absoluteFilePath(), directory,
-                      info.absolutePath() == QDir(directory).absolutePath() ? QString() : info.fileName())
-                       .isEmpty()
-                || any;
+            const auto name =
+                info.absolutePath() == QDir(directory).absolutePath() ? linkNameFor(info) : info.fileName();
+            any = !::createShortcut(directory, info.absoluteFilePath(), name, nullptr, directoryId).isEmpty() || any;
         }
     }
     return any;

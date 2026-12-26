@@ -26,6 +26,7 @@ struct TransferRequest {
     QStringList sources;
     QString format;
     QStringList sourceKeys;
+    QString directoryId;
 };
 
 // Positional paths follow "--" so filenames beginning with '-' remain safe.
@@ -36,7 +37,7 @@ inline bool archiveFormat(const QString& format)
 }
 
 inline QStringList transferArguments(TransferAction action, const QString& directory, const QStringList& sources,
-    const QString& format = {}, const QStringList& keys = {})
+    const QString& format = {}, const QStringList& keys = {}, const QString& directoryId = {})
 {
     if (action == TransferAction::Compress) {
         if (!archiveFormat(format) || keys.size() != sources.size() || keys.contains(QString())) {
@@ -50,25 +51,33 @@ inline QStringList transferArguments(TransferAction action, const QString& direc
     }
     const QString mode = action == TransferAction::Copy ? QStringLiteral("copy")
         : action == TransferAction::Move ? QStringLiteral("move") : QStringLiteral("auto");
-    QStringList arguments { QStringLiteral("--vela-transfer"), mode, directory, QStringLiteral("--") };
+    QStringList arguments { QStringLiteral("--vela-transfer"), mode, directory };
+    if (!directoryId.isEmpty()) {
+        arguments.append(QStringLiteral("--folder=") + directoryId);
+    }
+    arguments.append(QStringLiteral("--"));
     arguments.append(sources);
     return arguments;
 }
 
 inline bool parseTransferArguments(const QStringList& args, TransferRequest* out)
 {
-    if (!out || args.size() < 5 || args.at(0) != QLatin1String("--vela-transfer")
-        || args.at(3) != QLatin1String("--") || args.at(2).isEmpty()) {
+    if (!out || args.size() < 5 || args.at(0) != QLatin1String("--vela-transfer") || args.at(2).isEmpty()) {
         return false;
     }
-    if (args.mid(4).contains(QString())) {
+    const auto name = QStringLiteral("--folder=");
+    const bool keyed = args.at(3).startsWith(name);
+    const auto id = keyed ? args.at(3).mid(name.size()) : QString();
+    const int first = keyed ? 5 : 4;
+    if ((keyed && id.isEmpty()) || args.size() <= first || args.at(first - 1) != QLatin1String("--")
+        || args.mid(first).contains(QString())) {
         return false;
     }
     if (archiveFormat(args.at(1))) {
-        if (args.size() % 2 != 0) {
+        if (keyed || args.size() % 2 != 0) {
             return false;
         }
-        TransferRequest archive { TransferAction::Compress, args.at(2), {}, args.at(1), {} };
+        TransferRequest archive { TransferAction::Compress, args.at(2), {}, args.at(1), {}, {} };
         for (qsizetype i = 4; i < args.size(); i += 2) {
             const QFileInfo item(args.at(i));
             if (!item.isAbsolute() || item.absolutePath() != archive.directory || item.fileName().isEmpty()) {
@@ -90,7 +99,7 @@ inline bool parseTransferArguments(const QStringList& args, TransferRequest* out
     } else {
         return false;
     }
-    *out = { action, args.at(2), args.mid(4), {}, {} };
+    *out = { action, args.at(2), args.mid(first), {}, {}, id };
     return true;
 }
 

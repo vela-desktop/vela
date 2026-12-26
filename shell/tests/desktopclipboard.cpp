@@ -96,6 +96,42 @@ private slots:
         QVERIFY(folder.rmdir(QStringLiteral("previous")));
     }
 
+    void retireOnlyReplacedNames()
+    {
+        DesktopModel desktop(nullptr);
+        const auto first = desktop.createFile({});
+        QVERIFY(!first.isEmpty());
+        QSignalSpy retired(&desktop, &DesktopModel::retired);
+        desktop.refresh();
+        QCOMPARE(retired.size(), 0);
+        QVERIFY(QFile::rename(first, first + ".old"));
+        QFile next(first);
+        QVERIFY(next.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        next.close();
+        desktop.refresh();
+        QCOMPARE(retired.size(), 1);
+        QCOMPARE(retired.first().first().toStringList(), QStringList { first });
+        QVERIFY(QFile::remove(first));
+        QVERIFY(QFile::remove(first + ".old"));
+    }
+
+    void newKeepsDirectory()
+    {
+        using namespace vela::files::removal;
+        DesktopModel desktop(nullptr);
+        const auto folder = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+        const auto id = directoryKey(directoryObject(folder));
+        QVERIFY(!id.isEmpty());
+        const auto old = folder + ".old";
+        QVERIFY(QDir().rename(folder, old));
+        QVERIFY(QDir().mkdir(folder));
+        QVERIFY(desktop.createFile({}, {}, id).isEmpty());
+        QVERIFY(desktop.createFolder(id).isEmpty());
+        QVERIFY(QDir(folder).isEmpty());
+        QVERIFY(QDir().rmdir(folder));
+        QVERIFY(QDir().rename(old, folder));
+    }
+
     void deleteKeepsTheListedEntry()
     {
         DesktopModel desktop(nullptr);

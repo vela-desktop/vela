@@ -2602,9 +2602,9 @@ void FileOps::drop(
     dropInternal(urls, directory, action, false, request, directoryId);
 }
 
-void FileOps::dropFromDesktop(const QStringList& urls, const QString& directory, int action)
+void FileOps::dropFromDesktop(const QStringList& urls, const QString& directory, int action, const QString& directoryId)
 {
-    dropInternal(urls, directory, action, true, {});
+    dropInternal(urls, directory, action, true, {}, directoryId);
 }
 
 void FileOps::dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop,

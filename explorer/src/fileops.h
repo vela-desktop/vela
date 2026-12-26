@@ -74,7 +74,8 @@ public:
     // moves, otherwise automatic. QML's DragEvent carries no modifiers.
     Q_INVOKABLE int dropActionFromModifiers() const;
     // Only shell-initiated transfers report their committed Undo step to DesktopModel.
-    void dropFromDesktop(const QStringList& urls, const QString& directory, int action);
+    void dropFromDesktop(
+        const QStringList& urls, const QString& directory, int action, const QString& directoryId = {});
 
     // New emits created with an editor key. Empty files and folders
     // also return their path. A template finishes on a worker.

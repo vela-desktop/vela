@@ -77,13 +77,14 @@ Window {
         const size = (text, value, shortcut) => ({ get text() { return text() }, radio: true, checked: Desktop.iconSize === value, get shortcut() { return shortcut() }, action: () => Desktop.iconSize = value })
         const sort = (text, value) => ({ get text() { return text() }, radio: true, checked: Desktop.sortMode === value, action: () => Desktop.sortBy(value) })
         const folderKey = FileActions.directoryId(Desktop.directory)
+        const clipboard = Desktop.clipboardToken
         const newEntries = [
-            { get text() { return qsTr("&Folder") }, icon: "folder-new", action: () => Desktop.createFolder() },
+            { get text() { return qsTr("&Folder") }, icon: "folder-new", action: () => folderKey && Desktop.createFolder(folderKey) },
             { get text() { return qsTr("&Shortcut") }, icon: "insert-link", action: () => Menus.newShortcut(Desktop.directory, root.screen ? root.screen.name : Shell.primaryScreen, folderKey) },
             { separator: true },
-            { get text() { return qsTr("&Text Document") }, icon: "text-plain", action: () => Desktop.createFile("") }
+            { get text() { return qsTr("&Text Document") }, icon: "text-plain", action: () => folderKey && Desktop.createFile("", "", folderKey) }
         ]
-        Desktop.templates().forEach(t => newEntries.push({ text: t.name.replace(/&/g, "&&"), icon: t.icon, action: () => Desktop.createFile(t.path, t.key) }))
+        Desktop.templates().forEach(t => newEntries.push({ text: t.name.replace(/&/g, "&&"), icon: t.icon, action: () => folderKey && Desktop.createFile(t.path, t.key, folderKey) }))
         const entries = [
             { key: "desktop.view", get text() { return qsTr("&View") }, icon: "view-list-icons", children: [
                 size(() => qsTr("&Large icons"), 0, () => qsTr("Ctrl+Shift+2")),
@@ -110,8 +111,13 @@ Window {
         }
         if (Desktop.canPaste) {
             entries.push(
-                { key: "desktop.paste", get text() { return qsTr("&Paste") }, icon: "edit-paste", shortcut: "Ctrl+V", action: () => Desktop.paste() },
-                { key: "desktop.pasteShortcut", get text() { return qsTr("Paste &shortcut") }, icon: "insert-link", action: () => { FileActions.pasteLinks(Desktop.directory); Desktop.refresh() } })
+                { key: "desktop.paste", get text() { return qsTr("&Paste") }, icon: "edit-paste", shortcut: "Ctrl+V", action: () => { if (folderKey && clipboard === Desktop.clipboardToken) Desktop.paste(folderKey) } },
+                { key: "desktop.pasteShortcut", get text() { return qsTr("Paste &shortcut") }, icon: "insert-link", action: () => {
+                    if (folderKey && clipboard === Desktop.clipboardToken) {
+                        FileActions.pasteLinks(Desktop.directory, folderKey)
+                        Desktop.refresh()
+                    }
+                } })
         }
         entries.push(
             { separator: true },
@@ -193,7 +199,7 @@ Window {
                 { get text() { return qsTr("&TAR file") }, icon: "application-x-tar", action: () => Desktop.compress(files, "tar", removal) }
             ] },
             { key: "file.copyPath", get text() { return qsTr("Copy as &path") }, icon: "edit-copy-path", get shortcut() { return qsTr("Ctrl+Shift+C") }, action: () => Desktop.copyAsPath(files) },
-            { key: "file.createShortcut", get text() { return qsTr("Create &shortcut") }, icon: "insert-link", action: () => { FileActions.createLinks(files, Desktop.directory); Desktop.refresh() } }
+            { key: "file.createShortcut", get text() { return qsTr("Create &shortcut") }, icon: "insert-link", action: () => { FileActions.createLinks(files, Desktop.directory, removal); Desktop.refresh() } }
         )
         const services = serviceEntries(files)
         if (services.length > 0) {
@@ -383,6 +389,15 @@ Window {
                     icons.startRename(path)
                 else
                     icons.selectOnly(path)
+            }
+            function onRetired(paths) {
+                const remaining = Object.assign({}, icons.selection)
+                for (const path of paths) {
+                    delete remaining[path]
+                    if (path === icons.anchorPath) icons.anchorPath = ""
+                    if (path === icons.renamingPath) icons.renamingPath = ""
+                }
+                icons.selection = remaining
             }
             function onDataChanged() { icons.checkRename() }
             function onModelReset() { icons.checkRename() }

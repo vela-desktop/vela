@@ -558,6 +558,29 @@ private slots:
         QVERIFY(leftovers(m_dir->path()).isEmpty());
     }
 
+    void destinationWhileLaunching()
+    {
+        using namespace vela::files;
+        const auto source = path("in/note");
+        const auto destination = path("out");
+        write(source, "unchanged");
+        QVERIFY(QDir().mkdir(destination));
+        const auto id = removal::directoryKey(removal::directoryObject(destination));
+        const auto args = transferArguments(TransferAction::Move, destination, { source }, {}, {}, id);
+        TransferRequest request;
+        QVERIFY(parseTransferArguments(args, &request));
+        QCOMPARE(request.directoryId, id);
+        QCOMPARE(request.sources, QStringList { source });
+        QVERIFY(QDir().rename(destination, path("previous")));
+        QVERIFY(QDir().mkdir(destination));
+        QSignalSpy failed(m_ops, &FileOps::failed);
+        m_ops->dropFromDesktop(
+            { QUrl::fromLocalFile(source).toString() }, request.directory, int(request.action), request.directoryId);
+        QCOMPARE(failed.size(), 1);
+        QCOMPARE(m_ops->activeJobCount(), 0);
+        QCOMPARE(read(source), QByteArray("unchanged"));
+    }
+
     void malformedShellTransferRequest()
     {
         vela::files::TransferRequest request;

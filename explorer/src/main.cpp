@@ -201,7 +201,8 @@ int main(int argc, char* argv[])
             if (externalTransfer.action == vela::files::TransferAction::Compress) {
                 ops.compressFromDesktop(externalTransfer.sources, externalTransfer.format, externalTransfer.sourceKeys);
             } else {
-                ops.dropFromDesktop(urls, externalTransfer.directory, static_cast<int>(externalTransfer.action));
+                ops.dropFromDesktop(urls, externalTransfer.directory, static_cast<int>(externalTransfer.action),
+                    externalTransfer.directoryId);
             }
             vela::files::acknowledgeTransferStartup();
         });

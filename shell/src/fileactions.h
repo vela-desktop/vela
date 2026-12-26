@@ -46,8 +46,8 @@ public:
     Q_INVOKABLE QString shortcutName(const QString& target, const QString& directory) const;
     // "Create shortcut" and "Paste shortcut" on the desktop (or in
     // `directory`).
-    Q_INVOKABLE void createLinks(const QStringList& paths, const QString& directory) const;
-    Q_INVOKABLE bool pasteLinks(const QString& directory) const;
+    Q_INVOKABLE void createLinks(const QStringList& paths, const QString& directory, const QVariant& snapshot) const;
+    Q_INVOKABLE bool pasteLinks(const QString& directory, const QString& directoryId) const;
 
     // Favorites (the section of Explorer's Home).
     Q_INVOKABLE bool isFavorite(const QString& path) const;
