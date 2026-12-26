@@ -759,7 +759,10 @@ static bool idle_is_inhibited_except(const struct vela_lock *lock, const struct 
     const struct wl_list *head = &lock->idle_inhibit->inhibitors;
     for (const struct wl_list *link = head->next; link && link != head; link = link->next) {
         const struct wlr_idle_inhibitor_v1 *inhibitor = wl_container_of(link, inhibitor, link);
-        if (inhibitor != ignore && inhibitor_is_active(inhibitor)) {
+        if (ignore && inhibitor == ignore) {
+            continue;
+        }
+        if (inhibitor_is_active(inhibitor)) {
             return true;
         }
     }
