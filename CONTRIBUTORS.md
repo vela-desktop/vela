@@ -12,6 +12,7 @@ documentation, reviews, bug reports, and community support.
 - **[@arthurlozano](https://github.com/arthurlozano)** — Translation: Brazilian Portuguese for the shell, Files, Settings, the lock screen and the authorization prompt ([#317](https://github.com/vela-desktop/vela/pull/317)).
 - **[@20plays](https://github.com/20plays)** — Bug fixes and diagnosis: X11 windows told when they are minimized ([#379](https://github.com/vela-desktop/vela/pull/379)), Wine games that restore cleanly, free the mouse and keep running when minimized ([#387](https://github.com/vela-desktop/vela/pull/387)), the session's helper lookup and its error messages ([#380](https://github.com/vela-desktop/vela/issues/380)).
 - **[@Madvith-d](https://github.com/Madvith-d)** — Feature work: KDE system appearance controls ([#312](https://github.com/vela-desktop/vela/pull/312)), the basis of the system font, icon and cursor themes in Settings ([#330](https://github.com/vela-desktop/vela/pull/330)).
+- **[@Samenal-sys](https://github.com/Samenal-sys)** — Feature work: builds for CPUs older than x86-64-v3 ([#502](https://github.com/vela-desktop/vela/pull/502)).
 
 ## Third-party code
 
