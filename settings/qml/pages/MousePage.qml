@@ -9,14 +9,12 @@ import Vela.Controls
 // them (vela.conf).
 Page {
     CardGroup {
-        Card {
+        ChoiceRow {
             icon: "input-mouse"
             title: qsTr("Primary mouse button")
-            trailing: Choice {
-                model: [qsTr("Left"), qsTr("Right")]
-                currentIndex: Prefs.mouseLeftHanded ? 1 : 0
-                onChosen: index => Prefs.mouseLeftHanded = index === 1
-            }
+            model: [qsTr("Left"), qsTr("Right")]
+            currentIndex: Prefs.mouseLeftHanded ? 1 : 0
+            onChosen: index => Prefs.mouseLeftHanded = index === 1
         }
         Card {
             icon: "transform-move"
@@ -31,14 +29,12 @@ Page {
                 onReleased: value => Prefs.mouseSpeed = Math.round(value)
             }
         }
-        Card {
+        SwitchRow {
             icon: "edit-select"
             title: qsTr("Enhance pointer precision")
             description: qsTr("The pointer goes further when you move the mouse faster (acceleration)")
-            trailing: Switch {
-                checked: Prefs.mousePrecision
-                onToggled: Prefs.mousePrecision = checked
-            }
+            checked: Prefs.mousePrecision
+            onRequested: value => Prefs.mousePrecision = value
         }
     }
 

@@ -29,24 +29,20 @@ Page {
 
     CardGroup {
         title: qsTr("Power")
-        Card {
+        ChoiceRow {
             icon: "video-display"
             title: qsTr("Screen and sleep")
             description: qsTr("After this long without using the mouse or keyboard, the screen turns off")
-            trailing: Choice {
-                model: page.minutes.map(m => page.label(m))
-                currentIndex: Math.max(0, page.minutes.indexOf(Prefs.screenOffMinutes))
-                onChosen: index => Prefs.screenOffMinutes = page.minutes[index]
-            }
+            model: page.minutes.map(m => page.label(m))
+            currentIndex: Math.max(0, page.minutes.indexOf(Prefs.screenOffMinutes))
+            onChosen: index => Prefs.screenOffMinutes = page.minutes[index]
         }
-        Card {
+        SwitchRow {
             icon: "system-lock-screen"
             title: qsTr("Lock the screen when it turns off")
             description: qsTr("You'll need your password to get back in")
-            trailing: Switch {
-                checked: Prefs.lockOnIdle
-                onToggled: Prefs.lockOnIdle = checked
-            }
+            checked: Prefs.lockOnIdle
+            onRequested: value => Prefs.lockOnIdle = value
         }
         Card {
             visible: page.profiles.length > 1
@@ -65,27 +61,23 @@ Page {
         objectName: "battery"
         visible: Status.batteryPresent
         title: qsTr("Battery")
-        Card {
+        SwitchRow {
             icon: "battery-caution"
             title: qsTr("Battery notifications")
             description: qsTr("Tell me when the battery is low, and when it's about to run out")
-            trailing: Switch {
-                objectName: "batteryNotify"
-                checked: Prefs.batteryNotify
-                onToggled: Prefs.batteryNotify = checked
-            }
+            controlName: "batteryNotify"
+            checked: Prefs.batteryNotify
+            onRequested: value => Prefs.batteryNotify = value
         }
-        Card {
+        ChoiceRow {
             icon: "battery-low"
             title: qsTr("Low battery level")
             description: qsTr("The charge at which the low battery notification comes")
-            trailing: Choice {
-                objectName: "batteryLowLevel"
-                usable: Prefs.batteryNotify
-                model: Prefs.batteryLowLevels.map(level => level + "%")
-                currentIndex: Prefs.batteryLowLevels.indexOf(Prefs.batteryLowLevel)
-                onChosen: index => Prefs.batteryLowLevel = Prefs.batteryLowLevels[index]
-            }
+            controlName: "batteryLowLevel"
+            usable: Prefs.batteryNotify
+            model: Prefs.batteryLowLevels.map(level => level + "%")
+            currentIndex: Prefs.batteryLowLevels.indexOf(Prefs.batteryLowLevel)
+            onChosen: index => Prefs.batteryLowLevel = Prefs.batteryLowLevels[index]
         }
     }
 }

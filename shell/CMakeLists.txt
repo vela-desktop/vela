@@ -182,6 +182,7 @@ set(VELA_QML_FILES
     qml/PropertiesDialog.qml
     qml/CheckBox.qml
     qml/QuickSettings.qml
+    qml/QuickToggle.qml
     qml/QsTile.qml
     qml/QuickSettingsTile.qml
     qml/NotificationCenter.qml

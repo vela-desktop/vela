@@ -182,6 +182,7 @@ set(CONTROLS_QML_FILES
     controls/CommandLayout.qml
     controls/ToolButton.qml
     controls/Switch.qml
+    controls/PreferenceSwitch.qml
     controls/Slider.qml
     controls/TextBox.qml
     controls/ListItem.qml
@@ -205,7 +206,7 @@ foreach(file IN LISTS CONTROLS_QML_FILES)
     set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS ${name})
 endforeach()
 set_source_files_properties(controls/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
-set_source_files_properties(controls/MenuPanel.qml controls/OverlayScope.qml PROPERTIES QT_QML_INTERNAL_TYPE TRUE)
+set_source_files_properties(controls/MenuPanel.qml PROPERTIES QT_QML_INTERNAL_TYPE TRUE)
 
 qt_add_qml_module(vela-controls
     URI Vela.Controls

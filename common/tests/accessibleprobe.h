@@ -63,6 +63,17 @@ public:
         return true;
     }
 
+    Q_INVOKABLE bool toggle(QObject* item) const
+    {
+        auto* iface = item ? QAccessible::queryAccessibleInterface(item) : nullptr;
+        auto* action = iface && iface->isValid() ? iface->actionInterface() : nullptr;
+        if (!action || !action->actionNames().contains(QAccessibleActionInterface::toggleAction())) {
+            return false;
+        }
+        action->doAction(QAccessibleActionInterface::toggleAction());
+        return true;
+    }
+
     /** Deliver synthetic composition without an input method service. */
     Q_INVOKABLE void compose(QObject* editor, const QString& preedit, const QString& commit = {}) const
     {

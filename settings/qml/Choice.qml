@@ -33,7 +33,30 @@ C.ComboBox {
     implicitHeight: expressive ? 40 : 32
     textRole: model && model.length > 0 && typeof model[0] === "object" ? "text" : ""
     font.pixelSize: Theme.fontBody
-    onActivated: index => combo.chosen(index)
+    // Index-only lists cannot identify a changed choice. Dismiss them
+    // on revision. For {key, text} options hold the presented ordering
+    // across a press or key sequence and resolve against the live list
+    // before notifying the host. A missing or ambiguous key cancels.
+    property var keyedOptions: null
+    property var presented: null
+    model: presented ?? keyedOptions ?? []
+    onModelChanged: if (!keyedOptions && popup?.visible) popup.close()
+    onEnabledChanged: if (!enabled) popup?.close()
+    onVisibleChanged: if (!visible) popup?.close()
+    onActivated: index => {
+        if (!enabled || !visible || index < 0 || index >= count)
+            return
+        if (!keyedOptions) {
+            chosen(index)
+            return
+        }
+        const key = model[index]?.key
+        if (!key || model.filter(o => o.key === key).length !== 1)
+            return
+        const current = keyedOptions.findIndex(o => o.key === key)
+        if (current >= 0 && keyedOptions.filter(o => o.key === key).length === 1)
+            chosen(current)
+    }
 
     property real contentWidth: {
         let widest = 0
@@ -121,6 +144,8 @@ C.ComboBox {
     }
     popup: Flyout {
         id: list
+        onAboutToShow: if (combo.keyedOptions) combo.presented = combo.keyedOptions
+        onClosed: Qt.callLater(() => { if (!list.visible) combo.presented = null })
         expressive: combo.expressive
         width: Math.max(combo.width, 160)
         implicitHeight: Math.min(contentItem.implicitHeight + 8, 360, list.room)

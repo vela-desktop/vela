@@ -20,21 +20,17 @@ Page {
     }
 
     CardGroup {
-        Card {
+        SwitchRow {
             icon: "input-touchpad"
             title: qsTr("Touchpad")
-            trailing: Switch {
-                checked: Prefs.touchpad
-                onToggled: Prefs.touchpad = checked
-            }
+            checked: Prefs.touchpad
+            onRequested: value => Prefs.touchpad = value
         }
-        Card {
+        SwitchRow {
             icon: "input-mouse"
             title: qsTr("Leave the touchpad on when a mouse is connected")
-            trailing: Switch {
-                checked: Prefs.touchpadWithMouse
-                onToggled: Prefs.touchpadWithMouse = checked
-            }
+            checked: Prefs.touchpadWithMouse
+            onRequested: value => Prefs.touchpadWithMouse = value
         }
         Card {
             icon: "transform-move"
@@ -53,48 +49,40 @@ Page {
 
     CardGroup {
         title: qsTr("Taps and scrolling")
-        Card {
+        SwitchRow {
             icon: "input-touchpad"
             title: qsTr("Tap with a single finger to single-click")
             description: qsTr("Two fingers for a right-click, tap and drag to move things")
-            trailing: Switch {
-                checked: Prefs.touchpadTap
-                onToggled: Prefs.touchpadTap = checked
-            }
+            checked: Prefs.touchpadTap
+            onRequested: value => Prefs.touchpadTap = value
         }
-        Card {
+        ChoiceRow {
             icon: "transform-move-vertical"
             title: qsTr("Scrolling direction")
             description: qsTr("With two fingers: moving them down")
-            trailing: Choice {
-                model: [qsTr("Content goes up"), qsTr("Content goes down")]
-                currentIndex: Prefs.touchpadNatural ? 0 : 1
-                onChosen: index => Prefs.touchpadNatural = index === 0
-            }
+            model: [qsTr("Content goes up"), qsTr("Content goes down")]
+            currentIndex: Prefs.touchpadNatural ? 0 : 1
+            onChosen: index => Prefs.touchpadNatural = index === 0
         }
     }
 
     CardGroup {
         title: qsTr("Gestures")
-        Card {
+        ChoiceRow {
             icon: "gesture"
             title: qsTr("Three-finger gestures")
             description: qsTr("Up: Task view; down: the desktop; sideways:")
-            trailing: Choice {
-                model: page.actionNames
-                currentIndex: Math.max(0, page.actions.indexOf(Prefs.threeFingers))
-                onChosen: index => Prefs.threeFingers = page.actions[index]
-            }
+            model: page.actionNames
+            currentIndex: Math.max(0, page.actions.indexOf(Prefs.threeFingers))
+            onChosen: index => Prefs.threeFingers = page.actions[index]
         }
-        Card {
+        ChoiceRow {
             icon: "gesture"
             title: qsTr("Four-finger gestures")
             description: qsTr("Up: Task view; down: the desktop; sideways:")
-            trailing: Choice {
-                model: page.actionNames
-                currentIndex: Math.max(0, page.actions.indexOf(Prefs.fourFingers))
-                onChosen: index => Prefs.fourFingers = page.actions[index]
-            }
+            model: page.actionNames
+            currentIndex: Math.max(0, page.actions.indexOf(Prefs.fourFingers))
+            onChosen: index => Prefs.fourFingers = page.actions[index]
         }
     }
 }

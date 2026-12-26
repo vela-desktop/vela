@@ -10,7 +10,7 @@ QtObject {
     required property Item owner
     property Item fallback: null
     property Item opener: null
-    readonly property var host: owner.Window.window
+    readonly property var host: owner?.Window.window ?? null
     readonly property var route: host ? Navigation.forWindow(host) : null
     readonly property bool current: !!route && route.overlay === owner
 

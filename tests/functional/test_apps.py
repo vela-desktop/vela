@@ -89,6 +89,20 @@ class DesktopStyle(unittest.TestCase):
                     with open(log_path, encoding="utf-8", errors="replace") as log:
                         self.assertIn(f"{os.path.basename(command[0])}: Qt Quick renders with Vulkan", log.read())
 
+    def test_preferences_load_with_live_qml_bindings(self):
+        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_FORCE_STDERR_LOGGING="1")
+            for page in ("accessibility", "bluetooth", "taskbar", "mouse", "touchpad", "power"):
+                with self.subTest(page=page):
+                    path = vela.next_client_log()
+                    window = vela.open_window(command=[SETTINGS, "--page", page], env=env, timeout=15)
+                    vela.close_window(window)
+                    self.assertEqual(vela.clients[-1].wait(timeout=10 * TIME_SCALE), 0)
+                    with open(path, encoding="utf-8", errors="replace") as log:
+                        output = log.read()
+                    self.assertIn("Qt Quick renders with Vulkan", output)
+                    self.assertNotRegex(output, r"(?:TypeError|ReferenceError|Binding loop|Required property|is not a type)")
+
     def test_files_never_loads_the_desktops_controls_style(self):
         # KDE's platform theme selects its own Qt Quick Controls style, and
         # that style's Kirigami plugin switches the whole process to native

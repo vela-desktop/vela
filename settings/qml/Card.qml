@@ -63,7 +63,8 @@ Fill {
             }
         }
     }
-    Component.onCompleted: nameTrailingControls(trailingRow)
+    property bool nameControls: true
+    Component.onCompleted: if (nameControls) nameTrailingControls(trailingRow)
     // A clickable card takes the keyboard's focus (a page shows it, asked).
     function takeFocus() {
         button.forceActiveFocus()

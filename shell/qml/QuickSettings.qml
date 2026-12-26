@@ -680,11 +680,11 @@ Window {
 
                     PageHeader {
                         title: qsTr("Wi-Fi")
-                        Switch {
+                        PreferenceSwitch {
                             showLabel: false
-                            checked: Status.wifiEnabled
+                            value: Status.wifiEnabled
                             Accessible.name: qsTr("Wi-Fi")
-                            onToggled: Status.setWifiEnabled(checked)
+                            onRequested: next => Status.setWifiEnabled(next)
                         }
                     }
                     Text {
@@ -878,11 +878,11 @@ Window {
 
                     PageHeader {
                         title: qsTr("Bluetooth")
-                        Switch {
+                        PreferenceSwitch {
                             showLabel: false
-                            checked: Bluetooth.powered
+                            value: Bluetooth.powered
                             Accessible.name: qsTr("Bluetooth")
-                            onToggled: Bluetooth.setPowered(checked)
+                            onRequested: next => Bluetooth.setPowered(next)
                         }
                     }
                     Text {
@@ -1159,35 +1159,14 @@ Window {
                             { icon: "preferences-desktop-color", text: qsTr("Color filters"), key: "colorFilter" },
                             { icon: "input-keyboard", text: qsTr("Sticky keys"), key: "stickyKeys" }
                         ]
-                        delegate: ListItem {
-                            id: option
-                            outerRadius: Styles.quickSettings.radius // 16 inside the panel
-                            outerGap: 16
+                        delegate: QuickToggle {
                             required property var modelData
                             width: accessPage.width
-                            height: 48
-                            text: modelData.text
-                            onClicked: Access[option.modelData.key] = !Access[option.modelData.key]
-                            Icon {
-                                x: 12
-                                anchors.verticalCenter: parent.verticalCenter
-                                name: option.modelData.icon
-                                size: 18
-                            }
-                            Text {
-                                x: 44
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: option.modelData.text
-                                color: Theme.text
-                                font.pixelSize: Theme.fontBody
-                            }
-                            Switch {
-                                anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                                showLabel: false
-                                checked: Access[option.modelData.key]
-                                Accessible.name: option.modelData.text
-                                onToggled: Access[option.modelData.key] = checked
-                            }
+                            outerRadius: Styles.quickSettings.radius
+                            label: modelData.text
+                            symbol: modelData.icon
+                            checkedValue: Access[modelData.key]
+                            onRequested: value => Access[modelData.key] = value
                         }
                     }
                     Item { width: 1; height: 8 }

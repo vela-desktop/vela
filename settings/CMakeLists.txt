@@ -88,6 +88,8 @@ set(SETTINGS_QML_FILES
     qml/SettingsSearch.qml
     qml/NetworkStartup.qml
     qml/Card.qml
+    qml/SwitchRow.qml
+    qml/ChoiceRow.qml
     qml/BrightnessCard.qml
     qml/CardGroup.qml
     qml/LinkCard.qml
