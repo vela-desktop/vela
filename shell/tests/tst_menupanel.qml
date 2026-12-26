@@ -39,6 +39,17 @@ Item {
             return panel.visibleEntries.map(e => e.separator ? "|" : e.iconRow ? "[icons]" : e.text)
         }
 
+        function test_middle_button_does_not_trigger_a_command() {
+            const panel = make({ entries: [{ text: "Notes" }] })
+            let opened = 0
+            panel.activated.connect(() => ++opened)
+            waitForRendering(panel)
+            mouseClick(panel, 52, 18, Qt.MiddleButton)
+            compare(opened, 0)
+            mouseClick(panel, 52, 18, Qt.LeftButton)
+            compare(opened, 1)
+        }
+
         function test_hold_a_recent_file_for_pin_and_remove() {
             const file = { text: "Notes", pin: { pinned: false }, context: [{ text: "Pin" }] }
             const panel = make({ entries: [file] })

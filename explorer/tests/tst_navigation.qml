@@ -176,6 +176,20 @@ Item {
                     {tag: "folder", page: pcPage, key: "/home/ada/Pictures", noMenu: true},
                     {tag: "drive", page: pcPage, key: "/"}]
         }
+        function test_middle_button_data() { return test_touch_open_data() }
+        function test_middle_button(row) {
+            const page = createTemporaryObject(row.page, root, {tab: tab, width: 900, height: 600})
+            const item = openArea(page.contentItem, row.key)
+            verify(item)
+            waitForRendering(page)
+            let middle = 0
+            item.middleClicked.connect(() => ++middle)
+            mouseClick(item, 44, item.height / 2, Qt.MiddleButton)
+            const pinned = row.tag === "pinned"
+            compare(middle, pinned ? 1 : 0)
+            compare(tab.asked, pinned ? ["tab " + row.key] : [])
+            compare(operation.count, 0)
+        }
         function test_touch_open(row) {
             const page = createTemporaryObject(row.page, root, {tab: tab, width: 900, height: 600})
             verify(page)

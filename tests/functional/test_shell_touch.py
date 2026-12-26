@@ -65,13 +65,32 @@ class TouchShell(test_shell.RealShell):
             self.vela.wait_for(lambda s: self.mapped(s, menu), what="longer hold with more tolerance")
         self.check_desktop()
 
-    def test_double_tap_opens_a_desktop_shortcut_on_the_second_release(self):
-        self.config("touch-double-tap-time=1500")
+    def desktop_shortcut(self):
         marker = os.path.join(self.vela.directory, "opened")
         shortcut = os.path.join(self.vela.directory, "Desktop", "touch.desktop")
         with open(shortcut, "w", encoding="utf-8") as file:
             file.write(f"[Desktop Entry]\nType=Application\nName=Touch\nExec=touch {marker}\n")
         os.chmod(shortcut, 0o700)
+        return marker
+
+    def test_select_and_open_a_desktop_shortcut_with_the_mouse(self):
+        marker = self.desktop_shortcut()
+        time.sleep(0.5 * TIME_SCALE)
+        with self.input_session() as send:
+            send("move", 48, 134, "sleep", 100, "click", "middle", "key", "Return", "sleep", 250)
+            self.assertFalse(os.path.exists(marker), "middle-click selected the shortcut")
+            send("click", "left", "sleep", 100, "key", "Return")
+            self.vela.wait_for(lambda _: os.path.exists(marker), read_state=False, what="shortcut selected")
+            os.unlink(marker)
+            send("sleep", 700, "keydown", "ctrl", "click", "left", "keyup", "ctrl", "key", "Return", "sleep", 250)
+            self.assertFalse(os.path.exists(marker), "Ctrl+click should deselect the shortcut")
+            send("sleep", 500, "click", "left", "sleep", 90, "click", "left")
+            self.vela.wait_for(lambda _: os.path.exists(marker), read_state=False, what="shortcut double-clicked")
+        self.check_desktop()
+
+    def test_double_tap_opens_a_desktop_shortcut_on_the_second_release(self):
+        self.config("touch-double-tap-time=1500")
+        marker = self.desktop_shortcut()
         self.vela.touch("add", "screen")
         self.vela.wait_for_log(".get_touch(")
         time.sleep(0.5 * TIME_SCALE)
@@ -80,13 +99,16 @@ class TouchShell(test_shell.RealShell):
         # different client must all interrupt a pair.
         app = self.vela.open_focused(420, 290)
         x, y, _, _ = self.vela.wait_still(app)
-        for between in ((48, 40), (460, 1052), (x + 100, y + 120)):
+        # Try the other client immediately too. Qt can deliver both
+        # releases after the shell has already seen that app activated.
+        other = (x + 100, y + 120)
+        for between in (other, (48, 40), (460, 1052), other):
             self.touch_at(48, 134)
             self.touch_at(*between)
             self.touch_at(48, 134)
             self.touch_at(520, 360)
             time.sleep(0.25)
-            self.assertFalse(os.path.exists(marker), "the taps must be consecutive")
+            self.assertFalse(os.path.exists(marker), f"a tap at {between} must interrupt the pair")
         self.touch_at(48, 134)
         time.sleep(0.07)
         self.vela.touch("screen", "down", 0, 48 / 1920, 134 / 1080)
@@ -274,6 +296,16 @@ class TouchShell(test_shell.RealShell):
         self.edge(0, 0.5)
         self.panel_on("vela-task-view", "HEADLESS-1")
         time.sleep(0.6 * TIME_SCALE)
+
+    def test_only_left_click_activates_a_task_view_card(self):
+        self.open_task_view()
+        with self.input_session() as send:
+            send("move", 960, 410, "click", "middle", "sleep", 350)
+            self.assertTrue(self.mapped(self.vela.state(), "vela-task-view"))
+            send("click", "left")
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-task-view") and s["focused"],
+                               what="the window selected by left-click")
+        self.check_desktop()
 
     def test_cancelling_a_task_view_drag_restores_the_card(self):
         self.open_task_view()

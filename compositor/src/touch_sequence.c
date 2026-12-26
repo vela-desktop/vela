@@ -35,7 +35,8 @@ static struct vela_touch_finger *finger_add(
     for (int i = 0; i < VELA_TOUCH_FINGERS; ++i) {
         struct vela_touch_finger *finger = &sequence->fingers[i];
         if (!finger->down) {
-            // The next seat id that no finger still down holds: after
+            // The desktop uses consecutive seat ids to detect a tap in
+            // another client. Skip only ids that are still down: after
             // wrapping, a long-held one may have an old id. Few fingers are
             // down, so few are skipped.
             int32_t seat_id = core->next_seat_id;

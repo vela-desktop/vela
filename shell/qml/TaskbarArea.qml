@@ -15,9 +15,11 @@ MouseArea {
     // while the hover handler keeps its last position until release.
     readonly property bool pointing: !finger.touching && (pressed ? containsMouse : pointer.hovered)
 
-    TouchPress { id: finger }
-    HoverHandler {
-        id: pointer
-        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+    TouchPress {
+        id: finger
+        HoverHandler {
+            id: pointer
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+        }
     }
 }

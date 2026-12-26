@@ -7,12 +7,15 @@ import QtQuick
 // usual press and cancellation (including a Flickable stealing the grab).
 // Its click handler can open the same menu as a right click on release.
 // No timer or action during the hold, so the finger cannot hit a menu item.
-PointHandler {
+// A handler directly on a MouseArea makes Qt deliver every mouse
+// button to it, even those excluded by acceptedButtons.
+Item {
     id: press
-    acceptedDevices: PointerDevice.TouchScreen
-    target: null
+    anchors.fill: parent
 
+    readonly property alias active: finger.active
     property bool touching: false
+    property int contactId: -1
     property bool moved: false
     property point origin
     property point position
@@ -51,35 +54,43 @@ PointHandler {
         return false
     }
     function clear() {
-        if (!active)
+        if (!finger.active) {
+            contactId = -1
             touching = false
-    }
-    onActiveChanged: {
-        if (active) {
-            delay = Style.touchHoldTime
-            tolerance = Style.touchTolerance
-            origin = point.scenePressPosition
-            position = point.pressPosition
-            moved = false
-            touching = true
-        } else {
-            // The control may receive its click after the passive ungrab
-            // in the same event. Keep the device until dispatch ends.
-            Qt.callLater(clear)
         }
     }
-    onPointChanged: {
-        if (active && !moved && Math.hypot(point.scenePosition.x - origin.x,
-                                          point.scenePosition.y - origin.y) > tolerance) {
-            moved = true
-            previousTap = null
+    PointHandler {
+        id: finger
+        acceptedDevices: PointerDevice.TouchScreen
+        target: null
+        onActiveChanged: {
+            if (active) {
+                press.delay = Style.touchHoldTime
+                press.tolerance = Style.touchTolerance
+                press.origin = point.scenePressPosition
+                press.position = point.pressPosition
+                press.moved = false
+                press.touching = true
+            } else {
+                // The control may receive its click after the passive ungrab
+                // in the same event. Keep the device until dispatch ends.
+                Qt.callLater(press.clear)
+            }
         }
-    }
-    onGrabChanged: (transition, contact) => {
-        if (transition === PointerDevice.GrabPassive) {
-            sequence = TouchEvents.observe(parent)
-            began = contact.timestamp
+        onPointChanged: {
+            if (active && !press.moved && Math.hypot(point.scenePosition.x - press.origin.x,
+                                                     point.scenePosition.y - press.origin.y) > press.tolerance) {
+                press.moved = true
+                press.previousTap = null
+            }
         }
+        onGrabChanged: (transition, contact) => {
+            if (transition === PointerDevice.GrabPassive) {
+                press.contactId = contact.id
+                press.sequence = TouchEvents.observe(press)
+                press.began = contact.timestamp
+            }
+        }
+        onCanceled: press.previousTap = null
     }
-    onCanceled: previousTap = null
 }

@@ -450,7 +450,9 @@ Window {
                 traceSelection("press", mouse)
             }
             onPositionChanged: mouse => {
-                if (!banding || (backgroundTouch.touching && !backgroundTouch.moved)) {
+                // The passive handler can see this move after the MouseArea.
+                if (!banding || (backgroundTouch.touching && !backgroundTouch.moved
+                        && Math.hypot(mouse.x - origin.x, mouse.y - origin.y) <= backgroundTouch.tolerance)) {
                     return
                 }
                 band.x = Math.min(origin.x, mouse.x)
@@ -698,7 +700,19 @@ Window {
 
                 MouseArea {
                     id: iconMouse
-                    TouchPress { id: iconTouch }
+                    TouchPress {
+                        id: iconTouch
+                        // Vela assigns consecutive contact ids across the seat.
+                        // Even if Qt delivers both releases after another app's
+                        // activation, a tap in that app leaves a gap.
+                        property int nextContact: -1
+                        function opensIcon() {
+                            if (contactId !== nextContact)
+                                previousTap = null
+                            nextContact = (contactId + 1) & 0x7fffffff
+                            return doubleTap(icon.path, Tasks.activationCount())
+                        }
+                    }
                     anchors.fill: parent
                     enabled: !icon.renaming
                     hoverEnabled: true
@@ -726,7 +740,7 @@ Window {
                             return
                         // Without a keyboard, entering another app sends
                         // no keyboard leave to the wallpaper.
-                        if (iconTouch.touching && iconTouch.doubleTap(icon.path, Tasks.activationCount())) {
+                        if (iconTouch.touching && iconTouch.opensIcon()) {
                             openIcon()
                         } else if (iconTouch.held()) {
                             menu(mouse)
@@ -752,6 +766,9 @@ Window {
                     // move).
                     DragHandler {
                         id: iconDrag
+                        // Let the MouseArea take the press before the drag
+                        // handler, without changing its accepted buttons.
+                        parent: icon
                         Binding on dragThreshold {
                             when: iconTouch.touching
                             value: iconTouch.tolerance

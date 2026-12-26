@@ -108,6 +108,13 @@ Item {
             mouseClick(item, 80, 15, Qt.RightButton)
             compare(menu.count, 2)
         }
+        function test_middle_button_does_not_launch_a_pin() {
+            observe(tile)
+            mouseClick(tile, 60, 55, Qt.MiddleButton)
+            compare(launch.count + menu.count, 0)
+            mouseClick(tile, 60, 55, Qt.LeftButton)
+            compare(launch.count, 1)
+        }
         function test_flick_data() {
             return test_tap_and_hold_data()
         }

@@ -518,6 +518,24 @@ class TaskbarEdges(test_shell.RealShell):
         time_end, date_end = self.line_ends()
         self.assertLessEqual(abs(time_end - date_end), 2, "the time still ends with the date")
 
+    def test_only_left_click_on_the_strip_shows_the_desktop(self):
+        app = self.vela.open_focused(420, 290)
+        self.move_to("bottom")
+        menu = "vela-context-menu"
+        with self.input_session() as send:
+            send("move", 1916, 1056, "sleep", 100, "click", "right")
+            state = self.vela.wait_for(lambda s: self.mapped(s, menu) or s.window(app)["minimized"],
+                                       what="the taskbar menu on right-click")
+            self.assertFalse(state.window(app)["minimized"])
+            self.assertTrue(self.mapped(state, menu))
+            send("key", "Escape")
+            self.vela.wait_for(lambda s: not self.mapped(s, menu), what="the menu closed")
+            send("click", "middle", "sleep", 300)
+            self.assertFalse(self.vela.state().window(app)["minimized"])
+            send("click", "left")
+            self.vela.wait_for(lambda s: s.window(app)["minimized"], what="the desktop on left-click")
+        self.check_desktop()
+
     def test_hold_counts_the_time_spent_waiting_at_the_edge(self):
         self.vela.touch("add", "screen")
         self.vela.wait_for_log(".get_touch(")
