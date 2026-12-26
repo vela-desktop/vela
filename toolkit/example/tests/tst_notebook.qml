@@ -200,7 +200,11 @@ TestCase {
         compare(win.dirty, row.dirty)
     }
 
-    function test_failed_save_and_stale_draft() {
+    function test_failed_save_and_stale_draft_data() {
+        return [{tag: "restore", manual: false}, {tag: "edit back", manual: true}]
+    }
+
+    function test_failed_save_and_stale_draft(row) {
         other = open()
         type(win, "Laguna")
         keyClick(Qt.Key_S, Qt.ControlModifier)
@@ -234,6 +238,15 @@ TestCase {
         compare(other.draft, "Kyōto")
         compare(other.latest, "Porto")
         verify(!other.canSave)
+        if (row.manual) {
+            other.editor.selectAll()
+            AccessibleProbe.compose(other.editor, "", "Laguna")
+            tryCompare(other, "conflict", false, 500)
+            compare(other.draft, "Porto")
+            compare(other.revision, book.revision(1))
+            verify(!other.dirty)
+            return
+        }
         const restore = findChild(other.contentItem, "restore")
         tryVerify(() => restore.visible && restore.enabled)
         waitForRendering(restore)
@@ -245,6 +258,91 @@ TestCase {
         tryVerify(() => !other.inputBlocked)
         compare(other.draft, "Porto")
         compare(book.writes, 2)
+    }
+
+    function test_hidden_peer_data() {
+        return [{tag: "clean", dirty: false}, {tag: "draft", dirty: true}]
+    }
+
+    function test_hidden_peer(data) {
+        other = open()
+        const previous = other.committed
+        type(win, "After the restart")
+        win.submit()
+        if (data.dirty)
+            type(other, "Local")
+        win.hide()
+        other.hide()
+        book.finish(win.request, true)
+        win.show()
+        other.show()
+        if (data.dirty) {
+            compare(other.draft, "Local")
+            compare(other.committed, previous)
+            other.draft = previous
+        }
+        tryCompare(other, "committed", "After the restart", 800)
+        compare(other.draft, win.draft)
+        compare(other.revision, win.revision)
+        verify(!other.dirty)
+    }
+
+    function test_display_loss_during_discard() {
+        type(win, "Discard this draft")
+        win.choose(2)
+        verify(win.inputBlocked)
+        win.confirmation.close("discard")
+        win.hide()
+        tryVerify(() => !win.inputBlocked)
+        win.show()
+        tryCompare(win, "selectedKey", 2, 800)
+        compare(win.discarded, 1)
+        win.hide()
+        win.show()
+        wait(10)
+        compare(win.discarded, 1)
+    }
+
+    function test_rejected_close_before_display_loss() {
+        other = open()
+        type(win, "Draft")
+        let retired = 0
+        win.retire.connect(() => ++retired)
+        win.close()
+        verify(win.inputBlocked)
+        win.hide()
+        wait(10)
+        compare(retired, 0)
+        win.show()
+        win.requestActivate()
+        tryCompare(win, "active", true)
+        compare(win.draft, "Draft")
+        verify(win.inputBlocked)
+        keyClick(Qt.Key_Escape)
+        tryVerify(() => !win.inputBlocked)
+        win.draft = win.committed
+        win.close()
+        compare(retired, 1)
+    }
+
+    function test_recreate_surface_during_save_data() {
+        return test_close_with_pending_write_data()
+    }
+
+    function test_recreate_surface_during_save(data) {
+        const before = win.committed
+        type(win, "Still here")
+        win.submit()
+        const ticket = win.request
+        win.hide()
+        compare(win.request, ticket)
+        book.finish(ticket, data.success)
+        win.show()
+        tryVerify(() => win.visible)
+        verify(!win.saving)
+        compare(win.draft, "Still here")
+        compare(win.failed, !data.success)
+        compare(win.committed, data.success ? "Still here" : before)
     }
 
     function test_close_with_pending_write_data() {

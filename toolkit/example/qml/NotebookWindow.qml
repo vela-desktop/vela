@@ -34,6 +34,8 @@ AppWindow {
     property int discarded: 0
     property var pending: null
     property bool accepted: false
+    property bool dismissed: false
+    signal retire()
     property alias history: trailHistory
     property alias projection: notes
     property alias query: rail.query
@@ -65,8 +67,23 @@ AppWindow {
             return
         }
         pending = callback
+        dismissed = false
         accepted = false
         discard.open()
+    }
+    function resumeChoice() {
+        if (!dismissed || !visible || !pending)
+            return
+        const next = pending
+        pending = null
+        dismissed = false
+        if (accepted) {
+            ++discarded
+            read()
+            next()
+        } else {
+            detail.edit()
+        }
     }
     function arrive() {
         read()
@@ -108,25 +125,29 @@ AppWindow {
         } else if (dirty && !saving) {
             event.accepted = false
             afterEdit(() => win.close())
+        } else {
+            // The book keeps its accepted write. A temporary hide for
+            // display recovery leaves this view subscribed to the result.
+            request = 0
+            pending = null
+            retire()
         }
     }
     function readPending() {
-        if (!inputBlocked && visible && latest && !saving && !dirty && !conflict && !editor.inputMethodComposing)
+        if (!inputBlocked && visible && latest && !saving && !dirty && !editor.inputMethodComposing)
             read()
     }
     onInputBlockedChanged: readPending()
+    onVisibleChanged: {
+        if (visible && dismissed) Qt.callLater(win.resumeChoice)
+        if (visible && latest) Qt.callLater(win.readPending)
+    }
+    onDirtyChanged: if (!dirty && latest) Qt.callLater(win.readPending)
     Connections {
         target: win.editor
         function onInputMethodComposingChanged() {
             if (!win.editor.inputMethodComposing)
                 Qt.callLater(win.readPending)
-        }
-    }
-    onVisibleChanged: {
-        if (!visible) {
-            // The model keeps its accepted write. Retire this view's ticket.
-            request = 0
-            pending = null
         }
     }
     Connections {
@@ -138,15 +159,15 @@ AppWindow {
             }
         }
         function onStored(key) {
-            if (!win.visible || key !== win.selectedKey)
+            if (key !== win.selectedKey)
                 return
-            if (!win.saving && !win.dirty && !win.inputBlocked && !win.editor.inputMethodComposing)
+            if (win.visible && !win.saving && !win.dirty && !win.inputBlocked && !win.editor.inputMethodComposing)
                 win.read()
             else
                 win.latest = win.book.title(key)
         }
         function onFinished(ticket, result) {
-            if (ticket !== win.request || !win.visible)
+            if (ticket !== win.request)
                 return
             win.request = 0
             if (result === Notebook.Saved) {
@@ -340,17 +361,8 @@ AppWindow {
                 fallbackFocus: detail.editor
                 onChosen: choice => win.accepted = choice === "discard"
                 onDismissed: {
-                    const next = win.pending
-                    win.pending = null
-                    if (!next || !win.visible)
-                        return
-                    if (win.accepted) {
-                        ++win.discarded
-                        win.read()
-                        next()
-                    } else {
-                        detail.edit()
-                    }
+                    win.dismissed = true
+                    win.resumeChoice()
                 }
             },
             MenuStack { id: stack; anchors.fill: parent; fallbackFocus: detail.visible ? detail.editor : rail }

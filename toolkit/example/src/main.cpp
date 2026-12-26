@@ -9,7 +9,6 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
-#include <QTimer>
 #include <QtQml/QQmlExtensionPlugin>
 
 Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
@@ -37,11 +36,9 @@ int main(int argc, char** argv)
         if (!window) {
             return false;
         }
-        QObject::connect(window, &QWindow::visibleChanged, window, [window](bool visible) {
-            if (!visible) {
-                window->deleteLater();
-            }
-        });
+        // A platform window also hides during display recovery. Only
+        // retire the document view after an accepted close request.
+        QObject::connect(window, SIGNAL(retire()), window, SLOT(deleteLater()));
         window->show();
         return true;
     };
