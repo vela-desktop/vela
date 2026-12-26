@@ -67,11 +67,13 @@ keyboard.
 - **Wayland text input and IMEs:** text-input-v3, input-method-v2,
   focus and preedit/commit correctness, real fcitx5/IBus interoperability.
   Reconcile the input-method stages with the OSK design.
-- **Touch, pressure-sensitive pen and tablet mode:**
-  [design #94](https://github.com/vela-desktop/vela/pull/94), stages
-  T0–T5 (native wl_touch, pointer compatibility including X11, gestures,
-  decorations and hover-free UI), P1–P2 (tablet-v2 pressure, tilt, eraser,
-  buttons and curves) and M1 (tablet mode and sensor rotation).
+- **Touch, pressure-sensitive pen and tablet mode.**
+  [PR #94](https://github.com/vela-desktop/vela/pull/94) contains step 1
+  and its tests, covering native touch, pointer compatibility including
+  X11, pen as a pointer, decorations and drag and drop. Hardware validation
+  remains open. Step 2 covers gestures, settings and interaction without
+  hover. Step 3 covers tablet-v2 pressure, tilt, eraser, buttons and curves,
+  tablet mode and sensor rotation.
   Mapping multiple external touchscreens to outputs remains explicitly
   outside the initial design unless separately scoped.
 - **Native on-screen keyboard:**
@@ -107,13 +109,16 @@ screen-reader access, touch interaction and fractional scaling.
 - Provide controls, layouts, navigation, actions, dialogs and menus,
   together with window and application setup. Remove dependencies from
   shared UI code back into the shell. Document how to build and use it
-  and prove it with a small working application built independently of
-  the desktop.
-- Migrate the shell, Settings, Files and other first-party Qt interfaces
-  incrementally. Verify real workflows in both current looks. The shared
-  menu move, a developer gallery and preference rows are early steps.
-  [The 0.3 acceptance criteria](ui-toolkit.md#what-completes-03) also
-  require adoption across programs and measurements of quality and cost.
+  and prove it with a [two-window application](ui-toolkit.md#the-reference-application)
+  built independently of the desktop. Exercise large collections,
+  concurrent edits and recovery from failed operations.
+- Use the [component inventory](ui-toolkit.md#component-inventory) to
+  track adoption in the shell, Settings, Files and other first-party
+  Qt Quick interfaces. Test both looks, including transitions between
+  touch, keyboard and mouse. The shared menu move, gallery and preference
+  rows are early steps. [Completion](ui-toolkit.md#what-completes-03)
+  requires real workflows and a comparison of the whole migration
+  against the desktop before it began.
 
 **Experimental HDR** is a parallel candidate for 0.3. The initial scope of
 [renderer stage S7](renderer.md#11-stages) is 10-bit HDR output on compatible
@@ -197,7 +202,7 @@ own design, cost/maintenance analysis and definition of done.
 | **Always-on-top** | in PR | [#108](https://github.com/vela-desktop/vela/pull/108) | draft; review and test | unassigned (deferred from 0.2) |
 | **Desktop preferences** | [#236](https://github.com/vela-desktop/vela/issues/236) | [#235](https://github.com/vela-desktop/vela/pull/235) | open fix PR | 0.2.x / 0.3 candidate |
 | **Text input and IME** | reconcile with OSK | — | not implemented | 0.3 proposed |
-| **Touch, pen and tablet mode** | [#94](https://github.com/vela-desktop/vela/pull/94) | #94 (design) | design open, code pending | 0.3 proposed |
+| **Touch, pen and tablet mode** | [Touch and pen](https://github.com/vela-desktop/vela/blob/1d298d4f3e92425f35151241875efe30e56eb75b/docs/touch.md#11-steps) | [#94](https://github.com/vela-desktop/vela/pull/94) | step 1 with tests in the open PR, hardware checks and steps 2 and 3 pending | 0.3 proposed |
 | **On-screen keyboard** | [#95](https://github.com/vela-desktop/vela/pull/95) | #95 (design) | design open, code pending | 0.3 proposed |
 | **Experimental HDR** (renderer S7) | [renderer §11](renderer.md#11-stages) | — | not implemented | 0.3 candidate |
 | **Vela UI Toolkit** | [Toolkit proposal](ui-toolkit.md) | [#440](https://github.com/vela-desktop/vela/pull/440) | shared controls and menu stack in use, full application toolkit and migrations proposed | 0.3 proposed |
