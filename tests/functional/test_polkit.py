@@ -497,7 +497,14 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
         self.vela.input("type", "x", "sleep", "80")
         self.assertEqual(len(self.keys()), 1)
 
-    # Each within the compositor's 2 seconds, so one thing at a time.
+    def renew(self):
+        """The compositor waits 2 seconds, however slow the host is: another
+        output starts them again."""
+        count = len(self.vela.state()["outputs"])
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == count + 1, what="another output")
+
+    # Each step within the compositor's 2 seconds, so one thing at a time.
     def test_no_window_gets_keys_while_the_dialog_moves(self):
         self.lose_the_dialog(spare=True)
         self.vela.input("type", "secret", "sleep", "40")
@@ -509,8 +516,17 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
         self.lose_the_dialog(spare=True)
         x, y = (self.vela.state().window(self.window)[axis] for axis in "xy")
         self.vela.input("move", x + 20, y + 100, "click", "sleep", "20", "type", "secret", "sleep", "40")
+        self.assertIsNone(self.vela.state()["focused"])
+        self.renew()
         other_log = self.vela.next_client_log()
-        other = self.vela.open_window(command=[tool("vela-pattern"), "--log-keys", "300", "200"])
+        # Not open_window(), which waits for the end of the animation too.
+        with open(other_log, "w") as log_file:
+            self.vela.clients.append(subprocess.Popen([tool("vela-pattern"), "--log-keys", "300", "200"],
+                                                      env=self.vela.client_env, stdout=log_file,
+                                                      stderr=subprocess.STDOUT))
+        state = self.vela.wait_for(lambda s: len(s.windows) == 2, what="the new window")
+        other = next(window["id"] for window in state.windows if window["id"] != self.window)
+        self.renew()
         self.vela.input("type", "secret", "sleep", "40")
         self.assertIsNone(self.vela.state()["focused"])
         self.resume()
@@ -576,14 +592,16 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
     def test_a_stalled_compositor_still_hears_the_prompt(self):
         # A modeset can take longer than the limit: the prompt gets its turn.
         self.lose_the_dialog(spare=False)
-        self.vela.command("test-output add 1920x1080")
+        self.renew()
         self.vela.process.send_signal(signal.SIGSTOP)
         try:
-            time.sleep(2.3)
             self.resume()
+            time.sleep(2.3)
         finally:
             self.vela.process.send_signal(signal.SIGCONT)
         self.answer()
+        # Not even for a moment did the window have the keyboard before.
+        self.assertNotIn("didn't come back on another output", self.vela.log_text())
 
     def test_no_window_gets_keys_without_outputs(self):
         self.lose_the_dialog(spare=False)

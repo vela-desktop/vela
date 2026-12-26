@@ -235,14 +235,15 @@ is on screen.
     created on the wrong guess disappears within a frame or two, while it is
     still almost transparent.
   - If that output goes (unplugged, disabled in Settings or by closing the
-    lid, or a monitor that disconnects when it turns off), the same dialog shows again on an output that is left, or on
-    the first one to come back. The request stays open and what was typed
-    stays in the field.
+    lid, or a monitor that disconnects when it turns off), the same dialog
+    shows again on an output that is left, or on the first one to come back.
+    The request stays open and what was typed stays in the field.
     Until it is back the keyboard goes to nobody and the shortcuts stay off
     (`vela_focus_modal_hold`): the keys of a password must not reach the window
-    underneath. What is typed meanwhile is lost. The keyboard returns to the
-    windows if the prompt ends, or if it has had an output for 2 seconds and
-    didn't show the dialog. While there is no output there is no limit.
+    underneath. What is typed meanwhile is lost. An overlay that opens
+    meanwhile gets the keyboard only after the dialog. The keyboard returns to
+    the windows if the prompt ends, or if it has had an output for 2 seconds
+    and didn't show the dialog. While there is no output there is no limit.
 - **Animation.** The veils fade in, and the dialog fades in and grows
   slightly, using the shell's curves and durations. Both fade out on `done`,
   `cancel` or "No", and the process exits only once the fade is over.
