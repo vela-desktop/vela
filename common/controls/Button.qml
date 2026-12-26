@@ -101,13 +101,16 @@ T.Button {
     }
 
     contentItem: Item {
-        implicitWidth: row.implicitWidth
+        id: content
+        readonly property real reserved: glyph.name !== "" ? glyph.width + (control.text ? control.spacing : 0) : 0
+        implicitWidth: reserved + (control.text ? label.implicitWidth : 0)
         implicitHeight: row.implicitHeight
         Row {
             id: row
             anchors.centerIn: parent
             spacing: control.spacing
             Icon {
+                id: glyph
                 visible: name !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 name: control.icon.name
@@ -116,7 +119,10 @@ T.Button {
                 accentInk: control.ink
             }
             Text {
+                id: label
                 objectName: "label"
+                width: Math.min(implicitWidth, Math.max(0, control.availableWidth - content.reserved))
+                elide: Text.ElideRight
                 visible: control.text !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 text: control.text

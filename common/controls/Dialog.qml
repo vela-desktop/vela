@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic as C
 
@@ -45,6 +46,7 @@ Item {
         inputScope.enter()
         visible = true
         scroller.contentY = 0
+        actionView.contentY = 0
         motion.open()
         panel.forceActiveFocus()
     }
@@ -78,11 +80,19 @@ Item {
     }
 
     function reveal(item) {
-        if (!current || closing || !inputScope.contains(item, body))
+        if (!current || closing)
             return
-        const bounds = item.mapToItem(body, 0, 0, item.width, item.height)
-        const top = Math.min(bounds.y, Math.max(scroller.contentY, bounds.y + bounds.height - scroller.height))
-        scroller.contentY = Math.max(0, Math.min(top, scroller.contentHeight - scroller.height))
+        const view = inputScope.contains(item, body) ? scroller
+            : inputScope.contains(item, actions) ? actionView : null
+        if (!view)
+            return
+        const bounds = item.mapToItem(view.contentItem, 0, 0, item.width, item.height)
+        const top = Math.min(bounds.y - 4, Math.max(view.contentY, bounds.y + bounds.height + 4 - view.height))
+        view.contentY = Math.max(0, Math.min(top, view.contentHeight - view.height))
+    }
+    function afterLayout() {
+        if (current)
+            reveal(Window.activeFocusItem)
     }
     Connections {
         target: dialog.Window.window
@@ -96,7 +106,7 @@ Item {
 
     // What Enter does: the accent button, if it can be pressed.
     function accept() {
-        const accent = buttons.find(b => b.accent)
+        const accent = dialog.buttons.find(b => b.accent)
         if (accent && usable(accent))
             close(accent.value)
     }
@@ -115,7 +125,7 @@ Item {
     PanelMotion {
         id: motion
         anchors.centerIn: parent
-        width: Math.min(dialog.dialogWidth, dialog.width - 48)
+        width: Math.max(0, Math.min(dialog.dialogWidth, dialog.width - 48))
         height: panel.height
         scaleFrom: 1.05
         duration: Theme.normal
@@ -133,6 +143,7 @@ Item {
 
         Rectangle {
             id: panel
+            objectName: "dialogPanel"
             width: parent.width
             height: scroller.height + footer.height
             radius: dialog.expressive ? Theme.shapeExtraLarge : Theme.radiusOverlay
@@ -150,6 +161,8 @@ Item {
                 height: Math.min(body.height, Math.max(0, dialog.height - 48 - footer.height))
                 contentWidth: width
                 contentHeight: body.height
+                onHeightChanged: if (dialog.current) Qt.callLater(dialog.afterLayout)
+                onContentHeightChanged: if (dialog.current) Qt.callLater(dialog.afterLayout)
                 clip: contentHeight > height
                 interactive: contentHeight > height
                 boundsBehavior: Flickable.StopAtBounds
@@ -160,6 +173,7 @@ Item {
 
                 Column {
                     id: body
+                    onPositioningComplete: if (dialog.current) Qt.callLater(dialog.afterLayout)
                     x: 24
                     width: scroller.width - 48
                     topPadding: 24
@@ -202,33 +216,61 @@ Item {
                 id: footer
                 objectName: "footer"
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: dialog.expressive ? 0 : 1 }
-                // Expressive: the buttons (40) and the 24 below them; the
-                // body's bottom padding is the 24 above.
-                height: dialog.expressive ? 64 : 80
+                // Keep one row where labels fit. Even a small window
+                // leaves room to reach the body and every action.
+                readonly property real paddingTop: dialog.expressive ? 0 : 24
+                height: Math.min(Math.max(0, dialog.height - 132), actionView.contentHeight)
                 color: dialog.expressive ? "transparent" : Theme.dialogFooter
                 bottomLeftRadius: Theme.radiusOverlay - 1
                 bottomRightRadius: Theme.radiusOverlay - 1
-                Row {
-                    anchors { fill: parent; margins: 24; topMargin: dialog.expressive ? 0 : 24 }
-                    spacing: 8
-                    // Expressive: from the trailing edge, so the first button
-                    // (the accent one, where Fluent puts it first) is closest
-                    // to it.
-                    layoutDirection: dialog.expressive ? Qt.RightToLeft : Qt.LeftToRight
-                    Repeater {
-                        model: dialog.buttons
-                        delegate: Button {
-                            required property var modelData
-                            objectName: "button:" + modelData.value
-                            styleVariant: dialog.styleVariant
-                            width: dialog.expressive ? implicitWidth : (parent.width - 8 * (dialog.buttons.length - 1)) / dialog.buttons.length
-                            text: modelData.text
-                            accent: !dialog.expressive && modelData.accent === true
-                            // Expressive: the accent action tonal, the others
-                            // text buttons (M3's dialog actions).
-                            subtle: dialog.expressive && modelData.accent !== true
-                            usable: dialog.usable(modelData)
-                            onClicked: if (dialog.current && !dialog.closing && enabled) dialog.close(modelData.value)
+                Flickable {
+                    id: actionView
+                    anchors.fill: parent
+                    contentHeight: actions.height + footer.paddingTop + 24
+                    clip: interactive
+                    interactive: contentHeight > height
+                    boundsBehavior: Flickable.StopAtBounds
+                    onHeightChanged: if (dialog.current) Qt.callLater(dialog.afterLayout)
+                    WheelScroll {}
+                    Flow {
+                        id: actions
+                        x: 24
+                        y: footer.paddingTop
+                        width: Math.max(0, actionView.width - 48)
+                        spacing: 8
+                        layoutDirection: dialog.expressive ? Qt.RightToLeft : Qt.LeftToRight
+                        onPositioningComplete: if (dialog.current) Qt.callLater(dialog.afterLayout)
+                        readonly property int columns: {
+                            let widest = 1
+                            for (let i = 0; i < choices.count; ++i)
+                                widest = Math.max(widest, choices.itemAt(i)?.implicitWidth ?? 0)
+                            return Math.max(1, Math.min(choices.count, Math.floor((width + spacing) / (widest + spacing))))
+                        }
+                        Repeater {
+                            id: choices
+                            // Do not destroy the focused button on retranslation.
+                            model: dialog.buttons.length
+                            delegate: Button {
+                                required property int index
+                                readonly property var choice: dialog.buttons[index] ?? { text: "", value: "", enabled: false }
+                                property var pressedChoice
+                                objectName: "button:" + choice.value
+                                styleVariant: dialog.styleVariant
+                                width: dialog.expressive ? Math.min(implicitWidth, actions.width)
+                                    : (actions.width - actions.spacing * (actions.columns - 1)) / actions.columns
+                                text: choice.text
+                                accent: !dialog.expressive && choice.accent === true
+                                subtle: dialog.expressive && choice.accent !== true
+                                usable: dialog.usable(choice)
+                                onPressed: pressedChoice = choice.value
+                                onCanceled: pressedChoice = undefined
+                                onClicked: {
+                                    const valid = pressedChoice === undefined || pressedChoice === choice.value
+                                    pressedChoice = undefined
+                                    if (valid && dialog.current && !dialog.closing && enabled)
+                                        dialog.close(choice.value)
+                                }
+                            }
                         }
                     }
                 }

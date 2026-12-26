@@ -49,6 +49,22 @@ Item {
         buttons: [{ text: "OK", value: "ok", accent: true }]
     }
 
+    Item {
+        width: 364
+        height: 384
+        Dialog {
+            id: narrow
+            title: "Long actions"
+            property bool italian: false
+            buttons: [
+                { text: italian ? "Sostituisci tutto" : "Replace every file", value: "all" },
+                { text: italian ? "Conserva entrambi" : "Keep both copies", value: "both" },
+                { text: italian ? "Ignora questo elemento" : "Skip this item", value: "skip" },
+                { text: italian ? "Annulla" : "Cancel", value: "cancel", accent: true }
+            ]
+        }
+    }
+
     TestCase {
         name: "Dialog"
         when: windowShown
@@ -62,6 +78,33 @@ Item {
 
         function button(value) {
             return findChild(dialog, "button:" + value)
+        }
+
+        function test_narrow_labels_data() {
+            return [{tag: "default", style: "default"}, {tag: "expressive", style: "expressive"}]
+        }
+        function test_narrow_labels(row) {
+            narrow.styleVariant = row.style
+            narrow.italian = false
+            narrow.open()
+            tryVerify(() => !findChild(narrow, "dialogBody").moving)
+            const second = findChild(narrow, "button:both")
+            second.forceActiveFocus(Qt.TabFocusReason)
+            narrow.italian = true
+            waitForRendering(narrow)
+            tryVerify(() => findChild(narrow, "button:both").activeFocus)
+            const footer = findChild(narrow, "footer")
+            for (const id of ["all", "both", "skip", "cancel"]) {
+                const action = findChild(narrow, "button:" + id)
+                const label = findChild(action, "label")
+                const corner = label.mapToItem(action, 0, 0)
+                verify(corner.x >= 0 && corner.x + label.width <= action.width, action.text)
+                const offset = action.mapToItem(footer, 0, 0)
+                verify(offset.x >= 0 && offset.x + action.width <= footer.width, action.text)
+                verify(offset.y >= 0 && offset.y + action.height <= footer.height, action.text)
+            }
+            keyClick(Qt.Key_Escape)
+            tryCompare(narrow, "visible", false, 3000)
         }
 
         function test_modal_focus_and_reversal() {
