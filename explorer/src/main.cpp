@@ -76,6 +76,7 @@ int main(int argc, char* argv[])
 
     vela::rendering::configureApplication();
     QGuiApplication app(argc, argv);
+    vela::rendering::selectVulkan();
     QGuiApplication::setApplicationName(QStringLiteral("vela-files"));
     QQmlApplicationEngine* qmlEngine = nullptr;
     vela::language::install(QStringLiteral("vela-files"), [&qmlEngine] {
@@ -175,7 +176,9 @@ int main(int argc, char* argv[])
     context->setContextProperty(
         QStringLiteral("StartSelection"), startLocations.first().toMap().value(QStringLiteral("select")));
     engine.loadFromModule("Vela.Files", "Main");
-    if (engine.rootObjects().isEmpty()) {
+    auto* window =
+        engine.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    if (!window) {
         if (transferMode) {
             vela::files::notifyTransferStartupFailure(
                 QCoreApplication::translate("Files", "Could not open the file transfer window."));
@@ -205,14 +208,10 @@ int main(int argc, char* argv[])
         });
     }
 
-    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
-    if (window) {
-        QObject::connect(window, &QQuickWindow::frameSwapped, &app, [&, timing] {
-            static bool first = true;
-            if (!first) {
-                return;
-            }
-            first = false;
+    vela::rendering::requireVulkan(window);
+    QObject::connect(
+        window, &QQuickWindow::frameSwapped, &app,
+        [&, timing] {
             if (timing) {
                 std::fprintf(stderr, "vela-files: first frame %.0f ms after main, %.0f ms after process start\n",
                     double(sinceMain.nsecsElapsed()) / 1e6, sinceProcessStart());
@@ -222,8 +221,9 @@ int main(int argc, char* argv[])
                 apps.reload();
                 style->watchAndReload();
             });
-        }, Qt::QueuedConnection);
-    }
+        },
+        Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+    window->show();
     return app.exec();
 }
 

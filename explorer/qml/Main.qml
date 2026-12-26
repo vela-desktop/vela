@@ -15,7 +15,7 @@ Window {
     height: 720
     minimumWidth: 640
     minimumHeight: 420
-    visible: true
+    visible: false // main.cpp installs the scene graph check before showing the window
     // Opaque even with a see-through theme (Window Glass): as in Lowell137's
     // fork, and Qt draws the half-transparent toolbar (disabled buttons,
     // dividers) washed out over a see-through window.

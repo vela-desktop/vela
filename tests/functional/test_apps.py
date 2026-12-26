@@ -44,6 +44,15 @@ class ShortcutRecording(unittest.TestCase):
 
 @unittest.skipUnless(os.path.exists(FILES), "vela-files not built (VELA_BUILD_SHELL=OFF)")
 class DesktopStyle(unittest.TestCase):
+    def test_files_uses_vulkan_even_with_a_different_qt_default(self):
+        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_FORCE_STDERR_LOGGING="1",
+                       QSG_RHI_BACKEND="opengl", QT_QUICK_BACKEND="software")
+            log_path = vela.next_client_log()
+            vela.open_window(command=[FILES, env["HOME"]], env=env, timeout=15)
+            with open(log_path, encoding="utf-8", errors="replace") as log:
+                self.assertIn("vela-files: Qt Quick renders with Vulkan", log.read())
+
     def test_files_never_loads_the_desktops_controls_style(self):
         # KDE's platform theme selects its own Qt Quick Controls style, and
         # that style's Kirigami plugin switches the whole process to native
