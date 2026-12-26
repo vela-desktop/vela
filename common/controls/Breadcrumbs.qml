@@ -20,8 +20,8 @@ FocusScope {
     property bool focusedChevron: false
     signal activated(string key)
     signal alternate(string key)
-    signal branches(string key, Item opener)
-    signal showMenu(var entries, Item opener, string initialCommand)
+    signal branches(string key, Item opener, bool keyboard)
+    signal showMenu(var entries, Item opener, string initialCommand, bool keyboard)
     signal dropped(string key, var event)
 
     implicitHeight: heading ? Math.ceil(measure.height) + 2 : 32
@@ -96,7 +96,7 @@ FocusScope {
                     trail.focusedChevron = false
                 }
             }
-            onClicked: trail.showMenu(trail.previousEntries(), more, visualFocus ? trail.focusedKey : "")
+            onClicked: trail.showMenu(trail.previousEntries(), more, visualFocus ? trail.focusedKey : "", visualFocus)
             Keys.onRightPressed: pieces.itemAt(0)?.takeFocus(false)
         }
         Repeater {
@@ -150,7 +150,10 @@ FocusScope {
                     }
                     Keys.onLeftPressed: part.go(-1)
                     Keys.onRightPressed: part.go(1)
-                    Keys.onDownPressed: if (arrow.enabled) trail.branches(part.key, arrow)
+                    Keys.onDownPressed: event => {
+                        if (arrow.enabled && !event.isAutoRepeat)
+                            trail.branches(part.key, arrow, true)
+                    }
                     Keys.onReturnPressed: event => { if (!event.isAutoRepeat) clicked() }
                     Keys.onEnterPressed: event => { if (!event.isAutoRepeat) clicked() }
                     background: Fill {
@@ -222,7 +225,7 @@ FocusScope {
                     onClicked: {
                         const valid = !pressedKey || pressedKey === part.key
                         pressedKey = ""
-                        if (enabled && valid) trail.branches(part.key, arrow)
+                        if (enabled && valid) trail.branches(part.key, arrow, visualFocus)
                     }
                     Keys.onLeftPressed: part.takeFocus(false)
                     Keys.onRightPressed: part.go(1)

@@ -16,8 +16,8 @@ Breadcrumbs {
     items: crumbs.map(c => ({ key: c.name, title: c.title }))
     overflowLabel: qsTr("Parent pages")
     onActivated: key => navigate(key)
-    onShowMenu: (entries, opener, initial) => {
+    onShowMenu: (entries, opener, initial, keyboard) => {
         const p = opener.mapToItem(menus, 0, opener.height)
-        menus.open(entries, p.x, p.y + 2, { keyboard: opener.visualFocus, initialCommand: initial })
+        menus.open(entries, p.x, p.y + 2, { keyboard, initialCommand: initial })
     }
 }

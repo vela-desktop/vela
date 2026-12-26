@@ -105,18 +105,18 @@ Item {
                 Ops.drop(event.urls.map(u => u.toString()), key, act)
                 event.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
             }
-            onBranches: (base, opener) => {
+            onBranches: (base, opener, keyboard) => {
                 const names = Ops.subfolders(base, bar.tab.showHidden)
                 const entries = names.slice(0, 60).map(n => ({
                     text: n.replace(/&/g, "&&"), icon: "folder",
                     action: () => bar.tab.navigate((base === "/" ? "" : base) + "/" + n)
                 }))
                 if (entries.length === 0) entries.push({ text: qsTr("No folders"), enabled: false })
-                showMenu(entries, opener, "")
+                showMenu(entries, opener, "", keyboard)
             }
-            onShowMenu: (entries, opener, initial) => {
+            onShowMenu: (entries, opener, initial, keyboard) => {
                 const p = opener.mapToItem(null, 0, opener.height)
-                bar.tab.menus.open(entries, p.x, p.y + 2, { keyboard: opener.visualFocus, initialCommand: initial })
+                bar.tab.menus.open(entries, p.x, p.y + 2, { keyboard, initialCommand: initial })
             }
         }
 

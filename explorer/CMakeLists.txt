@@ -150,6 +150,9 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME files-views-expressive-buttons
         COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_toolbutton.qml
         TIMEOUT 45 ENVIRONMENT "VELA_TEST_THEME=expressive")
+    vela_add_qt_test(NAME files-navigation-expressive
+        COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_navigation.qml
+        TIMEOUT 45 ENVIRONMENT "VELA_TEST_THEME=expressive")
     vela_add_qt_test(NAME files-conflicts-expressive
         COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_conflicts.qml
         TIMEOUT 30 ENVIRONMENT "VELA_TEST_THEME=expressive" "VELA_TEST_ANIMATION_EFFECTS=no")

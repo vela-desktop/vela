@@ -35,9 +35,9 @@ Example {
         overflowLabel: qsTr("Parent folders")
         items: page.names.slice(0, Number(trail.current) + 1).map((text, i) => ({ key: String(i), title: text }))
         onActivated: key => page.move(key)
-        onShowMenu: (entries, opener, initial) => {
+        onShowMenu: (entries, opener, initial, keyboard) => {
             const point = opener.mapToItem(page.menu, 0, opener.height)
-            page.menu.open(entries, point.x, point.y, { keyboard: opener.activeFocus, initialCommand: initial })
+            page.menu.open(entries, point.x, point.y, { keyboard, initialCommand: initial })
         }
     }
     Flow {

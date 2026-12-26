@@ -248,9 +248,9 @@ AppWindow {
     Shortcut { sequence: "Ctrl+R"; autoRepeat: false; enabled: !win.inputBlocked && reload.enabled; onActivated: reload.trigger() }
     Shortcut { sequences: [StandardKey.Find]; autoRepeat: false; enabled: !win.inputBlocked; onActivated: win.findEntry() }
 
-    function popup(entries, opener, initial) {
+    function popup(entries, opener, initial, keyboard = opener.visualFocus) {
         const p = opener.mapToItem(stack, 0, opener.height)
-        stack.open(entries, p.x, p.y + 2, { keyboard: opener.visualFocus, initialCommand: initial ?? "" })
+        stack.open(entries, p.x, p.y + 2, { keyboard, initialCommand: initial ?? "" })
     }
 
     PageLayout {
@@ -304,7 +304,7 @@ AppWindow {
                 items: [{ key: "index", title: qsTr("Journal") }]
                     .concat(win.hasDetail ? [{ key: String(win.selectedKey), title: qsTr("Entry %1").arg(win.selectedKey) }] : [])
                 onActivated: key => win.choose(key === "index" ? 0 : Number(key))
-                onShowMenu: (entries, opener, initial) => win.popup(entries, opener, initial)
+                onShowMenu: (entries, opener, initial, keyboard) => win.popup(entries, opener, initial, keyboard)
             }
         }
         commands: Item {
