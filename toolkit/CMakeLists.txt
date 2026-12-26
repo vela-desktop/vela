@@ -22,6 +22,7 @@ if(Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
 endif()
 
 add_subdirectory(example)
+add_subdirectory(gallery)
 
 if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     vela_write_languages()

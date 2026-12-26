@@ -292,7 +292,7 @@ endif()
 # fades, keyboard and accessibility, with animation effects on and off.
 if(VELA_BUILD_TOOLS)
     find_package(Qt6 6.5 REQUIRED COMPONENTS QuickTest)
-    qt_add_executable(vela-controls-test tests/controls_test.cpp tests/accessibleprobe.h tests/look.h)
+    qt_add_executable(vela-controls-test tests/controls_test.cpp tests/accessibleprobe.h tests/look.h tests/sheet.h)
     target_compile_definitions(vela-controls-test PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_compile_options(vela-controls-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-controls-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)

@@ -17,8 +17,8 @@ AppWindow {
     allowGlass: true
 
     readonly property bool compact: width < 720
-    readonly property bool indexPage: history.current === "index"
-    readonly property int selectedKey: indexPage ? 0 : Number(history.current)
+    readonly property bool indexPage: trailHistory.current === "index"
+    readonly property int selectedKey: indexPage ? 0 : Number(trailHistory.current)
     readonly property bool dirty: selectedKey && draft !== committed
     readonly property bool saving: request !== 0
     readonly property bool canSave: dirty && draft.trim() && !saving && !conflict && !detail.editor.inputMethodComposing
@@ -34,12 +34,12 @@ AppWindow {
     property int discarded: 0
     property var pending: null
     property bool accepted: false
-    property alias history: history
-    property alias projection: projection
+    property alias history: trailHistory
+    property alias projection: notes
     property alias query: rail.query
     property alias editor: detail.editor
     property alias strip: strip
-    property alias menu: menus
+    property alias menu: stack
     property alias confirmation: discard
 
     function read() {
@@ -86,14 +86,14 @@ AppWindow {
         afterEdit(() => {
             if (key > book.count)
                 return
-            history.visit(key ? String(key) : "index")
+            trailHistory.visit(key ? String(key) : "index")
             arrive()
         })
     }
     function findEntry() {
         if (compact && !indexPage) {
             afterEdit(() => {
-                history.visit("index")
+                trailHistory.visit("index")
                 read()
                 rail.find()
             })
@@ -120,8 +120,8 @@ AppWindow {
     Connections {
         target: win.book
         function onStateChanged() {
-            if (win.book.state === Notebook.Ready && win.indexPage && !win.compact && !history.canGoForward) {
-                history.visit("1")
+            if (win.book.state === Notebook.Ready && win.indexPage && !win.compact && !trailHistory.canGoForward) {
+                trailHistory.visit("1")
                 win.read()
             }
         }
@@ -150,23 +150,23 @@ AppWindow {
     }
     Component.onCompleted: {
         if (book.state === Notebook.Ready && !compact) {
-            history.visit("1")
+            trailHistory.visit("1")
             read()
         }
     }
 
-    NoteList { id: projection; sourceModel: win.book; query: rail.query }
+    NoteList { id: notes; sourceModel: win.book; query: rail.query }
     LocationHistory {
-        id: history
+        id: trailHistory
         initial: "index"
         onRevisited: win.arrive()
     }
     NavigationShortcuts {
         enabled: !win.saving
-        backEnabled: history.canGoBack
-        forwardEnabled: history.canGoForward
-        onBack: win.afterEdit(() => history.back())
-        onForward: win.afterEdit(() => history.forward())
+        backEnabled: trailHistory.canGoBack
+        forwardEnabled: trailHistory.canGoForward
+        onBack: win.afterEdit(() => trailHistory.back())
+        onForward: win.afterEdit(() => trailHistory.forward())
     }
     Command {
         id: save
@@ -188,10 +188,10 @@ AppWindow {
     Command {
         id: sort
         commandId: "sort"
-        icon.name: projection.reversed ? "view-sort-ascending" : "view-sort-descending"
-        text: projection.reversed ? qsTr("Oldest first") : qsTr("Newest first")
+        icon.name: notes.reversed ? "view-sort-ascending" : "view-sort-descending"
+        text: notes.reversed ? qsTr("Oldest first") : qsTr("Newest first")
         enabled: win.book.state === Notebook.Ready && rail.visible
-        onTriggered: projection.reversed = !projection.reversed
+        onTriggered: notes.reversed = !notes.reversed
     }
     Command {
         id: reload
@@ -216,8 +216,8 @@ AppWindow {
     Shortcut { sequences: [StandardKey.Find]; autoRepeat: false; enabled: !win.inputBlocked; onActivated: win.findEntry() }
 
     function popup(entries, opener, initial) {
-        const p = opener.mapToItem(menus, 0, opener.height)
-        menus.open(entries, p.x, p.y + 2, { keyboard: opener.visualFocus, initialCommand: initial ?? "" })
+        const p = opener.mapToItem(stack, 0, opener.height)
+        stack.open(entries, p.x, p.y + 2, { keyboard: opener.visualFocus, initialCommand: initial ?? "" })
     }
 
     PageLayout {
@@ -229,7 +229,7 @@ AppWindow {
             id: rail
             anchors.fill: parent
             book: win.book
-            projection: projection
+            projection: notes
             selectedKey: win.selectedKey
             busy: win.saving
             onOpenEntry: key => win.choose(key)
@@ -253,14 +253,14 @@ AppWindow {
                     objectName: "back"
                     icon.name: "go-previous"
                     tooltip: qsTr("Back")
-                    enabled: history.canGoBack && !win.saving
-                    onClicked: win.afterEdit(() => history.back())
+                    enabled: trailHistory.canGoBack && !win.saving
+                    onClicked: win.afterEdit(() => trailHistory.back())
                 }
                 ToolButton {
                     icon.name: "go-next"
                     tooltip: qsTr("Forward")
-                    enabled: history.canGoForward && !win.saving
-                    onClicked: win.afterEdit(() => history.forward())
+                    enabled: trailHistory.canGoForward && !win.saving
+                    onClicked: win.afterEdit(() => trailHistory.forward())
                 }
             }
             Breadcrumbs {
@@ -282,7 +282,7 @@ AppWindow {
                 id: strip
                 anchors { left: parent.left; right: parent.right; margins: 12; verticalCenter: parent.verticalCenter }
                 commands: [save, undo, sort, reload, extra]
-                menus: menus
+                menus: stack
                 moreLabel: qsTr("More actions")
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.divider }
@@ -341,7 +341,7 @@ AppWindow {
                     }
                 }
             },
-            MenuStack { id: menus; anchors.fill: parent; z: 1200; fallbackFocus: detail.visible ? detail.editor : rail }
+            MenuStack { id: stack; anchors.fill: parent; z: 1200; fallbackFocus: detail.visible ? detail.editor : rail }
         ]
     }
 }

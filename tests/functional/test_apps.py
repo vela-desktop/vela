@@ -14,6 +14,7 @@ from harness import BUILD, TIME_SCALE, PrivateBus, Session
 FILES = os.path.join(BUILD, "explorer", "vela-files")
 SETTINGS = os.path.join(BUILD, "settings", "vela-settings")
 RECORDER = os.path.join(BUILD, "settings", "vela-customshortcuts-test")
+GALLERY = os.path.join(BUILD, "toolkit", "gallery", "vela-gallery")
 JOURNAL = os.path.join(BUILD, "toolkit", "example", "vela-notebook")
 WINDOWS = os.path.join(BUILD, "common", "vela-windows-test")
 
@@ -35,6 +36,38 @@ class Logout(unittest.TestCase):
                 # Qt may report a failed connection with a nonzero exit code.
                 self.assertGreaterEqual(client.wait(timeout=10 * TIME_SCALE), 0, client.args)
             self.assertEqual(vela.process.wait(timeout=15 * TIME_SCALE), 0)
+
+
+@unittest.skipUnless(os.path.exists(GALLERY), "Gallery not built")
+class Gallery(unittest.TestCase):
+    def test_isolated_cases(self):
+        cases = ("text", "controls", "navigation", "sheets", "menus", "dialog", "service", "feedback")
+        with PrivateBus() as bus, Session(scale=1.25, env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela, \
+                vela.input_session() as send:
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_FORCE_STDERR_LOGGING="1", VELA_TEST_LANGUAGE="en")
+            config = os.path.join(env["XDG_CONFIG_HOME"], "vela")
+            os.makedirs(config, exist_ok=True)
+            sentinel = os.path.join(config, "vela.conf")
+            with open(sentinel, "w", encoding="utf-8") as file:
+                file.write("language=en\\n")
+            for number, name in enumerate(cases):
+                with self.subTest(case=name):
+                    path = vela.next_client_log()
+                    options = ["--shell", "--compact"] if number % 2 else []
+                    window = vela.open_window(command=[GALLERY, "--case", name] + options, env=env, timeout=15)
+                    self.assertEqual(vela.state().window(window)["title"], "Vela control gallery")
+                    send("key", "F7", "key", "F8")
+                    vela.wait_for(lambda s: s.window(window)["title"] == "Galleria dei controlli di Vela",
+                                  what="the gallery's private Italian catalog")
+                    vela.close_window(window)
+                    self.assertEqual(vela.clients[-1].wait(timeout=10 * TIME_SCALE), 0)
+                    with open(path, encoding="utf-8", errors="replace") as log:
+                        output = log.read()
+                    self.assertIn("vela-gallery: Qt Quick renders with Vulkan", output)
+                    self.assertNotRegex(output, r"TypeError|ReferenceError|Binding loop|Required property|is not a type")
+                    with open(sentinel, encoding="utf-8") as file:
+                        self.assertEqual(file.read(), "language=en\\n")
+                    self.assertFalse(os.path.exists(os.path.join(config, "themes", "gallery.conf")))
 
 
 @unittest.skipUnless(os.path.exists(JOURNAL), "Reference app not built")

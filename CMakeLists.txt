@@ -212,7 +212,7 @@ if(VELA_BUILD_TOOLS)
             vela-compositor-alloc-count vela-compositor-region-fail
             vela-getline-fail-preload vela-libc-fail-preload)
         if(VELA_BUILD_SHELL)
-            add_dependencies(vela-gpu-tests vela-displays-test vela-customshortcuts-test vela-windows-test vela-notebook)
+            add_dependencies(vela-gpu-tests vela-displays-test vela-customshortcuts-test vela-windows-test vela-notebook vela-gallery)
         endif()
         get_property(clients DIRECTORY tools PROPERTY BUILDSYSTEM_TARGETS)
         foreach(client IN LISTS clients)

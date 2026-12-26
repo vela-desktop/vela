@@ -39,6 +39,10 @@ Flickable {
 
     function remember(row) {
         focusKey = row.destination
+        reveal(row)
+    }
+
+    function reveal(row) {
         const top = row.y + verticalInset - 4
         const bottom = top + row.height + 8
         if (top < contentY || bottom > contentY + height) {

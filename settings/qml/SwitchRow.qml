@@ -11,6 +11,7 @@ Card {
     nameControls: false
     required property bool checked
     property alias usable: toggle.usable
+    readonly property alias control: toggle
     property alias controlName: toggle.objectName
     property string accessibleName: title
     signal requested(bool value)

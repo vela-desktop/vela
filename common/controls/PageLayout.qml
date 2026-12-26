@@ -12,7 +12,7 @@ Item {
     property alias header: heading.data
     property alias commands: bar.data
     property alias body: region.data
-    property alias footer: bottom.data
+    property alias footer: bottomBand.data
     property alias overlay: front.data
     property real navigationWidth: 0
     property real minimumBodyWidth: 0
@@ -47,10 +47,10 @@ Item {
     Item {
         id: region
         anchors { left: rail.right; right: parent.right; top: bar.bottom }
-        height: Math.max(0, bottom.y - y)
+        height: Math.max(0, bottomBand.y - y)
     }
     Band {
-        id: bottom
+        id: bottomBand
         anchors { left: rail.right; right: parent.right; bottom: parent.bottom }
     }
     Item { id: front; anchors.fill: parent }

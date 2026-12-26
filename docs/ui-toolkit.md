@@ -247,6 +247,40 @@ never load QML or parse theme packages.
 
 ## Build a developer gallery
 
+The [gallery](../toolkit/gallery/CMakeLists.txt) and its
+[interactive tests](../toolkit/gallery/tests/tst_gallery.qml) share one
+static module. From the standalone build below, try these commands in
+a private graphical session with Vulkan and `dbus-daemon` available.
+
+```sh
+build-toolkit/gallery/vela-gallery --case controls
+build-toolkit/gallery/vela-gallery --shell --compact --case menus
+ctest --test-dir build-toolkit -R toolkit-gallery --output-on-failure
+```
+
+The [launcher](../toolkit/gallery/src/main.cpp) creates its own bus,
+home and XDG directories. `--shell` selects the system UI appearance in
+a separate process. The default uses Apps. The two settings have opposite
+colors to catch a read from the wrong one. The guide, focus order and
+last action belong to the selected case. **Source** shows its embedded
+QML. **Reset** or Ctrl+R recreates that case, keeping the chosen look.
+F6 focuses the first control, F7 changes text size and F8 switches
+between English and Italian, including under a dialog. Use the sidebar
+for colors, control and motion variants, effects and direction. In compact
+windows, open the sidebar with the menu button. None of these targets is
+installed.
+
+| `--case` | Implementation and checks |
+|---|---|
+| `text` | [Text roles, icon metrics and focus](../toolkit/gallery/qml/TextExample.qml) |
+| `controls` | [Button, switch, editing, continuous slider previews and discrete commits](../toolkit/gallery/qml/ControlExample.qml) |
+| `navigation` | [Commands, overflow, history and breadcrumbs](../toolkit/gallery/qml/NavigationExample.qml) |
+| `sheets` | [Table and tree](../toolkit/gallery/qml/SheetExample.qml) with a [virtual model](../common/tests/sheet.h) shared with the wheel tests |
+| `menus` | [Duplicate reports, pins and nested menus](../toolkit/gallery/qml/MenuExample.qml) with F3 and F4 for live visibility |
+| `dialog` | [Long form](../toolkit/gallery/qml/DialogExample.qml) with focus recovery during retranslation and relayout |
+| `service` | Settings owns the [row](../settings/tests/gallery/ServiceExample.qml) and [fake service](../settings/tests/gallery/fakeservice.h) using the production request state machine |
+| `feedback` | [Loading, empty, error and retry](../toolkit/gallery/qml/FeedbackExample.qml) |
+
 Give contributors a way to reproduce a control state without starting
 a desktop session. Build a development tool with a directly selectable
 example per case. Instantiate the production components with deterministic
@@ -298,7 +332,7 @@ Qml, Quick, QuickControls2, QuickTest, Svg and LinguistTools), pkg-config, Wayla
 client headers, wayland-scanner and the wayland-protocols package with
 `staging/ext-background-effect/ext-background-effect-v1.xml`. Keep the
 [discovery protocol](../protocols/vela-surface-discovery-v1.xml) in the
-tree. The import tests use Python 3 and the toolchain's nm.
+tree. The import tests use Python 3 and the toolchain's nm. The gallery starts a private session bus using `dbus-daemon`.
 
 Include the module and call `vela_add_toolkit()` once in a standalone
 project. Link `Vela::Controls`, import `Vela.Controls` from QML and use

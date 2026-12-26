@@ -148,6 +148,16 @@ jobs:
           persist-credentials: false
           fetch-depth: 3
       - *sources
+      # Compile and run before installing any Vela desktop dependencies.
+      - name: Standalone toolkit, gallery and reference app
+        if: steps.sources.outputs.heavy == 'true'
+        run: |
+          pacman -S --noconfirm --needed base-devel cmake ninja python dbus ttf-dejavu qt6-base \
+            qt6-declarative qt6-svg qt6-tools wayland wayland-protocols vulkan-headers
+          cmake -S toolkit -B build-toolkit -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-toolkit -j "$(nproc)"
+          ctest --test-dir build-toolkit --no-tests=error --output-on-failure --parallel 4
+
       - name: Dependencies
         if: steps.sources.outputs.heavy == 'true'
         run: pacman -S --noconfirm --needed $DEPENDENCIES openssh xorg-server-xvfb xorg-xauth ttf-dejavu vulkan-swrast
