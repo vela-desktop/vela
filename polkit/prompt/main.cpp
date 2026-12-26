@@ -30,6 +30,7 @@
 #include <QTimer>
 #include <QtQml/QQmlExtensionPlugin>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -65,11 +66,15 @@ void configure(QWindow* window, bool dialog, QScreen* screen)
 
 class Windows : public QObject {
 public:
-    explicit Windows(QQmlEngine& engine)
-        : m_dialogComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/Vela/Polkit/Dialog.qml")))
+    Windows(QQmlEngine& engine, const Request& request)
+        : m_request(request)
+        , m_dialogComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/Vela/Polkit/Dialog.qml")))
         , m_veilComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/Vela/Polkit/Veil.qml")))
     {
-        connect(qGuiApp, &QGuiApplication::screenAdded, this, &Windows::updateVeils);
+        connect(qGuiApp, &QGuiApplication::screenAdded, this, [this] {
+            updateVeils();
+            restoreDialog();
+        });
         connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this](QScreen* screen) {
             if (QWindow* veil = m_veils.take(screen)) {
                 veil->deleteLater();
@@ -88,6 +93,9 @@ public:
         // The compositor picks the output: we know it when the surface
         // enters it. Then the veils go on the others.
         connect(m_dialog, &QWindow::screenChanged, this, &Windows::updateVeils);
+        // With its output gone the compositor closes the dialog's surface, and
+        // LayerShellQt the window. Queued: Qt is still taking the output down.
+        connect(m_dialog, &QWindow::visibleChanged, this, &Windows::restoreDialog, Qt::QueuedConnection);
         m_dialog->show();
         updateVeils();
         return true;
@@ -104,6 +112,21 @@ private:
             return nullptr;
         }
         return window;
+    }
+
+    // The agent still waits for an answer: show the same dialog, with what was
+    // typed, on an output that is left. Without one, as soon as one is back.
+    void restoreDialog()
+    {
+        if (!m_dialog || m_dialog->isVisible() || m_request.closing()) {
+            return;
+        }
+        const auto screens = QGuiApplication::screens();
+        // Without outputs Qt has a placeholder screen, which has no name.
+        if (std::any_of(screens.begin(), screens.end(), [](QScreen* screen) { return !screen->name().isEmpty(); })) {
+            m_dialog->show();
+            updateVeils();
+        }
     }
 
     void updateVeils()
@@ -129,6 +152,7 @@ private:
         }
     }
 
+    const Request& m_request;
     QQmlComponent m_dialogComponent;
     QQmlComponent m_veilComponent;
     QPointer<QQuickWindow> m_dialog;
@@ -162,7 +186,7 @@ int main(int argc, char* argv[])
     vela::language::install(QStringLiteral("vela-polkit-prompt"), [&engine] { engine.retranslate(); });
     const Appearance* style = vela::controls::install(engine, Appearance::Mode::Shell);
 
-    Windows windows(engine);
+    Windows windows(engine, request);
     bool shown = false;
     CapsLock capsLock;
     QObject::connect(&capsLock, &CapsLock::changed, &request, &Request::setCapsLock);

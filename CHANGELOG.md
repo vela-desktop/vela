@@ -10,6 +10,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Unplugging the monitor that shows the authentication dialog no longer loses
+  it. The dialog moves to another monitor, or waits for one, with what you had
+  typed. Before, it disappeared, the app kept waiting and later requests queued
+  behind it.
+
 - Steam, SDL games and media players can keep the screen on and prevent
   automatic locking through `org.freedesktop.ScreenSaver`. Closing the app
   releases its requests. You can still lock the screen at any time.

@@ -353,6 +353,68 @@ class PromptKeyboardReplugged(unittest.TestCase):
                            what="the Caps Lock warning gone with the next keyboard")
 
 
+class PromptLosesItsOutput(unittest.TestCase):
+    """The monitor with the dialog goes: the request is still open, so the
+    same dialog comes back where there is an output, with what was typed."""
+
+    def setUp(self):
+        self.bus = PrivateBus()
+        self.vela = Session(env={"DBUS_SESSION_BUS_ADDRESS": self.bus.start()})
+        self.addCleanup(self.bus.stop)
+        self.vela.start()
+        self.addCleanup(self.vela.stop)
+
+    def outputs(self, count):
+        state = self.vela.wait_for(lambda s: len(s["outputs"]) == count, what=f"{count} outputs")
+        return {output["name"] for output in state["outputs"]}
+
+    def type_half(self, prompt):
+        """Show the dialog, type half of the password, return its output."""
+        dialog = layer(prompt.show(), "vela-polkit")["output"]
+        self.vela.input("sleep", KEYMAP_PAUSE, "type", PASSWORD[:4], "sleep", "80")
+        return dialog
+
+    def finish(self, prompt):
+        type_and_enter(self.vela, PASSWORD[4:])
+        self.assertEqual(prompt.read_line(), "response " + PASSWORD)
+        prompt.send("done")
+        self.assertEqual(prompt.wait_exit(), 0)
+        self.vela.wait_for(no_prompt, what="dialog and veils gone")
+
+    def test_the_dialog_moves_to_the_output_left(self):
+        self.vela.command("test-output add 1920x1080")
+        names = self.outputs(2)
+        prompt = Prompt(self.vela)
+        first = self.type_half(prompt)
+        self.vela.command(f"test-output remove {first}")
+        self.outputs(1)
+        state = self.vela.wait_for(dialog_shown, what="the dialog on the other output")
+        self.assertEqual({layer(state, "vela-polkit")["output"]}, names - {first})
+        self.vela.wait_for(lambda s: layer(s, "vela-polkit-veil") is None, what="no veil under the dialog")
+        # A new output gets its veil, as before.
+        self.vela.command("test-output add 1920x1080")
+        self.outputs(2)
+        self.vela.wait_for(lambda s: layer(s, "vela-polkit-veil") is not None, what="a veil on the new output")
+        self.finish(prompt)
+
+    def test_the_dialog_waits_for_an_output(self):
+        prompt = Prompt(self.vela)
+        self.vela.command(f"test-output remove {self.type_half(prompt)}")
+        self.outputs(0)
+        prompt.assert_silent()
+        self.assertIsNone(prompt.process.poll())
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(dialog_shown, what="the dialog on the new output")
+        self.finish(prompt)
+
+    def test_a_withdrawn_request_ends_without_outputs(self):
+        prompt = Prompt(self.vela)
+        self.vela.command(f"test-output remove {layer(prompt.show(), 'vela-polkit')['output']}")
+        self.outputs(0)
+        prompt.send("cancel")
+        self.assertEqual(prompt.wait_exit(), 0)
+
+
 class PromptOnTwoOutputs(unittest.TestCase):
     def test_dialog_under_the_pointer_and_veils_elsewhere(self):
         with PrivateBus() as bus, Session(scale="HEADLESS-1=1,HEADLESS-2=1",
