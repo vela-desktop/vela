@@ -9,6 +9,7 @@ import Vela.Controls
 // (docs/battery-notifications.md §6).
 Page {
     id: page
+    readonly property var systemStatus: Status
     readonly property var minutes: [1, 2, 3, 5, 10, 15, 20, 25, 30, 45, 60, 120, 180, 240, 300, 0]
     function label(m) {
         if (m === 0) return qsTr("Never")
@@ -16,15 +17,15 @@ Page {
         return (m / 60) + (m === 60 ? qsTr(" hour") : qsTr(" hours"))
     }
     readonly property var profileNames: ({ "power-saver": qsTr("Energy saver"), "balanced": qsTr("Balanced"), "performance": qsTr("Best performance") })
-    readonly property var profiles: ["power-saver", "balanced", "performance"].filter(p => Status.powerProfiles.indexOf(p) >= 0)
+    readonly property var profiles: ["power-saver", "balanced", "performance"].filter(p => page.systemStatus.powerProfiles.indexOf(p) >= 0)
 
     Card {
-        visible: Status.batteryPresent
-        icon: Status.batteryIconName
+        visible: page.systemStatus.batteryPresent
+        icon: page.systemStatus.batteryIconName
         title: qsTr("Battery")
-        description: qsTranslate("SystemStatus", Status.powerSourceLabel)
-            + (Status.batteryPercent >= 0 ? " · " + Status.batteryPercent + "%" : "")
-            + " · " + qsTranslate("SystemStatus", Status.batteryStateLabel)
+        description: qsTranslate("SystemStatus", page.systemStatus.powerSourceLabel)
+            + (page.systemStatus.batteryPercent >= 0 ? " · " + page.systemStatus.batteryPercent + "%" : "")
+            + " · " + qsTranslate("SystemStatus", page.systemStatus.batteryStateLabel)
         minimumHeight: 80
     }
 
@@ -56,15 +57,15 @@ Page {
             description: qsTr("Optimize your device based on power use and performance")
             trailing: Choice {
                 model: page.profiles.map(p => page.profileNames[p])
-                currentIndex: page.profiles.indexOf(Status.powerProfile)
-                onChosen: index => Status.powerProfile = page.profiles[index]
+                currentIndex: page.profiles.indexOf(page.systemStatus.powerProfile)
+                onChosen: index => page.systemStatus.powerProfile = page.profiles[index]
             }
         }
     }
 
     CardGroup {
         objectName: "battery"
-        visible: Status.batteryPresent
+        visible: page.systemStatus.batteryPresent
         title: qsTr("Battery")
         Card {
             icon: "battery-caution"

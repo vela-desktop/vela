@@ -251,11 +251,11 @@ private Q_SLOTS:
         const QVariantMap paused = laptop(80, 1, 5);
         const QVariantMap charging = laptop(80, 1, 1);
         struct Case {
-            const char* name;
+            const char* name = "";
             QVariantMap root;
             QVariantMap display;
             QList<QVariantMap> devices;
-            PowerSource expected;
+            PowerSource expected = PowerSource::Unknown;
         };
         const Case cases[] = {
             { "weak charger", no, bat, { bat, off, on }, PowerSource::PluggedIn },

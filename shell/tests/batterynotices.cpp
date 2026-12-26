@@ -34,7 +34,6 @@ const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Propert
 const QString mousePath = QStringLiteral("/org/freedesktop/UPower/devices/battery_hidpp_battery_0");
 const QString headsetPath = QStringLiteral("/org/freedesktop/UPower/devices/headset_dev_7C_E9_13_88_42_BE");
 const QString bat0Path = QStringLiteral("/org/freedesktop/UPower/devices/battery_BAT0");
-const QString acPath = QStringLiteral("/org/freedesktop/UPower/devices/line_power_AC");
 
 // UPower: EnumerateDevices, GetAll on the daemon and each device, and
 // the signals the tests make it send.
@@ -200,6 +199,7 @@ const QString pcCritical = QStringLiteral("Battery critically low");
 class BatteryNoticesTest : public QObject {
     Q_OBJECT
 
+    const QString acPath = QStringLiteral("/org/freedesktop/UPower/devices/line_power_AC");
     QProcess m_daemon;
     QString m_address;
     int m_connections = 0;

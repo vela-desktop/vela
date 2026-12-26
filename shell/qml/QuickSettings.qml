@@ -19,6 +19,7 @@ import Vela.Controls
 // more displays that have one, its arrow opens a slider for each.
 Window {
     id: root
+    readonly property var systemStatus: Status
     visible: false
     // The panel with room for its shadow around it, cut where the window
     // meets the taskbar and the output's edge (docs/visual-coherence.md
@@ -609,11 +610,11 @@ Window {
                             onToggled: Status.setAirplaneMode(!Status.airplane)
                         }
                         Tile {
-                            visible: Status.powerSaverAvailable
+                            visible: root.systemStatus.powerSaverAvailable
                             icon: "battery-profile-powersave"
                             label: qsTr("Energy saver")
-                            checked: Status.powerSaver
-                            onToggled: Status.setPowerSaver(!Status.powerSaver)
+                            checked: root.systemStatus.powerSaver
+                            onToggled: root.systemStatus.setPowerSaver(!root.systemStatus.powerSaver)
                             onContextMenu: root.openSettings("power")
                         }
                         Tile {
@@ -1211,7 +1212,7 @@ Window {
 
                 Button {
                     id: batteryButton
-                    visible: Status.batteryPresent
+                    visible: root.systemStatus.batteryPresent
                     anchors {
                         left: parent.left; leftMargin: 6
                         right: settingsButton.left; rightMargin: 6
@@ -1223,15 +1224,15 @@ Window {
                     subtle: true
                     leftPadding: 10
                     rightPadding: 10
-                    text: qsTranslate("SystemStatus", Status.powerSourceLabel)
-                        + (Status.batteryPercent >= 0 ? " · " + Status.batteryPercent + "%" : "")
-                        + " · " + qsTranslate("SystemStatus", Status.batteryStateLabel)
+                    text: qsTranslate("SystemStatus", root.systemStatus.powerSourceLabel)
+                        + (root.systemStatus.batteryPercent >= 0 ? " · " + root.systemStatus.batteryPercent + "%" : "")
+                        + " · " + qsTranslate("SystemStatus", root.systemStatus.batteryStateLabel)
                     onClicked: root.openSettings("power")
                     contentItem: Row {
                         spacing: 8
                         Icon {
                             anchors.verticalCenter: parent.verticalCenter
-                            name: Status.batteryIconName
+                            name: root.systemStatus.batteryIconName
                             size: 18
                         }
                         Text {
