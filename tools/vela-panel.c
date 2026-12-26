@@ -16,11 +16,12 @@
 //                                     at 50% instead of a dark gray (what's
 //                                     below shows unchanged, halved); the
 //                                     layer namespace, vela-panel by default
-//        vela-panel menu [--no-keyboard | --modal] [--wait] [--color RRGGBB]
+//        vela-panel menu [--no-keyboard | --modal | --overlay] [--wait] [--color RRGGBB]
 //                                     TOP/ON_DEMAND layer surface simulating
 //                                     Start, or without the keyboard a
 //                                     tooltip or a preview; --modal:
 //                                     OVERLAY/EXCLUSIVE, a password prompt;
+//                                     --overlay: OVERLAY/ON_DEMAND, a question;
 //                                     --wait: created now, shown once a line
 //                                     arrives on stdin; one flat color
 //
@@ -152,7 +153,7 @@ int main(int argc, char** argv)
     if (argc < 2 || (strcmp(argv[1], "wallpaper") && strcmp(argv[1], "taskbar") && strcmp(argv[1], "menu"))) {
         fprintf(stderr,
             "usage: vela-panel wallpaper [--color RRGGBB] | taskbar [--blur] [--clear] "
-            "[--namespace NAME] | menu [--no-keyboard | --modal] [--wait] [--color RRGGBB]\n");
+            "[--namespace NAME] | menu [--no-keyboard | --modal | --overlay] [--wait] [--color RRGGBB]\n");
         return 2;
     }
     wallpaper = !strcmp(argv[1], "wallpaper");
@@ -160,6 +161,7 @@ int main(int argc, char** argv)
     int blur = 0;
     int keyboard = 1;
     int modal = 0;
+    int overlay = 0;
     const char* name = "vela-panel";
     for (int i = 2; i < argc; ++i) {
         if (!strcmp(argv[i], "--blur")) {
@@ -168,6 +170,8 @@ int main(int argc, char** argv)
             keyboard = 0;
         } else if (menu && !strcmp(argv[i], "--modal")) {
             modal = 1;
+        } else if (menu && !strcmp(argv[i], "--overlay")) {
+            overlay = 1;
         } else if (menu && !strcmp(argv[i], "--wait")) {
             waiting = 1;
         } else if (!strcmp(argv[i], "--clear")) {
@@ -196,9 +200,9 @@ int main(int argc, char** argv)
 
     surface = wl_compositor_create_surface(compositor);
     layerSurface = zwlr_layer_shell_v1_get_layer_surface(layerShell, surface, NULL,
-        wallpaper   ? ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
-            : modal ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY
-                    : ZWLR_LAYER_SHELL_V1_LAYER_TOP,
+        wallpaper              ? ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
+            : modal || overlay ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY
+                               : ZWLR_LAYER_SHELL_V1_LAYER_TOP,
         name);
     zwlr_layer_surface_v1_add_listener(layerSurface, &layerListener, NULL);
     if (wallpaper) {
