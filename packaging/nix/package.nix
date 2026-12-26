@@ -20,6 +20,9 @@
   libdrm,
   libgbm,
   vulkan-loader,
+  mesa,
+  xvfb-run,
+  dejavu_fonts,
   vulkan-headers,
   freetype,
   harfbuzz,
@@ -174,20 +177,20 @@ stdenv.mkDerivation {
     runHook preInstallCheck
 
     export HOME=$(mktemp -d) XDG_RUNTIME_DIR=$(mktemp -d)
-    for app in vela-settings vela-files; do
-      env -u QT_PLUGIN_PATH -u QML2_IMPORT_PATH -u QML_IMPORT_PATH \
-        QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
-        "$out/bin/$app" 2> "$app.log" &
-      pid=$!
-      sleep 5
-      if [ "$(readlink "/proc/$pid/exe")" != "$out/bin/$app" ]; then
-        echo "$app doesn't run as $out/bin/$app:" >&2
-        cat "$app.log" >&2
-        exit 1
-      fi
-      kill "$pid"
-      wait "$pid" || true
+    # Qt's offscreen QPA cannot create VkSurfaceKHR. Exercise the
+    # installed applications on Xvfb with Mesa's CPU Vulkan driver.
+    export FONTCONFIG_FILE="$PWD/fonts.conf"
+    cat > "$FONTCONFIG_FILE" <<EOF
+    <fontconfig>
+      <dir>${dejavu_fonts}/share/fonts</dir>
+      <cachedir>$HOME/cache</cachedir>
+    </fontconfig>
+    EOF
+    for icd in ${mesa}/share/vulkan/icd.d/lvp_icd*.json; do
+      test -f "$icd"
+      export VK_DRIVER_FILES="$icd"
     done
+    ${xvfb-run}/bin/xvfb-run -a bash ${./check-vulkan.sh} "$out"
 
     runHook postInstallCheck
   '';

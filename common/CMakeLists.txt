@@ -7,7 +7,7 @@
 # From C++: link vela-controls and vela-controlsplugin,
 # Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin) and, before loading QML,
 # vela::controls::install(engine, mode).
-find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Qml Quick QuickControls2 Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Qml Quick QuickControls2 Svg WaylandClient)
 
 # Process-local environment defaults and external launches need only Qt Core.
 add_library(vela-process STATIC src/processenvironment.cpp)
@@ -227,6 +227,9 @@ qt_add_qml_module(vela-controls
         src/velaconf.h
         src/wheelscroller.cpp
         src/wheelscroller.h
+        src/windowrecovery.cpp
+        src/windowrecovery.h
+        src/waylandpresence.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c)
 
@@ -247,6 +250,7 @@ target_link_libraries(vela-controls PUBLIC
     Qt6::Svg
     PRIVATE
     vela-surface-discovery
+    Qt6::WaylandClient
     PkgConfig::CONTROLS_WAYLAND_CLIENT)
 
 # The shared pieces under Qt Quick Test (tests/tst_*.qml): their states,

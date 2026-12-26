@@ -5,7 +5,7 @@
 # LayerShellQt, Vela.Controls). Built into the agent's directory.
 
 # Also the modules Vela.Controls uses: they are needed here to link them.
-find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Qml Quick QuickControls2 Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Qml Quick QuickControls2 Svg WaylandClient)
 find_package(LayerShellQt REQUIRED)
 
 qt_standard_project_setup(REQUIRES 6.5)
