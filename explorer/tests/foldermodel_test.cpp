@@ -15,9 +15,12 @@
 #include <QIcon>
 #include <QImage>
 #include <QMimeData>
+#include <QScopeGuard>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThreadPool>
 #include <QUrl>
 
 #include <limits>
@@ -374,6 +377,45 @@ private slots:
         QCOMPARE(model.find(QStringLiteral("zz"), -2), -1);
         QCOMPARE(model.find(QStringLiteral("ap"), -2), 0);
         QCOMPARE(model.find(QStringLiteral("ap"), std::numeric_limits<int>::max()), 0);
+    }
+
+    void coalesceChangesDuringListing()
+    {
+        QTemporaryDir root;
+        writeFile(root.filePath(QStringLiteral("first")));
+        FolderModel model;
+        model.setPath(root.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 1);
+
+        // A slow share can take longer than the refresh timer to read.
+        // Hold the worker while the real directory watcher sees changes.
+        auto* pool = QThreadPool::globalInstance();
+        const int threads = pool->maxThreadCount();
+        pool->setMaxThreadCount(1);
+        QSemaphore started;
+        QSemaphore resume;
+        const auto restore = qScopeGuard([&] {
+            resume.release();
+            pool->waitForDone();
+            pool->setMaxThreadCount(threads);
+        });
+        pool->start([&] {
+            started.release();
+            resume.tryAcquire(1, 15000);
+        });
+        QVERIFY(started.tryAcquire(1, 5000));
+
+        QSignalSpy changes(&model, &FolderModel::loadingChanged);
+        model.reload();
+        for (int i = 0; i < 2; ++i) {
+            writeFile(root.filePath(QString::number(i)));
+            QTest::qWait(360);
+        }
+        QCOMPARE(changes.size(), 1);
+        resume.release();
+        QTRY_VERIFY(changes.size() >= 4 && !model.loading());
+        QCOMPARE(changes.size(), 4);
+        QCOMPARE(model.count(), 3);
     }
 
     void rangeFollowsTheOriginalEntry()

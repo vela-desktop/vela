@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- File Explorer finishes loading a slow folder even when other apps keep
+  adding files. It groups changes into a follow-up refresh.
+
 - Shift-click and Shift-arrow selection in File Explorer now follow the
   original file when the folder is sorted or new files appear.
 

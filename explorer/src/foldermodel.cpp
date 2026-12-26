@@ -150,10 +150,18 @@ FolderModel::FolderModel(QObject* parent)
     m_collator.setCaseSensitivity(Qt::CaseInsensitive);
     m_refresh.setSingleShot(true);
     m_refresh.setInterval(250);
-    connect(&m_refresh, &QTimer::timeout, this, &FolderModel::reload);
+    connect(&m_refresh, &QTimer::timeout, this, [this] {
+        if (m_loading) {
+            // Always finish a slow scan. Restarting on every notification
+            // could keep its last batch from ever reaching the view.
+            m_refreshAfterLoad = true;
+        } else {
+            reload();
+        }
+    });
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] {
         if (m_search.isEmpty()) {
-            m_refresh.start();
+            scheduleRefresh();
         }
     });
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &FolderModel::readClipboard);
@@ -295,6 +303,13 @@ void FolderModel::setSearch(const QString& search)
     start(false);
 }
 
+void FolderModel::scheduleRefresh()
+{
+    if (!m_refreshAfterLoad && !m_refresh.isActive()) {
+        m_refresh.start();
+    }
+}
+
 void FolderModel::reload()
 {
     start(!m_items.isEmpty() || !m_filtered.isEmpty());
@@ -305,6 +320,8 @@ void FolderModel::reload()
 // old batches are thrown away.
 void FolderModel::start(bool refresh)
 {
+    m_refresh.stop();
+    m_refreshAfterLoad = false;
     const quint64 generation = m_generation->fetch_add(1) + 1;
     m_refreshing = refresh;
     m_incoming.clear();
@@ -427,8 +444,12 @@ void FolderModel::receive(quint64 generation, const QString& directory, QList<En
     } else {
         insertBatch(std::move(entries));
     }
-    if (finished) {
+    if (finished && generation == m_generation->load()) {
         m_loading = false;
+        if (m_refreshAfterLoad) {
+            m_refreshAfterLoad = false;
+            scheduleRefresh();
+        }
         finishArrival();
         emit loadingChanged();
     }
@@ -1018,7 +1039,7 @@ void FolderModel::setArrivalsBlocked(bool blocked)
         // A modal can outlive a whole refresh. Another process can
         // change the name again before its watch event reaches us.
         m_arrivalGeneration = m_generation->load() + 1;
-        m_refresh.start();
+        scheduleRefresh();
     }
     emit arrivalsBlockedChanged();
 }
@@ -1051,7 +1072,7 @@ void FolderModel::receiveArrival(
     if (QFileInfo(path).absolutePath() != m_path || !m_search.isEmpty()) {
         return;
     }
-    m_refresh.start();
+    scheduleRefresh();
     if (!mine || !active || entryKey.isEmpty()) {
         return;
     }

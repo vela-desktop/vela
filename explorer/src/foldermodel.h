@@ -156,6 +156,7 @@ signals:
 
 private:
     void setRangeAnchor(int row);
+    void scheduleRefresh();
     void start(bool refresh);
     void receive(quint64 generation, const QString& directory, QList<Entry> entries, bool finished);
     void finishArrival();
@@ -174,6 +175,7 @@ private:
     QString m_path;
     QString m_search;
     bool m_loading = false;
+    bool m_refreshAfterLoad = false;
     bool m_exists = true;
     bool m_showHidden = false;
     int m_sortColumn = 0;
