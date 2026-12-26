@@ -363,6 +363,8 @@ class PromptLosesItsOutput(unittest.TestCase):
         self.addCleanup(self.bus.stop)
         self.vela.start()
         self.addCleanup(self.vela.stop)
+        # One keyboard throughout, as in PromptTests.
+        self.vela.input = self.enterContext(self.vela.input_session())
 
     def outputs(self, count):
         state = self.vela.wait_for(lambda s: len(s["outputs"]) == count, what=f"{count} outputs")
@@ -396,6 +398,27 @@ class PromptLosesItsOutput(unittest.TestCase):
         self.outputs(2)
         self.vela.wait_for(lambda s: layer(s, "vela-polkit-veil") is not None, what="a veil on the new output")
         self.finish(prompt)
+
+    # Turned off in Settings, or by closing a laptop's lid with a monitor
+    # connected. The pointer is on the output that goes: the compositor must
+    # not put the dialog back there, whichever of the two it is.
+    def leave_disabled(self, name):
+        self.vela.command("test-output add 1920x1080")
+        names = self.outputs(2)
+        output = next(o for o in self.vela.state()["outputs"] if o["name"] == name)
+        self.vela.input("move", output["x"] + 100, output["y"] + 100, "sleep", "80")
+        prompt = Prompt(self.vela)
+        self.assertEqual(self.type_half(prompt), name)
+        self.vela.randr("--output", name, "--off")
+        self.vela.wait_for(lambda s: dialog_shown(s) and {layer(s, "vela-polkit")["output"]} == names - {name},
+                           what="the dialog on the output still on")
+        self.finish(prompt)
+
+    def test_the_dialog_leaves_the_first_output_when_disabled(self):
+        self.leave_disabled("HEADLESS-1")
+
+    def test_the_dialog_leaves_the_second_output_when_disabled(self):
+        self.leave_disabled("HEADLESS-2")
 
     def test_the_dialog_waits_for_an_output(self):
         prompt = Prompt(self.vela)

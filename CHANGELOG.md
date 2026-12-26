@@ -10,8 +10,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
-- Unplugging the monitor that shows the authentication dialog no longer loses
-  it. The dialog moves to another monitor, or waits for one, with what you had
+- Unplugging or disabling the monitor that shows the authentication dialog, or
+  closing a laptop's lid over it, no longer loses it. The dialog moves to another monitor, or waits for one, with what you had
   typed. Before, it disappeared, the app kept waiting and later requests queued
   behind it.
 
