@@ -32,6 +32,7 @@ bool TouchEvents::eventFilter(QObject*, QEvent* event)
         if (touch->touchPointStates().testFlag(QEventPoint::State::Pressed)) ++m_sequence;
         break;
     }
+    case QEvent::FocusOut: // A tap in another client never enters our event loop.
     case QEvent::TouchCancel:
     case QEvent::MouseButtonPress: ++m_sequence; break;
     default: break;

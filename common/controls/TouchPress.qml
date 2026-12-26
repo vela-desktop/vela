@@ -35,17 +35,19 @@ PointHandler {
     }
     // Files and desktop icons open on the second release. A mouse double
     // click would open on the second press, before it could become a hold.
-    function doubleTap(key) {
+    // The desktop also supplies a window activation count for seats
+    // without keyboard focus events.
+    function doubleTap(key, context) {
         const last = previousTap
         previousTap = null
         if (!touching || moved || held())
             return false
         // A press anywhere else, even in the gap between icons, breaks a pair.
-        if (last && last.key === key && ((sequence - last.sequence) >>> 0) === 1
+        if (last && last.key === key && last.context === context && ((sequence - last.sequence) >>> 0) === 1
                 && ((began - last.time) >>> 0) <= Style.touchDoubleTapTime
                 && Math.hypot(origin.x - last.x, origin.y - last.y) <= 2 * tolerance)
             return true
-        previousTap = { key: key, sequence: sequence, time: began, x: origin.x, y: origin.y }
+        previousTap = { key: key, context: context, sequence: sequence, time: began, x: origin.x, y: origin.y }
         return false
     }
     function clear() {

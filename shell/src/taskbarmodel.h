@@ -89,6 +89,8 @@ public:
     // Win+D and "Desktop" in the Win+X menu: minimizes everything, and the
     // next time puts it back.
     Q_INVOKABLE void toggleDesktop();
+    // A window activated between two taps on the desktop breaks the pair.
+    Q_INVOKABLE quint64 activationCount() const;
     // The app_ids of its open windows (to find them in previews).
     Q_INVOKABLE QStringList appIds(int row) const;
     // The button's position in the taskbar window.

@@ -76,9 +76,11 @@ class TouchShell(test_shell.RealShell):
         self.vela.wait_for_log(".get_touch(")
         time.sleep(0.5 * TIME_SCALE)
         # Second icon in the first column, below the Recycle Bin.
-        # Another icon, then the very first touch in another window
-        # (an empty spot on the taskbar). Both must interrupt the pair.
-        for between in ((48, 40), (460, 1052)):
+        # Another icon, the first touch on the taskbar and a tap in a
+        # different client must all interrupt a pair.
+        app = self.vela.open_focused(420, 290)
+        x, y, _, _ = self.vela.wait_still(app)
+        for between in ((48, 40), (460, 1052), (x + 100, y + 120)):
             self.touch_at(48, 134)
             self.touch_at(*between)
             self.touch_at(48, 134)

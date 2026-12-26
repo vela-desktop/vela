@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Effects
 import Vela.Controls
@@ -717,7 +719,9 @@ Window {
                         }
                         if (!contains(Qt.point(mouse.x, mouse.y)))
                             return
-                        if (iconTouch.doubleTap(icon.path)) {
+                        // Without a keyboard, entering another app sends
+                        // no keyboard leave to the wallpaper.
+                        if (iconTouch.touching && iconTouch.doubleTap(icon.path, Tasks.activationCount())) {
                             openIcon()
                         } else if (iconTouch.held()) {
                             menu(mouse)
