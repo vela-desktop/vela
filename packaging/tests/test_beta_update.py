@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import unittest
 
-from updater_fixture import install_test_verifier
+from updater_fixture import CPU_V2, install_test_cpu_check, install_test_verifier, set_cpu
 
 ROOT = Path(__file__).resolve().parents[2]
 UPDATER = ROOT / "packaging/vela-update-beta"
@@ -158,6 +158,7 @@ class BetaUpdateTests(unittest.TestCase):
         self.script.write_text(original.replace("/etc/os-release", str(self.os_release)))
         self.verified = self.root / "verified.json"
         install_test_verifier(self.script, bindir)
+        self.cpuinfo = install_test_cpu_check(self.root)
         shutil.copyfile(ROOT / "packaging/vela-update-state", scripts / "vela-update-state")
         self.state = self.root / ".local/state/vela-update"
         self.calls = self.root / "sudo-called"
@@ -698,6 +699,21 @@ class BetaUpdateTests(unittest.TestCase):
                 self.assertEqual(install["result"], "failed")
                 self.assertEqual(install["error"]["code"], code)
                 self.env = env
+
+    def test_old_cpu_stops_before_the_download(self):
+        # Beta packages are x86-64-v3 and Beta never compiles.
+        set_cpu(self.cpuinfo, CPU_V2)
+        self.env["TEST_SIGNED_MANIFEST"] = "1"
+        check = self.run_update("--channel", "beta", "--check", "--json")
+        self.assertEqual(json.loads(check.stdout)["status"], "not-installed")
+        result = self.run_update("--channel", "beta")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("docs/hardware.md#older-cpus", result.stderr)
+        self.assertNotIn("xperimental", result.stderr)
+        self.assertNotIn("Packaging recipe", result.stdout)
+        self.assertFalse(self.verified.exists())
+        self.assertFalse(self.calls.exists())
+        self.assertEqual(self.read_state("install.json")["error"]["code"], "unsupported")
 
     def test_refused_downgrade_has_its_code(self):
         self.env["TEST_INSTALLED"] = "0.2.0-1"

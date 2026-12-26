@@ -17,9 +17,10 @@ exec 2> "$STATE_DIR/vela.log"
 # (compositor/src/incident.h), so the shell knows the log is this session's.
 printf 'vela-session: started_at=%s boot_id=%s pid=%s\n' \
     "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$(cat /proc/sys/kernel/random/boot_id)" "$$" >&2
-# Must run before loading any Vela binary compiled for the x86-64-v3 baseline.
+# Must run before loading any Vela binary, with the x86-64 level they were
+# compiled for: x86-64-v3, unless built locally for an older CPU.
 # The helper is POSIX shell and runs on machines that cannot execute those binaries.
-if ! "@CMAKE_INSTALL_FULL_LIBEXECDIR@/vela-cpu-check"; then
+if ! "@CMAKE_INSTALL_FULL_LIBEXECDIR@/vela-cpu-check" --level "@VELA_CPU_LEVEL@"; then
     echo "vela-session: CPU compatibility preflight failed; compositor not started" >&2
     exit 1
 fi
