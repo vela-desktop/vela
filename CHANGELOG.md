@@ -10,8 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
-- File Explorer now requires the Qt Quick Vulkan renderer, as the shell does.
-  Programs opened from Files keep their own graphics settings.
+- File Explorer, Settings and the authentication prompt now use the same
+  required Vulkan renderer as the shell. Applications launched from Vela
+  keep their own graphics settings.
 
 - Tooltips, menus and window previews are no longer hidden. The tooltips of the
   icons in the taskbar's hidden icons panel appeared behind it and now rest

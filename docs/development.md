@@ -792,7 +792,7 @@ A control goes into `Vela.Controls` only when two programs use it; otherwise it 
 
 ## Debugging rendering
 
-The shell and Files call `vela::rendering::selectVulkan()` after creating
+The shell, Files, Settings and the polkit prompt call `vela::rendering::selectVulkan()` after creating
 the application and before constructing a window. On scene graph initialization
 `requireVulkan()` checks the actual renderer on the render thread. Look for
 `vela-files: Qt Quick renders with Vulkan` in the client log. The choice

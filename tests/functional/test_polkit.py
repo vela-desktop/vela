@@ -55,11 +55,11 @@ def no_prompt(state):
 class Prompt:
     """vela-polkit-prompt, with the test in the agent's place."""
 
-    def __init__(self, vela):
+    def __init__(self, vela, **environment):
         self.vela = vela
         # Its errors in Vela's log, which a failing test prints.
-        self.process = subprocess.Popen([PROMPT], env=vela.client_env, stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, stderr=vela.log)
+        self.process = subprocess.Popen([PROMPT], env=dict(vela.client_env, **environment),
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=vela.log)
         vela.clients.append(self.process)
         self.pending = b""
 
@@ -129,6 +129,13 @@ class PromptTests(unittest.TestCase):
         # Replacing its keymap while Qt's exclusive layer gains focus can
         # deliver the first password before the field has keyboard focus.
         self.vela.input = self.enterContext(self.vela.input_session())
+
+    def test_prompt_uses_vulkan_even_with_a_different_qt_default(self):
+        prompt = Prompt(self.vela, QT_FORCE_STDERR_LOGGING="1", QSG_RHI_BACKEND="opengl", QT_QUICK_BACKEND="software")
+        prompt.show()
+        self.assertIn("vela-polkit-prompt: Qt Quick renders with Vulkan", self.vela.log_text())
+        prompt.send("cancel")
+        self.assertEqual(prompt.wait_exit(), 0)
 
     def test_answer_is_sent_and_done_closes(self):
         prompt = Prompt(self.vela)

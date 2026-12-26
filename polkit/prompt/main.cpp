@@ -103,6 +103,7 @@ private:
             delete object;
             return nullptr;
         }
+        vela::rendering::requireVulkan(window);
         return window;
     }
 
@@ -152,6 +153,7 @@ int main(int argc, char* argv[])
     qputenv("QT_QPA_PLATFORM", "wayland");
     vela::rendering::configureApplication();
     QGuiApplication app(argc, argv);
+    vela::rendering::selectVulkan();
     app.setApplicationName(QStringLiteral("vela-polkit-prompt"));
     app.setDesktopFileName(QStringLiteral("vela-polkit-prompt"));
     // Windows close when we say so, not when they disappear.
