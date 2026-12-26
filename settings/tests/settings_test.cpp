@@ -19,6 +19,7 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickStyle>
 #include <QtQml/qqmlextensionplugin.h>
 
 Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
@@ -52,6 +53,9 @@ public slots:
 
 int main(int argc, char** argv)
 {
+    // Use the same Qt Quick Controls style as the installed application.
+    // Load it before the first QML engine imports its plugins.
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
     Setup setup;
     return vela::test::quickTestMain(argc, argv, "settings", QUICK_TEST_SOURCE_DIR, &setup);
 }

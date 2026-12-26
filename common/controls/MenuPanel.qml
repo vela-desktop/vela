@@ -391,8 +391,15 @@ Item {
                     Accessible.selected: isCurrent
                     Accessible.checkable: entry.checked !== undefined
                     Accessible.checked: entry.checked === true
-                    Accessible.expandable: !!entry.children
-                    Accessible.expanded: panel.expandedIndex === index
+                    // Older Qt Quick versions have the menu role but
+                    // do not expose both expansion states to QML.
+                    Component.onCompleted: {
+                        const state = row.Accessible
+                        if ("expandable" in state)
+                            state.expandable = Qt.binding(() => !!row.entry.children)
+                        if ("expanded" in state)
+                            state.expanded = Qt.binding(() => panel.expandedIndex === row.index)
+                    }
                     Accessible.onPressAction: if (visible && enabled && panel.visibleEntries[index] === entry) panel.trigger(index, true)
                     // Expressive: a checked entry sits in a tonal container.
                     readonly property bool selected: panel.expressive && entry.checked === true

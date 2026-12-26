@@ -136,8 +136,13 @@ Item {
         }
 
         function test_heading() {
+            // The title font can be considerably wider than the body
+            // font in a minimal fontconfig environment. This case tests
+            // the link before the heading, not overflow.
+            trail.items = [{ key: "a", title: "A" }, { key: "b", title: "B" }, { key: "c", title: "C" }]
             trail.heading = true
             trail.width = 800
+            tryVerify(() => crumb(1)?.visible && crumb(2)?.visible)
             verify(waitForRendering(trail))
             compare(crumb(2).focusPolicy, Qt.NoFocus)
             compare(AccessibleProbe.state(crumb(2)).role, Accessible.StaticText)

@@ -152,6 +152,16 @@ public:
         }
     }
 
+    // A real key sequence without the event-loop waits in QtTest.keyClick.
+    // The conflict dialog must still be closing when the last shortcut hits.
+    Q_INVOKABLE void shortcut(QQuickWindow* window, int key, int modifiers)
+    {
+        for (auto type : { QEvent::KeyPress, QEvent::KeyRelease }) {
+            QKeyEvent event(type, key, Qt::KeyboardModifiers(modifiers));
+            QCoreApplication::sendEvent(window, &event);
+        }
+    }
+
     Q_INVOKABLE void repeatEnter(QQuickWindow* window)
     {
         QKeyEvent repeat(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, {}, true);

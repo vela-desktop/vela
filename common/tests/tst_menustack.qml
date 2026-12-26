@@ -253,6 +253,11 @@ Item {
             wait(0)
             compare(findChild(panel, "menuRow:0"), row)
             compare(panel.expandedIndex, 0)
+            if ("expanded" in row.Accessible) {
+                verify(AccessibleProbe.state(row).expanded)
+                keyClick(Qt.Key_Left)
+                tryVerify(() => !AccessibleProbe.state(row).expanded)
+            }
         }
 
         function test_arrows_after_pointer_or_touch_data() {

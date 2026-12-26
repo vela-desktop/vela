@@ -46,9 +46,9 @@ Item {
             const page = win.current
             const location = page.location
             Navigation.backRequested(win)
-            keyClick(Qt.Key_Left, Qt.AltModifier)
-            keyClick(Qt.Key_Tab, Qt.ControlModifier)
-            keyClick(Qt.Key_W, Qt.ControlModifier)
+            Ops.shortcut(win, Qt.Key_Left, Qt.AltModifier)
+            Ops.shortcut(win, Qt.Key_Tab, Qt.ControlModifier)
+            Ops.shortcut(win, Qt.Key_W, Qt.ControlModifier)
             compare(win.current, page)
             compare(win.tabs.length, 2)
             compare(page.location, location)
@@ -214,7 +214,7 @@ Item {
             keyRelease(Qt.Key_Return)
             compare(answers.count, 1)
             blocked()
-            keyClick(Qt.Key_Escape)
+            Ops.shortcut(win, Qt.Key_Escape, Qt.NoModifier)
             compare(answers.count, 2)
             compare(answers.signalArguments[1][0], "cancel")
             verify(prompt.closing)
@@ -222,8 +222,10 @@ Item {
             tryCompare(prompt, "visible", false, 3000)
             verify(!win.inputBlocked)
             tryVerify(() => win.current.viewFocused)
-            keyClick(Qt.Key_Tab, Qt.ControlModifier)
+            Ops.shortcut(win, Qt.Key_Tab, Qt.ControlModifier)
             compare(win.currentIndex, 0)
+            Ops.shortcut(win, Qt.Key_W, Qt.ControlModifier)
+            compare(win.tabs.length, 1)
         }
     }
 }
