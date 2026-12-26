@@ -16,6 +16,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Files workers can execute the same instrumented line concurrently.
+# Lost gcov updates make the reconstructed branch counts negative.
+foreach(language IN ITEMS C CXX)
+    if(CMAKE_${language}_COMPILER_ID STREQUAL "GNU"
+            AND CMAKE_${language}_FLAGS MATCHES "(^|[ \t])--coverage([ \t]|$)")
+        add_compile_options("$<$<COMPILE_LANGUAGE:${language}>:-fprofile-update=atomic>")
+    endif()
+endforeach()
+
 # CPU code generation and compiler feature probes (also tested standalone).
 include(cmake/VelaCpuTarget.cmake)
 
