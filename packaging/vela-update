@@ -1105,7 +1105,8 @@ showRecipeContent() {
 showRecipe() {
     if [ -t 0 ] && [ -t 1 ] && command -v less >/dev/null 2>&1; then
         printf '\n%s\n' ":: Reviewing the package recipe (read-only). Scroll with arrows/PageUp/PageDown; press q to close and continue."
-        showRecipeContent | LESS='' LESSSECURE=1 less -R -X -P 'Vela Update | arrows/PgUp/PgDn: scroll | q: close and continue'
+        # less treats colons as prompt syntax and truncates long prompts from the left.
+        showRecipeContent | LESS='' LESSSECURE=1 less -R -X -P 'Scroll with arrows or PgUp/PgDn | [q] Close and continue'
         printf '%s\n' ":: Recipe preview closed; continuing update."
     else
         showRecipeContent
