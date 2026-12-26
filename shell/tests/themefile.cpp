@@ -60,9 +60,8 @@ private slots:
         QDir(qEnvironmentVariable("XDG_DATA_DIRS").section(u':', 0, 0)).removeRecursively();
     }
 
-    // The list comes from Theme.qml and surface-tokens.txt: every key Theme.qml
-    // and Styles.qml read, typed as its property or its reader says, and nothing
-    // else; every variant key has its layouts.
+    // Check both directions, including tokens now resolved in C++ for
+    // both Qt windows and decorations. Every variant key has its layouts.
     void tokensAreTheOnesOfThemeAndStylesQml()
     {
         QSet<QString> read;
@@ -74,6 +73,17 @@ private slots:
                 read.insert(it.next().captured(1));
             }
         }
+        QFile material(QStringLiteral(WINDOW_MATERIAL_H));
+        QVERIFY(material.open(QIODevice::ReadOnly | QIODevice::Text));
+        static const QRegularExpression fillKey(QStringLiteral("themed\\(theme, QStringLiteral\\(\"([^\"]+)\""));
+        QSet<QString> fills;
+        for (auto it = fillKey.globalMatch(QString::fromUtf8(material.readAll())); it.hasNext();) {
+            fills.insert(it.next().captured(1));
+        }
+        QCOMPARE(fills,
+            (QSet<QString> {
+                QStringLiteral("controls-variant"), QStringLiteral("background"), QStringLiteral("surfaceBase") }));
+        read.unite(fills);
         // And the taskbar's layout, read by taskbarLayout() for Styles.qml:
         // common/controls/surface-tokens.txt lists its keys by hand, this keeps them in step.
         QFile header(QStringLiteral(THEMEFILE_H));
@@ -97,6 +107,7 @@ private slots:
         const QStringList withLayouts = vela::themes::variants().keys();
         QCOMPARE(variantKeys, QSet<QString>(withLayouts.begin(), withLayouts.end()));
         using vela::themes::TokenKind;
+        QCOMPARE(vela::themes::token(QStringLiteral("background"))->kind, TokenKind::Color);
         QCOMPARE(vela::themes::token(QStringLiteral("accent"))->kind, TokenKind::Color);
         QCOMPARE(vela::themes::token(QStringLiteral("radius"))->kind, TokenKind::Number);
         QCOMPARE(vela::themes::token(QStringLiteral("taskbar-height"))->kind, TokenKind::Number);

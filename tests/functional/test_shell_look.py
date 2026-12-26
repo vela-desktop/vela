@@ -350,6 +350,98 @@ EXPRESSIVE_QML = ("QsTile.qml", "QuickSettingsTile.qml", "QuickSettings.qml", "S
                   "NotificationPopups.qml", "SmallButton.qml", "Styles.qml")
 
 
+class BarContrast(test_shell.RealShell):
+    """Check the final bar and button pixels on both sides of a live theme change."""
+
+    def check_mode(self, light):
+        mode = "light" if light else "dark"
+        other = "dark" if light else "light"
+        shell = os.path.join(self.vela.env["XDG_CONFIG_HOME"], "Vela", "vela-shell.conf")
+        with open(shell + ".tmp", "w") as file:
+            file.write(f"[appearance]\nshellTheme={other}\nappTheme={mode}\n")
+        os.replace(shell + ".tmp", shell)
+        path = self.vela.config_path("themes/contrast.conf")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(self.vela.config_path(), "w") as conf:
+            conf.write("theme=contrast\n")
+
+        def change(keys):
+            with open(path + ".tmp", "w") as file:
+                file.write(keys)
+            os.replace(path + ".tmp", path)
+
+        def bar(image, window):
+            return image.at(window["x"] + window["w"] - 150, window["y"] + 16)
+
+        def bars():
+            image = self.vela.pixels()
+            return [bar(image, w) for w in self.windows]
+
+        def wait(expected):
+            self.vela.wait_for(lambda _: bars() == expected, read_state=False,
+                               what=f"{mode} active and inactive backgrounds {expected}")
+
+        good = (255, 254, 253) if light else (8, 15, 25)
+        readable = f"{mode}.background=#{bytes(good).hex()}\n"
+        change(readable)
+        wait([good, good])
+        change("schema-version=1\n")
+        self.vela.wait_for(lambda _: good not in bars(), read_state=False, what="both standard Mica fills")
+        mica = bars()
+        self.assertNotEqual(*mica)
+        for key in ("background", "surfaceBase"):
+            with self.subTest(key=key):
+                variant = "controls-variant=expressive\n" if key == "surfaceBase" else ""
+                change(variant + readable.replace("background", key))
+                wait([good, good])
+                wrong = "000000" if light else "ffffff"
+                change(variant + f"{mode}.{key}=#{wrong}\n")
+                wait(mica)
+                self.check_ink(light)
+
+    def check_ink(self, light):
+        direction = -1 if light else 1
+
+        def check(image, x, y, width, background, sign):
+            # Include the partially covered pixels at the glyph edges. Look
+            # for ink on the expected side of the measured fill.
+            delta = max(sign * (sum(image.at(i, j)) - sum(background))
+                        for i in range(x, x + width) for j in range(y - 6, y + 7))
+            self.assertGreater(delta, 60)
+
+        for window in self.windows:
+            x = window["x"] + window["w"]
+            y = window["y"] + 16
+            image = self.vela.pixels()
+            fill = image.at(x - 150, y)
+            check(image, window["x"] + 40, y, 120, fill, direction)
+            for offset in (115, 69, 23):
+                center = x - offset
+                check(image, center - 6, y, 13, fill, direction)
+                self.vela.input("move", center, y)
+                time.sleep(0.25)
+                hovered = self.vela.pixels()
+                hover = hovered.at(center - 12, y)
+                self.assertNotEqual(hover, fill)
+                if offset == 23:
+                    self.assertTrue(hover[0] > 170 and hover[1] < 65, hover)
+                check(hovered, center - 6, y, 13, hover, 1 if offset == 23 else direction)
+            self.vela.input("move", x - 200, y + 140)
+            time.sleep(0.25)
+
+    def test_title_and_buttons_follow_the_apps_mode(self):
+        first = self.vela.open_focused(decorated=True, title="Window title")
+        self.vela.keys("super+Left")
+        second = self.vela.open_focused(decorated=True, title="Window title")
+        self.vela.keys("super+Right")
+        self.vela.wait_still(second)
+        state = self.vela.state()
+        self.windows = [state.window(second), state.window(first)]
+        for light in (False, True):
+            with self.subTest(light=light):
+                self.check_mode(light)
+
+
 class ExpressiveShell(test_shell.RealShell):
     """Start, quick settings and the notification center with their
     expressive variants: they open and close, Start launches from the

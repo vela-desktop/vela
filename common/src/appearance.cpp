@@ -12,6 +12,7 @@
 #include "systemfont.h"
 #include "themefile.h"
 #include "velaconf.h"
+#include "windowmaterial.h"
 
 #include <QDir>
 #include <QFile>
@@ -228,6 +229,21 @@ QColor Appearance::Snapshot::schemeSource(bool mode) const
     return vela::accent::schemeSource(theme, mode, accentSource, chosenAccent, wallpaperColor);
 }
 
+Appearance::TitleBars Appearance::titleBars(const QColor& tint, bool appsLight) const
+{
+    const QColor mica = micaFromTint(tint, true, appsLight);
+    const QColor inactive = micaFromTint(tint, false, appsLight);
+    const auto& theme = m_current.theme;
+    if (!vela::material::customized(theme, appsLight)) {
+        return { mica, inactive };
+    }
+    const auto palette = appsLight == light() ? m_current.tonal : tonalOf(schemeSource(appsLight), appsLight);
+    const QColor tonal = palette.value(QStringLiteral("surface")).value<QColor>();
+    const QColor fill = vela::material::windowFill(theme, appsLight, tonal);
+    return { vela::material::titleBar(fill, mica, tonal, appsLight, true),
+        vela::material::titleBar(fill, inactive, tonal, appsLight, false) };
+}
+
 void Appearance::applySystemFont()
 {
     // What the platform gave, before Vela makes the font its own: the
@@ -341,6 +357,10 @@ void Appearance::reload()
         next.tonalSource == m_current.tonalSource && next.light == m_current.light && !m_current.tonal.isEmpty()
         ? m_current.tonal
         : tonalOf(next.tonalSource, next.light);
+    const QColor fill =
+        vela::material::windowFill(next.theme, next.light, next.tonal.value(QStringLiteral("surface")).value<QColor>());
+    next.background = fill.isValid() ? fill : next.mica;
+    next.backgroundInactive = fill.isValid() ? fill : next.micaInactive;
     if (next == m_current) {
         return;
     }

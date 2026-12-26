@@ -86,6 +86,9 @@ function(vela_theme_token name kind)
         set(theme_tokens "${theme_tokens}    { \"${name}\", TokenKind::${kind} },\n" PARENT_SCOPE)
     endif()
 endfunction()
+# The window background is now resolved for QML and decorations by
+# windowmaterial.h. It keeps its original type and precedence.
+vela_theme_token(background Color)
 file(STRINGS ${THEME_QML} themed_lines REGEX "themed\\(\"")
 foreach(line IN LISTS themed_lines)
     if(NOT line MATCHES "readonly property (color|int|real|bool|string) [A-Za-z0-9_]+: .*themed\\(\"([A-Za-z0-9_-]+)\"")

@@ -43,8 +43,8 @@ QtObject {
 
     // --- the window: Mica, the same as Vela's title bar; expressive, the
     // opaque surface (the title bar too: main.cpp's sendLook) ---
-    readonly property color background: themed("background", expressive ? surfaceTone : Style.mica)
-    readonly property color backgroundInactive: themed("background", expressive ? surfaceTone : Style.micaInactive)
+    readonly property color background: Style.background
+    readonly property color backgroundInactive: Style.backgroundInactive
 
     function opaque(tint: color): color {
         return Qt.rgba(tint.r, tint.g, tint.b, 1)

@@ -39,6 +39,8 @@ class Appearance : public QObject {
     // found one or the wallpaper has none. Settings > Colors shows it.
     Q_PROPERTY(QColor wallpaperColor READ wallpaperColor NOTIFY changed)
     Q_PROPERTY(QColor mica READ mica NOTIFY changed)
+    Q_PROPERTY(QColor background READ background NOTIFY changed)
+    Q_PROPERTY(QColor backgroundInactive READ backgroundInactive NOTIFY changed)
     Q_PROPERTY(QColor micaInactive READ micaInactive NOTIFY changed)
     // The chosen theme's and styles' values, merged (theme=, taskbar-style=,
     // startmenu-style=, notifications-style= of vela.conf; themefile.h):
@@ -79,6 +81,13 @@ public:
     // The palette's source color in a mode (accentsource.h's schemeSource()).
     QColor schemeSource(bool light) const;
     QColor mica() const { return m_current.mica; }
+    QColor background() const { return m_current.background; }
+    QColor backgroundInactive() const { return m_current.backgroundInactive; }
+    struct TitleBars {
+        QColor active;
+        QColor inactive;
+    };
+    TitleBars titleBars(const QColor& tint, bool appsLight) const;
     QColor micaInactive() const { return m_current.micaInactive; }
     bool animationEffects() const { return m_current.animationEffects; }
     qreal animationDuration() const { return m_current.animationDuration; }
@@ -141,6 +150,8 @@ private:
         QColor otherTonalSource; // the other mode's: the apps' title bars may use it (the shell's sendLook)
         QColor mica;
         QColor micaInactive;
+        QColor background;
+        QColor backgroundInactive;
         QVariantMap theme;
         vela::themes::Choice choice { vela::themes::defaultTheme() };
         vela::themes::Loaded loaded; // the chosen theme and styles; their files are watched

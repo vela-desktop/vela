@@ -403,6 +403,7 @@ if(VELA_BUILD_TOOLS)
         THEMES_DIR="${PROJECT_SOURCE_DIR}/themes"
         THEME_QML="${PROJECT_SOURCE_DIR}/common/controls/Theme.qml"
         STYLES_QML="${PROJECT_SOURCE_DIR}/shell/qml/Styles.qml"
+        WINDOW_MATERIAL_H="${PROJECT_SOURCE_DIR}/common/src/windowmaterial.h"
         THEMEFILE_H="${PROJECT_SOURCE_DIR}/common/src/themefile.h")
     target_compile_options(vela-themefile-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-themefile-test PRIVATE vela-theme-tokens Qt6::Core Qt6::Gui Qt6::Test)

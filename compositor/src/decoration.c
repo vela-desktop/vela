@@ -3,6 +3,8 @@
 
 #include "decoration.h"
 
+#include "../../common/src/decorationpalette.h"
+
 #include "alloc/alloc.h"
 #include "geometry.h"
 #include "icons.h"
@@ -28,12 +30,6 @@
 #define TITLE_MARGIN 12 // without an icon
 #define TITLE_AFTER_ICON (VELA_DECORATION_ICON_X + VELA_DECORATION_ICON_SIZE + 8)
 
-// The buttons' hover: WinUI's SubtleFillColorSecondary, Theme.subtleHover in
-// QML (white in dark mode, black in light mode; scripts/check-shared-values.py
-// keeps them equal).
-#define HOVER_DARK_ALPHA 0.061f
-#define HOVER_LIGHT_ALPHA 0.037f
-
 // Colors like Windows 11, in dark and light theme (the apps' mode). The
 // backgrounds without Mica (no shell, or before it sends the colors).
 struct palette {
@@ -48,16 +44,16 @@ static const struct palette dark_palette = {
     { 0.125f, 0.125f, 0.125f, 1.0f }, // #202020
     { 0.169f, 0.169f, 0.169f, 1.0f }, // #2b2b2b
     { HOVER_DARK_ALPHA, HOVER_DARK_ALPHA, HOVER_DARK_ALPHA, HOVER_DARK_ALPHA },
-    0xffffffff,
-    0xff9a9a9a,
+    VELA_TITLE_DARK_ACTIVE,
+    VELA_TITLE_DARK_INACTIVE,
 };
 
 static const struct palette light_palette = {
     { 0.953f, 0.953f, 0.953f, 1.0f }, // #f3f3f3
     { 0.976f, 0.976f, 0.976f, 1.0f }, // #f9f9f9
     { 0.0f, 0.0f, 0.0f, HOVER_LIGHT_ALPHA },
-    0xff1a1a1a,
-    0xff8f8f8f,
+    VELA_TITLE_LIGHT_ACTIVE,
+    VELA_TITLE_LIGHT_INACTIVE,
 };
 
 // Close's red is its hover; on it the glyph is white.

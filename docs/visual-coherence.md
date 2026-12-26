@@ -652,6 +652,33 @@ to recompute them:
   Windows does, would be a change of behavior, not of look, and is not part of
   this plan.
 
+For 0.3 the shell and QML use the same
+[window material](../common/src/windowmaterial.h). A theme's background
+takes precedence over the Expressive surface and then Mica. A translucent
+override stays on the content with Mica on the opaque bar. The compositor
+and shell share [title ink and hover values](../common/src/decorationpalette.h).
+A custom bar has to preserve at least the lower contrast of Vela Official
+and Expressive, measured separately at rest and over the hover fill. A
+hover indistinguishable from the bar also falls back to Mica, including
+black over black on an inactive light window.
+
+These are the RGB8 references from `shell-appearance-effects` with the
+default accent, no wallpaper tint and no wallpaper source color. Each
+pair gives Official and Expressive in that order. The live comparison
+uses the actual tint and palette.
+
+| App mode and state | Title and button ink | Fills | Contrast at rest | Contrast on Minimize and Maximize hover |
+|---|---|---|---|---|
+| Dark active | #ffffff | #202020 / #121318 | 16.29 / 18.55 | 13.58 / 16.07 |
+| Dark inactive | #9a9a9a | #2b2b2b / #121318 | 5.03 / 6.59 | 4.17 / 5.71 |
+| Light active | #1a1a1a | #f3f3f3 / #faf8ff | 15.68 / 16.52 | 14.47 / 15.26 |
+| Light inactive | #8f8f8f | #f9f9f9 / #faf8ff | 3.07 / 3.07 | 2.84 / 2.84 |
+
+Close uses its own white ink over #c42b1c on hover.
+`test_shell_look.BarContrast` checks the final pixels after changing
+the app mode independently of the shell. The test samples both windows
+and each button at rest and during hover.
+
 Old and new processes can meet after an update (the shell is relaunched, the
 compositor isn't): an old compositor ignores the extra argument and the unknown
 `mica` line, so the bar loses its tint until the next login; a new compositor

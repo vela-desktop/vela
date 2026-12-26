@@ -13,6 +13,7 @@
 #include "mica.h"
 #include "scheme.h"
 #include "wallpapercolor.h"
+#include "windowmaterial.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -577,6 +578,94 @@ private slots:
         QSaveFile later(themes + QStringLiteral("/later.conf"));
         QVERIFY(later.open(QIODevice::WriteOnly) && later.write("radius=12\n") == 10 && later.commit());
         QTRY_COMPARE(appearance.theme().value(QStringLiteral("radius")).toDouble(), 12.0);
+    }
+
+    void windowFillsAndBars_data()
+    {
+        QTest::addColumn<bool>("light");
+        QTest::addColumn<bool>("active");
+        QTest::addColumn<QColor>("tint");
+        for (const bool light : { false, true }) {
+            for (const bool active : { true, false }) {
+                for (const QColor& tint : { QColor(), QColor("#996644"), QColor("#00ff00"), QColor("#ffffff") }) {
+                    const QByteArray id = QByteArray(light ? "light-" : "dark-") + (active ? "active-" : "inactive-")
+                        + (tint.isValid() ? tint.name().toLatin1() : QByteArray("base"));
+                    QTest::newRow(id.constData()) << light << active << tint;
+                }
+            }
+        }
+    }
+
+    void windowFillsAndBars()
+    {
+        using namespace vela::material;
+        QFETCH(bool, light);
+        QFETCH(bool, active);
+        QFETCH(QColor, tint);
+        QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+        const auto restore = qScopeGuard([&] {
+            shell.remove(QStringLiteral("appearance/appTheme"));
+            shell.remove(QStringLiteral("appearance/shellTheme"));
+            shell.sync();
+            QFile::remove(wallpaperTintCachePath());
+        });
+        shell.setValue(QStringLiteral("appearance/appTheme"), light ? "light" : "dark");
+        shell.setValue(QStringLiteral("appearance/shellTheme"), light ? "dark" : "light");
+        shell.sync();
+        if (tint.isValid()) {
+            saveWallpaperTint(tint);
+        }
+        const QColor mica = micaFromTint(tint, active, light);
+        const QColor ink = foreground(light, active);
+        // Keep one live simulated app and the opposite shell mode.
+        Appearance app;
+        Appearance desktop(nullptr, Appearance::Mode::Shell);
+        const auto bar = [&] {
+            const auto colors = desktop.titleBars(tint, light);
+            return active ? colors.active : colors.inactive;
+        };
+        const auto content = [&] { return active ? app.background() : app.backgroundInactive(); };
+        QCOMPARE(app.light(), light);
+        QCOMPARE(desktop.light(), !light);
+        QCOMPARE(content(), mica);
+        QCOMPARE(bar(), mica);
+        const auto palette = app.tonal().value(QStringLiteral("surface")).value<QColor>();
+        const auto change = [&](const QByteArray& tokens) {
+            QVERIFY(writeTheme(QStringLiteral("material"), tokens));
+            QVERIFY(writeConf("theme=material\n"));
+            app.watchAndReload();
+            desktop.watchAndReload();
+        };
+        change("controls-variant=expressive\n");
+        QCOMPARE(content(), palette);
+        QCOMPARE(bar(), palette);
+        if (!tint.isValid()) {
+            // Fixed regression budgets for the neutral wallpaper and
+            // default accent, rounded down to two decimal places.
+            const double rest = light ? (active ? 15.68 : 3.07) : (active ? 16.29 : 5.03);
+            const double hover = light ? (active ? 14.46 : 2.83) : (active ? 13.57 : 4.16);
+            for (const auto& reference : { mica, palette }) {
+                QVERIFY(contrast(ink, reference) >= rest);
+                QVERIFY(contrast(ink, hovered(reference, light)) >= hover);
+            }
+        }
+        for (bool expressive : { false, true }) {
+            const QByteArray prefix = QByteArray(expressive ? "controls-variant=expressive\n" : "")
+                + (light ? "light." : "dark.") + (expressive ? "surfaceBase=" : "background=");
+            for (const auto& color :
+                { QColor(light ? "#000000" : "#ffffff"), QColor("#00abcdef"), QColor("#55332211") }) {
+                change(prefix + color.name(QColor::HexArgb).toLatin1() + "\n");
+                QCOMPARE(content(), color);
+                QCOMPARE(bar(), mica);
+            }
+            const QColor good(light ? "#fffeff" : "#080819");
+            change(prefix + good.name().toLatin1() + "\n");
+            QCOMPARE(content(), good);
+            QCOMPARE(bar(), good);
+        }
+        change("controls-variant=expressive\nsurfaceBase=#ff2244\nbackground=#00332211\n");
+        QCOMPARE(content(), QColor("#00332211"));
+        QCOMPARE(bar(), mica);
     }
 
     void rejectsBrokenInheritanceAndRetriesInPlace()
