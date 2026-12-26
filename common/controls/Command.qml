@@ -18,7 +18,7 @@ T.Action {
     function menuEntry(accept, available) {
         const owner = command
         return {
-            key: owner.commandId,
+            commandId: owner.commandId,
             get icon() { return owner?.icon.name ?? "" },
             get text() { return owner?.text ?? "" },
             get shortcut() { return owner?.hint ?? "" },

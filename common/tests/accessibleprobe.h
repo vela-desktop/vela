@@ -12,6 +12,8 @@
 //     compare(state.role, Accessible.CheckBox); verify(state.checked)
 
 #include <QAccessible>
+#include <QCoreApplication>
+#include <QInputMethodEvent>
 #include <QObject>
 #include <QQmlEngine>
 #include <QVariantMap>
@@ -59,6 +61,16 @@ public:
         }
         action->doAction(QAccessibleActionInterface::pressAction());
         return true;
+    }
+
+    /** Deliver synthetic composition without an input method service. */
+    Q_INVOKABLE void compose(QObject* editor, const QString& preedit, const QString& commit = {}) const
+    {
+        QInputMethodEvent event(preedit, {});
+        if (!commit.isEmpty()) {
+            event.setCommitString(commit);
+        }
+        QCoreApplication::sendEvent(editor, &event);
     }
 
     /** Turn accessibility off and on, as a screen reader starting after the program does. */

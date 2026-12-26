@@ -158,6 +158,7 @@ set(VELA_QML_FILES
     qml/TaskbarButton.qml
     qml/TaskbarApps.qml
     qml/StartMenu.qml
+    qml/StartFooter.qml
     qml/GlassEdge.qml
     qml/startkeys.js
     qml/AppTile.qml

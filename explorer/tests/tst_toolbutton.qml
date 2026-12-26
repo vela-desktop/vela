@@ -36,7 +36,7 @@ Item {
         readonly property string second: TestFolder + "/file-001.txt"
 
         function init() {
-            win = createTemporaryObject(filesWindow, null)
+            win = createTemporaryObject(filesWindow, null, { minimumWidth: 300 })
             verify(win)
             win.show()
             win.requestActivate()
@@ -51,10 +51,64 @@ Item {
             asked.clear()
         }
 
+        function cleanup() { Languages.italian(false) }
+
         function checkCopy(path) {
             tryCompare(asked, "count", 1)
             compare(asked.signalArguments[0][0], "copy")
             compare(asked.signalArguments[0][1], [path])
+        }
+
+        function test_overflow_focus_and_command() {
+            const bar = findChild(page, "fileCommands")
+            const more = findChild(bar, "command:more")
+            const details = findChild(bar, "command:details")
+            win.width = 1200
+            tryVerify(() => button.visible)
+            button.forceActiveFocus(Qt.TabFocusReason)
+            verify(button.activeFocus)
+            // Below the normal minimum to force Copy into overflow even
+            // in English. Its position also depends on language and font.
+            win.width = 300
+            tryVerify(() => !button.visible)
+            tryVerify(() => more.activeFocus, 800, "focus follows the relocated action")
+            verify(more.mapToItem(bar, more.width, 0).x < details.x)
+            win.width = 1200
+            tryVerify(() => button.activeFocus, 800, "restore focus")
+            win.width = 300
+            tryVerify(() => more.activeFocus)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => page.menus.isOpen)
+            const panel = page.menus.panels[0]
+            const at = panel.visibleEntries.findIndex(e => e.commandId === "file.copy")
+            verify(at >= 0)
+            compare(panel.currentIndex, at)
+            compare(panel.visibleEntries[at].text, page.copyAction.text)
+            compare(panel.visibleEntries[at].enabled, button.enabled)
+            page.model.select(page.model.indexOf(second))
+            keyClick(Qt.Key_Return)
+            checkCopy(original)
+            page.focusView()
+            win.width = 1200
+            tryVerify(() => button.visible)
+            verify(page.viewFocused)
+        }
+
+        function test_width_and_language() {
+            const bar = findChild(page, "fileCommands")
+            const more = findChild(bar, "command:more")
+            const details = findChild(bar, "command:details")
+            for (const italian of [true, false]) {
+                verify(Languages.italian(italian))
+                for (const width of [640, 740, 800, 1024, 1200, 660]) {
+                    win.width = width
+                    waitForPolish(bar)
+                    tryVerify(() => more.mapToItem(bar, more.width, 0).x < details.x)
+                    const entries = bar.overflowEntries()
+                    for (const b of bar.commands)
+                        compare(entries.some(e => e.commandId === b.commandId), !b.visible, b.commandId)
+                }
+            }
         }
 
         function test_dispatch_data() {

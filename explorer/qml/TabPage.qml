@@ -202,6 +202,9 @@ Item {
         enabled: page.currentView && page.isFolder && folder.selectionCount > 0
         onTriggered: Ops.copy(folder.selectedPaths())
     }
+    function copyEntry(paths) {
+        return copyCommand.menuEntry(() => Ops.copy(paths), () => !!page && paths.length > 0)
+    }
     function cutSelection() { if (folder.selectionCount > 0 && writable) Ops.cut(folder.selectedPaths()) }
     // Resolve the original destination even after navigation. A command
     // can still run there, but may only take the selection of its original
@@ -354,7 +357,8 @@ Item {
         ]
     }
     function viewEntries() {
-        const mode = (text, value, shortcut, icon) => ({ get text() { return text() }, icon: icon, radio: true, checked: viewMode === value, get shortcut() { return shortcut() }, action: () => win.setViewMode(page.location, value) })
+        const directory = page.location
+        const mode = (text, value, shortcut, icon) => ({ get text() { return text() }, icon: icon, radio: true, checked: viewMode === value, get shortcut() { return shortcut() }, action: () => win.setViewMode(directory, value) })
         return [
             mode(() => qsTr("&Large icons"), "large", () => qsTr("Ctrl+Shift+2"), "view-list-icons"),
             mode(() => qsTr("&Medium icons"), "medium", () => qsTr("Ctrl+Shift+3"), "view-list-icons"),
@@ -405,7 +409,7 @@ Item {
         const files = paths.filter(p => !folder.isDirAt(folder.indexOf(p)))
         const entries = [{ iconRow: [
             { key: "file.cut", icon: "edit-cut", get text() { return qsTr("Cut") }, action: () => Ops.cut(paths) },
-            copyCommand.menuEntry(() => Ops.copy(paths), () => !!page && paths.length > 0),
+            Object.assign(copyEntry(paths), { key: "file.copy" }),
             { key: "file.rename", icon: "edit-rename", get text() { return qsTr("Rename") }, enabled: single !== "", action: () => page.renamingPath = single },
             { key: "file.share", icon: "document-share", get text() { return qsTr("Share") }, enabled: files.length > 0, action: () => Ops.share(files) },
             { key: "file.delete", icon: "edit-delete", get text() { return qsTr("Delete") }, action: () => Ops.trash(paths) }

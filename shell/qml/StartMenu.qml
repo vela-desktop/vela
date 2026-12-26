@@ -132,35 +132,40 @@ Window {
     // Room between the avatar and Power, for the name and the shortcuts
     // (40 each, 4 apart).
     readonly property real footerRoom: footer.width - 32 - 32 - 12 - 24 - 40 - 8
-    readonly property int shortcutsShown: {
-        const n = shortcutsAvailable.length
-        return n * 44 <= footerRoom ? n : Math.max(0, Math.floor((footerRoom - 44) / 44))
+    StartFooter {
+        id: footerCommands
+        editor: search
+        availableWidth: root.footerRoom
+        shortcuts: root.shortcutsAvailable
+        onOpenShortcut: id => root.openShortcut(id)
+        onOpenMore: id => root.openMoreShortcuts(id)
+        onPowerRequested: powerButton.menuOpen = !powerButton.menuOpen
+        onItemsChanged: Qt.callLater(root.footerChanged)
     }
-    readonly property bool overflowShown: shortcutsShown < shortcutsAvailable.length
+    readonly property int shortcutsShown: footerCommands.shown
+    readonly property bool overflowShown: footerCommands.overflow
     readonly property real nameWidth: Math.max(0, footerRoom - (shortcutsShown + (overflowShown ? 1 : 0)) * 44 - 4)
-    // The footer's items for the keyboard: the shortcuts shown, "…", Power.
-    readonly property var footerItems: {
-        const out = []
-        for (let i = 0; i < shortcutsShown; ++i) {
-            const s = shortcutsAvailable[i]
-            out.push({ name: s.name, activate: () => root.openShortcut(s.id) })
-        }
-        if (overflowShown) {
-            out.push({ name: qsTr("More shortcuts"), activate: () => root.openMoreShortcuts() })
-        }
-        out.push({ name: qsTr("Power"), activate: () => { powerButton.menuOpen = !powerButton.menuOpen } })
-        return out
+    readonly property var footerItems: footerCommands.items
+
+    function footerChanged() {
+        if (part !== "footer")
+            return
+        if (footerSelection < 0)
+            select("search", 0)
+        else
+            announceSelection()
     }
     function openShortcut(id) {
         if (System.openStartShortcut(id)) {
             close()
         }
     }
-    function openMoreShortcuts() {
+    function openMoreShortcuts(initialCommand) {
         const p = screenPoint(moreShortcuts, 0, 0)
-        Menus.open(shortcutsAvailable.slice(shortcutsShown).map(s => ({
-            text: s.name.replace(/&/g, "&&"), icon: s.icon, action: () => root.openShortcut(s.id)
-        })), p.x, p.y, { screen: root.screen ? root.screen.name : Shell.primaryScreen })
+        Menus.open(footerCommands.entries(), p.x, p.y, {
+            screen: root.screen ? root.screen.name : Shell.primaryScreen,
+            keyboard: !!initialCommand, initialCommand: initialCommand
+        })
     }
 
     // The Power menu with the keyboard: the arrows through its entries,
@@ -221,7 +226,7 @@ Window {
     // a key moves it; among the results at once, on the first.
     property string part: "search"
     property int pinnedSelection: -1
-    property int footerSelection: -1
+    readonly property int footerSelection: footerCommands.currentIndex
     property bool selecting: false
     readonly property bool selectionShown: selecting || part === "results"
     onPinnedChanged: {
@@ -419,7 +424,7 @@ Window {
     function resetSelection() {
         part = searching ? "results" : "search"
         pinnedSelection = -1
-        footerSelection = -1
+        footerCommands.select(-1)
         selecting = false
         grid.currentIndex = 0
         grid.positionViewAtBeginning()
@@ -460,7 +465,7 @@ Window {
         part = to
         selecting = to !== "search"
         pinnedSelection = to === "pins" ? index : -1
-        footerSelection = to === "footer" ? index : -1
+        footerCommands.select(to === "footer" ? index : -1)
         if (to === "pins") {
             revealPin(index)
         } else if (to === "list") {
@@ -504,10 +509,8 @@ Window {
             index = results.currentIndex
             count = results.count
         } else if (part === "footer" && footerSelection >= 0) {
-            name = footerItems[footerSelection].name
-            kind = qsTr("button")
-            index = footerSelection
-            count = footerItems.length
+            announce(footerCommands.announcement)
+            return
         }
         if (name !== "") {
             announce(qsTr("%1, %2, %3 of %4").arg(name).arg(kind).arg(index + 1).arg(count))
@@ -526,7 +529,7 @@ Window {
                 activateResult(results.currentIndex)
             }
         } else if (part === "footer" && footerSelection >= 0) {
-            footerItems[footerSelection].activate()
+            footerCommands.activate()
         }
     }
 
@@ -604,12 +607,12 @@ Window {
             return
         case Qt.Key_Return:
         case Qt.Key_Enter:
-            activateSelection()
+            if (!event.isAutoRepeat) activateSelection()
             event.accepted = true
             return
         case Qt.Key_Space:
             if (noText && part !== "search") {
-                activateSelection()
+                if (!event.isAutoRepeat) activateSelection()
                 event.accepted = true
             }
             return

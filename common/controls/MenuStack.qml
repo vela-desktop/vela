@@ -124,7 +124,12 @@ Item {
             }
         })
         if (selectFirst) {
-            panel.move(1)
+            const requested = level === 0 && options.initialCommand
+                ? MenuFilter.uniqueIndex(panel.visibleEntries, options.initialCommand) : -1
+            if (requested >= 0 && panel.selectable(panel.visibleEntries[requested]))
+                panel.currentIndex = requested
+            else
+                panel.move(1)
         }
         panels.push(panel)
         panel.areaChanged.connect(updateAreas)

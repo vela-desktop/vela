@@ -113,6 +113,10 @@
         <source>Details pane (Alt+Shift+P)</source>
         <translation>Riquadro dettagli (Alt+Maiusc+P)</translation>
     </message>
+    <message>
+        <source>Paste</source>
+        <translation>Incolla</translation>
+    </message>
 </context>
 <context>
     <name>Desktop</name>
