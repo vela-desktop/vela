@@ -43,6 +43,8 @@
 // --transient-delay MS: after the parent maps, opens another xdg_toplevel
 // with xdg_toplevel.set_parent; used by multi-output functional tests.
 // --transient-maximized: initially maximizes that child.
+// --foreign PATH: read xdg-foreign commands from this FIFO, one per line.
+// --parent HANDLE: import an xdg-foreign parent before the initial commit.
 // --transient-sizes PATH: for each line "WIDTH HEIGHT" in this FIFO, that child
 // takes the size on its own, as when an app unfolds a dialog. "fullscreen": it
 // asks for that.
@@ -86,6 +88,7 @@
 #include <time.h>
 #include <wayland-client.h>
 
+#include "pattern-foreign.h"
 #include "ext-background-effect-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "pointer-constraints-unstable-v1-client-protocol.h"
@@ -154,7 +157,9 @@ static struct transient_window transientWindows[3] = {
 };
 static int transientDelayMs = -1;
 static int transientMaximized;
-static int transientSizes = -1; // the FIFO of --transient-sizes
+static int commands = -1; // --transient-sizes or --foreign
+static int foreign;
+static const char *parentHandle;
 static int transientSiblings;
 static int transientNested; // how many, each a dialog of the one before
 static int fullscreenParent;
@@ -349,6 +354,9 @@ static const struct wl_seat_listener seatListener = { .capabilities = onSeatCapa
 
 static void onGlobal(void* data, struct wl_registry* registry, uint32_t name, const char* interface, uint32_t version)
 {
+    if (foreign || parentHandle) {
+        foreign_bind(registry, name, interface);
+    }
     if ((logPointer || logKeys) && !seat && !strcmp(interface, wl_seat_interface.name)) {
         // Version 1: no pointer frames nor key repeat info to answer.
         seat = wl_registry_bind(registry, name, &wl_seat_interface, 1);
@@ -591,7 +599,7 @@ static const struct xdg_toplevel_listener transientToplevelListener = {
     .close = onTransientClose,
 };
 
-// Waits for the compositor or a line of --transient-sizes, whichever is first.
+// Wait for the compositor or a command from the test driver.
 static int dispatchOrResize(struct wl_display *display)
 {
     while (wl_display_prepare_read(display) != 0) {
@@ -600,24 +608,28 @@ static int dispatchOrResize(struct wl_display *display)
         }
     }
     wl_display_flush(display);
-    struct pollfd ready[] = { { wl_display_get_fd(display), POLLIN, 0 }, { transientSizes, POLLIN, 0 } };
+    struct pollfd ready[] = { { wl_display_get_fd(display), POLLIN, 0 }, { commands, POLLIN, 0 } };
     if (poll(ready, 2, -1) < 0 || !ready[0].revents) {
         wl_display_cancel_read(display);
     } else if (wl_display_read_events(display) == -1) {
         return -1;
     }
-    static char line[32];
+    static char line[512];
     static size_t length;
     struct transient_window *window = &transientWindows[0];
     char c;
-    if (ready[1].revents && read(transientSizes, &c, 1) == 1) {
+    if (ready[1].revents && read(commands, &c, 1) == 1) {
         if (c != '\n') {
             line[length] = c;
             length += length < sizeof(line) - 1;
         } else {
             line[length] = '\0';
             length = 0;
-            if (window->toplevel && !strcmp(line, "fullscreen")) {
+            if (foreign) {
+                if (!foreign_command(display, surface, line)) {
+                    return -1;
+                }
+            } else if (window->toplevel && !strcmp(line, "fullscreen")) {
                 xdg_toplevel_set_fullscreen(window->toplevel, NULL);
             } else if (window->surface && sscanf(line, "%d %d", &window->width, &window->height) == 2) {
                 drawTransient(window);
@@ -787,11 +799,14 @@ int main(int argc, char** argv)
             }
         } else if (!strcmp(argv[arg], "--transient-maximized")) {
             transientMaximized = 1;
-        } else if (!strcmp(argv[arg], "--transient-sizes") && arg + 1 < argc) {
+        } else if (!strcmp(argv[arg], "--parent") && arg + 1 < argc) {
+            parentHandle = argv[++arg];
+        } else if ((!strcmp(argv[arg], "--transient-sizes") || !strcmp(argv[arg], "--foreign")) && arg + 1 < argc) {
+            foreign = !strcmp(argv[arg], "--foreign");
             // For writing too: no end of file when a writer closes it.
-            transientSizes = open(argv[++arg], O_RDWR | O_CLOEXEC);
-            if (transientSizes < 0) {
-                perror("vela-pattern: transient sizes");
+            commands = open(argv[++arg], O_RDWR | O_CLOEXEC);
+            if (commands < 0) {
+                perror("vela-pattern: command FIFO");
                 return 1;
             }
         } else if (!strcmp(argv[arg], "--transient-siblings")) {
@@ -868,6 +883,10 @@ int main(int argc, char** argv)
     }
     toplevel = xdg_surface_get_toplevel(xdgSurface);
     xdg_toplevel_add_listener(toplevel, &toplevelListener, NULL);
+    if (parentHandle && !foreign_parent(surface, parentHandle)) {
+        fprintf(stderr, "vela-pattern: missing xdg-foreign importer\n");
+        return 1;
+    }
     xdg_toplevel_set_title(toplevel, title);
     xdg_toplevel_set_app_id(toplevel, appId);
     if (fixedSize) {
@@ -890,7 +909,7 @@ int main(int argc, char** argv)
     }
     wl_surface_commit(surface);
 
-    while (running && (transientSizes >= 0 ? dispatchOrResize(display) : wl_display_dispatch(display)) != -1) {
+    while (running && (commands >= 0 ? dispatchOrResize(display) : wl_display_dispatch(display)) != -1) {
         if (cycleAppIds > 0 && configured) {
             for (int i = 0; i < cycleAppIds; ++i) {
                 char cycled[64];

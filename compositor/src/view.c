@@ -45,6 +45,10 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
+#include <wlr/types/wlr_xdg_dialog_v1.h>
+#include <wlr/types/wlr_xdg_foreign_registry.h>
+#include <wlr/types/wlr_xdg_foreign_v1.h>
+#include <wlr/types/wlr_xdg_foreign_v2.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/edges.h>
 #include <wlr/util/log.h>
@@ -1760,6 +1764,13 @@ void vela_view_mapped(struct vela_view *view)
     if (view->xdg) {
         vela_view_update_decoration(view); // the bar is part of the frame to place
     }
+    // A cross-client parent can only be set by importing an export.
+    // Resolve this once at map. A late association affects stacking but
+    // must not move a window the user may already have positioned.
+    struct vela_view *imported = mapped_xdg_parent(view);
+    if (imported && wl_resource_get_client(imported->xdg->resource) == wl_resource_get_client(view->xdg->resource)) {
+        imported = NULL;
+    }
     // Initial configure and map must agree on the selected output.
     struct vela_output *output = initial_output(view);
     view->initial_output_name[0] = '\0';
@@ -1780,8 +1791,12 @@ void vela_view_mapped(struct vela_view *view)
         if (frame.width < geometry.width || frame.height < geometry.height) {
             vela_view_configure_size(view, frame.width, frame.height);
         }
-        view->target_x = area.x + (area.width - frame.width) / 2 - geometry.x;
-        view->target_y = area.y + (area.height - frame.height) / 2 - geometry.y;
+        const struct wlr_box anchor = imported && !imported->minimized ? vela_view_frame_box(imported) : area;
+        frame.x = anchor.x + (anchor.width - frame.width) / 2;
+        frame.y = anchor.y + (anchor.height - frame.height) / 2;
+        frame = vela_output_fit(output, frame);
+        view->target_x = frame.x - geometry.x;
+        view->target_y = frame.y - geometry.y;
     }
     // Focus/restack must test the real output, not the default (0, 0)
     // position before the opening animation starts.
@@ -1803,6 +1818,10 @@ void vela_view_mapped(struct vela_view *view)
     view->taskbar_output = vela_view_output(view);
     if (vela_view_stays_below(view)) {
         vela_view_keep_below(view); // no keyboard either: it is a backdrop
+    } else if (imported && !vela_view_on_current_workspace(view)) {
+        // An exported handle establishes a parent, not a request from the
+        // user to switch desktops. Keep the dialog with its caller.
+        vela_view_set_attention(view, true);
     } else {
         vela_focus_new_view(server, view);
     }
@@ -2230,6 +2249,14 @@ void vela_views_init(struct vela_server *server)
     }
     server->xdg_shell = VELA_MUST(wlr_xdg_shell_create(display, 5));
     vela_listen(&server->xdg_shell->events.new_toplevel, &server->new_toplevel, handle_new_toplevel);
+
+    // GTK and Qt can export different versions. A single registry lets a
+    // v2 portal import either handle. wlroots owns the parent relationship
+    // and retires it when the export, import or child disappears.
+    struct wlr_xdg_foreign_registry *registry = VELA_MUST(wlr_xdg_foreign_registry_create(display));
+    VELA_MUST(wlr_xdg_foreign_v1_create(display, registry));
+    VELA_MUST(wlr_xdg_foreign_v2_create(display, registry));
+    VELA_MUST(wlr_xdg_wm_dialog_v1_create(display, 1));
 
     // The window list for the taskbar, with activate/minimize/close.
     server->foreign_toplevels = VELA_MUST(wlr_foreign_toplevel_manager_v1_create(display));
