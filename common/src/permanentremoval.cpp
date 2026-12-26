@@ -718,10 +718,18 @@ QList<Target> binTargets(const QStringList& paths, const QVariant& snapshot, boo
     return plan.targets;
 }
 
-bool current(const Target& source)
+bool BinBatch::current(const Target& source) const
 {
-    return source.identity.valid() && source.identity == identify(source.path)
+    return approved(source, identify(source.path))
         && (!source.record || (source.record->valid() && *source.record == trashRecord(source.path)));
+}
+
+void BinBatch::unlinked(const Target& source, int pin, quint64 change)
+{
+    const auto now = identify(pin, source.identity.parent);
+    if (now.valid() && now.item == source.identity.item && now.change == change) {
+        rememberLink(source, now);
+    }
 }
 
 bool removeRecord(const Target& source)
@@ -807,7 +815,7 @@ BinBatch::Move BinBatch::restore(const Target& source, const QString& destinatio
         return Failed;
     }
     rememberLink(source, placed);
-    return !source.record || removeRecord(source) ? Moved : Failed;
+    return !source.record || removeRecord(source) ? Moved : RecordKept;
 }
 
 Plan trashContents(const QString& trashBase)

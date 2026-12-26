@@ -396,7 +396,7 @@ struct CleanupFolders {
 };
 
 bool removeCopiedSources(const QList<CopiedSource>& entries, const QString& destination, dev_t syncDevice,
-    const std::atomic_bool& stop, bool contentsVerified)
+    const std::atomic_bool& stop, bool contentsVerified, const auto& sharedRoot)
 {
     const auto target = QFile::encodeName(destination);
     // Exchanges already checked the bytes before discarding the old item.
@@ -445,6 +445,9 @@ bool removeCopiedSources(const QList<CopiedSource>& entries, const QString& dest
             if (::fstat(fd, &st) != 0 || st.st_dev != it->device || st.st_ino != it->inode
                 || st.st_nlink != expected.count - 1) {
                 return false;
+            }
+            if (it->path == entries.first().path) {
+                sharedRoot(fd, quint64(st.st_ctim.tv_sec) * 1000000000U + st.st_ctim.tv_nsec);
             }
             unlinked.insert(key, { st.st_ctim, st.st_nlink });
         }
@@ -563,8 +566,12 @@ QString archiveMemberArgument(const QString& name)
 
 } // namespace
 
-QString trashOriginalLocation(const QString& trashedPath)
+QString trashOriginalLocation(const QString& trashedPath, vela::files::removal::Identity* observed)
 {
+    using namespace vela::files::removal;
+    if (observed) {
+        *observed = {};
+    }
     const QFileInfo trashedInfo(trashedPath);
     const QString trashBase = trashDir();
     // A nested search result shares its top-level folder's record.
@@ -572,11 +579,30 @@ QString trashOriginalLocation(const QString& trashedPath)
     if (trashedInfo.absolutePath() != trashBase + QStringLiteral("/files")) {
         return {};
     }
-    QFile info(trashBase + QStringLiteral("/info/") + trashedInfo.fileName() + QStringLiteral(".trashinfo"));
-    if (!info.open(QIODevice::ReadOnly)) {
+    const auto path = trashBase + QStringLiteral("/info/") + trashedInfo.fileName() + QStringLiteral(".trashinfo");
+    const auto file = QFile::encodeName(path);
+    const int fd = ::open(file.constData(), O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_RDONLY | O_NOCTTY);
+    if (fd < 0) {
         return {};
     }
-    for (const QByteArray& line : info.readAll().split('\n')) {
+    const auto closeRecord = qScopeGuard([fd] { ::close(fd); });
+    const auto before = identify(path);
+    struct stat record { };
+    constexpr int limit = 64 * 1024;
+    QFile info;
+    if (!before.valid() || before != identify(fd, before.parent) || ::fstat(fd, &record) != 0
+        || !S_ISREG(record.st_mode) || record.st_size > limit || !info.open(fd, QIODevice::ReadOnly)) {
+        return {};
+    }
+    const auto contents = info.read(limit + 1);
+    if (contents.size() != record.st_size || contents.size() > limit || before != identify(fd, before.parent)
+        || before != identify(path)) {
+        return {};
+    }
+    if (observed) {
+        *observed = before;
+    }
+    for (const QByteArray& line : contents.split('\n')) {
         if (line.startsWith("Path=")) {
             const QString decoded = QUrl::fromPercentEncoding(line.mid(5).trimmed());
             if (decoded.isEmpty() || decoded.startsWith(u'/')) {
@@ -1654,7 +1680,10 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
             if (transfer.move) {
                 const QByteArray path = QFile::encodeName(from);
                 struct stat st { };
-                if (::lstat(path.constData(), &st) != 0) {
+                if (::lstat(path.constData(), &st) != 0
+                    || (transfer.returning && copiedSources.isEmpty()
+                        && (st.st_ino != transfer.returning->target.identity.item.inode
+                            || !transfer.returning->current()))) {
                     error = QCoreApplication::translate("Files", "Couldn't read %1").arg(from);
                     return false;
                 }
@@ -1998,7 +2027,7 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                 error = QCoreApplication::translate("Files", "Couldn't write to %1").arg(transfer.directory);
                 break;
             }
-            if (transfer.returning && !vela::files::removal::current(*transfer.returning)) {
+            if (transfer.returning && !transfer.returning->current()) {
                 error =
                     QCoreApplication::translate("Files", "Couldn't restore \"%1\".").arg(QFileInfo(source).fileName());
                 break;
@@ -2258,10 +2287,15 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                     break;
                 }
                 QString recovery;
-                if (!transfer.destination->matches()
-                    || !(linkedMove
-                            ? linkedMove->finish(copiedSources.first(), destination, job->cancelled, recovery)
-                            : removeCopiedSources(copiedSources, destination, syncDevice, job->cancelled, synced))) {
+                const auto sharedRoot = [&](int fd, quint64 change) {
+                    if (transfer.returning) {
+                        transfer.returning->batch->unlinked(transfer.returning->target, fd, change);
+                    }
+                };
+                if (!transfer.destination->matches() || (transfer.returning && !transfer.returning->current())
+                    || !(linkedMove ? linkedMove->finish(copiedSources.first(), destination, job->cancelled, recovery)
+                                    : removeCopiedSources(copiedSources, destination, syncDevice, job->cancelled,
+                                          synced, sharedRoot))) {
                     error = QCoreApplication::translate("Files", "Copied %1, but couldn't remove the source %2")
                                 .arg(destination, source);
                     if (!recovery.isEmpty()) {
@@ -2321,7 +2355,8 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
         }
         const bool restored = transfer.returning && !step.moves.isEmpty();
         const bool cancelled = job->cancelled && !restored;
-        if (restored && transfer.returning->record && !vela::files::removal::removeRecord(*transfer.returning)) {
+        if (restored && transfer.returning->target.record
+            && !vela::files::removal::removeRecord(transfer.returning->target)) {
             error = QCoreApplication::translate("Files", "Restored %1, but couldn't remove its Recycle Bin record.")
                         .arg(firstArrived);
         }
@@ -2970,17 +3005,15 @@ void FileOps::restoreFromTrash(const QStringList& paths, const QVariant& snapsho
     ++m_pendingCommands;
     m_metadataPool.start([self, targets] {
         using namespace vela::files::removal;
-        BinBatch batch;
+        auto batch = std::make_shared<BinBatch>();
         QList<Transfer> crossDevice;
         QStringList failures;
+        QStringList warnings;
         for (const auto& source : targets) {
             const auto& path = source.path;
-            if (!source.record || !source.record->valid() || *source.record != trashRecord(path)) {
-                failures.append(QFileInfo(path).fileName());
-                continue;
-            }
-            const QString original = trashOriginalLocation(path);
-            if (original.isEmpty() || *source.record != trashRecord(path)) {
+            Identity observed;
+            const QString original = trashOriginalLocation(path, &observed);
+            if (original.isEmpty() || !source.record || *source.record != observed || !batch->current(source)) {
                 failures.append(QFileInfo(path).fileName());
                 continue;
             }
@@ -2989,18 +3022,22 @@ void FileOps::restoreFromTrash(const QStringList& paths, const QVariant& snapsho
             const auto folder = std::make_shared<Destination>(target.absolutePath());
             const QString destination =
                 QDir(target.absolutePath()).filePath(uniqueNameIn(target.absolutePath(), target.fileName()));
-            const auto result = batch.restore(source, destination, folder->fd);
+            const auto result = batch->restore(source, destination, folder->fd);
             if (result == BinBatch::Moved) {
                 continue;
             }
-            if (result == BinBatch::OtherMount) {
+            if (result == BinBatch::RecordKept) {
+                warnings.append(
+                    QCoreApplication::translate("Files", "Restored %1, but couldn't remove its Recycle Bin record.")
+                        .arg(destination));
+            } else if (result == BinBatch::OtherMount) {
                 Transfer fallback;
                 fallback.sources = { path };
                 fallback.directory = target.absolutePath();
                 fallback.destination = folder;
                 fallback.move = true;
                 fallback.recordUndo = false;
-                fallback.returning = source;
+                fallback.returning = Returning { source, batch };
                 // The entry in Trash/files may carry a suffix that keeps
                 // duplicates apart: it comes back as the name it had.
                 fallback.targetName = target.fileName();
@@ -3011,7 +3048,7 @@ void FileOps::restoreFromTrash(const QStringList& paths, const QVariant& snapsho
         }
         QMetaObject::invokeMethod(
             qApp,
-            [self, crossDevice, failures] {
+            [self, crossDevice, failures, warnings]() mutable {
                 if (!self) {
                     return;
                 }
@@ -3021,9 +3058,12 @@ void FileOps::restoreFromTrash(const QStringList& paths, const QVariant& snapsho
                 --self->m_pendingCommands;
                 emit self->jobsChanged();
                 if (!failures.isEmpty()) {
-                    emit self->failed(failures.size() == 1
+                    warnings.append(failures.size() == 1
                             ? QCoreApplication::translate("Files", "Couldn't restore \"%1\".").arg(failures.first())
                             : QCoreApplication::translate("Files", "Couldn't restore %1 items.").arg(failures.size()));
+                }
+                if (!warnings.isEmpty()) {
+                    emit self->failed(warnings.join(u'\n'));
                 }
             },
             Qt::QueuedConnection);
@@ -3367,7 +3407,7 @@ void FileOps::applyUndo(std::shared_ptr<const UndoStep> result)
             const auto item = publication(path);
             return !key.isEmpty() && key == item.undo ? item.identity : Identity {};
         };
-        BinBatch batch;
+        auto batch = std::make_shared<BinBatch>();
         QList<Transfer> crossDevice;
         int failedCount = 0;
         for (const auto& [current, original] : step.moves) {
@@ -3379,7 +3419,7 @@ void FileOps::applyUndo(std::shared_ptr<const UndoStep> result)
             const QFileInfo info(original);
             QDir().mkpath(info.absolutePath());
             const auto folder = std::make_shared<Destination>(info.absolutePath());
-            const auto moved = batch.restore(source, original, folder->fd);
+            const auto moved = batch->restore(source, original, folder->fd);
             if (moved == BinBatch::OtherMount) {
                 Transfer fallback;
                 fallback.sources = { current };
@@ -3387,7 +3427,7 @@ void FileOps::applyUndo(std::shared_ptr<const UndoStep> result)
                 fallback.destination = folder;
                 fallback.move = true;
                 fallback.recordUndo = false;
-                fallback.returning = source;
+                fallback.returning = Returning { source, batch };
                 fallback.targetName = info.fileName();
                 crossDevice.append(fallback);
             } else if (moved != BinBatch::Moved) {
@@ -3407,7 +3447,7 @@ void FileOps::applyUndo(std::shared_ptr<const UndoStep> result)
             const QString inTrash = step.trashed.at(i);
             const QString original = step.originals.at(i);
             Target source { inTrash, captured(inTrash), false, step.records.value(inTrash) };
-            if (batch.restore(source, original) != BinBatch::Moved) {
+            if (batch->restore(source, original) != BinBatch::Moved) {
                 ++failedCount;
             }
         }

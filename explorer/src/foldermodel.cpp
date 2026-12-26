@@ -74,10 +74,10 @@ public:
         vela::files::removal::Listing metadata;
         e.identity = vela::files::removal::identify(e.path, parent, &metadata);
         if (inTrash) {
-            const QString original = trashOriginalLocation(e.path);
+            vela::files::removal::Identity record;
+            const QString original = trashOriginalLocation(e.path, &record);
             e.trash = std::make_shared<FolderModel::TrashInfo>(
-                FolderModel::TrashInfo { original.isEmpty() ? QString() : QFileInfo(original).absolutePath(),
-                    vela::files::removal::trashRecord(e.path) });
+                FolderModel::TrashInfo { original.isEmpty() ? QString() : QFileInfo(original).absolutePath(), record });
         }
         e.hidden = e.name.startsWith(u'.');
         // Use the no-follow stat already made for the entry. Only links

@@ -240,7 +240,7 @@ public:
         using namespace vela::files::removal;
         const auto targets = binTargets(paths, snapshot, false);
         for (const auto& target : targets) {
-            if (current(target)) {
+            if (BinBatch().current(target)) {
                 emit asked(QStringLiteral("trash"), { target.path });
             }
         }

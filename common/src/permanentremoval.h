@@ -102,7 +102,6 @@ Identity identify(const QString& path);
 // The payload and its .trashinfo form one choice. Keep the pair
 // across both worker queues and the interval before Undo.
 QList<Target> binTargets(const QStringList& paths, const QVariant& snapshot, bool restore);
-bool current(const Target& source);
 bool removeRecord(const Target& source);
 struct BinEntry {
     QString path;
@@ -112,7 +111,9 @@ struct BinEntry {
 class BinBatch {
 public:
     std::optional<BinEntry> trash(const Target& source);
-    enum Move { Moved, OtherMount, Failed };
+    bool current(const Target& source) const;
+    void unlinked(const Target& source, int pin, quint64 change);
+    enum Move { Moved, RecordKept, OtherMount, Failed };
     Move restore(const Target& source, const QString& destination, int parent = -1);
 
 private:

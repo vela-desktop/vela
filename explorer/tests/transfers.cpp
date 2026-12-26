@@ -4460,6 +4460,109 @@ private slots:
         QCOMPARE(dropActionForModifiers(Qt::AltModifier), 0);
     }
 
+    void skipSpecialRecords()
+    {
+        QTemporaryDir xdg;
+        const QByteArray previous = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] { qputenv("XDG_DATA_HOME", previous); });
+        qputenv("XDG_DATA_HOME", xdg.path().toUtf8());
+        const auto item = xdg.filePath("Trash/files/value");
+        const auto record = xdg.filePath("Trash/info/value.trashinfo");
+        write(item, "a");
+        write(record, "[Trash Info]\nPath=/other\n#" + QByteArray(65536, 'x'));
+        QVERIFY(m_ops->originalLocation(item).isEmpty());
+        QVERIFY(QFile::remove(record));
+        QVERIFY(::mkfifo(QFile::encodeName(record).constData(), 0600) == 0);
+        QVERIFY(m_ops->originalLocation(item).isEmpty());
+    }
+
+    void restorePublication_data()
+    {
+        QTest::addColumn<QString>("what");
+        for (auto what : { "cross-links", "cross-payload", "cross-metadata", "record-link", "record-cleanup" }) {
+            QTest::newRow(what) << QString::fromLatin1(what);
+        }
+    }
+
+    void restorePublication()
+    {
+        QFETCH(QString, what);
+        QTemporaryDir xdg;
+        QTemporaryDir remote(QStringLiteral("/dev/shm/vela-restore-XXXXXX"));
+        const QByteArray previous = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] { qputenv("XDG_DATA_HOME", previous); });
+        qputenv("XDG_DATA_HOME", xdg.path().toUtf8());
+        const bool cross = what.startsWith("cross-");
+        if (cross
+            && (!remote.isValid()
+                || vela::files::removal::directoryObject(xdg.path()).device
+                    == vela::files::removal::directoryObject(remote.path()).device)) {
+            QSKIP("requires two filesystems");
+        }
+        const auto item = xdg.filePath("Trash/files/payload");
+        const auto record = xdg.filePath("Trash/info/payload.trashinfo");
+        const auto output = (cross ? remote : xdg).filePath("result.txt");
+        const auto info = [](const QString& name) {
+            return "[Trash Info]\nPath=" + QUrl::toPercentEncoding(name, "/") + "\n";
+        };
+        write(item, "original");
+        write(record, info(output));
+        QStringList selected { item };
+        const auto other = item + "-two";
+        const auto second = xdg.filePath("Trash/info/payload-two.trashinfo");
+        const auto later = xdg.filePath("new");
+        if (what == "cross-links") {
+            QVERIFY(::link(QFile::encodeName(item).constData(), QFile::encodeName(other).constData()) == 0);
+            write(second, info(output + ".second"));
+            selected.append(other);
+        } else if (what == "cross-payload") {
+            write(later, "replacement");
+            fault.oldLookup = QFile::encodeName(item);
+            fault.lookupCountdown = 3; // size estimate, move check, first copied source
+            fault.substituteDirectory = QFile::encodeName(later);
+        } else if (what == "cross-metadata") {
+            write(later, info(output + ".second"));
+            fault.onSync = [later, record] {
+                return __real_rename(QFile::encodeName(later).constData(), QFile::encodeName(record).constData()) == 0;
+            };
+        } else if (what == "record-link") {
+            QVERIFY(QFile::rename(record, later));
+            QVERIFY(QFile::link(later, record));
+        } else {
+            write(xdg.filePath("vela-files"), "not a directory");
+            write(output, "already here");
+        }
+
+        QSignalSpy failed(m_ops, &FileOps::failed);
+        m_ops->restoreFromTrash(selected);
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        if (what == "cross-links") {
+            QCOMPARE(read(output), QByteArray("original"));
+            QCOMPARE(read(output + ".second"), QByteArray("original"));
+            for (const auto& path : { item, other, record, second }) {
+                QVERIFY(!QFileInfo::exists(path));
+            }
+        } else if (what == "cross-payload") {
+            QVERIFY(fault.inserted);
+            QCOMPARE(read(item), QByteArray("replacement"));
+            QVERIFY(!QFileInfo::exists(output));
+        } else if (what == "cross-metadata") {
+            QVERIFY(fault.inserted);
+            QCOMPARE(read(record), info(output + ".second"));
+            QCOMPARE(read(item), QByteArray("original"));
+        } else if (what == "record-link") {
+            QCOMPARE(read(item), QByteArray("original"));
+            QVERIFY(!QFileInfo::exists(output));
+            QVERIFY(QFileInfo(record).isSymLink());
+        } else {
+            const auto placed = xdg.filePath("result (2).txt");
+            QCOMPARE(read(placed), QByteArray("original"));
+            QCOMPARE(read(record), info(output));
+            QCOMPARE(failed.size(), 1);
+            QVERIFY(failed.first().first().toString().contains(placed));
+        }
+    }
+
     void queuedBinCommand_data()
     {
         QTest::addColumn<QString>("what");

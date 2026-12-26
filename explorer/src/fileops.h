@@ -198,6 +198,13 @@ private:
         bool operator==(const Conflict&) const = default;
     };
     struct Destination;
+    struct Returning {
+        vela::files::removal::Target target;
+        // The metadata worker hands the batch off to one serial restore
+        // queue. Siblings can share a new ctime after a successful unlink.
+        std::shared_ptr<vela::files::removal::BinBatch> batch;
+        bool current() const { return batch->current(target); }
+    };
     struct Transfer {
         QStringList sources;
         QString directory;
@@ -206,7 +213,7 @@ private:
         bool fromDesktop = false;
         std::optional<quint64> cutRevision;
         bool recordUndo = true;
-        std::optional<vela::files::removal::Target> returning;
+        std::optional<Returning> returning;
         // With a single source: its name at the destination (Restore and
         // Undo bring an item back under its original name).
         QString targetName;
@@ -268,4 +275,4 @@ qint64 transferWorkUnits(const QString& source);
 int dropActionForModifiers(Qt::KeyboardModifiers modifiers);
 
 // Original path recorded in a FreeDesktop .trashinfo entry, or empty if unavailable.
-QString trashOriginalLocation(const QString& trashedPath);
+QString trashOriginalLocation(const QString& trashedPath, vela::files::removal::Identity* observed = nullptr);
