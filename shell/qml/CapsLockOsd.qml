@@ -21,7 +21,8 @@ Window {
     // The pill with room for its shadow around it, cut where the window
     // meets the taskbar: the pill rests 12 units from it (VolumeOsd.qml).
     readonly property real room: shadow.reach
-    readonly property bool fromTop: Styles.taskbar.position === "top"
+    property QtObject barStyle: Styles.taskbar
+    readonly property bool fromTop: barStyle.position === "top"
     width: room + motion.width + room
     height: room + motion.height + 12
     color: "transparent"

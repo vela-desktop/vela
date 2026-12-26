@@ -5,6 +5,7 @@ import QtQuick
 import QtTest
 import Vela.Bluetooth
 import Vela.Controls
+import Vela.Shell.Test as ShellTest
 import "../qml"
 
 // Quick settings' paired devices (docs/bluetooth.md §9.2): connected first,
@@ -18,6 +19,7 @@ Item {
 
     BluetoothDevices {
         id: list
+        style: ShellTest.Styles.quickSettings
         width: 328
     }
 

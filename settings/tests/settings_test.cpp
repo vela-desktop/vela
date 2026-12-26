@@ -12,6 +12,7 @@
 
 #include "accessibleprobe.h"
 #include "controls.h"
+#include "iconprovider.h"
 #include "quicktest.h"
 
 #include <QAccessible>
@@ -34,6 +35,7 @@ public slots:
         QAccessible::setActive(true);
         vela::test::AccessibleProbe::install();
         vela::controls::install(*engine, Appearance::Mode::Apps);
+        engine->addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
         qmlRegisterSingletonType(QUrl::fromLocalFile(QStringLiteral(FAKE_BLUETOOTH)), "Vela.Bluetooth", 1, 0,
             "Bluetooth");
         qmlRegisterSingletonType(QUrl::fromLocalFile(QStringLiteral(FAKE_UPDATES)), "Vela.Updates", 1, 0, "Updates");

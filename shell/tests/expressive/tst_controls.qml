@@ -4,6 +4,7 @@
 import QtQuick
 import QtTest
 import Vela.Controls
+import Vela.Shell.Test as ShellTest
 import "../../qml"
 import "../../../common/tests/colors.js" as Colors
 
@@ -23,7 +24,7 @@ Item {
     TaskbarButton { id: taskButton; x: 450; y: 20; running: true }
     DesktopOsd { id: desktopOsd }
     VolumeOsd { id: volumeOsd }
-    CapsLockOsd { id: capsLockOsd }
+    CapsLockOsd { barStyle: ShellTest.Styles.taskbar; id: capsLockOsd }
     NotificationPopups { id: popups }
     TaskbarTooltip { id: tooltip }
     ConfirmDialog { id: confirm; title: "Empty the Recycle Bin?"; text: "The files go for good." }
