@@ -28,6 +28,7 @@ class FileOps : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.vela.Files.Transfers")
     Q_PROPERTY(bool canPaste READ canPaste NOTIFY clipboardChanged)
+    Q_PROPERTY(QObject* trashSelection MEMBER m_trashSelection CONSTANT)
     Q_PROPERTY(QString clipboardToken READ clipboardToken NOTIFY clipboardChanged)
     Q_PROPERTY(QString undoText READ undoText NOTIFY undoChanged)
     Q_PROPERTY(QString undoToken READ undoToken NOTIFY undoChanged)
@@ -83,7 +84,6 @@ public:
     Q_INVOKABLE void deletePermanently(const QVariant& plan);
     Q_INVOKABLE QVariantList deletionResults(int id) const;
     void checkInterruptedDeletions();
-    Q_INVOKABLE void emptyTrash();
     Q_INVOKABLE void restoreFromTrash(const QStringList& paths); // files in …/Trash/files
     Q_INVOKABLE QString originalLocation(const QString& trashedPath) const;
 
@@ -222,6 +222,7 @@ private:
     QVariantMap jobAsMap(const Job& job) const;
 
     AppModel* m_apps;
+    QObject* m_trashSelection;
     QList<UndoStep> m_undo;
     quint64 m_undoRevision = 0;
     QList<std::shared_ptr<Job>> m_jobs;

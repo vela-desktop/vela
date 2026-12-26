@@ -305,9 +305,20 @@ Window {
                 renamingPath = path
             }
         }
+        property string emptyRequest: ""
         function askEmptyTrash() {
-            Menus.confirm(qsTr("Delete multiple items"), qsTr("Permanently delete all the items in the Recycle Bin?"), qsTr("Yes"),
-                () => Desktop.emptyTrash(), root.screen ? root.screen.name : Shell.primaryScreen)
+            emptyRequest = Desktop.trashSelection.request()
+        }
+        Connections {
+            target: Desktop.trashSelection
+            function onReady(id, plan, count) {
+                if (icons.emptyRequest !== id) return
+                icons.emptyRequest = ""
+                if (count > 0) {
+                    Menus.confirm(qsTr("Delete multiple items"), qsTr("Permanently delete all the items in the Recycle Bin?"), qsTr("Yes"),
+                        () => Desktop.emptyTrash(plan), root.screen ? root.screen.name : Shell.primaryScreen)
+                }
+            }
         }
         // The menu for the selection or the background (the Menu key or
         // Shift+F10).
@@ -351,6 +362,12 @@ Window {
 
         Connections {
             target: Desktop
+            function onTrashRemovalFailed() {
+                if (!root.primary) return
+                const screen = root.screen ? root.screen.name : Shell.primaryScreen
+                Menus.confirm(qsTr("Could not empty the Recycle Bin"), qsTr("Review the remaining items in File Explorer."),
+                    qsTr("Review"), () => Desktop.openOnScreen(["trash:/"], screen), screen)
+            }
             function onCreated(path, rename) {
                 icons.selectOnly(path)
                 if (rename) {

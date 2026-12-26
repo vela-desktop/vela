@@ -5,6 +5,8 @@
 
 #include <QList>
 #include <QMetaType>
+#include <QObject>
+#include <QVariant>
 #include <QString>
 #include <QStringList>
 
@@ -39,11 +41,24 @@ struct Identity {
 struct Target {
     QString path;
     Identity identity;
+    bool orphan = false;
 };
 
 struct Plan {
     QList<Target> targets;
     std::shared_ptr<std::atomic_bool> claimed = std::make_shared<std::atomic_bool>(false);
+};
+
+Plan trashContents(const QString& trashBase);
+
+class TrashSelection final : public QObject {
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    Q_INVOKABLE QString request();
+
+signals:
+    void ready(const QString& id, const QVariant& plan, int count);
 };
 
 enum class Status { Deleted, Changed, Failed, Partial, Cancelled, Kept, RecordKept };

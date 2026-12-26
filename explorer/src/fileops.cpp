@@ -823,6 +823,7 @@ private:
 FileOps::FileOps(AppModel* apps, QObject* parent)
     : QObject(parent)
     , m_apps(apps)
+    , m_trashSelection(new vela::files::removal::TrashSelection(this))
     , m_jobModel(new TransferJobsModel(this))
     , m_previewGeneration(std::make_shared<std::atomic<quint64>>(0))
 {
@@ -2693,25 +2694,6 @@ void FileOps::deletePermanently(const QVariant& value)
                 self->m_transferPool.start(std::move(finish));
             }
         });
-    });
-}
-
-void FileOps::emptyTrash()
-{
-    QPointer<FileOps> self(this);
-    m_transferPool.start([self] {
-        const QStringList failed = vela::trash::emptyHome();
-        QMetaObject::invokeMethod(
-            qApp,
-            [self, failed] {
-                if (!self || failed.isEmpty()) {
-                    return;
-                }
-                emit self->failed(QCoreApplication::translate(
-                    "Files", "Couldn't empty the Recycle Bin (%1 items could not be deleted).")
-                                      .arg(failed.size()));
-            },
-            Qt::QueuedConnection);
     });
 }
 

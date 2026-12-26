@@ -3,7 +3,10 @@
 
 #include "permanentremoval.h"
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QPointer>
+#include <QThreadPool>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -438,6 +441,7 @@ struct Candidate {
     Node item;
     std::optional<Node> record;
     bool trash = false;
+    QByteArray orphanOf;
 };
 
 std::optional<Candidate> validate(const Target& target, const QString& trashBase, const std::atomic_bool& stop)
@@ -460,7 +464,18 @@ std::optional<Candidate> validate(const Target& target, const QString& trashBase
     }
     const QString files = trashBase + QStringLiteral("/files");
     Candidate result { parent, owner->id, { name, *now, {} }, std::nullopt,
-        parent == files || parent.startsWith(files + u'/') };
+        parent == files || parent.startsWith(files + u'/'), {} };
+    if (target.orphan) {
+        if (parent != trashBase + QStringLiteral("/info") || !S_ISREG(now->mode) || !name.endsWith(".trashinfo")
+            || name.size() <= 10) {
+            return std::nullopt;
+        }
+        result.trash = true;
+        result.orphanOf = QFile::encodeName(files + u'/') + name.chopped(10);
+        if (inspect(AT_FDCWD, result.orphanOf) || errno != ENOENT) {
+            return std::nullopt;
+        }
+    }
     if (!inventory(dir.get(), result.item, stop)) {
         return std::nullopt;
     }
@@ -512,7 +527,8 @@ Result removeOne(const QString& path, const Candidate& target, const QString& tr
     removal.removed = 0;
     removal.changed = false;
     removal.stranded = false;
-    const bool verified = !removal.stop && payload.take(approved);
+    const bool verified = !removal.stop && payload.take(approved)
+        && (target.orphanOf.isEmpty() || (!inspect(AT_FDCWD, target.orphanOf) && errno == ENOENT));
     if (verified && removal.erase(stage, stage.files(), target.item, *payload.staged)) {
         if (metadata) {
             // Cancellation after a complete deletion cannot restore the
@@ -604,6 +620,52 @@ Identity identify(const QString& path, const Object& parent)
 Identity identify(const QString& path)
 {
     return identify(path, directoryObject(QFileInfo(path).absolutePath()));
+}
+
+Plan trashContents(const QString& trashBase)
+{
+    Plan plan;
+    constexpr auto all = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System | QDir::Hidden;
+    const QDir files(trashBase + QStringLiteral("/files"));
+    const QDir info(trashBase + QStringLiteral("/info"));
+    const auto parent = directoryObject(files.path());
+    const auto entries = files.entryInfoList(all, QDir::NoSort);
+    plan.targets.reserve(entries.size());
+    for (const auto& entry : entries) {
+        const auto path = entry.absoluteFilePath();
+        plan.targets.append({ path, identify(path, parent) });
+    }
+    // Orphaned records from interrupted operations are eligible only if
+    // they are still orphans after the claim. An arriving file keeps its
+    // record even if it appeared after the dialog opened.
+    const auto records = info.entryInfoList({ QStringLiteral("*.trashinfo") }, all, QDir::NoSort);
+    const auto infoParent = directoryObject(info.path());
+    for (const auto& record : records) {
+        const auto name = record.fileName().chopped(10);
+        if (name.isEmpty() || !record.isFile() || record.isSymLink()
+            || inspect(AT_FDCWD, QFile::encodeName(files.filePath(name))) || errno != ENOENT) {
+            continue;
+        }
+        const auto path = record.absoluteFilePath();
+        plan.targets.append({ path, identify(path, infoParent), true });
+    }
+    return plan;
+}
+
+QString TrashSelection::request()
+{
+    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const QString base =
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/Trash");
+    QThreadPool::globalInstance()->start([self = QPointer<TrashSelection>(this), id, base] {
+        const auto plan = trashContents(base);
+        QMetaObject::invokeMethod(qApp, [self, id, plan] {
+            if (self) {
+                emit self->ready(id, QVariant::fromValue(plan), int(plan.targets.size()));
+            }
+        });
+    });
+    return id;
 }
 
 Confirmed confirm(const Plan& plan, const std::atomic_bool& stop)

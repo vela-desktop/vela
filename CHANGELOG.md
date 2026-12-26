@@ -12,7 +12,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 - File Explorer checks the selected items again before permanently deleting
   them. It reports each outcome and offers to review files left behind by
-  interrupted deletions.
+  interrupted deletions. Emptying the Recycle Bin from Files or the desktop
+  leaves later arrivals alone.
 
 - Deleting a file inside a folder in the Recycle Bin now preserves the
   restore information of a separate item with the same name.

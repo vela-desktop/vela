@@ -149,6 +149,17 @@ Item {
             compare(asked.signalArguments[0][1], [first])
         }
 
+        function test_empty_trash_confirms_before_dispatch() {
+            page.askEmptyTrash()
+            tryVerify(() => !!win.confirmed)
+            compare(asked.count, 0)
+            win.confirmed()
+            compare(asked.count, 1)
+            compare(asked.signalArguments[0][0], "delete")
+            compare(asked.signalArguments[0][1].length, 1)
+            verify(asked.signalArguments[0][1][0].endsWith("/Trash/files/sample"))
+        }
+
         function test_replaced_before_confirmation_data() {
             return [{ tag: "menu" }, { tag: "confirmation" }]
         }

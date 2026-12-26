@@ -23,6 +23,13 @@ target_compile_options(vela-kdeconfig PRIVATE -Wall -Wextra)
 target_link_libraries(vela-kdeconfig PUBLIC Qt6::Core PRIVATE Qt6::DBus)
 set_target_properties(vela-kdeconfig PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# Files and the desktop share the same Recycle Bin selection and removal.
+add_library(vela-removal STATIC src/permanentremoval.cpp src/permanentremoval.h)
+set_target_properties(vela-removal PROPERTIES AUTOMOC ON)
+target_include_directories(vela-removal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(vela-removal PRIVATE -Wall -Wextra)
+target_link_libraries(vela-removal PUBLIC Qt6::Core)
+
 # Explicit Qt Quick text policy, independent from the Vela.Controls module.
 add_library(vela-rendering STATIC src/renderingpolicy.cpp)
 target_include_directories(vela-rendering PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

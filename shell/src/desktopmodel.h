@@ -43,6 +43,7 @@ class DesktopModel : public QAbstractListModel {
     Q_PROPERTY(QString undoText READ undoText NOTIFY undoChanged)
     Q_PROPERTY(QString undoToken READ undoToken NOTIFY undoChanged)
     Q_PROPERTY(bool canPaste READ canPaste NOTIFY clipboardChanged)
+    Q_PROPERTY(QObject* trashSelection MEMBER m_trashSelection CONSTANT)
 
 public:
     enum Role {
@@ -97,7 +98,7 @@ public:
     Q_INVOKABLE void openOnScreen(const QStringList& paths, const QString& screen);
     Q_INVOKABLE bool rename(const QString& path, const QString& newName);
     Q_INVOKABLE void trash(const QStringList& paths);
-    Q_INVOKABLE void emptyTrash();
+    Q_INVOKABLE void emptyTrash(const QVariant& plan);
     Q_INVOKABLE bool trashEmpty() const;
     Q_INVOKABLE void undo();
     QString undoToken() const { return QString::number(m_undoRevision); }
@@ -122,6 +123,7 @@ public:
     Q_INVOKABLE void compress(const QStringList& paths, const QString& format);
 
 signals:
+    void trashRemovalFailed();
     void viewChanged();
     void areaChanged();
     void undoChanged();
@@ -165,6 +167,7 @@ private:
     bool startTrackedTransfer(const QStringList& sources, const QString& directory, int action);
 
     AppModel* m_apps;
+    QObject* m_trashSelection;
     QString m_dir;
     QList<Item> m_items;
     QList<QPointF> m_layout; // where each icon shows

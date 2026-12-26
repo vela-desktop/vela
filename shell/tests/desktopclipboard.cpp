@@ -2,16 +2,45 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "desktopmodel.h"
+#include "permanentremoval.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThreadPool>
 
 class DesktopClipboardTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void emptyOnlyTheConfirmedEntries()
+    {
+        using namespace vela::files::removal;
+        DesktopModel desktop(nullptr);
+        const auto files = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/Trash/files/";
+        QFile initial(files + "original");
+        QVERIFY(initial.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        initial.close();
+        auto* bin = qobject_cast<TrashSelection*>(desktop.property("trashSelection").value<QObject*>());
+        QVERIFY(bin);
+        QSignalSpy ready(bin, &TrashSelection::ready);
+        const QString request = bin->request();
+        QTRY_COMPARE(ready.size(), 1);
+        QCOMPARE(ready.at(0).at(0).toString(), request);
+        QCOMPARE(ready.at(0).at(2).toInt(), 1);
+        QFile late(files + "arrival");
+        QVERIFY(late.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        late.close();
+        desktop.emptyTrash(ready.at(0).at(1));
+        desktop.emptyTrash(ready.at(0).at(1));
+        QTRY_VERIFY(!initial.exists());
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+        QVERIFY(late.exists());
+    }
+
     void copyAsPath()
     {
         DesktopModel desktop(nullptr);

@@ -279,8 +279,19 @@ Item {
             Ops.trash(paths)
         }
     }
+    property string emptyRequest: ""
     function askEmptyTrash() {
-        win.confirm(qsTr("Empty the Recycle Bin?"), qsTr("All the items in the Recycle Bin will be permanently deleted."), qsTr("Empty"), () => Ops.emptyTrash())
+        emptyRequest = Ops.trashSelection.request()
+    }
+    Connections {
+        target: Ops.trashSelection
+        function onReady(id, plan, count) {
+            if (page.emptyRequest !== id) return
+            page.emptyRequest = ""
+            if (!page.currentView || win.inputBlocked || !count) return
+            win.confirm(qsTr("Empty the Recycle Bin?"), qsTr("All the items in the Recycle Bin will be permanently deleted."),
+                qsTr("Empty"), () => Ops.deletePermanently(plan))
+        }
     }
     function zoom(delta) {
         const modes = ["details", "small", "medium", "large"]

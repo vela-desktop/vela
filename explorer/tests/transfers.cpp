@@ -3147,6 +3147,31 @@ private slots:
         QCOMPARE(read(folder + "/info/name.trashinfo"), QByteArray("record"));
     }
 
+    void emptyTrashOnlyRemovesConfirmedItems()
+    {
+        using namespace vela::files::removal;
+        const auto trash = path("fake-trash");
+        write(trash + "/files/file", "old");
+        write(trash + "/info/file.trashinfo", "metadata");
+        write(trash + "/info/late.trashinfo", "new record");
+        write(trash + "/files/other", "data");
+        const auto plan = trashContents(trash);
+        std::atomic_bool stop { false };
+        auto confirmed = confirm(plan, stop);
+        QCOMPARE(confirmed.accepted.size(), 3);
+        write(trash + "/files/new", "late arrival");
+        write(trash + "/files/late", "late file");
+        QVERIFY(QFile::rename(trash + "/files/file", path("elsewhere")));
+        write(trash + "/files/file", "replacement");
+        execute(std::move(confirmed), trash, stop, [](qsizetype, const QString&) {});
+        QCOMPARE(read(trash + "/files/file"), QByteArray("replacement"));
+        QCOMPARE(read(trash + "/info/file.trashinfo"), QByteArray("metadata"));
+        QCOMPARE(read(trash + "/files/late"), QByteArray("late file"));
+        QCOMPARE(read(trash + "/info/late.trashinfo"), QByteArray("new record"));
+        QCOMPARE(read(trash + "/files/new"), QByteArray("late arrival"));
+        QVERIFY(!QFileInfo::exists(trash + "/files/other"));
+    }
+
     void emptyTrashRemovesFilesAndMetadata()
     {
         const QString trash = path("fake-trash");
@@ -3158,11 +3183,18 @@ private slots:
         write(path("outside.txt"), "keep");
         QVERIFY(QFile::link(path("outside.txt"), trash + "/files/link"));
 
-        QVERIFY(vela::trash::empty(trash).isEmpty());
+        using namespace vela::files::removal;
+        const auto plan = trashContents(trash);
+        QCOMPARE(plan.targets.size(), 4);
+        std::atomic_bool stop { false };
+        const auto results = execute(confirm(plan, stop), trash, stop, [](qsizetype, const QString&) {});
+        for (const auto& result : results) {
+            QCOMPARE(result.status, Status::Deleted);
+        }
         QCOMPARE(read(path("outside.txt")), QByteArray("keep"));
         QVERIFY(QDir(trash + "/files").isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden));
         QVERIFY(QDir(trash + "/info").isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden));
-        QVERIFY(vela::trash::empty(trash).isEmpty());
+        QVERIFY(trashContents(trash).targets.isEmpty());
     }
 
     // Copying a special file (FIFO) must fail cleanly rather than hanging the worker thread or holding DeviceLocks.

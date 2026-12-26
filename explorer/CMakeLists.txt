@@ -28,8 +28,6 @@ add_library(vela-files-core OBJECT
     src/fileops.h
     src/foldermodel.cpp
     src/foldermodel.h
-    src/permanentremoval.cpp
-    src/permanentremoval.h
     src/peek.cpp
     src/peek.h
     src/places.cpp
@@ -47,7 +45,7 @@ if(FILES_HAVE_MEDIA)
     target_compile_definitions(vela-files-core PUBLIC VELA_FILES_MEDIA)
 endif()
 target_link_libraries(vela-files-core PUBLIC
-    vela-apps vela-system-actions vela-service-menus vela-thumbnails
+    vela-apps vela-system-actions vela-removal vela-service-menus vela-thumbnails
     vela-dates vela-process
     Qt6::DBus
     Qt6::Gui

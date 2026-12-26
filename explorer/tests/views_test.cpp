@@ -46,6 +46,7 @@ QString pdf; // three pages, empty without QtPdf
 class TestTransferOps : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool canPaste READ canPaste CONSTANT)
+    Q_PROPERTY(QObject* trashSelection MEMBER m_trashSelection CONSTANT)
     Q_PROPERTY(QString clipboardToken MEMBER m_clipboardToken NOTIFY clipboardChanged)
     Q_PROPERTY(bool launchOK MEMBER m_launchOK)
     Q_PROPERTY(QString undoToken MEMBER m_undoToken NOTIFY undoChanged)
@@ -56,6 +57,7 @@ class TestTransferOps : public QObject {
     Q_PROPERTY(int lastCancelled READ lastCancelled NOTIFY cancelledChanged)
     Q_PROPERTY(int previewRequests READ previewRequests NOTIFY previewRequestsChanged)
 public:
+    QObject* m_trashSelection = new vela::files::removal::TrashSelection(this);
     TestTransferOps()
     {
         m_model.setItemRoleNames({ { Qt::UserRole + 1, QByteArrayLiteral("modelData") } });
@@ -349,6 +351,13 @@ int main(int argc, char** argv)
 {
     QTemporaryDir home;
     qputenv("XDG_CONFIG_HOME", home.filePath(QStringLiteral("config")).toUtf8());
+    qputenv("XDG_DATA_HOME", home.filePath(QStringLiteral("data")).toUtf8());
+    const QString bin = home.filePath(QStringLiteral("data/Trash/files"));
+    QFile sample(bin + QStringLiteral("/sample"));
+    if (!QDir().mkpath(bin) || !sample.open(QIODevice::NewOnly | QIODevice::WriteOnly)) {
+        return 1;
+    }
+    sample.close();
     qputenv("XDG_CACHE_HOME", home.filePath(QStringLiteral("cache")).toUtf8());
     qputenv("QT_QPA_PLATFORM", "offscreen");
     if (qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND")) {

@@ -3,6 +3,7 @@
 
 #include "processlaunch.h"
 #include "desktopmodel.h"
+#include "permanentremoval.h"
 
 #include "appmodel.h"
 #include "../../common/filetransferrequest.h"
@@ -184,6 +185,7 @@ void DesktopModel::acknowledgeTransferStart(qint64 pid)
 DesktopModel::DesktopModel(AppModel* apps, QObject* parent)
     : QAbstractListModel(parent)
     , m_apps(apps)
+    , m_trashSelection(new vela::files::removal::TrashSelection(this))
 {
     m_dir = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
     QDir().mkpath(m_dir);
@@ -702,17 +704,38 @@ bool DesktopModel::trashEmpty() const
     return QDir(trashFilesDir()).isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
 }
 
-void DesktopModel::emptyTrash()
+void DesktopModel::emptyTrash(const QVariant& value)
 {
-    QPointer<DesktopModel> self(this);
-    QThreadPool::globalInstance()->start([self] {
-        const QStringList failed = vela::trash::emptyHome();
-        if (!failed.isEmpty()) {
-            qWarning("vela-shell: could not empty Recycle Bin entries: %s", qPrintable(failed.join(u", ")));
+    using namespace vela::files::removal;
+    const auto plan = value.value<Plan>();
+    if (plan.targets.isEmpty() || !plan.claimed || plan.claimed->exchange(true)) {
+        return;
+    }
+    const auto base = QFileInfo(trashFilesDir()).absolutePath();
+    for (const auto& target : plan.targets) {
+        const auto parent = target.orphan ? QStringLiteral("/info") : QStringLiteral("/files");
+        if (QFileInfo(target.path).absolutePath() != base + parent) {
+            return;
         }
-        QMetaObject::invokeMethod(qApp, [self] {
-            if (self) self->reload();
-        }, Qt::QueuedConnection);
+    }
+    QThreadPool::globalInstance()->start([self = QPointer<DesktopModel>(this), plan, base] {
+        std::atomic_bool stop { false };
+        const auto results = execute(confirm(plan, stop), base, stop, [](qsizetype, const QString&) {});
+        qsizetype failed = 0;
+        for (const auto& item : results) {
+            if (item.status != Status::Deleted) {
+                ++failed;
+            }
+        }
+        QMetaObject::invokeMethod(qApp, [self, failed] {
+            if (!self) {
+                return;
+            }
+            self->reload();
+            if (failed) {
+                emit self->trashRemovalFailed();
+            }
+        });
     });
 }
 
