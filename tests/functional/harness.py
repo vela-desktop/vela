@@ -610,8 +610,7 @@ class Session:
     def input_session(self):
         """One vela-input (and so one virtual keyboard) for a whole scene.
 
-        A new vela-input per action brings its keymap to the seat: the
-        notification center loses the keyboard and closes, like Start."""
+        This keeps the same devices, keymap and held keys across actions."""
         session = subprocess.Popen([tool("vela-input"), "-"], env=self.client_env,
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         pending = bytearray()

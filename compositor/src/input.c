@@ -471,14 +471,17 @@ static bool device_builtin(struct wlr_input_device *device)
 
 void vela_input_update_capabilities(struct vela_input *input)
 {
-    uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
+    // Keep the keyboard across unplug/replug (keyboard.c). Dropping this
+    // capability on a touch hotplug would also dismiss the focused panel.
+    struct wlr_seat *seat = input->server->seat;
+    uint32_t caps = WL_SEAT_CAPABILITY_POINTER | (seat->capabilities & WL_SEAT_CAPABILITY_KEYBOARD);
     if (!wl_list_empty(&input->keyboards)) {
         caps |= WL_SEAT_CAPABILITY_KEYBOARD;
     }
     if (vela_touch_has_touchscreen(input->touch)) {
         caps |= WL_SEAT_CAPABILITY_TOUCH;
     }
-    wlr_seat_set_capabilities(input->server->seat, caps);
+    wlr_seat_set_capabilities(seat, caps);
 }
 
 static void add_device(struct vela_input *input, struct wlr_input_device *device)

@@ -410,8 +410,7 @@ class TrayDrawer(test_shell.RealShell):
     def test_an_icon_dragged_into_the_drawer_and_back(self):
         self.fake_item()
         x, y = self.wait_magenta(self.bar_region, "the chosen icon on the taskbar")
-        # One virtual keyboard for the whole scene: a new one would take the
-        # keyboard from the drawer, which then closes.
+        # Use the same input devices to drag the icon out and back.
         with self.input_session() as send:
             # Off the taskbar, towards the screen: into the drawer.
             ax, ay = self.away
