@@ -4,11 +4,14 @@
 #pragma once
 
 // Vela.Controls' C++ singletons: the look (Style: light or dark, accent, Mica,
-// icons) and the compositor's blur (Effects). The app creates them with
-// install(), before loading QML.
+// icons), the compositor's blur (Effects), side-button navigation (Navigation)
+// and the date formats (Dates). The app creates them with install(), before
+// loading QML.
 
 #include "appearance.h"
 #include "backgroundeffects.h"
+#include "dates.h"
+#include "navigationbuttons.h"
 
 #include <QQmlEngine>
 
@@ -41,4 +44,22 @@ struct EffectsForeign {
 public:
     inline static BackgroundEffects* instance = nullptr;
     static BackgroundEffects* create(QQmlEngine*, QJSEngine* engine);
+};
+
+struct NavigationForeign {
+    Q_GADGET
+    QML_FOREIGN(vela::navigation::Buttons)
+    QML_NAMED_ELEMENT(Navigation)
+    QML_SINGLETON
+public:
+    static vela::navigation::Buttons* create(QQmlEngine*, QJSEngine* engine);
+};
+
+struct DatesForeign {
+    Q_GADGET
+    QML_FOREIGN(vela::dates::Dates)
+    QML_NAMED_ELEMENT(Dates)
+    QML_SINGLETON
+public:
+    static vela::dates::Dates* create(QQmlEngine*, QJSEngine* engine);
 };

@@ -3,6 +3,7 @@
 
 #include "scene/scene.h"
 
+#include "alloc/alloc.h"
 #include "listen.h"
 #include "output.h"
 #include "scene/frame.h"
@@ -44,7 +45,7 @@ static void detach(struct vela_node *node)
 
 static struct vela_tree *tree_new(struct vela_scene *scene, struct vela_tree *parent)
 {
-    struct vela_tree *tree = calloc(1, sizeof(*tree));
+    struct vela_tree *tree = VELA_NEW(struct vela_tree);
     wl_list_init(&tree->children);
     node_init(&tree->node, VELA_NODE_TREE, scene, parent);
     return tree;
@@ -57,7 +58,7 @@ struct vela_tree *vela_tree_create(struct vela_tree *parent)
 
 struct vela_surface_node *vela_surface_node_create(struct vela_tree *parent, struct wlr_surface *surface)
 {
-    struct vela_surface_node *node = calloc(1, sizeof(*node));
+    struct vela_surface_node *node = VELA_NEW(struct vela_surface_node);
     node->surface = surface;
     node_init(&node->node, VELA_NODE_SURFACE, parent->node.scene, parent);
     return node;
@@ -66,7 +67,7 @@ struct vela_surface_node *vela_surface_node_create(struct vela_tree *parent, str
 struct vela_rect_node *vela_rect_node_create(struct vela_tree *parent, double width, double height,
     const struct wlr_render_color *color)
 {
-    struct vela_rect_node *rect = calloc(1, sizeof(*rect));
+    struct vela_rect_node *rect = VELA_NEW(struct vela_rect_node);
     rect->width = width;
     rect->height = height;
     rect->color = *color;
@@ -78,7 +79,7 @@ struct vela_buffer_node *vela_buffer_node_create(struct vela_tree *parent, struc
     struct wlr_texture *texture, const struct wlr_fbox *src, enum wl_output_transform transform, double width,
     double height)
 {
-    struct vela_buffer_node *node = calloc(1, sizeof(*node));
+    struct vela_buffer_node *node = VELA_NEW(struct vela_buffer_node);
     node->buffer = wlr_buffer_lock(buffer);
     node->texture = texture;
     node->src = *src;
@@ -249,6 +250,31 @@ void vela_tree_set_shape(struct vela_tree *tree, const struct vela_shape *shape)
     vela_scene_changed(tree->node.scene);
 }
 
+static bool same_stretch(const struct vela_stretch *a, const struct vela_stretch *b)
+{
+    return a->enabled == b->enabled && wlr_fbox_equal(&a->from, &b->from) && wlr_fbox_equal(&a->to, &b->to)
+        && a->radius == b->radius && a->shadow == b->shadow && a->active == b->active;
+}
+
+void vela_tree_set_stretch(struct vela_tree *tree, const struct vela_stretch *stretch)
+{
+    const struct vela_stretch wanted = stretch ? *stretch : (struct vela_stretch) { 0 };
+    if (same_stretch(&tree->stretch, &wanted)) {
+        return;
+    }
+    tree->stretch = wanted;
+    vela_scene_changed(tree->node.scene);
+}
+
+void vela_tree_set_output_box(struct vela_tree *tree, struct wlr_box box)
+{
+    if (wlr_box_equal(&tree->output_box, &box)) {
+        return;
+    }
+    tree->output_box = box;
+    vela_scene_changed(tree->node.scene);
+}
+
 void vela_rect_node_set_size(struct vela_rect_node *rect, double width, double height)
 {
     if (width == rect->width && height == rect->height) {
@@ -279,6 +305,20 @@ void vela_buffer_node_set_size(struct vela_buffer_node *buffer, double width, do
     }
     buffer->width = width;
     buffer->height = height;
+    vela_scene_changed(buffer->node.scene);
+}
+
+void vela_buffer_node_set_crop(struct vela_buffer_node *buffer, const struct wlr_fbox *crop)
+{
+    bool cropped = crop != NULL;
+    if (cropped == buffer->cropped
+        && (!cropped
+            || (crop->x == buffer->crop.x && crop->y == buffer->crop.y && crop->width == buffer->crop.width
+                && crop->height == buffer->crop.height))) {
+        return;
+    }
+    buffer->cropped = cropped;
+    buffer->crop = cropped ? *crop : (struct wlr_fbox) { 0 };
     vela_scene_changed(buffer->node.scene);
 }
 
@@ -331,7 +371,7 @@ static void handle_new_surface(struct wl_listener *listener, void *data)
 
 struct vela_scene *vela_scene_create(void)
 {
-    struct vela_scene *scene = calloc(1, sizeof(*scene));
+    struct vela_scene *scene = VELA_NEW(struct vela_scene);
     wl_list_init(&scene->frames);
     wl_list_init(&scene->new_surface.link);
     scene->acrylic_tint = (struct wlr_render_color) { 0.11f * 0.55f, 0.11f * 0.55f, 0.12f * 0.55f, 0.55f };
@@ -345,8 +385,12 @@ struct vela_scene *vela_scene_create(void)
 
 void vela_scene_destroy(struct vela_scene *scene)
 {
+    scene->rearranged = NULL;
+    scene->pacing_changed = NULL;
+    scene->surface_committed = NULL;
     if (scene->rearranged_idle) {
         wl_event_source_remove(scene->rearranged_idle);
+        scene->rearranged_idle = NULL;
     }
     wl_list_remove(&scene->new_surface.link);
     vela_node_destroy(&scene->root->node);
@@ -417,7 +461,7 @@ void vela_scene_changed(struct vela_scene *scene)
         vela_output_schedule_frame(frame->owner);
     }
     if (scene->rearranged && !scene->rearranged_idle && scene->event_loop) {
-        scene->rearranged_idle = wl_event_loop_add_idle(scene->event_loop, rearranged, scene);
+        scene->rearranged_idle = VELA_MUST(wl_event_loop_add_idle(scene->event_loop, rearranged, scene));
     }
 }
 
@@ -426,20 +470,23 @@ void vela_scene_watch(struct vela_scene *scene, struct wlr_compositor *composito
     vela_listen(&compositor->events.new_surface, &scene->new_surface, handle_new_surface);
 }
 
-static bool hit_node(struct vela_node *node, double lx, double ly, struct vela_hit *hit)
+static bool hit_node(struct vela_node *node, double lx, double ly, double nx, double ny, struct vela_hit *hit)
 {
     if (!node->enabled || node->ignores_input) {
         return false;
     }
-    double nx = lx - node->x;
-    double ny = ly - node->y;
+    nx -= node->x;
+    ny -= node->y;
     bool found = false;
     switch (node->type) {
     case VELA_NODE_TREE: {
         struct vela_tree *tree = (struct vela_tree *)node;
+        if (tree->output_box.width > 0 && !wlr_box_contains_point(&tree->output_box, lx, ly)) {
+            return false;
+        }
         struct vela_node *child;
         wl_list_for_each_reverse (child, &tree->children, link) {
-            if (hit_node(child, nx, ny, hit)) {
+            if (hit_node(child, lx, ly, nx, ny, hit)) {
                 found = true;
                 break;
             }
@@ -471,6 +518,10 @@ static bool hit_node(struct vela_node *node, double lx, double ly, struct vela_h
         double height = node->type == VELA_NODE_RECT ? ((struct vela_rect_node *)node)->height
                                                      : ((struct vela_buffer_node *)node)->height;
         found = nx >= 0 && ny >= 0 && nx < width && ny < height;
+        if (found && node->type == VELA_NODE_BUFFER && ((struct vela_buffer_node *)node)->cropped) {
+            const struct wlr_fbox *crop = &((struct vela_buffer_node *)node)->crop;
+            found = nx >= crop->x && ny >= crop->y && nx < crop->x + crop->width && ny < crop->y + crop->height;
+        }
         if (found) {
             hit->surface = NULL;
         }
@@ -489,6 +540,6 @@ static bool hit_node(struct vela_node *node, double lx, double ly, struct vela_h
 struct vela_hit vela_scene_at(struct vela_scene *scene, double lx, double ly)
 {
     struct vela_hit hit = { 0 };
-    hit_node(&scene->root->node, lx, ly, &hit);
+    hit_node(&scene->root->node, lx, ly, lx, ly, &hit);
     return hit;
 }

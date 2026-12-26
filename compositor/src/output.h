@@ -11,12 +11,15 @@
 // Born when the backend announces a wlr_output (vela_output_create), dies with
 // it: the wlroots destroy frees everything, the scene frame included.
 
+#include "cursor_plane.h"
 #include "frame_clock.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <wayland-server-core.h>
+#include <wlr/types/wlr_output_management_v1.h>
+#include <wayland-server-protocol.h>
 #include <wlr/util/box.h>
 
 struct vela_brightness_output;
@@ -58,15 +61,27 @@ struct vela_output {
     struct wlr_output *wlr;
     struct wlr_box usable; // area free of panels (global coordinates)
     bool powered;
+    bool drm_connector, internal_panel;
+    bool initial_failed; // initial modeset failed: do not persist enabled=no
+    // The configured state of a panel temporarily removed by the lid policy.
+    struct wlr_output_head_v1_state lid_saved;
     // Where it was in the layout before being turned off (Settings,
     // wlr-randr): it's still announced, so whoever turns it back on puts it
     // there and not over another output at (0, 0).
     bool has_last_position;
     int last_x, last_y;
+    // The layout to recover when a temporarily missing output returns.
+    bool has_preferred_position;
+    int preferred_x, preferred_y;
+    // Startup configuration for a connector that was saved as disabled.
+    struct wlr_output_mode *startup_mode;
+    enum wl_output_transform startup_transform;
     // Only when Vela runs in a window inside another session.
     struct vela_nested *nested;
     // Its brightness (brightness.h); NULL: none to drive.
     struct vela_brightness_output *brightness;
+    // Locked: it has drawn a frame with the black backdrop (lock.c).
+    bool lock_shown;
     // From the scene to this output's pixels (scene/frame.h).
     struct vela_output_frame *frame;
     struct vela_frame_clock clock;
@@ -78,6 +93,8 @@ struct vela_output {
     bool frame_requested; // something changed
     bool animation_requested; // the animations need their next vblank
     struct wl_event_source *idle_frame; // "frame" right away, if the output was idle
+    struct wl_event_source *retry_timer; // bounded delayed retry after failed commit
+    int commit_retries;
     int latch_fd;
     struct wl_event_source *latch_source;
     bool latch_armed;
@@ -108,8 +125,8 @@ struct vela_output {
 
     struct wl_listener frame_event;
     struct wl_listener request_state;
-    struct wl_listener commit; // retry optional cursor setup after a disabled output is re-enabled
-    bool cursor_setup_attempted;
+    struct wl_listener commit; // the cursor plane, the screen lock's black outputs
+    struct vela_cursor_plane cursor_plane;
     struct wl_listener present;
     struct wl_listener destroy;
 };
@@ -117,6 +134,13 @@ struct vela_output {
 // A new wlr_output from the backend: configures it (mode, scale, position
 // saved or chosen by Vela) and puts it in the layout.
 void vela_output_create(struct vela_server *server, struct wlr_output *wlr);
+
+// Unique key for `outputs.conf`: disambiguates identical monitors without
+// serial numbers by appending the connector name when duplicates are connected.
+void vela_output_unique_key(struct vela_server *server, const struct wlr_output *output, char *out, size_t size);
+// Re-enables a disabled output as a fallback when no other output is enabled
+// (without persisting to outputs.conf).
+bool vela_output_enable_fallback(struct vela_output *output);
 
 // Position and size in the global layout.
 struct wlr_box vela_output_box(const struct vela_output *output);

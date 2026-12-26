@@ -10,6 +10,7 @@
 // Exit codes: 0 closed with SIGTERM/SIGINT, 1 error, 2 another agent is
 // already registered for this session (the compositor doesn't restart it).
 
+#include "alloc/new_handler.h"
 #include "agent.hpp"
 #include "backend.hpp"
 #include "system.hpp"
@@ -53,9 +54,9 @@ struct VelaListenerClass {
 G_DEFINE_TYPE(VelaListener, vela_listener, POLKIT_AGENT_TYPE_LISTENER)
 
 struct Pending {
-    GTask* task;
+    GTask* task = nullptr;
     std::string cookie;
-    GCancellable* cancellable;
+    GCancellable* cancellable = nullptr;
     gulong cancelHandler = 0;
     bool finished = false;
 };
@@ -207,7 +208,6 @@ struct Registration {
     PolkitAgentListener* listener = nullptr;
     PolkitSubject* subject = nullptr;
     gpointer handle = nullptr;
-    bool polkitdSeen = false;
     int exitCode = 0;
     GMainLoop* loop = nullptr;
 };
@@ -252,6 +252,7 @@ bool registerAgent(Registration& registration)
 
 int main(int argc, char* argv[])
 {
+    vela::install_new_handler("vela-polkit-agent");
     if (argc > 1 && (!std::strcmp(argv[1], "--help") || !std::strcmp(argv[1], "-h"))) {
         std::printf("Usage: vela-polkit-agent\n"
                     "Vela's polkit authentication agent. Started by vela-compositor.\n"
@@ -262,13 +263,8 @@ int main(int argc, char* argv[])
     std::signal(SIGPIPE, SIG_IGN);
     // polkitd's messages (and app names) in Vela's language:
     // libpolkit-agent-1 sends polkitd the value of LANG.
-    const std::string language = configuredLanguage();
-    if (language == "it") {
-        setenv("LANG", "it_IT.UTF-8", true);
-    } else if (language == "en") {
-        setenv("LANG", "en_US.UTF-8", true);
-    }
-    if (!language.empty()) {
+    if (const std::string locale = configuredLocale(); !locale.empty()) {
+        setenv("LANG", locale.c_str(), true);
         unsetenv("LANGUAGE");
         unsetenv("LC_ALL");
         unsetenv("LC_MESSAGES");
@@ -305,6 +301,8 @@ int main(int argc, char* argv[])
         return 1;
     }
     registration.listener = POLKIT_AGENT_LISTENER(g_object_new(vela_listener_get_type(), nullptr));
+    // Once: when polkitd restarts (a package update), libpolkit-agent-1
+    // registers again by itself, with the same subject, path and LANG.
     if (!registerAgent(registration)) {
         agent = nullptr;
         g_object_unref(registration.listener);
@@ -312,34 +310,6 @@ int main(int argc, char* argv[])
         return registration.exitCode;
     }
     registration.loop = g_main_loop_new(nullptr, FALSE);
-
-    // polkitd restarted (a package update): registration must be redone,
-    // libpolkit-agent-1 doesn't do it by itself.
-    const guint watch = g_bus_watch_name(G_BUS_TYPE_SYSTEM, "org.freedesktop.PolicyKit1", G_BUS_NAME_WATCHER_FLAGS_NONE,
-        [](GDBusConnection*, const gchar*, const gchar*, gpointer data) {
-            auto* registration = static_cast<Registration*>(data);
-            if (!registration->polkitdSeen) {
-                registration->polkitdSeen = true;
-                return;
-            }
-            g_message("polkitd is back: registering again");
-            if (registration->handle) {
-                polkit_agent_listener_unregister(registration->handle);
-                registration->handle = nullptr;
-            }
-            if (!registerAgent(*registration)) {
-                g_main_loop_quit(registration->loop);
-            }
-        },
-        [](GDBusConnection*, const gchar*, gpointer data) {
-            auto* registration = static_cast<Registration*>(data);
-            if (registration->polkitdSeen) {
-                g_message("polkitd went away");
-            }
-            registration->polkitdSeen = true; // register again when it comes back
-        },
-        &registration, nullptr);
-
     auto quit = [](gpointer data) -> gboolean {
         g_main_loop_quit(static_cast<GMainLoop*>(data));
         return G_SOURCE_REMOVE;
@@ -348,7 +318,6 @@ int main(int argc, char* argv[])
     g_unix_signal_add(SIGINT, quit, registration.loop);
     g_main_loop_run(registration.loop);
 
-    g_bus_unwatch_name(watch);
     if (registration.handle) {
         polkit_agent_listener_unregister(registration.handle);
     }

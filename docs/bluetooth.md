@@ -2,19 +2,16 @@
 
 Design of Vela's Bluetooth, rewritten from scratch: devices, pairing, quick
 settings, and how Vela shares Bluetooth with other desktop sessions. This
-document comes before the code: decisions are made here, and the code
+document came before the code: the decisions were made here, and the code
 follows them.
 
-> **Status:** done. B0–B3 (PR #146) are the daemon, the agent and the
-> Settings page on the shared client library; B4–B7 (PR #157) are the shell
-> (quick settings, the question dialog and notifications), `vela-audio`'s
-> batteries from the daemon, search leases and visibility, docs and
-> packaging, and tests on real devices ([hardware](hardware.md#bluetooth)).
-> See §12.
+> **Status:** Implemented. **Checked:** 20 November 2026, `215337ef`.
+>
+> **Remaining:** nothing. Stages B0–B7 (PR #146 and #157), including the tests on real devices, are in §12.
 
 ## 1. Why from scratch
 
-Bluetooth today is four pieces that don't talk to each other:
+Before this design (October 2026), Bluetooth was four pieces that didn't talk to each other:
 
 - **Settings** (`settings/src/bluetooth.cpp`) has its own model.
   - It pairs without an `org.bluez.Agent1`. A device that needs a
@@ -218,9 +215,10 @@ register such switches.
 - A hard block can't be removed from software. The switch shows Off and
   BlueZ's refusal turns it back, as today (`requested.h`).
 
-`VELA_RFKILL` and `VELA_SYSFS` replace `/dev/rfkill` and `/sys` in the tests.
-Only the test build of the daemon (`vela-bluetooth-testing`, never
-installed) reads them.
+`VELA_RFKILL` and `VELA_SYSFS` replace `/dev/rfkill` and `/sys` in the tests,
+and `VELA_BT_TRUSTED_EXE` adds the executable a test runs in under Valgrind
+to the UI it trusts (§7.3). Only the test build of the daemon
+(`vela-bluetooth-testing`, never installed) reads them.
 
 **Without an adapter**, the property `PlatformBlocked` (§7.1) is true while a
 platform switch of type Bluetooth is blocked: the switch shows Off and can
@@ -406,7 +404,9 @@ properties. The session is found as in [polkit agent](polkit-agent.md)
   - `LockedHint` is set by the compositor through logind's
     `Session.SetLockedHint` while the lock screen is up, and with the
     current state when it starts (only in the real session: a nested Vela
-    never reports a lock to the host's session).
+    never reports a lock to the host's session). The compositor sends the
+    hint without waiting for logind on the rendering thread. At session
+    startup it drains the outgoing hint before launching the daemon.
 - While inactive, the daemon only keeps its model up to date. Reading
   BlueZ changes nothing for anyone. Methods that would change something
   return `org.vela.Bluetooth.Error.Inactive`; so they do while the screen
@@ -614,10 +614,14 @@ to Vela's own UI.
 
 - **Same user:** the caller's UID, from the bus credentials
   (`sd_bus_query_sender_creds`), equals the daemon's.
-- **Not sandboxed:** the caller is not a Flatpak or a Snap. The checks are
-  the ones `xdg-desktop-portal` uses: `/.flatpak-info` in the caller's root,
-  or a `snap.` cgroup. Flatpak's D-Bus proxy normally hides the name
-  anyway.
+- **Not sandboxed:** the caller is not a Flatpak or a strict/devmode Snap.
+  The checks are shared with the compositor (`docs/security-model.md`):
+  `/.flatpak-info` in the caller's root (opened with `O_NOFOLLOW`), a
+  `snap.<snap>.<app>` AppArmor label, or a root other than the host's that
+  is a base snap (a squashfs, or `/meta/snap.yaml`) or in a snap's systemd
+  scope. Classic snaps keep the host's root and an unconfined label, so they
+  and programs they start stay trusted. Flatpak's D-Bus proxy normally hides
+  the name anyway.
 - **Vela's UI:** the caller's executable is one of the installed paths of
   `vela-shell` and `vela-settings`, fixed at build time. A daemon run from
   its build directory also trusts the `vela-shell` and `vela-settings`
@@ -655,7 +659,9 @@ A client library, like `common/audio` for sound:
   process registers with its own instance. It has `available`, `devices`,
   `paired`, `found`, `question` and the actions;
 - the `requested.h` behaviour for switches: shown at once, and returned to
-  BlueZ's state if BlueZ refuses or never does it;
+  BlueZ's state if BlueZ refuses or never does it. Only the last request's
+  refusal is shown (on, off, on again: the first one's comes late), and a
+  daemon that leaves takes the request with it;
 - the QML module `Vela.Bluetooth.Ui`, what Settings and the shell draw
   alike: `DeviceState` (a device's state, battery and icon in words) and
   `BluetoothQuestion` (a question of the agent, §9.3).
@@ -840,8 +846,9 @@ fake itself can stay in Qt, because it is test code. Cases:
 - `dbus-send`, an unknown executable, reads the devices and adds without
   `promptsHere`, but can't add with `promptsHere`; from B2, it can't
   answer or see questions either;
-- the sandbox checks (`/.flatpak-info`, a `snap.` cgroup) are unit tests on
-  a fake `/proc`;
+- the sandbox checks (`/.flatpak-info`, `snap.*` AppArmor labels, a
+  non-host root that is a base snap or in a snap's scope, and classic-snap
+  exclusion) are unit tests on a fake `/proc`;
 - the test build's list lets the test client add with `promptsHere`, and
   from B2 answer;
 - question signals reach only the allowed clients (B2).

@@ -3,6 +3,8 @@
 
 #include "processenvironment.h"
 
+#include "kdeconfig.h"
+
 #include <QMap>
 
 #include <mutex>
@@ -33,6 +35,16 @@ QProcessEnvironment externalProcessEnvironment()
         if (environment.contains(name) && environment.value(name) == QString::fromLocal8Bit(it.value())) {
             environment.remove(name);
         }
+    }
+    // The pointer chosen in Settings (or KDE), for apps that load their own
+    // cursor: GTK 3, SDL, X11 toolkits. Read at every launch, so the next app
+    // has a new choice (docs/system-appearance.md §6).
+    const vela::kde::ConfiguredCursor cursor = vela::kde::configuredCursor();
+    if (cursor.theme) {
+        environment.insert(QStringLiteral("XCURSOR_THEME"), *cursor.theme);
+    }
+    if (cursor.size) {
+        environment.insert(QStringLiteral("XCURSOR_SIZE"), QString::number(*cursor.size));
     }
     return environment;
 }

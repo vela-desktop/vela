@@ -96,3 +96,5 @@ void SoundKeys::checkMicrophone()
     m_micTimeout.stop();
     emit osdRequested(QStringLiteral("microphone"));
 }
+
+#include "moc_soundkeys.cpp"

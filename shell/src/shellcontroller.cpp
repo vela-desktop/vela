@@ -3,7 +3,9 @@
 
 #include "shellcontroller.h"
 
+#include "compositorsocket.h"
 #include "mica.h"
+#include "wallpapercolor.h"
 #include "../../common/primaryoutput.h"
 
 #include <QCoreApplication>
@@ -20,7 +22,6 @@
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusReply>
-#include <QDBusUnixFileDescriptor>
 #include <QLocalSocket>
 #include <QTimer>
 #include <QStandardPaths>
@@ -76,7 +77,7 @@ ShellController::ShellController(QObject* parent)
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &ShellController::primaryScreenChanged);
     connect(&m_server, &QLocalServer::newConnection, this, [this] {
         while (QLocalSocket* socket = m_server.nextPendingConnection()) {
-            connect(socket, &QLocalSocket::readyRead, this, [this, socket] {
+            const auto readCommands = [this, socket] {
                 while (socket->canReadLine()) {
                     const QByteArray line = socket->readLine().trimmed();
                     if (line == "choose-source") {
@@ -90,19 +91,25 @@ ShellController::ShellController(QObject* parent)
                         handleCommand(line);
                     }
                 }
-            });
-            connect(socket, &QLocalSocket::disconnected, this, [this, socket] {
+            };
+            connect(socket, &QLocalSocket::readyRead, this, readCommands);
+            connect(socket, &QLocalSocket::disconnected, this, [this, socket, readCommands] {
+                // A peer can close immediately after writing multiple lines.
+                readCommands();
                 if (m_chooser == socket) {
                     m_chooser = nullptr;
                     emit chooseSourceCancelled(); // the portal gave up
                 }
-                // A possible command without a final newline.
+                // Legacy clients may send a command without a final newline.
+                // A truncated compositor frame must never be dispatched.
                 const QByteArray rest = socket->readAll().trimmed();
-                if (!rest.isEmpty()) {
+                if (!rest.isEmpty() && !rest.startsWith("active-output")) {
                     handleCommand(rest);
                 }
                 socket->deleteLater();
             });
+            // Also drain bytes already buffered when the connection is accepted.
+            readCommands();
         }
     });
 }
@@ -168,19 +175,13 @@ bool ShellController::sendToRunningInstance(const QByteArray& command)
     return true;
 }
 
-// The compositor's command socket: see vela_commands_listen() (command.c).
 bool ShellController::sendToCompositor(const QByteArray& command)
 {
-    const QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    const QString display = qEnvironmentVariable("WAYLAND_DISPLAY", QStringLiteral("wayland-0"));
     QLocalSocket socket;
-    socket.connectToServer(runtimeDir + QStringLiteral("/vela-") + display + QStringLiteral(".sock"));
-    if (!socket.waitForConnected(300)) {
+    if (!compositor::send(socket, command, 300)) {
         qWarning("vela-shell: the compositor isn't responding (%s)", command.constData());
         return false;
     }
-    socket.write(command + '\n');
-    socket.waitForBytesWritten(300);
     socket.disconnectFromServer();
     return true;
 }
@@ -212,11 +213,6 @@ void callLogin1(const char* method)
 
 } // namespace
 
-void ShellController::suspend()
-{
-    callLogin1("Suspend");
-}
-
 void ShellController::reboot()
 {
     callLogin1("Reboot");
@@ -225,48 +221,6 @@ void ShellController::reboot()
 void ShellController::powerOff()
 {
     callLogin1("PowerOff");
-}
-
-// Before suspending, the screen locks: on wakeup the desktop is never exposed.
-// logind waits as long as we keep the "delay" open.
-void ShellController::watchSleep()
-{
-    QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
-        QStringLiteral("/org/freedesktop/login1"), QStringLiteral("org.freedesktop.login1.Manager"),
-        QStringLiteral("PrepareForSleep"), this, SLOT(onPrepareForSleep(bool)));
-    takeSleepDelay();
-}
-
-void ShellController::takeSleepDelay()
-{
-    if (m_sleepDelay.isValid()) {
-        return;
-    }
-    QDBusInterface manager = login1();
-    const QDBusReply<QDBusUnixFileDescriptor> reply = manager.call(QStringLiteral("Inhibit"), QStringLiteral("sleep"),
-        QStringLiteral("Vela"), QCoreApplication::translate("Session", "Lock the screen before suspending"), QStringLiteral("delay"));
-    if (reply.isValid()) {
-        m_sleepDelay = reply.value();
-    }
-}
-
-void ShellController::onPrepareForSleep(bool starting)
-{
-    if (!starting) {
-        takeSleepDelay(); // woken up: ready for next time
-        return;
-    }
-    lock();
-    // A moment for the lock screen to appear, then suspending is allowed
-    // (closing the delay).
-    QTimer::singleShot(700, this, [this] { m_sleepDelay = QDBusUnixFileDescriptor(); });
-}
-
-bool ShellController::canSuspend() const
-{
-    QDBusInterface manager = login1();
-    const QDBusReply<QString> reply = manager.call(QStringLiteral("CanSuspend"));
-    return reply.isValid() && reply.value() != QLatin1String("no") && reply.value() != QLatin1String("na");
 }
 
 bool ShellController::listen()
@@ -282,8 +236,24 @@ bool ShellController::listen()
     return true;
 }
 
-void ShellController::handleCommand(const QByteArray& command)
+void ShellController::handleCommand(const QByteArray& line)
 {
+    QByteArray command = line;
+    // The compositor frames the output and command together. Only a whole
+    // frame can change the active output or dispatch its command.
+    if (line.startsWith("active-output ")) {
+        constexpr qsizetype prefixLength = 14;
+        const qsizetype separator = line.indexOf('\t', prefixLength);
+        if (separator < 0 || separator + 1 == line.size()) {
+            return;
+        }
+        const QString name = QString::fromUtf8(line.mid(prefixLength, separator - prefixLength));
+        if (name != m_activeScreen) {
+            m_activeScreen = name;
+            emit activeScreenChanged();
+        }
+        command = line.mid(separator + 1);
+    }
     const QList<QByteArray> parts = command.split(' ');
     if (command == "toggle-start") {
         emit toggleStartRequested();
@@ -299,8 +269,18 @@ void ShellController::handleCommand(const QByteArray& command)
         emit switcherHidden();
     } else if (command == "winx") {
         emit winXRequested();
-    } else if (command == "run") {
-        emit runRequested();
+    } else if (parts.first() == "taskbar-app" && parts.size() >= 3) {
+        const int number = parts.at(1).toInt();
+        if (number >= 1 && number <= 10) {
+            emit taskbarAppRequested(
+                number - 1, QString::fromLatin1(parts.at(2)), QString::fromUtf8(parts.mid(3).join(' ')));
+        }
+    } else if (command == "super-held") {
+        emit superHeld();
+    } else if (command == "super-hints-hidden") {
+        emit superHintsHidden();
+    } else if (command == "super-released") {
+        emit superReleased();
     } else if (command == "show-desktop") {
         emit showDesktopRequested();
     } else if (command == "quick-settings") {
@@ -321,6 +301,10 @@ void ShellController::handleCommand(const QByteArray& command)
         emit clipboardClearRequested();
     } else if (parts.first() == "volume" && parts.size() == 2) {
         emit volumeKeyPressed(QString::fromLatin1(parts.at(1)));
+    } else if (parts.first() == "shortcut" && parts.size() == 2) {
+        emit shortcutRequested(QString::fromLatin1(parts.at(1)));
+    } else if (command == "caps-lock on" || command == "caps-lock off") {
+        emit capsLockChanged(command == "caps-lock on");
     } else if (parts.first() == "media" && parts.size() == 2) {
         emit mediaKeyPressed(QString::fromLatin1(parts.at(1)));
     } else if (command == "task-view") {
@@ -378,7 +362,7 @@ void ShellController::handleCommand(const QByteArray& command)
         emit windowMenuRequested(QString::fromLatin1(parts.at(1)), QString::fromUtf8(parts.at(2)), parts.at(3).toInt(),
             parts.at(4).toInt(), parts.at(5) == "1", parts.at(6) == "1", parts.at(7) == "1");
     } else if (!command.isEmpty() && command != "ping") {
-        qWarning("vela-shell: comando sconosciuto '%s'", command.constData());
+        qWarning("vela-shell: unknown command '%s'", command.constData());
     }
 }
 
@@ -407,6 +391,30 @@ void ShellController::placeAbove(QWindow* window, int left)
     }
     if (margins != wanted) {
         layer->setMargins(wanted);
+    }
+}
+
+void ShellController::placeAnchored(QWindow* window, int edges, int left, int top)
+{
+    auto* layer = window ? LayerShellQt::Window::get(window) : nullptr;
+    if (!layer) {
+        return;
+    }
+    const auto anchors = LayerShellQt::Window::Anchors::fromInt(edges & 15);
+    const QMargins wanted((edges & 4) ? left : 0, (edges & 1) ? top : 0, 0, 0);
+    if (layer->anchors() != anchors) {
+        layer->setAnchors(anchors);
+    }
+    if (layer->margins() != wanted) {
+        layer->setMargins(wanted);
+    }
+}
+
+void ShellController::setPanelKeyboard(QWindow* window, bool on)
+{
+    if (window) {
+        LayerShellQt::Window::get(window)->setKeyboardInteractivity(
+            on ? LayerShellQt::Window::KeyboardInteractivityOnDemand : LayerShellQt::Window::KeyboardInteractivityNone);
     }
 }
 
@@ -447,6 +455,21 @@ QString ShellController::primaryScreen() const
 {
     const QScreen* screen = vela::primaryOutputScreen(m_preferredPrimaryOutput);
     return screen ? screen->name() : QString();
+}
+
+QString ShellController::panelScreen() const
+{
+    // The compositor's word first (the focused window's display), then the
+    // main output: with a video fullscreen on the second monitor, the volume
+    // indicator and Start belong there, where the user is looking.
+    if (!m_activeScreen.isEmpty()) {
+        for (const QScreen* screen : QGuiApplication::screens()) {
+            if (screen->name() == m_activeScreen) {
+                return m_activeScreen;
+            }
+        }
+    }
+    return primaryScreen();
 }
 
 void ShellController::setPreferredPrimaryOutput(const QString& name)
@@ -495,6 +518,13 @@ QColor ShellController::wallpaperTint(const QString& wallpaper) const
     return tint;
 }
 
+QColor ShellController::wallpaperColor(const QString& wallpaper) const
+{
+    const QColor color = wallpaperSourceColor(wallpaper);
+    saveWallpaperColor(color);
+    return color;
+}
+
 QString ShellController::userInitial() const
 {
     const QString name = userName();
@@ -533,9 +563,24 @@ void ShellController::moveStartPinToFront(const QString& id)
     }
 }
 
-void ShellController::windowAction(const QString& window, const QString& action)
+void ShellController::moveStartPin(const QString& id, const QString& beforeId)
 {
-    sendToCompositor("window " + window.toLatin1() + ' ' + action.toLatin1());
+    if (id.isEmpty() || id == beforeId) {
+        return;
+    }
+    QStringList pins = m_startPins;
+    pins.removeAll(id);
+    const qsizetype at = beforeId.isEmpty() ? -1 : pins.indexOf(beforeId);
+    pins.insert(at < 0 ? pins.size() : at, id);
+    if (pins != m_startPins) {
+        m_startPins = pins;
+        saveStartPins();
+    }
+}
+
+bool ShellController::windowAction(const QString& window, const QString& action)
+{
+    return sendToCompositor("window " + window.toLatin1() + ' ' + action.toLatin1());
 }
 
 QDateTime ShellController::now() const
@@ -546,17 +591,8 @@ QDateTime ShellController::now() const
 
 bool ShellController::shiftHeld() const
 {
-    const QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    const QString display = qEnvironmentVariable("WAYLAND_DISPLAY", QStringLiteral("wayland-0"));
-    QLocalSocket socket;
-    socket.connectToServer(runtimeDir + QStringLiteral("/vela-") + display + QStringLiteral(".sock"));
-    if (!socket.waitForConnected(100)) {
-        return false;
-    }
-    socket.write("modifiers\n");
-    if (!socket.waitForBytesWritten(100) || !socket.waitForReadyRead(100)) {
-        return false;
-    }
     constexpr int shift = 1; // WLR_MODIFIER_SHIFT
-    return socket.readLine().trimmed().toInt() & shift;
+    return compositor::ask("modifiers", 100).toInt() & shift;
 }
+
+#include "moc_shellcontroller.cpp"

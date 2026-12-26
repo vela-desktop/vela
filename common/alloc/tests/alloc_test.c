@@ -208,6 +208,25 @@ static void allocation_failure_aborts(void)
     reset_counts();
 }
 
+static void *returns(void *value)
+{
+    return value;
+}
+
+static void must_names_the_expression(void)
+{
+    int value = 7;
+    // A non-NULL result passes through with its type.
+    int *same = VELA_MUST(returns(&value));
+    if (same != &value) {
+        fprintf(stderr, "VELA_MUST changed a non-NULL result\n");
+        ++failures;
+    }
+    EXPECT_ABORT("vela: out of memory (returns(NULL))", VELA_MUST(returns(NULL)));
+    // The memory figures follow, as for vela_oom.
+    EXPECT_ABORT(" MiB; available ", VELA_MUST(returns(NULL)));
+}
+
 // A real failure, not a forced one: the address space is limited below the
 // request. ASan reserves terabytes of shadow memory and cannot run under it.
 static void real_failure_reports_memory(void)
@@ -329,12 +348,35 @@ static void contract(void)
     assert(vela_size_mul(0, SIZE_MAX) == 0);
 }
 
+// Region growth can fail without losing the previous storage. Zero and
+// overflow must never reach realloc, which may free a zero-size request.
+static void recoverable_growth(void)
+{
+    reset_counts();
+    int *p = vela_try_realloc(NULL, 4, sizeof(*p));
+    assert(p);
+    p[0] = 42;
+    assert(!vela_try_realloc(p, 0, sizeof(*p)));
+    assert(!vela_try_realloc(p, 1, 0));
+    assert(!vela_try_realloc(p, SIZE_MAX / 2 + 1, 2));
+    assert(realloc_calls == 1);
+    fail_realloc = 2;
+    assert(!vela_try_realloc(p, 8, sizeof(*p)));
+    assert(p[0] == 42);
+    int *grown = vela_try_realloc(p, 8, sizeof(*p));
+    assert(grown && grown[0] == 42);
+    free(grown);
+    reset_counts();
+}
+
 int main(void)
 {
+    recoverable_growth();
     contract();
     overflow_names_the_call_site();
     misuse_is_reported_as_such();
     allocation_failure_aborts();
+    must_names_the_expression();
     real_failure_reports_memory();
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

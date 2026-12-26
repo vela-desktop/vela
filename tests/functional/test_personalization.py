@@ -9,11 +9,14 @@ the pixels of the surface they change against the same surface before.
 """
 
 import os
+import resource
+import shlex
+import subprocess
 import tempfile
 import time
 import unittest
 
-from harness import BUILD, Session
+from harness import BUILD, TIME_SCALE, Session
 import test_shell
 
 LOCK = os.path.join(BUILD, "lock", "vela-lock")
@@ -56,7 +59,7 @@ class ShellChoices(test_shell.RealShell):
     def settled_region(self, box, still=1.0, timeout=15):
         """The region once it stops changing for `still` seconds: at startup
         the bar takes the wallpaper's tint and the tray fills in."""
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + timeout * TIME_SCALE
         last, since = self.region(*box), time.monotonic()
         while time.monotonic() < deadline:
             time.sleep(0.25)
@@ -78,7 +81,12 @@ class ShellChoices(test_shell.RealShell):
         box = self.clock_box()
         before = self.settled_region(box)
         self.write_shell_conf(f"[{key.split('/')[0]}]\n{key.split('/')[1]}={off}\n")
-        changed = self.wait_region(box, lambda r: r != before, f"the clock with {key}={off}")
+        self.wait_region(box, lambda r: r != before, f"the clock with {key}={off}")
+        # A changed frame can still contain the old layout or tint while Qt
+        # resizes the clock and its neighbours. Finish that transition before
+        # replacing the configuration again.
+        changed = self.settled_region(box)
+        self.assertNotEqual(changed, before, f"the clock with {key}={off} did not stay changed")
         self.write_shell_conf(f"[{key.split('/')[0]}]\n{key.split('/')[1]}={on}\n")
         self.wait_region(box, lambda r: r == before, f"the clock with {key}={on} again")
         return before, changed
@@ -128,16 +136,6 @@ class Personalization(ShellChoices):
         self.assertLess(len(colors(without)), len(colors(before)) / 3, "the date's line is still drawn")
         self.check_desktop()
 
-    def test_the_clock_turns_12_hour(self):
-        # 13:45 reads 1:45 PM.
-        self.toggles_clock("clock/hours", "12", "24")
-        self.check_desktop()
-
-    def test_the_clock_shows_seconds(self):
-        # 13:45 reads 13:45:07, the clock wider.
-        self.toggles_clock("taskbar/clockSeconds", "true", "false")
-        self.check_desktop()
-
     def test_the_clock_hides_the_number_of_notifications(self):
         # One notification: "1" by the clock, until Settings hides it.
         test_shell.QtShell.send_notification(self, "Counted", actions="[]", expire_timeout=1500)
@@ -155,41 +153,17 @@ class Personalization(ShellChoices):
         self.wait_region(box, lambda r: r == counted, "the number back")
         self.check_desktop()
 
-    def test_the_notification_center_follows_the_time_format(self):
-        # A notification's time in the center reads as the taskbar's clock.
+    def test_the_notification_center_opens_after_a_notification(self):
+        # Retain the real popup-to-center interaction on the GPU. The time
+        # format bindings are checked directly by shell-clock-formats.
         test_shell.QtShell.send_notification(self, "Time format", actions="[]", expire_timeout=1500)
         self.vela.wait_for(lambda s: self.layer(s, "vela-notifications"), timeout=8, what="the popup shown")
         self.vela.wait_for(lambda s: not self.mapped(s, "vela-notifications"), timeout=10, what="the popup gone")
 
-        # Keep the same center instance open while toggling. Closing and
-        # reopening it between screenshots also reruns the entrance animation
-        # and shadow/blur composition, which makes full-region pixel equality
-        # a false oracle for whether the timestamp returned to 24-hour time.
-        # One persistent keyboard preserves focus throughout the interaction.
         with self.input_session() as send:
             send("key", "super+n", "sleep", 900)
-            state = self.vela.wait_for(lambda s: self.layer(s, "vela-notification-center"),
-                                       what="the center open")
-            layer = self.layer(state, "vela-notification-center")
-            # Only the first notification's time label, not the header,
-            # translucent shadows or calendar. NotificationCenter.qml places
-            # the panel at (room, room), its 360px-wide first card below the
-            # 50px header and section label, and timeText at its right edge.
-            room = layer["w"] - 372
-            self.assertGreaterEqual(room, 0)
-            box = (layer["x"] + room + 232, layer["y"] + room + 70, 108, 52)
-            hour24 = self.settled_region(box, still=0.5)
-
-            self.write_shell_conf("[clock]\nhours=12\n")
-            self.wait_region(box, lambda shot: shot != hour24,
-                             "notification timestamp changes to 12-hour format")
-            hour12 = self.settled_region(box, still=0.5)
-            self.assertNotEqual(hour12, hour24, "the 12-hour timestamp never settled to a different image")
-            self.write_shell_conf("[clock]\nhours=24\n")
-            self.wait_region(box, lambda shot: shot == hour24,
-                             "notification timestamp returns to 24-hour format")
-            self.assertEqual(self.settled_region(box, still=0.5), hour24,
-                             "the 24-hour timestamp did not remain stable")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-notification-center"),
+                               what="the center open")
             send("key", "Escape")
             self.vela.wait_for(lambda s: not self.mapped(s, "vela-notification-center"),
                                timeout=5, what="the center closed")
@@ -204,8 +178,10 @@ class Personalization(ShellChoices):
     def test_start_icon(self):
         # Vela's sail, then a picture (red), the distribution's logo (green,
         # os-release's LOGO= found as a loose file), and the sail again.
-        red = lambda r, g, b: r > 200 and g < 40 and b < 40
-        green = lambda r, g, b: g > 200 and r < 40 and b < 40
+        def red(r, g, b):
+            return r > 200 and g < 40 and b < 40
+        def green(r, g, b):
+            return g > 200 and r < 40 and b < 40
         picture = os.path.join(self.vela.directory, "Pictures", "start.svg")
         with open(picture, "w") as file:
             file.write(square("#ff0000"))
@@ -232,8 +208,10 @@ class Personalization(ShellChoices):
     def test_start_picture_follows_its_file(self):
         # The picture chosen is edited or deleted, Settings writes nothing:
         # the button shows the new image, then the sail.
-        red = lambda r, g, b: r > 200 and g < 40 and b < 40
-        blue = lambda r, g, b: b > 200 and r < 40 and g < 40
+        def red(r, g, b):
+            return r > 200 and g < 40 and b < 40
+        def blue(r, g, b):
+            return b > 200 and r < 40 and g < 40
         picture = os.path.join(self.vela.directory, "Pictures", "start.svg")
         with open(picture, "w") as file:
             file.write(square("#ff0000"))
@@ -287,22 +265,28 @@ class Personalization(ShellChoices):
             file.write("[Desktop Entry]\nType=Application\nName=Pinned Files\nExec=true\nIcon=system-file-manager\n")
         time.sleep(1.0) # the app list sees it
 
-        def middle():
-            layer = self.open_start()
-            # Between the search box (its caret blinks) and the footer.
-            box = (layer["x"], layer["y"] + layer["h"] // 4, layer["w"], layer["h"] // 2)
-            shot = self.region(*box)
-            self.close_start()
-            return shot
+        # Keep the same panel open while Settings changes it. Reopening can
+        # compare different entrance/hover frames instead of the pinned apps.
+        self.vela.input("move", 0, 0)
+        layer = self.open_start()
+        # Between the search box (its caret blinks) and the footer.
+        box = (layer["x"], layer["y"] + layer["h"] // 4, layer["w"], layer["h"] // 2)
+        shown = self.settled_region(box)
 
-        shown = middle()
+        # Edge pixels can round differently when Qt redraws the same layout.
+        def matches_pinned(rows):
+            for actual, reference in zip(rows, shown, strict=True):
+                if actual != reference and any(abs(a - b) > 2 for a, b in zip(actual, reference, strict=True)):
+                    return False
+            return True
+
         self.write_shell_conf("[start]\nshowPinned=false\n")
-        time.sleep(1.0)
-        hidden = middle()
-        self.assertTrue(shown != hidden, "Start looks the same with its pinned apps hidden")
+        self.wait_region(box, lambda r: not matches_pinned(r), "Start without its pinned apps")
+        hidden = self.settled_region(box)
+        self.assertFalse(matches_pinned(hidden), "Start looks the same with its pinned apps hidden")
         self.write_shell_conf("[start]\nshowPinned=true\n")
-        time.sleep(1.0)
-        self.assertTrue(middle() == shown, "the pinned apps didn't come back")
+        self.wait_region(box, matches_pinned, "the pinned apps back in Start")
+        self.close_start()
         self.check_desktop()
 
 
@@ -336,30 +320,51 @@ class LockClock(unittest.TestCase):
 
     def time_width(self, hours, size="1920x1080@60"):
         """How wide the lock screen's time is drawn with clock/hours=."""
+        return self.lock_clock(hours, size)[0]
+
+    def lock_clock(self, hours, size="1920x1080@60", theme=None):
+        """The lock screen's time with clock/hours= (and a theme of the
+        session's own): its width and the colors of its text."""
         with Session(size=size, env={"VELA_LOCK": LOCK}) as vela:
             folder = os.path.join(vela.env["XDG_CONFIG_HOME"], "Vela")
             os.makedirs(folder, exist_ok=True)
             with open(os.path.join(folder, "vela-shell.conf"), "w") as file:
                 file.write(f"[clock]\nhours={hours}\n")
+            if theme:
+                themes = os.path.join(vela.env["XDG_CONFIG_HOME"], "vela", "themes")
+                os.makedirs(themes, exist_ok=True)
+                with open(os.path.join(themes, "lock-test.conf"), "w") as file:
+                    file.write(theme)
+                with open(vela.config_path(), "a") as conf:
+                    conf.write("theme=lock-test\n")
             vela.command("lock")
             output = vela.wait_for(lambda s: s["locked"], what="locked").output
 
             width = 0
+            colors = []
+            # The time's box (lock/main.cpp): from 12% of the height, 150
+            # tall (200 expressive); its text is near white over the dimmed
+            # wallpaper (expressive: a light primary, bright in one channel).
+            expressive = theme is not None and "controls-variant=expressive" in theme
+            bottom = 180 if expressive else 130
+
+            def text(color):
+                return max(color) > 200 and sum(color) > 450 if expressive else min(color) > 200
 
             def drawn(_):
-                nonlocal width
+                nonlocal width, colors
                 image = vela.pixels()
-                # The time's box (lock/main.cpp): from 12% of the height, 150
-                # tall; its text is near white over the dimmed wallpaper.
                 top = int(output["h"] * 0.12)
+                colors = [image.at(x, y) for x in range(image.width) for y in range(top + 20, top + bottom, 3)
+                          if text(image.at(x, y))]
                 columns = [x for x in range(image.width)
-                           if any(min(image.at(x, y)) > 200 for y in range(top + 20, top + 130, 3))]
+                           if any(text(image.at(x, y)) for y in range(top + 20, top + bottom, 3))]
                 width = columns[-1] - columns[0] if columns else 0
                 return width > 0
             vela.wait_for(drawn, timeout=10, read_state=False, what="the lock screen's time")
             time.sleep(0.5) # its first frames over
             drawn(None)
-            return width
+            return width, colors
 
     def test_the_lock_screen_follows_the_time_format(self):
         # "1:45 PM" is wider than "13:45" whatever the time: AM or PM after it.
@@ -369,6 +374,163 @@ class LockClock(unittest.TestCase):
         # 300 wide: a 12-hour time at 120 pixels (about 340 wide) would be
         # cut at both sides.
         self.assertLessEqual(self.time_width(12, size="300x700@60"), 300 * 0.9 + 2)
+
+    def test_the_expressive_lock_screen_clock(self):
+        # Vela Expressive's (controls-variant=expressive): the time larger
+        # and bolder, in the accent's primary (the default blue's: a light
+        # blue on the dark wallpaper, not white), still within a narrow
+        # output.
+        theme = "# Lock Test: expressive\nschema-version=1\ncontrols-variant=expressive\n"
+        default = self.time_width(24)
+        width, colors = self.lock_clock(24, theme=theme)
+        self.assertGreater(width, default * 1.2, "the expressive time isn't larger")
+        tinted = [c for c in colors if c[2] - c[0] > 20]
+        self.assertGreater(len(tinted), len(colors) // 2, f"the time isn't in primary: {colors[:8]}")
+        self.assertLessEqual(self.lock_clock(12, size="300x700@60", theme=theme)[0], 300 * 0.9 + 2)
+
+
+    def test_the_lock_screen_reuses_buffers_across_typing_and_scale_change(self):
+        def lock_pid(compositor_pid):
+            try:
+                with open(f"/proc/{compositor_pid}/task/{compositor_pid}/children") as file:
+                    children = file.read().split()
+            except OSError:
+                return None
+            for child in children:
+                try:
+                    with open(f"/proc/{child}/comm") as file:
+                        if file.read().strip() == "vela-lock":
+                            return int(child)
+                except OSError:
+                    continue
+            return None
+
+        def mapped_buffers(compositor_pid):
+            """The inodes of vela-lock's memfd buffers, as the compositor maps
+            them for each wl_shm pool: vela-lock is non-dumpable, so its own
+            /proc/<pid>/maps is closed to us."""
+            inodes = set()
+            with open(f"/proc/{compositor_pid}/maps") as file:
+                for line in file:
+                    fields = line.split(maxsplit=5)
+                    if len(fields) == 6 and fields[5].startswith("/memfd:vela-lock"):
+                        inodes.add(int(fields[4]))
+            return inodes
+
+        def differs(image, other):
+            return (image.width, image.height) != (other.width, other.height) or image.changed_bounds(other)
+
+        def settled_frame(before, what):
+            """Waits for a screen unlike `before`, and then for it to stay
+            the same: a frame of the first keys alone keeps changing while
+            vela-lock handles the rest."""
+            last = [before]
+
+            def changed(_):
+                last[0] = vela.pixels()
+                return differs(last[0], before)
+
+            def steady(_):
+                time.sleep(0.25 * TIME_SCALE)
+                image = vela.pixels()
+                same = not differs(image, last[0])
+                last[0] = image
+                return same
+
+            vela.wait_for(changed, read_state=False, what=what)
+            vela.wait_for(steady, read_state=False, what=f"{what}, settled")
+            return last[0]
+
+        def type_and_settle(*keys):
+            """Types, then waits for vela-lock's frame after the last key:
+            each sequence ends in a screen unlike the one before it (another
+            dot count, or the clock), so the mappings compared afterwards
+            have really drawn new frames."""
+            before = vela.pixels()
+            vela.keys(*keys)
+            settled_frame(before, f"the lock screen frame after {keys}")
+            time.sleep(0.3 * TIME_SCALE)  # the compositor releases what it no longer shows
+
+        # exec: the compositor runs the locker through `sh -c`, and
+        # lock_pid() finds only its direct children.
+        with Session(size="1280x720@60", env={"VELA_LOCK": f"exec {shlex.quote(LOCK)}"}) as vela, \
+                vela.input_session() as send:
+            # One virtual keyboard for the whole scene: a new vela-input per
+            # keys() toggles the seat's keyboard, and keys sent while
+            # vela-lock is still redrawing (the new scale's wallpaper) reach
+            # the wl_keyboard it is about to release, and are lost.
+            vela.input = send
+            vela.command("lock")
+            output = vela.wait_for(lambda s: s["locked"], what="locked").output
+            vela.wait_for(lambda _: lock_pid(vela.process.pid) is not None, read_state=False, what="vela-lock process")
+            pid = lock_pid(vela.process.pid)
+            self.assertIsNotNone(pid)
+
+            # Core dumps must be disabled so typed passwords never land on disk:
+            # RLIMIT_CORE for dumps to a file, and an empty dump filter for
+            # core_pattern pipes, which ignore RLIMIT_CORE.
+            self.assertEqual(resource.prlimit(pid, resource.RLIMIT_CORE), (0, 0))
+            with open(f"/proc/{pid}/coredump_filter") as file:
+                self.assertEqual(int(file.read(), 16), 0, "core dumps would still include memory")
+            # And non-dumpable once the compositor has checked it: no dump at
+            # all (thread registers included), and no /proc access to its
+            # memory for other processes of the user.
+            if os.geteuid() != 0:
+                with self.assertRaises(PermissionError, msg="vela-lock is still dumpable"):
+                    with open(f"/proc/{pid}/maps") as file:
+                        file.read()
+            compositor = vela.process.pid
+
+            # Typing redraws without submitting to PAM. Every frame drawing
+            # into a fresh memfd would leave nothing mapped between frames;
+            # the swapchain keeps the same buffers mapped across them.
+            type_and_settle("space", "a")  # one dot
+            first = mapped_buffers(compositor)
+            self.assertTrue(first, "no buffer stays mapped between frames: each frame allocates its own")
+            type_and_settle("b", "c", "BackSpace", "d", "Escape", "space", "e", "f")  # two dots
+            typed = mapped_buffers(compositor)
+            self.assertTrue(first & typed, f"typing replaced every buffer: {first} then {typed}")
+            self.assertLessEqual(len(typed), 3, f"buffers pile up while typing: {typed}")
+
+            # A scale change resizes the buffers: the old ones are freed once
+            # the compositor releases them, and the new ones are reused again.
+            before_scale = vela.pixels()
+            vela.randr("--output", output["name"], "--scale", "1.5")
+            vela.wait_for(lambda s: abs(s.output["scale"] - 1.5) < 0.01, what="scale updated while locked")
+            # The resize frame first, so the next frames are typing's, not it.
+            settled_frame(before_scale, "the lock screen redrawn at the new scale")
+            time.sleep(0.3 * TIME_SCALE)
+            type_and_settle("a")  # three dots
+            scaled = mapped_buffers(compositor)
+            type_and_settle("BackSpace", "b", "c")  # four dots
+            type_and_settle("Escape")  # the clock: this frame is Escape's alone
+            # Buffers of the old size stay mapped until the compositor
+            # releases them; one that never goes still fails, by name.
+            vela.wait_for(lambda _: not (typed & mapped_buffers(compositor)), read_state=False,
+                          what="the old-size buffers freed after the scale change")
+            scaled_typed = mapped_buffers(compositor)
+            self.assertFalse(typed & scaled_typed, f"buffers of the old size stay mapped: {typed & scaled_typed}")
+            self.assertTrue(scaled & scaled_typed, f"typing after the scale change replaced every buffer: "
+                            f"{scaled} then {scaled_typed}")
+            self.assertLessEqual(len(scaled_typed), 3, f"buffers pile up after the scale change: {scaled_typed}")
+
+            self.assertTrue(vela.state()["locked"])
+            self.assertEqual(lock_pid(vela.process.pid), pid, "vela-lock stayed alive without restarting")
+            # Its descriptors are closed to us like its maps: that every
+            # memfd is closed once mapped is lock-security's (openFds).
+
+    def test_a_second_lock_screen_is_refused_and_exits(self):
+        # The compositor answers a second locker with `finished` before
+        # `locked`: vela-lock destroys its lock object and leaves at once
+        # (exit 1), and the first lock holds.
+        with Session(size="1280x720@60", env={"VELA_LOCK": LOCK}) as vela:
+            vela.command("lock")
+            vela.wait_for(lambda s: s["locked"], what="locked")
+            second = subprocess.run([LOCK], env=vela.client_env, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE, text=True, timeout=10 * TIME_SCALE)
+            self.assertEqual(second.returncode, 1, second.stderr)
+            self.assertIn("refused the lock", second.stderr)
+            self.assertTrue(vela.state()["locked"])
 
 
 if __name__ == "__main__":

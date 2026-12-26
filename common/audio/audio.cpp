@@ -3,6 +3,8 @@
 
 #include "audio.h"
 
+#include "batteryicon.h"
+
 #include "bluetooth/bluetooth.h"
 #include "core.h"
 #include "testsound.h"
@@ -787,6 +789,7 @@ void Audio::update()
         if (address.isEmpty() && e.bluezPath.contains(QLatin1String("/dev_"))) {
             address = e.bluezPath.section(QLatin1String("/dev_"), -1).replace(u'_', u':');
         }
+        const int battery = address.isEmpty() ? -1 : m_batteries.value(address.toUpper(), -1);
         const double v = shown(QStringLiteral("volume ") + suffix, std::min(e.volume(), 1.0)).toDouble();
         const bool m = shown(QStringLiteral("mute ") + suffix, e.muted).toBool();
         const Device* device = s.device(e.device);
@@ -830,14 +833,16 @@ void Audio::update()
             { QStringLiteral("isDefault"), isDefault },
             { QStringLiteral("intervals"), VolumeSteps::intervals(e.step) },
             { QStringLiteral("channels"), int(e.positions.isEmpty() ? e.channelVolumes.size() : e.positions.size()) },
-            { QStringLiteral("battery"), address.isEmpty() ? -1 : m_batteries.value(address.toUpper(), -1) },
+            { QStringLiteral("battery"), battery },
+            { QStringLiteral("batteryIcon"), battery >= 0 ? vela::battery::iconName(battery, false) : QString() },
             { QStringLiteral("mutePending"), pending(QStringLiteral("mute ") + suffix) },
             { QStringLiteral("muteError"), m_errors.contains(QStringLiteral("mute ") + suffix) },
             { QStringLiteral("defaultPending"), pending(QStringLiteral("default ") + kind) },
             { QStringLiteral("defaultError"), m_errors.contains(QStringLiteral("default ") + kind) },
             { QStringLiteral("device"), device ? device->name : QString() },
             { QStringLiteral("stereo"), stereo },
-            { QStringLiteral("balance"), stereo ? shown(QStringLiteral("balance ") + suffix, balanceOf(e)).toDouble() : 0.0 },
+            { QStringLiteral("balance"),
+                stereo ? shown(QStringLiteral("balance ") + suffix, balanceOf(e)).toDouble() : 0.0 },
             { QStringLiteral("canFormat"), e.alsa },
             { QStringLiteral("rate"), int(e.rate) },
             { QStringLiteral("format"), e.format },
@@ -845,7 +850,8 @@ void Audio::update()
             { QStringLiteral("rates"), rates },
             { QStringLiteral("formats"), formats },
             { QStringLiteral("fixedRate"),
-                shown(QStringLiteral("rate ") + suffix, e.allowedRates.size() == 1 ? int(e.allowedRates.first()) : 0).toInt() },
+                shown(QStringLiteral("rate ") + suffix, e.allowedRates.size() == 1 ? int(e.allowedRates.first()) : 0)
+                    .toInt() },
             { QStringLiteral("fixedFormat"), shown(QStringLiteral("format ") + suffix, e.fixedFormat).toString() },
             { QStringLiteral("rateError"), m_errors.contains(QStringLiteral("rate ") + suffix) },
             { QStringLiteral("formatError"), m_errors.contains(QStringLiteral("format ") + suffix) },

@@ -3,6 +3,8 @@
 
 #include "decoration.h"
 
+#include "alloc/alloc.h"
+#include "geometry.h"
 #include "icons.h"
 #include "motion.h"
 #include "render/pixel_buffer.h"
@@ -96,6 +98,8 @@ struct vela_decoration {
     int width;
     float scale;
     char *title_text;
+    struct vela_text_layout title_layout; // fit_min..fit_max: the widths it stays the same at
+    double title_x, title_y; // where the title's image is, in the bar
     char *app_id;
     bool has_icon;
     uint32_t look_version; // the theme and Mica it's drawn with
@@ -165,7 +169,7 @@ static uint32_t scaled_channel(uint32_t color, int shift, double coverage)
 static struct vela_image draw_segments(int size, double stroke, uint32_t color, const struct segment *segments,
     int count)
 {
-    struct vela_image image = { size, size, calloc((size_t)size * (size_t)size, 4) };
+    struct vela_image image = { size, size, VELA_NEW_N(uint32_t, vela_size_mul((size_t)size, (size_t)size)) };
     double span = size - stroke; // the stroke stays inside the image
     double offset = stroke / 2.0;
     double alpha = ((color >> 24) & 0xff) / 255.0;
@@ -279,7 +283,7 @@ static void set_image(struct vela_decoration *decoration, struct image *image, s
     struct wlr_buffer *buffer = vela_pixel_buffer_create(pixels);
     struct wlr_texture *texture = wlr_texture_from_buffer(decoration->server->wlr_renderer, buffer);
     if (texture) {
-        struct texture_owner *owner = calloc(1, sizeof(*owner));
+        struct texture_owner *owner = VELA_NEW(struct texture_owner);
         owner->texture = texture;
         wlr_addon_init(&owner->addon, &buffer->addons, owner, &texture_owner_impl);
         const struct wlr_fbox src = { 0, 0, width, height };
@@ -289,6 +293,28 @@ static void set_image(struct vela_decoration *decoration, struct image *image, s
         image->node->node.hittable = true;
     }
     wlr_buffer_drop(buffer);
+}
+
+// Keeps only the line box and a column, uncropped, as titles were before their ink was
+// kept (test-title-line-box): what the tests compare the bar with, whatever
+// size the image had.
+static void keep_line_box(struct vela_image *image, struct vela_text_layout *layout)
+{
+    int width = layout->line_width + 1;
+    int height = layout->line_height;
+    uint32_t *pixels = VELA_NEW_N(uint32_t, vela_size_mul((size_t)width, (size_t)height));
+    int copied = vela_max(0, vela_min(width, image->width - layout->line_x));
+    for (int y = 0; y < vela_min(height, image->height - layout->line_y); ++y) {
+        memcpy(&pixels[(size_t)y * (size_t)width],
+            &image->pixels[(size_t)(layout->line_y + y) * (size_t)image->width + (size_t)layout->line_x],
+            (size_t)copied * sizeof(uint32_t));
+    }
+    vela_image_finish(image);
+    image->pixels = pixels;
+    image->width = width;
+    image->height = height;
+    layout->line_x = 0;
+    layout->line_y = 0;
 }
 
 // The bars' text, loaded on first use (NULL: no font).
@@ -309,20 +335,40 @@ static struct vela_icons *icon_loader(struct vela_server *server)
     return server->icons;
 }
 
+static void update_icon(struct vela_decoration *decoration, const struct vela_decoration_state *state)
+{
+    int pixels = vela_max(1, (int)lround(VELA_DECORATION_ICON_SIZE * state->scale));
+    // Keep a copy: the loader's cache may evict its entry while this bar uses it.
+    struct vela_image icon = { 0 };
+    decoration->has_icon = vela_icons_app(icon_loader(decoration->server), state->app_id, pixels, &icon);
+    if (decoration->has_icon) {
+        set_image(decoration, &decoration->icon, &icon, VELA_DECORATION_ICON_X,
+            (HEIGHT - VELA_DECORATION_ICON_SIZE) / 2.0, VELA_DECORATION_ICON_SIZE, VELA_DECORATION_ICON_SIZE);
+    } else {
+        clear_image(&decoration->icon);
+    }
+}
+
 static void layout_buttons(struct vela_decoration *decoration)
 {
     for (int i = 0; i < 3; ++i) {
         double x = decoration->width - (3 - i) * BUTTON_WIDTH;
+        bool visible = x >= 0.0;
         vela_node_set_position(&decoration->hover_rects[i]->node, x, 0);
+        vela_node_set_enabled(&decoration->hover_rects[i]->node, visible);
+        decoration->hover_rects[i]->node.hittable = visible;
         if (decoration->glyphs[i].node) {
             vela_node_set_position(&decoration->glyphs[i].node->node, x + (BUTTON_WIDTH - GLYPH_SIZE) / 2.0,
                 (HEIGHT - GLYPH_SIZE) / 2.0);
+            vela_node_set_enabled(&decoration->glyphs[i].node->node, visible);
         }
     }
     if (decoration->close_white.node) {
         double x = decoration->width - BUTTON_WIDTH;
+        bool visible = x >= 0.0;
         vela_node_set_position(&decoration->close_white.node->node, x + (BUTTON_WIDTH - GLYPH_SIZE) / 2.0,
             (HEIGHT - GLYPH_SIZE) / 2.0);
+        vela_node_set_enabled(&decoration->close_white.node->node, visible);
     }
 }
 
@@ -368,38 +414,57 @@ void vela_decoration_update(struct vela_decoration *decoration, const struct vel
 
     // The app icon, drawn at the exact physical size (§9.6).
     if (rescaled || new_app) {
-        int pixels = vela_max(1, (int)lround(VELA_DECORATION_ICON_SIZE * scale));
-        const struct vela_image *icon = vela_icons_app(icon_loader(server), state->app_id, pixels);
-        decoration->has_icon = icon->pixels != NULL;
-        if (decoration->has_icon) {
-            size_t bytes = (size_t)icon->width * (size_t)icon->height * 4;
-            struct vela_image copy = { icon->width, icon->height, malloc(bytes) };
-            memcpy(copy.pixels, icon->pixels, bytes);
-            set_image(decoration, &decoration->icon, &copy, VELA_DECORATION_ICON_X,
-                (HEIGHT - VELA_DECORATION_ICON_SIZE) / 2.0, VELA_DECORATION_ICON_SIZE, VELA_DECORATION_ICON_SIZE);
-        } else {
-            clear_image(&decoration->icon);
-        }
+        update_icon(decoration, state);
     }
     if (decoration->icon.node) {
         vela_node_set_opacity(&decoration->icon.node->node, active ? 1.0f : 0.6f);
     }
     int title_x = decoration->has_icon ? TITLE_AFTER_ICON : TITLE_MARGIN;
 
-    // The title, rasterized at the output's physical pixels.
+    // The title, rasterized at the output's physical pixels. A new width
+    // alone draws it again only when it would change, cut at another glyph:
+    // an interactive resize changes the width on every frame.
     struct vela_text *text = text_engine(server);
-    if (text && (recolored || rescaled || resized || new_title || new_app)) {
-        int max_width = (int)((width - title_x - 3 * BUTTON_WIDTH - 8) * scale);
+    int max_width = (int)((width - title_x - 3 * BUTTON_WIDTH - 8) * scale);
+    bool refit =
+        resized && !(decoration->title.node && max_width > 0 && vela_text_fits(&decoration->title_layout, max_width));
+    if (text && (recolored || rescaled || refit || new_title || new_app)) {
         if (max_width > 0 && state->title[0]) {
+            // Ink outside the line box (a "j"'s tail, an italic's slant, marks
+            // stacked above a letter) widens the image to the left and above
+            // by whole logical units, so the line box keeps its pixels
+            // wherever the window is (§3.4). The node is cropped to the bar
+            // (below).
+            int units = vela_whole_pixel_units(scale);
+            int margin = units > 0 ? (int)lround(units * (double)scale) : 1;
             struct vela_image image = { 0 };
-            vela_text_render(text, state->title, vela_text_pixel_size(text) * scale, text_color, max_width, &image);
-            double logical_height = image.height / (double)scale;
+            struct vela_text_layout *layout = &decoration->title_layout;
+            vela_text_render(
+                text, state->title, vela_text_pixel_size(text) * scale, text_color, max_width, margin, &image, layout);
+            if (server->test_title_line_box) {
+                keep_line_box(&image, layout);
+            }
+            double left = units > 0 ? layout->line_x / margin * units : layout->line_x / (double)scale;
+            double above = units > 0 ? layout->line_y / margin * units : layout->line_y / (double)scale;
+            double line_y = round((HEIGHT - layout->line_height / (double)scale) / 2.0);
             double logical_width = image.width / (double)scale;
-            set_image(decoration, &decoration->title, &image, title_x, round((HEIGHT - logical_height) / 2.0),
-                logical_width, logical_height);
+            double logical_height = image.height / (double)scale;
+            decoration->title_x = title_x - left;
+            decoration->title_y = line_y - above;
+            set_image(decoration, &decoration->title, &image, decoration->title_x, decoration->title_y, logical_width,
+                logical_height);
         } else {
             clear_image(&decoration->title);
         }
+    }
+    // The title is drawn and takes clicks only within the bar, left of the
+    // buttons, exactly to the pixels of their edges wherever the window is
+    // (scene.h): ink past the bar (a font taller than it, marks stacked
+    // below a letter) would cover the app and take its clicks.
+    if (decoration->title.node && !server->test_title_line_box) {
+        const struct wlr_fbox bar = { -decoration->title_x, -decoration->title_y, vela_max(0, width - 3 * BUTTON_WIDTH),
+            HEIGHT };
+        vela_buffer_node_set_crop(decoration->title.node, &bar);
     }
 
     // The button glyphs in the text's color; Close's white one, shown as much
@@ -431,20 +496,37 @@ void vela_decoration_update(struct vela_decoration *decoration, const struct vel
     decoration->maximized = maximized;
     if (new_title) {
         free(decoration->title_text);
-        decoration->title_text = strdup(state->title);
+        decoration->title_text = vela_strdup(state->title);
     }
     if (new_app) {
         free(decoration->app_id);
-        decoration->app_id = strdup(state->app_id);
+        decoration->app_id = vela_strdup(state->app_id);
     }
     decoration->look_version = server->look_version;
     decoration->drawn = true;
 }
 
+void vela_decoration_refresh_text(struct vela_decoration *decoration, const struct vela_decoration_state *state)
+{
+    free(decoration->title_text);
+    decoration->title_text = NULL;
+    vela_decoration_update(decoration, state);
+}
+
+void vela_decoration_refresh_icon(struct vela_decoration *decoration, const struct vela_decoration_state *state)
+{
+    // As for a new app id: the icon from the new theme, at the window's
+    // opacity, and the title moved where the icon (now there or gone)
+    // leaves it.
+    free(decoration->app_id);
+    decoration->app_id = NULL;
+    vela_decoration_update(decoration, state);
+}
+
 struct vela_decoration *vela_decoration_create(struct vela_server *server, struct vela_tree *parent,
     const struct vela_decoration_state *state)
 {
-    struct vela_decoration *decoration = calloc(1, sizeof(*decoration));
+    struct vela_decoration *decoration = VELA_NEW(struct vela_decoration);
     decoration->server = server;
     decoration->width = -1;
     decoration->tree = vela_tree_create(parent);
@@ -493,13 +575,13 @@ enum vela_decoration_part vela_decoration_part_at(const struct vela_decoration *
     if (y < 0 || y >= HEIGHT || x < 0 || x >= width) {
         return VELA_DECORATION_NONE;
     }
-    if (x >= width - BUTTON_WIDTH) {
+    if (x >= width - BUTTON_WIDTH && width - BUTTON_WIDTH >= 0) {
         return VELA_DECORATION_CLOSE;
     }
-    if (x >= width - 2 * BUTTON_WIDTH) {
+    if (x >= width - 2 * BUTTON_WIDTH && width - 2 * BUTTON_WIDTH >= 0) {
         return VELA_DECORATION_MAXIMIZE;
     }
-    if (x >= width - 3 * BUTTON_WIDTH) {
+    if (x >= width - 3 * BUTTON_WIDTH && width - 3 * BUTTON_WIDTH >= 0) {
         return VELA_DECORATION_MINIMIZE;
     }
     if (decoration->has_icon && x >= VELA_DECORATION_ICON_X - 6

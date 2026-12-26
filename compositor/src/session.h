@@ -21,7 +21,12 @@ static inline bool vela_session_should_stop(bool has_session, bool supervised, b
 
 // Only the values nobody (SDDM, the user) has chosen already.
 void vela_session_set_environment(void);
-// "start" or "stop": waits for vela-session-env to finish.
-void vela_session_run_hook(const char *action);
+struct vela_cursor_config;
+
+// "start" or "stop": waits for vela-session-env to finish. With `cursor`,
+// the hook exports that pointer (XCURSOR_THEME, XCURSOR_SIZE) for the apps
+// systemd and D-Bus start; the compositor's own environment keeps the
+// session's.
+void vela_session_run_hook(const char *action, const struct vela_cursor_config *cursor);
 
 #endif

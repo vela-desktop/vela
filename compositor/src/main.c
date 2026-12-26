@@ -27,7 +27,8 @@ static void print_usage(const char *program)
            "  -h           shows this help\n"
            "\n"
            "Environment variables:\n"
-           "  VELA_TERMINAL      terminal for Alt/Super+Enter (default: konsole)\n"
+           "  VELA_TERMINAL      terminal for Alt/Super+Enter, unless one is chosen in\n"
+           "                     Settings (default: xdg-terminal-exec)\n"
            "  VELA_SCALE         output scale (e.g. 1.25, or DP-1=1.5,HDMI-A-1=1);\n"
            "                     without it, Vela picks one from each output's DPI\n"
            "  VELA_VRR=1|0       variable refresh rate always on, or never\n"
@@ -105,6 +106,13 @@ int main(int argc, char *argv[])
     sigaddset(&handled_signals, SIGTERM);
     if (sigprocmask(SIG_BLOCK, &handled_signals, NULL) != 0) {
         perror("vela-compositor: cannot block signals");
+        return 1;
+    }
+    // A Wayland client closing a paste pipe while XWayland writes selection
+    // data must yield EPIPE, never terminate the compositor. Reset to SIG_DFL
+    // before every exec (process.c, session.c).
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
+        perror("vela-compositor: cannot ignore SIGPIPE");
         return 1;
     }
 

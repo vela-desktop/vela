@@ -13,5 +13,8 @@ set_target_properties(vela-updates-client PROPERTIES AUTOMOC ON)
 target_include_directories(vela-updates-client PUBLIC ${PROJECT_SOURCE_DIR}/common ${PROJECT_SOURCE_DIR}/shell/src)
 target_compile_options(vela-updates-client PRIVATE -Wall -Wextra)
 target_link_libraries(vela-updates-client PUBLIC Qt6::Core Qt6::DBus)
+if(NOT VELA_BUILD_UPDATER)
+    target_compile_definitions(vela-updates-client PRIVATE VELA_UPDATES_MANAGED_BY_SYSTEM)
+endif()
 
 # The tests are in tests/updates, next to the fake vela-update.

@@ -29,7 +29,7 @@ done
 grep -Fq 'Exec=/usr/bin/vela-session' /usr/share/wayland-sessions/vela.desktop \
     || fail "Session entry does not launch /usr/bin/vela-session"
 vela-report --help >/dev/null || fail "The reporting CLI cannot load its Python modules"
-for helper in vela-bluetooth vela-brightness vela-polkit-agent vela-polkit-prompt vela-report-gui \
+for helper in vela-bluetooth vela-brightness vela-login-watch vela-polkit-agent vela-polkit-prompt vela-report-gui \
     vela-update-daemon vela-update-state; do
     test -x "/usr/lib/vela/$helper" || fail "Missing helper: /usr/lib/vela/$helper"
 done
@@ -44,7 +44,8 @@ ldd /usr/lib/vela/vela-bluetooth | grep -Fq libsystemd.so \
 ldd /usr/lib/vela/vela-update-daemon | grep -Fq libsystemd.so \
     || fail "vela-update-daemon doesn't link libsystemd"
 for program in vela-compositor vela-shell vela-files vela-settings vela-lock \
-    /usr/lib/vela/vela-bluetooth /usr/lib/vela/vela-brightness /usr/lib/vela/vela-polkit-agent /usr/lib/vela/vela-polkit-prompt \
+    /usr/lib/vela/vela-bluetooth /usr/lib/vela/vela-brightness /usr/lib/vela/vela-login-watch \
+    /usr/lib/vela/vela-polkit-agent /usr/lib/vela/vela-polkit-prompt \
     /usr/lib/vela/vela-report-gui /usr/lib/vela/vela-update-daemon; do
     path=$(command -v "$program")
     if ldd "$path" | grep -q 'not found'; then
@@ -67,6 +68,7 @@ if pacman -Q base-devel >/dev/null 2>&1; then
     fail "base-devel should only be installed when a local build is requested"
 fi
 [[ -x /usr/lib/vela/vela-qt-rebuild-notice ]] || fail 'Missing Qt rebuild notification helper'
+[[ -x /usr/lib/vela/vela-cpu-check ]] || fail 'Missing CPU compatibility preflight helper'
 grep -Fxq 'Target = qt6-base' /usr/share/libalpm/hooks/vela-qt-private-rebuild.hook \
     || fail 'Qt upgrade hook must match qt6-base'
 grep -Fxq 'Exec = /usr/lib/vela/vela-qt-rebuild-notice' /usr/share/libalpm/hooks/vela-qt-private-rebuild.hook \

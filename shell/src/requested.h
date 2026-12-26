@@ -51,14 +51,25 @@ public:
     // Whether request `id` is the one still waiting: its retries go on only
     // while it is.
     bool pending(Id id) const { return m_wanted && id == m_id; }
+    // Whether a refusal of request `id` still tells the user something: no
+    // later one took its place and the service didn't do it. It does after
+    // the time ran out too: it says why the switch went back.
+    bool relevant(Id id) const { return id != 0 && id == m_id; }
     // The service's value, whenever it is read: the request is done once it
     // matches. The owner notifies as usual after reading.
     void reported(bool actual)
     {
         if (m_wanted == actual) {
-            m_wanted.reset();
-            m_timer.stop();
+            cancel();
         }
+    }
+    // The service is gone, and the request with it. The owner notifies as
+    // usual.
+    void cancel()
+    {
+        m_wanted.reset();
+        m_id = 0;
+        m_timer.stop();
     }
     // The service said no to request `id` (an older request's refusal is
     // ignored).
@@ -79,7 +90,7 @@ private:
 
     std::function<void()> m_changed;
     std::optional<bool> m_wanted;
-    Id m_id = 0; // the request waiting, if m_wanted
+    Id m_id = 0; // the last request, waiting if m_wanted; 0 once done
     Id m_last = 0;
     QTimer m_timer;
 };

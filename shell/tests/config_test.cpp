@@ -10,6 +10,7 @@
 #include "clockformat.h"
 #include "config.h"
 #include "privatehome.h"
+#include "../../common/taskbarsettings.h"
 
 #include <QDir>
 #include <QFile>
@@ -17,9 +18,12 @@
 #include <QIcon>
 #include <QImage>
 #include <QSaveFile>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <unistd.h>
 
 using namespace vela::test;
 
@@ -150,6 +154,127 @@ private slots:
         QCOMPARE(desktop.count(), 0);
     }
 
+    void taskbarDefaults()
+    {
+        Config config;
+        QCOMPARE(config.taskbarAlignment(), QStringLiteral("center"));
+        QCOMPARE(config.taskbarPosition(), QStringLiteral("bottom"));
+        QCOMPARE(config.taskbarWindowsFrom(), QStringLiteral("desktop"));
+        QCOMPARE(config.taskbarAppsOn(), QStringLiteral("all"));
+        QCOMPARE(config.taskbarClickActive(), QStringLiteral("previews"));
+        QCOMPARE(config.taskbarTrayShown(), QStringList());
+        QVERIFY(config.taskbarAttention());
+        QVERIFY(config.taskbarBadges());
+        QVERIFY(config.taskbarProgress());
+        QVERIFY(config.taskbarNumberHints());
+        QVERIFY(config.taskbarAllScreens());
+        QVERIFY(config.endTask());
+        QVERIFY(config.taskView());
+        QVERIFY(config.showDesktopCorner());
+    }
+
+    // Every choice of Settings' taskbar page, live (docs/taskbar.md).
+    void followsTheTaskbarChoices()
+    {
+        Config config;
+        QSignalSpy taskbar(&config, &Config::taskbarChanged);
+        write("[taskbar]\nalignment=left\nposition=\" Left \"\nwindowsFrom=all\nappsOn=window\nclickActive=next\n"
+              "trayShown=steam, \" discord \", , steam\nattention=false\nbadges=0\nprogress=FALSE\n"
+              "numberHints=no\nallScreens=false\nendTask=false\ntaskView=false\nshowDesktopCorner=false\n");
+        QVERIFY(taskbar.wait(3000));
+        QCOMPARE(config.taskbarAlignment(), QStringLiteral("left"));
+        QCOMPARE(config.taskbarPosition(), QStringLiteral("left"));
+        QCOMPARE(config.taskbarWindowsFrom(), QStringLiteral("all"));
+        QCOMPARE(config.taskbarAppsOn(), QStringLiteral("window"));
+        QCOMPARE(config.taskbarClickActive(), QStringLiteral("next"));
+        // Trimmed, without blanks or repeats, in the order chosen.
+        QCOMPARE(config.taskbarTrayShown(), (QStringList { QStringLiteral("steam"), QStringLiteral("discord") }));
+        QVERIFY(!config.taskbarAttention());
+        QVERIFY(!config.taskbarBadges());
+        QVERIFY(!config.taskbarProgress());
+        // Only "false" and "0" turn a switch off.
+        QVERIFY(config.taskbarNumberHints());
+        QVERIFY(!config.taskbarAllScreens());
+        QVERIFY(!config.endTask());
+        QVERIFY(!config.taskView());
+        QVERIFY(!config.showDesktopCorner());
+
+        // Each edge, and anything else is the bottom.
+        for (const char* edge : { "top", "right", "RIGHT", "middle", "" }) {
+            taskbar.clear();
+            write(QByteArray("[taskbar]\nposition=") + edge + "\n");
+            const QString expected = QString::fromLatin1(edge).toLower();
+            const QString position = expected == QLatin1String("top") || expected == QLatin1String("right")
+                ? expected
+                : QStringLiteral("bottom");
+            QTRY_COMPARE_WITH_TIMEOUT(config.taskbarPosition(), position, 3000);
+        }
+        QCOMPARE(config.taskbarAlignment(), QStringLiteral("center"));
+        QCOMPARE(config.taskbarTrayShown(), QStringList());
+    }
+
+    // The drawer's moves (docs/taskbar.md §8.2): saved at once, cleaned up.
+    void savesTheTrayIconsShown()
+    {
+        Config config;
+        QSignalSpy taskbar(&config, &Config::taskbarChanged);
+        QVERIFY(config.setTaskbarTrayShown(
+            { QStringLiteral(" steam "), QString(), QStringLiteral("discord"), QStringLiteral("steam") }));
+        QCOMPARE(taskbar.count(), 1); // without waiting for the file watcher
+        const QStringList shown { QStringLiteral("steam"), QStringLiteral("discord") };
+        QCOMPARE(config.taskbarTrayShown(), shown);
+        QSettings settings(confPath(), QSettings::IniFormat);
+        QCOMPARE(settings.value(QStringLiteral("taskbar/trayShown")).toStringList(), shown);
+
+        // The same list again: nothing to write or tell.
+        QVERIFY(config.setTaskbarTrayShown(shown));
+        QCOMPARE(taskbar.count(), 1);
+        // Its own write read back changes nothing either.
+        QTest::qWait(500);
+        QCOMPARE(config.taskbarTrayShown(), shown);
+        QCOMPARE(taskbar.count(), 1);
+
+        QVERIFY(config.setTaskbarTrayShown({}));
+        QCOMPARE(config.taskbarTrayShown(), QStringList());
+        QCOMPARE(taskbar.count(), 2);
+    }
+
+    void refusesTheTrayIconsWhenTheFileCannotBeWritten()
+    {
+        if (geteuid() == 0) {
+            QSKIP("root writes into a read-only directory");
+        }
+        Config config;
+        QSignalSpy taskbar(&config, &Config::taskbarChanged);
+        const QString directory = QFileInfo(confPath()).absolutePath();
+        QVERIFY(QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        const bool saved = config.setTaskbarTrayShown({ QStringLiteral("steam") });
+        QVERIFY(
+            QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        QVERIFY(!saved);
+        QCOMPARE(config.taskbarTrayShown(), QStringList());
+        QCOMPARE(taskbar.count(), 0);
+    }
+
+    void readsTheTaskbarPosition()
+    {
+        QSettings settings(home().filePath(QStringLiteral("position.conf")), QSettings::IniFormat);
+        QCOMPARE(vela::taskbar::position(settings), QStringLiteral("bottom"));
+        settings.setValue(QStringLiteral("taskbar/position"), QStringLiteral(" Top"));
+        QCOMPARE(vela::taskbar::position(settings), QStringLiteral("top"));
+        settings.setValue(QStringLiteral("taskbar/position"), QStringLiteral("left"));
+        QCOMPARE(vela::taskbar::position(settings), QStringLiteral("left"));
+        settings.setValue(QStringLiteral("taskbar/position"), QStringLiteral("bottom-left"));
+        QCOMPARE(vela::taskbar::position(settings), QStringLiteral("bottom"));
+        QVERIFY(vela::taskbar::enabled(settings, QStringLiteral("taskbar/missing")));
+        settings.setValue(QStringLiteral("taskbar/badges"), QStringLiteral(" False "));
+        QVERIFY(!vela::taskbar::enabled(settings, QStringLiteral("taskbar/badges")));
+        settings.setValue(QStringLiteral("taskbar/badges"), 0);
+        QVERIFY(!vela::taskbar::enabled(settings, QStringLiteral("taskbar/badges")));
+        settings.setValue(QStringLiteral("taskbar/badges"), true);
+        QVERIFY(vela::taskbar::enabled(settings, QStringLiteral("taskbar/badges")));
+    }
+
     void followsStart()
     {
         Config config;
@@ -174,6 +299,60 @@ private slots:
         write("[start]\nicon=distribution\n");
         QVERIFY(start.wait(3000));
         QCOMPARE(config.startIconSource(), home().filePath(QStringLiteral("data/icons/test-logo.svg")));
+    }
+
+    // The shortcuts beside Power (§7.2) in their fixed order, whatever the
+    // file says; the apps hidden from Start, saved at once and followed when
+    // Settings shows one again (§5.4).
+    void followsStartShortcutsAndHiddenApps()
+    {
+        Config config;
+        QCOMPARE(config.startShortcuts(), (QStringList { QStringLiteral("settings"), QStringLiteral("files") }));
+        QSignalSpy start(&config, &Config::startChanged);
+        write("[start]\nshortcuts=trash, nonsense, documents\n");
+        QVERIFY(start.wait(3000));
+        QCOMPARE(config.startShortcuts(), (QStringList { QStringLiteral("documents"), QStringLiteral("trash") }));
+        // The ways to a letter of All apps (§5.3): all but the keyboard's
+        // until the file says, then in their fixed order.
+        QCOMPARE(config.startLetterFilter(),
+            (QStringList { QStringLiteral("listLetter"), QStringLiteral("wheel"), QStringLiteral("swipe"),
+                QStringLiteral("chip"), QStringLiteral("clickAgain"), QStringLiteral("escape"),
+                QStringLiteral("resetOnOpen") }));
+        write("[start]\nshortcuts=trash, nonsense, documents\nletterFilter=escape, keyboard, nonsense\n");
+        QVERIFY(start.wait(3000));
+        QCOMPARE(config.startLetterFilter(), (QStringList { QStringLiteral("keyboard"), QStringLiteral("escape") }));
+        write("[start]\nshortcuts=trash, nonsense, documents\nletterFilter=none\n");
+        QVERIFY(start.wait(3000));
+        QVERIFY(config.startLetterFilter().isEmpty());
+
+        QSignalSpy hidden(&config, &Config::startHiddenChanged);
+        QVERIFY(config.setStartHidden(QStringLiteral("ark.desktop"), true));
+        QCOMPARE(hidden.count(), 1);
+        QCOMPARE(config.startHidden(), QStringList { QStringLiteral("ark.desktop") });
+        QSettings settings(confPath(), QSettings::IniFormat);
+        QCOMPARE(settings.value(QStringLiteral("start/hidden")).toStringList(),
+            QStringList { QStringLiteral("ark.desktop") });
+        QVERIFY(config.setStartHidden(QStringLiteral("ark.desktop"), true)); // already: nothing
+        QCOMPARE(hidden.count(), 1);
+        write("[start]\nhidden=kate.desktop\n");
+        QVERIFY(hidden.wait(3000));
+        QCOMPARE(config.startHidden(), QStringList { QStringLiteral("kate.desktop") });
+        QVERIFY(config.setStartHidden(QStringLiteral("kate.desktop"), false));
+        QVERIFY(config.startHidden().isEmpty());
+        settings.sync();
+        QVERIFY(!settings.contains(QStringLiteral("start/hidden")));
+
+        // Settings shows an app again, and the shell hides another before
+        // it rereads the file: the app shown stays shown.
+        write("[start]\nhidden=ark.desktop, kate.desktop\n");
+        QVERIFY(hidden.wait(3000));
+        write("[start]\nhidden=kate.desktop\n");
+        QVERIFY(config.setStartHidden(QStringLiteral("firefox.desktop"), true));
+        settings.sync();
+        QCOMPARE(settings.value(QStringLiteral("start/hidden")).toStringList(),
+            (QStringList { QStringLiteral("kate.desktop"), QStringLiteral("firefox.desktop") }));
+        QCOMPARE(
+            config.startHidden(), (QStringList { QStringLiteral("kate.desktop"), QStringLiteral("firefox.desktop") }));
     }
 
     void findsTheLogoOnceTheIconThemeIsSet()

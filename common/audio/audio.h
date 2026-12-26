@@ -45,10 +45,12 @@ class Audio : public QObject {
     // Connected to PipeWire.
     Q_PROPERTY(bool available READ available NOTIFY availableChanged)
     // [{name, description, icon, volume, muted, isDefault, intervals,
-    //   channels, battery, mutePending, muteError, defaultPending,
+    //   channels, battery, batteryIcon, mutePending, muteError, defaultPending,
     //   defaultError, device, stereo, balance, canFormat, rate, format, bits,
     //   rates, formats, fixedRate, fixedFormat, converted}]; battery: a
-    //   Bluetooth headset's charge (vela-bluetooth), -1 if it doesn't say; device:
+    //   Bluetooth headset's charge (vela-bluetooth), -1 if it doesn't say;
+    //   batteryIcon: the theme icon at that charge (batteryicon.h), empty
+    //   without one; device:
     //   its device's name, empty for virtual ones; stereo: it has a left and
     //   a right side, and balance (-1 left, 0 even, 1 right) means
     //   something.

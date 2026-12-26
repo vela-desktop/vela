@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/eventfd.h>
 #include "../src/render/renderer.c"
 #include "../src/render/texture.c"
 
@@ -19,6 +20,10 @@ static uint64_t completed_point;
 static int counter_polls, end_calls, submit_calls, wait_calls, semaphore_creates, pipeline_creates;
 static int imported_fds, exported_fds, semaphore_destroys, last_exported_fd = -1;
 static VkResult submit_result, wait_result, end_result, semaphore_result, counter_result, pipeline_result;
+static VkResult fence_create_result, fence_export_result, semaphore_export_result;
+static VkFence submitted_fence;
+static int fence_creates, fence_destroys, fence_exports;
+static bool already_signaled;
 
 void _wlr_log(enum wlr_log_importance importance, const char *format, ...) {}
 
@@ -40,6 +45,7 @@ void vela_vulkan_abort(struct vela_vulkan *vk, const char *operation)
 struct vela_pass *vela_renderer_begin_pass(struct vela_renderer *renderer, struct wlr_buffer *buffer) { abort(); }
 struct wlr_render_pass *vela_pass_wlr(struct vela_pass *pass) { abort(); }
 void vela_pass_signal_on_done(struct vela_pass *pass, struct wlr_drm_syncobj_timeline *timeline, uint64_t point) { abort(); }
+void vela_renderer_destroy_passes(struct vela_renderer *renderer) { abort(); }
 bool vela_vulkan_import_dmabuf(struct vela_vulkan *vk, const struct wlr_dmabuf_attributes *dmabuf,
     VkFormat format, VkImageUsageFlags usage, VkImage *image, VkDeviceMemory *memory) { abort(); }
 
@@ -122,7 +128,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSemaphore(VkDevice device, const VkSemaph
     const VkAllocationCallbacks *allocator, VkSemaphore *semaphore)
 {
     ++semaphore_creates;
-    *semaphore = semaphore_result == VK_SUCCESS ? (VkSemaphore)(uintptr_t)42 : VK_NULL_HANDLE;
+    *semaphore = semaphore_result == VK_SUCCESS ? (VkSemaphore)(uintptr_t)(42 + semaphore_creates) : VK_NULL_HANDLE;
     return semaphore_result;
 }
 
@@ -130,6 +136,44 @@ VKAPI_ATTR void VKAPI_CALL vkDestroySemaphore(VkDevice device, VkSemaphore semap
     const VkAllocationCallbacks *allocator)
 {
     ++semaphore_destroys;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(
+    VkDevice device, const VkFenceCreateInfo *info, const VkAllocationCallbacks *allocator, VkFence *fence)
+{
+    const VkExportFenceCreateInfo *external = info->pNext;
+    assert(!info->flags);
+    if (external) {
+        assert(external->sType == VK_STRUCTURE_TYPE_EXPORT_FENCE_CREATE_INFO);
+        assert(external->handleTypes == VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT);
+    } else {
+        // The extra fence after a failed semaphore export also hits the OOM.
+        assert(fence_create_result == VK_ERROR_OUT_OF_HOST_MEMORY);
+    }
+    if (fence_create_result == VK_SUCCESS) *fence = (VkFence)(uintptr_t)++fence_creates;
+    return fence_create_result;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkGetFenceStatus(VkDevice device, VkFence fence)
+{
+    abort(); // No pending local fence was created in this fixture.
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *allocator)
+{
+    if (fence) ++fence_destroys;
+}
+
+static VkResult VKAPI_PTR export_fence_fd(VkDevice device, const VkFenceGetFdInfoKHR *info, int *fd)
+{
+    assert(info->fence && info->fence == submitted_fence);
+    assert(info->handleType == VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT);
+    ++fence_exports;
+    if (fence_export_result != VK_SUCCESS) return fence_export_result;
+    *fd = already_signaled ? -1 : eventfd(0, EFD_CLOEXEC);
+    assert(already_signaled || *fd >= 0);
+    last_exported_fd = *fd;
+    return VK_SUCCESS;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateGraphicsPipelines(VkDevice device, VkPipelineCache cache,
@@ -163,12 +207,17 @@ static VkResult VKAPI_PTR fault_export_fd(VkDevice device, const VkSemaphoreGetF
 {
     ++exported_fds;
     *fd = -1;
-    return VK_ERROR_DEVICE_LOST;
+    return semaphore_export_result;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue queue, uint32_t count,
     const VkSubmitInfo2 *submissions, VkFence fence)
 {
+    submitted_fence = fence;
+    if (fence) {
+        assert(count == 1 && submissions->signalSemaphoreInfoCount == 1);
+        assert(submissions->pSignalSemaphoreInfos[0].value > 0); // Keep the timeline signal.
+    }
     ++submit_calls;
     return submit_result;
 }
@@ -265,12 +314,15 @@ static void semaphore_creation_loss(void)
     semaphore_result = VK_SUCCESS;
 }
 
-// The arrays a submit grows; a real renderer frees them in its teardown.
+// The resources a submit retains; a real renderer frees them in its teardown.
 static void free_submit_arrays(struct vela_renderer *renderer)
 {
+    destroy_release_fences(renderer);
+    if (renderer->completion_point) close(renderer->completion_fd);
     free(renderer->wait_infos);
     free(renderer->wait_semaphores);
     free(renderer->used_semaphores);
+    free(renderer->free_releases);
 }
 
 static void submission_loss_stops_new_gpu_work(void)
@@ -326,6 +378,7 @@ static void semaphore_fd_export_loss(void)
     struct vela_renderer renderer = { .vk = &vk, .timeline = (VkSemaphore)(uintptr_t)1 };
     exported_fds = submit_calls = end_calls = 0;
     semaphore_result = submit_result = end_result = VK_SUCCESS;
+    semaphore_export_result = VK_ERROR_DEVICE_LOST;
     int fd = -1;
     assert(!vela_renderer_submit(&renderer, (VkCommandBuffer)(uintptr_t)1, NULL, 0, &fd));
     assert(vk.loss.lost && fd == -1 && exported_fds == 1 && submit_calls == 1);
@@ -333,12 +386,142 @@ static void semaphore_fd_export_loss(void)
     free_submit_arrays(&renderer);
 }
 
-static void debug_sync_failed_wait_closes_exported_fd(void)
+static void failed_export_never_recycles_signaled_semaphore(void)
 {
-    struct vela_vulkan vk = { .sync_file = true, .get_semaphore_fd = valid_export_fd };
+    struct vela_vulkan vk = {
+        .venus = true, .sync_file = true, .get_fence_fd = export_fence_fd, .get_semaphore_fd = fault_export_fd
+    };
+    struct vela_renderer renderer = { .vk = &vk, .timeline = (VkSemaphore)(uintptr_t)1 };
+    const VkCommandBuffer cmd = (VkCommandBuffer)(uintptr_t)1;
+    semaphore_creates = semaphore_destroys = wait_calls = 0;
+    fence_create_result = VK_ERROR_OUT_OF_HOST_MEMORY;
+    semaphore_export_result = VK_ERROR_TOO_MANY_OBJECTS;
+    completed_point = 1;
+    int fd;
+    assert(vela_renderer_submit(&renderer, cmd, NULL, 0, &fd) == 1);
+    assert(renderer.release_fences_disabled && fd == -1 && wait_calls == 1);
+
+    // The timeline wait covers the draw, but the sibling binary signal
+    // may still be pending. Neither destruction nor reuse is safe here.
+    vela_renderer_collect(&renderer);
+    assert(!semaphore_destroys && !renderer.free_release_count && renderer.used_semaphore_count == 1);
+    VkSemaphore failed = renderer.used_semaphores[0].semaphore;
+    vk.get_semaphore_fd = valid_export_fd;
+    assert(vela_renderer_submit(&renderer, cmd, NULL, 0, &fd) == 2 && fd >= 0);
+    close(fd);
+    assert(semaphore_creates == 2 && wait_calls == 1);
+    completed_point = 2;
+    vela_renderer_collect(&renderer);
+    // The failed export has no completion fence. A later timeline point
+    // cannot substitute for it, so retain that semaphore until shutdown.
+    assert(!semaphore_destroys && renderer.used_semaphore_count == 1);
+    assert(renderer.used_semaphores[0].semaphore == failed);
+    assert(renderer.used_semaphores[0].action == DISCARD_RELEASE && !renderer.used_semaphores[0].fence);
+    assert(renderer.used_semaphores[0].point == UINT64_MAX);
+    assert(renderer.free_release_count == 1 && renderer.free_releases[0] != failed);
+    free_submit_arrays(&renderer);
+    fence_create_result = VK_SUCCESS;
+    completed_point = 0;
+}
+
+static void release_fence_lifetime(void)
+{
+    struct vela_vulkan vk = {
+        .venus = true, .sync_file = true, .get_fence_fd = export_fence_fd, .get_semaphore_fd = valid_export_fd
+    };
+    struct vela_renderer renderer = { .vk = &vk, .timeline = (VkSemaphore)(uintptr_t)1 };
+    const VkCommandBuffer cmd = (VkCommandBuffer)(uintptr_t)1;
+    enum { SLOTS = sizeof(renderer.release_fences) / sizeof(renderer.release_fences[0]) };
+    int pending[SLOTS], first_fd = -1, fd;
+    fence_creates = fence_exports = fence_destroys = wait_calls = exported_fds = 0;
+    assert(vela_renderer_submit_readback(&renderer, cmd) == 1 && !submitted_fence && !fence_creates);
+
+    // Completing a timeline point alone must not recycle a pending submission fence.
+    for (int i = 0; i < SLOTS; ++i) {
+        assert(vela_renderer_submit(&renderer, cmd, NULL, 0, &fd) == (uint64_t)i + 2);
+        assert(fence_creates == i + 1 && submitted_fence == renderer.release_fences[i].handle);
+        pending[i] = renderer.release_fences[i].pending_fd;
+        assert(pending[i] >= 3 && pending[i] != fd && fcntl(pending[i], F_GETFD) == FD_CLOEXEC);
+        if (i == 0)
+            first_fd = fd;
+        else
+            close(fd);
+        completed_point = renderer.last_point;
+        vela_renderer_collect(&renderer);
+    }
+    // Saturation falls back to the binary semaphore without a CPU wait.
+    assert(vela_renderer_submit(&renderer, cmd, NULL, 0, &fd) && fd >= 0);
+    assert(!submitted_fence && exported_fds == 1 && fence_exports == SLOTS && !wait_calls);
+    close(fd);
+
+    VkFence first = renderer.release_fences[0].handle;
+    assert(eventfd_write(first_fd, 1) == 0);
+    close(first_fd);
+    assert(vela_renderer_submit(&renderer, cmd, NULL, 0, &fd) && fd >= 0);
+    assert(submitted_fence == first && fence_creates == SLOTS && fence_exports == SLOTS + 1 && !wait_calls);
+    pending[0] = renderer.release_fences[0].pending_fd;
+    close(fd);
+    free_submit_arrays(&renderer);
+    assert(fence_destroys == SLOTS);
+    for (int i = 0; i < SLOTS; ++i) assert(fcntl(pending[i], F_GETFD) == -1 && errno == EBADF);
+    completed_point = 0;
+}
+
+static void release_fence_fallbacks(void)
+{
+    const VkCommandBuffer cmd = (VkCommandBuffer)(uintptr_t)1;
+    enum { DISABLED, CREATE_ERROR, EXPORT_ERROR, SIGNALED, CREATE_LOSS, EXPORT_LOSS };
+    for (int mode = DISABLED; mode <= EXPORT_LOSS; ++mode) {
+        struct vela_vulkan vk = { .venus = true,
+            .sync_file = mode != DISABLED,
+            .get_fence_fd = export_fence_fd,
+            .get_semaphore_fd = valid_export_fd };
+        struct vela_renderer renderer = { .vk = &vk, .timeline = (VkSemaphore)(uintptr_t)1 };
+        fence_creates = fence_exports = fence_destroys = wait_calls = submit_calls = exported_fds = 0;
+        fence_create_result = mode == CREATE_LOSS ? VK_ERROR_DEVICE_LOST
+            : mode == CREATE_ERROR                ? VK_ERROR_OUT_OF_HOST_MEMORY
+                                                  : VK_SUCCESS;
+        fence_export_result = mode == EXPORT_LOSS ? VK_ERROR_DEVICE_LOST
+            : mode == EXPORT_ERROR                ? VK_ERROR_TOO_MANY_OBJECTS
+                                                  : VK_SUCCESS;
+        already_signaled = mode == SIGNALED;
+        completed_point = 1;
+        int fd = -1;
+        uint64_t point = vela_renderer_submit(&renderer, cmd, NULL, 0, &fd);
+        assert(submit_calls == (mode != CREATE_LOSS));
+        if (mode == CREATE_LOSS || mode == EXPORT_LOSS) {
+            assert(!point && vk.loss.lost && !wait_calls && fd == -1 && !exported_fds);
+            assert(fence_exports == (mode == EXPORT_LOSS));
+        } else if (mode == CREATE_ERROR) {
+            assert(point == 1 && !submitted_fence && exported_fds == 1 && !wait_calls && fd >= 0);
+            close(fd);
+        } else {
+            assert(point == 1 && fd == -1 && wait_calls == 1 && !exported_fds);
+            assert(fence_exports == (mode != DISABLED));
+            if (mode == EXPORT_ERROR) {
+                assert(renderer.release_fences_disabled);
+                assert(vela_renderer_submit(&renderer, cmd, NULL, 0, &fd) == 2 && fd >= 0);
+                assert(!submitted_fence && exported_fds == 1 && fence_exports == 1);
+                close(fd);
+            }
+        }
+        free_submit_arrays(&renderer);
+        assert(fence_creates == fence_destroys);
+    }
+    fence_create_result = fence_export_result = VK_SUCCESS;
+    already_signaled = false;
+    completed_point = 0;
+}
+
+static void debug_sync_failed_wait_closes_exported_fd(bool fence)
+{
+    struct vela_vulkan vk = { .sync_file = true,
+        .get_semaphore_fd = valid_export_fd,
+        .venus = fence,
+        .get_fence_fd = fence ? export_fence_fd : NULL };
     struct vela_renderer renderer = { .vk = &vk, .timeline = (VkSemaphore)(uintptr_t)1 };
     assert(setenv("VELA_DEBUG_SYNC", "1", 1) == 0);
-    exported_fds = submit_calls = wait_calls = 0;
+    fence_exports = exported_fds = submit_calls = wait_calls = 0;
     last_exported_fd = -1;
     completed_point = 0;
     counter_result = semaphore_result = submit_result = end_result = VK_SUCCESS;
@@ -347,7 +530,7 @@ static void debug_sync_failed_wait_closes_exported_fd(void)
     int release_fd = -1;
     assert(!vela_renderer_submit(&renderer, (VkCommandBuffer)(uintptr_t)1, NULL, 0, &release_fd));
     assert(!vk.loss.lost && vk.terminal_error);
-    assert(exported_fds == 1 && submit_calls == 1 && wait_calls == 1);
+    assert(fence_exports == fence && exported_fds == !fence && submit_calls == 1 && wait_calls == 1);
     assert(last_exported_fd >= 0 && release_fd == -1);
     errno = 0;
     assert(fcntl(last_exported_fd, F_GETFD) == -1 && errno == EBADF);
@@ -455,6 +638,84 @@ static void packed_pixels(uint32_t source, uint32_t destination, uint32_t expect
     }
 }
 
+static void copy_rows_all_alignments(void)
+{
+    // Long enough to exercise vector loops and their scalar tails. Source
+    // and destination can have different unaligned strides in real SHM.
+    enum { PIXELS = 257, GUARD = 8, BYTES = PIXELS * 8 };
+    uint8_t source[BYTES + 2 * GUARD], saved[BYTES + 2 * GUARD], destination[BYTES + 2 * GUARD];
+    for (size_t i = 0; i < sizeof(source); ++i) source[i] = (uint8_t)(i * 37 + 13);
+    memcpy(saved, source, sizeof(source));
+    for (size_t src_offset = 0; src_offset < 8; ++src_offset) {
+        for (size_t dst_offset = 0; dst_offset < 8; ++dst_offset) {
+            for (enum readback_alpha alpha = READBACK_ALPHA_NONE; alpha <= READBACK_ALPHA_HALF; ++alpha) {
+                const size_t pixel_bytes = alpha == READBACK_ALPHA_HALF ? 8 : 4;
+                const size_t bytes = PIXELS * pixel_bytes;
+                const uint8_t *src = source + src_offset;
+                uint8_t *dst = destination + dst_offset;
+                memset(destination, 0x5a, sizeof(destination));
+                copy_row(dst, src, bytes, alpha);
+                for (size_t i = 0; i < dst_offset; ++i) assert(destination[i] == 0x5a);
+                for (size_t i = dst_offset + bytes; i < sizeof(destination); ++i) assert(destination[i] == 0x5a);
+                for (size_t i = 0; i < bytes; i += pixel_bytes) {
+                    if (alpha == READBACK_ALPHA_HALF) {
+                        assert(memcmp(dst + i, src + i, 6) == 0);
+                        uint16_t a;
+                        memcpy(&a, dst + i + 6, sizeof(a));
+                        assert(a == 0x3c00);
+                    } else {
+                        uint32_t input, output;
+                        memcpy(&input, src + i, sizeof(input));
+                        memcpy(&output, dst + i, sizeof(output));
+                        uint32_t mask = alpha == READBACK_ALPHA_8 ? UINT32_C(0xff000000)
+                            : alpha == READBACK_ALPHA_2 ? UINT32_C(0xc0000000) : 0;
+                        assert(output == (input | mask));
+                    }
+                }
+                assert(memcmp(source, saved, sizeof(source)) == 0);
+            }
+        }
+    }
+}
+
+static void copy_rows_partial_pixels(void)
+{
+    // Exact-size sources let ASan detect even a read past the last byte.
+    // Short rows exercise every possible partial 4/8-byte pixel; the helper
+    // must preserve that tail without trying to convert an incomplete pixel.
+    for (size_t bytes = 0; bytes <= 33; ++bytes) {
+        uint8_t *source = malloc(bytes ? bytes : 1);
+        uint8_t *destination = malloc(bytes + 2);
+        assert(source && destination);
+        for (size_t i = 0; i < bytes; ++i) source[i] = (uint8_t)(i * 37 + 13);
+        for (enum readback_alpha alpha = READBACK_ALPHA_NONE; alpha <= READBACK_ALPHA_HALF; ++alpha) {
+            memset(destination, 0x5a, bytes + 2);
+            copy_row(destination + 1, source, bytes, alpha);
+            assert(destination[0] == 0x5a && destination[bytes + 1] == 0x5a);
+            const size_t pixel_bytes = alpha == READBACK_ALPHA_HALF ? 8 : 4;
+            const size_t complete = bytes / pixel_bytes * pixel_bytes;
+            for (size_t i = 0; i < complete; i += pixel_bytes) {
+                if (alpha == READBACK_ALPHA_HALF) {
+                    assert(memcmp(destination + 1 + i, source + i, 6) == 0);
+                    uint16_t a;
+                    memcpy(&a, destination + 1 + i + 6, sizeof(a));
+                    assert(a == 0x3c00);
+                } else {
+                    uint32_t input, output;
+                    memcpy(&input, source + i, sizeof(input));
+                    memcpy(&output, destination + 1 + i, sizeof(output));
+                    const uint32_t mask = alpha == READBACK_ALPHA_8 ? UINT32_C(0xff000000)
+                        : alpha == READBACK_ALPHA_2 ? UINT32_C(0xc0000000) : 0;
+                    assert(output == (input | mask));
+                }
+            }
+            assert(memcmp(destination + 1 + complete, source + complete, bytes - complete) == 0);
+        }
+        free(destination);
+        free(source);
+    }
+}
+
 static void cancelled_gpu_allocations_still_count(void)
 {
     struct vela_vulkan vk = { 0 };
@@ -544,8 +805,11 @@ static void rearmed_timer_keeps_queued_readbacks(void)
     struct vela_readback *readback = calloc(1, sizeof(*readback));
     assert(readback);
     *readback = (struct vela_readback) {
-        .renderer = &renderer, .staging = { .buffer = buffer }, .point = 5,
-        .started = vela_now_ns(), .done = count_done,
+        .renderer = &renderer,
+        .staging = { .buffer = buffer, .data = mapping },
+        .point = 5,
+        .started = vela_now_ns(),
+        .done = count_done,
     };
     pin_staging(&renderer, buffer, true);
     renderer.readbacks[renderer.readback_count++] = readback;
@@ -571,6 +835,7 @@ static void rearmed_timer_keeps_queued_readbacks(void)
 
 int main(void)
 {
+    assert(unsetenv("VELA_DEBUG_SYNC") == 0);
     staging_failures();
     device_loss_stops_reuse();
     map_loss_stops_new_allocations();
@@ -578,7 +843,11 @@ int main(void)
     failed_end_releases_command_reservations();
     pipeline_loss_blocks_new_pipeline_work();
     semaphore_fd_export_loss();
-    debug_sync_failed_wait_closes_exported_fd();
+    failed_export_never_recycles_signaled_semaphore();
+    release_fence_lifetime();
+    release_fence_fallbacks();
+    debug_sync_failed_wait_closes_exported_fd(false);
+    debug_sync_failed_wait_closes_exported_fd(true);
     semaphore_fd_import_loss();
     counter_query_loss_stops_polling();
     timeline_wait_nonterminal_error_is_fatal();
@@ -588,6 +857,8 @@ int main(void)
     cancelled_gpu_allocations_still_count();
     shared_staging_retains_other_consumers();
     rearmed_timer_keeps_queued_readbacks();
+    copy_rows_all_alignments();
+    copy_rows_partial_pixels();
     packed_pixels(DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888, 0xff000000);
     packed_pixels(DRM_FORMAT_XBGR8888, DRM_FORMAT_ABGR8888, 0xff000000);
     packed_pixels(DRM_FORMAT_XRGB2101010, DRM_FORMAT_ARGB2101010, 0xc0000000);

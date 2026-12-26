@@ -70,6 +70,9 @@ Updates::Updates(const QDBusConnection& bus, QObject* parent)
     , m_autoCheckAsked([this] { emit changed(); })
 {
     forget();
+    if (managedBySystem()) {
+        return;
+    }
     auto* watcher = new QDBusServiceWatcher(service, m_bus, QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, &Updates::onOwnerChanged);
     m_bus.connect(service, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("PropertiesChanged"),
@@ -77,6 +80,15 @@ Updates::Updates(const QDBusConnection& bus, QObject* parent)
     if (m_bus.interface() && m_bus.interface()->isServiceRegistered(service)) {
         appeared();
     }
+}
+
+bool Updates::managedBySystem() const
+{
+#ifdef VELA_UPDATES_MANAGED_BY_SYSTEM
+    return true;
+#else
+    return false;
+#endif
 }
 
 QString Updates::versionText() const
@@ -180,9 +192,14 @@ void Updates::setAutoCheck(bool on)
     }
     clearError();
     const Requested::Id id = m_autoCheckAsked.ask(on);
-    call(QStringLiteral("SetAutoCheck"), { on }, true, [this, id](const QDBusMessage& reply) {
-        if (reply.type() == QDBusMessage::ErrorMessage) {
+    call(QStringLiteral("SetAutoCheck"), { on }, false, [this, id, on](const QDBusMessage& reply) {
+        // An older request's refusal stays in the log: the switch has moved on.
+        if (reply.type() == QDBusMessage::ErrorMessage && m_autoCheckAsked.relevant(id)) {
+            refused(reply, QStringLiteral("SetAutoCheck"));
             m_autoCheckAsked.refused(id);
+        } else if (reply.type() == QDBusMessage::ReplyMessage && m_autoCheckAsked.pending(id) && m_autoCheck == on) {
+            m_autoCheckAsked.reported(m_autoCheck);
+            emit changed();
         }
     });
 }
@@ -352,7 +369,7 @@ void Updates::forget()
     m_nextCheck = 0;
     m_waitingForNetwork = false;
     m_announce.clear();
-    m_autoCheckAsked.reported(m_autoCheck);
+    m_autoCheckAsked.cancel();
 }
 
 void Updates::onPropertiesChanged(const QString& interface, const QVariantMap& changed, const QStringList&)
@@ -402,13 +419,18 @@ void Updates::setProperties(const QVariantMap& values)
         } else if (it.key() == QLatin1String("NeedsRelogin")) {
             m_needsRelogin = it->toBool();
         } else if (it.key() == QLatin1String("AutoCheck")) {
-            m_autoCheck = it->toBool();
+            const bool next = it->toBool();
+            if (next != m_autoCheck) {
+                m_autoCheck = next;
+                m_autoCheckAsked.reported(m_autoCheck);
+            }
         } else if (it.key() == QLatin1String("WaitingForNetwork")) {
             m_waitingForNetwork = it->toBool();
         }
     }
-    m_autoCheckAsked.reported(m_autoCheck);
     emit changed();
 }
 
 } // namespace vela::updates
+
+#include "moc_updates.cpp"

@@ -24,7 +24,8 @@ add_library(vela-audio STATIC
     testsound.h
     volumesteps.h)
 set_target_properties(vela-audio PROPERTIES AUTOMOC ON)
-target_include_directories(vela-audio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(vela-audio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+    PRIVATE ${PROJECT_SOURCE_DIR}/common/src) # batteryicon.h
 target_compile_options(vela-audio PRIVATE -Wall -Wextra)
 # Headsets' batteries: vela-bluetooth's client (docs/bluetooth.md §8).
 target_link_libraries(vela-audio PUBLIC Qt6::Core PRIVATE Qt6::DBus PkgConfig::AUDIO_WIREPLUMBER vela-bluetooth-client)

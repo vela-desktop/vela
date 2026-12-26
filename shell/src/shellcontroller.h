@@ -5,7 +5,6 @@
 
 #include <QColor>
 #include <QDateTime>
-#include <QDBusUnixFileDescriptor>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QPointer>
@@ -27,8 +26,13 @@ class ShellController : public QObject {
     Q_PROPERTY(bool startMenuOpen READ startMenuOpen WRITE setStartMenuOpen NOTIFY startMenuOpenChanged)
     // The apps pinned to Start (.desktop ids), in the chosen order.
     Q_PROPERTY(QStringList startPins READ startPins NOTIFY startPinsChanged)
-    // The main output's name (panels asked for from the keyboard open there).
+    // The main output's name (fallback for panels).
     Q_PROPERTY(QString primaryScreen READ primaryScreen NOTIFY primaryScreenChanged)
+    // The display the user is working on (the focused window's, else the
+    // pointer's), as the compositor says: the panels opened from the keyboard
+    // (the volume indicator, Start, quick settings) open there. Empty until
+    // the compositor says so: then the main output.
+    Q_PROPERTY(QString activeScreen READ activeScreen NOTIFY activeScreenChanged)
 
 public:
     explicit ShellController(QObject* parent = nullptr);
@@ -63,14 +67,23 @@ public:
     // settings and the notification center above a centered taskbar's
     // buttons.
     Q_INVOKABLE void placeAbove(QWindow* window, int left);
+    // Anchors a panel at `edges` (layer-shell bits: top 1, bottom 2, left 4,
+    // right 8), `left` and `top` its margins from them: the panels a taskbar
+    // on any edge opens (docs/taskbar.md §11.3).
+    Q_INVOKABLE void placeAnchored(QWindow* window, int edges, int left, int top);
     // A (hidden) shell panel on output `name`: it appears there the next time
     // it opens.
+    Q_INVOKABLE void setPanelKeyboard(QWindow* window, bool on);
     Q_INVOKABLE void placeOnScreen(QWindow* window, const QString& name);
     // Alt+Tab: a click on preview `index` (the compositor switches).
     Q_INVOKABLE void pickSwitcher(int index) { sendToCompositor("switcher-pick " + QByteArray::number(index)); }
 
     QString userName() const;
     QString primaryScreen() const;
+    QString activeScreen() const { return m_activeScreen; }
+    // The display a panel opens on when whoever opens it says nothing: the one
+    // the user is working on (activeScreen), else the main output.
+    Q_INVOKABLE QString panelScreen() const;
     void setPreferredPrimaryOutput(const QString& name);
     QString userInitial() const;
 
@@ -89,10 +102,14 @@ public:
     Q_INVOKABLE void pinToStart(const QString& id);
     Q_INVOKABLE void unpinFromStart(const QString& id);
     Q_INVOKABLE void moveStartPinToFront(const QString& id);
+    // A pin dragged within the pinned apps, or an app dragged there from
+    // All apps (docs/start-menu.md §6): before `beforeId` (at the end when
+    // empty or not pinned); an app already pinned moves.
+    Q_INVOKABLE void moveStartPin(const QString& id, const QString& beforeId);
 
     // The window menu: an action (restore, move, resize, minimize, maximize,
     // close) on the window with that identifier, or on "active".
-    Q_INVOKABLE void windowAction(const QString& window, const QString& action);
+    Q_INVOKABLE bool windowAction(const QString& window, const QString& action);
     // Signs out: asks the compositor to close (apps close with it). Doesn't
     // shut down or restart the computer.
     Q_INVOKABLE void logout();
@@ -100,14 +117,14 @@ public:
     // The wallpaper's average color (the Mica tint, docs/renderer.md §9.4),
     // also left in the cache for Vela's apps; invalid if it can't be read.
     QColor wallpaperTint(const QString& wallpaper) const;
-    // Locks the screen before the computer suspends.
-    void watchSleep();
+    // The wallpaper's source color for a tonal palette (mica.h's
+    // wallpaper-color), also left in the cache for Style and the lock
+    // screen; invalid if it can't be read or has no color for one.
+    QColor wallpaperColor(const QString& wallpaper) const;
     // The computer, through systemd-logind (polkit asks for the password if
     // needed).
-    Q_INVOKABLE void suspend();
     Q_INVOKABLE void reboot();
     Q_INVOKABLE void powerOff();
-    Q_INVOKABLE bool canSuspend() const;
 
 signals:
     void toggleStartRequested();
@@ -119,11 +136,15 @@ signals:
     void startMenuOpenChanged();
     void startPinsChanged();
     void primaryScreenChanged();
+    void activeScreenChanged();
     void chooseSourceRequested();
     void chooseSourceCancelled();
     // Windows shortcuts arriving from the compositor.
     void winXRequested(); // Win+X
-    void runRequested(); // Win+R
+    void taskbarAppRequested(int index, const QString& action, const QString& output);
+    void superHeld();
+    void superHintsHidden();
+    void superReleased();
     void showDesktopRequested(); // Win+D
     void quickSettingsRequested(); // Win+A
     void soundOutputRequested(); // Win+Ctrl+V: quick settings' sound page
@@ -157,22 +178,25 @@ signals:
     // The keyboard's media keys: "play-pause", "pause", "stop", "next",
     // "previous".
     void mediaKeyPressed(const QString& key);
+    // Caps Lock turned on or off by a key (docs/keyboard.md §8.3).
+    void capsLockChanged(bool on);
+    // A custom shortcut's combination, normalized (docs/keyboard.md §9.5).
+    void shortcutRequested(const QString& combo);
     // The window menu (right click on the title bar, Alt+Space): on which
     // output and where, in output coordinates.
     void windowMenuRequested(const QString& window, const QString& output, int x, int y, bool maximized,
         bool resizable, bool keyboard);
 
 private Q_SLOTS:
-    void onPrepareForSleep(bool starting);
 
 private:
     QString m_preferredPrimaryOutput;
+    // The display the compositor says the user is on (activeScreen).
+    QString m_activeScreen;
     void handleCommand(const QByteArray& command);
-    void takeSleepDelay();
     void startChooser(QLocalSocket* socket);
     QPointer<QLocalSocket> m_chooser; // the portal waiting for the choice
     void saveStartPins();
-    QDBusUnixFileDescriptor m_sleepDelay; // while it's open, logind waits before suspending
 
     QLocalServer m_server;
     bool m_startMenuOpen = false;

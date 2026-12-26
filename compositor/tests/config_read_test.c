@@ -127,7 +127,10 @@ static bool with_no_free_descriptor(bool (*operation)(void))
                 highest = fd;
             }
         }
-        struct rlimit limit = { (rlim_t)highest + 1, (rlim_t)highest + 1 };
+        // Only the soft limit: Valgrind refuses to move the hard one.
+        struct rlimit limit;
+        CHECK(getrlimit(RLIMIT_NOFILE, &limit) == 0);
+        limit.rlim_cur = (rlim_t)highest + 1;
         if (setrlimit(RLIMIT_NOFILE, &limit) != 0 || open("/dev/null", O_RDONLY) >= 0 || errno != EMFILE) {
             _exit(2); // the setup itself failed
         }
@@ -152,6 +155,60 @@ static const struct vela_output_config_entry output = {
 static bool save_output(void)
 {
     return vela_output_config_save(&output, 1);
+}
+
+static void expect_open_content(const char *path)
+{
+    bool missing = true;
+    FILE *file = vela_config_open(path, &missing);
+    CHECK(file && !missing);
+    CHECK((fcntl(fileno(file), F_GETFD) & FD_CLOEXEC) != 0);
+    char content[32];
+    CHECK(fgets(content, sizeof(content), file));
+    CHECK(strcmp(content, "read-target\n") == 0);
+    CHECK(fclose(file) == 0);
+}
+
+static void test_file_open_boundary(void)
+{
+    char path[640];
+    write_file("read-target.conf", "read-target\n");
+    path_of("read-target.conf", path, sizeof(path));
+    expect_open_content(path);
+    CHECK(snprintf(path, sizeof(path), "%s//./read-target.conf", dir) < (int)sizeof(path));
+    expect_open_content(path);
+
+    // Dotfile-manager aliases, including a linked parent, retain their usual
+    // meaning. The regular-file check is on the opened inode, not the link.
+    path_of("read-link.conf", path, sizeof(path));
+    CHECK(symlink("read-target.conf", path) == 0);
+    expect_open_content(path);
+    char alias[640];
+    CHECK(snprintf(alias, sizeof(alias), "%s/alias", root) < (int)sizeof(alias));
+    CHECK(symlink(dir, alias) == 0);
+    CHECK(snprintf(path, sizeof(path), "%s/read-target.conf", alias) < (int)sizeof(path));
+    expect_open_content(path);
+
+    bool missing = false;
+    path_of("absent.conf", path, sizeof(path));
+    CHECK(!vela_config_open(path, &missing) && missing && errno == ENOENT);
+    // These paths would resolve to an existing file with an unchecked open.
+    CHECK(snprintf(path, sizeof(path), "%s/../vela/read-target.conf", dir) < (int)sizeof(path));
+    CHECK(!vela_config_open(path, &missing) && !missing && errno == EINVAL);
+    path_of("control\nname", path, sizeof(path));
+    CHECK(!vela_config_open(path, &missing) && !missing && errno == EINVAL);
+    CHECK(!vela_config_open(dir, &missing) && !missing && errno == EINVAL);
+
+    // The FIFO must be refused without waiting for a writer. A regression
+    // that opens it in blocking mode fails promptly instead of hanging CI.
+    path_of("read-fifo", path, sizeof(path));
+    CHECK(mkfifo(path, 0600) == 0);
+    alarm(3);
+    CHECK(!vela_config_open(path, &missing) && !missing && errno == EINVAL);
+    alarm(0);
+    char values[1][256];
+    static const char *const keys[] = { "Key" };
+    CHECK(!vela_ini_read(path, "Section", keys, values, 1) && !values[0][0]);
 }
 
 static const char settings[] = "# mine\nscreen-off=10\ntheme=dark\nlanguage=it\n";
@@ -272,6 +329,11 @@ static void test_ini(void)
     CHECK(!vela_ini_read(path, "Desktop Entry", keys, values, 2));
     no_getline_failure();
     CHECK(!values[0][0] && !values[1][0]); // not a mix
+
+    // CRLF line ends: the section header and the values lose the "\r" too.
+    write_file("app.desktop", "[Desktop Entry]\r\nName=Files\r\nIcon=folder\r\n");
+    CHECK(vela_ini_read(path, "Desktop Entry", keys, values, 2));
+    CHECK(strcmp(values[0], "Files") == 0 && strcmp(values[1], "folder") == 0);
 
     remove_file("app.desktop");
     CHECK(!vela_ini_read(path, "Desktop Entry", keys, values, 2));
@@ -400,6 +462,37 @@ static void test_read_line_out_of_memory(void)
     CHECK(strstr(text, "vela: out of memory (") && strstr(text, "config.c:"));
 }
 
+static void test_crlf_and_symlink(void)
+{
+    write_file("vela.conf", "touchpad-tap=yes\r\nlock-on-idle=no\r\nscreen-off=5\r\n");
+    struct vela_config config;
+    vela_config_read(&config);
+    CHECK(vela_config_flag(&config, "touchpad-tap", false));
+    CHECK(!vela_config_flag(&config, "lock-on-idle", true));
+    CHECK(strcmp(vela_config_get(&config, "screen-off", ""), "5") == 0);
+    vela_config_finish(&config);
+
+    // A symlinked vela.conf (dotfile manager) must stay a symlink after writes.
+    char target[640];
+    char link_path[640];
+    snprintf(target, sizeof(target), "%s/dotfiles-vela.conf", root);
+    path_of("vela.conf", link_path, sizeof(link_path));
+    remove_file("vela.conf");
+    int fd = open(target, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    CHECK(fd >= 0);
+    CHECK(write(fd, "night-light=no\n", 15) == 15);
+    CHECK(close(fd) == 0);
+    CHECK(symlink(target, link_path) == 0);
+    CHECK(vela_config_write_checked("night-light", "yes"));
+    struct stat st;
+    CHECK(lstat(link_path, &st) == 0 && S_ISLNK(st.st_mode));
+    vela_config_read(&config);
+    CHECK(vela_config_flag(&config, "night-light", false));
+    vela_config_finish(&config);
+    unlink(link_path);
+    unlink(target);
+}
+
 static int remove_entry(const char *path, const struct stat *info, int type, struct FTW *walk)
 {
     (void)info;
@@ -444,7 +537,9 @@ int main(void)
     test_read_line_out_of_memory();
     remove_file("probe.conf");
 
+    test_file_open_boundary();
     test_vela_conf(root_user);
+    test_crlf_and_symlink();
     test_outputs_conf(root_user);
     test_ini();
     test_desktop_conf();

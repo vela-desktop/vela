@@ -43,7 +43,7 @@
 //   touchpad-speed=10, touchpad-tap=yes, touchpad-natural-scroll=yes
 //   touchpad-three-fingers=app  gestures: app, desktop, no
 //   touchpad-four-fingers=desktop
-//   language=                it, en, or empty (like the system)
+//   language=                catalog code or empty (like the system)
 //   polkit-agent=yes         start Vela's polkit agent (docs/polkit-agent.md)
 //   brightness=yes           drive the monitors' brightness (docs/brightness.md)
 //   update-check=yes         check for updates in the background (docs/updates.md)
@@ -95,11 +95,13 @@ void vela_config_migrate(void);
 // cannot be opened or read to the end must never be rewritten from what was
 // read, or the user's settings are lost.
 //
-// Opens `path` for reading. NULL with *missing true: the file does not exist
-// (ENOENT). NULL with *missing false: it exists but cannot be opened.
+// Opens a regular file through checked path components (path_security.h).
+// Symlink aliases are supported; parent traversal, control characters and
+// special files are rejected. NULL with *missing true means ENOENT; all
+// other failures leave *missing false. The descriptor is close-on-exec.
 FILE *vela_config_open(const char *path, bool *missing);
 // One line, as getline: 1 with *length set, 0 at a clean end of the file,
-// -1 on a read error (I/O, or no memory for the line).
+// -1 on a read error (I/O). No memory for the line aborts (vela_oom).
 int vela_read_line(FILE *file, char **line, size_t *capacity, ssize_t *length);
 
 // The values of some keys in a [section] of an .ini or .desktop file (for

@@ -3,9 +3,12 @@
 
 #include "server.h"
 
+#include "alloc/alloc.h"
 #include "a11y.h"
 #include "capture_watch.h"
+#include "client_policy.h"
 #include "bluetooth.h"
+#include "focus.h"
 #include "updates.h"
 #include "brightness.h"
 #include "command.h"
@@ -29,9 +32,11 @@
 #include "session.h"
 #include "snap.h"
 #include "snapshot.h"
+#include "supervisor_child.h"
 #include "switcher.h"
 #include "text.h"
 #include "icons.h"
+#include "incident.h"
 #include "util.h"
 #include "view.h"
 #include "workspace.h"
@@ -44,6 +49,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <wlr/backend.h>
 #include <wlr/backend/multi.h>
 #include <wlr/backend/wayland.h>
@@ -111,9 +117,12 @@ static void handle_new_output(struct wl_listener *listener, void *data)
     vela_output_create(server, data);
 }
 
-static void rebase_pointer(void *data)
+static void handle_rearranged(void *data)
 {
-    vela_interact_rebase(data);
+    struct vela_server *server = data;
+    // Whatever moved or resized a dialog: the pointer, its app, the outputs.
+    vela_fullscreen_restack_if_stale(server);
+    vela_interact_rebase(server);
 }
 
 // Every change (output plugged, moved, new mode) is reported to configuration
@@ -124,6 +133,9 @@ static void handle_layout_change(struct wl_listener *listener, void *data)
     vela_output_manager_update(server);
     vela_lock_update_layout(server->lock);
     vela_views_check_outputs_later(server);
+    if (server->lid_closed) {
+        vela_output_manager_schedule_lid_update(server);
+    }
 }
 
 // The frame loop must wake at the right moment even with the CPU busy (a
@@ -177,6 +189,9 @@ static bool init(struct vela_server *server)
     server->display = wl_display_create();
     server->loop = wl_display_get_event_loop(server->display);
     struct wl_display *display = server->display;
+    // Before any global exists: sandboxed clients and Xwayland must never
+    // see a privileged one, not even briefly.
+    vela_client_policy_init(server);
 
     // Picks the backend by itself: DRM/KMS from a VT, or a Wayland window when
     // launched inside another session (such as KDE) for testing.
@@ -204,16 +219,22 @@ static bool init(struct vela_server *server)
         return false;
     }
     server->wlr_renderer = vela_renderer_wlr(server->renderer);
-    server->allocator = vela_gbm_allocator_create(vela_vulkan_render_fd(server->vulkan));
+    bool vulkan_buffers = vela_vulkan_exports_buffers(server->vulkan);
+    server->allocator = vulkan_buffers ? vela_vulkan_allocator_create(server->vulkan)
+        : vela_gbm_allocator_create(vela_vulkan_render_fd(server->vulkan));
     if (!server->allocator) {
-        wlr_log(WLR_ERROR, "Can't create the buffer allocator (GBM)");
+        wlr_log(WLR_ERROR, "Can't create the buffer allocator (%s)", vulkan_buffers ? "Vulkan" : "GBM");
         return false;
     }
     // Optional optimization: keep the normal allocator even if cursor-only
     // GBM allocations are unavailable. One allocator for all DRM outputs;
     // swapchains themselves are per-output and hotplug-safe.
-    server->cursor_allocator = vela_gbm_cursor_allocator_create(vela_vulkan_render_fd(server->vulkan),
-        server->renderer);
+    // Venus and AMD DRM native context must not fall back to GBM cursor buffers
+    // either.
+    if (!vulkan_buffers) {
+        server->cursor_allocator = vela_gbm_cursor_allocator_create(vela_vulkan_render_fd(server->vulkan),
+            server->renderer);
+    }
     wlr_renderer_init_wl_shm(server->wlr_renderer, display);
     // GPU buffers shared with apps, without copies: the formats are those our
     // device can read.
@@ -230,23 +251,23 @@ static bool init(struct vela_server *server)
     // Basic protocols almost every modern application expects. With the
     // renderer, wlroots uploads app buffers to our textures on every commit
     // (only the changed part).
-    server->compositor = wlr_compositor_create(display, 6, server->wlr_renderer);
+    server->compositor = VELA_MUST(wlr_compositor_create(display, 6, server->wlr_renderer));
     vela_ready_init(&server->ready, server->compositor);
-    wlr_subcompositor_create(display);
-    wlr_data_device_manager_create(display);
-    wlr_primary_selection_v1_device_manager_create(display);
-    wlr_data_control_manager_v1_create(display);
+    VELA_MUST(wlr_subcompositor_create(display));
+    VELA_MUST(wlr_data_device_manager_create(display));
+    VELA_MUST(wlr_primary_selection_v1_device_manager_create(display));
+    VELA_MUST(wlr_data_control_manager_v1_create(display));
     // The clipboard for those without a window: the shell's clipboard history
     // (Win+V) and the Snipping Tool.
-    wlr_ext_data_control_manager_v1_create(display, 1);
-    wlr_viewporter_create(display);
-    wlr_single_pixel_buffer_manager_v1_create(display);
-    wlr_fractional_scale_manager_v1_create(display, 1);
-    struct wlr_screencopy_manager_v1 *screencopy = wlr_screencopy_manager_v1_create(display);
-    wlr_presentation_create(display, server->backend, 2);
+    VELA_MUST(wlr_ext_data_control_manager_v1_create(display, 1));
+    VELA_MUST(wlr_viewporter_create(display));
+    VELA_MUST(wlr_single_pixel_buffer_manager_v1_create(display));
+    VELA_MUST(wlr_fractional_scale_manager_v1_create(display, 1));
+    struct wlr_screencopy_manager_v1 *screencopy = VELA_MUST(wlr_screencopy_manager_v1_create(display));
+    VELA_MUST(wlr_presentation_create(display, server->backend, 2));
 
-    server->output_layout = wlr_output_layout_create(display);
-    server->xdg_outputs = wlr_xdg_output_manager_v1_create(display, server->output_layout);
+    server->output_layout = VELA_MUST(wlr_output_layout_create(display));
+    server->xdg_outputs = VELA_MUST(wlr_xdg_output_manager_v1_create(display, server->output_layout));
     vela_output_manager_init(server);
     vela_listen(&server->output_layout->events.change, &server->layout_change, handle_layout_change);
 
@@ -255,7 +276,7 @@ static bool init(struct vela_server *server)
     server->scene->linux_dmabuf = dmabuf;
     server->scene->event_loop = server->loop;
     // From the first dispatch on: the input is ready by then.
-    server->scene->rearranged = rebase_pointer;
+    server->scene->rearranged = handle_rearranged;
     server->scene->rearranged_data = server;
 
     // Creation order is stacking order (from the bottom).
@@ -266,7 +287,6 @@ static bool init(struct vela_server *server)
     layers->windows = vela_tree_create(root);
     layers->top = vela_tree_create(root);
     layers->fullscreen = vela_tree_create(root);
-    layers->top_above_fullscreen = vela_tree_create(root);
     layers->x11_popups = vela_tree_create(root);
     layers->overlay = vela_tree_create(root);
     // Above the windows and below the panels: the desktop being left.
@@ -286,18 +306,20 @@ static bool init(struct vela_server *server)
     server->capture_watch = vela_capture_watch_create(server, server->copy_capture, screencopy);
     // The blur behind panels and apps that ask for it (§8.3).
     vela_background_effects_init(display, server->scene);
+    vela_discovery_init(&server->discovery, display);
     vela_layers_init(server); // the shell pieces (layer.c)
     // Seat, cursor, mice, keyboards, gestures (input.c).
     server->input = vela_input_create(server);
 
-    if (!wl_event_loop_add_signal(server->loop, SIGUSR1, handle_redraw_all, server)) {
+    server->redraw_signal = wl_event_loop_add_signal(server->loop, SIGUSR1, handle_redraw_all, server);
+    if (!server->redraw_signal) {
         wlr_log_errno(WLR_ERROR, "Cannot register SIGUSR1 handler");
         return false;
     }
     vela_xwayland_init(server); // X11 apps (xwayland.c)
     server->lock = vela_lock_create(server); // lock and inactivity (lock.c)
     // Accessibility and screen color (a11y.c); VRR and tearing.
-    server->scene->tearing_control = wlr_tearing_control_manager_v1_create(display, 1);
+    server->scene->tearing_control = VELA_MUST(wlr_tearing_control_manager_v1_create(display, 1));
     server->a11y = vela_a11y_create(server);
     vela_output_load_settings(server);
     vela_a11y_load(server->a11y);
@@ -306,11 +328,13 @@ static bool init(struct vela_server *server)
         vela_motion_logger = log_animation;
     }
 
-    if (!wl_event_loop_add_signal(server->loop, SIGINT, handle_terminate, display)) {
+    server->interrupt_signal = wl_event_loop_add_signal(server->loop, SIGINT, handle_terminate, display);
+    if (!server->interrupt_signal) {
         wlr_log_errno(WLR_ERROR, "Cannot register SIGINT handler");
         return false;
     }
-    if (!wl_event_loop_add_signal(server->loop, SIGTERM, handle_terminate, display)) {
+    server->terminate_signal = wl_event_loop_add_signal(server->loop, SIGTERM, handle_terminate, display);
+    if (!server->terminate_signal) {
         wlr_log_errno(WLR_ERROR, "Cannot register SIGTERM handler");
         return false;
     }
@@ -322,7 +346,7 @@ struct vela_server *vela_server_create(bool *unsupported_gpu, bool *device_lost)
 {
     if (unsupported_gpu) *unsupported_gpu = false;
     if (device_lost) *device_lost = false;
-    struct vela_server *server = calloc(1, sizeof(*server));
+    struct vela_server *server = VELA_NEW(struct vela_server);
     server->runtime_dir_fd = -1;
     if (!init(server)) {
         // What was already created is left to the process, which is about to
@@ -333,6 +357,22 @@ struct vela_server *vela_server_create(bool *unsupported_gpu, bool *device_lost)
         return NULL;
     }
     return server;
+}
+
+// Only the compositor inherits the supervisor's descriptors. Restore
+// CLOEXEC before launching any session programs.
+static int inherited_fd(const char *text)
+{
+    if (!text || *text < '0' || *text > '9') {
+        return -1;
+    }
+    char *end = NULL;
+    errno = 0;
+    long fd = strtol(text, &end, 10);
+    if (errno || *end || fd > INT_MAX || fcntl((int)fd, F_SETFD, FD_CLOEXEC) != 0) {
+        return -1;
+    }
+    return (int)fd;
 }
 
 bool vela_server_start(struct vela_server *server, const char *startup_command)
@@ -346,22 +386,16 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
     const char *runtime_fd_text = getenv("VELA_RUNTIME_DIR_FD");
     bool supervised = socket_fd && socket_display;
     if (supervised) {
-        char *end = NULL;
-        errno = 0;
-        long inherited = runtime_fd_text ? strtol(runtime_fd_text, &end, 10) : -1;
-        if (!runtime_fd_text || !*runtime_fd_text || !end || *end
-            || errno != 0 || inherited < 0 || inherited > INT_MAX
-            || !vela_runtime_dir_fd_private((int)inherited)
-            || fcntl((int)inherited, F_SETFD, FD_CLOEXEC) != 0) {
+        int runtime = inherited_fd(runtime_fd_text);
+        int listener = inherited_fd(socket_fd);
+        if (runtime < 0 || !vela_runtime_dir_fd_private(runtime)) {
             wlr_log(WLR_ERROR, "Supervisor did not provide a valid runtime-directory descriptor");
-            unsetenv("VELA_RUNTIME_DIR_FD");
-            unsetenv("VELA_WAYLAND_SOCKET_FD");
-            unsetenv("VELA_WAYLAND_DISPLAY");
-            return false;
-        }
-        server->runtime_dir_fd = (int)inherited;
-        snprintf(given, sizeof(given), "%s", socket_display);
-        if (wl_display_add_socket_fd(server->display, atoi(socket_fd)) == 0) {
+        } else if (!vela_supervisor_can_accept(listener)) {
+            wlr_log(WLR_ERROR, "Supervisor did not provide a listening socket");
+        } else if (wl_display_add_socket_fd(server->display, listener) == 0) {
+            server->runtime_dir_fd = runtime;
+            server->wayland_listener_fd = listener;
+            snprintf(given, sizeof(given), "%s", socket_display);
             socket = given;
         }
         unsetenv("VELA_RUNTIME_DIR_FD");
@@ -379,13 +413,49 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
     // On a direct launch there is no supervisor to run the final stop hook.
     server->supervised = supervised;
     snprintf(server->socket_name, sizeof(server->socket_name), "%s", socket);
+    if (!supervised) {
+        // A direct launch that crashed before vela_server_destroy() may have
+        // left its record on this socket: not this session's failure. The
+        // supervisor clears it once for the whole session (incident.h).
+        int runtime_fd = vela_runtime_dir_open(getenv("XDG_RUNTIME_DIR"));
+        vela_incident_remove_at(runtime_fd, server->socket_name);
+        if (runtime_fd >= 0) {
+            close(runtime_fd);
+        }
+    }
+
+    // It was locked when the previous compositor went down: start locked,
+    // black screen until vela-lock shows up. With the shared page, only a
+    // page saying "unlocked" and a marker that is positively absent start
+    // unlocked; an older supervisor still passes VELA_START_LOCKED. Decided
+    // and engaged before the backend starts and before any client or output
+    // is served: every output is born behind the black backdrop.
+    bool unreadable = false;
+    bool start_locked = vela_lock_restart_locked(server->lock_state, server->runtime_dir_fd,
+        server->socket_name, getenv("VELA_START_LOCKED") != NULL, &unreadable);
+    unsetenv("VELA_START_LOCKED");
+    if (unreadable) {
+        wlr_log(WLR_ERROR, "Lock marker unreadable: treating the screen as locked");
+    }
+    if (start_locked) {
+        vela_lock_engage(server->lock);
+    }
 
     if (!wlr_backend_start(server->backend)) {
         wlr_log(WLR_ERROR, "Can't start the backend");
         return false;
     }
+    vela_input_set_cursor_name(server, "default");
 
     setenv("WAYLAND_DISPLAY", socket, 1);
+    // For Settings, which mustn't offer the nested Alt rows (Alt+E...) as
+    // free combinations; never inherited from a Vela this one runs in.
+    if (server->nested) {
+        setenv("VELA_NESTED", "1", 1);
+    } else {
+        unsetenv("VELA_NESTED");
+    }
+    if (!vela_vulkan_configure_clients(server->vulkan)) return false;
     // Only in the real session (from SDDM or a console): nested or headless,
     // Vela stays a guest of the environment it finds.
     if (server->session) {
@@ -414,26 +484,16 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
 
     vela_commands_listen(server);
     if (server->session) {
-        vela_session_run_hook("start");
+        vela_session_run_hook("start", vela_input_cursor(server->input));
     }
 
     wlr_log(WLR_INFO, "Vela running on WAYLAND_DISPLAY=%s%s", socket,
         getenv("VELA_RESTARTED") ? " (restarted after a crash)" : "");
     unsetenv("VELA_RESTARTED");
-    // It was locked when the previous compositor went down: start locked,
-    // black screen until vela-lock shows up. With the shared page, only a
-    // page saying "unlocked" and a marker that is positively absent start
-    // unlocked; an older supervisor still passes VELA_START_LOCKED.
-    bool unreadable = false;
-    bool start_locked = vela_lock_restart_locked(server->lock_state, server->runtime_dir_fd,
-        server->socket_name, getenv("VELA_START_LOCKED") != NULL, &unreadable);
-    unsetenv("VELA_START_LOCKED");
-    if (unreadable) {
-        wlr_log(WLR_ERROR, "Lock marker unreadable: treating the screen as locked");
-    }
-    if (start_locked) {
+    // Engaged before the backend started (above): now that WAYLAND_DISPLAY
+    // is set, launch the locker.
+    if (server->locked) {
         wlr_log(WLR_INFO, "The screen was locked: restarting locked");
-        vela_lock_engage(server->lock);
         vela_lock_screen(server->lock);
     }
     if (server->nested) {
@@ -445,7 +505,6 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
     vela_polkit_agent_start(server);
     // Initial state first: a restarted compositor must not allow pairing
     // during the brief interval before the Bluetooth child starts.
-    vela_bluetooth_report_lock(server, server->locked);
     vela_bluetooth_start(server);
     vela_updates_start(server);
     vela_brightness_start(server);
@@ -459,6 +518,14 @@ void vela_server_run(struct vela_server *server)
 
 void vela_server_destroy(struct vela_server *server)
 {
+    // On logout refuse new connections before dropping any clients. Otherwise
+    // Qt can reconnect to the supervisor's queue and try to recreate surfaces
+    // without a compositor. A terminal renderer failure needs that queue for
+    // the replacement compositor.
+    bool terminal_failure = vela_vulkan_terminal_failure(server->vulkan);
+    if (server->supervised && !terminal_failure && shutdown(server->wayland_listener_fd, SHUT_RDWR) != 0) {
+        wlr_log_errno(WLR_ERROR, "Can't stop accepting Wayland connections at logout");
+    }
     // Windows and outputs going away move nothing under a pointer any more.
     server->scene->rearranged = NULL;
     if (server->start_preview_timer) {
@@ -469,6 +536,15 @@ void vela_server_destroy(struct vela_server *server)
     // We are shutting down: the shell and the agent going away must not be
     // relaunched.
     vela_shell_stop(server);
+    if (!server->supervised && server->socket_name[0]) {
+        // A direct launch has no supervisor to clear the session's record
+        // of a shell failure (incident.h).
+        int runtime_fd = vela_runtime_dir_open(getenv("XDG_RUNTIME_DIR"));
+        vela_incident_remove_at(runtime_fd, server->socket_name);
+        if (runtime_fd >= 0) {
+            close(runtime_fd);
+        }
+    }
     vela_child_stop(&server->polkit_agent);
     vela_child_stop(&server->bluetooth);
     vela_child_stop(&server->updates);
@@ -478,9 +554,8 @@ void vela_server_destroy(struct vela_server *server)
     // leave the systemd target/environment active until the supervisor ends
     // the session. Direct launches have no supervisor, so they must stop it
     // even on a terminal renderer failure.
-    if (vela_session_should_stop(server->session != NULL, server->supervised,
-            vela_vulkan_terminal_failure(server->vulkan))) {
-        vela_session_run_hook("stop");
+    if (vela_session_should_stop(server->session != NULL, server->supervised, terminal_failure)) {
+        vela_session_run_hook("stop", NULL);
     }
     vela_xwayland_finish(server); // X11 windows before the Wayland clients
 
@@ -520,8 +595,16 @@ void vela_server_destroy(struct vela_server *server)
     server->lock = NULL;
     struct vela_layers *l = &server->layers;
     struct vela_tree *trees[] = {
-        l->background, l->bottom, l->windows, l->windows_out, l->top, l->fullscreen, l->top_above_fullscreen,
-        l->x11_popups, l->overlay, l->drag, l->lock,
+        l->background,
+        l->bottom,
+        l->windows,
+        l->windows_out,
+        l->top,
+        l->fullscreen,
+        l->x11_popups,
+        l->overlay,
+        l->drag,
+        l->lock,
     };
     for (size_t i = 0; i < sizeof(trees) / sizeof(trees[0]); ++i) {
         vela_node_destroy(&trees[i]->node);
@@ -552,11 +635,21 @@ void vela_server_destroy(struct vela_server *server)
         wlr_renderer_destroy(server->wlr_renderer);
         wlr_allocator_destroy(server->cursor_allocator);
         wlr_allocator_destroy(server->allocator);
-        vela_vulkan_destroy(server->vulkan); // last: everything else uses its device
-        wlr_log(WLR_INFO, "Shutdown: Vulkan resource cleanup complete");
+        // A failed idle wait in the renderer's teardown leaves its objects
+        // (and so the device) to process exit, like a failure before it.
+        if (!vela_vulkan_terminal_failure(server->vulkan) || vela_vulkan_device_lost(server->vulkan)) {
+            vela_vulkan_destroy(server->vulkan); // last: everything else uses its device
+            wlr_log(WLR_INFO, "Shutdown: Vulkan resource cleanup complete");
+        } else {
+            wlr_log(WLR_INFO, "WARNING: Shutdown: GPU completion unknown; leaving the Vulkan device to process exit");
+        }
     } else {
         wlr_log(WLR_INFO, "WARNING: Shutdown: skipping Vulkan resource cleanup (diagnostic override or unknown GPU completion)");
     }
+    // The event loop leaves signal sources and their signalfds to the caller.
+    wl_event_source_remove(server->redraw_signal);
+    wl_event_source_remove(server->interrupt_signal);
+    wl_event_source_remove(server->terminate_signal);
     wl_display_destroy(server->display);
     if (server->runtime_dir_fd >= 0) {
         close(server->runtime_dir_fd);
@@ -595,7 +688,6 @@ void vela_server_output_rendered(struct vela_server *server, struct vela_output 
 
 void vela_server_animate(struct vela_server *server, int64_t present_ns)
 {
-    vela_xwayland_sync(server);
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
         vela_view_update_shape(view); // corners and shadow for the current state
@@ -611,6 +703,10 @@ void vela_server_animate(struct vela_server *server, int64_t present_ns)
     running |= vela_snapshots_tick(server, now_ms, wall_ms);
     running |= vela_snap_tick_preview(server, now_ms);
     running |= vela_workspaces_tick(server, now_ms, wall_ms);
+    // Publish the geometry this frame actually shows, including the last
+    // opening frame. Once an animation retires there may be no later frame
+    // to correct Xwayland's old position.
+    vela_xwayland_sync(server);
     if (running) {
         vela_server_schedule_frames(server);
     }

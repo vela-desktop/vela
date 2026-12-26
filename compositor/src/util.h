@@ -20,14 +20,14 @@ int64_t vela_timespec_ns(const struct timespec *t);
 int64_t vela_now_ns(void);
 struct timespec vela_ns_timespec(int64_t ns);
 
-// Region operations (pixman) that failed, out of memory, since the process
-// started. Pixman then turns the destination into an empty "broken" region,
+// Region operations that failed, out of memory, since the process
+// started. A failure leaves a broken destination,
 // and every later operation that reads it fails too: damage that went
 // through a failed operation is unknown, so the frame path compares this
 // counter before and after its work and redraws whole output buffers
 // instead (docs/memory-allocation-policy.md, "Design for (4)").
 extern unsigned long vela_region_failures;
-// Wraps a pixman region operation's pixman_bool_t result.
+// Records a failed operation, including imports and exports to wlroots.
 static inline bool vela_region_ok(int ok)
 {
     if (!ok) {

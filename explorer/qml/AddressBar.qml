@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
-// The Windows 11 address bar: Back, Forward, Up, Refresh; the path in pieces
-// (each piece goes there, the arrow between pieces opens the subfolders); a
-// click on the empty part (or Ctrl+L) makes it editable; the search box on the
-// right.
+// Address bar: Back, Forward, Up, Refresh; clickable breadcrumbs (with
+// subfolder menus on the chevrons); clicking the empty space or Ctrl+L edits
+// the path directly; recursive search field on the right.
 Item {
     id: bar
     property var tab
@@ -62,12 +63,15 @@ Item {
 
     Fill {
         id: address
+        objectName: "addressField"
         anchors { left: buttons.right; leftMargin: 8; right: searchBox.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
         height: 32
-        radius: Theme.radius
+        // Expressive: M3's search bar's full pill on surface container
+        // high, outlined in primary (2) only while typing.
+        radius: Theme.expressive ? height / 2 : Theme.radius
         color: bar.editing ? Theme.field : addressMouse.containsMouse ? Theme.controlHover : Theme.control
-        border.width: 1
-        border.color: bar.editing ? Theme.accent : Theme.controlStroke
+        border.width: Theme.expressive ? (bar.editing ? 2 : 0) : 1
+        border.color: bar.editing ? (Theme.expressive ? Theme.primary : Theme.accent) : Theme.controlStroke
         clip: true
 
         MouseArea {
@@ -77,7 +81,8 @@ Item {
             onClicked: bar.focusAddress()
         }
 
-        // The path in pieces, right-aligned when too long (like Windows).
+        // Breadcrumbs, right-aligned when the path is wider than the bar.
+        // scroll: it only shows the path's end
         Flickable {
             visible: !bar.editing
             anchors { fill: parent; leftMargin: 4; rightMargin: 4 }
@@ -95,22 +100,23 @@ Item {
                         required property int index
                         height: parent.height
                         Fill {
+                            objectName: "crumb" + crumb.index
                             height: 26
                             anchors.verticalCenter: parent.verticalCenter
                             width: crumbContent.width + 12
-                            radius: Theme.radius
-                            color: crumbMouse.containsMouse || crumbDrop.containsDrag ? Theme.subtleHover : Theme.subtleRest
+                            radius: Theme.nested(address.radius, 3, Theme.radius) // 3 inside the bar
+                            color: crumbMouse.containsMouse || crumbDrop.containsDrag ? Theme.hoverLayer : Theme.restLayer
+                            Accessible.role: Accessible.Button
+                            Accessible.name: crumb.modelData.label
                             Row {
                                 id: crumbContent
                                 anchors.centerIn: parent
                                 spacing: 6
-                                Image {
+                                Icon {
                                     visible: !!crumb.modelData.icon
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: 16
-                                    height: 16
-                                    source: crumb.modelData.icon ? "image://fileicon/" + crumb.modelData.icon : ""
-                                    sourceSize: Qt.size(width, height)
+                                    size: 16
+                                    source: crumb.modelData.icon ? Theme.fileIcons + crumb.modelData.icon : ""
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
@@ -133,8 +139,9 @@ Item {
                                 enabled: crumb.modelData.location.startsWith("/")
                                 onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
                                 onDropped: drop => {
-                                    Ops.drop(drop.urls.map(u => u.toString()), crumb.modelData.location, 0)
-                                    drop.accept(Qt.MoveAction)
+                                    const act = Ops.dropActionFromModifiers()
+                                    Ops.drop(drop.urls.map(u => u.toString()), crumb.modelData.location, act)
+                                    drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                                 }
                             }
                         }
@@ -144,8 +151,8 @@ Item {
                             height: 26
                             width: 18
                             anchors.verticalCenter: parent.verticalCenter
-                            radius: Theme.radius
-                            color: chevronMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
+                            radius: Theme.nested(address.radius, 3, Theme.radius)
+                            color: chevronMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
                             Chevron {
                                 anchors.centerIn: parent
                                 color: Theme.textSecondary
@@ -174,6 +181,7 @@ Item {
 
         TextInput {
             id: editor
+            objectName: "addressEditor"
             visible: bar.editing
             anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
             verticalAlignment: TextInput.AlignVCenter
@@ -191,7 +199,7 @@ Item {
                     bar.tab.navigate(path)
                     bar.tab.focusView()
                 } else {
-                    bar.tab.showError(qsTr("Can't find \"") + text + qsTr("\". Check the spelling and try again."))
+                    bar.tab.showError(qsTr("Can't find \"%1\". Check the spelling and try again.").arg(text))
                 }
             }
             onActiveFocusChanged: if (!activeFocus) bar.editing = false
@@ -201,13 +209,14 @@ Item {
     // Search: in this folder and its subfolders.
     Fill {
         id: searchBox
+        objectName: "searchBox"
         anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
         width: Math.min(280, bar.width * 0.25)
         height: 32
-        radius: Theme.radius
+        radius: Theme.expressive ? height / 2 : Theme.radius
         color: search.activeFocus ? Theme.field : searchMouse.containsMouse ? Theme.controlHover : Theme.control
-        border.width: 1
-        border.color: search.activeFocus ? Theme.accent : Theme.controlStroke
+        border.width: Theme.expressive ? (search.activeFocus ? 2 : 0) : 1
+        border.color: search.activeFocus ? (Theme.expressive ? Theme.primary : Theme.accent) : Theme.controlStroke
         opacity: bar.tab.isFolder ? 1 : 0.5
         MouseArea {
             id: searchMouse
@@ -218,13 +227,14 @@ Item {
         Text {
             visible: search.text === ""
             anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 32 }
-            text: qsTr("Search ") + bar.tab.title
+            text: qsTr("Search %1").arg(bar.tab.title)
             color: Theme.textSecondary
             font.pixelSize: Theme.fontBody
             elide: Text.ElideRight
         }
         TextInput {
             id: search
+            objectName: "searchInput"
             anchors { fill: parent; leftMargin: 10; rightMargin: 32 }
             verticalAlignment: TextInput.AlignVCenter
             enabled: bar.tab.isFolder

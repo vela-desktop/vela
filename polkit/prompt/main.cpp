@@ -11,9 +11,11 @@
 // outputs. All of them take the pointer: nothing underneath can be touched
 // until the user answers.
 
+#include "alloc/new_handler.h"
 #include "renderingpolicy.h"
 #include "controls.h"
 #include "language.h"
+#include "capslock.h"
 #include "request.h"
 
 #include <LayerShellQt/Window>
@@ -39,7 +41,7 @@ namespace {
 
 // The fade-out duration (Theme.normal) plus a margin for the last frame, at
 // Vela's durations (times Style.animationDuration).
-constexpr int fadeOutMs = 200 + 60;
+constexpr int fadeOutMs = 150 + 60;
 
 void configure(QWindow* window, bool dialog, QScreen* screen)
 {
@@ -56,13 +58,15 @@ void configure(QWindow* window, bool dialog, QScreen* screen)
     } else {
         layer->setScreen(screen);
     }
+    // A null requested output stays null even after the dialog enters an output.
+    EffectsForeign::instance->registerWindow(
+        window, layer->scope(), [name = screen ? screen->name() : QString()] { return name; });
 }
 
 class Windows : public QObject {
 public:
     explicit Windows(QQmlEngine& engine)
-        : m_engine(engine)
-        , m_dialogComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/Vela/Polkit/Dialog.qml")))
+        : m_dialogComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/Vela/Polkit/Dialog.qml")))
         , m_veilComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/Vela/Polkit/Veil.qml")))
     {
         connect(qGuiApp, &QGuiApplication::screenAdded, this, &Windows::updateVeils);
@@ -125,7 +129,6 @@ private:
         }
     }
 
-    QQmlEngine& m_engine;
     QQmlComponent m_dialogComponent;
     QQmlComponent m_veilComponent;
     QPointer<QQuickWindow> m_dialog;
@@ -137,6 +140,7 @@ private:
 /** Validate the authentication request and run its Wayland prompt with shared text rendering. */
 int main(int argc, char* argv[])
 {
+    vela::install_new_handler("vela-polkit-prompt");
     if (argc > 1 && (!std::strcmp(argv[1], "--help") || !std::strcmp(argv[1], "-h"))) {
         std::printf("Usage: vela-polkit-prompt\n"
                     "Vela's User Account Control dialog. Started by vela-polkit-agent, which\n"
@@ -160,12 +164,18 @@ int main(int argc, char* argv[])
 
     Windows windows(engine);
     bool shown = false;
+    CapsLock capsLock;
+    QObject::connect(&capsLock, &CapsLock::changed, &request, &Request::setCapsLock);
     QObject::connect(&request, &Request::shownChanged, &app, [&] {
         if (!shown && request.shown()) {
             shown = true;
             if (!windows.show()) {
                 request.cancel();
+                return;
             }
+            // The windows are up, on Wayland: from now on the warning
+            // follows the seat's keyboard, whenever it has one.
+            capsLock.start();
         }
     });
     QObject::connect(&request, &Request::closingChanged, &app, [&] {

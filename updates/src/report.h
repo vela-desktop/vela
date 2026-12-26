@@ -40,7 +40,8 @@ struct vela_up_check {
     char *error_message;
 };
 
-// run.json (§5.3).
+// run.json (§5.3). A C struct: cppcheck's advice for C++ classes does not apply.
+// cppcheck-suppress-begin uninitMemberVarNoCtor
 struct vela_up_run {
     bool present;
     char *action; // "check", "install"
@@ -50,6 +51,7 @@ struct vela_up_run {
     uint64_t start_time; // clock ticks since boot, /proc/PID/stat's 22nd field
     int64_t started_at;
 };
+// cppcheck-suppress-end uninitMemberVarNoCtor
 
 // install.json (§5.3).
 struct vela_up_install {
@@ -95,13 +97,6 @@ const char *vela_up_options_invalid(const struct vela_up_options *options, const
 // options', but for "--tag=...", written in `tag`.
 void vela_up_options_argv(const struct vela_up_options *options, const char *command, const char **argv,
     char tag[64]);
-
-// The terminal that runs a command given after it (§4): xdg-terminal-exec,
-// else `vela_terminal` (VELA_TERMINAL, words split on spaces) then -e,
-// else konsole -e, each looked up in `path` (PATH). A NULL-terminated,
-// allocated list (vela_up_strv_free), or NULL when there's none.
-char **vela_up_terminal(const char *path, const char *vela_terminal);
-void vela_up_strv_free(char **strv);
 
 // The session's compositor: from `pid` upwards, the first process whose
 // executable is named vela-compositor. 0 if there's none.

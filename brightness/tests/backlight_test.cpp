@@ -13,6 +13,7 @@ extern "C" {
 #include "fake_clock.hpp"
 
 #include <gtest/gtest.h>
+#include "privatetemp.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -32,8 +33,7 @@ struct Tree {
 
     explicit Tree(const char* device = "intel_backlight")
     {
-        char pattern[] = "/tmp/vela-backlight-XXXXXX";
-        root = mkdtemp(pattern);
+        root = vela::test::privateTempDirectory("vela-backlight");
         dir = root / "class" / "backlight" / device;
         fs::create_directories(dir);
     }
@@ -232,12 +232,15 @@ TEST(Backlight, HelperFollowsADragAndConfirmsTheMinimum)
     }
     lines.clear();
     run();
+    ASSERT_FALSE(lines.empty());
     EXPECT_EQ(lines.back(), "value 5 45000\n");
 
     vela_helper_line(&helper, "set 6 0");
     lines.clear();
     run();
+    ASSERT_FALSE(panel.sets.empty());
     EXPECT_EQ(panel.sets.back(), 1u);
+    ASSERT_FALSE(lines.empty());
     EXPECT_EQ(lines.back(), "value 6 1\n");
 }
 

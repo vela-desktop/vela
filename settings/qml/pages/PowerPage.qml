@@ -16,13 +16,14 @@ Page {
         return (m / 60) + (m === 60 ? qsTr(" hour") : qsTr(" hours"))
     }
     readonly property var profileNames: ({ "power-saver": qsTr("Energy saver"), "balanced": qsTr("Balanced"), "performance": qsTr("Best performance") })
+    readonly property var batteryStates: ({ "discharging": qsTr("On battery"), "charging": qsTr("Charging"), "charged": qsTr("Fully charged") })
     readonly property var profiles: ["power-saver", "balanced", "performance"].filter(p => Status.powerProfiles.indexOf(p) >= 0)
 
     Card {
         visible: Status.batteryPresent
-        icon: Status.batteryCharging ? "battery-good-charging" : "battery-good"
+        icon: Status.batteryIconName
         title: Status.batteryPercent + "%"
-        description: Status.batteryCharging ? qsTr("Charging") : qsTr("On battery")
+        description: page.batteryStates[Status.batteryState] ?? ""
         minimumHeight: 80
     }
 

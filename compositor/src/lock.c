@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "lock.h"
+#include "buffer.h"
+#include "command.h"
 #include "alloc/alloc.h"
 #include "lock_retry_policy.h"
 #include "lock_state.h"
@@ -18,9 +20,11 @@
 #include "output.h"
 #include "process.h"
 #include "render/renderer.h"
+#include "scene/frame.h"
 #include "scene/scene.h"
 #include "scene/surface.h"
 #include "server.h"
+#include "screensaver.h"
 #include "bluetooth.h"
 #include "path_security.h"
 #include "util.h"
@@ -32,6 +36,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <signal.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -67,8 +72,15 @@ static void set_desktop_enabled(struct vela_server *server, bool enabled)
 {
     struct vela_layers *l = &server->layers;
     struct vela_tree *layers[] = {
-        l->background, l->bottom, l->windows, l->windows_out, l->top, l->top_above_fullscreen,
-        l->fullscreen, l->x11_popups, l->overlay, l->drag,
+        l->background,
+        l->bottom,
+        l->windows,
+        l->windows_out,
+        l->top,
+        l->fullscreen,
+        l->x11_popups,
+        l->overlay,
+        l->drag,
     };
     for (size_t i = 0; i < sizeof(layers) / sizeof(layers[0]); ++i) {
         vela_node_set_enabled(&layers[i]->node, enabled);
@@ -84,10 +96,11 @@ static void set_desktop_enabled(struct vela_server *server, bool enabled)
 
 static __attribute__((noreturn)) void lock_unsafe_exit(struct vela_lock *lock)
 {
-    // Older supervisors do not understand exit 77 and would restart unlocked.
-    // Their existing SIGTERM handler ends the session instead. Only signal
-    // the supervisor after blackout, immediately before our terminal exit.
-    if (lock->server->runtime_dir_fd >= 0 && getenv("VELA_WAYLAND_SOCKET_FD") && getppid() > 1) {
+    // Older supervisors do not understand exit 77 (no lock_state page) and
+    // would restart unlocked. Their existing SIGTERM handler ends the session
+    // instead. Only signal an older supervisor, never a current supervisor or
+    // an unsupervised parent process.
+    if (!lock->server->lock_state && lock->server->supervised && lock->server->runtime_dir_fd >= 0 && getppid() > 1) {
         kill(getppid(), SIGTERM);
     }
     _exit(VELA_EXIT_LOCK_UNSAFE);
@@ -108,6 +121,109 @@ static void lock_reserve_fatal_waiting(struct vela_lock *lock)
         lock->fatal_waiting = vela_grow(lock->fatal_waiting, &lock->fatal_waiting_capacity,
             outputs, sizeof(*lock->fatal_waiting));
     }
+    if (outputs > lock->hidden_waiting_capacity) {
+        lock->hidden_waiting =
+            vela_grow(lock->hidden_waiting, &lock->hidden_waiting_capacity, outputs, sizeof(*lock->hidden_waiting));
+    }
+}
+
+// "watch lock" learns that the desktop is hidden, or shown again.
+static void lock_set_hidden(struct vela_lock *lock, bool hidden)
+{
+    if (lock->hidden != hidden) {
+        lock->hidden = hidden;
+        vela_commands_notify(lock->server, "lock");
+    }
+}
+
+// "watch lock" learns the new state whatever it is: `locked` changed even
+// when `hidden` stays false.
+static void lock_publish(struct vela_lock *lock, bool hidden)
+{
+    lock->hidden = hidden;
+    vela_commands_notify(lock->server, "lock");
+}
+
+static bool lock_hidden_waits_for(const struct vela_lock *lock, const struct vela_output *output)
+{
+    for (int i = 0; i < lock->hidden_waiting_count; ++i) {
+        if (lock->hidden_waiting[i] == output) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// From the moment the lock engages: wait for every active output to render
+// the black backdrop (vela_lock_output_rendered).
+static void lock_track_hidden(struct vela_lock *lock)
+{
+    lock->hidden_waiting_count = 0;
+    struct vela_output *output;
+    wl_list_for_each(output, &lock->server->outputs, link)
+    {
+        output->lock_shown = false;
+        if (output->wlr->enabled && lock->hidden_waiting_count < lock->hidden_waiting_capacity) {
+            lock->hidden_waiting[lock->hidden_waiting_count++] = output;
+            vela_output_schedule_frame(output);
+        }
+    }
+    lock_publish(lock, lock->hidden_waiting_count == 0);
+}
+
+// An output enabled while locked (plugged in, turned on) is waited for too:
+// the desktop isn't hidden, even if it was, until it has drawn the black
+// backdrop. One turned off must draw it again when it comes back, and must
+// not block pending `hidden` or `locked` notifications while disabled.
+static void lock_track_new_outputs(struct vela_lock *lock)
+{
+    bool added = false;
+    struct vela_output *output;
+    wl_list_for_each(output, &lock->server->outputs, link)
+    {
+        if (!output->wlr->enabled) {
+            output->lock_shown = false;
+            continue;
+        }
+        if (output->lock_shown || lock_hidden_waits_for(lock, output)
+            || lock->hidden_waiting_count >= lock->hidden_waiting_capacity) {
+            continue;
+        }
+        lock->hidden_waiting[lock->hidden_waiting_count++] = output;
+        vela_output_schedule_frame(output);
+        added = true;
+    }
+    int kept_hidden = 0;
+    for (int i = 0; i < lock->hidden_waiting_count; ++i) {
+        if (lock->hidden_waiting[i]->wlr->enabled) {
+            lock->hidden_waiting[kept_hidden++] = lock->hidden_waiting[i];
+        }
+    }
+    bool hidden_pruned = kept_hidden != lock->hidden_waiting_count;
+    lock->hidden_waiting_count = kept_hidden;
+    if (added) {
+        lock_set_hidden(lock, false);
+    } else if (hidden_pruned && lock->hidden_waiting_count == 0 && lock->server->locked) {
+        lock_set_hidden(lock, true);
+    }
+    if (lock->lock && lock->waiting_count > 0) {
+        int kept = 0;
+        for (int i = 0; i < lock->waiting_count; ++i) {
+            if (lock->waiting[i]->wlr->enabled && !lock->waiting[i]->lock_shown) {
+                lock->waiting[kept++] = lock->waiting[i];
+            }
+        }
+        lock->waiting_count = kept;
+        if (lock->waiting_count == 0) {
+            wlr_session_lock_v1_send_locked(lock->lock);
+        }
+    }
+}
+
+void vela_lock_json(struct vela_server *server, struct vela_buffer *json)
+{
+    vela_buffer_appendf(json, "{\"locked\":%s,\"hidden\":%s}", server->locked ? "true" : "false",
+        server->locked && server->lock->hidden ? "true" : "false");
 }
 
 // The fatal path itself allocates nothing (docs/memory-allocation-policy.md,
@@ -144,6 +260,9 @@ static void lock_fatal_shutdown(struct vela_lock *lock)
         if (!output->wlr->enabled || !output->powered) {
             continue;
         }
+        if (output->frame) {
+            vela_output_frame_damage_whole(output->frame);
+        }
         vela_output_schedule_frame(output);
         if (lock->fatal_waiting_count < lock->fatal_waiting_capacity) {
             lock->fatal_waiting[lock->fatal_waiting_count++] = output;
@@ -166,15 +285,26 @@ static void lock_fatal_shutdown(struct vela_lock *lock)
     wlr_log(WLR_ERROR, "Lock: ending session after the black backdrop is committed");
 }
 
-// Own a pending locker launcher so a non-registering process cannot survive
-// into the next attempt. The shell is launched in its own session.
-static void lock_stop_launcher(struct vela_lock *lock)
+// The launch's connection stops being trusted: a later attempt gets a new
+// one. The client itself goes when its process does.
+static void lock_forget_locker_client(struct vela_lock *lock)
 {
-    if (lock->launcher_pid <= 0) {
+    if (!lock->locker_client) {
         return;
     }
-    pid_t pid = lock->launcher_pid;
-    lock->launcher_pid = 0;
+    lock->locker_client = NULL;
+    wl_list_remove(&lock->locker_client_destroy.link);
+    wl_list_init(&lock->locker_client_destroy.link);
+}
+
+static void handle_locker_client_destroy(struct wl_listener *listener, void *data)
+{
+    struct vela_lock *lock = wl_container_of(listener, lock, locker_client_destroy);
+    lock_forget_locker_client(lock);
+}
+
+static void signal_launcher(pid_t pid)
+{
     // Signal before reaping to prevent PID reuse across retries.
     if (kill(-pid, SIGKILL) < 0 && errno != ESRCH) {
         wlr_log_errno(WLR_ERROR, "Lock: failed to stop launcher process group");
@@ -182,20 +312,124 @@ static void lock_stop_launcher(struct vela_lock *lock)
     if (kill(pid, SIGKILL) < 0 && errno != ESRCH) {
         wlr_log_errno(WLR_ERROR, "Lock: failed to stop launcher");
     }
+}
+
+static void stop_launcher(pid_t pid)
+{
+    signal_launcher(pid);
     while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
 }
 
+static void lock_stop_launcher(struct vela_lock *lock)
+{
+    if (lock) {
+        lock_forget_locker_client(lock);
+        if (lock->launcher_pid > 0) {
+            stop_launcher(lock->launcher_pid);
+            lock->launcher_pid = 0;
+        }
+    }
+}
+
+// The client must receive the roundtrip after unlock_and_destroy before it
+// can finish. Keep its PID unreaped until the grace period ends, so cleanup
+// also covers surviving members of the original launcher's process group.
+struct exiting_launcher {
+    struct wl_list link;
+    struct wl_event_source *timer;
+    pid_t pid;
+};
+
+static void forget_exiting_launcher(struct exiting_launcher *launcher)
+{
+    wl_event_source_remove(launcher->timer);
+    wl_list_remove(&launcher->link);
+    free(launcher);
+}
+
+static int finish_launcher(void *data)
+{
+    struct exiting_launcher *launcher = data;
+    signal_launcher(launcher->pid);
+    pid_t done;
+    do {
+        done = waitpid(launcher->pid, NULL, WNOHANG);
+    } while (done < 0 && errno == EINTR);
+    if (done == 0 && wl_event_source_timer_update(launcher->timer, 50) == 0) {
+        return 0;
+    }
+    if (done == 0) {
+        stop_launcher(launcher->pid);
+    }
+    forget_exiting_launcher(launcher);
+    return 0;
+}
+
+static void allow_launcher_exit(struct vela_lock *lock)
+{
+    lock_forget_locker_client(lock);
+    if (!lock->launcher_pid) {
+        return;
+    }
+    struct exiting_launcher *launcher = VELA_NEW(struct exiting_launcher);
+    launcher->pid = lock->launcher_pid;
+    launcher->timer = wl_event_loop_add_timer(lock->server->loop, finish_launcher, launcher);
+    if (!launcher->timer || wl_event_source_timer_update(launcher->timer, 1000) < 0) {
+        if (launcher->timer) {
+            wl_event_source_remove(launcher->timer);
+        }
+        free(launcher);
+        lock_stop_launcher(lock);
+        return;
+    }
+    wl_list_insert(&lock->exiting_launchers, &launcher->link);
+    lock->launcher_pid = 0;
+}
+
+// The locker gets a connection of its own, already open (WAYLAND_SOCKET):
+// the compositor then knows which client it launched. Everything the child
+// needs is prepared before fork(): the compositor has other threads.
 static void lock_start_launcher(struct vela_lock *lock, const char *command)
 {
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) != 0) {
+        wlr_log_errno(WLR_ERROR, "Lock: unable to create the locker's connection");
+        return; // retry already scheduled
+    }
+    char wrapped[PATH_MAX + 128];
+    if (!vela_format(wrapped, sizeof(wrapped), "export WAYLAND_SOCKET=%d; unset QT_WAYLAND_RECONNECT; %s",
+            pair[1], command)) {
+        wlr_log(WLR_ERROR, "Lock: locker command too long");
+        close(pair[0]);
+        close(pair[1]);
+        return;
+    }
+    struct wl_client *client = wl_client_create(lock->server->display, pair[0]);
+    if (!client) {
+        wlr_log_errno(WLR_ERROR, "Lock: unable to create the locker's client");
+        close(pair[0]);
+        close(pair[1]);
+        return;
+    }
     pid_t pid = fork();
     if (pid < 0) {
         wlr_log_errno(WLR_ERROR, "Lock: unable to launch locker");
+        close(pair[1]);
+        wl_client_destroy(client);
         return; // retry already scheduled
     }
     if (pid == 0) {
-        vela_exec_shell(command);
+        // Async-signal-safe only: keep the locker's end across exec.
+        if (fcntl(pair[1], F_SETFD, 0) != 0) {
+            _exit(127);
+        }
+        vela_exec_shell(wrapped);
     }
+    close(pair[1]);
     lock->launcher_pid = pid;
+    lock->locker_client = client;
+    lock->locker_client_destroy.notify = handle_locker_client_destroy;
+    wl_client_add_destroy_listener(client, &lock->locker_client_destroy);
 }
 
 // All retry paths share this arm operation, including crashes after registration.
@@ -238,7 +472,41 @@ static void handle_surface_map(struct wl_listener *listener, void *data)
     vela_scene_changed(server->scene);
 }
 
-/** Drop focus from a removed lock surface before destroying its scene nodes. */
+/**
+ * After the lock surface with the keyboard went away with its output, give
+ * the keyboard to another one of the same locker: under the mouse, or any
+ * that is left. Otherwise the password can't be typed until a click.
+ */
+static void refocus_keyboard(struct vela_server *server, const struct wlr_session_lock_surface_v1 *gone)
+{
+    struct vela_lock *lock = server->lock;
+    // Unlocked, or the locker itself is going away, or nothing it draws may
+    // be shown any more.
+    if (!server->locked || !lock->lock || lock->fatal_exit_pending) {
+        return;
+    }
+    const struct vela_output *under = vela_output_under_cursor(server);
+    struct wlr_surface *next = NULL;
+    struct wlr_session_lock_surface_v1 *surface;
+    wl_list_for_each(surface, &lock->lock->surfaces, link)
+    {
+        if (surface == gone || !surface->surface->mapped) {
+            continue;
+        }
+        if (under && under->wlr == surface->output) {
+            next = surface->surface;
+            break;
+        }
+        if (!next) {
+            next = surface->surface;
+        }
+    }
+    if (next) {
+        vela_input_keyboard_enter(server->input, next);
+    }
+}
+
+/** Move focus off a removed lock surface before destroying its scene nodes. */
 static void handle_surface_destroy(struct wl_listener *listener, void *data)
 {
     struct lock_surface *surface = wl_container_of(listener, surface, destroy);
@@ -246,6 +514,7 @@ static void handle_surface_destroy(struct wl_listener *listener, void *data)
     struct wlr_seat *seat = server->seat;
     if (seat->keyboard_state.focused_surface == surface->wlr->surface) {
         wlr_seat_keyboard_clear_focus(seat);
+        refocus_keyboard(server, surface->wlr);
     }
     if (seat->pointer_state.focused_surface == surface->wlr->surface) {
         wlr_seat_pointer_clear_focus(seat);
@@ -263,7 +532,7 @@ static void handle_new_surface(struct wl_listener *listener, void *data)
 {
     struct vela_lock *lock = wl_container_of(listener, lock, new_surface);
     struct wlr_session_lock_surface_v1 *wlr = data;
-    struct lock_surface *surface = calloc(1, sizeof(*surface));
+    struct lock_surface *surface = VELA_NEW(struct lock_surface);
     surface->server = lock->server;
     surface->wlr = wlr;
     surface->tree = vela_tree_create(lock->server->layers.lock);
@@ -308,6 +577,7 @@ static void handle_unlock(struct wl_listener *listener, void *data)
     server->locked = false;
     // Only now may a crash restart the session unlocked.
     vela_lock_state_store(server->lock_state, false);
+    vela_lock_update_idle_inhibit(lock);
     vela_bluetooth_report_lock(server, false);
     if (server->runtime_dir_fd >= 0
         && !vela_lock_marker_remove_at(server->runtime_dir_fd, server->socket_name)) {
@@ -316,6 +586,8 @@ static void handle_unlock(struct wl_listener *listener, void *data)
     set_desktop_enabled(server, true);
     vela_node_set_enabled(&server->layers.lock->node, false);
     clear_backdrop(lock);
+    lock->hidden_waiting_count = 0;
+    lock_publish(lock, false);
     wlr_seat_keyboard_clear_focus(server->seat);
     wlr_seat_pointer_clear_focus(server->seat);
     vela_focus_refocus(server);
@@ -329,7 +601,11 @@ static void handle_unlock(struct wl_listener *listener, void *data)
 static void handle_lock_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_lock *lock = wl_container_of(listener, lock, destroy);
-    lock_stop_launcher(lock);
+    if (lock->server->locked) {
+        lock_stop_launcher(lock);
+    } else {
+        allow_launcher_exit(lock);
+    }
     // This wlroots lock is being torn down. A timer-arm failure may initiate
     // terminal blackout, which must never walk surfaces on the dying object.
     lock->lock = NULL;
@@ -376,6 +652,17 @@ static void handle_new_lock(struct wl_listener *listener, void *data)
         wlr_session_lock_v1_destroy(wlr);
         return;
     }
+    // Locked by Vela (Win+L, inactivity, a restart, a locker that crashed):
+    // only the locker Vela launched may take over. Whoever holds the lock can
+    // unlock, so any other client would be a way around the password.
+    struct wl_client *client = wl_resource_get_client(wlr->resource);
+    if (server->locked && (!lock->locker_client || client != lock->locker_client)) {
+        pid_t pid = 0;
+        wl_client_get_credentials(client, &pid, NULL, NULL);
+        wlr_log(WLR_ERROR, "Lock: refusing a lock from a client Vela did not launch (process %d)", (int)pid);
+        wlr_session_lock_v1_destroy(wlr);
+        return;
+    }
     lock->lock = wlr;
     // Establish the black, input-isolated state before any cancellation error
     // can enter the terminal failure path, including unsolicited clients.
@@ -393,14 +680,19 @@ static void handle_new_lock(struct wl_listener *listener, void *data)
         lock->lock = NULL;
         return;
     }
-    // The app is told "locked" once every output has shown black.
+    // The app is told "locked" once every enabled output has shown black.
+    // Outputs that already rendered the black backdrop (lock_shown) need not
+    // wait for another damaged frame.
     lock->waiting_count = 0;
     struct vela_output *output;
     wl_list_for_each (output, &server->outputs, link) {
-        if (output->wlr->enabled) {
+        if (output->wlr->enabled && !output->lock_shown) {
             lock->waiting = vela_grow(lock->waiting, &lock->waiting_capacity, lock->waiting_count + 1,
                 sizeof(*lock->waiting));
             lock->waiting[lock->waiting_count++] = output;
+            if (output->frame) {
+                vela_output_frame_damage_whole(output->frame);
+            }
             vela_output_schedule_frame(output);
         }
     }
@@ -425,30 +717,97 @@ static int handle_respawn(void *data)
 
 // ------------------------------------------------------------- inactivity --
 
-// An inactivity inhibitor (a video): when it ends the wait starts again.
+// An inactivity inhibitor (a video): only mapped, paced surfaces inhibit.
 struct inhibitor_watch {
     struct vela_lock *lock;
+    struct wlr_idle_inhibitor_v1 *inhibitor;
     struct wl_listener destroy;
 };
 
+static bool inhibitor_is_active(const struct wlr_idle_inhibitor_v1 *inhibitor)
+{
+    if (!inhibitor || !inhibitor->surface || !inhibitor->surface->mapped) {
+        return false;
+    }
+    const struct vela_surface_state *state = vela_surface_state_get(inhibitor->surface);
+    return state && state->pacing != NULL;
+}
+
+static bool session_inhibited(const struct vela_lock *lock)
+{
+    return lock->caffeine || (lock->dbus_inhibited && !lock->server->locked);
+}
+
+static bool idle_is_inhibited_except(const struct vela_lock *lock, const struct wlr_idle_inhibitor_v1 *ignore)
+{
+    if (session_inhibited(lock)) {
+        return true;
+    }
+    if (!lock->idle_inhibit) {
+        return false;
+    }
+    struct wlr_idle_inhibitor_v1 *inhibitor;
+    wl_list_for_each(inhibitor, &lock->idle_inhibit->inhibitors, link)
+    {
+        if (ignore && inhibitor == ignore) {
+            continue;
+        }
+        if (inhibitor_is_active(inhibitor)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool idle_is_inhibited(const struct vela_lock *lock)
+{
+    return idle_is_inhibited_except(lock, NULL);
+}
+
+static void sync_idle_inhibit(struct vela_lock *lock, const struct wlr_idle_inhibitor_v1 *ignore, bool rearm_timer)
+{
+    const bool inhibited = idle_is_inhibited_except(lock, ignore);
+    if (lock->idle_notifier) {
+        wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, inhibited);
+    }
+    // Rearm the idle timer only on an active -> inactive transition (e.g. a
+    // video player closing or unmapping its window) while unlocked and screens
+    // are on; never on unmapped inhibitor churn.
+    if (rearm_timer && lock->was_inhibited && !inhibited && !lock->server->locked && !lock->locking
+        && !lock->screens_off && lock->idle_timer && lock->screen_off_ms > 0) {
+        wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
+    }
+    lock->was_inhibited = inhibited;
+}
+
+void vela_lock_update_idle_inhibit(struct vela_lock *lock)
+{
+    if (!lock) {
+        return;
+    }
+    sync_idle_inhibit(lock, NULL, true);
+}
+
 static void handle_inhibitor_destroy(struct wl_listener *listener, void *data)
 {
+    (void)data;
     struct inhibitor_watch *watch = wl_container_of(listener, watch, destroy);
     struct vela_lock *lock = watch->lock;
+    struct wlr_idle_inhibitor_v1 *dying = watch->inhibitor;
     wl_list_remove(&watch->destroy.link);
     free(watch);
-    // When it ends, inactivity starts from zero.
-    vela_lock_note_activity(lock);
+    sync_idle_inhibit(lock, dying, true);
 }
 
 static void handle_new_inhibitor(struct wl_listener *listener, void *data)
 {
     struct vela_lock *lock = wl_container_of(listener, lock, new_inhibitor);
     struct wlr_idle_inhibitor_v1 *inhibitor = data;
-    struct inhibitor_watch *watch = calloc(1, sizeof(*watch));
+    struct inhibitor_watch *watch = VELA_NEW(struct inhibitor_watch);
     watch->lock = lock;
+    watch->inhibitor = inhibitor;
     vela_listen(&inhibitor->events.destroy, &watch->destroy, handle_inhibitor_destroy);
-    vela_lock_note_activity(lock);
+    vela_lock_update_idle_inhibit(lock);
 }
 
 static int handle_idle_timer(void *data)
@@ -461,12 +820,8 @@ static int handle_idle_timer(void *data)
         vela_a11y_announce(server->a11y);
     }
     // An app is showing something (a video), or caffeine: try again later.
-    bool inhibited = lock->caffeine;
-    struct wlr_idle_inhibitor_v1 *inhibitor;
-    wl_list_for_each (inhibitor, &lock->idle_inhibit->inhibitors, link) {
-        const struct vela_surface_state *state = vela_surface_state_get(inhibitor->surface);
-        inhibited = inhibited || (inhibitor->surface->mapped && state && state->pacing);
-    }
+    bool inhibited = idle_is_inhibited(lock);
+    vela_lock_update_idle_inhibit(lock);
     if (inhibited) {
         wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
         return 0;
@@ -529,16 +884,33 @@ void vela_lock_note_activity(struct vela_lock *lock)
     if (!lock->idle_timer) {
         return;
     }
-    if (lock->screens_off) {
-        lock->screens_off = false;
-        struct vela_output *output;
-        wl_list_for_each (output, &server->outputs, link) {
+    bool any_off = false;
+    struct vela_output *output;
+    wl_list_for_each(output, &server->outputs, link)
+    {
+        if (!output->powered) {
             vela_output_set_powered(output, true);
+            if (!output->powered) {
+                any_off = true;
+            }
         }
     }
+    lock->screens_off = any_off;
     lock->locking = false;
     if (lock->screen_off_ms > 0) {
         wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
+    }
+}
+
+void vela_lock_screensaver_update(struct vela_lock *lock, bool inhibited)
+{
+    lock->dbus_inhibited = inhibited;
+    // A background app must not wake a dark display or postpone power-off
+    // after a manual lock. Start a fresh timeout after the last release.
+    const bool note = !lock->server->locked && !lock->locking && !lock->screens_off;
+    sync_idle_inhibit(lock, NULL, !note);
+    if (note) {
+        vela_lock_note_activity(lock);
     }
 }
 
@@ -568,9 +940,7 @@ void vela_lock_set_caffeine(struct vela_lock *lock, bool on)
     if (lock->caffeine_timer) {
         wl_event_source_timer_update(lock->caffeine_timer, 0);
     }
-    if (lock->idle_notifier) {
-        wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, on);
-    }
+    sync_idle_inhibit(lock, NULL, false);
     // Turning it on wakes the outputs; turning it off starts the wait from zero.
     vela_lock_note_activity(lock);
     wlr_log(WLR_INFO, "Caffeine %s", on ? "on" : "off");
@@ -598,9 +968,7 @@ bool vela_lock_set_caffeine_for(struct vela_lock *lock, double minutes)
     lock->caffeine_until_ns = deadline_ns;
     lock->caffeine_duration_s = (int)ceil(minutes * 60.0);
     lock->caffeine = true;
-    if (lock->idle_notifier) {
-        wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, true);
-    }
+    sync_idle_inhibit(lock, NULL, false);
     vela_lock_note_activity(lock);
     wlr_log(WLR_INFO, "Caffeine on for %.2f minutes", minutes);
     return true;
@@ -644,13 +1012,19 @@ static int handle_caffeine_timer(void *data)
 
 // -------------------------------------------------------------- creation --
 
+static void handle_pacing_changed(void *data)
+{
+    vela_lock_update_idle_inhibit(data);
+}
+
 struct vela_lock *vela_lock_create(struct vela_server *server)
 {
-    struct vela_lock *lock = calloc(1, sizeof(*lock));
+    struct vela_lock *lock = VELA_NEW(struct vela_lock);
     lock->server = server;
     lock->lock_on_idle = true;
     vela_node_set_enabled(&server->layers.lock->node, false);
     // First the backdrop, then (above) the lock program's surfaces.
+    wl_list_init(&lock->exiting_launchers);
     lock->backdrop_tree = vela_tree_create(server->layers.lock);
     lock->respawn = wl_event_loop_add_timer(server->loop, handle_respawn, lock);
     if (!lock->respawn) {
@@ -666,8 +1040,9 @@ struct vela_lock *vela_lock_create(struct vela_server *server)
     wl_list_init(&lock->new_surface.link);
     wl_list_init(&lock->unlock.link);
     wl_list_init(&lock->destroy.link);
+    wl_list_init(&lock->locker_client_destroy.link);
 
-    lock->manager = wlr_session_lock_manager_v1_create(server->display);
+    lock->manager = VELA_MUST(wlr_session_lock_manager_v1_create(server->display));
     vela_listen(&lock->manager->events.new_lock, &lock->new_lock, handle_new_lock);
 
     // Timed caffeine turns itself off (cheap in every session, tests too).
@@ -676,17 +1051,28 @@ struct vela_lock *vela_lock_create(struct vela_server *server)
         wlr_log_errno(WLR_ERROR, "Unable to create caffeine expiry timer");
     }
 
-    lock->idle_notifier = wlr_idle_notifier_v1_create(server->display);
-    lock->idle_inhibit = wlr_idle_inhibit_v1_create(server->display);
+    lock->idle_notifier = VELA_MUST(wlr_idle_notifier_v1_create(server->display));
+    lock->idle_inhibit = VELA_MUST(wlr_idle_inhibit_v1_create(server->display));
     vela_listen(&lock->idle_inhibit->events.new_inhibitor, &lock->new_inhibitor, handle_new_inhibitor);
+    server->scene->pacing_changed = handle_pacing_changed;
+    server->scene->pacing_changed_data = lock;
 
     // Only in the real session: nested or headless nothing turns off (tests
     // ask for it with VELA_SCREEN_OFF).
     const char *screen_off = getenv("VELA_SCREEN_OFF");
     if (server->session || (screen_off && *screen_off)) {
         lock->idle_timer = wl_event_loop_add_timer(server->loop, handle_idle_timer, lock);
+        if (!lock->idle_timer) {
+            wlr_log_errno(WLR_ERROR, "Unable to create the idle timer: screens stay on and nothing locks on idle");
+        }
         vela_lock_load_settings(lock);
     }
+#ifdef VELA_HAVE_LOGIND
+    // Nested and headless sessions may share the host desktop's bus.
+    if (server->session) {
+        lock->screensaver = vela_screensaver_create(lock);
+    }
+#endif
     return lock;
 }
 
@@ -696,6 +1082,19 @@ void vela_lock_destroy(struct vela_lock *lock)
     lock_stop_launcher(lock);
     if (!lock) {
         return;
+    }
+#ifdef VELA_HAVE_LOGIND
+    vela_screensaver_destroy(lock->screensaver);
+#endif
+    if (lock->server && lock->server->scene && lock->server->scene->pacing_changed_data == lock) {
+        lock->server->scene->pacing_changed = NULL;
+        lock->server->scene->pacing_changed_data = NULL;
+    }
+    struct exiting_launcher *launcher, *next;
+    wl_list_for_each_safe(launcher, next, &lock->exiting_launchers, link)
+    {
+        stop_launcher(launcher->pid);
+        forget_exiting_launcher(launcher);
     }
     if (lock->caffeine_timer) {
         wl_event_source_remove(lock->caffeine_timer);
@@ -717,6 +1116,7 @@ void vela_lock_destroy(struct vela_lock *lock)
     vela_node_destroy(&lock->backdrop_tree->node);
     free(lock->backdrop);
     free(lock->waiting);
+    free(lock->hidden_waiting);
     wl_list_remove(&lock->new_lock.link);
     wl_list_remove(&lock->new_inhibitor.link);
     wl_list_remove(&lock->new_surface.link);
@@ -738,25 +1138,14 @@ void vela_lock_engage(struct vela_lock *lock)
     // First, before anything else can fail or crash: from here on a restart
     // starts locked even if the marker below cannot be created.
     vela_lock_state_store(server->lock_state, true);
+    vela_lock_update_idle_inhibit(lock);
     // The fatal path is reachable from now on: reserve what it needs.
     lock_reserve_fatal_waiting(lock);
     vela_bluetooth_report_lock(server, true);
-    // Cancel the active DnD grab before hiding the desktop. Ending the
-    // matching wlroots grab invokes its cancellation path (not its drop path).
-    // The drag may be destroyed by that callback: don't access it afterwards.
-    if (server->seat->drag) {
-        switch (server->seat->drag->grab_type) {
-        case WLR_DRAG_GRAB_KEYBOARD_POINTER:
-            wlr_seat_pointer_end_grab(server->seat);
-            break;
-        case WLR_DRAG_GRAB_KEYBOARD_TOUCH:
-            wlr_seat_touch_end_grab(server->seat);
-            break;
-        case WLR_DRAG_GRAB_KEYBOARD:
-            wlr_seat_keyboard_end_grab(server->seat);
-            break;
-        }
-    }
+    // Cancel any active DnD or popup grab before hiding the desktop, and drop
+    // any in-progress swipe gesture.
+    vela_input_end_grabs(server->input, true);
+    vela_input_cancel_swipe(server->input);
     // Invalidate old isolated window sources; output capture still shows the
     // composed lock screen, but window capture could bypass occlusion.
     vela_views_revoke_capture_on_lock(server);
@@ -771,18 +1160,21 @@ void vela_lock_engage(struct vela_lock *lock)
     vela_node_set_enabled(&server->layers.lock->node, true);
     // Drop every pre-lock interaction, including keyboard Move/Size and
     // suppressed mouse releases, before handing input to the locker.
+    server->x11_grant_pid = 0;
+    server->x11_grant_until = 0;
     vela_interact_cancel_for_lock(server);
     // No drags, Alt+Tab or panels with the keyboard.
     vela_snap_end_zone(server, false);
     vela_switcher_finish(server, false);
     server->focused_layer = NULL;
+    // Revoke constraints before clearing pointer focus so any cursor hint is
+    // applied cleanly, and the lock never survives into session locking.
+    vela_input_constrain(server->input, NULL);
     wlr_seat_keyboard_clear_focus(server->seat);
     wlr_seat_pointer_clear_focus(server->seat);
-    // Revoke constraints from the previously focused application as well.
-    // Its pointer lock must not remain active through session locking.
-    vela_input_constrain(server->input, NULL);
-    wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, "default");
+    vela_input_set_cursor_name(server, "default");
     vela_lock_update_layout(lock);
+    lock_track_hidden(lock);
     vela_scene_changed(server->scene);
     wlr_log(WLR_INFO, "Screen locked");
     if (marker_failed) {
@@ -812,26 +1204,11 @@ void vela_lock_screen(struct vela_lock *lock)
     const char *custom = getenv("VELA_LOCK");
     if (custom && *custom) {
         snprintf(command, sizeof(command), "%s", custom);
-    } else {
-        char self[PATH_MAX];
-        ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
-        if (n > 0) {
-            self[n] = '\0';
-            char *slash = strrchr(self, '/');
-            if (slash) {
-                *slash = '\0';
-            }
-            const char *candidates[] = { "%s/vela-lock", "%s/../lock/vela-lock" };
-            for (size_t i = 0; i < 2 && !command[0]; ++i) {
-                char path[PATH_MAX];
-                if (vela_format(path, sizeof(path), candidates[i], self) && access(path, X_OK) == 0) {
-                    snprintf(command, sizeof(command), "'%s'", path);
-                }
-            }
-        }
+    } else if (!vela_find_program("vela-lock", "lock", command, sizeof(command))) {
+        command[0] = '\0';
     }
     if (!command[0]) {
-        wlr_log(WLR_ERROR, "Lock: vela-lock not found; keeping desktop hidden and retrying");
+        wlr_log(WLR_ERROR, "Lock: no lock program; keeping desktop hidden and retrying");
         return;
     }
     wlr_log(WLR_INFO, "Locking the screen: %s", command);
@@ -855,6 +1232,21 @@ void vela_lock_output_rendered(struct vela_lock *lock, struct vela_output *outpu
                 }
             }
             break;
+        }
+    }
+    if (lock->server->locked) {
+        output->lock_shown = true;
+    }
+    if (lock->hidden_waiting_count > 0) {
+        int still = 0;
+        for (int i = 0; i < lock->hidden_waiting_count; ++i) {
+            if (lock->hidden_waiting[i] != output) {
+                lock->hidden_waiting[still++] = lock->hidden_waiting[i];
+            }
+        }
+        lock->hidden_waiting_count = still;
+        if (still == 0 && lock->server->locked) {
+            lock_set_hidden(lock, true);
         }
     }
     if (!lock->lock || lock->waiting_count == 0) {
@@ -904,9 +1296,11 @@ void vela_lock_update_layout(struct vela_lock *lock)
             }
         }
     }
+    lock_track_new_outputs(lock);
     // Defer the hit test: a layout-change callback may precede wlroots'
     // output-removal cursor warp, and a click must work without motion.
     if (!lock->pointer_retarget_idle) {
-        lock->pointer_retarget_idle = wl_event_loop_add_idle(server->loop, retarget_pointer_after_layout, lock);
+        lock->pointer_retarget_idle
+            = VELA_MUST(wl_event_loop_add_idle(server->loop, retarget_pointer_after_layout, lock));
     }
 }

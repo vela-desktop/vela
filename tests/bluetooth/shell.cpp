@@ -69,21 +69,7 @@ private:
     void resetFake()
     {
         fake->run([this] {
-            fake->forgetAgents();
-            for (const QString& path : fake->devices.keys()) {
-                fake->removeDevice(path);
-            }
-            for (const QString& name : fake->adapters.keys()) {
-                fake->removeAdapter(name);
-            }
-            fake->addAdapter(hci0, { QStringLiteral("AA:AA:AA:AA:AA:00"), QStringLiteral("vela-pc") });
-            FakeBluez::Device device;
-            device.adapter = hci0;
-            device.address = QStringLiteral("00:11:22:33:44:01");
-            device.alias = QStringLiteral("Mouse");
-            device.icon = QStringLiteral("input-mouse");
-            device.rssi = -50;
-            mouse = fake->addDevice(device);
+            FakeBluez::Device device = fake->resetToMouse(mouse);
             device.address = QStringLiteral("00:11:22:33:44:05");
             device.alias = QStringLiteral("Phone <b>");
             device.icon = QStringLiteral("phone");
@@ -114,6 +100,16 @@ private:
         bool powered = false;
         fake->run([&] { powered = fake->adapters.value(hci0).powered; });
         return powered;
+    }
+
+    int powerWrites(bool on) const
+    {
+        int count = 0;
+        fake->run([&] {
+            count = fake->writes.count(on ? QStringLiteral("/org/bluez/hci0 Powered=true")
+                                         : QStringLiteral("/org/bluez/hci0 Powered=false"));
+        });
+        return count;
     }
 
     // The client has read the daemon, and its PresentQuestions() went
@@ -457,6 +453,40 @@ private slots:
         QVERIFY(!status.airplaneMode());
         QTRY_VERIFY(adapterPowered());
         QTRY_VERIFY(bluetooth->powered());
+    }
+
+    void airplaneModeCanReverseAnUnreportedPowerChange_data()
+    {
+        QTest::addColumn<bool>("initialPower");
+        QTest::newRow("off-then-on") << true;
+        QTest::newRow("on-then-off") << false;
+    }
+
+    void airplaneModeCanReverseAnUnreportedPowerChange()
+    {
+        QFETCH(bool, initialPower);
+        fake->run([&] { fake->setPowered(hci0, initialPower); });
+        QTRY_COMPARE(bluetooth->adapter().value(QStringLiteral("powered")).toBool(), initialPower);
+        SystemStatus status(bluetooth.get());
+        // Hold the first operation pending. Apply its effect below without
+        // delivering PropertiesChanged yet: the daemon still knows only the
+        // previous state when the user reverses the airplane-mode request.
+        fake->run([&] { fake->adapters[hci0].power = FakeBluez::Adapter::Never; });
+        status.setAirplaneMode(initialPower);
+        QCOMPARE(status.airplaneMode(), initialPower);
+        QTRY_VERIFY(powerWrites(!initialPower) > 0);
+        fake->run([&] {
+            fake->adapters[hci0].powered = !initialPower;
+            fake->adapters[hci0].power = FakeBluez::Adapter::Works;
+        });
+        QCOMPARE(adapterPowered(), !initialPower);
+        status.setAirplaneMode(!initialPower);
+        QCOMPARE(status.airplaneMode(), !initialPower);
+        // The newer intent must be sent to BlueZ even though it matches
+        // the daemon's last reported value. Verify the physical fake too.
+        QTRY_VERIFY(powerWrites(initialPower) > 0);
+        QTRY_COMPARE(adapterPowered(), initialPower);
+        QTRY_COMPARE(bluetooth->powered(), initialPower);
     }
 
 private:

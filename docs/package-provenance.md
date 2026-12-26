@@ -51,6 +51,15 @@ Git revision with native packaging tools (`makepkg` on Arch, `rpmbuild` plus
 `dnf builddep` on Fedora 44/45).
 The optional GitHub CLI downloads workflow artifacts but does not verify them.
 
+The standalone `packaging/verify-attestation.py` helper accepts only regular
+package files contained in its current working directory. Run it from the
+download directory; the updater selects that directory automatically. It
+hashes a private snapshot and passes that same snapshot to Cosign, so the
+input filename cannot become a command option or change the verified file
+between hashing and signature verification. Symlinks escaping the selected
+directory and non-regular files are rejected before contacting the service.
+Changes to the original download during verification also cause rejection.
+
 Use `--build` to skip all binary download paths explicitly. Installing from
 a user-selected source repository remains a trust decision: signatures
 authenticate the claimed builder and revision but cannot prove that its source
@@ -83,16 +92,13 @@ Fedora uses the same verification flags, replacing the input with
 packages are published atomically under the same `v<version>` release,
 following successful package smoke checks on each distribution.
 
-## Required repository setting: immutable releases
+## Immutable releases
 
-**A repository administrator must enable this in GitHub.** A workflow cannot
-silently configure the repository-level setting. Navigate to:
-
-**Repository → Settings → General → Releases → Enable release immutability.**
-
-This prevents modification of release tags and assets after publication.
-It affects only releases published after it is enabled.
-See [GitHub's instructions](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes).
+Release immutability is enabled for the repository (**Repository → Settings →
+General → Releases**), and every Beta from `v0.1.0` on is immutable: neither
+its tag nor its assets can change after publication. The setting covers only
+releases published after it was enabled, so keep it on. See
+[GitHub's instructions](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes).
 
 The Beta publisher attaches the four packages and their checksum manifests
 when creating the release. Deleted immutable releases cannot have their tag

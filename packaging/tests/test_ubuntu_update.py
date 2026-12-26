@@ -5,7 +5,7 @@
 """Offline Ubuntu 26.10 updater contracts: real Git, mocked APT/CMake/CPack."""
 
 import json
-from pathlib import Path
+import unittest
 
 from test_update import UpdateFixture
 
@@ -118,6 +118,27 @@ class UbuntuFixture(UpdateFixture):
 
 
 class UbuntuUpdates(UbuntuFixture):
+    def test_install_shows_selected_ubuntu_dependency_and_cpack_recipe(self):
+        dependencies = self.source / "packaging/ubuntu/build-depends"
+        dependencies.parent.mkdir(parents=True, exist_ok=True)
+        dependencies.write_text("ca-certificates\ncmake\n")
+        (self.source / "CMakeLists.txt").write_text(
+            'project(Vela VERSION 0.1.0)\n'
+            'option(VELA_PACKAGE_DEB "DEB" OFF)\n'
+            'if(VELA_PACKAGE_DEB)\n'
+            '    set(CPACK_GENERATOR "DEB")\n'
+            '    include(CPack)\n'
+            'endif()\n')
+        revision = self.commit("add Debian packaging metadata")
+        result = self.run_update("--build")
+        self.assertIn("Packaging recipe for ubuntu at " + revision, result.stdout)
+        self.assertIn("--- packaging/ubuntu/build-depends ---", result.stdout)
+        self.assertIn("ca-certificates", result.stdout)
+        self.assertIn("--- CMakeLists.txt (DEB / CPack configuration) ---", result.stdout)
+        self.assertIn('set(CPACK_GENERATOR "DEB")', result.stdout)
+        self.assertLess(result.stdout.index('set(CPACK_GENERATOR "DEB")'),
+                        result.stdout.index(":: Building the ubuntu package"))
+
 
     def test_installed_beta_defaults_to_beta_helper_on_ubuntu(self):
         self.env["TEST_BETA_INSTALLED"] = "1"
@@ -140,6 +161,15 @@ class UbuntuUpdates(UbuntuFixture):
         self.assertEqual(len(list((self.mirror.parent / "packages").glob("*.deb"))), 1)
         self.run_update("--check", status=1)
         self.assertEqual(len(self.package_install_calls()), 1)
+
+    def test_default_jobs_follow_cpus_and_available_memory(self):
+        # Ubuntu used to build with two jobs regardless of the machine.
+        self.env["TEST_NPROC"] = "8"
+        self.set_available_memory(5 * 1024 * 1024)
+        result = self.run_update("--build")
+        build = next(c for c in self.calls("cmake") if c["args"][:1] == ["--build"])
+        self.assertEqual(build["args"][-2:], ["--parallel", "3"])
+        self.assertIn(":: Building the ubuntu package (3 parallel compile jobs)", result.stdout)
 
     def test_check_reports_pending_changes_without_building(self):
         self.set_installed(self.base)
@@ -232,6 +262,21 @@ class UbuntuUpdates(UbuntuFixture):
         self.run_update("--build", status=1)
         self.assertEqual(self.calls("cmake"), [])
         self.assertEqual(self.package_install_calls(), [])
+
+    def test_cpu_target_env_is_forwarded_to_cmake(self):
+        self.env["VELA_CPU_TARGET"] = "znver5"
+        self.run_update("--build")
+        configure = [c for c in self.calls("cmake") if c["args"][:1] != ["--build"]]
+        self.assertEqual(len(configure), 1)
+        self.assertIn("-DVELA_CPU_TARGET=znver5", configure[0]["args"])
+
+    def test_invalid_cpu_target_is_rejected(self):
+        for bad in ("-native", "x86-64-v3;true"):
+            with self.subTest(target=bad):
+                self.env["VELA_CPU_TARGET"] = bad
+                result = self.run_update("--build", status=1)
+                self.assertIn("invalid VELA_CPU_TARGET", result.stderr)
+                self.assertEqual(self.calls("cmake"), [])
 
 
 class UbuntuBuildDependencies(UbuntuFixture):

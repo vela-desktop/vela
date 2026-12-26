@@ -276,3 +276,5 @@ void UPowerBatteries::refresh(const QString& path)
         Q_EMIT changed(reading);
     });
 }
+
+#include "moc_upowerbatteries.cpp"

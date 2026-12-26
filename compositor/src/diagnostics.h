@@ -10,6 +10,7 @@
 struct vela_process_resources {
     unsigned fds, sync_file, dmabuf, eventfd, sockets;
     unsigned long long nofile, rss_kib;
+    char state; // Linux /proc/<pid>/status process state ('R', 'S', 'D', 'T', 'Z'...), or '\0'
 };
 
 // Read-only, best-effort /proc snapshot. File names and socket peers are not

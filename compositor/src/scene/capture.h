@@ -32,13 +32,15 @@ void vela_window_capture_destroy(struct vela_window_capture *capture);
 
 // The source, with sizes and formats kept up to date with the window.
 struct wlr_ext_image_capture_source_v1 *vela_window_capture_source(struct vela_window_capture *capture);
+// Notifies a waiting window capture that the window content or decoration changed.
+void vela_window_capture_mark_dirty(struct vela_window_capture *capture);
 // Whether `source` is this window's (no update, unlike the above).
 bool vela_window_capture_has_source(const struct vela_window_capture *capture,
     const struct wlr_ext_image_capture_source_v1 *source);
 
 // Vela owns the output source so SHM completion can be deferred. Protocol
 // session/frame objects, DMA-BUF copies, and cursor metadata remain wlroots'.
-bool vela_output_capture_manager_create(struct vela_server *server);
+void vela_output_capture_manager_create(struct vela_server *server);
 // The output of one of those sources; NULL for any other source.
 struct wlr_output *vela_output_capture_source_output(struct wlr_ext_image_capture_source_v1 *source);
 void vela_capture_copy_frame(struct wlr_ext_image_capture_source_v1 *source,

@@ -54,7 +54,7 @@ bool vela_process_resources(pid_t pid, struct vela_process_resources *out)
     }
     closedir(dir);
     snprintf(path, sizeof(path), "/proc/%ld/limits", (long)pid);
-    FILE *file = fopen(path, "r");
+    FILE *file = fopen(path, "re");
     char line[512];
     if (file) {
         while (fgets(line, sizeof(line), file)) {
@@ -65,10 +65,17 @@ bool vela_process_resources(pid_t pid, struct vela_process_resources *out)
         fclose(file);
     }
     snprintf(path, sizeof(path), "/proc/%ld/status", (long)pid);
-    file = fopen(path, "r");
+    file = fopen(path, "re");
     if (file) {
+        bool have_state = false;
+        bool have_rss = false;
         while (fgets(line, sizeof(line), file)) {
-            if (sscanf(line, "VmRSS: %llu kB", &out->rss_kib) == 1) {
+            if (!have_state && sscanf(line, "State: %c", &out->state) == 1) {
+                have_state = true;
+            } else if (!have_rss && sscanf(line, "VmRSS: %llu kB", &out->rss_kib) == 1) {
+                have_rss = true;
+            }
+            if (have_state && have_rss) {
                 break;
             }
         }

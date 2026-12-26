@@ -5,11 +5,18 @@
 
 #include "appmodel.h"
 #include "mimeapps.h"
+#include "processlaunch.h"
+#include "terminal.h"
 
 #include <QCoreApplication>
 #include <QCollator>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
 #include <QMimeDatabase>
 #include <QSet>
+#include <QTimer>
 #include <QVariantMap>
 
 #include <algorithm>
@@ -17,9 +24,9 @@
 namespace {
 
 struct Category {
-    const char* key;
-    const char* label;
-    const char* icon;
+    const char* key = nullptr;
+    const char* label = nullptr;
+    const char* icon = nullptr;
     QStringList mimes; // the first decides which is the current app; all are set
 };
 
@@ -80,19 +87,6 @@ const QMimeDatabase& mimeDatabase()
     return database;
 }
 
-// The type and those it descends from (an app for text/plain also opens
-// text/x-python), with aliases.
-QStringList withAncestors(const QString& mime)
-{
-    QStringList out { mime };
-    const QMimeType type = mimeDatabase().mimeTypeForName(mime);
-    if (type.isValid()) {
-        out << type.name() << type.aliases() << type.allAncestors();
-    }
-    out.removeDuplicates();
-    return out;
-}
-
 // A type's description and extensions, to show it.
 QVariantMap describe(const QString& mime)
 {
@@ -133,11 +127,17 @@ DefaultApps::DefaultApps(AppModel* apps, QObject* parent)
     : QObject(parent)
     , m_apps(apps)
 {
+    connect(apps, &AppModel::catalogRevisionChanged, this, [this] {
+        m_terminalKnown = false;
+        ++m_terminalRevision;
+        emit changed();
+    });
 }
 
 QVariantMap DefaultApps::appInfo(const QString& appId) const
 {
-    const AppModel::Entry* entry = m_apps->find(appId);
+    m_apps->ensureLoaded();
+    const AppModel::Entry* entry = m_apps->findOpener(appId);
     if (!entry) {
         return {};
     }
@@ -149,38 +149,49 @@ QVariantMap DefaultApps::appInfo(const QString& appId) const
 // hand; the current one first, the others by name.
 QVariantList DefaultApps::candidatesFor(const QStringList& mimes, const QString& current) const
 {
+    m_apps->ensureLoaded();
     QSet<QString> accepted;
     for (const QString& mime : mimes) {
-        for (const QString& m : withAncestors(mime)) {
+        for (const QString& m : MimeApps::accepted(mime)) {
             accepted.insert(m);
         }
     }
-    QVariantList out;
+    QVariantList menuOut;
+    QVariantList hiddenOut;
     QSet<QString> seen;
     QSet<QString> names;
-    for (const AppModel::Entry& e : m_apps->all()) {
+    const QVariantMap currentInfo = appInfo(current);
+    if (!currentInfo.isEmpty()) {
+        seen.insert(current);
+        names.insert(currentInfo.value(QStringLiteral("name")).toString());
+    }
+    const QList<const AppModel::Entry*> all = m_apps->openers();
+    for (const AppModel::Entry* e : all) {
         const bool opens = std::any_of(
-            e.mimeTypes.cbegin(), e.mimeTypes.cend(), [&](const QString& m) { return accepted.contains(m); });
-        if (!opens || e.id == current || names.contains(e.name)) {
+            e->mimeTypes.cbegin(), e->mimeTypes.cend(), [&](const QString& m) { return accepted.contains(m); });
+        if (!opens || seen.contains(e->id) || names.contains(e->name)) {
             continue;
         }
-        seen.insert(e.id);
-        names.insert(e.name);
-        out.append(appInfo(e.id));
+        seen.insert(e->id);
+        names.insert(e->name);
+        (e->noDisplay ? hiddenOut : menuOut).append(appInfo(e->id));
     }
     for (const QString& mime : mimes) {
         for (const QString& id : MimeApps::addedFor(mime)) {
             const QVariantMap info = appInfo(id);
-            if (!info.isEmpty() && id != current && !seen.contains(id) && !names.contains(info.value(QStringLiteral("name")).toString())) {
+            if (!info.isEmpty() && !seen.contains(id)
+                && !names.contains(info.value(QStringLiteral("name")).toString())) {
                 seen.insert(id);
                 names.insert(info.value(QStringLiteral("name")).toString());
-                out.append(info);
+                const AppModel::Entry* entry = m_apps->findOpener(id);
+                (entry && entry->noDisplay ? hiddenOut : menuOut).append(info);
             }
         }
     }
-    out = sortedByName(out);
-    if (const QVariantMap info = appInfo(current); !info.isEmpty()) {
-        out.prepend(info);
+    QVariantList out = sortedByName(menuOut);
+    out.append(sortedByName(hiddenOut));
+    if (!currentInfo.isEmpty()) {
+        out.prepend(currentInfo);
     }
     return out;
 }
@@ -252,6 +263,7 @@ void DefaultApps::setDefaultForType(const QString& mime, const QString& appId)
 
 QVariantList DefaultApps::apps(const QString& filter) const
 {
+    m_apps->ensureLoaded();
     QVariantList out;
     QSet<QString> names;
     for (const AppModel::Entry& e : m_apps->all()) {
@@ -269,6 +281,7 @@ QVariantList DefaultApps::apps(const QString& filter) const
 
 QVariantList DefaultApps::typesOf(const QString& appId) const
 {
+    m_apps->ensureLoaded();
     const AppModel::Entry* entry = m_apps->find(appId);
     if (!entry) {
         return {};
@@ -292,6 +305,7 @@ QVariantList DefaultApps::typesOf(const QString& appId) const
 
 void DefaultApps::setDefaultForAll(const QString& appId)
 {
+    m_apps->ensureLoaded();
     if (const AppModel::Entry* entry = m_apps->find(appId)) {
         MimeApps::setDefault(entry->mimeTypes, appId);
         emit changed();
@@ -308,12 +322,159 @@ void DefaultApps::setSelectedApp(const QString& appId)
 
 QString DefaultApps::selectedName() const
 {
+    if (m_selected.isEmpty()) {
+        return {};
+    }
+    m_apps->ensureLoaded();
     const AppModel::Entry* entry = m_apps->find(m_selected);
     return entry ? entry->name : QString();
 }
 
 QString DefaultApps::selectedIcon() const
 {
+    if (m_selected.isEmpty()) {
+        return {};
+    }
+    m_apps->ensureLoaded();
     const AppModel::Entry* entry = m_apps->find(m_selected);
     return entry ? entry->icon : QString();
+}
+
+QVariantMap DefaultApps::terminalInfo(const QString& appId) const
+{
+    QVariantMap info = appInfo(appId);
+    if (info.isEmpty()) {
+        QString name = appId;
+        name.chop(QStringLiteral(".desktop").size());
+        info = { { QStringLiteral("id"), appId }, { QStringLiteral("name"), name },
+            { QStringLiteral("icon"), QStringLiteral("utilities-terminal") } };
+    }
+    return info;
+}
+
+namespace {
+constexpr char choiceHeader[] = "# The terminal chosen in Vela Settings > Apps > Default apps.\n";
+
+QString choicePath(const vela_terminal_env& env)
+{
+    char* path = vela_terminal_choice_path(&env);
+    const QString result = QString::fromUtf8(path);
+    free(path);
+    return result;
+}
+} // namespace
+
+void DefaultApps::queryAutomaticTerminal(const QString& program)
+{
+    // Older versions treat --print-id as a command to open in a terminal.
+    QFile launcher(program);
+    if (!launcher.open(QIODevice::ReadOnly) || !launcher.read(4 << 20).contains("--print-id")) {
+        return;
+    }
+    auto* process = new vela::process::ExternalProcess(this);
+    connect(process, &QProcess::errorOccurred, process, [process](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            process->deleteLater();
+        }
+    });
+    connect(process, &QProcess::finished, this,
+        [this, process, revision = m_terminalRevision](int code, QProcess::ExitStatus status) {
+            process->deleteLater();
+            if (revision != m_terminalRevision || code != 0 || status != QProcess::NormalExit) {
+                return;
+            }
+            const QString id = QString::fromUtf8(process->readAllStandardOutput()).trimmed().section(u':', 0, 0);
+            if (id.endsWith(QLatin1String(".desktop"))) {
+                m_terminal.insert(QStringLiteral("automatic"), terminalInfo(id));
+                emit changed();
+            }
+        });
+    process->start(program, { QStringLiteral("--print-id") });
+    QTimer::singleShot(2000, process, &QProcess::kill);
+}
+
+QVariantMap DefaultApps::terminal()
+{
+    if (m_terminalKnown) {
+        return m_terminal;
+    }
+    m_apps->ensureLoaded();
+    QVariantList candidates;
+    for (const auto& entry : m_apps->all()) {
+        if (entry.terminalEmulator) {
+            candidates.append(appInfo(entry.id));
+        }
+    }
+    vela_terminal_env env;
+    vela_terminal_env_get(&env);
+    QVariantMap current;
+    QVariantMap automatic;
+    vela_terminal found;
+    QString probe;
+    if (vela_terminal_find(&env, &found)) {
+        const QString program = QString::fromUtf8(found.argv[0]);
+        QFile preferences(choicePath(env));
+        if (found.id && preferences.open(QIODevice::ReadOnly) && preferences.readLine() == choiceHeader) {
+            current = terminalInfo(QString::fromUtf8(found.id));
+            if (std::none_of(candidates.cbegin(), candidates.cend(), [&](const QVariant& candidate) {
+                    return candidate.toMap().value(QStringLiteral("id")) == current.value(QStringLiteral("id"));
+                })) {
+                candidates.prepend(current);
+            }
+        } else if (found.source == VELA_TERMINAL_VARIABLE) {
+            automatic.insert(QStringLiteral("name"), QFileInfo(program).fileName());
+        } else {
+            automatic.insert(QStringLiteral("name"), tr("System default"));
+            probe = program;
+        }
+        vela_terminal_free(&found);
+    }
+    m_terminal = { { QStringLiteral("current"), current }, { QStringLiteral("automatic"), automatic },
+        { QStringLiteral("candidates"), candidates } };
+    m_terminalKnown = true;
+    if (!probe.isEmpty()) {
+        queryAutomaticTerminal(probe);
+    }
+    return m_terminal;
+}
+
+void DefaultApps::setTerminal(const QString& appId)
+{
+    vela_terminal_env env;
+    vela_terminal_env_get(&env);
+    const QString path = choicePath(env);
+    if (path.isEmpty() || !QDir().mkpath(QFileInfo(path).absolutePath())) {
+        return;
+    }
+    // Replace only the entry Settings owns. Keep user profiles, alternatives and directives.
+    QFile previous(path);
+    QByteArray rest;
+    if (previous.exists()) {
+        if (!previous.open(QIODevice::ReadOnly)) {
+            return;
+        }
+        if (previous.peek(sizeof(choiceHeader) - 1) == choiceHeader) {
+            previous.readLine();
+            previous.readLine();
+        }
+        rest = previous.readAll();
+        if (previous.error() != QFile::NoError) {
+            return;
+        }
+    }
+    if (!appId.isEmpty()) {
+        const auto* entry = m_apps->find(appId);
+        if (!entry || !entry->terminalEmulator || appId.contains(u'\n') || appId.contains(u'\r')) {
+            return;
+        }
+        rest.prepend(QByteArray(choiceHeader) + appId.toUtf8() + '\n');
+    }
+    QSaveFile out(path);
+    if (!out.open(QIODevice::WriteOnly) || out.write(rest) != rest.size() || !out.commit()) {
+        qWarning("Settings: can't write %s", qPrintable(path));
+        return;
+    }
+    m_terminalKnown = false;
+    ++m_terminalRevision;
+    emit changed();
 }

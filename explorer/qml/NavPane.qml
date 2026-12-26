@@ -1,27 +1,34 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
-// The navigation pane on the left, like Windows 11: Home, the Quick access
-// folders (with the pin), This PC with the drives (also unmounted ones,
-// mounted when opened), the Recycle Bin. Files can be dropped on an entry to
-// move or copy them there.
+// Navigation pane on the left: Home, pinned Quick access folders, This PC
+// with mounted and unmounted drives (UDisks2), and the Recycle Bin. Entries
+// accept file drops.
 Flickable {
     id: pane
     property string current // the open location, to highlight it
     signal navigate(string location)
     signal openInNewTab(string location)
     signal openVolume(string volume) // an unmounted drive: mounted and opened
+    signal openVolumeInNewTab(string volume)
     signal contextMenu(var entries, real x, real y)
 
     contentHeight: column.height + 16
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+    WheelScroll {}
 
+    // Expressive: M3's navigation drawer item at Vela's 32 rows: the place
+    // in use a full pill of secondary container with its text in Medium, no
+    // bar; the others state layers.
     component Entry: Fill {
         id: entry
+        readonly property bool expressive: Theme.expressive
         property string icon
         property string label
         property string location
@@ -31,34 +38,38 @@ Flickable {
         property bool droppable: location.startsWith("/")
         property int indent: 0
         readonly property bool selected: pane.current === location
+        objectName: "place:" + location
         width: column.width
         height: 32
-        radius: Theme.radius
-        color: drop.containsDrag ? Theme.selectionHover : selected ? Theme.selection : mouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
+        radius: expressive ? height / 2 : Theme.radius
+        color: drop.containsDrag ? Theme.selectionHover : selected ? Theme.selection : mouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
+        Accessible.role: Accessible.ListItem
+        Accessible.name: entry.label
 
         Rectangle {
-            visible: entry.selected
+            objectName: "selectionBar"
+            visible: entry.selected && !entry.expressive
             anchors.verticalCenter: parent.verticalCenter
             width: 3
             height: 16
             radius: 1.5
             color: Theme.accentFill
         }
-        Image {
+        Icon {
             x: 12 + entry.indent
             anchors.verticalCenter: parent.verticalCenter
-            width: 16
-            height: 16
-            source: "image://fileicon/" + encodeURIComponent(entry.icon)
-            sourceSize: Qt.size(width, height)
+            size: 16
+            source: Theme.fileIcons + encodeURIComponent(entry.icon)
         }
         Text {
+            objectName: "label"
             x: 38 + entry.indent
             width: parent.width - x - (entry.pinned ? 28 : 8)
             anchors.verticalCenter: parent.verticalCenter
             text: entry.label
-            color: Theme.text
+            color: entry.expressive && entry.selected ? Theme.secondaryContainerText : Theme.text
             font.pixelSize: Theme.fontBody
+            font.weight: entry.expressive && entry.selected ? Theme.weightLabel : Font.Normal
             elide: Text.ElideRight
         }
         Text {
@@ -75,7 +86,8 @@ Flickable {
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
             onClicked: mouse => {
                 if (mouse.button === Qt.MiddleButton) {
-                    pane.openInNewTab(entry.location)
+                    if (entry.volume !== "") pane.openVolumeInNewTab(entry.volume)
+                    else pane.openInNewTab(entry.location)
                 } else if (mouse.button === Qt.RightButton) {
                     const p = entry.mapToItem(null, mouse.x, mouse.y)
                     pane.contextMenu(pane.entryMenu(entry), p.x, p.y)
@@ -92,8 +104,9 @@ Flickable {
             enabled: entry.droppable
             onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
             onDropped: drop => {
-                Ops.drop(drop.urls.map(u => u.toString()), entry.location, 0)
-                drop.accept(Qt.MoveAction)
+                const act = Ops.dropActionFromModifiers()
+                Ops.drop(drop.urls.map(u => u.toString()), entry.location, act)
+                drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
             }
         }
     }
@@ -114,7 +127,7 @@ Flickable {
             entries.push(Places.isPinned(loc)
                 ? { text: qsTr("&Unpin from Quick access"), icon: "window-unpin", action: () => Places.unpin(loc) }
                 : { text: qsTr("Pin to &Quick access"), icon: "window-pin", action: () => Places.pin(loc) })
-            entries.push({ text: qsTr("Open in &Terminal"), icon: "utilities-terminal", action: () => System.openTerminal(loc) })
+            entries.push({ text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(loc) })
             if (entry.device !== "") {
                 entries.push({ text: qsTr("E&ject"), icon: "media-eject", action: () => Places.eject(entry.device) })
             }

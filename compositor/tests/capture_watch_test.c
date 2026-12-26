@@ -703,6 +703,11 @@ int main(int argc, char **argv)
     assert(strstr(report(), "\"binary\":\"xdg-desktop-portal-wlr\"") && strstr(state, "\"portal\":true"));
     stop(&portal);
     assert(nobody());
+    // As nixpkgs renames it.
+    struct process wrapped = spawn_as(".xdg-desktop-portal-wlr-wrapped");
+    assert(strstr(report(), "\"binary\":\"xdg-desktop-portal-wlr\"") && strstr(state, "\"portal\":true"));
+    stop(&wrapped);
+    assert(nobody());
     // The shell under sh: our child, and vela-shell. Another child is an app.
     server.shell.pid = getpid();
     struct process under_sh = spawn_as("vela-shell");

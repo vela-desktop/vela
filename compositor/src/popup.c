@@ -3,6 +3,7 @@
 
 #include "popup.h"
 
+#include "alloc/alloc.h"
 #include "layer.h"
 #include "listen.h"
 #include "output.h"
@@ -27,17 +28,23 @@ struct vela_popup {
     struct wl_listener destroy;
 };
 
-// The owner's output, relative to the origin of its root surface (as wlroots
-// wants, popups of popups included).
+// Where the popup has to stay, relative to the origin of its owner's root
+// surface (as wlroots wants, popups of popups included). A window's popups are
+// drawn with the window, so what covers the window covers them: they keep to
+// the area free of panels. Those of a window above the panels (fullscreen in
+// the foreground, and its dialogs) and of the shell's own pieces have the
+// whole output.
 static struct wlr_box constraint_box(const struct vela_popup *popup)
 {
     struct vela_output *output = NULL;
     struct vela_tree *tree = NULL;
+    bool whole_output = true;
     switch (popup->owner->kind) {
     case VELA_OWNER_VIEW: {
         struct vela_view *view = (struct vela_view *)popup->owner;
         output = vela_view_output(view);
         tree = view->tree;
+        whole_output = vela_view_covers_panels(view);
         break;
     }
     case VELA_OWNER_LAYER: {
@@ -47,7 +54,10 @@ static struct wlr_box constraint_box(const struct vela_popup *popup)
         break;
     }
     }
-    struct wlr_box box = output ? vela_output_box(output) : (struct wlr_box) { 0, 0, 1920, 1080 };
+    struct wlr_box box = { 0, 0, 1920, 1080 };
+    if (output) {
+        box = whole_output ? vela_output_box(output) : output->usable;
+    }
     box.x -= (int)lround(tree->node.x);
     box.y -= (int)lround(tree->node.y);
     return box;
@@ -99,7 +109,7 @@ static void handle_destroy(struct wl_listener *listener, void *data)
 
 void vela_popup_create(struct wlr_xdg_popup *xdg, struct vela_tree *parent, struct vela_owner *owner)
 {
-    struct vela_popup *popup = calloc(1, sizeof(*popup));
+    struct vela_popup *popup = VELA_NEW(struct vela_popup);
     popup->xdg = xdg;
     popup->owner = owner;
     popup->tree = vela_tree_create(parent);

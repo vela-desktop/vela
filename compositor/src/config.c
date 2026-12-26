@@ -47,15 +47,13 @@ static char *modernize(const char *line)
     if (!*line || *line == '#' || !eq) {
         return NULL;
     }
-    char *key = strndup(line, (size_t)(eq - line));
+    char *key = vela_strndup(line, (size_t)(eq - line));
     const char *value = eq + 1;
     const char *new_key = vela_legacy_key(key);
     const char *new_value = vela_legacy_value(new_key ? new_key : key, value);
     char *result = NULL;
     if (new_key || new_value) {
-        if (asprintf(&result, "%s=%s", new_key ? new_key : key, new_value ? new_value : value) < 0) {
-            result = NULL;
-        }
+        result = vela_asprintf("%s=%s", new_key ? new_key : key, new_value ? new_value : value);
     }
     free(key);
     return result;
@@ -85,8 +83,17 @@ static void lines_free(struct lines *lines)
 FILE *vela_config_open(const char *path, bool *missing)
 {
     errno = 0;
-    FILE *file = fopen(path, "re");
-    *missing = !file && errno == ENOENT;
+    int fd = vela_path_open_read(path);
+    *missing = fd < 0 && errno == ENOENT;
+    if (fd < 0) {
+        return NULL;
+    }
+    FILE *file = fdopen(fd, "r");
+    if (!file) {
+        int error = errno;
+        close(fd);
+        errno = error;
+    }
     return file;
 }
 
@@ -114,7 +121,8 @@ bool vela_ini_read(const char *path, const char *section, const char *const *key
     for (int i = 0; i < count; ++i) {
         values[i][0] = '\0';
     }
-    FILE *file = fopen(path, "re");
+    bool missing = false;
+    FILE *file = vela_config_open(path, &missing);
     if (!file) {
         return false;
     }
@@ -125,7 +133,9 @@ bool vela_ini_read(const char *path, const char *section, const char *const *key
     ssize_t n = 0;
     int status;
     while ((status = vela_read_line(file, &line, &capacity, &n)) > 0) {
-        if (n > 0 && line[n - 1] == '\n') {
+        // CRLF files (written on Windows or by some theme tools) end each
+        // line with "\r\n": drop both, or "[Icon Theme]\r" is no section.
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
             line[--n] = '\0';
         }
         if (line[0] == '[') {
@@ -173,14 +183,14 @@ static bool read_lines(const char *path, struct lines *lines, bool *changed)
     ssize_t n = 0;
     int status;
     while ((status = vela_read_line(file, &line, &capacity, &n)) > 0) {
-        if (n > 0 && line[n - 1] == '\n') {
-            line[n - 1] = '\0';
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
+            line[--n] = '\0';
         }
         char *modern = modernize(line);
         if (modern && changed) {
             *changed = true;
         }
-        lines_push(lines, modern ? modern : strdup(line));
+        lines_push(lines, modern ? modern : vela_strdup(line));
     }
     free(line);
     fclose(file);
@@ -188,12 +198,22 @@ static bool read_lines(const char *path, struct lines *lines, bool *changed)
 }
 
 // A new file in place of the old one: readers never see half a file.
+// If `path` is a symlink (e.g. dotfile managers), replace its resolved target
+// so the link is preserved.
 static bool write_lines(const char *path, const struct lines *lines)
 {
+    char resolved[PATH_MAX];
+    const char *target = path;
+    struct stat link_info;
+    if (lstat(path, &link_info) == 0 && S_ISLNK(link_info.st_mode)) {
+        if (realpath(path, resolved)) {
+            target = resolved;
+        }
+    }
     // mkstemp uses 0600 regardless of umask, and prevents a predictable
     // .tmp symlink from redirecting configuration writes.
     char temporary[PATH_MAX + 8];
-    int n = snprintf(temporary, sizeof(temporary), "%s.XXXXXX", path);
+    int n = snprintf(temporary, sizeof(temporary), "%s.XXXXXX", target);
     if (n < 0 || (size_t)n >= sizeof(temporary)) {
         return false;
     }
@@ -212,7 +232,7 @@ static bool write_lines(const char *path, const struct lines *lines)
         ok = fprintf(file, "%s\n", lines->items[i]) >= 0 && ok;
     }
     ok = fclose(file) == 0 && ok;
-    if (!ok || rename(temporary, path) != 0) {
+    if (!ok || rename(temporary, target) != 0) {
         unlink(temporary);
         return false;
     }
@@ -221,10 +241,7 @@ static bool write_lines(const char *path, const struct lines *lines)
 
 static void set_entry(struct vela_config *config, const char *line, size_t key_length)
 {
-    char *entry = strdup(line);
-    if (!entry) {
-        return;
-    }
+    char *entry = vela_strdup(line);
     entry[key_length] = '\0';
     for (int i = 0; i < config->count; ++i) {
         if (strcmp(config->entries[i].key, entry) == 0) {
@@ -234,16 +251,7 @@ static void set_entry(struct vela_config *config, const char *line, size_t key_l
             return;
         }
     }
-    if (config->count == config->capacity) {
-        int capacity = config->capacity ? config->capacity * 2 : 32;
-        struct vela_config_entry *entries = realloc(config->entries, (size_t)capacity * sizeof(*entries));
-        if (!entries) {
-            free(entry);
-            return;
-        }
-        config->entries = entries;
-        config->capacity = capacity;
-    }
+    config->entries = vela_grow(config->entries, &config->capacity, config->count + 1, sizeof(*config->entries));
     config->entries[config->count].key = entry;
     config->entries[config->count].value = entry + key_length + 1;
     ++config->count;
@@ -317,11 +325,7 @@ bool vela_config_write_checked(const char *key, const char *value)
         lines_free(&lines);
         return false; // never replace a file we could not read
     }
-    char *wanted = NULL;
-    if (asprintf(&wanted, "%s=%s", key, value) < 0) {
-        lines_free(&lines);
-        return false;
-    }
+    char *wanted = vela_asprintf("%s=%s", key, value);
     size_t key_length = strlen(key);
     bool found = false;
     int kept = 0;
@@ -334,17 +338,17 @@ bool vela_config_write_checked(const char *key, const char *value)
         }
         if (same_key) {
             free(line);
-            line = strdup(wanted);
+            line = vela_strdup(wanted);
             found = true;
         }
         lines.items[kept++] = line;
     }
     lines.count = kept;
     if (lines.count == 0) {
-        lines_push(&lines, strdup("# Vela settings (written by the Settings app)"));
+        lines_push(&lines, vela_strdup("# Vela settings (written by the Settings app)"));
     }
     if (!found) {
-        lines_push(&lines, strdup(wanted));
+        lines_push(&lines, vela_strdup(wanted));
     }
     free(wanted);
     bool ok = write_lines(path, &lines);

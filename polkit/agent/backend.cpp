@@ -222,6 +222,10 @@ private:
         ProcessPrompt* owner;
     };
 
+    // It owns descriptors and a GLib watch: never copied.
+    ProcessPrompt(const ProcessPrompt&) = delete;
+    ProcessPrompt& operator=(const ProcessPrompt&) = delete;
+
     ProcessPrompt(GPid pid, int in, int out, Events events)
         : m_in(in)
         , m_out(out)
@@ -247,6 +251,7 @@ private:
     {
         auto* self = static_cast<ProcessPrompt*>(data);
         char buffer[4096];
+        bool ended = false;
         for (;;) {
             const ssize_t n = read(fd, buffer, sizeof(buffer));
             if (n > 0) {
@@ -256,16 +261,19 @@ private:
             if (n < 0 && errno == EINTR) {
                 continue;
             }
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                break;
-            }
+            ended = !(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+            break;
+        }
+        // On every way out, and not std::fill: the buffer is dead after this,
+        // so the compiler could drop a plain store.
+        wipe(buffer, sizeof(buffer));
+        if (ended) {
             // End of stdout: for us the prompt is done.
             self->m_watch = 0;
             self->deliver();
             self->exited();
             return G_SOURCE_REMOVE;
         }
-        std::fill(std::begin(buffer), std::end(buffer), '\0');
         self->deliver();
         if (self->m_lines.pendingSize() > 64 * 1024) {
             g_warning("vela-polkit-prompt: line too long, closing it");

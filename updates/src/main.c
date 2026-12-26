@@ -16,6 +16,7 @@
 
 #include "daemon.h"
 
+#include "alloc/alloc.h"
 #include "config.h"
 #include "log.h"
 
@@ -57,6 +58,7 @@ static const char *command(void)
         return custom;
     }
 #endif
+#ifdef VELA_UP_BUILD_SELF
     char self[PATH_MAX];
     ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
     if (length > 0) {
@@ -65,6 +67,7 @@ static const char *command(void)
             return VELA_UP_SOURCE_COMMAND;
         }
     }
+#endif
     return VELA_UP_COMMAND;
 }
 
@@ -72,10 +75,8 @@ static const char *command(void)
 static char *user_dir(const char *variable, const char *fallback, const char *name)
 {
     const char *base = getenv(variable);
-    char *path = NULL;
-    int r = base && *base == '/' ? asprintf(&path, "%s/%s", base, name)
-                                 : asprintf(&path, "%s/%s/%s", getenv("HOME") ? getenv("HOME") : "", fallback, name);
-    return r < 0 ? NULL : path;
+    return base && *base == '/' ? vela_asprintf("%s/%s", base, name)
+                                : vela_asprintf("%s/%s/%s", getenv("HOME") ? getenv("HOME") : "", fallback, name);
 }
 
 static uint64_t boottime_us(void)

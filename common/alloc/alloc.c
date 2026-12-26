@@ -18,6 +18,14 @@
 
 enum { VELA_GROW_INITIAL = 8 };
 
+void *vela_try_realloc(void *ptr, size_t count, size_t size)
+{
+    if (!count || !size || count > SIZE_MAX / size) {
+        return NULL;
+    }
+    return realloc(ptr, count * size);
+}
+
 // ---- The allocation-free writer -------------------------------------------
 //
 // Everything below runs when the heap may be exhausted or corrupt: a fixed
@@ -171,6 +179,34 @@ void vela_alloc_misuse(const char *what, const char *file, int line)
     put(&out, ")");
     put_site(&out, file, line);
     finish(&out);
+}
+
+void vela_must_failed(const char *expression, const char *file, int line)
+{
+    struct line out = { .length = 0 };
+    put(&out, "vela: out of memory (");
+    put(&out, expression);
+    put(&out, ")");
+    put_site(&out, file, line);
+    put_memory(&out);
+    finish(&out);
+}
+
+void vela_new_failed(const char *process)
+{
+    struct line out = { .length = 0 };
+    put(&out, "vela: out of memory (operator new) in ");
+    put(&out, process ? process : "?");
+    put_memory(&out);
+    finish(&out);
+}
+
+const void *vela_must_at(const void *value, const char *expression, const char *file, int line)
+{
+    if (!value) {
+        vela_must_failed(expression, file, line);
+    }
+    return value;
 }
 
 // ---- The helpers ----------------------------------------------------------

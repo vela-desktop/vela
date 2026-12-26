@@ -1,23 +1,56 @@
 # Hardware coverage and known limitations
 
+## CPU baseline: x86-64-v3
+
+Vela's supported x86-64 builds require **x86-64-v3** (AVX2, FMA, BMI1/2
+and the other features in the x86-64-v3 psABI level). The design reference is
+**2017-era CPUs**, including first-generation AMD Ryzen and mainstream Intel
+Core 7th generation, but CPU age is not used as a compatibility test. Some
+older CPUs support v3; some newer entry-level processors do not.
+
+The CMake default is `-march=x86-64-v3`; official Beta packages and normal
+Experimental builds use this minimum. Local builders may explicitly select a
+more specific CPU target (for example `znver5` for AMD Zen 5) by setting
+`VELA_CPU_TARGET`. Such native packages are not portable to CPUs with fewer
+features. Below-v3 local builds are outside the supported hardware baseline.
+
+For installed desktop sessions, `vela-session` runs a POSIX-shell
+`vela-cpu-check` preflight **before** starting the optimized compositor.
+On an unsupported x86-64 CPU it exits with a readable error in
+`~/.local/state/vela/vela.log` (or `$XDG_STATE_HOME/vela/vela.log`)
+rather than knowingly launching a binary that may fault with `SIGILL`.
+This checks the official v3 minimum, not the additional features of locally
+specialized `native`, `x86-64-v4` or `znver5` builds. Starting the compositor
+directly bypasses the installed session preflight.
+
+The CPU requirement is independent of the **Vulkan 1.4** GPU/driver requirement.
+Adding a Vulkan-capable graphics card to an older computer does not guarantee
+that its CPU supports x86-64-v3; conversely, a modern CPU alone does not make
+the graphics stack compatible.
+
+## GPU baseline
+
 Vela needs a GPU and driver exposing **Vulkan 1.4** with the dmabuf/DRM capabilities described in [renderer.md](renderer.md#71-minimum-requirement). A successful build does not guarantee that a particular GPU, driver, compositor nesting setup or display configuration works.
 
 ## Evidence, not a compatibility guarantee
 
-Two machines provide mandatory GPU-labeled test coverage (functional,
-sharpness and sharpness-cpu): an **AMD Radeon RX 9070 XT** and an
-**NVIDIA GeForce RTX 4070 Laptop GPU**. A third, experimental manual Intel
-ANV runner has been added, but has no confirmed passing full-suite baseline. See the
+Two hardware-backed paths provide mandatory GPU-labeled test coverage
+(functional, sharpness and sharpness-cpu): the self-hosted
+**AMD Radeon RX 9070 XT** and a **rented NVIDIA RTX GPU on Vast.ai**,
+whose model may vary by run. The RTX 4070 laptop was used by the previous
+NVIDIA runner, not the current CI. A third, experimental manual Intel
+ANV runner is informational, not mandatory: its full GPU suite first passed
+(27 of 27, none skipped) on `main` at `10e43095` on 15 November 2026. See the
 [GPU CI policy](ci-quality.md#gpu-ci-policy) for mandatory coverage,
 candidate revision checks and release rules.
 
 | Environment | What has been established | What remains uncertain |
 |---|---|---|
 | AMD Radeon RX 9070 XT + Mesa/RADV, CachyOS | Primary development machine and the AMD GPU CI runner: the GPU suites run on it for relevant GPU changes and releases, and it is used daily as a DRM session | Not representative of every AMD generation or every multi-display setup |
-| NVIDIA GeForce RTX 4070 Laptop GPU + proprietary driver, Arch/CachyOS | The NVIDIA GPU CI runner: the same GPU suites for relevant GPU changes and releases; driver-specific synchronization handling; manual tester reports | The runner's suites are headless, so DRM/KMS, screen sharing and suspend/resume rely on manual reports; known failures are tracked as issues (such as [#132](https://github.com/vela-desktop/vela/issues/132)) |
-| Intel Alder Lake-UP3 UHD Graphics (8086:46b3) + Mesa/ANV 26.2.5, CachyOS | Hardware Vulkan 1.4 and required DRM/dma-buf extensions confirmed; experimental manual Intel GPU CI workflow added | Full-suite baseline not yet established; timing-sensitive synchronization on a shared GPU engine and physical KMS need further testing |
+| NVIDIA RTX GPU + proprietary driver, Vast.ai rental (digest-pinned Arch Linux image) | The current NVIDIA GPU CI rents a supported single-GPU instance per run to execute the same GPU suites; actual model and driver vary | Runs are headless, so physical DRM/KMS, screen sharing and suspend/resume still need manual verification; known failures are tracked as issues (such as [#132](https://github.com/vela-desktop/vela/issues/132)) |
+| Intel Alder Lake-UP3 UHD Graphics (8086:46b3) + Mesa/ANV 26.2.5, CachyOS | Hardware Vulkan 1.4 and required DRM/dma-buf extensions confirmed; the experimental manual Intel GPU CI passes the full GPU suites (first on 15 November 2026) | Not a mandatory check, so a release may ship without an Intel run; timing-sensitive synchronization on a shared GPU engine and physical KMS need further testing |
 | NVK | Listed as an intended Vulkan driver option | Compatibility is not demonstrated by the AMD test runs |
-| VMs and virtio/Venus | Useful experimental debugging environment | Vulkan version, modifiers, dmabuf import and compositor behavior depend on the VM stack |
+| VMs and virtio/Venus | One Fedora 44 KDE guest verified with [Vulkan output allocation and Zink clients](virtual-machines.md), without GPU passthrough: nested and DRM/KMS login, Vulkan/X11 windows, capture and 125% scale | Other stacks, full GPU suites, lock/unlock and logout remain unverified; a client stall and KDE autostart observation are recorded in the VM guide |
 | Hybrid and multi-GPU systems | Supported configurations are an architectural goal | Correct operation across GPU boundaries needs dedicated tests |
 
 These are **coverage descriptions**, not a ranking of hardware or a statement that every item was individually tested in this documentation change.
@@ -32,7 +65,7 @@ These are **coverage descriptions**, not a ranking of hardware or a statement th
 
 ## Integration services
 
-Different features rely on installed/running system services. On Arch, [vela-git](../packaging/arch/PKGBUILD) installs Vela Core and the standard Vela Desktop integration together. Additional hardware/services remain optional.
+On Arch, the Beta ([`vela`](../packaging/arch/PKGBUILD.beta)) and Experimental ([`vela-git`](../packaging/arch/PKGBUILD)) packages install Vela Core and the standard Vela Desktop integration together. Both the [Fedora package](../packaging/fedora/vela.spec) and the Ubuntu DEB (Beta `v0.2.0` and Experimental) require the wlr portal backend and recommend the GTK one, which DNF and APT install by default. Additional hardware and services remain optional.
 
 | Feature | Typically needed |
 |---|---|
@@ -41,7 +74,7 @@ Different features rely on installed/running system services. On Arch, [vela-git
 | Audio controls and per-app volumes | PipeWire and WirePlumber (PulseAudio without PipeWire is not supported) |
 | X11 apps and older games | Xwayland |
 | Removable and unmounted storage | UDisks2 |
-| Screen sharing / application portals | Arch installs `xdg-desktop-portal`, `xdg-desktop-portal-gtk` and `xdg-desktop-portal-wlr` by default. GTK serves generic portals, KDE is an optional fallback if already installed, and wlr handles screenshot and screencast |
+| Screen sharing / application portals | `xdg-desktop-portal` with `xdg-desktop-portal-gtk` for file choosers and other generic portals, and `xdg-desktop-portal-wlr` for screenshots and screencasts. KDE is an optional fallback for generic portals if already installed |
 | KDE styling and secrets | Appropriate KDE icon/theme/wallet components |
 
 Vela does not install `xdg-desktop-portal-kde` or Plasma Workspace. Konsole and Breeze icons remain default desktop components. BlueZ remains optional for native Vela Bluetooth integration; Bluedevil plus bluez-obex are optional for Bluetooth file sending from Files.
@@ -50,7 +83,7 @@ The Vela compositor and Vulkan renderer are Vela's own; reusing standard Linux s
 
 ## Suggested manual smoke tests
 
-On the affected physical GPU, test login/logout, multiple displays and scaling, Alt+Tab and snapping, locking/unlocking, audio mute and network scanning, screenshots and screen sharing, device hotplug, suspend/resume and recovery from a compositor/shell crash where safe. Record observed pass/fail/untested status per test; do not infer it from a generic CI green check. Specifically verify the file chooser through a sandboxed application, GTK as the selected generic portal, actual screencast and screenshot portal calls through wlr, and an interactive screen-share chooser. When testing the optional KDE fallback, remove GTK only in a disposable test environment and confirm the file chooser still works with KDE installed. After a `qt6-base` upgrade check whether `vela-shell` can launch and rebuild the current revision with `vela-update --force --build` if its Qt private ABI is incompatible.
+On the affected physical GPU, test login/logout, multiple displays and scaling (arranging them in Settings, unplugging one and plugging it back in), Alt+Tab and snapping, locking/unlocking, audio mute and network scanning, screenshots and screen sharing, device hotplug, suspend/resume (on a laptop, closing the lid with and without an external display), the taskbar on every display and recovery from a compositor/shell crash where safe. Record observed pass/fail/untested status per test; do not infer it from a generic CI green check. Specifically verify the file chooser through a sandboxed application, GTK as the selected generic portal, actual screencast and screenshot portal calls through wlr, and an interactive screen-share chooser. When testing the optional KDE fallback, remove GTK only in a disposable test environment and confirm the file chooser still works with KDE installed. After a coordinated Qt and LayerShellQt upgrade, launch the unchanged packages and record any failure before attempting a rebuild. Follow the [Qt upgrade checks](qt-private-api.md).
 
 ### Sound
 
@@ -123,7 +156,7 @@ the announcement that teardown is about to start. On dedicated GPU CI runners,
 `VELA_SHUTDOWN_STRESS_CYCLES=30 VELA_SHUTDOWN_VALIDATE=1` enables thirty
 consecutive exits and Vulkan validation for these scenarios. Ensure
 `VK_LAYER_KHRONOS_validation` is installed: the harness fails when requested
-validation cannot be enabled. AMD and NVIDIA self-hosted workflows still use
+validation cannot be enabled. AMD and NVIDIA GPU CI workflows still use
 the **headless** backend and cannot exercise connector power cycling.
 
 Before merging a change to teardown behavior, verify on **AMD RADV, NVIDIA

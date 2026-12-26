@@ -5,28 +5,132 @@
 // live in vela-shell.conf: what they read, the keys they write, when they
 // say they changed. Everything is in a directory of its own (the XDG
 // directories, the runtime directory with no compositor's socket in it), and
-// only setters that write vela-shell.conf are called: none starts a process
-// or talks to a compositor.
+// appearance commands use private helpers. No host configuration or live
+// compositor is used.
 
+#include "defaults.h"
+#include "kdeconfig.h"
+#include "language.h"
+#include "controls.h"
 #include "preferences.h"
 #include "privatehome.h"
+#include "undervalgrind.h"
 
 #include <unistd.h>
+#include <utility>
+#include <algorithm>
 
 #include <QDir>
 #include <QFile>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
 #include <QProcess>
+#include <QSaveFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QDBusConnection>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QLockFile>
+#include <QMetaProperty>
+#include <QPalette>
+#include <QTextStream>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QScopedPointer>
+#include <QtQml/qqmlextensionplugin.h>
 #include <QSettings>
 #include <QScopeGuard>
+#include <QDateTime>
 #include <QSignalSpy>
+#include <QStandardPaths>
+#include <QtEndian>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUrl>
 
+Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
+
 using namespace vela::test;
+
+// A file in place of the configuration directory blocks writes even on
+// root CI runners. Keep the saved directory for restart/recovery assertions.
+class BlockedDirectory {
+public:
+    explicit BlockedDirectory(QString path = QFileInfo(confPath()).absolutePath())
+        : m_path(std::move(path)), m_backup(m_path + QStringLiteral("-saved")) {}
+    ~BlockedDirectory() { restore(); }
+    bool block()
+    {
+        if (!QDir().rename(m_path, m_backup)) return false;
+        m_blocked = true;
+        QFile blocker(m_path);
+        return blocker.open(QIODevice::WriteOnly) && blocker.write("blocked\n") == 8;
+    }
+    bool restore()
+    {
+        if (!m_blocked) return true;
+        if (!QFile::remove(m_path) || !QDir().rename(m_backup, m_path)) return false;
+        m_blocked = false;
+        return true;
+    }
+private:
+    QString m_path;
+    QString m_backup;
+    bool m_blocked = false;
+};
+
+// The compositor's command socket (sendToCompositor()), in the private
+// runtime directory: the lines Settings sends.
+class CompositorSocket {
+public:
+    CompositorSocket()
+    {
+        const QString path = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)
+            + QStringLiteral("/vela-") + qEnvironmentVariable("WAYLAND_DISPLAY", QStringLiteral("wayland-0"))
+            + QStringLiteral(".sock");
+        QLocalServer::removeServer(path);
+        m_listening = m_server.listen(path);
+        QObject::connect(&m_server, &QLocalServer::newConnection, &m_server, [this] {
+            while (QLocalSocket* client = m_server.nextPendingConnection()) {
+                QObject::connect(
+                    client, &QLocalSocket::readyRead, client, [this, client] { m_received += client->readAll(); });
+                QObject::connect(client, &QLocalSocket::disconnected, client, &QObject::deleteLater);
+            }
+        });
+    }
+    bool listening() const { return m_listening; }
+    // What arrived so far, a line per command.
+    QByteArrayList commands()
+    {
+        QCoreApplication::processEvents();
+        QByteArrayList lines = m_received.split('\n');
+        lines.removeAll(QByteArray());
+        return lines;
+    }
+    void clear() { m_received.clear(); }
+
+private:
+    QLocalServer m_server;
+    QByteArray m_received;
+    bool m_listening = false;
+};
+
+// The user's systemd manager on the test's own bus: what Settings asks it to
+// set in the session's environment.
+class FakeSystemd : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.systemd1.Manager")
+public:
+    QStringList environment;
+public slots:
+    void SetEnvironment(const QStringList& assignments) { environment += assignments; }
+};
 
 class PreferencesTest : public QObject {
     Q_OBJECT
@@ -45,6 +149,33 @@ class PreferencesTest : public QObject {
         const QString path = home().filePath(name);
         paint(path, Qt::red);
         return path;
+    }
+
+    // A separate process cannot see QSettings' shared in-process cache.
+    static void expectFreshShell(const QVariantMap& expected, const QStringList& absent = {})
+    {
+        QProcess reader;
+        reader.start(QCoreApplication::applicationFilePath(), { QStringLiteral("--read-shell") });
+        QVERIFY(reader.waitForFinished(5000));
+        QCOMPARE(reader.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(reader.exitCode(), 0);
+        const QJsonObject values = QJsonDocument::fromJson(reader.readAllStandardOutput()).object();
+        for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+            QVERIFY(values.contains(it.key()));
+            const QVariant actual = values.value(it.key()).toVariant();
+            // INI keeps booleans and one-element string lists as strings;
+            // apply the same type conversion as the consuming preferences.
+            if (it.value().metaType().id() == QMetaType::Bool) {
+                QCOMPARE(actual.toBool(), it.value().toBool());
+            } else if (it.value().metaType().id() == QMetaType::QStringList) {
+                QCOMPARE(actual.toStringList(), it.value().toStringList());
+            } else {
+                QCOMPARE(values.value(it.key()), QJsonValue::fromVariant(it.value()));
+            }
+        }
+        for (const QString& key : absent) {
+            QVERIFY(!values.contains(key));
+        }
     }
 
     // Values written before the config path was blocked must stay put.
@@ -73,6 +204,151 @@ class PreferencesTest : public QObject {
     }
 
 private slots:
+    void interfaceLanguages()
+    {
+        using namespace vela::language;
+        const QStringList codes { QStringLiteral("en"), QStringLiteral("pt"), QStringLiteral("fr"),
+            QStringLiteral("es_ES"), QStringLiteral("de") };
+        const QLocale spain(QStringLiteral("es_ES"));
+        const QStringList european { QStringLiteral("en"), QStringLiteral("es_150"), QStringLiteral("es") };
+        QCOMPARE(systemLanguage(spain, european), QStringLiteral("es_150"));
+        QCOMPARE(systemLanguage(spain, european + codes), QStringLiteral("es_ES"));
+        QCOMPARE(systemLanguage(spain, { QStringLiteral("es-150") }), QStringLiteral("es-150"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("es_MX")), european), QStringLiteral("es"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("es_AR")), { QStringLiteral("es_150") }), QStringLiteral("en"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("fr_CA")), codes), QStringLiteral("fr"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("de_AT")), codes), QStringLiteral("de"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("pt_BR")), codes), QStringLiteral("pt"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("pt_PT")), codes), QStringLiteral("en"));
+        QCOMPARE(localeFor(QStringLiteral("es_ES")).territory(), QLocale::Spain);
+        QCOMPARE(inRegion(QLocale::English, QLocale::UnitedStates).name(), QStringLiteral("en_US"));
+        QCOMPARE(inRegion(QLocale::English, QLocale::Italy).name(), QStringLiteral("en_IT"));
+        QCOMPARE(inRegion(QLocale::English, QLocale::Russia).name(), QStringLiteral("en_001"));
+        QCOMPARE(inRegion(QLocale::English, QLocale::AnyTerritory).name(), QStringLiteral("en_US"));
+        QCOMPARE(inRegion(QLocale::Italian, QLocale::UnitedStates).name(), QStringLiteral("it_IT"));
+
+        Preferences prefs;
+        QStringList listed;
+        const QVariantList entries = prefs.languages();
+        for (const QVariant& entry : entries) {
+            const QVariantMap item = entry.toMap();
+            QVERIFY(!item.value(QStringLiteral("text")).toString().isEmpty());
+            listed.append(item.value(QStringLiteral("code")).toString());
+        }
+        QCOMPARE(listed, available());
+        QCOMPARE(listed.count(QStringLiteral("en")), 1);
+    }
+
+    void legacyLanguageFallbacks()
+    {
+        // Qt 6.7 and 6.8 return these lists without generic truncations.
+        const auto choose = [](const QStringList& tags, const QStringList& codes) {
+            return vela::language::languageForTags(vela::language::withLanguageFallbacks(tags), codes);
+        };
+        const QStringList codes { "de", "fr", "it", "es", "pt", "zh", "zh_Hant" };
+        QCOMPARE(choose({ "de-Latn-AT", "de-AT" }, codes), "de");
+        QCOMPARE(choose({ "fr-Latn-CA", "fr-CA" }, codes), "fr");
+        QCOMPARE(choose({ "es-Latn-MX", "es-MX" }, codes), "es");
+        QCOMPARE(choose({ "zh-Hant-HK", "zh-HK" }, codes), "zh_Hant");
+        QCOMPARE(choose({ "de-AT", "it-IT", "it" }, codes), "it");
+        QCOMPARE(choose({ "pt-Latn-PT", "pt-PT" }, codes), "en");
+        QCOMPARE(choose({ "pt-Latn-BR", "pt-BR" }, codes), "pt");
+    }
+
+    void languageChoice()
+    {
+        Preferences prefs;
+        QQmlEngine engine;
+        vela::controls::install(engine, Appearance::Mode::Apps);
+        engine.rootContext()->setContextProperty(QStringLiteral("Prefs"), &prefs);
+        // The Settings module flattens pages/ next to Choice.qml.
+        QFile page(QStringLiteral(SETTINGS_QML_DIR "/pages/TimeLanguagePage.qml"));
+        QVERIFY(page.open(QIODevice::ReadOnly));
+        QQmlComponent component(&engine);
+        component.setData(
+            page.readAll(), QUrl::fromLocalFile(QStringLiteral(SETTINGS_QML_DIR "/TimeLanguagePage.qml")));
+        QScopedPointer<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto* choice = object->findChild<QQuickItem*>(QStringLiteral("languageChoice"));
+        QVERIFY(choice);
+        const QStringList& codes = vela::language::available();
+        QCOMPARE(choice->property("count").toInt(), codes.size() + 1);
+        for (int i = int(codes.size()); i >= 0; --i) {
+            QVERIFY(QMetaObject::invokeMethod(choice, "chosen", Q_ARG(int, i)));
+            engine.retranslate();
+            QCOMPARE(choice->property("currentIndex").toInt(), i);
+            QVERIFY(!choice->property("displayText").toString().isEmpty());
+            QCOMPARE(vela::language::configured(), codes.value(i - 1));
+        }
+    }
+
+    void taskbarSettings()
+    {
+        write("[appearance]\nappTheme=dark\n"
+              "[taskbar]\nwindowsFrom=invalid\nappsOn=invalid\nclickActive=invalid\ntrayShown=discord,,discord\n"
+              "attention=unknown\n");
+        Preferences prefs;
+        QCOMPARE(prefs.taskbarWindowsFrom(), QStringLiteral("desktop"));
+        QCOMPARE(prefs.taskbarPosition(), QStringLiteral("bottom"));
+        QCOMPARE(prefs.taskbarAppsOn(), QStringLiteral("all"));
+        QCOMPARE(prefs.taskbarClickActive(), QStringLiteral("previews"));
+        QCOMPARE(prefs.taskbarTrayShown(), QStringList { QStringLiteral("discord") });
+        QVERIFY(prefs.taskbarAttention());
+
+        prefs.setTaskbarWindowsFrom(QStringLiteral("all"));
+        prefs.setTaskbarPosition(QStringLiteral("diagonal"));
+        prefs.setTaskbarPosition(QStringLiteral("left"));
+        prefs.setTaskbarAppsOn(QStringLiteral("window"));
+        prefs.setTaskbarClickActive(QStringLiteral("next"));
+        prefs.setTrayIconShown(QStringLiteral("steam"), true);
+        prefs.setTrayIconShown(QStringLiteral("discord"), false);
+        prefs.setTrayIconShown(QStringLiteral("telegram"), true);
+        prefs.setTaskbarAttention(false);
+        prefs.setTaskbarBadges(false);
+        prefs.setTaskbarProgress(false);
+        prefs.setTaskbarNumberHints(false);
+        expectFreshShell({
+            { "taskbar/windowsFrom", "all" },
+            { "taskbar/position", "left" },
+            { "taskbar/appsOn", "window" },
+            { "taskbar/clickActive", "next" },
+            { "taskbar/trayShown", QStringList { QStringLiteral("steam"), QStringLiteral("telegram") } },
+            { "taskbar/attention", false },
+            { "taskbar/badges", false },
+            { "taskbar/progress", false },
+            { "taskbar/numberHints", false },
+        });
+        // Unknown values, and the values already chosen, write nothing.
+        QSignalSpy taskbar(&prefs, &Preferences::taskbarChanged);
+        prefs.setTaskbarPosition(QStringLiteral("left"));
+        prefs.setTaskbarWindowsFrom(QStringLiteral("all"));
+        prefs.setTaskbarWindowsFrom(QStringLiteral("everywhere"));
+        prefs.setTaskbarAppsOn(QStringLiteral("window"));
+        prefs.setTaskbarAppsOn(QStringLiteral("nowhere"));
+        prefs.setTaskbarClickActive(QStringLiteral("next"));
+        prefs.setTaskbarClickActive(QStringLiteral("twice"));
+        prefs.setTrayIconShown(QStringLiteral("steam"), true);
+        prefs.setTrayIconShown(QStringLiteral("discord"), false);
+        prefs.setTrayIconShown(QString(), true);
+        prefs.setTaskbarAttention(false);
+        prefs.setTaskbarBadges(false);
+        prefs.setTaskbarProgress(false);
+        prefs.setTaskbarNumberHints(false);
+        prefs.setSuperNumberKeys(QStringLiteral("apps"));
+        prefs.setSuperNumberKeys(QStringLiteral("letters"));
+        QCOMPARE(taskbar.count(), 0);
+        prefs.setSuperNumberKeys(QStringLiteral("desktops"));
+        QCOMPARE(taskbar.count(), 1);
+        Preferences reread;
+        QCOMPARE(reread.superNumberKeys(), QStringLiteral("desktops"));
+
+        BlockedDirectory blocker;
+        QVERIFY(blocker.block());
+        prefs.setTrayIconShown(QStringLiteral("steam"), false);
+        QCOMPARE(prefs.taskbarTrayShown(), (QStringList { QStringLiteral("steam"), QStringLiteral("telegram") }));
+        QVERIFY(blocker.restore());
+    }
+
     /** Missing desktop helpers must produce a diagnostic without opening another app. */
     void missingFolderOpener()
     {
@@ -91,6 +367,9 @@ private slots:
     /** An executable whose interpreter is unavailable must report its launch failure. */
     void brokenFolderOpener()
     {
+        if (VELA_UNDER_VALGRIND()) {
+            QSKIP("Valgrind ends a process whose execve fails instead of returning the error");
+        }
         const QByteArray originalPath = qgetenv("PATH");
         const auto restore = qScopeGuard([&] { qputenv("PATH", originalPath); });
         const QString bin = home().filePath(QStringLiteral("broken-bin"));
@@ -139,6 +418,20 @@ private slots:
         write("[appearance]\nappTheme=dark\n");
     }
 
+    void passwordManagerAvailabilityOnReload()
+    {
+        Preferences prefs;
+        const QMetaProperty installed =
+            prefs.metaObject()->property(prefs.metaObject()->indexOfProperty("anySecretBackendInstalled"));
+        QVERIFY(installed.hasNotifySignal());
+        QSignalSpy changed(&prefs, installed.notifySignal());
+        prefs.reload();
+        QVERIFY(!changed.isEmpty());
+        QCOMPARE(installed.read(&prefs).toBool(),
+            prefs.isSecretBackendInstalled(QStringLiteral("kwallet"))
+                || prefs.isSecretBackendInstalled(QStringLiteral("gnome")));
+    }
+
     void defaultsBeforeAnyChoice()
     {
         Preferences prefs;
@@ -179,6 +472,62 @@ private slots:
         QVERIFY(desktop.count() >= 1);
         QVERIFY(prefs.desktopIcons());
         QVERIFY(prefs.clock24());
+    }
+
+    // appearance/accentSource (common/src/accentsource.h): the theme decides
+    // until the user chooses; only the three names are written, and a value
+    // another program wrote is reread.
+    void accentSource()
+    {
+        Preferences prefs;
+        QCOMPARE(prefs.accentSource(), QStringLiteral("theme"));
+        QSignalSpy accent(&prefs, &Preferences::accentChanged);
+        prefs.setAccentSource(QStringLiteral("wallpaper"));
+        QCOMPARE(prefs.accentSource(), QStringLiteral("wallpaper"));
+        QCOMPARE(saved(QStringLiteral("appearance/accentSource")).toString(), QStringLiteral("wallpaper"));
+        QCOMPARE(accent.count(), 1);
+        prefs.setAccentSource(QStringLiteral("wallpaper")); // the same: nothing
+        QCOMPARE(accent.count(), 1);
+        prefs.setAccentSource(QStringLiteral("sunset")); // not a source: refused
+        QCOMPARE(prefs.accentSource(), QStringLiteral("wallpaper"));
+        QCOMPARE(saved(QStringLiteral("appearance/accentSource")).toString(), QStringLiteral("wallpaper"));
+        prefs.setAccentSource(QStringLiteral("chosen"));
+        QCOMPARE(saved(QStringLiteral("appearance/accentSource")).toString(), QStringLiteral("chosen"));
+        // Choosing a color leaves the source as it is.
+        prefs.setAccent(QColor(QStringLiteral("#ff8c00")));
+        QCOMPARE(prefs.accentSource(), QStringLiteral("chosen"));
+        QCOMPARE(saved(QStringLiteral("appearance/accent")).toString(), QStringLiteral("#ff8c00"));
+
+        write("[appearance]\nappTheme=dark\naccentSource=wallpaper\n");
+        prefs.reload();
+        QCOMPARE(prefs.accentSource(), QStringLiteral("wallpaper"));
+        write("[appearance]\nappTheme=dark\naccentSource=bogus\n");
+        prefs.reload();
+        QCOMPARE(prefs.accentSource(), QStringLiteral("theme"));
+    }
+
+    // Another program changing only the source: Colors hears it once (the
+    // accent's signal), and not again for a reread that changes nothing; an
+    // empty source is refused, a broken accent is Vela's.
+    void accentSourceChangedElsewhere()
+    {
+        write("[appearance]\nappTheme=dark\naccent=#ff8c00\naccentSource=theme\n");
+        Preferences prefs;
+        QSignalSpy accent(&prefs, &Preferences::accentChanged);
+        write("[appearance]\nappTheme=dark\naccent=#ff8c00\naccentSource=chosen\n");
+        prefs.reload();
+        QCOMPARE(prefs.accentSource(), QStringLiteral("chosen"));
+        QCOMPARE(prefs.accent(), QColor(QStringLiteral("#ff8c00")));
+        QCOMPARE(accent.count(), 1);
+        prefs.reload();
+        QCOMPARE(accent.count(), 1);
+        prefs.setAccentSource(QString());
+        QCOMPARE(prefs.accentSource(), QStringLiteral("chosen"));
+        QCOMPARE(accent.count(), 1);
+        write("[appearance]\nappTheme=dark\naccent=not a color\naccentSource=chosen\n");
+        prefs.reload();
+        QCOMPARE(prefs.accent(), vela::defaults::accent());
+        QCOMPARE(accent.count(), 2);
     }
 
     // docs/battery-notifications.md §6.
@@ -232,13 +581,21 @@ private slots:
         QCOMPARE(prefs.timeFormat(), QStringLiteral("h:mm AP"));
         prefs.setClock24(true);
         QCOMPARE(saved(QStringLiteral("clock/hours")).toInt(), 24);
+        QCOMPARE(prefs.dateOrder(), QString());
+        prefs.setDateOrder(QStringLiteral("ymd"));
+        QCOMPARE(saved(QStringLiteral("clock/date")).toString(), QStringLiteral("ymd"));
+        QCOMPARE(vela::dates::Dates::instance()->numeric(), QStringLiteral("yyyy-MM-dd"));
+        prefs.setDateOrder(QStringLiteral("nonsense"));
+        QCOMPARE(prefs.dateOrder(), QStringLiteral("ymd"));
+        prefs.setDateOrder(QString());
+        QVERIFY(vela::dates::Dates::instance()->numeric() != QStringLiteral("yyyy-MM-dd"));
         prefs.setClockSeconds(true);
         QCOMPARE(saved(QStringLiteral("taskbar/clockSeconds")).toBool(), true);
         prefs.setClockDate(false);
         QCOMPARE(saved(QStringLiteral("taskbar/showDate")).toBool(), false);
         prefs.setNotificationCount(false);
         QCOMPARE(saved(QStringLiteral("taskbar/notificationCount")).toBool(), false);
-        QCOMPARE(clock.count(), 5);
+        QCOMPARE(clock.count(), 7);
         prefs.setStartPinned(false);
         QCOMPARE(saved(QStringLiteral("start/showPinned")).toBool(), false);
         QCOMPARE(start.count(), 1);
@@ -259,9 +616,105 @@ private slots:
         prefs.setNotificationCount(false);
         prefs.setStartPinned(false);
         prefs.setDesktopIcons(false);
-        QCOMPARE(clock.count(), 5);
+        QCOMPARE(clock.count(), 7);
         QCOMPARE(start.count(), 1);
         QCOMPARE(desktop.count(), 1);
+    }
+
+    // Personalization > Context menu: menus/hidden holds the hidden keys; a
+    // group hides and shows at once; "Show all" empties it.
+    void hiddenMenuEntries()
+    {
+        write("[appearance]\nappTheme=dark\n[menus]\nhidden=file.copy\n");
+        Preferences prefs;
+        QCOMPARE(prefs.hiddenMenuEntries(), QStringList { QStringLiteral("file.copy") });
+        prefs.setMenuEntriesHidden({ QStringLiteral("taskbar.recent"), QStringLiteral("taskbar.recentHeader") }, true);
+        const QStringList three { QStringLiteral("file.copy"), QStringLiteral("taskbar.recent"),
+            QStringLiteral("taskbar.recentHeader") };
+        QCOMPARE(prefs.hiddenMenuEntries(), three);
+        QCOMPARE(saved(QStringLiteral("menus/hidden")).toStringList(), three);
+        prefs.setMenuEntriesHidden({ QStringLiteral("file.copy") }, false);
+        QCOMPARE(saved(QStringLiteral("menus/hidden")).toStringList(), three.mid(1));
+        prefs.showAllMenuEntries();
+        QVERIFY(prefs.hiddenMenuEntries().isEmpty());
+        QVERIFY(!saved(QStringLiteral("menus/hidden")).isValid());
+        Preferences again;
+        QVERIFY(again.hiddenMenuEntries().isEmpty());
+    }
+
+    // Another writer hid Cut after Settings read the file: hiding Copy keeps
+    // Cut hidden, and "Show all" brings back every key, the other writer's too.
+    void hiddenMenuEntriesKeepOtherWritersKeys()
+    {
+        write("[appearance]\nappTheme=dark\n");
+        Preferences prefs;
+        QVERIFY(prefs.hiddenMenuEntries().isEmpty());
+        write("[appearance]\nappTheme=dark\n[menus]\nhidden=file.cut\n");
+        prefs.setMenuEntriesHidden({ QStringLiteral("file.copy") }, true);
+        const QStringList both { QStringLiteral("file.cut"), QStringLiteral("file.copy") };
+        QCOMPARE(saved(QStringLiteral("menus/hidden")).toStringList(), both);
+        QCOMPARE(prefs.hiddenMenuEntries(), both);
+        write("[appearance]\nappTheme=dark\n[menus]\nhidden=file.cut, file.copy, file.rename\n");
+        prefs.showAllMenuEntries();
+        QVERIFY(!saved(QStringLiteral("menus/hidden")).isValid());
+        QVERIFY(prefs.hiddenMenuEntries().isEmpty());
+        QCOMPARE(saved(QStringLiteral("appearance/appTheme")).toString(), QStringLiteral("dark"));
+    }
+
+    // Personalization > Start (docs/start-menu.md §10): the shortcuts beside
+    // Power in their fixed order, the hidden apps shown again, the usage
+    // history turned off and cleared.
+    void startMenuSettings()
+    {
+        write("[appearance]\nappTheme=dark\n[start]\nhidden=a.desktop, b.desktop\n");
+        Preferences prefs;
+        QCOMPARE(prefs.startShortcuts(), (QStringList { QStringLiteral("settings"), QStringLiteral("files") }));
+        prefs.setStartShortcut(QStringLiteral("trash"), true);
+        prefs.setStartShortcut(QStringLiteral("documents"), true);
+        prefs.setStartShortcut(QStringLiteral("files"), false);
+        prefs.setStartShortcut(QStringLiteral("nonsense"), true);
+        const QStringList chosen { QStringLiteral("settings"), QStringLiteral("documents"), QStringLiteral("trash") };
+        QCOMPARE(prefs.startShortcuts(), chosen);
+        QCOMPARE(saved(QStringLiteral("start/shortcuts")).toStringList(), chosen);
+
+        // The ways to a letter of All apps: all but the keyboard's, then
+        // as chosen, in their fixed order; all off is still a choice.
+        QCOMPARE(prefs.startLetterFilter(), vela::start::defaultLetterFilter());
+        prefs.setStartLetterOption(QStringLiteral("keyboard"), true);
+        prefs.setStartLetterOption(QStringLiteral("swipe"), false);
+        prefs.setStartLetterOption(QStringLiteral("nonsense"), true);
+        QStringList ways = vela::start::letterFilterIds();
+        ways.removeAll(QStringLiteral("swipe"));
+        QCOMPARE(prefs.startLetterFilter(), ways);
+        QCOMPARE(saved(QStringLiteral("start/letterFilter")).toStringList(), ways);
+        for (const QString& id : vela::start::letterFilterIds()) {
+            prefs.setStartLetterOption(id, false);
+        }
+        QVERIFY(prefs.startLetterFilter().isEmpty());
+        QVERIFY(Preferences().startLetterFilter().isEmpty());
+        prefs.setStartLetterOption(QStringLiteral("chip"), true);
+        QCOMPARE(Preferences().startLetterFilter(), QStringList { QStringLiteral("chip") });
+
+        QCOMPARE(prefs.startHidden(), (QStringList { QStringLiteral("a.desktop"), QStringLiteral("b.desktop") }));
+        prefs.showInStart(QStringLiteral("a.desktop"));
+        QCOMPARE(saved(QStringLiteral("start/hidden")).toStringList(), QStringList { QStringLiteral("b.desktop") });
+        prefs.showInStart(QStringLiteral("b.desktop"));
+        QVERIFY(prefs.startHidden().isEmpty());
+        QVERIFY(!saved(QStringLiteral("start/hidden")).isValid()); // no key, not an empty list
+
+        QVERIFY(prefs.rememberAppUsage());
+        const qint64 before = QDateTime::currentSecsSinceEpoch();
+        prefs.clearAppUsage();
+        QVERIFY(saved(QStringLiteral("start/usageClearedAt")).toLongLong() >= before);
+        // Pressed again at once: still a new request.
+        const qint64 first = saved(QStringLiteral("start/usageClearedAt")).toLongLong();
+        prefs.clearAppUsage();
+        QVERIFY(saved(QStringLiteral("start/usageClearedAt")).toLongLong() != first);
+        prefs.setRememberAppUsage(false);
+        QCOMPARE(saved(QStringLiteral("start/rememberUsage")).toBool(), false);
+        Preferences again;
+        QVERIFY(!again.rememberAppUsage());
+        QCOMPARE(again.startShortcuts(), chosen);
     }
 
     void findsTheLogoOnceTheIconThemeIsSet()
@@ -351,6 +804,1035 @@ private slots:
         QCOMPARE(prefs.startIconSource(), QString());
     }
 
+    void shellWriteFailure_data()
+    {
+        QTest::addColumn<QByteArray>("property");
+        QTest::addColumn<QString>("key");
+        QTest::addColumn<QVariant>("value");
+        QTest::addColumn<bool>("present");
+        struct Choice {
+            const char* property = nullptr;
+            const char* key = nullptr;
+            QVariant value;
+        };
+        const QList<Choice> choices {
+            { "accent", "appearance/accent", QColor(Qt::red) },
+            { "accentSource", "appearance/accentSource", QStringLiteral("chosen") },
+            { "shellTheme", "appearance/shellTheme", QStringLiteral("light") },
+            { "taskbarAlignment", "taskbar/alignment", QStringLiteral("left") },
+            { "endTask", "taskbar/endTask", false },
+            { "taskView", "taskbar/taskView", false },
+            { "taskbarAllScreens", "taskbar/allScreens", false },
+            { "showDesktopCorner", "taskbar/showDesktopCorner", false },
+            { "taskbarPosition", "taskbar/position", QStringLiteral("top") },
+            { "taskbarWindowsFrom", "taskbar/windowsFrom", QStringLiteral("all") },
+            { "taskbarAppsOn", "taskbar/appsOn", QStringLiteral("window") },
+            { "taskbarClickActive", "taskbar/clickActive", QStringLiteral("next") },
+            { "taskbarAttention", "taskbar/attention", false },
+            { "taskbarBadges", "taskbar/badges", false },
+            { "taskbarProgress", "taskbar/progress", false },
+            { "taskbarNumberHints", "taskbar/numberHints", false },
+            { "desktopIcons", "desktop/showIcons", false },
+            { "startPinned", "start/showPinned", false },
+            { "clockDate", "taskbar/showDate", false },
+            { "clock24", "clock/hours", false },
+            { "clockSeconds", "taskbar/clockSeconds", true },
+            { "notificationCount", "taskbar/notificationCount", false },
+            { "doNotDisturb", "notifications/doNotDisturb", true },
+            { "silenceWhileSharing", "notifications/silenceWhileSharing", false },
+            { "batteryNotify", "battery/notify", false },
+            { "batteryLowLevel", "battery/lowLevel", 10 },
+            { "deviceBatteryNotify", "battery/devices", false },
+            { "clipboardHistory", "clipboard/history", true },
+        };
+        for (const auto& choice : choices) {
+            for (bool present : { false, true }) {
+                const QByteArray name = QByteArray(choice.property) + (present ? "-existing" : "-absent");
+                QTest::newRow(name.constData()) << QByteArray(choice.property) << QString::fromLatin1(choice.key)
+                    << choice.value << present;
+            }
+        }
+    }
+
+    void shellWriteFailure()
+    {
+        QFETCH(QByteArray, property);
+        QFETCH(QString, key);
+        QFETCH(QVariant, value);
+        QFETCH(bool, present);
+        Preferences prefs;
+        const QMetaProperty member = prefs.metaObject()->property(prefs.metaObject()->indexOfProperty(property));
+        QVERIFY(member.isWritable());
+        const QVariant original = member.read(&prefs);
+        QVERIFY(original != value);
+        if (present) {
+            QSettings initial(confPath(), QSettings::IniFormat);
+            initial.setValue(key, property == "clock24" ? QVariant(24) : original.toString());
+            initial.sync();
+            QCOMPARE(initial.status(), QSettings::NoError);
+        }
+        const QVariant previous = saved(key);
+        QSignalSpy changed(&prefs, member.notifySignal());
+        BlockedDirectory blocked;
+        QVERIFY(blocked.block());
+        QVERIFY(member.write(&prefs, value));
+        QCOMPARE(member.read(&prefs), original);
+        QVERIFY(prefs.saveError().contains(confPath()));
+        QVERIFY(!prefs.saveError().contains(QStringLiteral("/vela/vela.conf")));
+        QVERIFY(changed.count() >= 1); // re-evaluate a control even when the value stayed put
+        QVERIFY(blocked.restore());
+        // A different writer and deferred syncs must not resurrect the failed value.
+        {
+            QSettings other(confPath(), QSettings::IniFormat);
+            other.setValue(QStringLiteral("test/probe"), true);
+            other.sync();
+            QCOMPARE(other.status(), QSettings::NoError);
+            QCOMPARE(other.contains(key), present);
+            QCOMPARE(other.value(key).toString(), previous.toString());
+        }
+        QCoreApplication::processEvents();
+        prefs.reload();
+        QCOMPARE(member.read(&prefs), original);
+        changed.clear();
+        QVERIFY(member.write(&prefs, value));
+        QCOMPARE(member.read(&prefs), value);
+        QCOMPARE(prefs.saveError(), QString());
+        QCOMPARE(changed.count(), 1);
+        Preferences reloaded;
+        QCOMPARE(member.read(&reloaded), value);
+    }
+
+    void startIconFailureDoesNotQueueEitherKey_data()
+    {
+        QTest::addColumn<bool>("pictureBefore");
+        QTest::newRow("absent-keys") << false;
+        QTest::newRow("existing-picture") << true;
+    }
+
+    void startIconFailureDoesNotQueueEitherKey()
+    {
+        QFETCH(bool, pictureBefore);
+        const QString oldPicture = makeFile(QStringLiteral("saved-start.png"));
+        const QString newPicture = makeFile(QStringLiteral("rejected-start.png"));
+        Preferences prefs;
+        if (pictureBefore) prefs.setStartIcon(QStringLiteral("picture"), oldPicture);
+        const QString kind = prefs.startIcon();
+        const QString source = prefs.startIconSource();
+        BlockedDirectory blocked;
+        QVERIFY(blocked.block());
+        prefs.setStartIcon(QStringLiteral("picture"), newPicture);
+        QCOMPARE(prefs.startIcon(), kind);
+        QCOMPARE(prefs.startIconSource(), source);
+        QVERIFY(!prefs.saveError().isEmpty());
+        QVERIFY(blocked.restore());
+        prefs.setDesktopIcons(false); // includes a sync after the path became writable
+        prefs.refreshStartIcon();
+        prefs.reload();
+        QCOMPARE(prefs.startIcon(), kind);
+        QCOMPARE(prefs.startIconSource(), source);
+        if (pictureBefore) {
+            expectFreshShell({ { QStringLiteral("start/icon"), QStringLiteral("picture") },
+                { QStringLiteral("start/iconPicture"), oldPicture } });
+        } else {
+            expectFreshShell({}, { QStringLiteral("start/icon"), QStringLiteral("start/iconPicture") });
+        }
+        prefs.setStartIcon(QStringLiteral("picture"), newPicture);
+        QCOMPARE(prefs.startIconSource(), newPicture);
+        QCOMPARE(prefs.saveError(), QString());
+        expectFreshShell({ { QStringLiteral("start/icon"), QStringLiteral("picture") },
+            { QStringLiteral("start/iconPicture"), newPicture } });
+    }
+
+    void wallpaperFailureKeepsThePictureAndHistoryTogether()
+    {
+        const QString oldPicture = makeFile(QStringLiteral("saved-wallpaper.png"));
+        const QString newPicture = makeFile(QStringLiteral("rejected-wallpaper.png"));
+        Preferences prefs;
+        prefs.setWallpaper(oldPicture);
+        const QStringList recent = prefs.recentWallpapers();
+        QSignalSpy changed(&prefs, &Preferences::wallpaperChanged);
+        BlockedDirectory blocked;
+        QVERIFY(blocked.block());
+        prefs.setWallpaper(newPicture);
+        QCOMPARE(prefs.wallpaper(), oldPicture);
+        QCOMPARE(prefs.recentWallpapers(), recent);
+        QVERIFY(changed.count() >= 1);
+        QVERIFY(blocked.restore());
+        prefs.setClockSeconds(true);
+        expectFreshShell({ { QStringLiteral("appearance/wallpaper"), oldPicture },
+            { QStringLiteral("appearance/recentWallpapers"), recent },
+            { QStringLiteral("taskbar/clockSeconds"), true } });
+        prefs.reload();
+        QCOMPARE(prefs.wallpaper(), oldPicture);
+        prefs.setWallpaper(newPicture);
+        QCOMPARE(prefs.wallpaper(), newPicture);
+        QCOMPARE(prefs.recentWallpapers().first(), newPicture);
+        QCOMPARE(prefs.saveError(), QString());
+    }
+
+    void shellAndCompositorErrorsStayIndependent_data()
+    {
+        QTest::addColumn<bool>("shellFirst");
+        QTest::newRow("repair-shell-first") << true;
+        QTest::newRow("repair-compositor-first") << false;
+    }
+
+    void shellAndCompositorErrorsStayIndependent()
+    {
+        QFETCH(bool, shellFirst);
+        QVERIFY(writeFile(QStringLiteral("config/vela/vela.conf"), "screen-off=10\n"));
+        Preferences prefs;
+        BlockedDirectory shell;
+        BlockedDirectory compositor(home().filePath(QStringLiteral("config/vela")));
+        QVERIFY(shell.block());
+        QVERIFY(compositor.block());
+        prefs.setClockSeconds(true);
+        prefs.setScreenOffMinutes(3);
+        QVERIFY(prefs.saveError().contains(confPath()));
+        QVERIFY(prefs.saveError().contains(QStringLiteral("/vela/vela.conf")));
+        prefs.reload(); // the compositor reload must not replace the shell error
+        QVERIFY(prefs.saveError().contains(confPath()));
+        if (shellFirst) {
+            QVERIFY(shell.restore());
+            prefs.setClockSeconds(true);
+            QVERIFY(!prefs.saveError().contains(confPath()));
+            QVERIFY(prefs.saveError().contains(QStringLiteral("/vela/vela.conf")));
+            QVERIFY(compositor.restore());
+            prefs.setScreenOffMinutes(3);
+        } else {
+            QVERIFY(compositor.restore());
+            prefs.setScreenOffMinutes(3);
+            QVERIFY(prefs.saveError().contains(confPath()));
+            QVERIFY(!prefs.saveError().contains(QStringLiteral("/vela/vela.conf")));
+            QVERIFY(shell.restore());
+            prefs.setClockSeconds(true);
+        }
+        QCOMPARE(prefs.saveError(), QString());
+    }
+
+    void appModeFailureDoesNotLaunchAppearanceHelpers()
+    {
+        const QByteArray originalPath = qgetenv("PATH");
+        const QString originalIcons = QIcon::themeName();
+        const QStringList originalSearch = QIcon::themeSearchPaths();
+        const QPalette originalPalette = QGuiApplication::palette();
+        const auto restore = qScopeGuard([&] {
+            qputenv("PATH", originalPath);
+            qunsetenv("VELA_TEST_MODE_PROBE");
+            QIcon::setThemeName(originalIcons);
+            QIcon::setThemeSearchPaths(originalSearch);
+            QGuiApplication::setPalette(originalPalette);
+        });
+        const QString bin = home().filePath(QStringLiteral("mode-bin"));
+        const QString probe = home().filePath(QStringLiteral("mode-probe"));
+        QVERIFY(QFile::remove(probe) || !QFileInfo::exists(probe));
+        for (const QString& helper : { QStringLiteral("gsettings"), QStringLiteral("plasma-apply-colorscheme"),
+                 QStringLiteral("kwriteconfig6") }) {
+            const QString relative = QStringLiteral("mode-bin/") + helper;
+            QVERIFY(writeFile(relative, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$VELA_TEST_MODE_PROBE\"\n"));
+            QVERIFY(QFile::setPermissions(home().filePath(relative),
+                QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        }
+        qputenv("PATH", bin.toUtf8());
+        qputenv("VELA_TEST_MODE_PROBE", probe.toUtf8());
+        // No light/dark variants exist for this private icon theme, so a
+        // successful test cannot launch the absolute plasma-changeicons helper.
+        QIcon::setThemeName(QStringLiteral("preferences-test-icons"));
+        QIcon::setThemeSearchPaths({ home().filePath(QStringLiteral("private-icons")) });
+        Preferences prefs;
+        BlockedDirectory blocked;
+        QVERIFY(blocked.block());
+        prefs.setAppTheme(QStringLiteral("light"));
+        QCOMPARE(prefs.appTheme(), QStringLiteral("dark"));
+        QVERIFY(!prefs.saveError().isEmpty());
+        QCOMPARE(QIcon::themeName(), QStringLiteral("preferences-test-icons"));
+        QCOMPARE(QGuiApplication::palette(), originalPalette);
+        QTest::qWait(100);
+        QVERIFY(!QFileInfo::exists(probe));
+        QVERIFY(blocked.restore());
+        prefs.setAppTheme(QStringLiteral("light"));
+        QCOMPARE(prefs.appTheme(), QStringLiteral("light"));
+        QCOMPARE(prefs.saveError(), QString());
+        const auto calls = [&] {
+            QFile file(probe);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(calls().contains("set org.gnome.desktop.interface color-scheme prefer-light"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(calls().contains("BreezeLight"), 5000);
+        expectFreshShell({ { QStringLiteral("appearance/appTheme"), QStringLiteral("light") } });
+    }
+
+    // Without KDE (no kwriteconfig6 on PATH): every font key in KDE's own
+    // format, the real [General] section, commas and no quotes, each key
+    // keeping its size and weight.
+    void systemFontWithoutKde()
+    {
+        const QByteArray originalPath = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] {
+            qputenv("PATH", originalPath);
+            QFile::remove(home().filePath(QStringLiteral("config/kdeglobals")));
+        });
+        const QString bin = home().filePath(QStringLiteral("no-kde-bin"));
+        QVERIFY(QDir().mkpath(bin));
+        qputenv("PATH", bin.toUtf8());
+
+        const QStringList families = QFontDatabase::families();
+        if (families.size() < 2) QSKIP("Two font families are needed.");
+        const QString before = families[0];
+        const QString chosen = families[1];
+        // As Plasma 6 writes them (QFont::toString()).
+        const QByteArray bold = QFont(before, 14, QFont::Bold).toString().toUtf8();
+        const QByteArray title = QFont(before, 11, QFont::Normal).toString().toUtf8();
+        QVERIFY(writeFile(QStringLiteral("config/kdeglobals"),
+            "[General]\nColorScheme=BreezeDark\nfont=" + bold + "\n\n[WM]\nactiveFont=" + title + "\n"));
+
+        Preferences prefs;
+        QCOMPARE(prefs.systemFont(), before);
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        prefs.setSystemFont(chosen);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(prefs.systemFont(), chosen);
+        QCOMPARE(prefs.saveError(), QString());
+
+        const QString path = home().filePath(QStringLiteral("config/kdeglobals"));
+        const auto font = [&](const QString& group, const QString& key) {
+            QFont font;
+            const std::optional<QString> value = vela::kde::read(path, group, key);
+            return value && font.fromString(*value) ? std::optional(font) : std::nullopt;
+        };
+        const std::optional<QFont> general = font(QStringLiteral("General"), QStringLiteral("font"));
+        QVERIFY(general);
+        QCOMPARE(general->family(), chosen);
+        QCOMPARE(general->pointSize(), 14);
+        QCOMPARE(general->weight(), QFont::Bold);
+        const std::optional<QFont> titleFont = font(QStringLiteral("WM"), QStringLiteral("activeFont"));
+        QVERIFY(titleFont);
+        QCOMPARE(titleFont->family(), chosen);
+        QCOMPARE(titleFont->pointSize(), 11);
+        QCOMPARE(titleFont->weight(), QFont::Normal);
+        for (const QString& key : { QStringLiteral("menuFont"), QStringLiteral("toolBarFont") }) {
+            const std::optional<QFont> other = font(QStringLiteral("General"), key);
+            QVERIFY2(other, qPrintable(key));
+            QCOMPARE(other->family(), chosen);
+            QCOMPARE(other->pointSize(), 14); // from the general font
+        }
+        // KDE's smallest readable font is 8 points, not the general size.
+        const std::optional<QFont> smallest = font(QStringLiteral("General"), QStringLiteral("smallestReadableFont"));
+        QVERIFY(smallest);
+        QCOMPARE(smallest->family(), chosen);
+        QCOMPARE(smallest->pointSize(), 8);
+        // As KDE writes it: unquoted, in the real [General], the rest kept.
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray text = file.readAll();
+        QVERIFY(text.startsWith("[General]\nColorScheme=BreezeDark\nfont=" + chosen.toUtf8() + ",14,"));
+        QVERIFY(!text.contains('"'));
+        QVERIFY(!text.contains("%General"));
+    }
+
+    // The font list: every installed family, sorted as people read it, and
+    // a family KDE names but that isn't installed first, so the list can
+    // show it. Only an installed family, and only a new one, is written.
+    void systemFontList()
+    {
+        const auto restore = qScopeGuard([&] { QFile::remove(home().filePath(QStringLiteral("config/kdeglobals"))); });
+        QStringList sorted = QFontDatabase::families();
+        sorted.sort(Qt::CaseInsensitive);
+        QVERIFY(writeFile(
+            QStringLiteral("config/kdeglobals"), "[General]\nfont=Vela Missing Family,10,-1,5,400,0,0,0,0,0\n"));
+        Preferences prefs;
+        QCOMPARE(prefs.systemFont(), QStringLiteral("Vela Missing Family"));
+        QCOMPARE(prefs.systemFonts(), QStringList { QStringLiteral("Vela Missing Family") } + sorted);
+
+        const auto readFile = [&](const QString& relative) {
+            QFile file(home().filePath(relative));
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        const QByteArray before = readFile(QStringLiteral("config/kdeglobals"));
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        prefs.setSystemFont(QStringLiteral("Vela Missing Family")); // already it
+        prefs.setSystemFont(QStringLiteral("Vela Other Missing Family")); // not installed
+        QCOMPARE(changed.count(), 0);
+        QCOMPARE(readFile(QStringLiteral("config/kdeglobals")), before);
+
+        // An installed family is listed once, where it sorts.
+        if (!sorted.isEmpty()) {
+            QVERIFY(writeFile(QStringLiteral("config/kdeglobals"),
+                "[General]\nfont=" + QFont(sorted.constFirst(), 10).toString().toUtf8() + "\n"));
+            QCOMPARE(prefs.systemFonts(), sorted);
+            prefs.setSystemFont(sorted.constFirst()); // already it
+            QCOMPARE(changed.count(), 0);
+        }
+    }
+
+    // A theme named in Settings is the theme written, also in the dark mode
+    // where Vela shows its -dark variant; a cursor theme (index.theme with
+    // no icon directories) is offered only as a cursor theme.
+    void iconAndCursorThemes()
+    {
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(home().filePath(QStringLiteral("config/kdeglobals")));
+            QFile::remove(home().filePath(QStringLiteral("config/kcminputrc")));
+        });
+        const QByteArray icons = "[Icon Theme]\nName=Test\nDirectories=16x16/apps\n[16x16/apps]\nSize=16\n";
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-test/index.theme"), icons));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-test-dark/index.theme"), icons));
+        QVERIFY(writeFile(QStringLiteral("home/.icons/vela-legacy/index.theme"), icons));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-pointer/index.theme"), "[Icon Theme]\nName=Pointer\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-pointer/cursors/left_ptr"), "x"));
+
+        CompositorSocket compositor;
+        QVERIFY(compositor.listening());
+        Preferences prefs;
+        QVERIFY(!prefs.light());
+        QVERIFY(prefs.iconThemes().contains(QStringLiteral("vela-test")));
+        QVERIFY(prefs.iconThemes().contains(QStringLiteral("vela-legacy")));
+        QVERIFY(!prefs.iconThemes().contains(QStringLiteral("vela-pointer")));
+        QVERIFY(prefs.cursorThemes().contains(QStringLiteral("vela-pointer")));
+        QVERIFY(!prefs.cursorThemes().contains(QStringLiteral("vela-test")));
+
+        prefs.setIconTheme(QStringLiteral("vela-test"));
+        QCOMPARE(vela::kde::read(home().filePath(QStringLiteral("config/kdeglobals")), QStringLiteral("Icons"),
+                     QStringLiteral("Theme")),
+            QStringLiteral("vela-test"));
+        QCOMPARE(prefs.iconTheme(), QStringLiteral("vela-test"));
+        QCOMPARE(QIcon::themeName(), QStringLiteral("vela-test-dark"));
+        QTRY_VERIFY(compositor.commands().contains("reload-icons")); // the title bars
+        // Not installed: nothing written.
+        prefs.setIconTheme(QStringLiteral("vela-missing"));
+        QCOMPARE(prefs.iconTheme(), QStringLiteral("vela-test"));
+
+        prefs.setCursorTheme(QStringLiteral("vela-pointer"));
+        QCOMPARE(vela::kde::read(home().filePath(QStringLiteral("config/kcminputrc")), QStringLiteral("Mouse"),
+                     QStringLiteral("cursorTheme")),
+            QStringLiteral("vela-pointer"));
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-pointer"));
+        QCOMPARE(prefs.saveError(), QString());
+        QTRY_VERIFY(compositor.commands().contains("reload-cursor"));
+        // Its "cursor" is no Xcursor file: no sizes to snap to.
+        QCOMPARE(prefs.cursorSizes(), QList<int>());
+        // The theme already chosen: nothing written, nothing to tell.
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        prefs.setCursorTheme(QStringLiteral("vela-pointer"));
+        QCOMPARE(changed.count(), 0);
+    }
+
+    // "System default" for the font and the cursor size: the user's keys
+    // removed (the font's five), the files below then decide.
+    void fontAndSizeGoBackToTheSystems()
+    {
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(home().filePath(QStringLiteral("config/kdeglobals")));
+            QFile::remove(home().filePath(QStringLiteral("config/kdedefaults/kdeglobals")));
+            QFile::remove(home().filePath(QStringLiteral("config/kcminputrc")));
+            QFile::remove(home().filePath(QStringLiteral("config/kdedefaults/kcminputrc")));
+        });
+        const QStringList families = QFontDatabase::families();
+        if (families.size() < 2) QSKIP("Two font families are needed.");
+        const QByteArray mine = QFont(families[0], 10).toString().toUtf8();
+        const QByteArray theirs = QFont(families[1], 10).toString().toUtf8();
+        QVERIFY(writeFile(QStringLiteral("config/kdeglobals"),
+            "[General]\nColorScheme=x\nfont=" + mine + "\nmenuFont=" + mine + "\nsmallestReadableFont=" + mine
+                + "\ntoolBarFont=" + mine + "\n[WM]\nactiveFont=" + mine + "\n"));
+        QVERIFY(writeFile(QStringLiteral("config/kdedefaults/kdeglobals"), "[General]\nfont=" + theirs + "\n"));
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorSize=48\n"));
+        QVERIFY(writeFile(QStringLiteral("config/kdedefaults/kcminputrc"), "[Mouse]\ncursorSize=36\n"));
+        CompositorSocket compositor;
+        QVERIFY(compositor.listening());
+        Preferences prefs;
+        QCOMPARE(prefs.systemFontChoice(), families[0]);
+        QCOMPARE(prefs.defaultSystemFont(), families[1]);
+        prefs.setSystemFont(QString());
+        QCOMPARE(prefs.systemFontChoice(), QString());
+        QCOMPARE(prefs.systemFont(), families[1]);
+        const QString path = home().filePath(QStringLiteral("config/kdeglobals"));
+        for (const auto& [group, key] : { std::pair { "General", "font" }, std::pair { "General", "menuFont" },
+                 std::pair { "General", "smallestReadableFont" }, std::pair { "General", "toolBarFont" },
+                 std::pair { "WM", "activeFont" } }) {
+            QCOMPARE(vela::kde::read(path, QLatin1String(group), QLatin1String(key)), std::nullopt);
+        }
+        QCOMPARE(vela::kde::read(path, QStringLiteral("General"), QStringLiteral("ColorScheme")), QStringLiteral("x"));
+        QTRY_VERIFY(compositor.commands().contains("reload-font"));
+
+        QVERIFY(prefs.cursorSizeChosen());
+        QCOMPARE(prefs.cursorSize(), 48);
+        prefs.resetCursorSize();
+        QVERIFY(!prefs.cursorSizeChosen());
+        QCOMPARE(prefs.cursorSize(), 36);
+        QTRY_VERIFY(compositor.commands().contains("reload-cursor"));
+    }
+
+    // A choice made in KDE while Settings is open shows at once; a change
+    // of the files that leaves what the page shows as it was says nothing.
+    void kdeChangesShowWhileOpen()
+    {
+        const auto restore = qScopeGuard([&] { QFile::remove(home().filePath(QStringLiteral("config/kcminputrc"))); });
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorSize=24\n"));
+        Preferences prefs;
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        QSaveFile file(home().filePath(QStringLiteral("config/kcminputrc")));
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write("[Mouse]\ncursorSize=48\n") > 0 && file.commit());
+        QTRY_COMPARE(changed.count(), 1);
+        QCOMPARE(prefs.cursorSize(), 48);
+        QSaveFile same(home().filePath(QStringLiteral("config/kcminputrc")));
+        QVERIFY(same.open(QIODevice::WriteOnly) && same.write("[Mouse]\ncursorSize=48\n[Other]\nx=1\n") > 0
+            && same.commit());
+        QTest::qWait(500);
+        QCOMPARE(changed.count(), 1);
+        // Shown again (reload()): nothing new, nothing said.
+        prefs.reload();
+        QCOMPARE(changed.count(), 1);
+    }
+
+    // The lists as KDE's settings show them: each theme by its name, a
+    // hidden one (hicolor) only when chosen, a -dark variant as its plain
+    // theme (Vela shows the mode's variant of either), and "System default"
+    // first, naming what it is, which removes the user's own choice.
+    void themeListsAsKdeShowsThem()
+    {
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(home().filePath(QStringLiteral("config/kdeglobals")));
+            QFile::remove(home().filePath(QStringLiteral("config/kdedefaults/kdeglobals")));
+            QFile::remove(home().filePath(QStringLiteral("config/kcminputrc")));
+            QFile::remove(home().filePath(QStringLiteral("config/kdedefaults/kcminputrc")));
+        });
+        const auto icons = [](const QByteArray& name, bool hidden = false) {
+            return "[Icon Theme]\nName=" + name + "\nDirectories=16x16/apps\n" + (hidden ? "Hidden=true\n" : "")
+                + "[16x16/apps]\nSize=16\n";
+        };
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-shade/index.theme"), icons("Shade")));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-shade-dark/index.theme"), icons("Shade Dark")));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-alone-dark/index.theme"), icons("Alone Dark")));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-fallback/index.theme"), icons("Fallback", true)));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-twin-a/index.theme"), icons("Twin")));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-twin-b/index.theme"), icons("Twin")));
+        QVERIFY(writeFile(QStringLiteral("config/kdedefaults/kdeglobals"), "[Icons]\nTheme=vela-shade-dark\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-arrow/index.theme"), "[Icon Theme]\nName=Arrow\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-arrow/cursors/left_ptr"), "x"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-nameless/cursors/default"), "x"));
+        QVERIFY(writeFile(QStringLiteral("config/kdedefaults/kcminputrc"), "[Mouse]\ncursorTheme=vela-arrow\n"));
+
+        CompositorSocket compositor;
+        QVERIFY(compositor.listening());
+        Preferences prefs;
+        const auto texts = [](const QVariantList& choices) {
+            QStringList out;
+            for (const QVariant& entry : choices) {
+                out.append(entry.toMap().value(QStringLiteral("text")).toString());
+            }
+            return out;
+        };
+        const auto values = [](const QVariantList& choices) {
+            QStringList out;
+            for (const QVariant& entry : choices) {
+                out.append(entry.toMap().value(QStringLiteral("value")).toString());
+            }
+            return out;
+        };
+        // Only the test's themes: the list is sorted by name.
+        QStringList iconTexts = texts(prefs.iconThemeChoices());
+        QCOMPARE(iconTexts.constFirst(), QStringLiteral("System default (Shade)"));
+        QCOMPARE(values(prefs.iconThemeChoices()).constFirst(), QString());
+        QVERIFY(iconTexts.contains(QStringLiteral("Shade")));
+        QVERIFY(!iconTexts.contains(QStringLiteral("Shade Dark")));
+        QVERIFY(iconTexts.contains(QStringLiteral("Alone Dark"))); // no plain theme to stand for it
+        QVERIFY(!iconTexts.contains(QStringLiteral("Fallback")));
+        QVERIFY(iconTexts.contains(QStringLiteral("Twin (vela-twin-a)")));
+        QVERIFY(iconTexts.contains(QStringLiteral("Twin (vela-twin-b)")));
+        QCOMPARE(prefs.iconThemeChoice(), QString());
+        QCOMPARE(prefs.iconTheme(), QStringLiteral("vela-shade-dark"));
+
+        // The hidden one, chosen elsewhere: listed, as chosen.
+        QVERIFY(writeFile(QStringLiteral("config/kdeglobals"), "[Icons]\nTheme=vela-fallback\n"));
+        QCOMPARE(prefs.iconThemeChoice(), QStringLiteral("vela-fallback"));
+        QVERIFY(texts(prefs.iconThemeChoices()).contains(QStringLiteral("Fallback")));
+        // "vela-shade-dark" as the user's own (as an earlier Vela wrote it):
+        // the list's Shade, and choosing Shade writes nothing.
+        QVERIFY(writeFile(QStringLiteral("config/kdeglobals"), "[Icons]\nTheme=vela-shade-dark\n"));
+        QCOMPARE(prefs.iconThemeChoice(), QStringLiteral("vela-shade"));
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        prefs.setIconTheme(QStringLiteral("vela-shade"));
+        QCOMPARE(changed.count(), 0);
+        // Back to the system's default: the user's key goes.
+        prefs.setIconTheme(QString());
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(vela::kde::read(home().filePath(QStringLiteral("config/kdeglobals")), QStringLiteral("Icons"),
+                     QStringLiteral("Theme")),
+            std::nullopt);
+        QCOMPARE(prefs.iconThemeChoice(), QString());
+        QTRY_VERIFY(compositor.commands().contains("reload-icons"));
+
+        // Cursors: by name (a theme without index.theme by its directory),
+        // no Hidden or variant rule, the Global Theme's as the default.
+        const QStringList cursorTexts = texts(prefs.cursorThemeChoices());
+        QCOMPARE(cursorTexts.constFirst(), QStringLiteral("System default (Arrow)"));
+        QVERIFY(cursorTexts.contains(QStringLiteral("Arrow")));
+        QVERIFY(cursorTexts.contains(QStringLiteral("vela-nameless")));
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-arrow"));
+        prefs.setCursorTheme(QStringLiteral("vela-nameless"));
+        QCOMPARE(prefs.cursorThemeChoice(), QStringLiteral("vela-nameless"));
+        prefs.setCursorTheme(QString());
+        QCOMPARE(prefs.cursorThemeChoice(), QString());
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-arrow"));
+        QCOMPARE(vela::kde::read(home().filePath(QStringLiteral("config/kcminputrc")), QStringLiteral("Mouse"),
+                     QStringLiteral("cursorTheme")),
+            std::nullopt);
+    }
+
+    // A new cursor theme not drawn at the size in use: the size goes to its
+    // nearest, in the same write; one it is drawn at stays.
+    void cursorSizeFollowsTheTheme()
+    {
+        const auto restore = qScopeGuard([&] { QFile::remove(home().filePath(QStringLiteral("config/kcminputrc"))); });
+        const auto xcursor = [](std::initializer_list<quint32> sizes) {
+            QByteArray data("Xcur");
+            const auto word = [&](quint32 value) {
+                const quint32 little = qToLittleEndian(value);
+                data.append(reinterpret_cast<const char*>(&little), 4);
+            };
+            word(16);
+            word(0x10000);
+            word(quint32(sizes.size()));
+            for (const quint32 size : sizes) {
+                word(0xfffd0002u);
+                word(size);
+                word(0);
+            }
+            return data;
+        };
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-small/index.theme"), "[Icon Theme]\nName=Small\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-small/cursors/default"), xcursor({ 24, 36 })));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-large/index.theme"), "[Icon Theme]\nName=Large\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-large/cursors/default"), xcursor({ 32, 48, 64 })));
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorTheme=vela-small\ncursorSize=36\n"));
+        Preferences prefs;
+        prefs.setCursorTheme(QStringLiteral("vela-large"));
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-large"));
+        QCOMPARE(prefs.cursorSize(), 32);
+        QCOMPARE(vela::kde::read(home().filePath(QStringLiteral("config/kcminputrc")), QStringLiteral("Mouse"),
+                     QStringLiteral("cursorSize")),
+            QStringLiteral("32"));
+        prefs.setCursorSize(48);
+        prefs.setCursorTheme(QStringLiteral("vela-small"));
+        QCOMPARE(prefs.cursorSize(), 36);
+        prefs.setCursorSize(24);
+        prefs.setCursorTheme(QStringLiteral("vela-large"));
+        QCOMPARE(prefs.cursorSize(), 32); // the nearest to 24
+        prefs.setCursorSize(48);
+        QCOMPARE(prefs.cursorSize(), 48);
+        prefs.setCursorTheme(QStringLiteral("vela-small"));
+        QCOMPARE(prefs.cursorSize(), 36);
+    }
+
+    // The sizes a cursor theme is drawn at, from its Xcursor file (or the
+    // theme it inherits): − and + step through them, a typed size goes to
+    // the nearest, and only those are written to kcminputrc.
+    void cursorSizes()
+    {
+        const auto restore = qScopeGuard([&] { QFile::remove(home().filePath(QStringLiteral("config/kcminputrc"))); });
+        // A table of contents with images at 36, 24 and 48 (a comment chunk
+        // at 99 too, which is no size) and no pixels: only the table is read.
+        QByteArray xcursor("Xcur");
+        const auto word = [&](quint32 value) {
+            const quint32 little = qToLittleEndian(value);
+            xcursor.append(reinterpret_cast<const char*>(&little), 4);
+        };
+        word(16);
+        word(0x10000);
+        word(4);
+        for (const auto& [type, size] : { std::pair { 0xfffd0002u, 36u }, std::pair { 0xfffd0002u, 24u },
+                 std::pair { 0xfffe0001u, 99u }, std::pair { 0xfffd0002u, 48u } }) {
+            word(type);
+            word(size);
+            word(0);
+        }
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-sized/index.theme"), "[Icon Theme]\nName=Sized\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-sized/cursors/default"), xcursor));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-heir/index.theme"),
+            "[Icon Theme]\nName=Heir\nInherits=vela-missing, vela-sized\n"));
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorTheme=vela-sized\n"));
+        // The same table behind another magic: no Xcursor file, no sizes.
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-not-xcursor/index.theme"), "[Icon Theme]\nName=Not\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-not-xcursor/cursors/default"), "Nope" + xcursor.mid(4)));
+
+        Preferences prefs;
+        QCOMPARE(prefs.cursorSize(), 24);
+        QCOMPARE(prefs.cursorSizes(), (QList<int> { 24, 36, 48 }));
+        // − and + go to the theme's sizes, and stop at its ends.
+        QCOMPARE(prefs.steppedCursorSize(24, 1), 36);
+        QCOMPARE(prefs.steppedCursorSize(36, 1), 48);
+        QCOMPARE(prefs.steppedCursorSize(48, 1), 48);
+        QCOMPARE(prefs.steppedCursorSize(48, -1), 36);
+        QCOMPARE(prefs.steppedCursorSize(24, -1), 24);
+        QCOMPARE(prefs.steppedCursorSize(30, 1), 36); // from a size set elsewhere
+        QCOMPARE(prefs.steppedCursorSize(30, -1), 24);
+        // A typed size goes to the nearest; halfway, the smaller (as wlroots).
+        QCOMPARE(prefs.nearestCursorSize(25), 24);
+        QCOMPARE(prefs.nearestCursorSize(31), 36);
+        QCOMPARE(prefs.nearestCursorSize(30), 24);
+        QCOMPARE(prefs.nearestCursorSize(4096), 48);
+        QCOMPARE(prefs.nearestCursorSize(-3), 24);
+
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        prefs.setCursorSize(44); // typed: written as the theme's 48
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(prefs.cursorSize(), 48);
+        QCOMPARE(vela::kde::read(home().filePath(QStringLiteral("config/kcminputrc")), QStringLiteral("Mouse"),
+                     QStringLiteral("cursorSize")),
+            QStringLiteral("48"));
+        QCOMPARE(vela::kde::read(home().filePath(QStringLiteral("config/kcminputrc")), QStringLiteral("Mouse"),
+                     QStringLiteral("cursorTheme")),
+            QStringLiteral("vela-sized"));
+        // Already that size: nothing written, but the field is told to show it.
+        prefs.setCursorSize(4096);
+        QCOMPARE(prefs.cursorSize(), 48);
+        QCOMPARE(changed.count(), 2);
+
+        // No cursors of its own: the sizes of the theme it inherits.
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorTheme=vela-heir\ncursorSize=30\n"));
+        QCOMPARE(prefs.cursorSize(), 30); // as written elsewhere
+        QCOMPARE(prefs.cursorSizes(), (QList<int> { 24, 36, 48 }));
+        QCOMPARE(prefs.nearestCursorSize(prefs.cursorSize()), 24); // what the field shows
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorTheme=vela-not-xcursor\n"));
+        QCOMPARE(prefs.cursorSizes(), QList<int>());
+        // Nothing readable: every size from 8 to 256, one by one.
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorTheme=vela-missing\ncursorSize=999\n"));
+        QCOMPARE(prefs.cursorSize(), 24);
+        QCOMPARE(prefs.cursorSizes(), QList<int>());
+        QCOMPARE(prefs.nearestCursorSize(25), 25);
+        QCOMPARE(prefs.nearestCursorSize(300), 256);
+        QCOMPARE(prefs.nearestCursorSize(2), 8);
+        QCOMPARE(prefs.steppedCursorSize(24, 1), 25);
+        QCOMPARE(prefs.steppedCursorSize(8, -1), 8);
+        QCOMPARE(prefs.steppedCursorSize(256, 1), 256);
+
+        // XCURSOR_SIZE only within the same range, as the compositor takes it.
+        const QByteArray originalSize = qgetenv("XCURSOR_SIZE");
+        const auto restoreSize = qScopeGuard([&] {
+            if (originalSize.isNull()) {
+                qunsetenv("XCURSOR_SIZE");
+            } else {
+                qputenv("XCURSOR_SIZE", originalSize);
+            }
+        });
+        qputenv("XCURSOR_SIZE", "32");
+        QCOMPARE(prefs.cursorSize(), 32);
+        qputenv("XCURSOR_SIZE", "1000");
+        QCOMPARE(prefs.cursorSize(), 24);
+        qputenv("XCURSOR_SIZE", "4");
+        QCOMPARE(prefs.cursorSize(), 24);
+    }
+
+    // KDE's immutable mark: nothing written, the choice shown as it is, and
+    // Settings says which file it could not write.
+    void lockedKdeChoiceIsReported()
+    {
+        const auto restore = qScopeGuard([&] { QFile::remove(home().filePath(QStringLiteral("config/kcminputrc"))); });
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-pointer/index.theme"), "[Icon Theme]\nName=Pointer\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-pointer/cursors/left_ptr"), "x"));
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse][$i]\ncursorTheme=locked\n"));
+        Preferences prefs;
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        prefs.setCursorTheme(QStringLiteral("vela-pointer"));
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("locked"));
+        QVERIFY(prefs.saveError().contains(home().filePath(QStringLiteral("config/kcminputrc"))));
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorTheme=locked\n"));
+        prefs.setCursorTheme(QStringLiteral("vela-pointer"));
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-pointer"));
+        QCOMPARE(prefs.saveError(), QString());
+    }
+
+    // KDE's cascade: a Global Theme's cursor (kdedefaults) when the user's
+    // file names none, and a choice the system makes immutable refused (KDE
+    // would ignore it), with the user's file named.
+    void kdeChoicesFollowTheCascade()
+    {
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(home().filePath(QStringLiteral("config/kcminputrc")));
+            QFile::remove(home().filePath(QStringLiteral("config/kdedefaults/kcminputrc")));
+            QFile::remove(home().filePath(QStringLiteral("system-config/kcminputrc")));
+        });
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-pointer/index.theme"), "[Icon Theme]\nName=Pointer\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-pointer/cursors/left_ptr"), "x"));
+        QVERIFY(writeFile(
+            QStringLiteral("config/kdedefaults/kcminputrc"), "[Mouse]\ncursorTheme=vela-global\ncursorSize=36\n"));
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorSize=32\n"));
+        Preferences prefs;
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-global"));
+        QCOMPARE(prefs.cursorSize(), 32);
+
+        QVERIFY(writeFile(QStringLiteral("system-config/kcminputrc"), "[Mouse]\ncursorTheme[$i]=vela-admin\n"));
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-admin"));
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        prefs.setCursorTheme(QStringLiteral("vela-pointer"));
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-admin"));
+        QVERIFY(prefs.saveError().contains(home().filePath(QStringLiteral("config/kcminputrc"))));
+        QVERIFY(!vela::kde::read(home().filePath(QStringLiteral("config/kcminputrc")), QStringLiteral("Mouse"),
+            QStringLiteral("cursorTheme")));
+    }
+
+    // A new cursor for the session's other apps (systemd, D-Bus, GTK 3's
+    // GNOME settings), only in Vela's own session: the hook's mark for this
+    // display.
+    void cursorReachesTheSession()
+    {
+        QDBusConnection bus = QDBusConnection::sessionBus();
+        if (!bus.isConnected()) QSKIP("No session bus (the test runs under dbus-run-session in ctest).");
+        FakeSystemd systemd;
+        QVERIFY(
+            bus.registerObject(QStringLiteral("/org/freedesktop/systemd1"), &systemd, QDBusConnection::ExportAllSlots));
+        QVERIFY(bus.registerService(QStringLiteral("org.freedesktop.systemd1")));
+        const QString mark =
+            home().filePath(QStringLiteral("runtime/vela-session-") + qEnvironmentVariable("WAYLAND_DISPLAY"));
+        const QString calls = home().filePath(QStringLiteral("gsettings-calls"));
+        const QByteArray originalPath = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] {
+            qputenv("PATH", originalPath);
+            bus.unregisterService(QStringLiteral("org.freedesktop.systemd1"));
+            bus.unregisterObject(QStringLiteral("/org/freedesktop/systemd1"));
+            QFile::remove(mark);
+            QFile::remove(calls);
+            QFile::remove(home().filePath(QStringLiteral("config/kcminputrc")));
+        });
+        QVERIFY(writeFile(
+            QStringLiteral("gsettings-bin/gsettings"), "#!/bin/sh\necho \"$*\" >> '" + calls.toUtf8() + "'\n"));
+        QVERIFY(QFile::setPermissions(home().filePath(QStringLiteral("gsettings-bin/gsettings")),
+            QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        qputenv("PATH", home().filePath(QStringLiteral("gsettings-bin")).toUtf8());
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-pointer/index.theme"), "[Icon Theme]\nName=Pointer\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-pointer/cursors/left_ptr"), "x"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-other-pointer/index.theme"), "[Icon Theme]\nName=Other\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-other-pointer/cursors/left_ptr"), "x"));
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorSize=32\n"));
+
+        CompositorSocket compositor;
+        QVERIFY(compositor.listening());
+        Preferences prefs;
+        // Not Vela's session: only the compositor and KDE apps hear of it.
+        prefs.setCursorTheme(QStringLiteral("vela-pointer"));
+        QTRY_VERIFY(compositor.commands().contains("reload-cursor"));
+        QTest::qWait(100);
+        QCOMPARE(systemd.environment, QStringList());
+        QVERIFY(!QFile::exists(calls));
+
+        QVERIFY(writeFile(QStringLiteral("runtime/vela-session-") + qEnvironmentVariable("WAYLAND_DISPLAY"), ""));
+        prefs.setCursorTheme(QStringLiteral("vela-other-pointer"));
+        QTRY_COMPARE(systemd.environment,
+            (QStringList { QStringLiteral("XCURSOR_THEME=vela-other-pointer"), QStringLiteral("XCURSOR_SIZE=32") }));
+        const auto gsettings = [&] {
+            QFile file(calls);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        // Two processes: in either order.
+        QTRY_COMPARE(gsettings().count('\n'), 2);
+        QVERIFY(gsettings().contains("set org.gnome.desktop.interface cursor-theme vela-other-pointer\n"));
+        QVERIFY(gsettings().contains("set org.gnome.desktop.interface cursor-size 32\n"));
+    }
+
+    // The same for the cursor size, the icon theme and the font: the choice
+    // shown again as the file has it (no root needed: KDE's mark, not the
+    // file's mode).
+    void lockedKdeAppearanceIsReported()
+    {
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(home().filePath(QStringLiteral("config/kcminputrc")));
+            QFile::remove(home().filePath(QStringLiteral("config/kdeglobals")));
+        });
+        const QByteArray icons = "[Icon Theme]\nName=Test\nDirectories=16x16/apps\n[16x16/apps]\nSize=16\n";
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-test/index.theme"), icons));
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse][$i]\ncursorSize=24\n"));
+        const QStringList families = QFontDatabase::families();
+        const QByteArray font =
+            families.isEmpty() ? QByteArray() : QFont(families.constFirst(), 10).toString().toUtf8();
+        QVERIFY(writeFile(QStringLiteral("config/kdeglobals"), "[$i]\n[General]\nfont=" + font + "\n"));
+
+        CompositorSocket compositor;
+        QVERIFY(compositor.listening());
+        Preferences prefs;
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        prefs.setCursorSize(40);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(prefs.cursorSize(), 24);
+        QVERIFY(prefs.saveError().contains(home().filePath(QStringLiteral("config/kcminputrc"))));
+
+        const QString iconsBefore = QIcon::themeName();
+        prefs.setIconTheme(QStringLiteral("vela-test"));
+        QCOMPARE(changed.count(), 2);
+        QVERIFY(prefs.iconTheme() != QStringLiteral("vela-test"));
+        QCOMPARE(QIcon::themeName(), iconsBefore);
+        QVERIFY(prefs.saveError().contains(home().filePath(QStringLiteral("config/kdeglobals"))));
+
+        // Nor is the compositor told to load anything again.
+        QTest::qWait(50);
+        QVERIFY(!compositor.commands().join('\n').contains("reload-"));
+
+        // A family that is neither the configured one nor the app's, so
+        // that applying it would show.
+        const QFont appFont = QGuiApplication::font();
+        const auto other = std::find_if(families.cbegin(), families.cend(),
+            [&](const QString& family) { return family != families.constFirst() && family != appFont.family(); });
+        if (other == families.cend()) QSKIP("Three font families are needed.");
+        prefs.setSystemFont(*other);
+        QCOMPARE(changed.count(), 3);
+        QCOMPARE(prefs.systemFont(), families.constFirst());
+        QCOMPARE(QGuiApplication::font(), appFont);
+        QVERIFY(prefs.saveError().contains(home().filePath(QStringLiteral("config/kdeglobals"))));
+        QTest::qWait(50);
+        QVERIFY(!compositor.commands().join('\n').contains("reload-"));
+    }
+
+    void failedWriteReloadsNewerPersistedShellValues()
+    {
+        if (geteuid() == 0) QSKIP("Root bypasses Unix write permissions; path blockers cover failed writes in CI.");
+        Preferences prefs;
+        QCOMPARE(prefs.accentSource(), QStringLiteral("theme"));
+        // Another writer changed the file before this attempt, while this
+        // Preferences object still shows the previous value.
+        write("[appearance]\nappTheme=dark\naccentSource=wallpaper\n");
+        const QString directory = QFileInfo(confPath()).absolutePath();
+        const auto permissions = QFile::permissions(directory);
+        const auto filePermissions = QFile::permissions(confPath());
+        const auto restore = qScopeGuard([&] {
+            QFile::setPermissions(directory, permissions);
+            QFile::setPermissions(confPath(), filePermissions);
+        });
+        QVERIFY(QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        QVERIFY(QFile::setPermissions(confPath(), QFileDevice::ReadOwner));
+        prefs.setAccentSource(QStringLiteral("chosen"));
+        QCOMPARE(prefs.accentSource(), QStringLiteral("wallpaper"));
+        QVERIFY(prefs.saveError().contains(confPath()));
+        expectFreshShell({ { QStringLiteral("appearance/accentSource"), QStringLiteral("wallpaper") } });
+    }
+
+    void failedWritesRestoreBoundSwitchAndChoice()
+    {
+        Preferences prefs;
+        QQmlEngine engine;
+        vela::controls::install(engine, Appearance::Mode::Apps);
+        engine.rootContext()->setContextProperty(QStringLiteral("Prefs"), &prefs);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import Vela.Controls
+            import "."
+            Window {
+                width: 480; height: 180; visible: true
+                Switch {
+                    objectName: "desktopSwitch"
+                    x: 20; y: 20
+                    checked: Prefs.desktopIcons
+                    onToggled: Prefs.desktopIcons = checked
+                }
+                Choice {
+                    objectName: "alignmentChoice"
+                    x: 200; y: 20
+                    model: ["Center", "Left"]
+                    currentIndex: Prefs.taskbarAlignment === "left" ? 1 : 0
+                    onChosen: index => Prefs.taskbarAlignment = index === 1 ? "left" : "center"
+                }
+            }
+        )", QUrl::fromLocalFile(QStringLiteral(SETTINGS_QML_DIR "/PreferencesProbe.qml")));
+        QScopedPointer<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto* window = qobject_cast<QQuickWindow*>(object.data());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto* toggle = window->findChild<QQuickItem*>(QStringLiteral("desktopSwitch"));
+        auto* choice = window->findChild<QQuickItem*>(QStringLiteral("alignmentChoice"));
+        QVERIFY(toggle && choice);
+        const auto click = [window](QQuickItem* item) {
+            const QPointF center = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
+        };
+        const auto chooseLeft = [&] {
+            click(choice);
+            auto* popup = choice->property("popup").value<QObject*>();
+            QVERIFY(popup);
+            QTRY_VERIFY(popup->property("visible").toBool());
+            QTest::keyClick(window, Qt::Key_End);
+            QTest::keyClick(window, Qt::Key_Return);
+        };
+        BlockedDirectory blocked;
+        QVERIFY(blocked.block());
+        click(toggle);
+        QVERIFY(prefs.desktopIcons());
+        QVERIFY(toggle->property("checked").toBool());
+        QVERIFY(!prefs.saveError().isEmpty());
+        chooseLeft();
+        QCOMPARE(prefs.taskbarAlignment(), QStringLiteral("center"));
+        QCOMPARE(choice->property("currentIndex").toInt(), 0);
+        QVERIFY(blocked.restore());
+        click(toggle);
+        QVERIFY(!prefs.desktopIcons());
+        QVERIFY(!toggle->property("checked").toBool());
+        chooseLeft();
+        QCOMPARE(prefs.taskbarAlignment(), QStringLiteral("left"));
+        QCOMPARE(choice->property("currentIndex").toInt(), 1);
+        QCOMPARE(prefs.saveError(), QString());
+    }
+
+    void failedWritesDoNotOverrideALaterExternalWriter_data()
+    {
+        QTest::addColumn<bool>("present");
+        QTest::newRow("key-was-absent") << false;
+        QTest::newRow("key-existed") << true;
+    }
+
+    void failedWritesDoNotOverrideALaterExternalWriter()
+    {
+        QFETCH(bool, present);
+        if (present) write("[appearance]\nappTheme=dark\n[taskbar]\nalignment=center\n");
+        Preferences prefs;
+        BlockedDirectory blocked;
+        QVERIFY(blocked.block());
+        prefs.setTaskbarAlignment(QStringLiteral("left"));
+        QCOMPARE(prefs.taskbarAlignment(), QStringLiteral("center"));
+        QVERIFY(!prefs.saveError().isEmpty());
+        QVERIFY(blocked.restore());
+        QProcess writer;
+        writer.start(QCoreApplication::applicationFilePath(), { QStringLiteral("--write-shell"), confPath(),
+            QStringLiteral("taskbar/alignment"), QStringLiteral("left") });
+        QVERIFY(writer.waitForFinished(5000));
+        QCOMPARE(writer.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(writer.exitCode(), 0);
+        // Neither a deferred flush nor a later sync may replay the failed
+        // update or a queued rollback over this legitimate external choice.
+        QCoreApplication::processEvents();
+        prefs.reload();
+        QCOMPARE(prefs.taskbarAlignment(), QStringLiteral("left"));
+        expectFreshShell({ { QStringLiteral("taskbar/alignment"), QStringLiteral("left") } });
+    }
+
+    void busyWriterLeavesTheConfigurationUntouched()
+    {
+        Preferences prefs;
+        QLockFile otherWriter(confPath() + QStringLiteral(".lock"));
+        QVERIFY(otherWriter.tryLock());
+        prefs.setDesktopIcons(false);
+        QVERIFY(prefs.desktopIcons());
+        QVERIFY(prefs.saveError().contains(confPath()));
+        otherWriter.unlock();
+        expectFreshShell({}, { QStringLiteral("desktop/showIcons") });
+        prefs.setDesktopIcons(false);
+        QVERIFY(!prefs.desktopIcons());
+        QCOMPARE(prefs.saveError(), QString());
+    }
+
+    void malformedShellFileIsNotOverwritten()
+    {
+        Preferences prefs;
+        const QByteArray broken = "[appearance]\nappTheme=dark\n[broken\nvalue=1\n";
+        write(broken);
+        prefs.setDesktopIcons(false);
+        QVERIFY(prefs.desktopIcons());
+        QVERIFY(prefs.saveError().contains(confPath()));
+        QFile file(confPath());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), broken);
+    }
+
     void compositorSaveFailureRestoresTheValue()
     {
         // A file where the config directory should be: the write cannot commit.
@@ -376,6 +1858,103 @@ private slots:
         QFile file(home().filePath(QStringLiteral("config/vela/vela.conf")));
         QVERIFY(file.open(QIODevice::ReadOnly));
         QVERIFY(QString::fromUtf8(file.readAll()).contains(QStringLiteral("screen-off=3")));
+    }
+
+    void keyChoicesRewriteOnlyTheirOptions()
+    {
+        const QString dir = home().filePath(QStringLiteral("config/vela"));
+        QDir(dir).removeRecursively();
+        QVERIFY(writeFile(
+            QStringLiteral("config/vela/vela.conf"), "keyboard-options=terminate:ctrl_alt_bksp,ctrl:swapcaps\n"));
+        Preferences prefs;
+        QCOMPARE(prefs.capsKey(), QStringLiteral("custom"));
+        QCOMPARE(prefs.composeKey(), QStringLiteral("none"));
+        QSignalSpy changed(&prefs, &Preferences::keyboardChanged);
+        prefs.setCapsKey(QStringLiteral("escape"));
+        QCOMPARE(prefs.capsKey(), QStringLiteral("escape"));
+        QCOMPARE(changed.count(), 1);
+        const auto conf = [&] {
+            QFile file(dir + QStringLiteral("/vela.conf"));
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        QVERIFY(conf().contains("keyboard-options=terminate:ctrl_alt_bksp,caps:escape\n"));
+        // Compose on Caps Lock takes the key from Caps Lock.
+        prefs.setComposeKey(QStringLiteral("caps"));
+        QCOMPARE(prefs.composeKey(), QStringLiteral("caps"));
+        QCOMPARE(prefs.capsKey(), QStringLiteral("capslock"));
+        prefs.setCornerKeys(QStringLiteral("alt-win"));
+        prefs.setNumpadKeys(QStringLiteral("digits"));
+        QCOMPARE(prefs.keyboardOptions(),
+            QStringLiteral("terminate:ctrl_alt_bksp,compose:caps,altwin:swap_lalt_lwin,numpad:mac"));
+        // The same value again, or one no control offers: nothing written.
+        const int before = changed.count();
+        prefs.setNumpadKeys(QStringLiteral("digits"));
+        prefs.setCornerKeys(QStringLiteral("custom"));
+        QCOMPARE(changed.count(), before);
+        // Back to the defaults: the key stays, empty of what Settings owns.
+        prefs.setComposeKey(QStringLiteral("none"));
+        prefs.setCornerKeys(QStringLiteral("standard"));
+        prefs.setNumpadKeys(QStringLiteral("default"));
+        QVERIFY(conf().contains("keyboard-options=terminate:ctrl_alt_bksp\n"));
+        // Num Lock when Vela starts.
+        QCOMPARE(prefs.numLock(), QStringLiteral("off"));
+        prefs.setNumLock(QStringLiteral("last"));
+        QVERIFY(conf().contains("numlock=last\n"));
+        prefs.setNumLock(QStringLiteral("sometimes"));
+        QCOMPARE(prefs.numLock(), QStringLiteral("last"));
+        // The Caps Lock display: on until turned off.
+        QVERIFY(prefs.capsLockOsd());
+        QVERIFY(!conf().contains("caps-lock-osd="));
+        prefs.setCapsLockOsd(false);
+        QVERIFY(conf().contains("caps-lock-osd=no\n"));
+        // The Win key alone: opens Start until turned off (§10).
+        QVERIFY(prefs.superOpensStart());
+        QVERIFY(!conf().contains("super-opens-start="));
+        prefs.setSuperOpensStart(false);
+        QVERIFY(conf().contains("super-opens-start=no\n"));
+        // A fresh read gives the same.
+        Preferences again;
+        QCOMPARE(again.numLock(), QStringLiteral("last"));
+        QVERIFY(!again.capsLockOsd());
+        QVERIFY(!again.superOpensStart());
+        QCOMPARE(again.keyboardOptions(), QStringLiteral("terminate:ctrl_alt_bksp"));
+        QCOMPARE(again.capsKey(), QStringLiteral("capslock"));
+    }
+
+    void aKeyChoiceKeepsAnOptionAddedMeanwhile()
+    {
+        const QString dir = home().filePath(QStringLiteral("config/vela"));
+        QDir(dir).removeRecursively();
+        QVERIFY(writeFile(QStringLiteral("config/vela/vela.conf"), "keyboard-options=ctrl:swapcaps\n"));
+        Preferences prefs;
+        // Another writer adds an option before Settings reloads the file.
+        QVERIFY(writeFile(
+            QStringLiteral("config/vela/vela.conf"), "keyboard-options=ctrl:swapcaps,terminate:ctrl_alt_bksp\n"));
+        prefs.setCapsKey(QStringLiteral("escape"));
+        QFile file(dir + QStringLiteral("/vela.conf"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(file.readAll().contains("keyboard-options=terminate:ctrl_alt_bksp,caps:escape\n"));
+        QCOMPARE(prefs.keyboardOptions(), QStringLiteral("terminate:ctrl_alt_bksp,caps:escape"));
+    }
+
+    void atMostFourKeyboardLayouts()
+    {
+        const QString dir = home().filePath(QStringLiteral("config/vela"));
+        QDir(dir).removeRecursively();
+        QVERIFY(QDir().mkpath(dir));
+        Preferences prefs;
+        for (const char* layout : { "it", "us", "de", "fr", "es" }) {
+            prefs.addKeyboardLayout(QString::fromLatin1(layout), QString());
+        }
+        // XKB's v1 keymaps hold four (docs/keyboard.md §5.1): the fifth is
+        // refused, not saved to be ignored.
+        QCOMPARE(prefs.keyboardLayouts().size(), 4);
+        QFile file(dir + QStringLiteral("/vela.conf"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(file.readAll().contains("keyboard-layout=it,us,de,fr\n"));
+        prefs.removeKeyboardLayout(3);
+        prefs.addKeyboardLayout(QStringLiteral("es"), QString());
+        QCOMPARE(prefs.keyboardLayouts().size(), 4);
     }
 
     void compositorSettingsRoundTrip()
@@ -495,10 +2074,81 @@ private slots:
         QCOMPARE(prefs.language(), QStringLiteral("en"));
         QCOMPARE(prefs.saveError(), QString());
     }
+
+    void deferredWatchingReconcilesDesktopChanges()
+    {
+        const QString path = QStringLiteral("config/kcminputrc");
+        const auto restore = qScopeGuard([&] { QFile::remove(home().filePath(path)); });
+        QVERIFY(writeFile(path, "[Mouse]\ncursorSize=24\n"));
+        Preferences prefs(nullptr, Preferences::WatchMode::Deferred);
+        prefs.refreshDesktopThemes();
+        QCOMPARE(prefs.cursorSize(), 24);
+        QSignalSpy desktop(&prefs, &Preferences::desktopThemesChanged);
+        QVERIFY(writeFile(path, "[Mouse]\ncursorSize=48\n"));
+        prefs.startWatching();
+        QCOMPARE(desktop.count(), 1);
+        QCOMPARE(prefs.cursorSize(), 48);
+        prefs.startWatching();
+        prefs.reload();
+        QCOMPARE(desktop.count(), 1);
+    }
+
+    void deferredWatchingInvalidatesResolvedThemesOnce()
+    {
+        const QString path = QStringLiteral("config/vela/themes/vela-deferred-test.conf");
+        QVERIFY(writeFile(path, "# Test theme\n"));
+        Preferences prefs(nullptr, Preferences::WatchMode::Deferred);
+        const auto installed = [&] {
+            return prefs.resolveTheme(QStringLiteral("vela-deferred-test")).value(QStringLiteral("installed")).toBool();
+        };
+        QVERIFY(installed());
+        const int before = prefs.themesRevision();
+        QSignalSpy themes(&prefs, &Preferences::themesChanged);
+        QSignalSpy desktop(&prefs, &Preferences::desktopThemesChanged);
+        QVERIFY(QFile::remove(home().filePath(path)));
+        prefs.startWatching();
+        prefs.startWatching();
+        QCOMPARE(prefs.themesRevision(), before + 1);
+        QCOMPARE(themes.count(), 1);
+        QCOMPARE(desktop.count(), 0);
+        QVERIFY(!installed());
+    }
+
+    void deferredWatchingAttachesOnStartWatching()
+    {
+        Preferences prefs(nullptr, Preferences::WatchMode::Deferred);
+        QSignalSpy themesChanged(&prefs, &Preferences::themesChanged);
+        QVERIFY(writeFile(QStringLiteral("data/vela/themes/deferred-a.conf"), "name = Deferred A\n"));
+        QTest::qWait(250);
+        QCOMPARE(themesChanged.count(), 0);
+
+        prefs.startWatching();
+        themesChanged.clear();
+        QVERIFY(writeFile(QStringLiteral("data/vela/themes/deferred-b.conf"), "name = Deferred B\n"));
+        QTRY_VERIFY_WITH_TIMEOUT(themesChanged.count() >= 1, 1500);
+    }
 };
 
 int main(int argc, char** argv)
 {
+    if (argc == 5 && QByteArray(argv[1]) == "--write-shell") {
+        QCoreApplication app(argc, argv);
+        QSettings settings(QString::fromLocal8Bit(argv[2]), QSettings::IniFormat);
+        settings.setValue(QString::fromLocal8Bit(argv[3]), QString::fromLocal8Bit(argv[4]));
+        settings.sync();
+        return settings.status() == QSettings::NoError ? 0 : 1;
+    }
+    if (argc == 2 && QByteArray(argv[1]) == "--read-shell") {
+        QCoreApplication app(argc, argv);
+        QSettings settings(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+        settings.setFallbacksEnabled(false);
+        settings.sync();
+        QVariantMap values;
+        for (const QString& key : settings.allKeys()) values.insert(key, settings.value(key));
+        QTextStream(stdout) << QJsonDocument::fromVariant(values).toJson(QJsonDocument::Compact);
+        return settings.status() == QSettings::NoError ? 0 : 1;
+    }
+
     // A distribution whose logo is a loose file in pixmaps/.
     if (!isolate()
         || !writeFile(QStringLiteral("os-release"), "NAME=Test\nPRETTY_NAME=\"Test Linux 2\"\nLOGO=test-logo\n")
@@ -506,6 +2156,7 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    qputenv("QT_QUICK_BACKEND", "software");
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName(QStringLiteral("vela-settings"));
     QGuiApplication::setOrganizationName(QStringLiteral("Vela"));

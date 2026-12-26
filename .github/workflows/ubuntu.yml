@@ -2,6 +2,11 @@ name: Ubuntu 26.10 build
 
 on:
   workflow_call:
+    inputs:
+      beta_version:
+        description: The Beta version a v0.x.y or rehearsal/v0.x.y tag builds; empty for Experimental
+        type: string
+        default: ''
   pull_request:
   push:
     branches: [main, 'release/**']
@@ -9,6 +14,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ubuntu-build-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   ubuntu-build:
@@ -22,48 +31,48 @@ jobs:
     container:
       image: ubuntu:26.10
     env:
+      VELA_BETA_VERSION: ${{ inputs.beta_version }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache-ubuntu
       CCACHE_MAXSIZE: 750M
     defaults:
       run:
         shell: bash
     steps:
-      - name: Install build dependencies
+      - name: Install Git for checkout
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Exactly the list vela-update installs, parsed the same way, so a
+      # package missing from it fails here too (#426). Test-only packages
+      # come after the DEB.
+      - name: Install package build dependencies
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
           set -euo pipefail
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            ca-certificates git build-essential cmake ninja-build ccache pkgconf \
-            libwlroots-0.20-dev libwayland-dev wayland-protocols libxkbcommon-dev \
-            libpixman-1-dev libinput-dev libgbm-dev libdrm-dev \
-            libvulkan-dev glslc libfreetype-dev libharfbuzz-dev libfontconfig-dev \
-            libcairo2-dev librsvg2-dev libpam0g-dev libpolkit-agent-1-dev \
-            libpolkit-gobject-1-dev zlib1g-dev libgtest-dev libsystemd-dev \
-            qt6-base-dev qt6-base-private-dev qt6-declarative-dev \
-            qt6-svg-dev qt6-wayland-dev qt6-tools-dev qt6-tools-dev-tools \
-            qt6-l10n-tools liblayershellqtinterface-dev \
-            libpipewire-0.3-dev libwireplumber-0.5-dev \
-            dpkg-dev file \
-            python3 python3-numpy python3-pil dbus
+          mapfile -t build_depends < <(sed 's/#.*//' packaging/ubuntu/build-depends |
+            tr -s ' \t' '\n\n' | sed '/^$/d')
+          (( ${#build_depends[@]} > 0 )) || { echo "packaging/ubuntu/build-depends is empty or missing" >&2; exit 1; }
+          apt-get install -y --no-install-recommends "${build_depends[@]}" ccache
           # Fail on missing packages: no distro-specific vendoring/fallbacks.
           pkg-config --modversion wlroots-0.20
           pkg-config --modversion vulkan
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - name: Restore Ubuntu compiler cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-ubuntu
-          key: ccache-ubuntu2610-relwithdebinfo-v1-${{ github.sha }}
-          restore-keys: |
-            ccache-ubuntu2610-relwithdebinfo-v1-
+          key: ccache-ubuntu2610-relwithdebinfo-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: ccache-ubuntu2610-relwithdebinfo-ninja-v2-
+      # vela-update builds without the tools and tests (VELA_BUILD_TOOLS=OFF).
       - name: Configure all desktop components
         run: |
           channel=experimental
-          if [[ "$GITHUB_REF" == refs/tags/v0.* ]]; then channel=beta; fi
+          if [[ -n "$VELA_BETA_VERSION" ]]; then channel=beta; fi
           cmake -S . -B build-ubuntu -G Ninja \
             -DVELA_PACKAGE_CHANNEL="$channel" \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
@@ -73,7 +82,7 @@ jobs:
             -DVELA_BUILD_SHELL=ON \
             -DVELA_BUILD_POLKIT=ON \
             -DVELA_BUILD_REPORT=ON \
-            -DVELA_BUILD_TOOLS=ON \
+            -DVELA_BUILD_TOOLS=OFF \
             -DCMAKE_INSTALL_PREFIX=/usr \
             -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela \
             -DVELA_PACKAGE_DEB=ON \
@@ -81,42 +90,39 @@ jobs:
       - name: Build
         run: |
           ccache --zero-stats
-          cmake --build build-ubuntu --parallel 2
-      - name: Ubuntu compiler cache statistics
-        if: always()
-        run: ccache --show-stats || true
-      - name: Non-GPU CTest suite
-        run: |
-          set -euo pipefail
-          # Test selection is driven by CTest labels, not name prefixes.
-          # Fail closed if the registered non-GPU suite unexpectedly shrinks.
-          ctest --test-dir build-ubuntu -N -LE 'gpu|distro-packaging' > /tmp/vela-ubuntu-tests.txt
-          cat /tmp/vela-ubuntu-tests.txt
-          count=$(sed -n 's/^Total Tests: //p' /tmp/vela-ubuntu-tests.txt)
-          if [[ ! "$count" =~ ^[0-9]+$ ]] || (( count < 200 )); then
-            echo "Expected at least 200 non-GPU tests; discovered ${count:-none}" >&2
-            exit 1
-          fi
-          ctest --test-dir build-ubuntu --output-on-failure --parallel 2 -LE 'gpu|distro-packaging'
+          cmake --build build-ubuntu --parallel "$(nproc)" # every core of the runner
       - name: Build channel-specific DEB
         run: |
           set -euo pipefail
           cpack --config build-ubuntu/CPackConfig.cmake -G DEB -B build-ubuntu/packages
           dpkg-deb --info build-ubuntu/packages/*.deb
           dpkg-deb -f build-ubuntu/packages/*.deb Depends
-          # These must be strong Depends, not Recommends: the shell's theme
-          # icons are otherwise blank on a minimal Ubuntu installation.
-          for dependency in breeze-icon-theme qt6-svg-plugins; do
+          # A minimal install needs icons, the wlr backend and archive tools.
+          for dependency in breeze-icon-theme qt6-svg-plugins xdg-desktop-portal-wlr libarchive-tools; do
             dpkg-deb -f build-ubuntu/packages/*.deb Depends |
               tr ',' '\n' | grep -Eq "^[[:space:]]*${dependency}([[:space:]]|$)" || {
                 echo "Missing hard DEB dependency: $dependency" >&2
                 exit 1
               }
           done
+          if [[ -n "$VELA_BETA_VERSION" ]]; then
+            dpkg-deb -f build-ubuntu/packages/*.deb Depends |
+              tr ',' '\n' | grep -Eq '^[[:space:]]*cosign([[:space:]]|$)' || {
+                echo "Missing hard Beta DEB dependency: cosign" >&2
+                exit 1
+              }
+          fi
+          for test_only in python3-numpy python3-pil; do
+            if dpkg-deb -f build-ubuntu/packages/*.deb Depends |
+              tr ',' '\n' | grep -Eq "^[[:space:]]*${test_only}([[:space:]]|$)"; then
+              echo "Unexpected test-only DEB runtime dependency: $test_only" >&2
+              exit 1
+            fi
+          done
           # Verify the commit stamp without hard-coding the next project version.
           deb_version=$(dpkg-deb -f build-ubuntu/packages/*.deb Version)
-          if [[ "$GITHUB_REF" == refs/tags/v0.* ]]; then
-            test "$deb_version" = "${GITHUB_REF_NAME#v}"
+          if [[ -n "$VELA_BETA_VERSION" ]]; then
+            test "$deb_version" = "$VELA_BETA_VERSION"
             test "$(dpkg-deb -f build-ubuntu/packages/*.deb Package)" = vela
           else
             case "$deb_version" in
@@ -126,7 +132,7 @@ jobs:
           fi
           # Both channels must replace each other without leaving file conflicts.
           other=vela
-          if [[ "$GITHUB_REF" == refs/tags/v0.* ]]; then other=vela-git; fi
+          if [[ -n "$VELA_BETA_VERSION" ]]; then other=vela-git; fi
           for field in Conflicts Replaces; do
             dpkg-deb -f build-ubuntu/packages/*.deb "$field" |
               tr ',' '\n' | grep -Eq "^[[:space:]]*${other}([[:space:]]|$)" || {
@@ -165,13 +171,43 @@ jobs:
             echo "Missing DEB dependency: xdg-terminal-exec" >&2
             exit 1
           }
-          # Bluetooth needs only BlueZ, recommended (docs/bluetooth.md §10).
-          dpkg-deb -f build-ubuntu/packages/*.deb Recommends | tr ',' '\n' | grep -Eq '^[[:space:]]*bluez([[:space:]]|$)' || {
-            echo "Missing DEB recommendation: bluez" >&2
+          # BlueZ, Qt Multimedia preview and the generic GTK portal remain
+          # recommendations; screen capture uses the hard wlr dependency checked above.
+          for recommendation in bluez qml6-module-qtmultimedia xdg-desktop-portal xdg-desktop-portal-gtk; do
+            dpkg-deb -f build-ubuntu/packages/*.deb Recommends |
+              tr ',' '\n' | grep -Eq "^[[:space:]]*${recommendation}([[:space:]]|$)" || {
+                echo "Missing DEB recommendation: $recommendation" >&2
+                exit 1
+              }
+          done
+      # The tests need more than a build: the RHI glyph test uses Qt's
+      # private headers (common/tests/text_rendering.cmake).
+      - name: Install test dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: apt-get install -y --no-install-recommends qt6-base-private-dev openssh-client libarchive-tools
+      - name: Build the tests
+        run: |
+          cmake -S . -B build-ubuntu -DVELA_BUILD_TOOLS=ON
+          cmake --build build-ubuntu --parallel "$(nproc)"
+      - name: Ubuntu compiler cache statistics
+        if: always()
+        run: ccache --show-stats || true
+      - name: Non-GPU CTest suite
+        run: |
+          set -euo pipefail
+          # Test selection is driven by CTest labels, not name prefixes.
+          # Fail closed if the registered non-GPU suite unexpectedly shrinks.
+          ctest --test-dir build-ubuntu -N -LE 'gpu|distro-packaging' > /tmp/vela-ubuntu-tests.txt
+          cat /tmp/vela-ubuntu-tests.txt
+          count=$(sed -n 's/^Total Tests: //p' /tmp/vela-ubuntu-tests.txt)
+          if [[ ! "$count" =~ ^[0-9]+$ ]] || (( count < 200 )); then
+            echo "Expected at least 200 non-GPU tests; discovered ${count:-none}" >&2
             exit 1
-          }
+          fi
+          ctest --test-dir build-ubuntu --output-on-failure --parallel 4 -LE 'gpu|distro-packaging'
       - name: Attest official Ubuntu Beta DEB provenance
-        if: startsWith(github.ref, 'refs/tags/v0.')
+        if: inputs.beta_version != ''
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: build-ubuntu/packages/*.deb
@@ -188,6 +224,8 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.10
+    env:
+      VELA_BETA_VERSION: ${{ inputs.beta_version }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -202,10 +240,22 @@ jobs:
           apt-get install -y --no-install-recommends file dpkg-dev
           apt-get install -y --no-install-recommends ./deb/*.deb
           pkg=vela-git
-          case "$GITHUB_REF" in refs/tags/v0.*) pkg=vela ;; esac
+          [ -z "$VELA_BETA_VERSION" ] || pkg=vela
           dpkg-query -W -f='${Status}\n' "$pkg" | grep -Fx 'install ok installed'
-          # --no-install-recommends must still pull in both runtime icon packages.
-          for dependency in breeze-icon-theme qt6-svg-plugins; do
+          # Every recommendation must exist in Ubuntu 26.10, even though this
+          # minimal install leaves them out.
+          dpkg-deb -f ./deb/*.deb Recommends | tr ',|' '\n\n' |
+            sed 's/([^)]*)//g; s/[[:space:]]//g' | grep -v '^$' |
+            while IFS= read -r recommendation; do
+              [ "$recommendation" = x-terminal-emulator ] && continue
+              candidate=$(apt-cache policy "$recommendation" | sed -n 's/^ *Candidate: //p')
+              if [ -z "$candidate" ] || [ "$candidate" = '(none)' ]; then
+                echo "DEB recommendation not available in Ubuntu 26.10: $recommendation" >&2
+                exit 1
+              fi
+            done
+          # Check the minimal install with --no-install-recommends.
+          for dependency in breeze-icon-theme qt6-svg-plugins xdg-desktop-portal-wlr libarchive-tools; do
             dpkg-query -W -f='${Status}\n' "$dependency" | grep -Fx 'install ok installed'
           done
           test -f /usr/share/icons/breeze-dark/index.theme
@@ -218,6 +268,7 @@ jobs:
           test -x /usr/libexec/vela/vela-update-daemon
           ldd /usr/libexec/vela/vela-update-daemon | grep -F libsystemd.so
           command -v xdg-terminal-exec
+          command -v bsdtar
           /usr/bin/vela-update --help >/dev/null
           test -f /usr/share/wayland-sessions/vela.desktop
           # Ensure session entry references an executable available in the clean image.
@@ -250,7 +301,7 @@ jobs:
         run: |
           set -eu
           pkg=vela-git
-          case "$GITHUB_REF" in refs/tags/v0.*) pkg=vela ;; esac
+          [ -z "$VELA_BETA_VERSION" ] || pkg=vela
           apt-get remove -y "$pkg"
           test ! -e /usr/bin/vela-compositor
           test ! -e /usr/bin/vela-update

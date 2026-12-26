@@ -1,19 +1,26 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
-// This PC, like Windows 11: the user's folders and the drives with a
-// used-space bar (red when almost full).
+// This PC view: user folders and drives with a used-space bar (red above 90%).
 Flickable {
     id: page
     property var tab
     contentHeight: column.height + 32
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+    WheelScroll {}
     Component.onCompleted: Places.refreshDrives()
-    Timer { interval: 5000; running: true; repeat: true; onTriggered: Places.refreshDrives() }
+    Timer {
+        interval: 5000
+        running: page.visible && (!page.tab || !page.tab.win || page.tab.win.active)
+        repeat: true
+        onTriggered: Places.refreshDrives()
+    }
 
     Column {
         id: column
@@ -40,14 +47,14 @@ Flickable {
                     width: 220
                     height: 56
                     radius: Theme.radius
-                    color: folderMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
-                    Image {
+                    color: folderMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: folder.modelData.name
+                    Icon {
                         x: 10
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 36
-                        height: 36
-                        source: "image://fileicon/" + encodeURIComponent(folder.modelData.icon)
-                        sourceSize: Qt.size(width, height)
+                        size: 36
+                        source: Theme.fileIcons + encodeURIComponent(folder.modelData.icon)
                     }
                     Text {
                         x: 56
@@ -85,7 +92,7 @@ Flickable {
                     id: drive
                     required property var modelData
                     readonly property bool mounted: modelData.mounted !== false
-                    readonly property bool mounting: !mounted && page.tab.mountingVolume === modelData.volume
+                    readonly property bool mounting: !mounted && (page.tab.mountingVolume === modelData.volume || page.tab.newTabMounts?.includes(modelData.volume))
                     readonly property real used: mounted && modelData.total > 0 ? 1 - modelData.free / modelData.total : 0
                     function open() {
                         if (mounted) page.tab.navigate(modelData.path)
@@ -95,14 +102,14 @@ Flickable {
                     height: 72
                     opacity: mounted ? 1 : 0.85
                     radius: Theme.radius
-                    color: driveMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
-                    Image {
+                    color: driveMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: drive.modelData.name
+                    Icon {
                         x: 10
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 40
-                        height: 40
-                        source: "image://fileicon/" + encodeURIComponent(drive.modelData.icon)
-                        sourceSize: Qt.size(width, height)
+                        size: 40
+                        source: Theme.fileIcons + encodeURIComponent(drive.modelData.icon)
                     }
                     Column {
                         x: 60
@@ -133,8 +140,8 @@ Flickable {
                         }
                         Text {
                             text: drive.mounting ? qsTr("Opening...")
-                                : !drive.mounted ? Ops.formatSize(drive.modelData.total) + qsTr(", not opened yet")
-                                : Ops.formatSize(drive.modelData.free) + qsTr(" free of ") + Ops.formatSize(drive.modelData.total)
+                                : !drive.mounted ? qsTr("%1, not opened yet").arg(Ops.formatSize(drive.modelData.total))
+                                : qsTr("%1 free of %2").arg(Ops.formatSize(drive.modelData.free)).arg(Ops.formatSize(drive.modelData.total))
                             color: Theme.textSecondary
                             font.pixelSize: Theme.fontCaption
                         }
@@ -154,7 +161,7 @@ Flickable {
                                     entries.push(
                                         { text: qsTr("Open in new &tab"), icon: "tab-new", action: () => page.tab.openInNewTab(d.path) },
                                         { separator: true },
-                                        { text: qsTr("Open in &Terminal"), icon: "utilities-terminal", action: () => System.openTerminal(d.path) })
+                                        { text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(d.path) })
                                     if (d.removable) entries.push({ text: qsTr("E&ject"), icon: "media-eject", action: () => Places.eject(d.device) })
                                     entries.push({ separator: true },
                                         { text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([d.path]) })

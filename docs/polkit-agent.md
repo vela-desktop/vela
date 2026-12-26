@@ -3,12 +3,12 @@
 Design of Vela's own polkit authentication agent: the dialog that asks for an
 administrator password when an app or a command needs one (`pkexec`, `run0`,
 renaming the PC, changing the date, mounting a disk...). It replaces KDE's
-agent (`plasma-polkit-agent.service`). This document comes before the code:
-decisions are made here, and the code follows them.
+agent (`plasma-polkit-agent.service`). This document came before the code:
+the decisions were made here, and the code follows them.
 
-> **Status:** design approved (§2). Stages **P0–P3 are done** (§11): the
-> agent, the dialog, `Vela.Controls` and the compositor changes, with their
-> tests (§10). Next: P4, trying it in the real session.
+> **Status:** Implemented. **Checked:** 20 November 2026, `215337ef`.
+>
+> **Remaining:** nothing from the stages (§11); P4 was done on real hardware by 11 October 2026. The open questions in §12 remain.
 
 ## 1. Goals
 
@@ -36,7 +36,7 @@ decisions are made here, and the code follows them.
 | Look | **UAC-like, full screen**: dimmed and live-blurred desktop, modal dialog | layer-shell overlay surfaces on every output (§6.1) |
 | Processes | **two**: `vela-polkit-agent` (always running, no GUI) and `vela-polkit-prompt` (Qt Quick, one per request) | they talk over a pipe with lines of text (§5) |
 | Who starts the agent | **the compositor, as a supervised child**, like `vela-shell` | it inherits the logind session (§4.1); no systemd unit |
-| Language | **C++**, like the rest of Vela | no Rust: it would bring no real security gain (the password is typed in the Qt prompt anyway) and would add a second toolchain |
+| Language | **C++**, like the shell and Vela's apps (the compositor has since moved to C, [c-core](c-core.md)) | no Rust: it would bring no real security gain (the password is typed in the Qt prompt anyway) and would add a second toolchain |
 | polkit library | **libpolkit-agent-1 directly** (GLib), not polkit-qt6 | polkit-qt6's `cancelAuthentication()` doesn't say *which* request is cancelled. KDE's agent therefore refuses a second request while one is open. With a `GCancellable` per request we can queue (§4.3) |
 | Shared QML | a new **`Vela.Controls`** module (Theme, buttons, text fields, blur) | used by the prompt first, then by the shell, Settings and Files (§8) |
 | Tests | the prompt is driven **by the test itself**, which plays the agent; the agent's core runs on a **fake backend**, the whole agent against a **fake polkitd** | no polkit and no PAM in automated tests (§10) |
@@ -78,12 +78,20 @@ boilerplate is kept to one file. Qt is not linked.
     from a TTY.
   - If logind can't name the session, `XDG_SESSION_ID` is used.
 - Object path: `/org/vela/PolkitAgent`.
+- At startup the agent maps `language=` to a UTF-8 locale for polkitd.
+  The desktop build generates this table from the [enabled catalogs](development.md#translations)
+  using Qt's locale data, so the resident agent stays free of Qt. For example,
+  `es_150` selects `es_ES.UTF-8`. Empty or unknown settings keep the session
+  locale. The standalone build without the shell keeps its original four
+  languages. The action message also depends on the system's installed locales
+  and translations.
 - **Another agent already registered for this session:** registration fails.
   The agent logs it and exits with a distinct code (2). The compositor does
   not restart it in that case, to avoid a restart loop.
-- **polkitd restarted:** libpolkit-agent-1 doesn't re-register by itself.
-  The agent watches the `org.freedesktop.PolicyKit1` name owner and registers
-  again when it comes back.
+- **polkitd restarted** (a package update): libpolkit-agent-1 registers
+  again by itself. It watches the authority's owner and reuses the subject,
+  the object path and `LANG`, so the agent has nothing to add; a test checks
+  it (§10).
 
 ### 4.2 A request
 
@@ -322,7 +330,8 @@ of the dialog is still to do (§12).
 One theme and one set of controls for every Qt Quick interface of Vela.
 Before it, `Theme.qml` existed in three copies (shell, Settings, Files) that
 had drifted apart; Files also compiles `MenuPanel.qml` straight from
-`shell/qml`, which it still does (its shadow is now `Vela.Controls`' `Shadow`).
+`shell/qml`, which it still does, with `MenuStack.qml` (its shadow is now
+`Vela.Controls`' `Shadow`).
 
 - **The module.** A static QML module, `Vela.Controls`, in `common/`:
   - `Theme` (singleton): Windows 11's Fluent colors and sizes, named after
@@ -331,8 +340,9 @@ had drifted apart; Files also compiles `MenuPanel.qml` straight from
     the veil behind system dialogs;
   - `Button` (standard, accent or subtle, with text and/or an icon) and
     `TextBox` (with `password: true`), since joined by `Fill`, `Switch`,
-    `Slider`, `Shadow`, `PanelMotion`, `Dialog`, `ListItem` and the pieces
-    controls are made of (`Icon`, `Chevron`, `FocusRing`, `Eased`)
+    `Slider`, `Shadow`, `PanelMotion`, `Dialog`, `ListItem`, `RoundClip`,
+    `TonalSurface`, `StartIcon` and the pieces controls are made of (`Icon`,
+    `Chevron`, `FocusRing`, `Eased`, `Spatial`, `ColorFade`)
     ([development](development.md#controls));
   - the C++ singletons `Style` (`Appearance`: light or dark, accent, Mica,
     icon mode; system UI follows the shell's mode, apps their own) and
@@ -364,9 +374,23 @@ What it doesn't protect, as with every Linux agent:
 - **Another program can draw a look-alike dialog.** The real defense against
   phishing would be a compositor-attested "secure" surface. That is not
   planned; noted as a possible future step.
-- **Password memory hygiene is best effort.** The prompt and the agent
-  overwrite their buffers. Qt strings, though, can be copied internally, and
-  nothing is `mlock`ed. This is the same level as KDE's and GNOME's agents.
+- **Password memory hygiene is best effort.** Vela's own code frees no heap
+  block with the password in it:
+  - copies are overwritten with `explicit_bzero()`, which the compiler can't
+    drop as a dead store (the agent's read buffer included);
+  - the encoded line and the parsed answer are sized once, so they never
+    reallocate and leave a copy behind;
+  - the agent's line buffer (`LineBuffer`) wipes the old block when it grows
+    and the bytes of a line it hands out;
+  - the prompt's UTF-8 copy of the answer is wiped the same way.
+
+  A test replaces `operator delete` and searches every freed block for the
+  password (§10). That covers Vela's code, not the libraries it hands the
+  password to: Qt's strings in the text field can be copied internally, and
+  the agent gives the answer to libpolkit-agent-1, which passes it through
+  GLib to polkit's helper and PAM. Copies can also stay on the stack,
+  and nothing is `mlock`ed. This is the same level as KDE's and GNOME's
+  agents.
 
 ## 10. Tests
 
@@ -380,6 +404,16 @@ None of them uses polkitd or PAM.
   queueing, polkit withdrawing the active or a waiting request, late events
   from finished requests, choosing another identity, escaping, identity
   order, which program is "asking".
+- **Password copies (GoogleTest, `polkit.Secret.*`).** Its own executable,
+  which replaces `operator new` and `delete` and searches the blocks freed
+  during a test for the password, as typed and as the protocol escapes it:
+  encoding the answer, the line buffer growing and moving what's left, and
+  the agent handling a `response`. Each runs with a long password, one with
+  `\`, newline and carriage return in the middle, and one short enough for a
+  string's own buffer. Only blocks that go through C++ `new` and `delete` are
+  searched, not what C libraries `malloc` or what Qt allocates. Under
+  Valgrind, which brings its own `operator new`, the tests skip; anywhere
+  else an allocator that isn't the test's is a failure.
 - **Prompt (functional, `test_polkit.py`).** The test starts
   `vela-polkit-prompt` and plays the agent over its stdin/stdout. Covered:
   the answer sent and `done` closing it, `retry`, no second answer while PAM
@@ -397,7 +431,8 @@ None of them uses polkitd or PAM.
   authorized after a wrong password, "No", withdrawn by polkit, a crashed
   dialog counting as "No" with the agent going on, two requests queued,
   restarted after a crash, not restarted when another agent owns the
-  session, test mode refused against an authority that isn't the fake.
+  session, registered again (once, by the same process) when polkitd
+  restarts, test mode refused against an authority that isn't the fake.
 - The whole agent also ran under AddressSanitizer and UBSan through the
   functional tests: no reports.
 - **By hand, by the user** (with the correct password only):
@@ -415,16 +450,15 @@ None of them uses polkitd or PAM.
 | P1 | `vela-polkit-prompt` and the protocol (§5, §6), with its functional tests driven by the harness | done |
 | P2 | `vela-polkit-agent`: registration, requests, queue, cancellation, re-registration after a polkitd restart, unit tests | done |
 | P3 | Compositor: list of supervised children, the agent started with the session, the modal dialog keeps keyboard and shortcuts; `vela-session.target` drops `Wants=plasma-polkit-agent.service`; PKGBUILD depends on `polkit` instead of suggesting `polkit-kde-agent` | done |
-| P4 | The user tries it for real (§10, "by hand") | |
+| P4 | The user tries it for real (§10, "by hand") | done |
 | P5 | Shell, Settings and Files move to `Vela.Controls` | done |
 
 ## 12. Open questions and risks
 
-- **Which `polkit.*` details polkitd really sends** (§4.2): to check in P4.
+- **Which `polkit.*` details polkitd really sends** (§4.2): P4 used the dialog
+  for real, but what arrives was not recorded.
   If the subject pid is missing, the dialog falls back to the action's icon,
   as KDE's does.
-- **Re-registration after a polkitd restart** (§4.1) is not covered by the
-  tests yet.
 - **Sharpness of the dialog** at fractional scales is not checked
   automatically yet (§6.3).
 - **Qt Quick cold start.** Starting the prompt costs a few hundred

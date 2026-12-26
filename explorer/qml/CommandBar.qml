@@ -4,9 +4,8 @@
 import QtQuick
 import Vela.Controls
 
-// The Windows 11 command bar: New; Cut, Copy, Paste, Rename, Share, Delete;
-// Sort and View; "…" with the rest. In the Recycle Bin: Empty Recycle Bin and
-// Restore.
+// Command bar: New; Cut, Copy, Paste, Rename, Share, Delete; Sort, View and
+// overflow actions. In the Recycle Bin: Empty Recycle Bin and Restore.
 Item {
     id: bar
     property var tab
@@ -90,7 +89,7 @@ Item {
         }
     }
 
-    // On the right, like Windows 11: the details pane.
+    // Details pane toggle on the right.
     ToolButton {
         anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
         icon.name: "help-about"

@@ -1,18 +1,17 @@
 # Updates
 
 Design of Vela's updates in the desktop: Settings > System > Updates, the
-background check and the notification. It is the 0.1 release blocker in the
-[roadmap](roadmap.md), on top of the release channels of
-[release-channels.md](release-channels.md). This document comes before the
-code: decisions are made here, and the code follows them.
+background check and the notification, on top of the release channels of
+[release-channels.md](release-channels.md). It was a 0.1 release blocker in
+the [roadmap](roadmap.md). This document came before the code: the decisions
+were made here, and the code follows them. Configurable check intervals
+(#190) and recipe previews (#247) came after 0.1.
 
-> **Status:** U0 (this design), U1 (`vela-update`'s report), U2 (the
-> daemon), U3 (the Qt client), U4 (the Settings page), U5 (the shell's
-> notifications) and U6 (packaging and docs) are done; U7, real updates on
-> real systems, is done in containers, in a real session and against the
-> `v0.1.0` Beta release. See §11.
+> **Status:** Implemented. **Checked:** 20 November 2026, `215337ef`.
+>
+> **Remaining:** nothing. Stages U0–U7, including real updates on real systems, are in §11.
 
-## 1. What there is today
+## 1. What there was before (October 2026)
 
 - **`vela-update`** (`packaging/vela-update`) updates Vela from the command
   line. The installed package picks the channel: `vela` is Beta, `vela-git`
@@ -69,8 +68,9 @@ In 0.1:
 - the `vela-update` changes of §5.
 
 Not in 0.1: installing without a terminal, automatic installation, pausing
-updates, update history and rollback from the page (the cache keeps the
-last packages for rollback by hand), a "Terminal" entry in Default apps.
+updates, update history and rollback from the page (see the
+[rollback instructions](installation.md#integrity-of-downloaded-packages)),
+a "Terminal" entry in Default apps.
 
 ## 4. Decisions taken
 
@@ -79,7 +79,7 @@ last packages for rollback by hand), a "Terminal" entry in Default apps.
 | Where the logic lives | a session daemon, `vela-update-daemon`, serving `org.vela.Updates` | checks run while Settings is closed; one owner for state, schedule and the running update |
 | How the daemon is started | by the compositor, supervised, like `vela-bluetooth` | it lives exactly as long as the session; no unit files to install |
 | Install | always in a terminal | the password prompt and the build output are visible; no privileged helper to audit |
-| Which terminal | `xdg-terminal-exec`, else `VELA_TERMINAL`, else `konsole` | the freedesktop proposal, packaged by Arch, Fedora and Ubuntu; the rest as the shell does today |
+| Which terminal | the one Win+Enter opens ([keyboard](keyboard.md#11-the-terminal)): the choice in Settings, `VELA_TERMINAL`, then the system default through `xdg-terminal-exec` | the freedesktop proposal, packaged by Arch, Fedora and Ubuntu, with the user's choice first |
 | How the desktop follows an update | state files written by `vela-update` itself (§5.3) | they work for updates started by hand too, and survive the terminal |
 | JSON in C | `sd-json` from libsystemd (257 or later) | already a dependency; no new library |
 | Who notifies | the shell, when the daemon says so (§6.4) | notification texts are translated with Qt; the daemon has no translations |
@@ -117,7 +117,8 @@ outside this repository yet, so it is replaced, not kept beside 2.
 - `installed_package`: `vela`, `vela-git` or empty, whatever the channel
   checked: a channel transition shows what will be replaced.
 - `version`: Beta, the release; Experimental, the project version at that
-  commit (`CMakeLists.txt`). `tag` is empty for Experimental.
+  commit (`VELA_VERSION` in `packaging/versions.conf`; `project(VERSION)`
+  in `CMakeLists.txt` for revisions from before that file). `tag` is empty for Experimental.
 - `changes`: Experimental only, `[{commit, summary}]`, newest first, at
   most 100; `changes_total` counts them all. Empty when the installed
   commit is not an ancestor of the new one (another branch).
@@ -139,6 +140,104 @@ An install goes through `resolving` (fetch, select the revision),
 `downloading`, `verifying`, `building`, `installing` (the package manager,
 which may ask for the password). Beta skips `building`. Arch's local build
 installs from makepkg, so it goes from `building` straight to the end.
+
+### Package recipes shown during installation
+
+When installing (not during `--check`), `vela-update` prints the relevant
+packaging recipe **before** downloading/installing a prebuilt package or
+starting a local build. It identifies the selected Git commit, so the recipe
+matches the source revision chosen by `--branch`, `--commit`, or the Beta
+release tag:
+
+- **Arch/CachyOS**: `packaging/arch/PKGBUILD` on Experimental;
+  `packaging/arch/PKGBUILD.beta` on Beta.
+- **Fedora**: `packaging/fedora/vela.spec` on both channels.
+- **Ubuntu 26.10**: `packaging/ubuntu/build-depends` and the DEB/CPack
+  section of `CMakeLists.txt`. Ubuntu packages are built with CPack,
+  not with a Debian `debian/rules` recipe.
+
+Experimental reads from its cached Git mirror at the resolved commit. Beta
+retrieves the recipe directly from GitHub using the resolved release commit,
+so failure to retrieve this **informational** display does not block an
+otherwise valid signed update. Printing a recipe does **not** authenticate
+prebuilt binaries: checksum and Sigstore provenance verification remain
+mandatory, independent steps. Automatic checks and `--check --json` never
+print recipes; JSON stdout stays machine-readable.
+
+For interactive installs with `less` available, the selected recipe opens in a
+**read-only pager**, not in Vim or the user's `$EDITOR`. The updater displays
+instructions before opening it and in the pager's status line: scroll with
+arrow keys or PageUp/PageDown, then press **q** to close the preview and
+continue the update. The viewer runs in `LESSSECURE` mode (no shell escapes).
+For non-interactive runs, or if `less` is unavailable, the recipe is printed
+directly as before without waiting for input. No pager is opened for checks.
+
+### Parallel jobs for local builds
+
+Experimental local builds use the same number of parallel compile jobs on
+every distribution. `--jobs N` (1 to 9999) sets it. Otherwise `vela-update`
+uses one job per CPU reported by `nproc` and at most one job per GiB of
+available memory above 2 GiB. `nproc` counts CPU affinity and, in coreutils
+9.12 at least, cgroup CPU quotas. The updater ignores `OMP_NUM_THREADS` and
+`OMP_THREAD_LIMIT`, which `nproc` would otherwise obey. Available memory is
+`MemAvailable`, or the headroom under the tightest cgroup v2 `memory.max` if
+that is smaller, counting inactive file cache as free. That limit applies in
+containers and with systemd's `MemoryMax`, and `/proc/meminfo` does not show
+it. If the available memory is unknown, the updater uses at most two jobs. The
+build output states the number, and after a failed build the updater suggests
+half of it.
+
+The number reaches the build tool directly:
+
+- **Arch**: `CMAKE_BUILD_PARALLEL_LEVEL`, which takes precedence over `MAKEFLAGS`
+  in `cmake --build`. makepkg keeps `MAKEFLAGS` from the environment only
+  if its configuration does not set it. Before this change, the updater
+  exported only `MAKEFLAGS`, and only with `--jobs`. Stock Arch, whose
+  makepkg.conf leaves it unset, then built with one job by default. Where
+  makepkg.conf sets it, as on CachyOS, that value overrode `--jobs`. Every
+  PKGBUILD revision so far builds with `cmake --build`, so older selected
+  revisions follow the same value.
+- **Fedora**: `RPM_BUILD_NCPUS`, which `%cmake_build` passes to
+  `cmake --build` as `-j` (checked with rpm 6.1).
+- **Ubuntu**: `cmake --build --parallel`. The default used to be two jobs.
+
+Running makepkg or rpmbuild directly still follows the distribution's
+configuration and the user's: the PKGBUILDs and the RPM spec set no job count.
+The updater's value takes precedence over makepkg.conf because a `MAKEFLAGS`
+value written for other packages does not account for Vela's memory use. It
+also replaces `MAKEFLAGS` and `CMAKE_BUILD_PARALLEL_LEVEL` from the user's
+environment. `--jobs` remains the user's override. An alternative was to keep
+makepkg.conf's value when it sets one. That requires the updater to parse
+makepkg.conf, and the result would still lack a memory limit.
+
+The memory limit comes from a measurement made in December 2026 with GCC 16.2,
+RelWithDebInfo (`-O2 -g`) and 16 jobs. The largest translation unit,
+`shell/src/main.cpp`, peaked at 986 MiB RSS. The 90th percentile was 644 MiB
+and the largest link was 179 MiB. Link-time optimization, enabled by default in
+Arch's makepkg.conf, runs its own parallel link jobs that this limit does not
+cover. Issue #401 describes the serial build on stock Arch.
+
+### Build dependencies of local builds
+
+A local build installs only what the selected revision's recipe declares:
+makepkg `--syncdeps` for the PKGBUILD's `depends` and `makedepends`, `dnf
+builddep` for the spec's `BuildRequires`, and `packaging/ubuntu/build-depends`
+on Ubuntu. The recipe is therefore the whole list. A package that the build
+needs but the recipe omits breaks the update only on systems that lack it.
+Fedora ships `qt6waylandclient_metatypes.json` in `qt6-qtbase-private-devel`,
+and the spec lost that package with the private Qt imports in #395 (#426).
+
+CI's package jobs follow the same rule, so the omission fails in CI first.
+Before building a package, each job installs only what the recipe can't
+declare: Git for checkout, the package tools, ccache, and Ninja on Arch,
+where CI picks the generator. The Ubuntu job builds the DEB with
+`VELA_BUILD_TOOLS=OFF`, as `vela-update` does, and only afterwards installs
+the packages that its tests need, such as `qt6-base-private-dev`. The
+alternative was to keep hand-written lists in the workflows and compare them
+with the recipes. That still lets a package from a CI-only list mask a gap,
+as it did here. `packaging/tests/test_ci_workflows.py` rejects a package
+job that skips the recipe's installer, or that installs anything else
+except those tools before the package is built.
 
 ### 5.3 State files
 
@@ -320,11 +419,14 @@ Errors are `org.vela.Updates.Error.*`: `NotAllowed`, `Busy`, `InvalidArgs`,
 `NoTerminal`, `Failed`.
 
 **Who may call:** reading needs the same user. Methods also need a caller
-that is not sandboxed (Flatpak, Snap): a sandboxed app must not be able to
-open a terminal that asks for the user's password. Any unsandboxed process
-of the user can already run `vela-update` itself, so no more is checked.
-The caller check is the one of `vela-bluetooth` (docs/bluetooth.md §7.3),
-moved to a small shared library.
+that is not sandboxed (a Flatpak, or a strict or devmode Snap): a sandboxed
+app must not be able to open a terminal that asks for the user's password.
+Classic snaps aren't sandboxed, so they and the programs they start, such
+as a shell in the terminal of a classic-snap editor, may call. Any
+unsandboxed process of the user can already run `vela-update` itself, so no
+more is checked. The caller check is the one of `vela-bluetooth`
+(docs/bluetooth.md §7.3), moved to a small shared library; the sandbox
+detection is the compositor's (docs/security-model.md).
 
 ## 8. `common/updates`
 
@@ -380,6 +482,14 @@ Options:
   folder), branch or commit, "Install this revision".
 - The installed version and channel.
 
+Built with `VELA_BUILD_UPDATER=OFF`, for distributions where only the
+system updates Vela (NixOS, whose packages are read-only and declared in
+the system's configuration), the page has a single card: "Your system
+manages Vela's updates". It isn't the warning shown when the daemon
+should run and doesn't. The client (`Updates.managedBySystem`) never looks
+for the daemon, the compositor doesn't start one, and `VELA_UPDATE_DAEMON`
+still starts the one it names, for development.
+
 Settings > System links to it, and the search finds it. Opening the page
 counts as being told about the update (§6.4).
 
@@ -421,12 +531,16 @@ Experimental's version carries its commit, here and on the page
   broken daemon gets, from a fake daemon), the daemon leaving and coming
   back, the session bus by default.
 - **Page** (QML tests): every state of the top card, the channel
-  confirmation, the advanced options, no daemon.
+  confirmation, the advanced options, no daemon, updates managed by the
+  system.
 - **Shell** (`tests/updates`, the shell's `UpdateNotices` on the daemon):
   the notifications, once per version and across sessions, a newer one
   again, none when up to date, "Sign out" once, closed or clicked elsewhere.
 - **Compositor** (`compositor/tests/updates_start_test.c`): which daemon
-  it starts, if any.
+  it starts, if any, built with the updater and without it.
+- **Package jobs** (CI): every distribution builds its package from the
+  recipe's dependencies alone, as `vela-update` does (see "Build
+  dependencies of local builds").
 - **By hand**: a real Beta and a real Experimental update on Arch, Fedora
   44 and Ubuntu 26.10; closing the terminal halfway; signing out after.
 

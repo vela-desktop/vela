@@ -19,7 +19,9 @@ name: Build
 on:
   push:
     branches: [main, 'release/**']
-    tags: ['v0.*']
+    # rehearsal/v0.x.y runs the same Beta pipeline and publishes a draft
+    # (docs/release-automation.md §4).
+    tags: ['v0.*', 'rehearsal/v0.*']
   pull_request:
   workflow_dispatch:
 
@@ -33,7 +35,7 @@ permissions:
 
 env:
   DEPENDENCIES: >-
-    base-devel git cmake ccache shaderc vulkan-headers vulkan-icd-loader gtest python
+    base-devel git cmake ninja ccache shaderc vulkan-headers vulkan-icd-loader gtest python
     wayland wayland-protocols wlroots0.20 libxkbcommon pixman libinput libdrm
     mesa freetype2 harfbuzz fontconfig librsvg cairo zlib pam polkit
     qt6-base qt6-declarative qt6-svg qt6-wayland qt6-tools qt6-multimedia layer-shell-qt
@@ -41,61 +43,88 @@ env:
 
 jobs:
   changes:
-    name: Detect source changes
+    name: Check release tag and notes
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     outputs:
-      heavy: ${{ steps.detect.outputs.heavy }}
+      # The Beta version a v0.x.y or rehearsal/v0.x.y tag builds; empty for
+      # Experimental. Jobs read it instead of matching the ref themselves.
+      beta_version: ${{ steps.release.outputs.beta_version }}
+      # true for rehearsal/v0.x.y: the same jobs, but the release is a draft.
+      rehearsal: ${{ steps.release.outputs.rehearsal }}
+    steps:
+      - name: Derive the Beta version from a release or rehearsal tag
+        id: release
+        shell: bash
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          tag='' rehearsal=false
+          case "$REF" in
+            refs/tags/rehearsal/*) tag=${REF#refs/tags/rehearsal/} rehearsal=true ;;
+            refs/tags/*) tag=${REF#refs/tags/} ;;
+          esac
+          if [ -n "$tag" ] && [[ ! "$tag" =~ ^v0\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Not a numbered Beta tag: $REF"; exit 1
+          fi
+          echo "beta_version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "rehearsal=$rehearsal" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      # The notes come from CHANGELOG.md: stop before building a Beta that
+      # has none (scripts/release.py prepare writes the section).
+      - name: Check the Beta release notes
+        if: steps.release.outputs.beta_version != ''
+        env:
+          VERSION: ${{ steps.release.outputs.beta_version }}
+        run: python3 -I scripts/release-notes.py "$VERSION" --source-ref "$GITHUB_REF_NAME"
+
+  # On PRs and branch pushes, the tag check is skipped without using a runner.
+  # Override the implicit success() requirement only for that case.
+  packaging-tests:
+    needs: changes
+    if: &after-tag-check ${{ !cancelled() && (github.ref_type != 'tag' || needs.changes.result == 'success') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 3
-      - name: Skip costly jobs for documentation-only PRs
-        id: detect
+      - &sources
+        id: sources
         shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" != pull_request ]; then
-            echo 'heavy=true' >> "$GITHUB_OUTPUT"
-          elif ! git rev-parse 'HEAD^2' >/dev/null 2>&1; then
-            # Fail open for unexpected checkout topology: run all checks.
-            echo 'heavy=true' >> "$GITHUB_OUTPUT"
-          else
-            # Capture all changed paths; avoid grep -q / SIGPIPE with pipefail.
-            non_docs=$(git diff --name-only 'HEAD^1' 'HEAD^2' |
-                grep -Ev '^(docs/|README\.md$|CONTRIBUTING\.md$|SECURITY\.md$|.*\.md$)' || true)
-            if [ -n "$non_docs" ]; then
-              echo 'heavy=true' >> "$GITHUB_OUTPUT"
-            else
-              echo 'heavy=false' >> "$GITHUB_OUTPUT"
-            fi
-          fi
-
-  packaging-tests:
-    needs: changes
-    if: needs.changes.outputs.heavy == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        run: bash scripts/ci/source-changes.sh
+      - name: Set up minimum supported Python
+        if: steps.sources.outputs.heavy == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          persist-credentials: false
+          python-version: '3.13'
       - name: Validate standalone Sigstore verifier syntax
+        if: steps.sources.outputs.heavy == 'true'
         run: python3 -m py_compile packaging/verify-attestation.py packaging/vela-update-state
       - name: Private session lifecycle and isolation (CPU-only)
+        if: steps.sources.outputs.heavy == 'true'
         run: python3 -m unittest discover -s scripts/tests -p 'test_private_session.py' -v
       - name: Functional harness contracts (CPU-only)
+        if: steps.sources.outputs.heavy == 'true'
         run: PYTHONPATH=tests/functional python3 -m unittest discover -s tests/harness -p 'test_harness.py' -v
       - name: Updater and package source contracts (no network or credentials)
-        run: python3 -m unittest discover -s packaging/tests -v
+        if: steps.sources.outputs.heavy == 'true'
+        run: python3 scripts/ci/packaging-tests.py
       - name: Validate GPU functional test Python syntax (even without hardware)
+        if: steps.sources.outputs.heavy == 'true'
         run: python3 -m compileall -q tests/functional
       - name: Reporter evidence contracts (no GPU or running session)
+        if: steps.sources.outputs.heavy == 'true'
         run: PYTHONPATH=report python3 -m unittest discover -s report/tests -v
       - name: Recording timeline and promo contracts (no GPU needed)
+        if: steps.sources.outputs.heavy == 'true'
         run: python3 -m unittest discover -s scripts/tests -p 'test_record*.py' -v
       - name: Package script syntax
+        if: steps.sources.outputs.heavy == 'true'
         run: |
           sh -n packaging/vela-update packaging/vela-update-beta
           sh -n session/vela-session.in scripts/test-sharpness.sh
@@ -104,36 +133,44 @@ jobs:
   # Pin the official Arch x86_64 container manifest. All these jobs run
   # pacman -Syu, but cannot silently change their base image identity.
   # Refresh the digest intentionally when updating the builder environment.
-  # Independent of packaging contracts; both jobs still gate packaging.
+  # Independent of packaging contracts; both jobs gate Beta publication.
   build:
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: *after-tag-check
     runs-on: ubuntu-latest
     container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
     steps:
-      - name: Dependencies
-        run: pacman -Syu --noconfirm --needed $DEPENDENCIES xorg-server-xvfb xorg-xauth ttf-dejavu
-
+      - &arch-git
+        name: Install Git for checkout and path filtering
+        run: pacman -Syu --noconfirm --needed git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 3
+      - *sources
+      - name: Dependencies
+        if: steps.sources.outputs.heavy == 'true'
+        run: pacman -S --noconfirm --needed $DEPENDENCIES openssh xorg-server-xvfb xorg-xauth ttf-dejavu
 
       - name: ccache cache
+        if: steps.sources.outputs.heavy == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-${{ github.sha }}
-          restore-keys: ccache-
+          key: ccache-arch-relwithdebinfo-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: ccache-arch-relwithdebinfo-ninja-v2-
 
       - name: Configure
+        if: steps.sources.outputs.heavy == 'true'
         run: >-
-          cmake -B build -S .
+          cmake -B build -S . -G Ninja
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DVELA_BUILD_TOOLS=ON
 
       - name: Build
+        if: steps.sources.outputs.heavy == 'true'
         env:
           CCACHE_DIR: ${{ github.workspace }}/.ccache
           CCACHE_MAXSIZE: 500M
@@ -141,13 +178,17 @@ jobs:
           ccache --zero-stats
           cmake --build build -j "$(nproc)"
           ccache --show-stats
+          # Only a full build can detect omissions from partial Memcheck builds.
+          python3 scripts/ci-lanes.py check build --memcheck-targets
 
       - name: Tests
-        run: ctest --test-dir build --output-on-failure --parallel 2 -E '^packaging-update$'
+        if: steps.sources.outputs.heavy == 'true'
+        run: ctest --test-dir build --output-on-failure --parallel 4 -E '^packaging-update$'
 
       # Run the actual glyph shaders on CPU-only runners. Direct invocation
       # makes unavailable graphics (exit 77) fail here instead of silently skip.
       - name: Text rendering through Mesa RHI
+        if: steps.sources.outputs.heavy == 'true'
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           QT_QPA_PLATFORMTHEME: generic
@@ -156,7 +197,7 @@ jobs:
           xvfb-run -a python3 scripts/compare-text-rendering.py build/common/vela-text-rendering-test --output build/text-rendering-frames/comparison
 
       - name: Text rendering frames
-        if: always()
+        if: "always() && steps.sources.outputs.heavy == 'true'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: text-rendering-frames
@@ -165,15 +206,19 @@ jobs:
           retention-days: 7
 
       - name: Scripts
+        if: steps.sources.outputs.heavy == 'true'
         run: |
           for script in packaging/vela-update packaging/vela-update-beta session/vela-session-env scripts/*.sh; do
             sh -n "$script"
           done
 
-  # Package compilation is independent of the normal Arch test build. Both
-  # remain required for Beta publication, but can run concurrently on PRs.
+  # Package compilation can start alongside the test jobs. Beta publication
+  # waits for the packaging contracts, builds and clean-install smoke tests.
   package:
-    needs: packaging-tests
+    needs: changes
+    if: *after-tag-check
+    outputs:
+      heavy: ${{ steps.sources.outputs.heavy }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -182,43 +227,47 @@ jobs:
       artifact-metadata: write
     container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
     env:
+      VELA_BETA_VERSION: ${{ needs.changes.outputs.beta_version }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache-package
       CCACHE_MAXSIZE: 350M
     steps:
-      - name: Dependencies
-        run: |
-          pacman -Syu --noconfirm --needed $DEPENDENCIES
-          # makepkg runs unprivileged without --syncdeps: install only the
-          # additional *runtime* desktop packages needed by the PKGBUILD.
-          # cosign is a hard dependency of PKGBUILD.beta (tag builds only).
-          pacman -S --noconfirm --needed \
-            konsole breeze-icons xdg-desktop-portal xdg-desktop-portal-gtk \
-            xdg-desktop-portal-wlr xdg-utils xdg-terminal-exec cosign
-
+      - *arch-git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0 # the package version counts commits
+      - *sources
+      # Only the tools outside the PKGBUILD: Ninja is CI's generator choice
+      # (CMAKE_GENERATOR), the PKGBUILD uses make. makepkg --syncdeps installs
+      # its depends and makedepends, as vela-update does, so a dependency
+      # missing from the PKGBUILD fails here too (#426).
+      - name: Packaging tools
+        if: steps.sources.outputs.heavy == 'true'
+        run: pacman -S --noconfirm --needed base-devel ccache ninja
 
       - name: Restore Arch package compiler cache
+        if: steps.sources.outputs.heavy == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-package
-          key: ccache-arch-package-v1-${{ github.sha }}
-          restore-keys: |
-            ccache-arch-package-v1-
+          key: ccache-arch-package-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: ccache-arch-package-ninja-v2-
 
       # makepkg doesn't run as root: a dedicated user, which takes Vela from
       # this copy of the repository.
       - name: Package
+        if: steps.sources.outputs.heavy == 'true'
         run: |
           useradd -m builder
+          # makepkg --syncdeps installs the dependencies through sudo pacman.
+          echo 'builder ALL=(root) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/builder
+          chmod 440 /etc/sudoers.d/builder
           mkdir -p "$CCACHE_DIR"
           chown -R builder:builder "$CCACHE_DIR"
           cp -r packaging/arch /home/builder/pkgbuild
-          if [[ "$GITHUB_REF" == refs/tags/v0.* ]]; then
-            version="${GITHUB_REF_NAME#v}"
-            sed -n 's/^[[:space:]]*VERSION[[:space:]]*\([0-9.]*\).*/\1/p' CMakeLists.txt | grep -Fx "$version" || {
+          if [[ -n "$VELA_BETA_VERSION" ]]; then
+            version="$VELA_BETA_VERSION"
+            sed -n 's/^VELA_VERSION=\([0-9][0-9.]*\)$/\1/p' packaging/versions.conf | grep -Fx "$version" || {
               echo "::error::Release tag and project version differ"; exit 1;
             }
             cp packaging/arch/PKGBUILD.beta /home/builder/pkgbuild/PKGBUILD
@@ -234,26 +283,37 @@ jobs:
             "cd /home/builder/pkgbuild && \
             CCACHE_DIR=$CCACHE_DIR CCACHE_MAXSIZE=$CCACHE_MAXSIZE \
             CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            VELA_GIT_URL=file://$GITHUB_WORKSPACE#commit=$GITHUB_SHA VELA_RELEASE_VERSION=${GITHUB_REF_NAME#v} MAKEFLAGS=-j$(nproc) \
-            makepkg --noconfirm"
+            VELA_GIT_URL=file://$GITHUB_WORKSPACE#commit=$GITHUB_SHA VELA_RELEASE_VERSION=$VELA_BETA_VERSION MAKEFLAGS=-j$(nproc) \
+            CMAKE_GENERATOR=Ninja CMAKE_BUILD_PARALLEL_LEVEL=$(nproc) \
+            makepkg --syncdeps --noconfirm"
 
+      # The packaging-tests job has no makepkg: here the real makepkg and
+      # CMake must build with the job count vela-update exports (#401).
+      - name: Updater job count reaches a real makepkg build
+        if: steps.sources.outputs.heavy == 'true'
+        run: |
+          su -s /bin/bash builder -c \
+            "cd '$GITHUB_WORKSPACE/packaging/tests' && \
+            VELA_REQUIRE_MAKEPKG=1 PYTHONDONTWRITEBYTECODE=1 \
+            python3 -m unittest -v test_arch_build_parallelism"
 
       - name: Compiler cache statistics
-        if: always()
+        if: "always() && steps.sources.outputs.heavy == 'true'"
         run: |
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats
           fi
 
       - name: Assert exactly one package for this commit
+        if: steps.sources.outputs.heavy == 'true'
         shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob
           packages=(/home/builder/pkgbuild/vela-*.pkg.tar.zst)
           test "${#packages[@]}" -eq 1
-          if [[ "$GITHUB_REF" == refs/tags/v0.* ]]; then
-            [[ "${packages[0]##*/}" == "vela-${GITHUB_REF_NAME#v}-"* ]]
+          if [[ -n "$VELA_BETA_VERSION" ]]; then
+            [[ "${packages[0]##*/}" == "vela-$VELA_BETA_VERSION-"* ]]
           else
             [[ "${packages[0]}" == *".g${GITHUB_SHA:0:7}-"* ]]
           fi
@@ -263,12 +323,13 @@ jobs:
       # digest and the GitHub OIDC workflow/source identity.
       - name: Attest package build provenance
         # PR builds validate packaging, but only main/manual outputs are signed.
-        if: github.event_name != 'pull_request'
+        if: "github.event_name != 'pull_request' && steps.sources.outputs.heavy == 'true'"
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: /home/builder/pkgbuild/vela-*.pkg.tar.zst
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.sources.outputs.heavy == 'true'
         with:
           name: vela-git
           path: /home/builder/pkgbuild/vela-*.pkg.tar.zst
@@ -278,9 +339,12 @@ jobs:
   # Install and smoke-test the EXACT binary from the package job, not an
   # independently rebuilt package in another workflow. This gates release.
   package-smoke:
-    needs: package
+    needs: [changes, package]
+    if: ${{ !cancelled() && needs.package.result == 'success' && needs.package.outputs.heavy == 'true' }}
     runs-on: ubuntu-latest
     container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
+    env:
+      VELA_BETA_VERSION: ${{ needs.changes.outputs.beta_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -298,8 +362,8 @@ jobs:
           shopt -s nullglob
           packages=(dist/vela-*.pkg.tar.zst)
           test "${#packages[@]}" -eq 1
-          if [[ "$GITHUB_REF" == refs/tags/v0.* ]]; then
-            [[ "${packages[0]##*/}" == "vela-${GITHUB_REF_NAME#v}-"* ]]
+          if [[ -n "$VELA_BETA_VERSION" ]]; then
+            [[ "${packages[0]##*/}" == "vela-$VELA_BETA_VERSION-"* ]]
             # A clean container needs all required Beta updater dependencies.
             pacman -S --noconfirm --needed cosign
           else
@@ -307,9 +371,9 @@ jobs:
           fi
           pacman -U --noconfirm --needed "${packages[0]}"
           package=vela-git
-          if [[ "$GITHUB_REF" == refs/tags/v0.* ]]; then package=vela; fi
+          if [[ -n "$VELA_BETA_VERSION" ]]; then package=vela; fi
           VELA_PACKAGE_NAME="$package" bash scripts/ci-check-package.sh
-          if [[ "$GITHUB_REF" == refs/tags/v0.* ]]; then
+          if [[ -n "$VELA_BETA_VERSION" ]]; then
             # Exercise both directions of the actual pacman conflict transaction
             # with a disposable minimal vela-git fixture, then restore the
             # exact Beta binary being tested (never remove first).
@@ -348,28 +412,32 @@ jobs:
             rm -rf -- "$work"
           fi
 
-  # Fedora CTest suite is a reusable workflow: its result gates releases.
+  # Fedora CTest and updater integration tests gate releases.
   fedora-tests:
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: *after-tag-check
     uses: ./.github/workflows/fedora.yml
+    with:
+      updater_fixtures: true
+      beta_version: ${{ needs.changes.outputs.beta_version }}
     permissions:
       contents: read
 
   # Build native RPMs from the SAME revision as Arch for both supported Fedora releases.
   fedora-package:
-    needs: packaging-tests
-    strategy:
+    needs: changes
+    if: *after-tag-check
+    outputs:
+      heavy: ${{ steps.sources.outputs.heavy }}
+    strategy: &fedora44
       fail-fast: false
       matrix:
         include:
           - fedora: 44
             image: fedora@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80
             artifact: vela-fedora-rpm
-          - fedora: 45
-            image: fedora@sha256:aacbc26b38361ba0cb3d10f268da40b61b36aed6ed6fe5831a35871636bedb06
-            artifact: vela-fedora-45-rpm
     env:
+      VELA_BETA_VERSION: ${{ needs.changes.outputs.beta_version }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache-fedora-rpm
       CCACHE_MAXSIZE: 500M
     runs-on: ubuntu-latest
@@ -379,53 +447,55 @@ jobs:
       id-token: write
       attestations: write
       artifact-metadata: write
-    steps:
-      - name: Install RPM packaging dependencies
-        run: >-
-          dnf install -y
-          git rpm-build dnf5-plugins ccache cmake ninja-build gcc gcc-c++ pkgconf-pkg-config
-          glslc vulkan-headers vulkan-loader-devel
-          wayland-devel wayland-protocols-devel wlroots-devel
-          libxkbcommon-devel pixman-devel libinput-devel libdrm-devel
-          mesa-libgbm-devel freetype-devel harfbuzz-devel fontconfig-devel
-          librsvg2-devel cairo-devel zlib-devel pam-devel polkit-devel
-          qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel
-          qt6-qtsvg-devel qt6-qtwayland-devel qt6-qttools-devel
-          layer-shell-qt-devel python3 pipewire-devel wireplumber-devel systemd-devel
+    steps: &rpm-build
+      - name: Install Git for checkout and path filtering
+        run: dnf install -y git-core
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+      - *sources
+      # Only the tools outside the spec. "dnf builddep" in the build step then
+      # installs every BuildRequires, as vela-update does on a user's system,
+      # so a missing BuildRequires fails here too (#426).
+      - name: Install RPM packaging tools
+        if: steps.sources.outputs.heavy == 'true'
+        run: dnf install -y git rpm-build dnf5-plugins ccache
+
       - name: Restore Fedora RPM compiler cache
+        if: steps.sources.outputs.heavy == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-fedora-rpm
-          key: ccache-fedora${{ matrix.fedora }}-rpm-v1-${{ github.sha }}
-          restore-keys: ccache-fedora${{ matrix.fedora }}-rpm-v1-
+          key: ccache-fedora${{ matrix.fedora }}-rpm-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: ccache-fedora${{ matrix.fedora }}-rpm-ninja-v2-
       - name: Create exact-commit source archive
+        if: steps.sources.outputs.heavy == 'true'
         shell: bash
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           mkdir -p rpmbuild/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS}
           cp packaging/fedora/vela.spec rpmbuild/SPECS/vela.spec
-          version=$(sed -n 's/^[[:space:]]*VERSION[[:space:]]\([0-9][0-9.]*\).*/\1/p' CMakeLists.txt | head -n 1)
-          [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "::error::Invalid project VERSION: $version"; exit 1; }
-          if [[ "$GITHUB_REF" == refs/tags/v0.* ]]; then
-            test "$version" = "${GITHUB_REF_NAME#v}" || {
+          version=$(sed -n 's/^VELA_VERSION=\([0-9][0-9.]*\)$/\1/p' packaging/versions.conf | head -n 1)
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "::error::Invalid VELA_VERSION in packaging/versions.conf: $version"; exit 1; }
+          if [[ -n "$VELA_BETA_VERSION" ]]; then
+            test "$version" = "$VELA_BETA_VERSION" || {
               echo "::error::RPM source version differs from release tag"; exit 1;
             }
           fi
           echo "VELA_RPM_VERSION=$version" >> "$GITHUB_ENV"
           git archive --format=tar.gz --prefix="vela-$version/" HEAD > "rpmbuild/SOURCES/vela-$version.tar.gz"
       - name: Build RPM
+        if: steps.sources.outputs.heavy == 'true'
         shell: bash
         run: |
           set -euo pipefail
           # Exercise the actual spec with DNF5, not just an updater stub.
           dnf builddep -y --define "vela_version $VELA_RPM_VERSION" rpmbuild/SPECS/vela.spec
           channel=experimental
-          if [[ "$GITHUB_REF" == refs/tags/v0.* ]]; then channel=beta; fi
+          if [[ -n "$VELA_BETA_VERSION" ]]; then channel=beta; fi
+          ccache --zero-stats
           rpmbuild -bb rpmbuild/SPECS/vela.spec \
             --define "vela_channel $channel" \
             --define "_topdir $GITHUB_WORKSPACE/rpmbuild" \
@@ -436,10 +506,10 @@ jobs:
             --define "vela_ccache 1"
           shopt -s nullglob
           # Select the main package only; RPM also builds debuginfo/debugsource.
-          if [[ "$GITHUB_REF" == refs/tags/v0.* ]]; then
+          if [[ -n "$VELA_BETA_VERSION" ]]; then
             rpm_files=(rpmbuild/RPMS/x86_64/vela-[0-9]*.x86_64.rpm)
             test "${#rpm_files[@]}" -eq 1
-            [[ "${rpm_files[0]##*/}" == "vela-${GITHUB_REF_NAME#v}-"* ]]
+            [[ "${rpm_files[0]##*/}" == "vela-$VELA_BETA_VERSION-"* ]]
           else
             rpm_files=(rpmbuild/RPMS/x86_64/vela-git-[0-9]*.x86_64.rpm)
             test "${#rpm_files[@]}" -eq 1
@@ -449,16 +519,17 @@ jobs:
             echo "::error::RPM was not built for Fedora ${{ matrix.fedora }}"; exit 1;
           }
       - name: Fedora RPM ccache statistics
-        if: always()
+        if: "always() && steps.sources.outputs.heavy == 'true'"
         run: ccache --show-stats || true
       - name: Attest Fedora RPM provenance
-        if: github.event_name != 'pull_request'
+        if: "github.event_name != 'pull_request' && steps.sources.outputs.heavy == 'true'"
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             rpmbuild/RPMS/x86_64/vela-git-[0-9]*.x86_64.rpm
             rpmbuild/RPMS/x86_64/vela-[0-9]*.x86_64.rpm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.sources.outputs.heavy == 'true'
         with:
           name: ${{ matrix.artifact }}
           path: |
@@ -467,22 +538,41 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Install exactly the signed binary, not a second independently built RPM.
-  fedora-package-smoke:
-    needs: fedora-package
-    strategy:
+  fedora-package-45:
+    needs: changes
+    if: *after-tag-check
+    outputs:
+      heavy: ${{ steps.sources.outputs.heavy }}
+    strategy: &fedora45
       fail-fast: false
       matrix:
         include:
-          - fedora: 44
-            image: fedora@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80
-            artifact: vela-fedora-rpm
           - fedora: 45
             image: fedora@sha256:aacbc26b38361ba0cb3d10f268da40b61b36aed6ed6fe5831a35871636bedb06
             artifact: vela-fedora-45-rpm
+    env:
+      VELA_BETA_VERSION: ${{ needs.changes.outputs.beta_version }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache-fedora-rpm
+      CCACHE_MAXSIZE: 500M
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
-    steps:
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps: *rpm-build
+
+  # Install exactly the signed binary, not a second independently built RPM.
+  fedora-package-smoke:
+    needs: [changes, fedora-package]
+    if: ${{ !cancelled() && needs.fedora-package.result == 'success' && needs.fedora-package.outputs.heavy == 'true' }}
+    strategy: *fedora44
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    env:
+      VELA_BETA_VERSION: ${{ needs.changes.outputs.beta_version }}
+    steps: &rpm-smoke
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -498,46 +588,37 @@ jobs:
           rpms=(dist/vela-*.x86_64.rpm)
           test "${#rpms[@]}" -eq 1
           [[ "${rpms[0]}" == *".fc${{ matrix.fedora }}.x86_64.rpm" ]]
-          if [[ "$GITHUB_REF" == refs/tags/v0.* ]]; then
-            [[ "${rpms[0]##*/}" == "vela-${GITHUB_REF_NAME#v}-"* ]]
+          if [[ -n "$VELA_BETA_VERSION" ]]; then
+            [[ "${rpms[0]##*/}" == "vela-$VELA_BETA_VERSION-"* ]]
           else
             [[ "${rpms[0]}" == *".g${GITHUB_SHA:0:7}."* ]]
           fi
-          # Exercise the full local Git -> builddep -> rpmbuild -> DNF updater path
-          # against a tiny fixture before installing the actual Vela RPM.
-          dnf install -y git rpm-build dnf5-plugins
-          bash packaging/fedora/tests/ci-updater-local-build.sh
-          # The updater fixture performs several local RPM transactions.
-          # Refresh Fedora metadata before the real runtime dependency install:
-          # cached mirrors can reference packages already superseded (404).
-          dnf clean metadata
           # Use normal DNF defaults so recommended desktop/updater tools
           # are exercised along with the mandatory runtime dependencies.
           dnf --refresh install -y "${rpms[0]}"
-          # DNF installs the recommended portal integrations by default;
-          # unlike Arch, Fedora deliberately keeps them optional in the RPM.
+          # DNF installs the recommended GTK portal by default; the wlr capture
+          # backend must be available even when weak dependencies are disabled.
           rpm -q xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr
           test -f /usr/share/xdg-desktop-portal/vela-portals.conf
           grep -Fxq 'default=gtk;kde' /usr/share/xdg-desktop-portal/vela-portals.conf
           grep -Fxq 'org.freedesktop.impl.portal.ScreenCast=wlr' /usr/share/xdg-desktop-portal/vela-portals.conf
           grep -Fxq 'org.freedesktop.impl.portal.Screenshot=wlr' /usr/share/xdg-desktop-portal/vela-portals.conf
           package_name=vela-git
-          if [[ "$GITHUB_REF" == refs/tags/v0.* ]]; then package_name=vela; fi
+          if [[ -n "$VELA_BETA_VERSION" ]]; then package_name=vela; fi
           rpm -V "$package_name"
           if [[ "$package_name" == vela ]]; then other_package=vela-git; else other_package=vela; fi
           rpm -q --conflicts "$package_name" | grep -Fx "$other_package"
           installed_requires=$(rpm -q --requires "$package_name")
-          for dependency in git util-linux rpm dnf5; do
+          for dependency in git sudo util-linux rpm dnf5 breeze-icon-theme xdg-desktop-portal-wlr; do
             grep -Fx "$dependency" <<< "$installed_requires"
           done
-          for tool in git flock curl dnf rpmbuild python3; do
+          # The DNF fixture job exercises rpmbuild. Here, verify the package
+          # recommends the build toolchain for users who need a local build.
+          rpm -q --recommends "$package_name" | grep -Fx rpm-build
+          rpm -q --recommends "$package_name" | grep -Fx xdg-desktop-portal-gtk
+          for tool in git flock curl dnf python3; do
             command -v "$tool"
           done
-          # Validate local RPM install/upgrade/downgrade/reinstall with real DNF5.
-          dnf install -y rpm-build
-          if [[ "$GITHUB_REF" != refs/tags/v0.* ]]; then
-            bash packaging/fedora/tests/ci-dnf-transactions.sh
-          fi
           for name in vela-compositor vela-session vela-shell vela-settings vela-files vela-lock vela-update vela-report; do
             command -v "$name"
           done
@@ -546,7 +627,7 @@ jobs:
           test -f /etc/xdg/xdg-desktop-portal-wlr/Vela
           test -f /usr/lib/udev/rules.d/70-vela-i2c.rules
           test -f /usr/lib/modules-load.d/vela-i2c.conf
-          for helper in vela-bluetooth vela-brightness vela-polkit-agent vela-polkit-prompt vela-report-gui vela-session-env vela-update-daemon; do
+          for helper in vela-bluetooth vela-brightness vela-login-watch vela-polkit-agent vela-polkit-prompt vela-report-gui vela-session-env vela-update-daemon; do
             test -x "/usr/libexec/vela/$helper"
           done
           # Without sd-bus the helper builds, but can't change a laptop's backlight.
@@ -569,21 +650,76 @@ jobs:
           test -x /usr/libexec/vela/vela-update-state
           sh -n /usr/bin/vela-update
 
+  fedora-package-smoke-45:
+    needs: [changes, fedora-package-45]
+    if: ${{ !cancelled() && needs.fedora-package-45.result == 'success' && needs.fedora-package-45.outputs.heavy == 'true' }}
+    strategy: *fedora45
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    env:
+      VELA_BETA_VERSION: ${{ needs.changes.outputs.beta_version }}
+    steps: *rpm-smoke
+
   # The exact Ubuntu Beta DEB must pass its clean-install smoke test.
   ubuntu-beta:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v0.')
+    needs: changes
+    if: github.event_name == 'push' && needs.changes.outputs.beta_version != ''
     uses: ./.github/workflows/ubuntu.yml
+    with:
+      beta_version: ${{ needs.changes.outputs.beta_version }}
     permissions:
       contents: read
       id-token: write
       attestations: write
       artifact-metadata: write
 
+  # Upgrade from the previous published Beta to the exact packages built
+  # above, with each distribution's package manager, before anything is
+  # published (docs/release-automation.md §5, R2).
+  beta-upgrade:
+    name: Upgrade from the previous Beta (${{ matrix.distro }})
+    needs: [changes, package, fedora-package, fedora-package-45, ubuntu-beta]
+    if: github.event_name == 'push' && needs.changes.outputs.beta_version != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: arch
+            image: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
+            artifact: vela-git
+          - distro: fedora-44
+            image: fedora@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80
+            artifact: vela-fedora-rpm
+          - distro: fedora-45
+            image: fedora@sha256:aacbc26b38361ba0cb3d10f268da40b61b36aed6ed6fe5831a35871636bedb06
+            artifact: vela-fedora-45-rpm
+          - distro: ubuntu
+            image: ubuntu:26.10
+            artifact: vela-ubuntu-26.10-deb
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist
+      - name: Install the tools
+        run: sh scripts/ci-beta-upgrade-tools.sh
+      - name: Upgrade with the native package manager
+        env:
+          VERSION: ${{ needs.changes.outputs.beta_version }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci-beta-upgrade.py packages --version "$VERSION" --candidate dist
+
   # Only version tags publish official Beta binaries. Ordinary pushes to
   # main keep ephemeral Experimental build artifacts without GitHub Releases.
   publish-beta:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v0.')
-    needs: [build, package, package-smoke, fedora-tests, fedora-package, fedora-package-smoke, ubuntu-beta]
+    if: github.event_name == 'push' && needs.changes.outputs.beta_version != ''
+    needs: [changes, build, packaging-tests, package, package-smoke, fedora-tests, fedora-package, fedora-package-smoke, fedora-package-45, fedora-package-smoke-45, ubuntu-beta, beta-upgrade]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -608,15 +744,27 @@ jobs:
         with:
           name: vela-ubuntu-26.10-deb
           path: dist
+      - name: Write the release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ needs.changes.outputs.beta_version }}
+        run: python3 -I scripts/release-notes.py "$VERSION" --source-ref "$GITHUB_REF_NAME" > release-notes.txt
       - name: Publish signed Beta release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v0\.[0-9]+\.[0-9]+$ ]] || {
+          # A rehearsal tag publishes the same assets as a draft, which the
+          # updater never sees and which can be deleted with its tag
+          # (docs/release-automation.md §4).
+          case "$GITHUB_REF_NAME" in
+            rehearsal/*) tag=${GITHUB_REF_NAME#rehearsal/} draft=true ;;
+            *) tag=$GITHUB_REF_NAME draft=false ;;
+          esac
+          [[ "$tag" =~ ^v0\.[0-9]+\.[0-9]+$ ]] || {
             echo "::error::Only numbered v0.x.y Beta tags can publish"; exit 1;
           }
+          version=${tag#v}
           cd dist
           shopt -s nullglob
           packages=(vela-[0-9]*.pkg.tar.zst)
@@ -649,7 +797,7 @@ jobs:
           # Reruns must never overwrite already-published release bytes.
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --json isPrerelease --jq '.isPrerelease' | grep -Fxq true
+              --json isDraft --jq '.isDraft' | grep -Fxq "$draft"
             for asset in "${packages[0]}" "${fedora44_packages[0]}" "${fedora45_packages[0]}" "${ubuntu_packages[0]}" \
                          SHA256SUMS SHA256SUMS-fedora SHA256SUMS-fedora-45 SHA256SUMS-ubuntu; do
               gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
@@ -663,10 +811,33 @@ jobs:
             done
             echo ":: Existing release matches verified packages; keeping it unchanged"
           else
-            gh release create "$GITHUB_REF_NAME" "${packages[0]}" SHA256SUMS \
-              "${fedora44_packages[0]}" SHA256SUMS-fedora \
-              "${fedora45_packages[0]}" SHA256SUMS-fedora-45 \
-              "${ubuntu_packages[0]}" SHA256SUMS-ubuntu \
-              --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-              --title "Vela ${GITHUB_REF_NAME#v} Beta" --generate-notes
+            assets=("${packages[0]}" SHA256SUMS
+                    "${fedora44_packages[0]}" SHA256SUMS-fedora
+                    "${fedora45_packages[0]}" SHA256SUMS-fedora-45
+                    "${ubuntu_packages[0]}" SHA256SUMS-ubuntu)
+            if [ "$draft" = true ]; then
+              # The same notes, to read before tagging, under a warning.
+              { printf 'Rehearsal of v%s on %s. Not a release: delete it with scripts/release.py clean %s.\n\n' \
+                  "$version" "$GITHUB_SHA" "$version"
+                cat ../release-notes.txt; } > ../rehearsal-notes.txt
+              gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+                --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease=false \
+                --title "Rehearsal of Vela $version Beta" --notes-file ../rehearsal-notes.txt
+            else
+              gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+                --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease=false \
+                --title "Vela $version Beta" --notes-file ../release-notes.txt
+            fi
           fi
+
+  # Once a real Beta is published, its users' path: the previous Beta's
+  # updater checks it unless a newer Beta is already published.
+  # A rehearsal's draft can't be read by an updater.
+  beta-update-check:
+    needs: [changes, publish-beta]
+    if: needs.changes.outputs.beta_version != '' && needs.changes.outputs.rehearsal == 'false'
+    uses: ./.github/workflows/beta-update-check.yml
+    with:
+      version: ${{ needs.changes.outputs.beta_version }}
+    permissions:
+      contents: read

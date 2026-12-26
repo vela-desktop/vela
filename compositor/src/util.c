@@ -43,7 +43,7 @@ bool vela_env_off(const char *name)
 bool vela_env_one(const char *name)
 {
     const char *value = getenv(name);
-    return value && *value == '1';
+    return value && strcmp(value, "1") == 0;
 }
 
 int vela_env_int(const char *name, int fallback)

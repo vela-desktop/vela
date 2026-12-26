@@ -36,13 +36,23 @@ bool vela_is_internal_panel(const char *name)
     return starts_with(name, "eDP") || starts_with(name, "LVDS") || starts_with(name, "DSI");
 }
 
+static float parse_scale(const char *text)
+{
+    char *end = NULL;
+    float scale = strtof(text, &end);
+    if (end == text || !isfinite(scale) || scale < 0.25f || scale > 16.0f) {
+        return 0.0f;
+    }
+    return scale;
+}
+
 float vela_requested_scale(const char *value, const char *name)
 {
     if (!value || !*value) {
         return 0.0f;
     }
     if (!strchr(value, '=')) {
-        return strtof(value, NULL);
+        return parse_scale(value);
     }
     size_t name_length = strlen(name);
     for (const char *item = value; *item;) {
@@ -52,7 +62,7 @@ float vela_requested_scale(const char *value, const char *name)
         }
         const char *eq = memchr(item, '=', (size_t)(end - item));
         if (eq && (size_t)(eq - item) == name_length && memcmp(item, name, name_length) == 0) {
-            return strtof(eq + 1, NULL);
+            return parse_scale(eq + 1);
         }
         item = *end ? end + 1 : end;
     }
@@ -100,6 +110,32 @@ struct vela_axis vela_place_axis(int start, int size, int screen, double scale, 
     return (struct vela_axis) { start / scale, below };
 }
 
+static bool fits_exactly(int pixels, double scale)
+{
+    struct vela_axis axis = vela_place_axis(0, pixels, pixels, scale, false, false);
+    return vela_buffer_pixels(axis.size, scale) == pixels;
+}
+
+int vela_snap_edge(int pixels, int twelfth, double scale)
+{
+    int edge = (int)lround(pixels * (double)twelfth / 12.0);
+    if (twelfth != 6 || edge + 1 >= lround(pixels * 7.0 / 12.0)) {
+        return edge; // Keep the other grid lines and never collapse the next cell.
+    }
+
+    // At 175%, 960 + 960 needs two 961-pixel buffers, but 961 + 959
+    // fits exactly. Prefer the normal midpoint, then try one pixel more
+    // on the first side. Moving the other way only swaps the two sizes
+    // (the original pair for odd widths, the adjusted pair for even ones).
+    if (fits_exactly(edge, scale) && fits_exactly(pixels - edge, scale)) {
+        return edge;
+    }
+    if (fits_exactly(edge + 1, scale) && fits_exactly(pixels - edge - 1, scale)) {
+        return edge + 1;
+    }
+    return edge;
+}
+
 int vela_physical_edge(int logical, int full_start, int full_end, int pixels, double scale)
 {
     if (logical <= full_start) {
@@ -111,14 +147,44 @@ int vela_physical_edge(int logical, int full_start, int full_end, int pixels, do
     return (int)lround((logical - full_start) * scale);
 }
 
+// Halves up, on both sides of 0: lround rounds -1.5 to -2 but 1.5 to 2, so a
+// rectangle moved by whole pixels across the output's edge would land a pixel
+// off (or change size).
+static int round_edge(double value)
+{
+    return (int)floor(value + 0.5);
+}
+
 struct vela_pixel_box vela_edges_to_pixels(double x, double y, double width, double height, double origin_x,
     double origin_y, double scale)
 {
-    int x1 = (int)lround((x - origin_x) * scale);
-    int y1 = (int)lround((y - origin_y) * scale);
-    int x2 = (int)lround((x + width - origin_x) * scale);
-    int y2 = (int)lround((y + height - origin_y) * scale);
+    int x1 = round_edge((x - origin_x) * scale);
+    int y1 = round_edge((y - origin_y) * scale);
+    int x2 = round_edge((x + width - origin_x) * scale);
+    int y2 = round_edge((y + height - origin_y) * scale);
     return (struct vela_pixel_box) { x1, y1, x2 - x1, y2 - y1 };
+}
+
+bool vela_crop_box(struct vela_pixel_box *box, struct vela_fbox *src, const struct vela_pixel_box *clip)
+{
+    if (box->width <= 0 || box->height <= 0) {
+        return false;
+    }
+    int x1 = box->x > clip->x ? box->x : clip->x;
+    int y1 = box->y > clip->y ? box->y : clip->y;
+    int x2 = box->x + box->width < clip->x + clip->width ? box->x + box->width : clip->x + clip->width;
+    int y2 = box->y + box->height < clip->y + clip->height ? box->y + box->height : clip->y + clip->height;
+    if (x2 <= x1 || y2 <= y1) {
+        return false;
+    }
+    double per_x = src->width / box->width; // buffer units per pixel
+    double per_y = src->height / box->height;
+    src->x += (x1 - box->x) * per_x;
+    src->y += (y1 - box->y) * per_y;
+    src->width = (x2 - x1) * per_x;
+    src->height = (y2 - y1) * per_y;
+    *box = (struct vela_pixel_box) { x1, y1, x2 - x1, y2 - y1 };
+    return true;
 }
 
 bool vela_buffer_matches_area(double src_x, double src_y, double buffer_width, double buffer_height, double width,
@@ -127,6 +193,17 @@ bool vela_buffer_matches_area(double src_x, double src_y, double buffer_width, d
     bool whole = src_x == floor(src_x) && src_y == floor(src_y) && buffer_width == floor(buffer_width)
         && buffer_height == floor(buffer_height);
     return whole && fabs(buffer_width - width * scale) < 1.0 && fabs(buffer_height - height * scale) < 1.0;
+}
+
+int vela_whole_pixel_units(float scale)
+{
+    for (int units = 1; units <= 64; ++units) {
+        double pixels = units * (double)scale; // exact: a float times a small integer
+        if (pixels > 0.0 && pixels == floor(pixels)) {
+            return units;
+        }
+    }
+    return 0;
 }
 
 bool vela_one_to_one(double src_x, double src_y, double src_width, double src_height, int box_width,

@@ -1,0 +1,11 @@
+[Icon Theme]
+Inherits=vela,../escape,hicolor,vela
+Directories=../bad,huge,neg,missing
+
+[huge]
+Size=99999999999999999999
+Type=Fixed
+
+[neg]
+Size=-2147483648
+Type=Threshold

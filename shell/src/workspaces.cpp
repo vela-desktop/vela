@@ -3,13 +3,12 @@
 
 #include "workspaces.h"
 
+#include "compositorsocket.h"
 #include "shellcontroller.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLocalSocket>
-#include <QStandardPaths>
 
 Workspaces::Workspaces(QObject* parent)
     : QObject(parent)
@@ -19,22 +18,7 @@ Workspaces::Workspaces(QObject* parent)
 
 void Workspaces::query()
 {
-    const QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    const QString display = qEnvironmentVariable("WAYLAND_DISPLAY", QStringLiteral("wayland-0"));
-    QLocalSocket socket;
-    socket.connectToServer(runtimeDir + QStringLiteral("/vela-") + display + QStringLiteral(".sock"));
-    if (!socket.waitForConnected(200)) {
-        return;
-    }
-    socket.write("workspaces\n");
-    if (!socket.waitForBytesWritten(200)) {
-        return;
-    }
-    QByteArray reply;
-    while (!reply.contains('\n') && socket.waitForReadyRead(200)) {
-        reply += socket.readAll();
-    }
-    update(reply.trimmed());
+    update(compositor::ask("workspaces", 200));
 }
 
 void Workspaces::update(const QByteArray& json)
@@ -49,6 +33,11 @@ void Workspaces::update(const QByteArray& json)
         m_names << name.toString();
     }
     m_windows = state[QStringLiteral("windows")].toObject().toVariantMap();
+    m_outputs = state[QStringLiteral("outputs")].toObject().toVariantMap();
+    m_attention.clear();
+    for (const QJsonValue& id : state[QStringLiteral("attention")].toArray()) {
+        m_attention.insert(id.toString());
+    }
     m_stickyApps.clear();
     for (const QJsonValue& app : state[QStringLiteral("stickyApps")].toArray()) {
         m_stickyApps << app.toString();
@@ -108,3 +97,5 @@ void Workspaces::setAppSticky(const QString& window, bool on)
 {
     ShellController::sendToCompositor("window " + window.toLatin1() + (on ? " app-sticky" : " app-unsticky"));
 }
+
+#include "moc_workspaces.cpp"

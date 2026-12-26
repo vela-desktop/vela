@@ -3,8 +3,7 @@
 
 #include "processlaunch.h"
 #include "systemactions.h"
-#include "appmodel.h"
-#include "mimeapps.h"
+#include "applicationpaths.h"
 #include "velatool.h"
 
 #include <QCoreApplication>
@@ -14,10 +13,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
-#include <QMimeDatabase>
 #include <QProcess>
-#include <QSettings>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QUrl>
 #include <QtDebug>
 
@@ -203,18 +201,12 @@ QString SystemActions::command(const QString& name) const
     if (name == QLatin1String("settings")) {
         return first({ { "systemsettings", "systemsettings" }, { "gnome-control-center", "gnome-control-center" } });
     }
-    if (name == QLatin1String("system") || name == QLatin1String("computer")) {
-        return first({ { "kinfocenter", "kinfocenter" } });
-    }
-    if (name == QLatin1String("devices")) {
+    if (name == QLatin1String("system")) {
         return first({ { "kinfocenter", "kinfocenter" } });
     }
     if (name == QLatin1String("network")) {
         return first({ { "kcm_networkmanagement", "kcmshell6 kcm_networkmanagement" },
             { "nm-connection-editor", "nm-connection-editor" } });
-    }
-    if (name == QLatin1String("disks")) {
-        return first({ { "partitionmanager", "partitionmanager" }, { "gnome-disks", "gnome-disks" } });
     }
     if (name == QLatin1String("power") || name == QLatin1String("mobility")) {
         return first({ { "kcm_powerdevilprofilesconfig", "kcmshell6 kcm_powerdevilprofilesconfig" } });
@@ -248,9 +240,155 @@ bool SystemActions::trigger(const QString& name) const
     return !cmd.isEmpty() && spawn(cmd);
 }
 
+bool SystemActions::openSettingsPage(const QString& page) const
+{
+    const QString program = velaSettings();
+    if (program.isEmpty()) {
+        return false;
+    }
+    qInfo("vela-shell: opening Settings at %s", qPrintable(page));
+    return vela::process::startDetached(program, { QStringLiteral("--page"), page }, QDir::homePath());
+}
+
+bool SystemActions::hasVelaSettings() const
+{
+    return !velaSettings().isEmpty();
+}
+
+bool SystemActions::openReport(const QStringList& arguments)
+{
+    const QString program = velaTool(QStringLiteral("vela-report"), QStringLiteral("report"));
+    if (program.isEmpty()) {
+        return false;
+    }
+    QStringList window = arguments;
+    if (!window.contains(QLatin1String("--gui"))) {
+        window.prepend(QStringLiteral("--gui"));
+    }
+    // The launcher starts even where its window can't (no helper, no
+    // display) and only says so on stderr: ask it first, in the background.
+    auto* probe = new vela::process::ExternalProcess(this);
+    probe->setProgram(program);
+    probe->setArguments({ QStringLiteral("--gui"), QStringLiteral("--probe") });
+    probe->setWorkingDirectory(QDir::homePath());
+    probe->setStandardOutputFile(QProcess::nullDevice());
+    probe->setStandardErrorFile(QProcess::nullDevice());
+    const auto failed = [this, probe] {
+        probe->deleteLater();
+        qWarning("vela-shell: Vela Report can't open its window");
+        Q_EMIT reportFailed();
+    };
+    connect(probe, &QProcess::finished, this, [probe, program, window, failed](int code, QProcess::ExitStatus status) {
+        if (status != QProcess::NormalExit || code != 0) {
+            failed();
+            return;
+        }
+        probe->deleteLater();
+        qInfo("vela-shell: opening Vela Report");
+        if (!vela::process::startDetached(program, window, QDir::homePath())) {
+            failed();
+        }
+    });
+    connect(probe, &QProcess::errorOccurred, this, [failed](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            failed();
+        }
+    });
+    // Its own probe has 10 s; a launcher stuck past that is killed (finished).
+    QTimer::singleShot(20000, probe, [probe] { probe->kill(); });
+    probe->start();
+    return true;
+}
+
+bool SystemActions::hasReport() const
+{
+    return !velaTool(QStringLiteral("vela-report"), QStringLiteral("report")).isEmpty();
+}
+
+namespace {
+
+// A folder's shortcut: the xdg user directory, if it is there.
+QString shortcutFolder(const QString& id)
+{
+    static const QHash<QString, QStandardPaths::StandardLocation> locations {
+        { QStringLiteral("documents"), QStandardPaths::DocumentsLocation },
+        { QStringLiteral("downloads"), QStandardPaths::DownloadLocation },
+        { QStringLiteral("pictures"), QStandardPaths::PicturesLocation },
+        { QStringLiteral("music"), QStandardPaths::MusicLocation },
+        { QStringLiteral("videos"), QStandardPaths::MoviesLocation },
+        { QStringLiteral("home"), QStandardPaths::HomeLocation },
+    };
+    QString folder;
+    if (const auto it = locations.constFind(id); it != locations.cend()) {
+        folder = QStandardPaths::writableLocation(*it);
+        // A user directory set to the home folder isn't one of its own.
+        if (id != QLatin1String("home") && QDir(folder) == QDir::home()) {
+            return {};
+        }
+    } else if (id == QLatin1String("trash")) {
+        folder = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/Trash/files");
+        QDir().mkpath(folder); // an empty Recycle Bin still opens
+    }
+    return QFileInfo(folder).isDir() ? folder : QString();
+}
+
+} // namespace
+
+QVariantMap SystemActions::startShortcut(const QString& id) const
+{
+    struct Known {
+        const char* id;
+        const char* name;
+        const char* icon;
+    };
+    static const Known known[] = {
+        { "settings", QT_TRANSLATE_NOOP("StartShortcuts", "Settings"), "preferences-system" },
+        { "files", QT_TRANSLATE_NOOP("StartShortcuts", "Files"), "system-file-manager" },
+        { "documents", QT_TRANSLATE_NOOP("StartShortcuts", "Documents"), "folder-documents" },
+        { "downloads", QT_TRANSLATE_NOOP("StartShortcuts", "Downloads"), "folder-download" },
+        { "pictures", QT_TRANSLATE_NOOP("StartShortcuts", "Pictures"), "folder-pictures" },
+        { "music", QT_TRANSLATE_NOOP("StartShortcuts", "Music"), "folder-music" },
+        { "videos", QT_TRANSLATE_NOOP("StartShortcuts", "Videos"), "folder-videos" },
+        { "home", QT_TRANSLATE_NOOP("StartShortcuts", "Home folder"), "user-home" },
+        { "trash", QT_TRANSLATE_NOOP("StartShortcuts", "Recycle Bin"), "user-trash" },
+    };
+    for (const Known& k : known) {
+        if (id != QLatin1String(k.id)) {
+            continue;
+        }
+        const bool there = id == QLatin1String("settings") ? available(QStringLiteral("settings"))
+            : id == QLatin1String("files")                 ? !velaFilesExecutable().isEmpty()
+                                                           : !shortcutFolder(id).isEmpty();
+        if (!there) {
+            return {};
+        }
+        return { { QStringLiteral("name"), QCoreApplication::translate("StartShortcuts", k.name) },
+            { QStringLiteral("icon"), QString::fromLatin1(k.icon) } };
+    }
+    return {};
+}
+
+bool SystemActions::openStartShortcut(const QString& id) const
+{
+    if (id == QLatin1String("settings") || id == QLatin1String("files")) {
+        return trigger(id);
+    }
+    const QString folder = shortcutFolder(id);
+    if (folder.isEmpty()) {
+        return false;
+    }
+    // In Vela Files, else in the default file manager.
+    const QString files = velaFilesExecutable();
+    return files.isEmpty() ? vela::process::startDetached(QStringLiteral("xdg-open"), { folder })
+                           : vela::process::startDetached(files, { folder }, QDir::homePath());
+}
+
 bool SystemActions::isLaptop() const
 {
-    const QDir supplies(QStringLiteral("/sys/class/power_supply"));
+    // VELA_POWER_SUPPLY: another directory, the functional tests' empty one,
+    // so the menu is the same on a laptop running them.
+    const QString custom = qEnvironmentVariable("VELA_POWER_SUPPLY");
+    const QDir supplies(custom.isEmpty() ? QStringLiteral("/sys/class/power_supply") : custom);
     for (const QString& entry : supplies.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         const auto read = [&](const char* file) {
             QFile f(supplies.filePath(entry) + u'/' + QLatin1String(file));
@@ -262,64 +400,6 @@ bool SystemActions::isLaptop() const
         }
     }
     return false;
-}
-
-bool SystemActions::run(const QString& input)
-{
-    return runOnScreen(input, {});
-}
-
-/** Dispatch a file, URL or command and associate its launch with the requested output. */
-bool SystemActions::runOnScreen(const QString& input, const QString& screen)
-{
-    const QString text = input.trimmed();
-    if (text.isEmpty()) {
-        return false;
-    }
-    // Handle folders locally; xdg-open must never choose a browser for them.
-    const QString expanded = text.startsWith(u'~') ? QDir::homePath() + text.mid(1) : text;
-    const QFileInfo info(expanded);
-    bool ok = false;
-    if (info.isDir()) {
-        const QString files = velaFilesExecutable();
-        ok = !files.isEmpty() && vela::process::startDetached(files, { info.absoluteFilePath() });
-    } else if (info.isFile()) {
-        const QString mime = QMimeDatabase().mimeTypeForFile(info).name();
-        const QString id = MimeApps::defaultFor(mime);
-        if (m_apps && !id.isEmpty() && m_apps->launchWithFile(id, QUrl::fromLocalFile(info.absoluteFilePath()).toString())) {
-            ok = true;
-        } else {
-            if (screen.isEmpty()) emit chooseAppRequested(info.absoluteFilePath());
-            else emit chooseAppOnScreenRequested(info.absoluteFilePath(), screen);
-            ok = true;
-        }
-    } else if (text.contains(QLatin1String("://"))) {
-        const QUrl url(text);
-        if (url.scheme() == QLatin1String("http") || url.scheme() == QLatin1String("https"))
-            ok = vela::process::startDetached(QStringLiteral("xdg-open"), { text });
-        else if (url.isLocalFile()) {
-            const QFileInfo local(url.toLocalFile());
-            if (local.isDir()) {
-                const QString files = velaFilesExecutable();
-                ok = !files.isEmpty() && vela::process::startDetached(files, { local.absoluteFilePath() });
-            }
-        }
-    } else {
-        ok = spawn(text);
-    }
-    if (ok) {
-        QSettings settings;
-        QStringList history = settings.value(QStringLiteral("run/history")).toStringList();
-        history.removeAll(text);
-        history.prepend(text);
-        settings.setValue(QStringLiteral("run/history"), history.mid(0, 26));
-    }
-    return ok;
-}
-
-QStringList SystemActions::runHistory() const
-{
-    return QSettings().value(QStringLiteral("run/history")).toStringList();
 }
 
 /** Reveal a local item in Files or delegate selection to the standard file-manager API. */
@@ -371,10 +451,41 @@ QString uninstallCommand(const QString& desktopFile)
     if (desktopFile.isEmpty()) {
         return {};
     }
-    // Flatpak apps: .../flatpak/exports/share/applications/<id>.desktop
-    if (desktopFile.contains(QLatin1String("/flatpak/exports/")) && has(QStringLiteral("flatpak"))) {
-        const QString id = QFileInfo(desktopFile).completeBaseName();
-        return QStringLiteral("flatpak uninstall ") + quote(id);
+    // Installation directories can have any name. Keep the scope of the
+    // selected launcher when both installations contain the same app.
+    const QFileInfo entry(desktopFile);
+    const QString directory = entry.path();
+    const QString suffix = QStringLiteral("/exports/share/applications");
+    if (directory.endsWith(suffix)) {
+        const QString data = directory.chopped(QLatin1String("/applications").size());
+        const QString userData = vela::flatpakUserDataLocation();
+        const QString systemData = vela::flatpakSystemDataLocation();
+        bool user = data == userData;
+        bool system = data == systemData;
+        // XDG_DATA_DIRS can name the same installation through a symlink.
+        // Prefer an exact match, even if the export has just disappeared.
+        if (!user && !system) {
+            const QString canonical = QFileInfo(data).canonicalFilePath();
+            if (!canonical.isEmpty()) {
+                user = !userData.isEmpty() && canonical == QFileInfo(userData).canonicalFilePath();
+                system = !systemData.isEmpty() && canonical == QFileInfo(systemData).canonicalFilePath();
+            }
+        }
+        // Other installations listed in XDG_DATA_DIRS have the same export
+        // links. The app ID can differ from a secondary launcher's name.
+        const QString prefix = directory.chopped(suffix.size()) + QStringLiteral("/app/");
+        const QString target = entry.symLinkTarget();
+        const QString linkedId = target.mid(prefix.size()).section(u'/', 0, 0);
+        const QString exported = QStringLiteral("/current/active/export/share/applications/") + entry.fileName();
+        const bool linked = target == prefix + linkedId + exported;
+        if (user || system || linked) {
+            const QString id = linked ? linkedId : entry.completeBaseName();
+            if (id.isEmpty() || id.startsWith(u'-') || !has(QStringLiteral("flatpak"))) {
+                return {};
+            }
+            const QString scope = user ? QStringLiteral("--user ") : system ? QStringLiteral("--system ") : QString();
+            return QStringLiteral("flatpak uninstall --app ") + scope + quote(id);
+        }
     }
     if (has(QStringLiteral("plasma-discover"))) {
         return {}; // Discover is used, see uninstall()
@@ -401,7 +512,7 @@ QString uninstallCommand(const QString& desktopFile)
 bool SystemActions::canUninstall(const QString& desktopFile) const
 {
     // The user's apps (~/.local/share/applications) aren't packages.
-    if (desktopFile.startsWith(QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation))) {
+    if (desktopFile.startsWith(QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation) + u'/')) {
         return false;
     }
     return has(QStringLiteral("plasma-discover")) || !uninstallCommand(desktopFile).isEmpty();
@@ -418,3 +529,5 @@ void SystemActions::uninstall(const QString& desktopFile) const
         spawn(QStringLiteral("plasma-discover --application ") + quote(QStringLiteral("appstream://") + id));
     }
 }
+
+#include "moc_systemactions.cpp"

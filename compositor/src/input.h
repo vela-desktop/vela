@@ -30,9 +30,15 @@
 #include <stdint.h>
 #include <wayland-server-core.h>
 
+#include "cursor_config.h"
+#include "lock_keys.h"
+#include "shortcuts.h"
+#include "super_numbers.h"
+
 struct vela_server;
 struct vela_tree;
 struct vela_surface_node;
+struct xkb_keymap;
 struct wlr_pointer_constraint_v1;
 struct wlr_pointer_constraints_v1;
 struct wlr_pointer_gestures_v1;
@@ -59,9 +65,16 @@ struct vela_drag_icon {
     struct wl_listener destroy;
 };
 
+// A custom shortcut's combination (common/shortcuts/custom.h).
+struct vela_custom_shortcut {
+    struct vela_combo combo;
+    char text[128];
+};
+
 struct vela_input {
     struct vela_server *server;
     struct wl_list pointers; // vela_pointer.link
+    struct wl_list lid_switches;
     struct wl_list keyboards; // vela_keyboard.link
 
     // From vela.conf.
@@ -79,11 +92,39 @@ struct vela_input {
         int steps; // "switch app" steps already taken
     } swipe;
 
-    // Super pressed and released alone: opens the Start menu.
+    // Super pressed and released alone: opens the Start menu, unless
+    // super-opens-start=no (docs/keyboard.md §10). The taskbar numbers
+    // while Super is held follow super_tap either way.
     bool super_tap;
+    bool super_opens_start;
+    enum vela_super_numbers super_numbers;
+    struct wl_event_source *super_timer;
+    struct vela_keyboard *super_keyboard;
+    bool super_hints_visible;
     // The layout written to the log last time (keyboard.c): only changes are
-    // logged.
+    // logged. Identical keyboards share the same compiled keymap so switching
+    // between them does not resend it to every client.
     char keymap_logged[1024];
+    char keymap_key[1280];
+    struct xkb_keymap *keymap;
+
+    // Caps Lock and Num Lock, the seat's (keyboard.c, docs/keyboard.md §8.1):
+    // every physical keyboard follows them. Known once the first physical
+    // keyboard has appeared and taken Num Lock's startup state (§7).
+    bool locks_known;
+    bool caps_locked;
+    bool num_locked;
+    enum vela_numlock numlock; // numlock= in vela.conf
+    bool caps_lock_osd; // caps-lock-osd= in vela.conf (§8.3)
+    // The user's custom shortcuts (shortcuts.conf, docs/keyboard.md §9.5):
+    // their combinations only, and each one's normalized text for the shell.
+    struct vela_custom_shortcut *custom;
+    size_t custom_count;
+    size_t custom_capacity;
+    // Num Lock's state to keep for numlock=last, written a second after the
+    // last change and at exit.
+    struct wl_event_source *numlock_timer;
+    bool numlock_unsaved;
 
     // Implicit grab, as Wayland wants: while a button is held, the pointer
     // stays with the surface it was pressed on (even outside it, even on
@@ -95,6 +136,9 @@ struct vela_input {
     } implicit_grab;
 
     struct vela_drag_icon *drag_icon;
+    struct wl_listener drag_destroy;
+    bool drag_refocus;
+    struct wl_event_source *cancel_grab_idle;
 
     struct wlr_pointer_gestures_v1 *gestures;
     struct wlr_relative_pointer_manager_v1 *relative_pointers;
@@ -102,6 +146,8 @@ struct vela_input {
     struct wlr_pointer_constraint_v1 *active_constraint;
     struct wlr_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_inhibit;
     struct wl_event_source *paste_timer;
+    const char *cursor_name; // the theme cursor shown (a static name); NULL: an app's surface, or none
+    struct vela_cursor_config cursor; // the theme and size loaded (cursor_config.h)
 
     struct wl_listener new_input;
     struct wl_listener new_virtual_pointer;
@@ -114,6 +160,9 @@ struct vela_input {
     struct wl_listener request_set_primary_selection;
     struct wl_listener request_start_drag;
     struct wl_listener start_drag;
+    struct wl_listener pointer_grab_begin;
+    struct wl_listener keyboard_grab_begin;
+    struct wl_listener touch_grab_begin;
     struct wl_listener motion;
     struct wl_listener motion_absolute;
     struct wl_listener button;
@@ -138,7 +187,19 @@ void vela_input_destroy(struct vela_input *input);
 // Rereads vela.conf ("reload-config"): keyboard layouts and repeat, mice and
 // touchpads.
 void vela_input_reload(struct vela_input *input);
+// "reload-cursor" (Settings): kcminputrc read again, the pointer in its
+// theme and size at once, the cursor shown included.
+void vela_input_reload_cursor(struct vela_input *input);
+// The pointer's image: a cursor of the theme by name, or an app's surface
+// (NULL hides the pointer). Every change goes through these two, so that a
+// new theme knows what wlr_cursor still holds.
+void vela_input_set_cursor_name(struct vela_server *server, const char *name);
+// The pointer's theme and size, as last loaded (for X11 apps and the
+// session's environment).
+const struct vela_cursor_config *vela_input_cursor(const struct vela_input *input);
+void vela_input_set_cursor_surface(struct vela_server *server, struct wlr_surface *surface, int32_t x, int32_t y);
 
+void vela_input_hide_super_hints(struct vela_input *input);
 bool vela_input_has_touchpad(const struct vela_input *input);
 // The focused app keeps the shortcuts to itself.
 bool vela_input_shortcuts_inhibited(const struct vela_input *input);
@@ -146,9 +207,19 @@ bool vela_input_shortcuts_inhibited(const struct vela_input *input);
 // The pointer is on `surface` (NULL: none): its constraint, if any, becomes
 // active.
 void vela_input_constrain(struct vela_input *input, struct wlr_surface *surface);
+// Lets go of the active lock or confinement if it belongs to `surface` (a
+// root surface, or NULL: nothing), as when its window is minimized.
+void vela_input_release_constraint(struct vela_input *input, struct wlr_surface *surface);
+// Lets go of the active lock or confinement if it belongs to a different
+// client than `target` (e.g. explicit Alt+Tab, Start menu, polkit, prompt).
+void vela_input_release_constraint_if_other(struct vela_input *input, struct wlr_surface *target);
 // The keyboard to this surface (also to an X11 menu that asks), with the keys
 // and modifiers held now.
 void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *surface);
+// Cancel active seat grabs (popup grabs, and optionally drag grabs).
+void vela_input_end_grabs(struct vela_input *input, bool include_drag);
+// Cancel any in-progress compositor swipe gesture.
+void vela_input_cancel_swipe(struct vela_input *input);
 
 // The drag icon where the cursor is.
 void vela_input_update_drag_icon(struct vela_input *input);

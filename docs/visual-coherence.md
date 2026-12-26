@@ -2,17 +2,17 @@
 
 How Vela becomes one desktop that looks and moves the same way everywhere:
 the compositor and its renderer, the Qt shell, and Vela's apps. This document
-comes before the code. It lists what is wrong today, what is different on
-purpose, the invariants the code must keep, and the changes, in the order
-they are made and with how each is verified.
+came before the code. It lists what was wrong before the plan ("today" in
+§4 means October 2026), what is different on purpose, the invariants the
+code must keep, and the changes, in the order they were made and with how
+each is verified.
 
-> **Status:** approved design, implemented in the order of §8; done: PR 1
-> (§6.1), PR 2 (§6.2), PR 3 (§6.3), PR 4 (§6.4), PR 5 (§6.5), PR 6 (§6.6),
-> PR 7 (§6.7), PR 8 (the shared pieces of §6.8 and §6.9, §6.11 reporting),
-> PR 9 (§6.10), PR 10 (§6.9 for the other panels), PR 11 (the rest of §6.8,
-> §6.11 failing).
-> Each change has one explanation, in §6; the plan in §8 only says which pull
-> request carries it.
+> **Status:** Implemented. **Checked:** 20 November 2026, `215337ef`.
+>
+> **Remaining:** nothing from the plan: PRs 1–11 of §8 are merged. §10 lists what may come later.
+
+Each change has one explanation, in §6; the plan in §8 only says which pull
+request carries it.
 
 ## 1. Goals
 
@@ -136,11 +136,11 @@ the same app gets a plain one.
 
 **D7. The snap preview ignores the accent** [§6.6]. `snap.c` `preview_color` is
 the default accent `#5b8cff`, but the accent is the user's choice
-(`appearance/accent`, `shell/src/appearance.cpp`) and the compositor is never
+(`appearance/accent`, `common/src/appearance.cpp`) and the compositor is never
 told. It is also the only floating thing in Vela with square corners.
 
 **D8. The Mica formula exists twice** [§6.6]. `decoration.c` `mica_color()` and
-`shell/src/mica.h` `micaFromTint()`, kept equal by comments. If they drift, the
+`common/src/mica.h` `micaFromTint()`, kept equal by comments. If they drift, the
 seam between the title bar (compositor) and the content of Settings or Files
 (Qt) shows.
 
@@ -440,8 +440,13 @@ state stop.
 The morph's radius goes from the source's to the destination's, like position
 and size: one more pair of values in `snapshot.c`'s `struct animation`.
 
-**Verified** with the animation log: the source's radius on the first frame,
-the destination's on the last.
+[`MorphCorners`](../tests/functional/test_animation.py) checks the source
+radius on the first frame and interpolates the expected radius at each
+logged progress value. A late frame can arrive after the wall clock has
+retired the snapshot, so the last sample can fall short of the end. The
+test checks the destination radius on the live window when it takes over.
+At 60 Hz a missed frame during restore left the last sample at 7.981
+while the restored window had the correct radius of 8.
 
 Snapping (Win+arrows, dragging to an edge, a layout's zone) and unsnapping
 morph the same way, as on Windows 11; leaving a snap or maximized by dragging
@@ -453,23 +458,80 @@ keyboard, dragging to an edge) and requires its snapshots to hold the app's
 surfaces; the shell's tests do the same with Settings, a Qt app drawn on the
 GPU, and its taskbar button.
 
+**One window during the morph** (0.3.0, #452). The old image used to grow
+towards the new frame while the real window faded in there already, at its
+final size: two windows on screen, and a jump from one to the other. Now both
+are drawn in the same place, the interpolated frame: the real window through
+`vela_tree.stretch` ([renderer.md §5.1](renderer.md#51-what-it-contains)), its
+old image over it.
+
+- The old image fades out from when the app has redrawn at the new size, over
+  half of the animation. Until then the stretched window is the old image. An
+  app slower than half the animation is stretched as it is, and its new content
+  appears when it comes, as before.
+- Behind the fading image an opaque window stays opaque, so nothing shows
+  through; a see-through one fades in as the image fades out, or it would be
+  darker for a moment. A blurred one shows no old image, which would hide the
+  blur: its content changes at once, inside the same motion.
+- The frame it ends in is the window's own once the app has redrawn: a terminal
+  can take a slightly smaller size than the one asked. It bends towards that
+  frame from where it is; only near the end does it jump the rest. An app that
+  answered but still has its old size after 70% of the time is taken to keep
+  it, and the window comes back. Not sooner: many apps answer first and redraw
+  later, and one that redraws after that point turns the window round twice.
+  A window of fixed size only moves.
+- Turning back halfway starts from the frame on screen. A drag, a resize or
+  fullscreen ends the morph: the window is at once where the user has it. They
+  end the flight of a window restored from the taskbar too, which shows it.
+- On X11 the frame changes before the app redraws, so there the old image
+  covers the window until its buffer has the new size.
+
+*Rejected:* a second frozen image, of the new content. The real window would be
+hidden meanwhile, and a hidden window gets no frame callbacks: an app that
+waits for one before drawing wouldn't redraw until the end. It would also lose
+its blur and stop a video. *Rejected:* only fading later, which keeps the old
+content distorted for longer and still jumps.
+
+`MorphIsOneWindow` in the same file checks captures at 100, 125 and 150%: the
+left and top edges are always equally far along, and the title bar as solid as
+at rest.
+
 ### 6.4 One duration scale, written twice and checked (D10)
 
 | Token | ms | Compositor (`compositor/src/motion.h`) | QML (`Theme.qml`) |
 |---|---|---|---|
-| fast | 120 | snap preview (was 150), magnifier (was 150), title bar fades | fades in, state fills |
-| normal | 200 | window close (was 180) | exits, popups, dialogs, page changes, panel height |
-| slow | 250 | window open, minimize, restore, maximize | flyouts entering |
-| long | 300 | desktop switch | Settings' page transition (literal today) |
+| fast | 100 | snap preview (was 150), magnifier (was 150), title bar fades | fades in, state fills |
+| normal | 150 | window close (was 180) | exits, popups, dialogs, page changes, panel height |
+| slow | 200 | window open, minimize, restore, maximize | flyouts entering |
+| long | 250 | desktop switch | Settings' page transition (literal today) |
 
 One curve, decelerate `(0, 0, 0.2, 1)`, for entrances and exits, exits shorter;
-`Theme.accelerate` goes. Night light keeps its one second: Windows' value, and
+`Theme.accelerate` goes.
+
+The scale was 120, 200, 250 and 300 ms until 0.3.0. Once exits could be seen for
+all of their time (below), they felt slow, so every step got shorter (#452). At
+60 Hz a close still has nine frames. *Rejected:* shortening only the windows'
+animations, which would no longer match the panels'; and going lower, because
+maximizing must leave apps time to redraw.
+
+**What goes out fades with time, not with the curve** (0.3.0, #452). A window's
+opacity used to follow `1.4 × progress`: decelerated and then hurried, it was at
+20% after 50 ms of a 200 ms close and gone after 72, four frames at 60 Hz; a
+minimized one was gone at 90 ms of 250, before reaching its button. People saw
+no animation. Now a close fades linearly over all of it, a minimize stays opaque
+for the first 40% (76% of the way) and then fades, and a notification's exit
+fades linearly as well. Movement keeps the curve, and
+entrances keep their opacity ahead of the motion: what comes in must be readable
+at once. `ExitsAreSeen` (`test_animation.py`) checks every logged frame.
+Panels' exits (`PanelMotion`) still fade on the curve.
+
+Night light keeps its one second: Windows' value, and
 it isn't motion.
 
 The four numbers and the curve are written in `motion.h`
 (`VELA_MOTION_FAST_MS` and the others, `VELA_DECELERATE_CURVE`; each animation's
 duration is defined as one of them) and in `Theme.qml`
-(`readonly property var scale: ({ fast: 120, normal: 200, slow: 250, long: 300 })`,
+(`readonly property var scale: ({ fast: 100, normal: 150, slow: 200, long: 250 })`,
 from which `Theme.fast` and the others derive). A ctest script,
 `scripts/check-shared-values.py`, reads both, plus `fadeOutMs` in
 `polkit/prompt/main.cpp` (which must be at least `normal`) and, from PR 6, the
@@ -481,6 +543,30 @@ compositor into `common/`; a twenty-line test keeps two readable copies equal.
 **Verified by** the script in ctest (`shared-values`, with its own unit tests
 in `scripts/tests`), and the window animations' logged durations
 (`test_animation.py`, `Durations`).
+
+**The expressive motion variant.** A theme with `motion-variant=expressive`
+(Vela Expressive) adds Material 3 Expressive's three spatial curves, in QML
+only, for what moves in Vela's interfaces: positions, sizes and corners. They
+are the cubic Béziers Material publishes for its spatial springs where no
+gesture drives the motion, with its durations:
+
+| Speed | Curve | ms | Used for (Vela's choice) |
+|---|---|---|---|
+| fast | `(0.42, 1.67, 0.21, 0.90)` | 350 | small controls: a switch's knob, a button's or a tile's corners |
+| default | `(0.38, 1.21, 0.22, 1.00)` | 500 | panels entering |
+| slow | `(0.39, 1.29, 0.35, 0.98)` | 650 | unused in the shell |
+
+They overshoot their end a little and settle. `Spatial.qml` animates on them
+(`Theme.spatialCurve()`, `Theme.spatialDuration()`); with the default variant it
+is `Eased` with the shared curve and the duration it is given, so the default
+look moves as before. Colors and opacity never overshoot (they stay
+`ColorFade` and `Eased`), exits don't bounce (they stay `Eased` in `normal`),
+the durations are multiplied by `animation-duration` like every other, and with
+animation effects off nothing moves. The scale and the curve above stay the
+only ones shared with the compositor, and `motion.h` doesn't change: windows
+don't bounce, because their animations are the compositor's, which keeps one
+curve for every theme. A window that overshot would also cross its own
+snapped position (§6.1), and a theme file can't reach the compositor's motion.
 
 ### 6.5 Animation effects: one switch (D11)
 
@@ -737,6 +823,28 @@ programs' own) can reach it:
 The shell, Settings, Files and the polkit prompt take them with the rest of
 their private controls (PR 10–11).
 
+**Icons on the pixel grid (0.3.0, #370).** An icon can have the
+right texture size and still be filtered a second time inside a Qt window.
+The clock's text can push the status row by a fraction of a pixel even at
+100%. Rounding the clock alone leaves adjacent icons 32.5 pixels apart at
+125%. Nearest sampling at a half-pixel boundary can distort thin strokes.
+
+Use [`Icon`](../common/controls/Icon.qml) from `Vela.Controls` for every
+theme, file, tray or notification icon. Pass `name` for a theme icon and
+`source` for an explicit URL, including versioned providers. The provider
+receives the logical size. Qt applies the window's device pixel ratio.
+
+[`PixelAlignedItem`](../common/src/pixelaligneditem.cpp) keeps the logical
+slot and pointer target intact. At rest it rounds the drawing's origin in
+window coordinates and its size independently. Mapping back uses the
+whole-pixel buffer dimensions on each axis. A press scale or a panel
+transition still transforms the entire control. While a Flickable moves,
+keep the offset fixed and align again when it stops.
+
+Text, photographs and live previews retain their own rendering policies.
+The compositor cannot recover detail lost within a Qt surface. Check
+[final pixels](testing.md#sharpness-testing) as well as layout geometry.
+
 The API callers use (`text`, `accent`, `subtle`, `usable`, `clicked`) stays,
 so call sites change only where a private control is replaced. Three names are
 Qt's and changed with the move to Templates (PR 8): an icon is `icon.name` (the
@@ -752,6 +860,28 @@ binding move the knob. A
 click gives no keyboard focus (`focusPolicy: Qt.TabFocus`), as before: Tab
 does, with the ring, so a click on a toolbar button doesn't take the keys from
 a view. `TextBox` takes `Fill` as its background.
+
+**The expressive variant.** `controls-variant=expressive` gives the same
+controls Material 3 Expressive's look, on the same Templates, `Fill` and state
+precedence; only `background`, `contentItem` and sizes change, and the default
+look is unchanged:
+
+| Control | Expressive look (M3's tokens; sizes for the mouse are Vela's) |
+|---|---|
+| `Button` | 40 high, 16 a side, label in Medium; state layers of 8% and 10%; corners morph to the pressed (8) and selected (12) shapes on the fast spatial curve |
+| `Switch` | M3's handle (16, 24 on, 28 pressed) on the fast spatial curve, a 40 state layer, the track off on surface container highest |
+| `Slider` | inactive track in secondary container; the thick slider (quick settings) keeps its shape, its knob the fill's color |
+| `ListItem` | 56 high, state layers of on surface, the selected item a full secondary container pill in Medium |
+| `Dialog` | extra large corners, headline title, no footer band, the actions at the trailing edge (the accent one tonal) |
+| `TextBox`, `Choice` | M3's filled field: surface container highest, the indicator in primary with the focus |
+| `FocusRing` | secondary, same geometry |
+| `CheckBox`, `RadioButton` | M3's 18 box and 20 ring in primary, a 40 state layer |
+| `ToolButton` (Files) | M3's extra small buttons: round, 32 high, the checked one in secondary container |
+| Settings' cards, Files' rows | a card group is one container (large outer, extra small inner corners, 2 apart); rows keep their `MouseArea` and take state layers through `Theme.hoverLayer`, `pressedLayer` and `restLayer` |
+
+`TonalSurface` (`level`: lowest to highest) is a container on Material's
+surface roles. A control's `styleVariant` (default `Theme.controlsVariant`)
+lets a preview draw either look.
 
 **Verified by** Qt Quick Test (part of Qt): for `Button`, `Switch` and `Slider`,
 each state combination gives the expected color at rest; a hover reversed
@@ -817,6 +947,14 @@ context menus, send the list of theirs). `area` doesn't change during a slide;
 it follows the panel's size, on every frame of Quick Settings' height change
 like Start's updates today. Start drops its per-frame updates.
 
+Under the expressive motion variant a panel's entrance (`away` on the default
+spatial curve, §6.4) passes its rest by `Theme.spatialOvershoot("default")` of
+its offset before settling. `travel` is widened by that much on the side
+opposite to where the panel comes from (and a scale's change by as much), so
+the region still covers the panel on every frame and still doesn't change
+during the slide. With the default variant, or without animation effects, the
+overshoot is 0 and `travel` is as above.
+
 **`Shadow.qml`** is `PanelShadow` moved into `Vela.Controls` (so the polkit
 prompt can use it), with two depths in `Theme.shadow` (`Theme.flyout` and
 `Theme.dialog` are colors): `flyout` (blur 32, offset 6, 45%) and `dialog`
@@ -827,7 +965,12 @@ panel, as a click outside does, through a `MouseArea` under the `PanelMotion`,
 the way `ContextMenu.qml` already handles its whole window. An input region
 would let the click through, but needs a new path from QML to
 `QWindow::setMask()` for a band 46 units wide; consuming it is what Vela's menus
-already do.
+already do. Under the expressive controls, whose surfaces are opaque, a
+`Shadow` also fills its target's corners inside the target's box: the four
+strips alone left a lighter square behind M3's large round corners. Since the
+compositor blurs wherever a window isn't transparent, a blurred window then
+asks for its blur rounded like its panel (`Effects.setBlur`'s radius), or the
+shaded corners show blurred, a lighter fringe in light mode.
 
 **`Dialog.qml`** is Files' dialog (the button list is the more general API) with
 Settings' content slot and only `Theme` values, in `Vela.Controls`; the two
@@ -894,6 +1037,16 @@ have blur behind every pixel where the panel isn't fully transparent (Quick
 Settings, Start and the clipboard row by row, the Notification Center column by
 column); Run, Properties and the clipboard leave in `normal`, the desktop menu
 and Task View at once.
+
+**Notifications leave too** (0.3.0, #452). A toast that is dismissed, clicked or
+expires goes back to the right and fades in `normal`, then the others close the
+gap in `fast`. The app hears that it closed at once, and the tile takes no more
+input: `NotificationStack` (`shell/src/notificationstack.h`) keeps its last
+values, between the D-Bus server, which knows nothing of it, and the popups'
+window, which keeps its height until the last one is out. At most five tiles
+show, whatever an app sends: the oldest leaving one goes at once. They still vanish at
+once when the notification center opens over them and when the screen starts
+being shared ([screen-sharing.md §7](screen-sharing.md)), even halfway out.
 
 ### 6.10 Quick Settings (D13)
 
@@ -974,6 +1127,176 @@ check (PR 8 only reported, until PR 11 replaced the private controls). Local `Be
 animations are allowed: the taskbar indicator, the Start menu's app tiles, the
 polkit prompt's shake and spinner have motion of their own.
 
+### 6.12 Corners inside corners
+
+A round shape inside a round shape reads as one object only when the two
+corners are **concentric**: the inner arc has the outer one's center, so the
+band between them is as wide in the corner as along the edges. That fixes the
+inner radius: the outer radius less the gap. Two corners of the same radius,
+one inside the other, are the usual mistake: the band swells in the corner.
+
+Vela had it in many places, most of them hidden by the default theme's small
+radii (8 outside, 4 inside, 4 apart happens to be right) and plain in every
+rounder theme or style: a menu's rows, the quick settings' tiles, the
+notification center's cards, the buttons of a floating taskbar, a panel's
+shadow, the pictures in Settings' tiles.
+
+One rule, in one place, `Theme.nested(outer, gap, own)`:
+
+- **In the corner** (`gap < outer`): at least `outer - gap`. A theme chooses
+  the outer shape; what sits in its corner follows.
+- **Its own radius, if rounder, up to the gap**: a corner no larger than its
+  distance from the edge does not fight the outer one (Window Glass's tiles,
+  16 round and 16 inside a panel of 20, stay 16, not the concentric 4, which
+  would make them square where the panel's corner is barely felt); a larger
+  one is cut to the larger of the gap and `outer - gap`.
+- **Out of the corner's reach** (`gap >= outer`, a square outer shape
+  included): the shape's `own` radius. Buttons in the middle of a dialog are
+  not the dialog's corner's concern.
+- **Things in a row share a radius**: every row of a menu and every tile of a
+  grid takes the radius of the ones at the corners.
+- **Unequal gaps** (24 from the side, 10 from below): the larger one.
+- **Full pills and circles are shapes of their own** (a switch, an avatar, an
+  expressive button, the expressive quick settings' off tile): they do not
+  ask.
+- **A picture has square corners**: inside a round shape it goes in a
+  `RoundClip` with the nested radius.
+
+So a style's `quicksettings-tile-radius`, `notifications-card-radius` and
+`taskbar-button-radius` are those pieces' own radii: they show where the
+panel's radius is no larger than the gap (as in Vela Official) or where
+they are no larger than the gap themselves, and otherwise the pieces follow
+the panel.
+
+| Outer shape | What follows it | Gap |
+| --- | --- | --- |
+| A panel (`Shadow`'s target) | its shadow | 0: the same corners |
+| A menu, a drop-down's list, Settings' search results | every row | 4 |
+| Quick settings | the tiles; a page's back button, list items and link; the footer's button | 16 (12 expressive); 16; 6 |
+| The notification center | the cards; the header's buttons | 8; 16 |
+| Start | the Power button; a pinned app's highlight in the expressive container; the power menu's entries | 24; 3; 4 |
+| A floating taskbar | the buttons and the highlights | what is left above and below them |
+| Alt+Tab, the taskbar's previews, Task View, Snap layouts, the snipping bar, the clipboard | their cards and buttons | each one's padding |
+| Files' address bar and tabs | the path's pieces; a tab's close button | 3; 6 |
+| Settings' picture tiles, wallpapers, previews; Task View's thumbnails | the picture (`RoundClip`) | each one's margin |
+
+`VELA_ROUNDED_DUMP=<directory>` makes any of Vela's Qt programs write, twice a
+second, every shown item with corners, where it is and its radii
+(`common/src/controls.cpp`); `scripts/check-corners.py` reads those files and
+lists each shape that sits in the corner of a rounder one without following
+it. `tst_corners.qml` tests the rule and the pieces that apply it.
+
+### 6.13 One distance a notch
+
+On `main` for Vela 0.3.0 ([#447](https://github.com/vela-desktop/vela/issues/447)),
+every scrolling view of the shell, Settings, Files, the polkit prompt and
+`Vela.Controls` moves by the same distance for a notch of the mouse wheel: 72
+pixels at the default three lines, 24 for each line of Settings > Mouse (the
+compositor multiplies the event). It gets there in `Theme.normal`, or at once
+without animation effects, and no notch is lost however fast the wheel turns.
+
+**What was wrong.** Two defects, on Qt 6.12.1:
+
+- A `Flickable` starts its movement again from where it is at each notch and
+  drops what was left of the one before. Thirty notches 10 ms apart moved a
+  list by about 510 pixels instead of 2160, whatever the number of lines.
+- Files' views and tab strip took a non-zero `pixelDelta` for a touchpad. On Wayland
+  the wheel has one too, 15 pixels a notch, and Qt gives its events the
+  touchpad's device: they moved 15 pixels instead of three rows.
+
+**`WheelScroll`**, in `Vela.Controls`, is one line in the view, `WheelScroll {}`.
+It adds each notch to where the view is already going and moves the view with
+its own `flick()`, through public API: the view knows it is moving, so its
+scroll bar shows. The other way starts at once from where the view is. At an
+end the event goes on to what is around the view.
+
+| Property | For |
+|---|---|
+| `area` | an item beside or around the view where the wheel scrolls it too: Start's alphabet, Files' header |
+| `strip` | a horizontal strip an ordinary wheel moves sideways: Files' tabs |
+| `zooms` | Ctrl + wheel is left to the view |
+| `ownSideways`, `sideways(distance)` | a view that moves sideways by itself: Files' columns, also with Shift |
+
+Nothing may move the view while the wheel does: a row that passes under a
+still pointer becomes the current one of a menu or a drop-down, and bringing it
+into view stopped the wheel there. Settings' `Choice` ignores the hover while
+its rows move, and a menu brings only the keyboard's row into view.
+
+It tells the devices apart by the event's source, which QML's `WheelEvent`
+doesn't have: that is why it is C++ (`common/src/wheelscroller.cpp`). A
+touchpad on a view that can be dragged stays with Qt. On the others, and for a
+trackpoint's button held, the view follows the event's pixels.
+
+**Rejected.** `QT_QUICK_FLICKABLE_WHEEL_DECELERATION` changes the curve, not
+the loss, and every app the shell starts would inherit it. An animation on
+`contentY` keeps every notch, but the view doesn't know it is moving and its
+scroll bar stays hidden. A handler in each view is how Files came to differ.
+
+**Keeping it so.** The `qml-scroll` lane
+([`check-qml-scroll.py`](../scripts/check-qml-scroll.py)) fails on a
+`Flickable`, `ListView` or `GridView` without a `WheelScroll` and on any use of
+`pixelDelta`. An exception says why in a comment: `// scroll: the wheel over an
+app is its volume`.
+
+### 6.14 What shows in front, and where it fits
+
+A tooltip, a menu or a preview must be seen whole. Each used to decide alone
+what it goes over and where it has room, and some got it wrong: behind the
+panel they belong to, behind the taskbar, past the window's edge. Now three
+rules decide, each in one place (0.3.0, #488).
+
+1. **Between panels, the last shown is in front** (`layer.c`). A shell piece
+   sits in the layer it asks for, over what was there when it appears. Taking
+   the keyboard doesn't matter: until 0.2 it put a `top` panel in a tree of its
+   own above fullscreen windows, so tooltips and the previews of a hovered
+   button, which don't take it, always ended up behind Start, Quick Settings
+   and the tray's drawer. That tree was from before `vela_fullscreen_restack`
+   (#158), which already makes the fullscreen window step back while a panel has
+   the keyboard. A panel its client leaves open goes behind a fullscreen window
+   the user goes back to, like the taskbar.
+
+   The window steps back for a panel on another output too, if one of its
+   dialogs lies across the two, or is over there and over one that reaches back
+   to the window. The dialog is in one place of the scene: it can't be above its
+   window on one output and below the panel on the other, and stepping back alone
+   would put it behind its window. The taskbar shows over the window until the
+   panel closes. `vela_view_dialog_reaches` answers for both this and the
+   dialog's layer. Within a layer `vela_views_keep_transients_above` keeps every
+   dialog above the windows it belongs to, whichever moved last.
+2. **A window's popups fit where the window is seen** (`popup.c`). They are
+   drawn with their window, which its animations, snapshots, captures and
+   desktop switches rely on, so what covers it covers them: they keep to the
+   area free of panels, or have the whole output if the window is drawn above
+   the panels. `vela_view_covers_panels()` answers that, not `fullscreen`,
+   which is the state the app asked for: a fullscreen window that stepped back
+   has the taskbar over it, and a dialog of one in the foreground covers it
+   (on that output: on another one the dialog is a window like the others).
+   Whatever moves or resizes the dialog, its place is checked again once per
+   dispatch (`vela_fullscreen_restack_if_stale`).
+3. **What an app draws in its window stays inside it.** `HoverTip`
+   (`Vela.Controls`) is the tooltip of Vela's apps and `Flyout`
+   (`settings/qml`) what a control of Settings opens over the page: under the
+   control, above it where there is no room below, never past an edge. The
+   `qml-controls` lane ([static checks](static-checks.md#lanes)) reports a
+   private one.
+
+Which layer a new shell panel asks for: `top`, unless it must show over
+notifications and the volume (`overlay`). An `overlay` panel that takes the
+keyboard takes it from the password prompt too, so the previews, which can when
+opened with a click or Super+number, stay on `top`. Between two prompts the
+keyboard goes to the one in front (`vela_focus_modal_layer`).
+
+Task View and Snap Assist keep the keyboard until they close and leave the
+taskbar, and its previews, in reach. A window chosen there, or an app opened
+there, closes them (`Menus.windowChosen`): otherwise it would come forward behind
+them without the keyboard.
+
+Limits: a window brought forward in other ways while Task View or Snap Assist is
+open (Alt+Tab, a notification, an app on its own) stays behind it until it
+closes. An app whose popup allows no flip, slide or resize can still have it
+behind the taskbar, and one already open doesn't move when the taskbar comes
+back over its window.
+
 ## 7. Verification
 
 Three kinds, kept apart:
@@ -1041,7 +1364,9 @@ are independent of each other and of the QML work. 8–11, the largest part, las
   a QML token and an include path into `common/` to share four numbers; and the
   formula belongs to the shell (§6.6).
 - **Three motion levels** (full, reduced, off): no user need beyond Windows'
-  switch, and one more state in both processes.
+  switch, and one more state in both processes. This still holds: the
+  expressive motion variant (§6.4) is a theme's look in QML, not a user's
+  level, and the compositor keeps one curve and four durations.
 - **`PanelMotion` with modes and a recipe table** (`Edge`, `Popup`, `Dialog`,
   `Overlay`, `Toast`, `Page`): six modes to express three numbers, and pages and
   toasts aren't panel lifecycles.
@@ -1089,8 +1414,8 @@ are independent of each other and of the QML work. 8–11, the largest part, las
 - **Theme switch (§6.8).** All visible fills fade at once: to measure on
   Settings' longest page and Files' biggest view.
 - **The namespace rule (§6.7).** Every Vela surface that wants acrylic must be a
-  `vela-` layer surface. True today; a future Vela app window with blur would
-  get the plain one.
+  `vela-` layer surface or a window whose app id starts with `vela-`. Resolved
+  for Vela's apps' windows with Window Glass, which made them see-through.
 - **Shadow room (§6.9).** Larger transparent windows cost Qt more pixels during
   a panel's animation. PR 10's benchmark: 25 openings and closings (Start,
   Quick Settings, Notification Center, clipboard, Run), five runs each,

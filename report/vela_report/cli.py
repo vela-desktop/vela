@@ -100,7 +100,7 @@ def review(report, output=None):
         summary = report.summary()
         for key, result in summary["results"].items():
             print(display(f"  {key}: {result['status']} — {result.get('reason', '')}"))
-        names = ["report.md", "manifest.json", *report.artifacts]
+        names = ["report.md", "manifest.json", "issue.md", *report.artifacts]
         for index, name in enumerate(names, 1):
             item = report.artifacts.get(name, {})
             print(f"  {index}. {name} ({item.get('size', 'generated')} bytes)" +
@@ -126,7 +126,7 @@ def review(report, output=None):
                 elif name in report.artifacts:
                     report.remove(name)
                 else:
-                    print("The report and manifest are required. Remove a collection instead.")
+                    print("The report, manifest and issue text are generated. Remove a collection instead.")
             except (ValueError, KeyError):
                 print("Choose a valid file number.")
         elif action[0] == "exclude" and len(action) == 2:
@@ -149,7 +149,8 @@ def review(report, output=None):
                 print(display(f"Export failed: {error}. You can choose another path or cancel."))
                 continue
             print(display(f"Report created: {result['path']} ({result['size']} bytes).\n"
-                          "You can send this file to the Vela maintainer. Nothing was uploaded."))
+                          "You can send this file to the Vela maintainer. Nothing was uploaded.\n"
+                          "issue.md in the archive (view it here first) has the text for a GitHub issue."))
             return 0
         else:
             print("Choose a listed review command.")
@@ -159,7 +160,9 @@ def interactive(options, build):
     report = Report(build=build)
     try:
         print("Vela Report\nCreate a local diagnostic ZIP with the evidence you choose.\n" + PRIVACY)
-        report.description = description()
+        # Prefilled, as after a crash Vela recovered from; still asked.
+        prefill = {key: getattr(options, key, None) for key in ("title", "category")}
+        report.description = description({key: value for key, value in prefill.items() if value})
         if options.description_file:
             text, _ = read_regular(Path(options.description_file).expanduser())
             report.description["additional_description"] = text
@@ -171,10 +174,13 @@ def interactive(options, build):
         if options.log:
             log_path = str(Path(options.log).expanduser().absolute())
         else:
-            index = choose("Which Vela session are you reporting?", labels, 1 if info["logs"] else 0)
+            # After a crash with no verified log, the newest may be another session's.
+            preselect = 1 if info["logs"] and not getattr(options, "no_log", False) else 0
+            index = choose("Which Vela session are you reporting?", labels, preselect)
             log_path = ask("Incident log path") if index == len(labels) - 1 else paths[index]
+        running = "yes" if getattr(options, "still_running", False) else "I don't know"
         context = {"log_path": log_path, "live_during_incident": ask("Is the affected Vela session still running?",
-                                                                     "I don't know")}
+                                                                     running)}
         while True:
             incident = ask("Incident time: ISO date/time with timezone, or empty if unknown",
                            options.incident_time or "")
@@ -202,6 +208,11 @@ def interactive(options, build):
                 print(f"\n{title}\n{help_text}\nPrivacy: {privacy}")
                 if yes(f"Include {title}?", key in defaults):
                     selected.add(key)
+        if "backtraces" in selected:
+            print("Stack traces name the functions and libraries each crashed Vela process was running. "
+                  "Command lines, host names and core memory are left out; review them before sharing.")
+            if not yes("Include crash stack traces?", False):
+                selected.remove("backtraces")
         if "vendor" in selected:
             print("NVIDIA's report is unredacted and may contain additional system details. "
                   "It runs as your user; inaccessible data will be missing. You can instead attach an existing report.")
@@ -211,7 +222,7 @@ def interactive(options, build):
             print("Journal window: " + str(context["minutes_before"]) + " minutes before and " +
                   str(context["minutes_after"]) + " minutes after the incident, capped at now. "
                   "Unknown incident time uses the selected log's last write, or the whole selected boot.")
-        if selected & {"runtime", "brightness"}:
+        if selected & {"runtime", "brightness", "screen_sharing"}:
             index = choose("Select the live Vela instance; the host desktop is not assumed to be Vela.",
                            ["No live instance", *info["sockets"]])
             context["socket"] = info["sockets"][index - 1] if index else None
@@ -273,7 +284,7 @@ def worker(build):
                     result = Collector(report).collect(request["selected"], request["context"],
                               request["description"], progress=lambda message: send({"event": "progress", "message": message}))
                 elif action == "preview":
-                    result = {"text": report.preview(request["name"])}
+                    result = {"name": request["name"], "text": report.preview(request["name"])}
                 elif action == "remove":
                     report.remove(request["name"])
                     result = report.summary()
@@ -300,6 +311,17 @@ def worker(build):
     return 0
 
 
+def gui_ready(helper):
+    """Whether the graphical helper is there and its toolkit starts."""
+    if not helper or not Path(helper).is_file():
+        return False
+    try:
+        return subprocess.run([helper, "--probe"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def main(argv=None, gui_path=None, build=None):
     parser = argparse.ArgumentParser(description="Create a reviewed local Vela diagnostic ZIP. Nothing is uploaded.")
     frontend = parser.add_mutually_exclusive_group()
@@ -307,13 +329,22 @@ def main(argv=None, gui_path=None, build=None):
     frontend.add_argument("--gui", action="store_true", help="Use the standalone graphical interface.")
     parser.add_argument("--output", help="Destination ZIP path; existing files require confirmation.")
     parser.add_argument("--state-dir", help="Directory containing retained vela.log and vela.log.old.")
-    parser.add_argument("--log", help="Select an incident log file explicitly.")
+    logs = parser.add_mutually_exclusive_group()
+    logs.add_argument("--log", help="Select an incident log file explicitly.")
+    logs.add_argument("--no-log", action="store_true",
+                      help="Preselect no retained log: none is known to be the incident's.")
     parser.add_argument("--description-file", help="Include a text description file in the reviewed report.")
     parser.add_argument("--incident-time", help="Incident ISO timestamp including its timezone offset.")
+    parser.add_argument("--title", help="Prefill the report's short title.")
+    parser.add_argument("--category", choices=CATEGORIES, help="Prefill the kind of problem.")
+    parser.add_argument("--still-running", action="store_true",
+                        help="Prefill that the affected Vela session is still running.")
     parser.add_argument("--boot", default="auto", help="Journal boot: auto matches the selected session; also accepts 0, a negative index, or a boot ID.")
     parser.add_argument("--duration", type=int, default=60, help="Resource recording duration (1–300 seconds).")
     parser.add_argument("--minutes-before", type=int, default=10, help="Journal window before the incident (0–120 minutes).")
     parser.add_argument("--minutes-after", type=int, default=5, help="Journal window after the incident (0–120 minutes).")
+    parser.add_argument("--probe", action="store_true",
+                        help="Only check: exit 0 if the graphical interface can start here, 2 if not.")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args(argv)
     if not 1 <= options.duration <= 300:
@@ -326,11 +357,13 @@ def main(argv=None, gui_path=None, build=None):
         return worker(build)
     graphical = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
     helper = gui_path or os.environ.get("VELA_REPORT_GUI", "")
+    if options.probe:
+        # Vela asks before opening the reporter: this launcher starts even
+        # where its window can't (no helper, no display).
+        return 0 if not options.cli and gui_ready(helper) else 2
     if not options.cli and (options.gui or graphical) and helper and Path(helper).is_file():
         try:
-            probe = subprocess.run([helper, "--probe"], stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, timeout=10)
-            if probe.returncode == 0:
+            if gui_ready(helper):
                 env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent.parent),
                            VELA_REPORT_BUILD=json.dumps(build))
                 process = subprocess.Popen([helper, "--python", sys.executable, "--options-json",

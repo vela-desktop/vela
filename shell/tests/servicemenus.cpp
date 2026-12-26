@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
 
 /** Write a fixture under the private service-menu data tree. */
 static bool writeFile(const QString& path, const QByteArray& contents)
@@ -52,6 +53,9 @@ private slots:
             "[Desktop Action record]\nName=Record\nExec=\""
             + QCoreApplication::applicationFilePath().toUtf8() + "\" --record %F\n";
         QVERIFY(writeFile(root + QStringLiteral("/kio/servicemenus/fixture.desktop"), desktop));
+        QVERIFY(writeFile(root + QStringLiteral("/kio/servicemenus/folders.desktop"),
+            "[Desktop Entry]\nType=Service\nMimeType=inode/directory;\nActions=usage;\n"
+            "[Desktop Action usage]\nName=Disk usage\nExec=true %f\n"));
     }
 
     /** Cover missing context, removed field codes and a quoted empty program. */
@@ -75,6 +79,40 @@ private slots:
         QVERIFY(!QFile::exists(qEnvironmentVariable("VELA_SERVICE_MENU_PROBE")));
     }
 
+    /** Keys made of the file and the action: all() lists every entry, on a fresh instance too,
+     *  actionsFor() those for the files. */
+    void keysNameTheFileAndTheAction()
+    {
+        const auto keys = [](const QVariantList& actions) {
+            QStringList out;
+            for (const QVariant& action : actions) {
+                out << action.toMap().value(QStringLiteral("key")).toString();
+            }
+            out.sort();
+            return out;
+        };
+        const QStringList forFile { QStringLiteral("service/fixture/blank"),
+            QStringLiteral("service/fixture/deprecated"), QStringLiteral("service/fixture/missing"),
+            QStringLiteral("service/fixture/record") };
+        ServiceMenus fresh;
+        QCOMPARE(keys(fresh.all()), QStringList(forFile) << QStringLiteral("service/folders/usage"));
+        ServiceMenus menus;
+        QCOMPARE(keys(menus.actionsFor({ selected })), forFile);
+    }
+
+    /** all() reads the files again: an entry installed while Settings is open shows up. */
+    void allSeesEntriesInstalledLater()
+    {
+        ServiceMenus menus;
+        const qsizetype before = menus.all().size();
+        const QString path = qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/kio/servicemenus/later.desktop");
+        QVERIFY(writeFile(path,
+            "[Desktop Entry]\nType=Service\nMimeType=all/all;\nActions=a;\n"
+            "[Desktop Action a]\nName=Later\nExec=true %f\n"));
+        QCOMPARE(menus.all().size(), before + 1);
+        QVERIFY(QFile::remove(path));
+    }
+
     /** Valid expansions keep the selected path and its directory intact. */
     void validCommandStillLaunches()
     {
@@ -90,6 +128,33 @@ private slots:
         const QJsonObject result = QJsonDocument::fromJson(payload()).object();
         QCOMPARE(result.value(QStringLiteral("paths")).toArray(), QJsonArray { selected });
         QCOMPARE(result.value(QStringLiteral("directory")).toString(), QFileInfo(selected).absolutePath());
+    }
+
+    /** Exercise the /bin/sh fallback with literal file, URL, icon and name arguments. */
+    void shellCommandKeepsArguments()
+    {
+        const QString probe = qEnvironmentVariable("VELA_SERVICE_MENU_PROBE");
+        if (QFile::exists(probe)) {
+            QVERIFY(QFile::remove(probe));
+        }
+        const QString path = qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/kio/servicemenus/shell.desktop");
+        const QByteArray desktop = "[Desktop Entry]\nType=Service\nMimeType=all/all;\nActions=shell;\n"
+                                   "[Desktop Action shell]\nName=It's $HOME\nIcon=folder's icon\nExec=\""
+            + QCoreApplication::applicationFilePath().toUtf8() + "\" --record %F %U %i %c > /dev/null\n";
+        QVERIFY(writeFile(path, desktop));
+        ServiceMenus menus;
+        const QString name = QStringLiteral("It's $HOME");
+        const int id = actionId(menus, name);
+        QVERIFY(QFile::remove(path));
+        QVERIFY(id >= 0);
+        const QString other = selected + QStringLiteral("'s $HOME");
+        menus.run(id, { selected, other });
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(probe).size() > 0, 5000);
+        QFile output(probe);
+        QVERIFY(output.open(QIODevice::ReadOnly));
+        const QJsonArray expected { selected, other, QUrl::fromLocalFile(selected).toString(),
+            QUrl::fromLocalFile(other).toString(), QStringLiteral("--icon"), QStringLiteral("folder's icon"), name };
+        QCOMPARE(QJsonDocument::fromJson(output.readAll()).object().value(QStringLiteral("paths")).toArray(), expected);
     }
 };
 

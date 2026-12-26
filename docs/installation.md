@@ -3,7 +3,7 @@
 Vela is beta software. Keep a working desktop or TTY available, and review
 the [hardware coverage](hardware.md) before using a full session.
 
-Vela requires a Vulkan 1.4 GPU and a working PipeWire/WirePlumber audio stack.
+Vela requires Python 3.13 or newer, Linux 6.5 or later ([why](security-model.md#privileged-protocols)), a Vulkan 1.4 GPU and a working PipeWire/WirePlumber audio stack.
 `vela-update` installs it on Arch, Fedora 44/45 and Ubuntu 26.10 as a native
 package, on one of two [channels](release-channels.md):
 
@@ -18,6 +18,9 @@ channel, and Settings → System → Updates can switch it.
 
 The Beta needs **Cosign** on every distribution: installation stops if it
 is missing, rather than trusting an unverified binary.
+
+After installing, sign out, choose **Vela** from the session menu on the
+login screen, and sign back in.
 
 ## Arch Linux, CachyOS, EndeavourOS
 
@@ -49,12 +52,12 @@ Fedora 44 and 45 (x86_64) have distinct native Beta `vela` and Experimental
 derivatives. The same updater installs Vela and handles subsequent updates
 through DNF.
 
-**Fedora 45 Beta release requirement:** Installing or rolling back to a Beta
-release on Fedora 45 requires that release to publish a Fedora 45 RPM and its
-`SHA256SUMS-fedora-45` manifest. The `v0.1.1` release does not contain these
-assets, so `vela-update` cannot install it or select it for rollback on
-Fedora 45. If no Beta release includes Fedora 45 assets yet, wait for one;
-do not substitute a Fedora 44 RPM.
+**Fedora 45 Beta releases:** Installing or rolling back to a Beta release on
+Fedora 45 requires that release to publish a Fedora 45 RPM and its
+`SHA256SUMS-fedora-45` manifest. Fedora 45 packages are published from
+`v0.1.2` onward (including the current `v0.2.0` Beta); `v0.1.0` and `v0.1.1`
+have none, so `vela-update` cannot install them or roll back to them on
+Fedora 45. Never substitute a Fedora 44 RPM.
 
 **Fedora verification prerequisite:** Fedora 44 does not currently ship
 `cosign` in its default repositories. Install the official upstream Cosign RPM
@@ -97,6 +100,20 @@ installed directly without following the bootstrap commands above. It recommends
 disabled during installation, install those optional tools before using their
 respective updater modes. Cosign is installed separately (see above).
 
+The RPM also requires `bsdtar` on `main` (`0.3.0`, Fedora 44 and 45 `vela` and
+`vela-git` packages). Files (`vela-files`) invokes `bsdtar` for Compress and
+Extract All ([`explorer/src/fileops.cpp`](../explorer/src/fileops.cpp)), and
+Fedora ships the CLI in its own `bsdtar` package rather than with `libarchive`.
+Making it a weak dependency (`Recommends`) would break archive actions when
+weak dependencies are disabled, while linking `libarchive` directly was
+deferred to keep archive work isolated in the existing subprocess path.
+Verification: the Fedora 44 and 45 `fedora-package-smoke` CI jobs install the
+built RPM in fresh Fedora containers via DNF; the `explorer` CTest suite skips
+archive cases when `bsdtar` is absent
+([`explorer/tests/transfers.cpp`](../explorer/tests/transfers.cpp)), so manual
+Compress and Extract All checks on a clean Fedora 45 installation remain to be
+confirmed on-system before release.
+
 Fedora RPMs are built and installation-tested in separate Fedora 44 and 45
 containers before release. Vela verifies downloaded packages' Sigstore provenance
 before passing local RPMs to DNF; this is not an OpenPGP RPM signature. Vela's
@@ -113,24 +130,27 @@ updates.
 ### After upgrading Fedora 44 to Fedora 45
 
 An updater installed from an older Fedora 44 RPM may reject Fedora 45 before
-it can download a replacement. Use a **fresh Vela checkout** with Fedora 45
-support to bootstrap the update, explicitly preserving your installed channel:
+it can download a replacement. Get a **fresh Vela checkout** for the
+Fedora 45 updater and its Beta helper.
 
 ```sh
 git clone https://github.com/vela-desktop/vela.git vela-fedora-45
-# If `vela` (Beta) is installed, and a Fedora 45 Beta release is available:
-sh vela-fedora-45/packaging/vela-update --channel beta
-# If `vela-git` (Experimental) is installed, run this INSTEAD:
-sh vela-fedora-45/packaging/vela-update --channel experimental
 ```
 
-Run **only one** of the two updater commands, matching your installed package.
-The checkout supplies the Fedora 45-capable updater and its Beta helper;
-calling the old installed `/usr/bin/vela-update` will not bootstrap it.
-The Beta command requires a published Fedora 45 RPM and
-`SHA256SUMS-fedora-45` as explained above. If they are not yet available,
-keep the installed Beta and wait rather than switching channels or using a
-Fedora 44 RPM.
+Then run only the command for your installed package.
+
+**Beta (`vela`)**, which installs the current Beta (`v0.2.0` or later;
+Fedora 45 RPMs are available from `v0.1.2` onward):
+
+```sh
+sh vela-fedora-45/packaging/vela-update --channel beta
+```
+
+**Experimental (`vela-git`):**
+
+```sh
+sh vela-fedora-45/packaging/vela-update --channel experimental
+```
 
 ## Ubuntu 26.10
 
@@ -152,6 +172,20 @@ sh vela/packaging/vela-update --channel beta
 Beta downloads the release's DEB, verifies its checksum and signed
 provenance, and installs it with APT.
 
+The Experimental DEB and Beta packages starting with `v0.2.1` require
+`libarchive-tools`. It provides `bsdtar` for Compress and Extract All
+even when APT skips recommendations.
+
+Both the Beta `v0.2.0` and Experimental DEBs require `xdg-desktop-portal-wlr`
+and recommend `xdg-desktop-portal` and `xdg-desktop-portal-gtk`, so file
+choosers in sandboxed apps, screenshots and screen sharing work after a
+normal installation. Install them manually only if APT skips recommendations
+(or when still on Beta `0.1.0–0.1.2`):
+
+```sh
+sudo apt install xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr
+```
+
 Experimental (`sh vela/packaging/vela-update`) installs the Ubuntu build
 dependencies through APT, compiles the exact selected Git revision with
 CMake/CPack, and installs a native DEB.
@@ -168,18 +202,10 @@ provenance used by Arch/Fedora and Beta; do not install them as trusted
 packages. `--build` explicitly opts into the
 same local build path.
 
-The last three locally built DEBs remain in
-`~/.cache/vela-update/packages/` for manual rollback. Build dependencies come
-from the selected revision's `packaging/ubuntu/build-depends`, and `apt-get`
-runs only when one of them is missing. Select **one exact**
-cached filename; never install every cached package with a wildcard:
-
-```sh
-sudo apt-get install -y --allow-downgrades --reinstall \
-  "$HOME/.cache/vela-update/packages/vela-git_VERSION_amd64.deb"
-```
-
-Replace `vela-git_VERSION_amd64.deb` with the actual filename. If a
+Build dependencies come from the selected revision's
+`packaging/ubuntu/build-depends`. The updater runs `apt-get` for dependencies
+only when one is missing. To return to an earlier revision, use
+`vela-update --channel experimental --commit SHA --force`. If a
 previous package transaction left dpkg incomplete, first run
 `sudo dpkg --configure -a`, then retry the update.
 
@@ -215,13 +241,20 @@ its devices, and Vela changes nothing.
 
 **Settings > System > Updates** shows whether an update is available, what's
 new (Beta's release notes, or Experimental's commits) and the update channel.
-Vela checks by itself once a day, never on a metered connection, and sends a
-notification when there is something new; turn this off on the same page.
+Automatic checks run daily by default, skip metered connections and notify
+you when an update is available. You can turn these checks on or off, choose
+an interval of 6, 12, 24 or 48 hours or one week, and see when the next
+automatic check is due. (Users still on `0.1.0–0.1.2` need the
+[one-time manual update step](release-channels.md#updating-older-beta-installations)
+to reach `v0.2.0`.)
 
 **Install now** runs `vela-update` in a terminal, where the package manager
-asks for your password and the build stays readable; updates started by hand
-in a terminal show on the page too. `xdg-terminal-exec` (a dependency of the
-package) opens your default terminal, or Konsole without one. After an update,
+asks for your password and the build stays readable. The updater also shows
+the packaging recipe for the selected release or commit; if it opens in
+`less`, press `q` to continue. Updates started by hand in a terminal
+show on the page too. The terminal is the one chosen in Settings > Apps >
+Default apps, else the default of `xdg-terminal-exec` (a dependency of the
+package). After an update,
 sign out and in again to use the new version: the page and a notification say
 so. The design is in [Updates](updates.md).
 
@@ -241,7 +274,7 @@ vela-update                 # update if something new is available
 vela-update --check         # only check, and list the changes
 vela-update --download      # download a verified CI package if available, or build
 vela-update --build         # always build locally
-vela-update --jobs 2        # fewer parallel compile jobs
+vela-update --jobs 2        # build locally with at most 2 parallel compile jobs
 vela-update --branch YOUR_TEST_BRANCH --download  # replace with an existing branch
 vela-update --commit abc1234 --download    # test an exact commit
 ```
@@ -270,15 +303,61 @@ otherwise `vela-update` builds locally. Signed packages that need no GitHub
 account are the Beta channel's.
 The tester needs a version of `vela-update` that already supports these options.
 
-The last three packages of each channel stay in `~/.cache/vela-update/packages/`
-for rollback (`vela-git` for Experimental, `vela` for Beta; on Arch, with their
-signatures and `-debug` packages when makepkg builds them).
-Restore a known-good Arch package with `sudo pacman -U /path/to/vela-git-*.pkg.tar.zst`,
-or on Fedora with `sudo dnf install /path/to/vela-git-*.x86_64.rpm`
-(select **one exact file**, never install every cached package at once).
-For Fedora, `dnf reinstall` handles a same-version forced reinstall.
+### Integrity of downloaded packages
+
+Both verification steps look for Cosign in `/usr/bin` and then `/usr/local/bin`.
+The executable and its parent directories must be owned by root and must
+not allow group or other users to write to them.
+
+For official downloads the updater checks signed provenance before caching
+a package. After authorization, a helper reads the cache with the invoking
+user's permissions, leaving standard input available for package manager
+prompts. The installer copies the input to a new
+private directory under `/var/cache`, checks its length and SHA-256 against the
+first verification and repeats the Cosign check on that copy. The native
+package manager installs the same file. Allow disk space for one extra copy
+and network access to the attestation service during installation. A failure
+at this stage stops the installation.
+
+The installed updater uses the system verifier. For a first installation,
+start from a trusted checkout. Both updater scripts pin the SHA-256 of
+`packaging/verify-attestation.py` for this case. When changing the verifier,
+update both pins with the output of `sha256sum packaging/verify-attestation.py`.
+
+Local builds trust the selected source and build environment. They have no
+GitHub attestation. For third-party repositories Experimental skips binary
+lookups during both checks and updates and builds locally.
+
+The last three packages per channel stay in `~/.cache/vela-update/packages/`.
+Other programs running as your user can change these files. For retries and
+rollback, use the updater instead of installing directly from the cache.
+Use `vela-update --channel beta --tag=v0.x.y --force` with the exact published
+tag, or `vela-update --channel experimental --commit SHA --force` with the
+desired revision.
+
+On Fedora, a forced Beta update uses `dnf reinstall` for the exact installed
+RPM and `dnf install` when the package release changes, including after a
+Fedora upgrade. On Ubuntu, forcing the current Beta adds `--reinstall` to
+the APT transaction. Both paths use the same verified private copy as a
+first installation.
 
 ## Other distributions
+
+On NixOS, the experimental flake runs Vela in a window or installs it as a
+session ([NixOS](nixos.md)).
+
+Manual source installations do **not** resolve runtime package dependencies.
+Install `xdg-desktop-portal` and `xdg-desktop-portal-wlr` before launching
+Vela: `session/vela-portals.conf` routes ScreenCast and Screenshot to `wlr`.
+For generic portals such as file selection, Vela currently prefers
+`xdg-desktop-portal-gtk` (KDE is an optional fallback). Screen sharing also
+requires a working PipeWire/WirePlumber stack.
+
+For example, on Debian Unstable (forky/sid):
+
+```sh
+sudo apt install xdg-desktop-portal xdg-desktop-portal-wlr xdg-desktop-portal-gtk
+```
 
 Follow the [source-build instructions](development.md#build), then:
 

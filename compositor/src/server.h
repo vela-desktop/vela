@@ -18,6 +18,7 @@
 #include <wlr/render/pass.h>
 #include <wlr/util/box.h>
 
+#include "discovery.h"
 #include "process.h"
 #include "scene/ready.h"
 #include "shell.h"
@@ -37,6 +38,7 @@ struct vela_text;
 struct vela_output;
 struct vela_output_previews;
 struct vela_renderer;
+struct vela_client_policy;
 struct vela_scene;
 struct vela_tree;
 struct vela_view;
@@ -70,11 +72,10 @@ struct vela_layers {
     // windows and below the panels.
     struct vela_tree *windows_out;
     struct vela_tree *top;
+    // The fullscreen windows in the foreground of their output, and their
+    // dialogs. One steps back to `windows` when another window or a panel with
+    // the keyboard comes forward there (vela_fullscreen_restack).
     struct vela_tree *fullscreen;
-    // The "top" layer panels that are summoned (Start menu, quick settings,
-    // Run...): like Windows, they appear above a fullscreen game too, which
-    // instead covers the taskbar.
-    struct vela_tree *top_above_fullscreen;
     struct vela_tree *x11_popups; // menus and tooltips of X11 apps
     struct vela_tree *overlay;
     struct vela_tree *drag; // the icon of what's being dragged between apps
@@ -98,6 +99,9 @@ enum vela_cursor_mode {
 struct vela_server {
     struct wl_display *display;
     struct wl_event_loop *loop;
+    struct wl_event_source *redraw_signal;
+    struct wl_event_source *interrupt_signal;
+    struct wl_event_source *terminate_signal;
     struct wlr_backend *backend;
     struct wlr_session *session; // only in the real session (DRM): VT switching
     // Vela's renderer (docs/renderer.md): our own Vulkan device, the renderer
@@ -111,6 +115,8 @@ struct vela_server {
     struct wlr_output_layout *output_layout;
     struct vela_scene *scene;
     struct wl_list outputs; // vela_output.link
+    bool lid_closed;
+    struct wl_event_source *lid_update;
     // Variable refresh rate (VRR): 0 never, 1 with a fullscreen app (games), 2
     // always. vela.conf "variable-refresh".
     int vrr_mode;
@@ -118,6 +124,7 @@ struct vela_server {
     bool unsupported_gpu; // renderer initialization failed; supervisor must not retry
     bool init_device_lost; // Vulkan context could not be created after a device loss
     bool supervised; // socket was handed over by supervisor; it owns the final stop hook
+    int wayland_listener_fd; // supervised only, borrowed from wl_display until its destruction
     char socket_name[64]; // our WAYLAND_DISPLAY
     // Exact XDG_RUNTIME_DIR inode inherited from the supervisor; -1 when
     // running nested/headless without supervision.
@@ -128,6 +135,7 @@ struct vela_server {
 
     struct vela_layers layers;
     struct wlr_layer_shell_v1 *layer_shell;
+    struct vela_discovery discovery;
     struct wl_list layer_surfaces; // vela_layer_surface.link (layer.h)
     struct wl_listener new_layer_surface;
     struct wlr_seat *seat;
@@ -159,6 +167,9 @@ struct vela_server {
     // text_loaded: tried, even if there is no font.
     struct vela_text *text;
     bool text_loaded;
+    // test-title-line-box (functional tests only): titles drawn as they were
+    // before their ink was kept, the line box and a column (decoration.c).
+    bool test_title_line_box;
     struct vela_icons *icons;
     struct wl_list snapshot_animations; // the snapshot animations (snapshot.h)
     // In vela_server_animate's ticks: the frames they ask for are the
@@ -178,20 +189,36 @@ struct vela_server {
     struct wl_listener new_toplevel;
     struct wl_listener new_capture_request;
     struct wl_listener new_decoration;
+    struct wlr_xdg_activation_v1 *activation;
+    struct wl_protocol_logger *activation_logger;
+    struct wl_listener new_activation_token;
     struct wl_listener request_activation;
+    // vela_activation_grant_x11(): the process, 0 when there is none, and
+    // when it ends (vela_now_ns).
+    pid_t x11_grant_pid;
+    int64_t x11_grant_until;
     struct wlr_xwayland *xwayland; // NULL without Xwayland
     struct wl_listener xwayland_ready;
     struct wl_listener xwayland_new_surface;
     struct wl_listener xwayland_shell_surface;
     uint32_t xwayland_wake_atom; // the root property that wakes the X window manager (xwayland.c)
     uint32_t xwayland_wine_style_atom; // _WINE_HWND_STYLE, interned on Xwayland ready
+    uint8_t xwayland_xres_opcode; // X-Resource major opcode for kernel-verified X11 client PIDs
     // _NET_WM_STATE and its FULLSCREEN, MAXIMIZED_VERT and MAXIMIZED_HORZ, for
     // the state an app sets before mapping (xwayland.c)
     uint32_t xwayland_state_atoms[4];
     struct wl_event_source *xwayland_property_timer; // non-blocking property reply polling
+    // Paces the X11 windows that no output paces, while they ask for frames
+    // (xwayland.c); armed: a tick is due.
+    struct wl_event_source *xwayland_hidden_timer;
+    bool xwayland_hidden_armed;
     // The outputs as Xwayland sees them, in pixels (x11_root.h).
     struct vela_x11_root *x11_root;
     int xwayland_dpi; // the Xft.dpi published (xwayland.c), 0: none yet
+    // The pointer published with it (Xcursor.theme, Xcursor.size in the
+    // root's pixels), 0: none yet.
+    char xwayland_cursor_theme[256];
+    int xwayland_cursor_pixels;
     // Reading the root's RESOURCE_MANAGER after a change (xwayland.c).
     unsigned int xwayland_resources_cookie;
     bool xwayland_resources_pending;
@@ -222,9 +249,12 @@ struct vela_server {
     struct vela_child updates; // vela-update-daemon (updates.h)
     struct vela_brightness *brightness; // every output's brightness (brightness.h)
     struct vela_commands *commands; // the command socket (command.h)
+    // Which globals each client may bind (client_policy.h).
+    struct vela_client_policy *client_policy;
     // wlr-output-management (output_manager.h).
     struct wlr_output_manager_v1 *output_manager;
     struct vela_output_previews *output_previews;
+    struct wl_event_source *output_rearrange;
     struct wl_listener output_manager_apply;
     struct wl_listener output_manager_test;
     struct wl_listener new_output;

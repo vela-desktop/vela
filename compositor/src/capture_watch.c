@@ -3,9 +3,11 @@
 
 #include "capture_watch.h"
 
+#include "alloc/alloc.h"
 #include "buffer.h"
 #include "command.h"
 #include "output.h"
+#include "program_name.h"
 #include "scene/capture.h"
 #include "server.h"
 #include "util.h"
@@ -49,6 +51,7 @@ struct capturer {
     char binary[NAME_MAX + 1];
     struct wl_list sessions; // struct session
     struct wl_list streams; // struct screencopy_stream
+    int64_t last_session_closed_ns; // detect repeated short sessions
     struct wl_listener resource_created;
     struct wl_listener destroy;
 };
@@ -117,7 +120,9 @@ static void read_binary(pid_t pid, char *binary, size_t size)
     }
     const char *slash = strrchr(target, '/');
     const char *name = slash ? slash + 1 : target;
-    size_t length_name = strnlen(name, size - 1);
+    size_t length_name = strlen(name);
+    name = vela_program_name(name, &length_name);
+    length_name = length_name < size - 1 ? length_name : size - 1;
     memcpy(binary, name, length_name);
     binary[length_name] = '\0';
 }
@@ -213,10 +218,13 @@ static int64_t evaluate(struct vela_capture_watch *watch, int64_t now)
     struct capturer *capturer;
     wl_list_for_each (capturer, &watch->capturers, link) {
         struct session *session;
-        wl_list_for_each (session, &capturer->sessions, link) {
-            session->counts = now - session->opened_ns >= SESSION_COUNTS_NS;
+        wl_list_for_each(session, &capturer->sessions, link)
+        {
             if (!session->counts) {
-                consider(&next, session->opened_ns + SESSION_COUNTS_NS);
+                session->counts = now - session->opened_ns >= SESSION_COUNTS_NS;
+                if (!session->counts) {
+                    consider(&next, session->opened_ns + SESSION_COUNTS_NS);
+                }
             }
         }
         struct screencopy_stream *stream, *next_stream;
@@ -273,7 +281,9 @@ static int handle_timer(void *data)
 static void handle_session_destroy(struct wl_listener *listener, void *data)
 {
     struct session *session = wl_container_of(listener, session, destroy);
-    struct vela_capture_watch *watch = session->capturer->watch;
+    struct capturer *capturer = session->capturer;
+    struct vela_capture_watch *watch = capturer->watch;
+    capturer->last_session_closed_ns = vela_now_ns();
     free_session(session);
     update(watch);
 }
@@ -292,13 +302,15 @@ static void handle_new_session(struct wl_listener *listener, void *data)
     if (capturer->shell) {
         return;
     }
-    struct session *session = calloc(1, sizeof(*session));
-    if (!session) {
-        return;
-    }
+    const int64_t now = vela_now_ns();
+    struct session *session = VELA_NEW(struct session);
     session->capturer = capturer;
     session->wlr = wlr;
-    session->opened_ns = vela_now_ns();
+    session->opened_ns = now;
+    // Reopening a session shortly after closing another counts immediately so
+    // rapid short-lived capture sessions cannot evade the sharing indicator.
+    session->counts =
+        capturer->last_session_closed_ns > 0 && now - capturer->last_session_closed_ns <= SCREENCOPY_GAP_NS;
     wl_list_insert(capturer->sessions.prev, &session->link);
     session->destroy.notify = handle_session_destroy;
     wl_signal_add(&wlr->events.destroy, &session->destroy);
@@ -337,11 +349,7 @@ static void resolve_frames(void *data)
             }
         }
         if (!stream) {
-            stream = calloc(1, sizeof(*stream));
-            if (!stream) {
-                free_frame(frame);
-                continue;
-            }
+            stream = VELA_NEW(struct screencopy_stream);
             stream->capturer = capturer;
             snprintf(stream->output, sizeof(stream->output), "%s", wlr->output->name);
             wl_list_init(&stream->frames);
@@ -372,17 +380,14 @@ static void handle_resource_created(struct wl_listener *listener, void *data)
     if (capturer->shell) {
         return;
     }
-    struct screencopy_frame *frame = calloc(1, sizeof(*frame));
-    if (!frame) {
-        return;
-    }
+    struct screencopy_frame *frame = VELA_NEW(struct screencopy_frame);
     frame->capturer = capturer;
     frame->resource = resource;
     wl_list_insert(watch->unresolved.prev, &frame->link);
     frame->destroy.notify = handle_frame_destroy;
     wl_resource_add_destroy_listener(resource, &frame->destroy);
     if (!watch->idle) {
-        watch->idle = wl_event_loop_add_idle(watch->server->loop, resolve_frames, watch);
+        watch->idle = VELA_MUST(wl_event_loop_add_idle(watch->server->loop, resolve_frames, watch));
     }
 }
 
@@ -423,10 +428,7 @@ static void handle_client_created(struct wl_listener *listener, void *data)
 {
     struct vela_capture_watch *watch = wl_container_of(listener, watch, client_created);
     struct wl_client *client = data;
-    struct capturer *capturer = calloc(1, sizeof(*capturer));
-    if (!capturer) {
-        return;
-    }
+    struct capturer *capturer = VELA_NEW(struct capturer);
     capturer->watch = watch;
     capturer->client = client;
     wl_client_get_credentials(client, &capturer->pid, NULL, NULL);
@@ -591,7 +593,7 @@ static void publish(struct vela_capture_watch *watch)
     const char *text = vela_buffer_text(&json);
     if (!watch->published || strcmp(watch->published, text) != 0) {
         free(watch->published);
-        watch->published = strdup(text);
+        watch->published = vela_strdup(text);
         vela_commands_notify(watch->server, "capture");
     }
     vela_buffer_finish(&json);
@@ -657,10 +659,7 @@ struct vela_capture_watch *vela_capture_watch_create(struct vela_server *server,
     struct wlr_ext_image_copy_capture_manager_v1 *copy_capture, struct wlr_screencopy_manager_v1 *screencopy)
 {
     (void)screencopy; // its frames are seen per client (resource_created)
-    struct vela_capture_watch *watch = calloc(1, sizeof(*watch));
-    if (!watch) {
-        return NULL;
-    }
+    struct vela_capture_watch *watch = VELA_NEW(struct vela_capture_watch);
     watch->server = server;
     wl_list_init(&watch->capturers);
     wl_list_init(&watch->unresolved);

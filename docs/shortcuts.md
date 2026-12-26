@@ -4,11 +4,18 @@ Vela uses Super for desktop-level actions in a normal session. When Vela runs ne
 
 Those nested alternatives are active only in nested mode; in a normal Vela session, ordinary Alt+letter combinations remain available to applications.
 
+The modifiers of a shortcut are exact: <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> is not <kbd>Super</kbd>+<kbd>E</kbd>, and stays free for the apps and for custom shortcuts. Caps Lock, Num Lock and AltGr don't count. Letters are where they are printed on the layout in use (<kbd>Super</kbd>+<kbd>Z</kbd> on AZERTY too), and work with Russian, Greek or another non-Latin layout active; the number row, the function keys and the other keys are matched by their position. One table in `common/shortcuts/table.c` holds them all, and a test checks every row of this page against it ([keyboard](keyboard.md#92-matching-a-key)).
+
+Your own combinations, to open an app, run a command or open a link or file, are added in Settings > Keyboard > Custom shortcuts. Vela's combinations and the reserved ones (consoles, Lock, Quit, media keys) can't be taken; combinations without <kbd>Super</kbd> are allowed after a warning, since apps use them ([keyboard](keyboard.md#9-custom-shortcuts)).
+
 ## Windows and multitasking
 
 | Action | Normal session | Nested session |
 |---|---|---|
 | App launcher | <kbd>Super</kbd> | <kbd>Alt</kbd>+<kbd>S</kbd> |
+| Activate a taskbar app / open its window previews | <kbd>Super</kbd>+<kbd>1</kbd>…<kbd>9</kbd>, <kbd>0</kbd> | — |
+| Open a new instance of a taskbar app | <kbd>Super</kbd>+<kbd>Shift</kbd>+number | — |
+| Open a taskbar app's jump list | <kbd>Super</kbd>+<kbd>Alt</kbd>+number | — |
 | Task View | <kbd>Super</kbd>+<kbd>Tab</kbd> | <kbd>Alt</kbd>+<kbd>W</kbd> |
 | Switch windows | <kbd>Alt</kbd>+<kbd>Tab</kbd> | <kbd>Alt</kbd>+<kbd>J</kbd> |
 | Snap left / right | <kbd>Super</kbd>+<kbd>←</kbd> / <kbd>→</kbd> | <kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>→</kbd> |
@@ -23,6 +30,12 @@ Those nested alternatives are active only in nested mode; in a normal Vela sessi
 | Window menu | <kbd>Alt</kbd>+<kbd>Space</kbd> | <kbd>Alt</kbd>+<kbd>Space</kbd> |
 | Close window | <kbd>Alt</kbd>+<kbd>F4</kbd> | <kbd>Alt</kbd>+<kbd>Q</kbd> |
 
+In Taskbar settings, the number keys can switch to the corresponding virtual
+desktop, move the focused window there with Shift, or be turned off.
+See [taskbar shortcuts](taskbar.md#7-super19-and-super0).
+
+<kbd>Super</kbd> by itself opens Start unless *Open Start with the Win key* is turned off in Settings > Keyboard > Typing; the other <kbd>Super</kbd> shortcuts and the taskbar numbers work either way ([keyboard](keyboard.md#10-the-win-key-alone)).
+
 ## Shell and apps
 
 | Action | Normal session | Nested session |
@@ -34,7 +47,6 @@ Those nested alternatives are active only in nested mode; in a normal Vela sessi
 | Clipboard history | <kbd>Super</kbd>+<kbd>V</kbd> | — |
 | Sound output and volume mixer | <kbd>Super</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> | — |
 | Snipping tool | <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> or <kbd>PrtSc</kbd> | <kbd>PrtSc</kbd> |
-| Run | <kbd>Super</kbd>+<kbd>R</kbd> | <kbd>Alt</kbd>+<kbd>R</kbd> |
 | Power-user menu | <kbd>Super</kbd>+<kbd>X</kbd> | <kbd>Alt</kbd>+<kbd>X</kbd> |
 | Terminal | <kbd>Super</kbd>+<kbd>Enter</kbd> | <kbd>Alt</kbd>+<kbd>Enter</kbd> |
 | Lock | <kbd>Super</kbd>+<kbd>L</kbd> | <kbd>Alt</kbd>+<kbd>L</kbd> |
@@ -67,7 +79,7 @@ The color-filter shortcut must be enabled in Accessibility settings (`color-filt
 
 ## Media and volume
 
-The keyboard's media and volume keys (and a volume knob) work whatever window has the focus, even on the lock screen. Play/pause, stop, next and previous go to the media player that is playing (MPRIS), otherwise to the one that played last. Volume up and down move by 2 points, so the number stays even, unless the output only has a few positions (a Bluetooth headset in call mode), which it then takes one at a time; held down, they repeat at the keyboard's repeat delay and rate. The volume indicator appears at the bottom of the screen. The wheel over the taskbar's volume icon does the same, and over an app's taskbar button it changes that app's volume only. The microphone mute key turns the default microphone off or on; its indicator says which once the system has confirmed it.
+The keyboard's media and volume keys (and a volume knob) work whatever window has the focus, even on the lock screen. Play/pause, stop, next and previous go to the media player that is playing (MPRIS), otherwise to the one that played last. Volume up and down move by 2 points, so the number stays even, unless the output only has a few positions (a Bluetooth headset in call mode), which it then takes one at a time; held down, they repeat at the keyboard's repeat delay and rate. The volume indicator appears at the bottom of the display the focused window is on (the pointer's, when nothing has the focus), where the user is looking: with a video fullscreen on the second monitor it shows there, not on the main one. The wheel over the taskbar's volume icon does the same, and over an app's taskbar button it changes that app's volume only. The microphone mute key turns the default microphone off or on; its indicator says which once the system has confirmed it.
 
 | Action | Shortcut |
 |---|---|
@@ -79,7 +91,7 @@ The keyboard's media and volume keys (and a volume knob) work whatever window ha
 
 ## Back and Forward in Vela's apps
 
-File Explorer, Settings and quick settings' pages go back and forward the same way, whatever has the focus: the mouse's side buttons, the keyboard's Back/Forward keys and <kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>→</kbd>. Every Vela app gets the side buttons from `common/` (it links `vela-app`): they become Qt's Back and Forward commands, so an app only handles `StandardKey.Back` and `StandardKey.Forward`. Pressed on a window that isn't active, the button activates it and then goes back, like on Windows.
+File Explorer, Settings and quick settings' pages go back and forward the same way, whatever has the focus: the mouse's side buttons, the keyboard's Back/Forward keys and <kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>→</kbd>. `Vela.Controls`' `NavigationShortcuts` handles both the keyboard's `StandardKey.Back`/`Forward` shortcuts and the mouse's side buttons (`common/src/navigationbuttons.cpp`). Pressed on a window that isn't active, the button activates it and then goes back.
 
 ## Session and system
 

@@ -4,6 +4,7 @@
 import QtQuick
 import Vela.Files.Backend
 import Vela.Controls
+import "viewkeys.js" as ViewKeys
 
 // An Explorer tab: the address bar, the command bar, the navigation pane and
 // the content (Home, This PC or a folder), with its history. Selection,
@@ -11,7 +12,7 @@ import Vela.Controls
 // same as the desktop's).
 Item {
     id: page
-    property var menus // the window's MenuLayer
+    property var menus // the window's MenuStack
     property var win // the window: tabs, dialogs, view preferences
     property string location: "home:"
 
@@ -41,6 +42,8 @@ Item {
             historyIndex = h.length - 1
         }
         renamingPath = ""
+        retryRenamePath = ""
+        retryRenameText = ""
         location = loc
         if (isFolder) {
             folder.path = loc
@@ -55,26 +58,45 @@ Item {
         const parent = location.substring(0, location.lastIndexOf("/")) || "/"
         navigate(parent, location)
     }
-    function refresh() { if (isFolder) folder.reload(); else if (location === "thispc:") Places.refreshDrives() }
+    function refresh() {
+        if (isFolder) folder.reload()
+        else if (location === "thispc:") Places.refreshDrives()
+        else if (location === "home:") Places.refreshRecent()
+    }
     // A drive not mounted yet: udisks mounts it (asking for the password if
-    // needed), then we go there.
+    // needed), then we go there (or open it in a new tab).
     property string mountingVolume: ""
+    property var newTabMounts: []
     function openVolume(volume) {
         mountingVolume = volume
+        Places.mount(volume)
+    }
+    function openVolumeInNewTab(volume) {
+        if (newTabMounts.includes(volume)) return
+        newTabMounts = newTabMounts.concat([volume])
         Places.mount(volume)
     }
     Connections {
         target: Places
         function onMounted(volume, path, error) {
-            if (volume !== page.mountingVolume) return
-            page.mountingVolume = ""
-            if (path !== "") page.navigate(path)
-            else if (error !== "") page.showError(error)
+            const inNewTab = page.newTabMounts.includes(volume)
+            const here = volume === page.mountingVolume
+            if (!here && !inNewTab) return
+            if (here) page.mountingVolume = ""
+            if (inNewTab) page.newTabMounts = page.newTabMounts.filter(v => v !== volume)
+            if (path !== "") {
+                if (inNewTab) page.openInNewTab(path)
+                if (here) page.navigate(path)
+            } else if (error !== "") {
+                page.showError(error)
+            }
         }
     }
-    function openInNewTab(loc) { win.newTab(loc, "") }
+    function openInNewTab(loc) { if (loc !== "") win.newTab(loc, "") }
     function search(text) { if (isFolder) folder.search = text }
     function focusView() { keys.forceActiveFocus() }
+    function focusAddress() { addressBar.focusAddress() }
+    function focusSearch() { addressBar.focusSearch() }
     function showError(message) { win.showError(message) }
 
     FolderModel {
@@ -143,8 +165,12 @@ Item {
             Ops.open([path])
         }
     }
-    function openSelection() {
-        const paths = folder.selectedPaths()
+    // The selection, or the items a menu was opened on: the selection may
+    // change under an open menu (a file created or pasted is selected). What
+    // is gone in the meantime is left out.
+    function openSelection() { openItems(folder.selectedPaths()) }
+    function openItems(items) {
+        const paths = items.filter(p => folder.indexOf(p) >= 0)
         if (paths.length === 0) return
         const first = folder.indexOf(paths[0])
         if (paths.length === 1 && folder.isDirAt(first)) {
@@ -159,30 +185,55 @@ Item {
     // --- operations ---
     property string renamingPath: ""
     property string renameWhenAppears: ""
+    property string retryRenamePath: ""
+    property string retryRenameText: ""
     function copySelection() { if (folder.selectionCount > 0) Ops.copy(folder.selectedPaths()) }
     function cutSelection() { if (folder.selectionCount > 0 && writable) Ops.cut(folder.selectedPaths()) }
     function paste() { if (writable) Ops.paste(location) }
     function renameSelection() {
-        if (writable && folder.selectionCount === 1) renamingPath = folder.selectedPaths()[0]
+        if (writable && folder.selectionCount === 1) {
+            retryRenamePath = ""
+            retryRenameText = ""
+            renamingPath = folder.selectedPaths()[0]
+        }
     }
     function finishRename(path, newName) {
         if (renamingPath !== path) return
         renamingPath = ""
         const result = Ops.rename(path, newName)
         if (result.startsWith("!")) {
+            retryRenamePath = path
+            retryRenameText = newName
             showError(result.substring(1))
         } else {
+            retryRenamePath = ""
+            retryRenameText = ""
             folder.selectPath(path.substring(0, path.lastIndexOf("/") + 1) + result)
+            focusView()
+        }
+    }
+    function afterError() {
+        if (retryRenamePath !== "") {
+            const p = retryRenamePath
+            renamingPath = p
+            return
         }
         focusView()
     }
-    function cancelRename() { renamingPath = ""; focusView() }
-    function deleteSelection(permanent) {
-        const paths = folder.selectedPaths()
+    function cancelRename() {
+        renamingPath = ""
+        retryRenamePath = ""
+        retryRenameText = ""
+        focusView()
+    }
+    function deleteSelection(permanent) { deleteItems(folder.selectedPaths(), permanent) }
+    function deleteItems(paths, permanent) {
         if (paths.length === 0 || (!writable && !isTrash)) return
         if (permanent || isTrash) {
-            const what = paths.length === 1 ? "\"" + Places.displayName(paths[0]) + "\"" : qsTr("these ") + paths.length + qsTr(" items")
-            win.confirm(qsTr("Permanently delete ") + what + "?", qsTr("This can't be undone."), qsTr("Delete"), () => Ops.deletePermanently(paths))
+            const title = paths.length === 1
+                ? qsTr("Permanently delete \"%1\"?").arg(Places.displayName(paths[0]))
+                : qsTr("Permanently delete these %n item(s)?", "", paths.length)
+            win.confirm(title, qsTr("This can't be undone."), qsTr("Delete"), () => Ops.deletePermanently(paths))
         } else {
             Ops.trash(paths)
         }
@@ -198,16 +249,16 @@ Item {
 
     // --- menus (docs/renderer.md §14.9) ---
     function openMenu(entries, x, y, keyboard) {
-        menuPoint = Qt.point(x, y)
         menus.open(entries, x, y, { keyboard: !!keyboard })
     }
-    property point menuPoint
 
+    // The entries apps add for these files (KDE service menus), in their
+    // submenus: a group of their own in the menu, before Properties.
     function serviceEntries(paths) {
         const out = []
-        const submenus = {}
+        const submenus = Object.create(null) // a submenu may be called "constructor"
         for (const a of ServiceMenus.actionsFor(paths)) {
-            const entry = { text: a.text, icon: a.icon, action: () => ServiceMenus.run(a.id, paths) }
+            const entry = { key: a.key, text: a.text, icon: a.icon, action: () => ServiceMenus.run(a.id, paths) }
             if (a.submenu) {
                 if (!submenus[a.submenu]) {
                     submenus[a.submenu] = { text: a.submenu, children: [] }
@@ -220,12 +271,6 @@ Item {
         }
         return out
     }
-    function showMoreOptions(paths) {
-        const x = menuPoint.x
-        const y = menuPoint.y
-        Qt.callLater(() => openMenu(paths.length > 0 ? classicItemEntries(paths) : classicBackgroundEntries(), x, y))
-    }
-
     function newEntries() {
         const entries = [
             { text: qsTr("&Folder"), icon: "folder-new", shortcut: qsTr("Ctrl+Shift+N"), action: () => Ops.createFolder(page.location) },
@@ -262,14 +307,15 @@ Item {
         ]
     }
     function moreEntries() {
+        const propertyTargets = folder.selectionCount > 0 ? folder.selectedPaths() : [page.location]
         return [
             { text: qsTr("Select &all"), icon: "edit-select-all", shortcut: "Ctrl+A", action: () => folder.selectAll() },
             { text: qsTr("Select &none"), icon: "edit-select-none", action: () => folder.clearSelection() },
             { text: qsTr("&Invert selection"), icon: "edit-select-invert", action: () => folder.invertSelection() },
             { separator: true },
-            { text: qsTr("Open in &Terminal"), icon: "utilities-terminal", enabled: page.isFolder, action: () => System.openTerminal(page.location) },
+            { text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", enabled: page.isFolder, action: () => System.openTerminal(page.location) },
             { text: qsTr("P&roperties"), icon: "document-properties", shortcut: qsTr("Alt+Enter"),
-              action: () => Ops.showProperties(folder.selectionCount > 0 ? folder.selectedPaths() : [page.location]) }
+              action: () => Ops.showProperties(propertyTargets) }
         ]
     }
 
@@ -284,87 +330,69 @@ Item {
                 { text: qsTr("&Restore"), icon: "edit-undo", action: () => Ops.restoreFromTrash(paths) },
                 { separator: true },
                 { text: qsTr("Cu&t"), icon: "edit-cut", enabled: false },
-                { text: qsTr("&Delete permanently"), icon: "edit-delete", shortcut: qsTr("Del"), action: () => page.deleteSelection(true) },
+                { text: qsTr("&Delete permanently"), icon: "edit-delete", shortcut: qsTr("Del"), action: () => page.deleteItems(paths, true) },
                 { separator: true },
-                { text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties(paths) }
+                { key: "file.properties", text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties(paths) }
             ]
         }
         const single = paths.length === 1 ? paths[0] : ""
         const singleDir = single !== "" && folder.isDirAt(folder.indexOf(single))
         const files = paths.filter(p => !folder.isDirAt(folder.indexOf(p)))
         const entries = [{ iconRow: [
-            { icon: "edit-cut", text: qsTr("Cut"), action: () => Ops.cut(paths) },
-            { icon: "edit-copy", text: qsTr("Copy"), action: () => Ops.copy(paths) },
-            { icon: "edit-rename", text: qsTr("Rename"), enabled: single !== "", action: () => page.renamingPath = single },
-            { icon: "document-share", text: qsTr("Share"), enabled: files.length > 0, action: () => Ops.share(files) },
-            { icon: "edit-delete", text: qsTr("Delete"), action: () => Ops.trash(paths) }
+            { key: "file.cut", icon: "edit-cut", text: qsTr("Cut"), action: () => Ops.cut(paths) },
+            { key: "file.copy", icon: "edit-copy", text: qsTr("Copy"), action: () => Ops.copy(paths) },
+            { key: "file.rename", icon: "edit-rename", text: qsTr("Rename"), enabled: single !== "", action: () => page.renamingPath = single },
+            { key: "file.share", icon: "document-share", text: qsTr("Share"), enabled: files.length > 0, action: () => Ops.share(files) },
+            { key: "file.delete", icon: "edit-delete", text: qsTr("Delete"), action: () => Ops.trash(paths) }
         ] }]
-        entries.push({ text: qsTr("&Open"), icon: "document-open", shortcut: qsTr("Enter"), action: () => page.openSelection() })
+        entries.push({ key: "file.open", text: qsTr("&Open"), icon: "document-open", shortcut: qsTr("Enter"), action: () => page.openItems(paths) })
         if (singleDir) {
-            entries.push({ text: qsTr("Open in new &tab"), icon: "page-new", action: () => page.openInNewTab(single) })
-            entries.push({ text: qsTr("Open in new &window"), icon: "window-new", action: () => Ops.newWindow(single) })
+            entries.push({ key: "file.newTab", text: qsTr("Open in new &tab"), icon: "page-new", action: () => page.openInNewTab(single) })
+            entries.push({ key: "file.newWindow", text: qsTr("Open in new &window"), icon: "window-new", action: () => Ops.newWindow(single) })
         }
         if (single !== "" && !singleDir) {
             const apps = Ops.appsFor(single)
             const openWith = apps.map(a => ({ text: a.name.replace(/&/g, "&&"), icon: a.icon, action: () => Ops.openWith(a.id, single) }))
             if (openWith.length > 0) openWith.push({ separator: true })
             openWith.push({ text: qsTr("Choose another app"), action: () => Ops.chooseApp(single) })
-            entries.push({ text: qsTr("Open &with"), icon: "document-open", children: openWith })
+            entries.push({ key: "file.openWith", text: qsTr("Open &with"), icon: "document-open", children: openWith })
         }
         // A shortcut: where the original is.
         if (single !== "" && Ops.isLink(single)) {
             const target = Ops.linkTarget(single)
-            entries.push({ text: qsTr("Open file &location"), icon: "folder-open",
+            entries.push({ key: "file.location", text: qsTr("Open file &location"), icon: "folder-open-symbolic",
                 action: () => page.navigate(target.substring(0, target.lastIndexOf("/")) || "/", target) })
         }
         if (files.length > 0 && files.length === paths.length) {
-            const favorite = files.every(p => Places.isFavorite(p))
+            const favorite = Places.allFavorites(files)
             entries.push(favorite
-                ? { text: qsTr("Remove from &Favorites"), icon: "starred-symbolic", action: () => files.forEach(p => Places.setFavorite(p, false)) }
-                : { text: qsTr("Add to &Favorites"), icon: "starred-symbolic", action: () => files.forEach(p => Places.setFavorite(p, true)) })
+                ? { key: "file.favorite", text: qsTr("Remove from &Favorites"), icon: "starred-symbolic", action: () => files.forEach(p => Places.setFavorite(p, false)) }
+                : { key: "file.favorite", text: qsTr("Add to &Favorites"), icon: "starred-symbolic", action: () => files.forEach(p => Places.setFavorite(p, true)) })
         }
         if (singleDir) {
             entries.push(Places.isPinned(single)
-                ? { text: qsTr("Unpin from &Quick access"), icon: "window-unpin", action: () => Places.unpin(single) }
-                : { text: qsTr("Pin to &Quick access"), icon: "window-pin", action: () => Places.pin(single) })
-            entries.push({ text: qsTr("Open in &Terminal"), icon: "utilities-terminal", action: () => System.openTerminal(single) })
+                ? { key: "file.quickAccess", text: qsTr("Unpin from &Quick access"), icon: "window-unpin", action: () => Places.unpin(single) }
+                : { key: "file.quickAccess", text: qsTr("Pin to &Quick access"), icon: "window-pin", action: () => Places.pin(single) })
+            entries.push({ key: "file.terminal", text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(single) })
         }
         if (single !== "" && Ops.isArchive(single)) {
-            entries.push({ text: qsTr("Extract &all..."), icon: "archive-extract", action: () => Ops.extractAll(single) })
+            entries.push({ key: "file.extract", text: qsTr("Extract &all..."), icon: "archive-extract", action: () => Ops.extractAll(single) })
         }
         entries.push(
-            { text: qsTr("Co&mpress to"), icon: "archive-insert", children: [
+            { key: "file.compress", text: qsTr("Co&mpress to"), icon: "archive-insert", children: [
                 { text: qsTr("&ZIP file"), icon: "application-zip", action: () => Ops.compress(paths, "zip") },
                 { text: qsTr("&7z file"), icon: "application-x-7z-compressed", action: () => Ops.compress(paths, "7z") },
                 { text: qsTr("&TAR file"), icon: "application-x-tar", action: () => Ops.compress(paths, "tar") }
             ] },
-            { text: qsTr("Copy as &path"), icon: "edit-copy-path", shortcut: qsTr("Ctrl+Shift+C"), action: () => Ops.copyAsPath(paths) },
-            { text: qsTr("P&roperties"), icon: "document-properties", shortcut: qsTr("Alt+Enter"), action: () => Ops.showProperties(paths) },
-            { separator: true },
-            { text: qsTr("Show more options"), icon: "view-more-symbolic", shortcut: qsTr("Shift+F10"), action: () => page.showMoreOptions(paths) }
-        )
-        return entries
-    }
-    function classicItemEntries(paths) {
-        const modern = itemEntries(paths)
-        const entries = [{ text: qsTr("&Open"), action: () => page.openSelection() }]
-        const openWith = modern.find(e => e.text === qsTr("Open &with"))
-        if (openWith) entries.push(openWith)
+            { key: "file.copyPath", text: qsTr("Copy as &path"), icon: "edit-copy-path", shortcut: qsTr("Ctrl+Shift+C"), action: () => Ops.copyAsPath(paths) },
+            { key: "file.createShortcut", text: qsTr("Create &shortcut"), icon: "insert-link", enabled: writable, action: () => Ops.createLinks(paths) })
         const services = serviceEntries(paths)
         if (services.length > 0) entries.push({ separator: true }, ...services)
         entries.push(
             { separator: true },
-            { text: qsTr("Cu&t"), action: () => Ops.cut(paths) },
-            { text: qsTr("&Copy"), action: () => Ops.copy(paths) },
-            { separator: true },
-            { text: qsTr("Create &shortcut"), action: () => Ops.createLinks(paths) },
-            { text: qsTr("&Delete"), action: () => Ops.trash(paths) },
-            { text: qsTr("Re&name"), enabled: paths.length === 1, action: () => page.renamingPath = paths[0] },
-            { separator: true },
-            { text: qsTr("P&roperties"), action: () => Ops.showProperties(paths) })
+            { key: "file.properties", text: qsTr("P&roperties"), icon: "document-properties", shortcut: qsTr("Alt+Enter"), action: () => Ops.showProperties(paths) })
         return entries
     }
-
     // The menu of the folder's empty space.
     function backgroundMenu(x, y, keyboard) {
         if (!isFolder) return
@@ -373,46 +401,37 @@ Item {
     function backgroundEntries() {
         if (isTrash) {
             return [
-                { text: qsTr("&View"), icon: "view-list-icons", children: viewEntries() },
-                { text: qsTr("S&ort by"), icon: "view-sort", children: sortEntries() },
-                { text: qsTr("R&efresh"), icon: "view-refresh", action: () => page.refresh() },
+                { key: "folder.view", text: qsTr("&View"), icon: "view-list-icons", children: viewEntries() },
+                { key: "folder.sort", text: qsTr("S&ort by"), icon: "view-sort", children: sortEntries() },
+                { key: "folder.refresh", text: qsTr("R&efresh"), icon: "view-refresh", action: () => page.refresh() },
                 { separator: true },
                 { text: qsTr("&Empty Recycle Bin"), icon: "trash-empty", enabled: folder.count > 0, action: () => page.askEmptyTrash() }
             ]
         }
         const entries = [
-            { text: qsTr("&View"), icon: "view-list-icons", children: viewEntries() },
-            { text: qsTr("S&ort by"), icon: "view-sort", children: sortEntries() },
-            { text: qsTr("R&efresh"), icon: "view-refresh", action: () => page.refresh() },
+            { key: "folder.view", text: qsTr("&View"), icon: "view-list-icons", children: viewEntries() },
+            { key: "folder.sort", text: qsTr("S&ort by"), icon: "view-sort", children: sortEntries() },
+            { key: "folder.refresh", text: qsTr("R&efresh"), icon: "view-refresh", action: () => page.refresh() },
             { separator: true }
         ]
         if (Ops.undoText !== "") {
-            entries.push({ text: qsTr("&Undo ") + Ops.undoText, icon: "edit-undo", shortcut: "Ctrl+Z", action: () => Ops.undo() })
+            entries.push({ key: "folder.undo", text: qsTr("&Undo ") + Ops.undoText, icon: "edit-undo", shortcut: "Ctrl+Z", action: () => Ops.undo() })
         }
         entries.push(
-            { text: qsTr("&Paste"), icon: "edit-paste", shortcut: "Ctrl+V", enabled: Ops.canPaste, action: () => page.paste() },
+            { key: "folder.paste", text: qsTr("&Paste"), icon: "edit-paste", shortcut: "Ctrl+V", enabled: Ops.canPaste, action: () => page.paste() })
+        if (Ops.canPaste) {
+            entries.push({ key: "folder.pasteShortcut", text: qsTr("Paste &shortcut"), icon: "insert-link", action: () => Ops.pasteLinks(page.location) })
+        }
+        entries.push(
             { separator: true },
-            { text: qsTr("&New"), icon: "list-add", children: newEntries() },
+            { key: "folder.new", text: qsTr("&New"), icon: "list-add", children: newEntries() },
             { separator: true },
-            { text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([page.location]) },
-            { text: qsTr("Open in &Terminal"), icon: "utilities-terminal", action: () => System.openTerminal(page.location) },
-            { separator: true },
-            { text: qsTr("Show more options"), icon: "view-more-symbolic", shortcut: qsTr("Shift+F10"), action: () => page.showMoreOptions([]) })
-        return entries
-    }
-    function classicBackgroundEntries() {
-        const entries = [
-            { text: qsTr("&View"), children: viewEntries() },
-            { text: qsTr("S&ort by"), children: sortEntries() },
-            { text: qsTr("R&efresh"), action: () => page.refresh() },
-            { separator: true },
-            { text: qsTr("&Paste"), enabled: Ops.canPaste, action: () => page.paste() },
-            { text: qsTr("Paste &shortcut"), enabled: Ops.canPaste, action: () => Ops.pasteLinks(page.location) }
-        ]
+            { key: "folder.terminal", text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(page.location) })
         const services = serviceEntries([page.location])
         if (services.length > 0) entries.push({ separator: true }, ...services)
-        entries.push({ separator: true }, { text: qsTr("&New"), children: newEntries() }, { separator: true },
-            { text: qsTr("P&roperties"), action: () => Ops.showProperties([page.location]) })
+        entries.push(
+            { separator: true },
+            { key: "folder.properties", text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([page.location]) })
         return entries
     }
 
@@ -443,10 +462,8 @@ Item {
             else if (!page.isFolder) event.accepted = false
             else if (ctrl && shift && event.key === Qt.Key_N) Ops.createFolder(page.location)
             else if (ctrl && shift && event.key === Qt.Key_C) Ops.copyAsPath(folder.selectedPaths())
-            else if (ctrl && shift && event.key === Qt.Key_2) win.setViewMode(page.location, "large")
-            else if (ctrl && shift && event.key === Qt.Key_3) win.setViewMode(page.location, "medium")
-            else if (ctrl && shift && event.key === Qt.Key_4) win.setViewMode(page.location, "small")
-            else if (ctrl && shift && event.key === Qt.Key_6) win.setViewMode(page.location, "details")
+            else if (ctrl && shift && ViewKeys.viewModeFor(event.key, event.nativeScanCode) !== "")
+                win.setViewMode(page.location, ViewKeys.viewModeFor(event.key, event.nativeScanCode))
             else if (ctrl && event.key === Qt.Key_A) folder.selectAll()
             else if (ctrl && event.key === Qt.Key_C) page.copySelection()
             else if (ctrl && event.key === Qt.Key_X) page.cutSelection()
@@ -459,12 +476,10 @@ Item {
                 Ops.showProperties(folder.selectionCount > 0 ? folder.selectedPaths() : [page.location])
             else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) page.openSelection()
             else if (event.key === Qt.Key_Menu || (shift && event.key === Qt.Key_F10)) {
-                const row = folder.currentIndex
+                // The selection's menu, even with the current row moved off
+                // it (Ctrl+arrows); the folder's only without a selection.
                 const p = page.mapToItem(null, page.width / 2, page.height / 2)
-                if (shift && event.key === Qt.Key_F10) {
-                    page.menuPoint = p
-                    page.showMoreOptions(folder.selectedPaths())
-                } else if (row >= 0 && folder.isSelected(row)) page.itemMenu(row, p.x, p.y, true)
+                if (folder.selectionCount > 0) page.openMenu(page.itemEntries(folder.selectedPaths()), p.x, p.y, true)
                 else page.backgroundMenu(p.x, p.y, true)
             }
             else if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
@@ -477,7 +492,7 @@ Item {
                 if (view && view.step) page.moveTo(view.step(event.key), shift, ctrl)
             }
             else if (event.text.length === 1 && event.text.charCodeAt(0) > 32 && !ctrl && !alt) {
-                // Typing a name jumps there, like Windows.
+                // Typing a name jumps to the matching item.
                 page.typed += event.text
                 typedReset.restart()
                 const row = folder.find(page.typed, page.typed.length === 1 ? folder.currentIndex : folder.currentIndex - 1)
@@ -516,13 +531,8 @@ Item {
         tab: page
         anchors { left: parent.left; right: parent.right; top: addressBar.bottom }
     }
-    Rectangle {
+    FilesLayer {
         anchors { left: parent.left; right: parent.right; top: commandBar.bottom; bottom: parent.bottom }
-        color: Theme.layer
-        topLeftRadius: Theme.radiusOverlay
-        topRightRadius: Theme.radiusOverlay
-        border.width: 1
-        border.color: Theme.layerStroke
 
         NavPane {
             id: nav
@@ -532,6 +542,7 @@ Item {
             onNavigate: location => page.navigate(location)
             onOpenInNewTab: location => page.openInNewTab(location)
             onOpenVolume: volume => page.openVolume(volume)
+            onOpenVolumeInNewTab: volume => page.openVolumeInNewTab(volume)
             onContextMenu: (entries, x, y) => page.openMenu(entries, x, y)
         }
         // The pane's border: drag to widen it.
@@ -551,16 +562,16 @@ Item {
 
         Loader {
             id: contentLoader
-            anchors { left: splitter.right; right: sidePane.visible ? paneSplitter.left : parent.right; top: parent.top; bottom: statusBar.top }
+            anchors { left: splitter.right; right: sidePane.active ? paneSplitter.left : parent.right; top: parent.top; bottom: statusBar.top }
             sourceComponent: page.location === "home:" ? homeComponent
                 : page.location === "thispc:" ? thisPcComponent
                 : page.viewMode === "details" ? detailsComponent : iconComponent
         }
         // The preview or details pane, on the right (widened by dragging its
-        // border).
+        // border). Instantiated lazily via Loader so closed panes do zero I/O.
         Rectangle {
             id: paneSplitter
-            visible: sidePane.visible
+            visible: sidePane.active
             anchors { right: sidePane.left; top: parent.top; bottom: statusBar.top }
             width: 1
             color: Theme.divider
@@ -575,13 +586,17 @@ Item {
                 }
             }
         }
-        PreviewPane {
+        Loader {
             id: sidePane
-            visible: page.win.pane !== "" && page.location !== "home:" && page.location !== "thispc:"
+            objectName: "sidePaneLoader"
+            active: page.win.pane !== "" && page.location !== "home:" && page.location !== "thispc:"
+            visible: active
             anchors { right: parent.right; top: parent.top; bottom: statusBar.top }
             width: page.win.paneWidth
-            tab: page
-            mode: page.win.pane || "preview"
+            sourceComponent: PreviewPane {
+                tab: page
+                mode: page.win.pane || "preview"
+            }
         }
 
         Component { id: homeComponent; HomePage { tab: page } }
@@ -594,7 +609,7 @@ Item {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             model: page.model
             viewMode: page.viewMode
-            message: page.location === "thispc:" ? Places.drives.length + qsTr(" drives") : ""
+            message: page.location === "thispc:" ? qsTr("%n drive(s)", "", Places.drives.length) : ""
             onViewRequested: mode => page.win.setViewMode(page.location, mode)
         }
     }

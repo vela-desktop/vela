@@ -26,7 +26,7 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache-coverage
       CCACHE_MAXSIZE: 750M
       DEPENDENCIES: >-
-        base-devel git cmake ccache shaderc vulkan-headers vulkan-icd-loader gtest python
+        base-devel git cmake ninja ccache shaderc vulkan-headers vulkan-icd-loader gtest python
         wayland wayland-protocols wlroots0.20 libxkbcommon pixman libinput libdrm
         mesa freetype2 harfbuzz fontconfig librsvg cairo zlib pam polkit
         qt6-base qt6-declarative qt6-svg qt6-wayland qt6-tools qt6-multimedia layer-shell-qt
@@ -34,7 +34,7 @@ jobs:
         gcovr gnupg curl
     steps:
       - name: Dependencies
-        run: pacman -Syu --noconfirm --needed $DEPENDENCIES
+        run: pacman -Syu --noconfirm --needed $DEPENDENCIES openssh
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,13 +44,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-coverage
-          key: ccache-arch-coverage-debug-v1-${{ github.sha }}
-          restore-keys: |
-            ccache-arch-coverage-debug-v1-
+          key: ccache-arch-coverage-debug-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: ccache-arch-coverage-debug-ninja-v2-
 
       - name: Configure instrumented build
         run: >-
-          cmake -S . -B build-coverage
+          cmake -S . -B build-coverage -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
@@ -63,10 +62,11 @@ jobs:
       - name: Build and run CPU tests
         run: |
           ccache --zero-stats
-          cmake --build build-coverage --parallel 2
+          # Every core of the runner (4 on hosted ones).
+          cmake --build build-coverage --parallel "$(nproc)"
           # GPU-specific functional/sharpness cases skip or cannot run on hosted runners.
           # The same packaging-updater exception is used by build.yml.
-          ctest --test-dir build-coverage --output-on-failure --parallel 2 -E '^packaging-update$'
+          ctest --test-dir build-coverage --output-on-failure --parallel "$(nproc)" -E '^packaging-update$'
 
       - name: Coverage compiler cache statistics
         if: always()

@@ -16,7 +16,14 @@ TextInput {
     selectByMouse: true
     persistentSelection: true // the menu takes the keyboard: the selection must stay
     clip: true
-    Keys.onPressed: event => menu.key(event)
+    // Every key, before the text and its menu: whoever uses the field may
+    // take it (event.accepted).
+    signal keyPressed(var event)
+    Keys.onPressed: event => {
+        input.keyPressed(event)
+        if (!event.accepted)
+            menu.key(event)
+    }
 
     TextMenu { id: menu }
 }

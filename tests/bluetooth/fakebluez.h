@@ -57,8 +57,13 @@ public:
         QString alias;
         bool powered = true;
         // How Set Powered goes: done 50 ms later, refused, or accepted and
-        // never done.
+        // never done. Tests may hold an accepted change and reject another
+        // Set as Busy until completePendingPower() applies it.
         enum { Works, Refuses, Never } power = Works;
+        bool busyWhilePending = false;
+        bool powerPending = false;
+        bool pendingOn = false;
+        int powerDelayMs = 50; // negative: finish explicitly in the test
         bool discoverable = false;
         // The clients discovering, by unique name, and each client's
         // Discoverable filter.
@@ -223,7 +228,8 @@ public:
 
     void removeAdapter(const QString& name)
     {
-        for (const QString& path : devices.keys()) {
+        const QStringList paths = devices.keys(); // removing changes the map
+        for (const QString& path : paths) {
             if (devices[path].adapter == name) {
                 removeDevice(path);
             }
@@ -282,6 +288,17 @@ public:
         changed(adapterPath(name), QStringLiteral("org.bluez.Adapter1"), values);
     }
 
+    void completePendingPower(const QString& name)
+    {
+        if (!adapters.contains(name) || !adapters[name].powerPending) {
+            return;
+        }
+        Adapter& adapter = adapters[name];
+        const bool on = adapter.pendingOn;
+        adapter.powerPending = false;
+        setPowered(name, on);
+    }
+
     // BlueZ stops discovering by itself (an adapter reset): every client's
     // session goes, as does the visibility a filter gave.
     void stopDiscoveryOutside(const QString& name)
@@ -329,7 +346,8 @@ public:
     // (`come back`) without any.
     bool leave()
     {
-        for (const QString& agent : agents.keys()) {
+        for (auto it = agents.keyBegin(); it != agents.keyEnd(); ++it) {
+            const QString& agent = *it;
             QDBusMessage release = QDBusMessage::createMethodCall(
                 agent.section(u' ', 0, 0), agent.section(u' ', 1), QStringLiteral("org.bluez.Agent1"), QStringLiteral("Release"));
             send(release);
@@ -348,6 +366,32 @@ public:
         defaults.clear();
         requests.clear();
         agentLog.clear();
+    }
+
+    // As each test starts: no agents, and no adapter but hci0 (on, "vela-pc")
+    // with a mouse nearby, whose path goes to `path`. The mouse, for the
+    // test's other devices to start from.
+    Device resetToMouse(QString& path)
+    {
+        forgetAgents();
+        // Copies of the keys: removing changes the maps.
+        const QStringList paths = devices.keys();
+        for (const QString& device : paths) {
+            removeDevice(device);
+        }
+        const QStringList names = adapters.keys();
+        for (const QString& name : names) {
+            removeAdapter(name);
+        }
+        addAdapter(QStringLiteral("hci0"), { QStringLiteral("AA:AA:AA:AA:AA:00"), QStringLiteral("vela-pc") });
+        Device mouse;
+        mouse.adapter = QStringLiteral("hci0");
+        mouse.address = QStringLiteral("00:11:22:33:44:01");
+        mouse.alias = QStringLiteral("Mouse");
+        mouse.icon = QStringLiteral("input-mouse");
+        mouse.rssi = -50;
+        path = addDevice(mouse);
+        return mouse;
     }
 
     // The device asks by itself, through the default agent: `method`
@@ -484,6 +528,10 @@ private:
         writes << QStringLiteral("%1 %2=%3").arg(path, name, value.toString());
         if (adapters.contains(adapter) && path == adapterPath(adapter)) {
             Adapter& target = adapters[adapter];
+            if (name == QLatin1String("Powered") && target.busyWhilePending && target.powerPending) {
+                send(message.createErrorReply(QStringLiteral("org.bluez.Error.Busy"), QStringLiteral("Power change pending")));
+                return true;
+            }
             if (name == QLatin1String("Powered") && target.power == Adapter::Refuses) {
                 send(message.createErrorReply(QStringLiteral("org.bluez.Error.Failed"), QStringLiteral("Failed")));
                 return true;
@@ -496,11 +544,20 @@ private:
                 changed(path, QStringLiteral("org.bluez.Adapter1"), { { name, value } });
             }
             if (name == QLatin1String("Powered") && target.power == Adapter::Works) {
-                QTimer::singleShot(50, this, [this, adapter, on = value.toBool()] {
-                    if (adapters.contains(adapter)) {
-                        setPowered(adapter, on);
-                    }
-                });
+                const bool on = value.toBool();
+                const int delay = target.powerDelayMs;
+                if (target.busyWhilePending) {
+                    target.powerPending = true;
+                    target.pendingOn = on;
+                }
+                if (delay >= 0) {
+                    QTimer::singleShot(delay, this, [this, adapter, on] {
+                        if (adapters.contains(adapter)) {
+                            adapters[adapter].powerPending = false;
+                            setPowered(adapter, on);
+                        }
+                    });
+                }
             }
             return true;
         }
@@ -538,7 +595,8 @@ private:
             auto* watcher = new QDBusServiceWatcher(message.service(), connection(), QDBusServiceWatcher::WatchForUnregistration, this);
             connect(watcher, &QDBusServiceWatcher::serviceUnregistered, this, [this, watcher, owner = message.service()] {
                 watcher->deleteLater();
-                for (const QString& key : agents.keys()) {
+                const QStringList keys = agents.keys(); // forgetting changes the map
+                for (const QString& key : keys) {
                     if (key.section(u' ', 0, 0) == owner) {
                         forget(key);
                     }
@@ -691,9 +749,9 @@ private:
     // The agent of Pair's caller, else the default one (agent_get).
     QString agentFor(const QString& caller) const
     {
-        for (const QString& key : agents.keys()) {
-            if (key.section(u' ', 0, 0) == caller) {
-                return key;
+        for (auto it = agents.keyBegin(); it != agents.keyEnd(); ++it) {
+            if (it->section(u' ', 0, 0) == caller) {
+                return *it;
             }
         }
         return defaultAgent();
@@ -940,3 +998,45 @@ public:
         return false;
     }
 };
+
+// The fake BlueZ and logind in `thread`, on the system bus at `address` as
+// org.bluez and org.freedesktop.login1. False when they couldn't take their
+// names.
+inline bool startFakes(QThread& thread, const QString& address, FakeBluez*& fake, FakeLogind*& logind)
+{
+    fake = new FakeBluez;
+    fake->bus = QStringLiteral("fake-bluez");
+    fake->moveToThread(&thread);
+    logind = new FakeLogind;
+    logind->bus = QStringLiteral("fake-logind");
+    logind->moveToThread(&thread);
+    bool ok = false;
+    fake->run([&] {
+        QDBusConnection bluez = QDBusConnection::connectToBus(address, fake->bus);
+        ok = bluez.registerService(QStringLiteral("org.bluez"))
+            && bluez.registerVirtualObject(QStringLiteral("/"), fake, QDBusConnection::SubPath);
+        QDBusConnection login1 = QDBusConnection::connectToBus(address, logind->bus);
+        ok = ok && login1.registerService(QStringLiteral("org.freedesktop.login1"))
+            && login1.registerVirtualObject(
+                QStringLiteral("/org/freedesktop/login1"), logind, QDBusConnection::SubPath);
+    });
+    return ok;
+}
+
+// Off the bus and deleted, in their thread (still running).
+inline void stopFakes(FakeBluez*& fake, FakeLogind*& logind)
+{
+    fake->run([&] {
+        QDBusConnection::disconnectFromBus(fake->bus);
+        QDBusConnection::disconnectFromBus(logind->bus);
+    });
+    QMetaObject::invokeMethod(
+        fake,
+        [&] {
+            delete logind;
+            delete fake;
+        },
+        Qt::BlockingQueuedConnection);
+    fake = nullptr;
+    logind = nullptr;
+}

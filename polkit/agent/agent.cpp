@@ -204,20 +204,19 @@ void Agent::startSession()
 
 void Agent::onPromptLine(const std::string& line)
 {
-    const auto message = parse(line);
-    if (!message) {
+    // Parsed in place and wiped at the end: a "response" carries the password.
+    Message message;
+    if (!parse(line, message)) {
         return;
     }
     Current& current = *m_current;
-    if (message->word == "response") {
-        std::string answer = message->argument;
+    if (message.word == "response") {
         current.answered = true;
         if (current.session) {
-            current.session->respond(answer);
+            current.session->respond(message.argument);
         }
-        wipe(answer);
-    } else if (message->word == "identity") {
-        const uint32_t uid = uint32_t(std::strtoul(message->argument.c_str(), nullptr, 10));
+    } else if (message.word == "identity") {
+        const uint32_t uid = uint32_t(std::strtoul(message.argument.c_str(), nullptr, 10));
         const auto& identities = current.entry.request.identities;
         for (size_t i = 0; i < identities.size(); ++i) {
             if (identities[i].uid == uid && i != current.identity) {
@@ -227,9 +226,10 @@ void Agent::onPromptLine(const std::string& line)
                 break;
             }
         }
-    } else if (message->word == "cancel") {
+    } else if (message.word == "cancel") {
         finish(Outcome::Cancelled, nullptr); // the prompt is already closing
     }
+    wipe(message.argument);
 }
 
 void Agent::finish(Outcome outcome, const char* toPrompt)

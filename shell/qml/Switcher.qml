@@ -30,12 +30,15 @@ Window {
     Timer {
         id: showDelay
         interval: 100
+        // The display in use when switcher-show arrived (the focused
+        // window's, else the main one): a later command in the delay may
+        // carry another.
+        property string screenName: ""
         onTriggered: {
-            // Alt+Tab has no taskbar origin: always use the primary output.
-            Shell.placeOnScreen(root, Shell.primaryScreen)
+            Shell.placeOnScreen(root, screenName)
             root.visible = true
             motion.open()
-            Effects.setBlur(root, [motion.visibleArea])
+            Effects.setBlur(root, [motion.visibleArea], Theme.expressive ? Theme.radiusOverlay : 0)
         }
     }
 
@@ -53,6 +56,7 @@ Window {
             }
             root.selected = selected
             Capture.capture(identifiers)
+            showDelay.screenName = Shell.panelScreen()
             showDelay.restart()
         }
         function onSwitcherSelected(selected) {
@@ -87,7 +91,7 @@ Window {
         duration: Theme.normal
         instantExit: true
         onClosed: root.visible = false
-        onVisibleAreaChanged: Effects.setBlur(root, [visibleArea])
+        onVisibleAreaChanged: Effects.setBlur(root, [visibleArea], Theme.expressive ? Theme.radiusOverlay : 0)
 
         Shadow {
             target: panel
@@ -121,7 +125,7 @@ Window {
 
                         width: root.cardWidth
                         height: root.cardHeight
-                        radius: Theme.radiusOverlay
+                        radius: Theme.nested(Theme.radiusOverlay, 16, Theme.radiusOverlay) // 16 inside the panel
                         color: current || cardMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
                         border.width: current ? 2 : 0
                         border.color: Theme.accent

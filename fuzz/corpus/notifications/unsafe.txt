@@ -1,0 +1,1 @@
+<img src="http://host/a.png"/><script>alert(1)</script><a href="javascript:alert(1)">bad</a><a href="file:///etc/passwd">file</a><a href="https://a.example" style="x">extra</a><a href="https://ok.example/?q=O'Brien">unclosed</a></a>>

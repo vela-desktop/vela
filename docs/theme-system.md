@@ -1,8 +1,11 @@
 # Vela themes: declarative Level 2.5 design
 
-> Status: design contract, implemented in PR #207 as far as "Supported
-> today" says. Items marked **planned** are not implemented. PR #205 and #206
-> are superseded, not discarded.
+> **Status:** Accepted. **Checked:** 20 November 2026, `215337ef`.
+>
+> **Remaining:** what "Supported today" does not list: items marked **planned** are not implemented, and the [gate before schema 1 is public](#before-schema-1-is-public) has open items.
+
+Themes and styles reached `main` with #207 and #212 (5 November 2026); #205 and
+#206 are superseded, not discarded.
 
 ## Product contract
 
@@ -29,7 +32,7 @@ or the compositor's frame scheduling.
 3. **Inheritance:** one parent per package, recursively resolved before
    local overrides, without cycles or paths outside theme roots.
 
-### Supported today (PR #207)
+### Supported today
 
 - INI-style `.conf` themes, custom user packages, layered per-surface
   styles, reactive QML tokens, compositor blur values, and built-in layouts.
@@ -37,10 +40,11 @@ or the compositor's frame scheduling.
   brings Lowell137's pill taskbar, Start and quick settings this way).
 - `schema-version=1` and `inherits=<package-name>`; parent lookup within
   the same package family; maximum depth 16; no cycles.
-- Typed registry generated at build time from `Theme.qml` and `Styles.qml`
-  (`common/CMakeLists.txt`), and an explicit allowlist of official variants
-  (`shell/src/themefile.h`). Unknown keys, wrong value types, unknown
-  variants and a style's keys for another surface are skipped, with the
+- Typed registry generated at build time from `Theme.qml` and
+  `common/controls/surface-tokens.txt` (`common/CMakeLists.txt`, verified
+  against `Styles.qml` by `shell-themefile`), and an explicit allowlist of
+  official variants (`common/src/themefile.h`). Unknown keys, wrong value types,
+  unknown variants and a style's keys for another surface are skipped, with the
   file, the line and the reason in the log and in Settings.
 - User-provided per-surface styles cannot override unrelated surfaces.
 - Themes as cards with a picture, applied with one click and undone with
@@ -57,7 +61,22 @@ or the compositor's frame scheduling.
 - No hidden conflicts: a theme's own accent disables the grid in Colors with
   the reason, and a taskbar pill that places its apps itself disables the
   alignment with the reason.
-- 22 of the 80 preset files from #205: one of each look.
+- 22 of the 80 preset files from #205: one of each look; and Vela Expressive's
+  Start and notifications surfaces as styles of their own
+  (`themes/startmenu/expressive.conf`, `themes/notifications/expressive.conf`).
+- Four installed themes: Vela Official, Vela Floating, Window Glass and Vela
+  Expressive, a look inspired by Material 3 Expressive built on the
+  variants below (`controls-`, `motion-`, `quicksettings-`, `startmenu-`,
+  `notifications-variant=expressive`, `color-source=wallpaper`).
+- Dynamic color: Material's tonal roles (the Tonal Spot scheme of
+  `common/color/`, `vela-color`) from the theme's `primary` or the accent in
+  use, which may be the wallpaper's color: the theme asks with
+  `color-source=wallpaper`, the user chooses in Settings > Colors
+  (`appearance/accentSource`); one rule (`common/src/accentsource.h`) for the
+  shell, the apps and the lock screen. Colors says, in every state, where the
+  accent in use comes from and why the palette is disabled when it is.
+- A theme without a picture previews in its own colors: `DesktopPreview`
+  draws an expressive theme's miniature with its tonal roles.
 
 The preview is currently **schematic**, not an accurate rendering of every
 surface or a full-desktop rollback mechanism.
@@ -108,13 +127,25 @@ data source, launch/search behavior and focus semantics as Vela Default.
 
 ### Current draft identifiers
 
-| Surface | IDs |
-| --- | --- |
-| Taskbar | `default`, `floating`, `floating-split`, `dock` |
-| Quick settings | `default`, `glass`, `classic` |
+| Key | Surface | IDs |
+| --- | --- | --- |
+| `taskbar-variant` | Taskbar | `default`, `floating`, `floating-split`, `dock` |
+| `quicksettings-variant` | Quick settings | `default`, `glass`, `classic`, `expressive` |
+| `notifications-variant` | Notification center | `default`, `expressive` |
+| `startmenu-variant` | Start | `default`, `expressive` |
+| `controls-variant` | The controls of Vela's apps and shell | `default`, `expressive` |
+| `motion-variant` | What moves in Vela's QML (never the compositor's windows) | `default`, `expressive` |
+| `color-source` | Where the accent comes from when the user leaves it to the theme | `accent`, `wallpaper` |
 
-These are **initial curated combinations**, not evidence that every component
-already has an independent implementation.
+The `expressive` shell variants keep the default's data, keyboard,
+`PanelMotion` and blur, and replace only the delegates; their functional test
+is `ExpressiveShell` in `tests/functional/test_shell_look.py`, which also applies
+the two Expressive style files over Vela Official. The expressive identifiers
+are independent: each works alone with any value of the others (the
+`*-expressive-<piece>` QML suites, [testing](testing.md)); a shell variant
+without `controls-variant=expressive` takes the colors of the controls in
+use. The others are **initial curated combinations**, not evidence that every
+component already has an independent implementation.
 
 ## Runtime architecture (planned final form)
 
@@ -169,18 +200,20 @@ Never use an untrusted author's screenshot as proof of the resulting theme.
   before reading it; 16 files a chain; values clamped where they are used),
   no arbitrary imports, code, installation hooks or untrusted process
   execution.
-- Theme pictures, if they come back, must resolve inside allowed package
-  roots, with symlinks and packaged image limits handled explicitly
-  (**planned hardening**).
+- Theme pictures are looked up by the theme's or style's name under each
+  themes directory's `screenshots/`; symlinks and image size limits are not
+  handled explicitly yet (**planned hardening**).
 - Theme IDs, schema and variant IDs are stable interfaces; implementation
   details remain private.
 - A compatibility matrix separates Vela-owned controls, third-party Qt, GTK,
   and portal-exposed appearance preferences. Do not promise universal theming.
 - Community themes need clear provenance, author/license metadata and a safe
-  update path. Reused Windhawk material requires a provenance review before
-  the draft can be merged.
+  update path. Reused Windhawk material needs a provenance review (see the
+  gate below).
 
-## Merge gate
+## Before schema 1 is public
+
+The themes are on `main`; these items decide when schema 1 can be promised.
 
 - [x] Reuse the working theme/renderer integration from #205.
 - [x] Versioned keys, type validation, guarded inheritance and official IDs.

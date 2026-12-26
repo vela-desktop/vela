@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import unittest
 
@@ -37,6 +38,11 @@ class X11Native(unittest.TestCase):
             # explicit sync timelines, and the headless output can't scan
             # those out (frame.c). Without the protocol it waits for the GPU.
             env["WLR_RENDER_NO_EXPLICIT_SYNC"] = "1"
+        # The default cursor (24, "default") whatever the runner has: no
+        # inherited XCURSOR_* and no system or Global Theme kcminputrc.
+        self.cursor_dirs = tempfile.mkdtemp(prefix="vela-x11-config-dirs-")
+        self.addCleanup(shutil.rmtree, self.cursor_dirs, ignore_errors=True)
+        env.update({"XCURSOR_THEME": "", "XCURSOR_SIZE": "24", "XDG_CONFIG_DIRS": self.cursor_dirs})
         self.vela = Session(scale=1.25, size="2560x1440@60", env=env)
         self.vela.start()
         if "Xwayland not available" in self.vela.log_text():
@@ -139,6 +145,22 @@ class X11Native(unittest.TestCase):
         subprocess.run(["xprop", "-root", "-remove", "RESOURCE_MANAGER"], env=self.env, check=True)
         self.wait_resources(lambda r: "Xft.dpi:\t120" in r, "Xft.dpi after removal")
 
+    def test_x11_apps_get_the_chosen_cursor(self):
+        """Xcursor.theme and Xcursor.size for the X11 apps libXcursor draws
+        the pointer of, the size in the root's pixels (docs/system-appearance.md
+        §6): 24 at 125% is 30, and a new choice is published at once."""
+        self.needs("xrdb")
+        self.open_x11(300, 200)
+        self.wait_resources(lambda r: "Xcursor.theme:\tdefault" in r and "Xcursor.size:\t30" in r,
+                            "the default cursor")
+        os.makedirs(self.vela.env["XDG_CONFIG_HOME"], exist_ok=True)
+        with open(os.path.join(self.vela.env["XDG_CONFIG_HOME"], "kcminputrc"), "w") as config:
+            config.write("[Mouse]\ncursorTheme=Breeze_Light\ncursorSize=32\n")
+        self.vela.command("reload-cursor")
+        self.wait_resources(lambda r: "Xcursor.theme:\tBreeze_Light" in r and "Xcursor.size:\t40" in r,
+                            "the chosen cursor")
+        self.assertIn("Xft.dpi:\t120", self.resources())
+
     def test_fullscreen_game_is_drawn_one_to_one(self):
         view, xid, _ = self.open_x11("--checker", "--start-fullscreen", 640, 480)
         self.vela.wait_for(lambda s: s.window(view)["fullscreen"], what="fullscreen")
@@ -152,6 +174,120 @@ class X11Native(unittest.TestCase):
         image = self.vela.pixels()
         wrong = [(x, y) for y in range(0, 1440, 3) for x in range(2560) if image.at(x, y) != checker(x, y)]
         self.assertEqual(wrong[:5], [], f"{len(wrong)} pixels differ from the game's")
+
+    def test_fullscreen_game_at_nonintegral_logical_width(self):
+        # 2560 / 1.5 = 1706 2/3. An integer logical configure would give
+        # 2559 or 2561 pixels. With a neighbour on the right, the extra
+        # pixel would also push the game one pixel left of the output.
+        self.vela.randr("--output", "HEADLESS-1", "--scale", "1.5")
+        self.vela.wait_for(lambda s: s.output["scale"] == 1.5, what="150% scale")
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="second output")
+        self.vela.input("move", 500, 300)
+        view, xid, _ = self.open_x11("--start-fullscreen", 600, 450)
+        self.vela.wait_for(lambda s: s.window(view)["fullscreen"], what="fullscreen at 150%")
+        self.assertEqual(self.geometry(xid), (0, 0, 2560, 1440))
+        self.x11("--fullscreen", xid, "off")
+        self.vela.wait_for(lambda s: not s.window(view)["fullscreen"], what="windowed")
+        self.x11("--fullscreen", xid, "on")
+        self.vela.wait_for(lambda s: s.window(view)["fullscreen"], what="fullscreen again")
+        self.wait_geometry(xid, (0, 0, 2560, 1440))
+
+    def test_fullscreen_game_on_a_narrow_middle_output(self):
+        # A stale frame from either neighbour has its centre outside
+        # the 800x600 output. It must not choose the game's resolution.
+        self.vela.command("test-output add 800x600")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="narrow output")
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 3, what="right neighbour")
+        self.vela.input("move", 2200, 250)
+        view, xid, _ = self.open_x11("--start-fullscreen", 640, 480)
+        self.wait_geometry(xid, (2560, 0, 800, 600))
+        self.assertEqual(self.vela.state().window(view)["output"], "HEADLESS-2")
+
+    def test_restore_preserves_native_pixels_between_logical_sizes(self):
+        view, xid, _ = self.open_x11("--checker", 402, 302)
+        # Neither the origin nor the size survives a round trip through
+        # integer logical coordinates at 125%.
+        self.x11("--move", xid, 202, 202)
+        before = (202, 202, 402, 302)
+        self.wait_geometry(xid, before)
+        for enter, leave, width in (("Left", "Right", 1280), ("Up", "Down", 2560)):
+            with self.subTest(enter=enter):
+                self.vela.keys(f"super+{enter}")
+                self.wait_geometry(xid, (0, 40, width, 1400))
+                self.vela.keys(f"super+{leave}")
+                self.vela.wait_still(view)
+                self.assertEqual(self.geometry(xid), before)
+
+    def test_restore_fits_fractional_edges_after_output_shrinks(self):
+        view, xid, _ = self.open_x11(403, 303)
+        # 702.4 + 322.4 fits 1024 only if both values are rounded first.
+        self.x11("--move", xid, 878, 202)
+        self.wait_geometry(xid, (878, 202, 403, 303))
+        self.vela.keys("super+Left")
+        self.wait_geometry(xid, (0, 40, 1280, 1400))
+        self.vela.randr("--output", "HEADLESS-1", "--scale", "2.5")
+        self.vela.wait_for(lambda s: s.window(view)["w"] == 512, what="half at 250%")
+        self.vela.keys("super+Right")
+        self.vela.wait_still(view)
+        x, _, width, height = self.geometry(xid)
+        self.assertEqual((width, height), (806, 606))
+        self.assertEqual(x + width, 2560)
+
+    def test_restore_keeps_pixel_rounding_inside_the_output(self):
+        # A 151.5-unit surface rounds to 455 pixels. Rounding the fitted
+        # origin separately from 985.5 to 986 would lose the bottom row.
+        # The title bar itself can span a fractional pixel. At 113/64
+        # scale it occupies 57 pixels, leaving only 1383 for the client.
+        cases = ((2, 3, 303, 700, 455), (1, 461 / 256, 252, 1000, 454), (1, 113 / 64, 900, 150, 1383))
+        for start, target, height, top, expected in cases:
+            with self.subTest(target=target):
+                self.vela.randr("--output", "HEADLESS-1", "--scale", start)
+                view, xid, _ = self.open_x11(403, height)
+                self.x11("--move", xid, 202, top)
+                self.wait_geometry(xid, (202, top, 403, height))
+                self.vela.keys("super+Left")
+                self.wait_geometry(xid, (0, BAR * start, 1280, 1440 - BAR * start))
+                self.vela.randr("--output", "HEADLESS-1", "--scale", target)
+                self.vela.wait_for(lambda s: abs(s.output["scale"] - target) < 0.001, what="new scale")
+                self.vela.keys("super+Right")
+                self.vela.wait_still(view)
+                _, y, _, restored = self.geometry(xid)
+                self.assertEqual((y, restored), (1440 - expected, expected))
+
+    def test_keyboard_resize_preserves_native_pixels_on_cancel(self):
+        view, xid, _ = self.open_x11(402, 302)
+        before = self.geometry(xid)
+        self.vela.keys("super+Left")
+        self.wait_geometry(xid, (0, 40, 1280, 1400))
+        self.vela.keyboard_interaction("resize")
+        self.wait_geometry(xid, before)
+        self.vela.keys("Right", "Right")
+        self.vela.wait_still(view)
+        resized = self.geometry(xid)
+        self.vela.keys("Escape")
+        self.vela.wait_still(view)
+        self.assertEqual(self.geometry(xid), before)
+        self.assertGreater(resized[2], before[2])
+        self.assertEqual(resized[3], before[3])
+
+    def test_native_edges_survive_rounding_the_floating_frame(self):
+        # At 125% this centered 403x303 client spans 322.4x242.4 logical
+        # units. Rounding the frame to 322x242 before placing its edges
+        # would clip the last column and row to 402x302 output pixels.
+        _, xid, _ = self.open_x11("--checker", 403, 303)
+        x, y, width, height = self.geometry(xid)
+        self.assertEqual((width, height), (403, 303))
+        time.sleep(0.3)
+        image = self.vela.pixels()
+        for px, py in ((width - 1, 100), (100, height - 1)):
+            with self.subTest(px=px, py=py):
+                self.assertEqual(image.at(x + px, y + py), checker(px, py))
+        # The title bar must end on the same column as the native image.
+        middle = y - round(BAR * 1.25 / 2)
+        self.assertNotEqual(image.at(x + width - 1, middle), BLACK)
+        self.assertEqual(image.at(x + width, middle), BLACK)
 
     def test_window_is_in_pixels_of_its_output(self):
         view, xid, clicks = self.open_x11("--checker", 400, 300)
@@ -241,6 +377,59 @@ class X11Native(unittest.TestCase):
         self.x11("--fullscreen", xid, "on")
         self.vela.wait_for(lambda s: s.window(view)["fullscreen"], what="fullscreen at 125%")
         self.wait_geometry(xid, (0, 1350, 2560, 1440))
+
+    def test_urgency_tool_keeps_the_other_hints(self):
+        # vela-x11 --urgency changes the flag alone: the window's input
+        # hint (flags bit 0, input 1) stays through on and off.
+        self.needs("xprop")
+        _, xid, _ = self.open_x11(400, 300)
+        subprocess.run(["xprop", "-id", xid, "-f", "WM_HINTS", "32i", "-set", "WM_HINTS", "1,1,0,0,0,0,0,0,0"],
+                       env=self.env, check=True)
+
+        def hints():
+            return subprocess.check_output(["xprop", "-id", xid, "WM_HINTS"], env=self.env, text=True)
+
+        self.x11("--urgency", xid, "on")
+        self.assertIn("accepts input or input focus: True", hints())
+        self.assertIn("urgency hint bit is set", hints())
+        self.x11("--urgency", xid, "off")
+        self.assertIn("accepts input or input focus: True", hints())
+        self.assertNotIn("urgency hint bit is set", hints())
+
+    def test_urgency_marks_the_background_window_until_focus_or_clear(self):
+        view, xid, _ = self.open_x11(400, 300)
+        foreground = self.vela.open_window()
+        self.x11("--urgency", xid, "on")
+        self.vela.wait_for(lambda _: view in self.vela.query("workspaces")["attention"],
+                           what="X11 urgency in taskbar state")
+        self.assertEqual(self.vela.state()["focused"], foreground)
+        self.x11("--urgency", xid, "off")
+        self.vela.wait_for(lambda _: view not in self.vela.query("workspaces")["attention"],
+                           what="withdrawn X11 urgency")
+        self.x11("--activate", xid)
+        self.vela.wait_for(lambda _: view in self.vela.query("workspaces")["attention"],
+                           what="refused X11 activation marks attention")
+        self.assertEqual(self.vela.state()["focused"], foreground)
+        self.vela.command(f"window {view} activate")
+        self.vela.wait_for(lambda s: s["focused"] == view
+                           and view not in self.vela.query("workspaces")["attention"],
+                           what="explicit focus clears X11 attention")
+
+    def test_a_window_moving_itself_follows_on_the_taskbar(self):
+        # An app that moves itself to another output, at the same size and
+        # scale: the taskbar there gets its button, though no new frame
+        # says so.
+        self.vela.command("test-output add 2560x1440")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="second output")
+        self.vela.randr("--output", "HEADLESS-2", "--pos", "2048,0", "--scale", "1.25")
+        self.vela.input("move", 500, 500)
+        view, xid, _ = self.open_x11(320, 240)
+        self.assertEqual(self.vela.state().window(view)["output"], "HEADLESS-1")
+        shell = self.vela.fake_shell()
+        x, y, _, _, _ = self.randr_outputs()["HEADLESS-2"]
+        self.x11("--move", xid, x + 200, y + 200)
+        self.vela.wait_for(lambda s: s.window(view)["output"] == "HEADLESS-2", what="moved to the second output")
+        shell.wait_for("workspaces ", containing=f'"{view}":"HEADLESS-2"')
 
     def test_initial_size_restores_in_the_pixels_it_was_asked_in(self):
         # A game opening fullscreen on the 100% output, rescued onto the

@@ -1,19 +1,37 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
-import QtQuick.Shapes
 import Vela.Controls
 
 // Notifications, at the bottom right above the taskbar like on Windows 11. The
 // window is as tall as the tiles: the rest of the output stays clickable.
+// Each tile is a NotificationToast. One that closes moves out first, then the
+// others take its place (NotificationStack, notificationstack.h).
 Window {
     id: root
     width: 380
-    height: Math.max(1, stack.implicitHeight + 24)
+    height: Math.max(1, held)
     // C++ controls visibility so the layer can remap without losing notifications.
     visible: false
     color: "transparent"
+    readonly property var popups: Popups
+
+    // The tiles and the room around them. While one leaves, the window keeps
+    // its height: the others move inside it, and it shrinks once, at the end.
+    readonly property real wanted: stack.implicitHeight - gap + 24
+    readonly property int gap: 8
+    property real held: 1
+    function hold() {
+        held = popups.leaving ? Math.max(held, wanted) : wanted
+    }
+    onWantedChanged: hold()
+    Connections {
+        target: root.popups
+        function onLeavingChanged() { root.hold() }
+    }
 
     // The blurred background under the tiles: the whole window, the tiles give
     // the shape (outside is transparent).
@@ -31,161 +49,46 @@ Window {
 
     Column {
         id: stack
+        // Against the screen's edge, like the window: what stays doesn't move
+        // when it changes height.
         x: 12
-        y: 12
+        y: Config.taskbarPosition === "top" ? 12 : root.height - 12 - height + root.gap
         width: parent.width - 24
-        spacing: 8
 
         Repeater {
-            model: Notifications
+            model: root.popups
 
-            delegate: Rectangle {
-                id: toast
-
-                required property int notificationId
-                required property string appName
-                required property string icon
-                required property string summary
-                required property string body
-                required property var actions
-                required property bool hasDefaultAction
-                required property bool critical
-
+            delegate: Item {
+                id: slot
+                required property var model
+                property real shown: 1
                 width: stack.width
-                height: content.implicitHeight + 28
-                radius: Theme.radiusOverlay
-                color: Theme.popup
-                border.width: 1
-                border.color: critical ? Qt.rgba(1, 0.35, 0.35, 0.6) : Theme.stroke
+                height: (toast.height + root.gap) * shown
 
-                // It comes in from the right, like on Windows.
-                transform: Translate { id: slide; x: 60 * Theme.motion }
-                opacity: 0
-                Component.onCompleted: appear.start()
-                ParallelAnimation {
-                    id: appear
-                    Eased { target: slide; property: "x"; to: 0; duration: Theme.slow }
-                    Eased { target: toast; property: "opacity"; to: 1 }
+                NotificationToast {
+                    id: toast
+                    width: parent.width
+                    notificationId: slot.model.notificationId
+                    appName: slot.model.appName
+                    icon: slot.model.icon
+                    summary: slot.model.summary
+                    body: slot.model.body
+                    actions: slot.model.actions
+                    hasDefaultAction: slot.model.hasDefaultAction
+                    critical: slot.model.critical
+                    leaving: slot.model.leaving
+                    onInvoked: key => Notifications.invoke(notificationId, key, root)
+                    onDismissed: Notifications.dismiss(notificationId)
+                    onLinkActivated: link => System.openUrl(link)
+                    onGone: close.start()
                 }
-
-                // A passive right-button handler on the entire tile also works
-                // over nested action buttons and links, without stealing their
-                // existing left clicks or hover handling.
-                TapHandler {
-                    acceptedButtons: Qt.RightButton
-                    onTapped: Notifications.dismiss(toast.notificationId)
-                }
-
-                MouseArea {
-                    id: toastMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    // Left click: invoke the app's default action, if any;
-                    // otherwise dismiss as before.
-                    onClicked: toast.hasDefaultAction ? Notifications.invoke(toast.notificationId, "default")
-                                                      : Notifications.dismiss(toast.notificationId)
-                }
-
-                Column {
-                    id: content
-                    x: 14
-                    y: 14
-                    width: parent.width - 28
-                    spacing: 6
-
-                    // App: icon and name, small, as a header.
-                    Row {
-                        spacing: 8
-                        Image {
-                            width: 16
-                            height: 16
-                            anchors.verticalCenter: parent.verticalCenter
-                            source: toast.icon
-                            sourceSize: Qt.size(width, height)
-                            smooth: true
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: toast.appName
-                            color: Theme.textSecondary
-                            font.pixelSize: Theme.fontCaption
-                        }
-                    }
-
-                    Text {
-                        width: parent.width - 20
-                        text: toast.summary
-                        textFormat: Text.PlainText // the spec's summary has no markup
-                        visible: text !== ""
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
-                        font.weight: Font.DemiBold
-                        wrapMode: Text.Wrap
-                        maximumLineCount: 2
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        width: parent.width
-                        text: toast.body
-                        visible: text !== ""
-                        color: Theme.textSecondary
-                        font.pixelSize: Theme.fontBody
-                        textFormat: Text.StyledText // <b>, <i>, <a> from the spec
-                        wrapMode: Text.Wrap
-                        maximumLineCount: 4
-                        elide: Text.ElideRight
-                        linkColor: Theme.accentFill
-                        onLinkActivated: link => System.openUrl(link)
-                    }
-
-                    // The app's actions ("Reply", "Mark as read"...).
-                    Row {
-                        visible: toast.actions.length > 0
-                        topPadding: 4
-                        spacing: 8
-                        Repeater {
-                            model: toast.actions
-                            delegate: Button {
-                                required property var modelData
-                                implicitWidth: Math.max(80, implicitContentWidth + 24)
-                                implicitHeight: 30
-                                text: modelData.label
-                                font.pixelSize: Theme.fontCaption
-                                onClicked: Notifications.invoke(toast.notificationId, modelData.key)
-                            }
-                        }
-                    }
-                }
-
-                // Close: appears with the mouse over, at the top right.
-                Button {
-                    id: closeButton
-                    anchors { right: parent.right; top: parent.top; margins: 8 }
-                    width: 24
-                    height: 24
-                    padding: 0
-                    subtle: true
-                    opacity: toastMouse.containsMouse || hovered ? 1 : 0
-                    Behavior on opacity { Eased { duration: Theme.fast } }
-                    Accessible.name: qsTr("Close")
-                    onClicked: Notifications.dismiss(toast.notificationId)
-                    contentItem: Item {
-                        Shape {
-                            anchors.centerIn: parent
-                            width: 10
-                            height: 10
-                            preferredRendererType: Shape.CurveRenderer
-                            ShapePath {
-                                strokeColor: Theme.text
-                                strokeWidth: 1.2
-                                capStyle: ShapePath.RoundCap
-                                startX: 0; startY: 0
-                                PathLine { x: 10; y: 10 }
-                                PathMove { x: 10; y: 0 }
-                                PathLine { x: 0; y: 10 }
-                            }
-                        }
-                    }
+                Eased {
+                    id: close
+                    target: slot
+                    property: "shown"
+                    to: 0
+                    duration: Theme.fast
+                    onFinished: root.popups.release(slot.model.stackKey)
                 }
             }
         }

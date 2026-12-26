@@ -4,14 +4,22 @@
 #pragma once
 
 #include "defaults.h"
+#include "kdeconfig.h"
 #include "starticon.h"
+#include "startletters.h"
+#include "startshortcuts.h"
 
 #include <QColor>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QTimer>
 #include <QObject>
 #include <QStringList>
 #include <QVariantList>
+
+#include <functional>
+
+class QSettings;
 
 // The user's choices, in the two files holding them:
 // ~/.config/Vela/vela-shell.conf for the shell (wallpaper, accent, mode,
@@ -30,14 +38,53 @@ class Preferences : public QObject {
     Q_PROPERTY(QStringList systemWallpapers READ systemWallpapers CONSTANT)
     Q_PROPERTY(QString defaultWallpaper READ defaultWallpaper CONSTANT) // Vela's
     Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY accentChanged)
+    // Where the accent comes from (appearance/accentSource, common/src/accentsource.h):
+    // "theme" (the theme decides: its own accent, the wallpaper's color or
+    // the one chosen), "wallpaper" or "chosen".
+    Q_PROPERTY(QString accentSource READ accentSource WRITE setAccentSource NOTIFY accentChanged)
     Q_PROPERTY(QString appTheme READ appTheme WRITE setAppTheme NOTIFY appThemeChanged)
     // Vela's mode (taskbar, menus, panels): "dark" or "light".
     Q_PROPERTY(QString shellTheme READ shellTheme WRITE setShellTheme NOTIFY appThemeChanged)
     // Settings itself is light (it follows the apps' mode).
     Q_PROPERTY(bool light READ light NOTIFY appThemeChanged)
+    // The system font's family in use, the user's own choice ("": the
+    // system's default, which removes it), its name, and the families.
+    Q_PROPERTY(QString systemFont READ systemFont NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString systemFontChoice READ systemFontChoice WRITE setSystemFont NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString defaultSystemFont READ defaultSystemFont NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QStringList systemFonts READ systemFonts NOTIFY desktopThemesChanged)
+    // The icon and cursor themes in use (a Global Theme's or the system's
+    // when the user chose none), the user's own choice ("": the system's
+    // default, which removes it), and the list to choose from: { text, value }
+    // entries, "System default (…)" first, each theme by its name.
+    Q_PROPERTY(QString iconTheme READ iconTheme NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString iconThemeChoice READ iconThemeChoice WRITE setIconTheme NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QVariantList iconThemeChoices READ iconThemeChoices NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString cursorTheme READ cursorTheme NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString cursorThemeChoice READ cursorThemeChoice WRITE setCursorTheme NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QVariantList cursorThemeChoices READ cursorThemeChoices NOTIFY desktopThemesChanged)
+    // [Mouse] cursorSize in kcminputrc, logical pixels; the sizes the theme
+    // is drawn at (empty when they can't be read). Written sizes are always
+    // one of them (nearestCursorSize()).
+    Q_PROPERTY(int cursorSize READ cursorSize WRITE setCursorSize NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QList<int> cursorSizes READ cursorSizes NOTIFY desktopThemesChanged)
+    // Whether the size is the user's own ([Mouse] cursorSize in their
+    // kcminputrc): resetCursorSize() removes it, for the system's default.
+    Q_PROPERTY(bool cursorSizeChosen READ cursorSizeChosen NOTIFY desktopThemesChanged)
     Q_PROPERTY(QString taskbarAlignment READ taskbarAlignment WRITE setTaskbarAlignment NOTIFY taskbarChanged)
+    Q_PROPERTY(QString taskbarPosition READ taskbarPosition WRITE setTaskbarPosition NOTIFY taskbarChanged)
     Q_PROPERTY(bool endTask READ endTask WRITE setEndTask NOTIFY taskbarChanged)
     Q_PROPERTY(bool taskView READ taskView WRITE setTaskView NOTIFY taskbarChanged)
+    Q_PROPERTY(QString taskbarWindowsFrom READ taskbarWindowsFrom WRITE setTaskbarWindowsFrom NOTIFY taskbarChanged)
+    Q_PROPERTY(QString taskbarAppsOn READ taskbarAppsOn WRITE setTaskbarAppsOn NOTIFY taskbarChanged)
+    Q_PROPERTY(QString taskbarClickActive READ taskbarClickActive WRITE setTaskbarClickActive NOTIFY taskbarChanged)
+    // The notification area icons on the taskbar, by key (docs/taskbar.md §8).
+    Q_PROPERTY(QStringList taskbarTrayShown READ taskbarTrayShown NOTIFY taskbarChanged)
+    Q_PROPERTY(bool taskbarAttention READ taskbarAttention WRITE setTaskbarAttention NOTIFY taskbarChanged)
+    Q_PROPERTY(bool taskbarBadges READ taskbarBadges WRITE setTaskbarBadges NOTIFY taskbarChanged)
+    Q_PROPERTY(bool taskbarProgress READ taskbarProgress WRITE setTaskbarProgress NOTIFY taskbarChanged)
+    Q_PROPERTY(QString superNumberKeys READ superNumberKeys WRITE setSuperNumberKeys NOTIFY taskbarChanged)
+    Q_PROPERTY(bool taskbarNumberHints READ taskbarNumberHints WRITE setTaskbarNumberHints NOTIFY taskbarChanged)
     Q_PROPERTY(bool taskbarAllScreens READ taskbarAllScreens WRITE setTaskbarAllScreens NOTIFY taskbarChanged)
     Q_PROPERTY(bool showDesktopCorner READ showDesktopCorner WRITE setShowDesktopCorner NOTIFY taskbarChanged)
     // The taskbar clock: its date (taskbar/showDate).
@@ -46,6 +93,9 @@ class Preferences : public QObject {
     // seconds in the taskbar's clock (taskbar/clockSeconds); timeFormat is
     // the Qt.formatTime() format for the first (shell/src/clockformat.h).
     Q_PROPERTY(bool clock24 READ clock24 WRITE setClock24 NOTIFY clockChanged)
+    // The order of a date's day, month and year everywhere (clock/date):
+    // "" for the language's, or "dmy", "mdy" or "ymd" (common/src/dates.h).
+    Q_PROPERTY(QString dateOrder READ dateOrder WRITE setDateOrder NOTIFY clockChanged)
     Q_PROPERTY(bool clockSeconds READ clockSeconds WRITE setClockSeconds NOTIFY clockChanged)
     Q_PROPERTY(QString timeFormat READ timeFormat NOTIFY clockChanged)
     // The number of notifications next to the taskbar's clock
@@ -62,8 +112,21 @@ class Preferences : public QObject {
     Q_PROPERTY(QString distributionLogo READ distributionLogo NOTIFY startChanged)
     // start/showPinned: the apps pinned to Start above all apps.
     Q_PROPERTY(bool startPinned READ startPinned WRITE setStartPinned NOTIFY startChanged)
+    // start/shortcuts: the buttons beside Start's Power (docs/start-menu.md
+    // §7.2), in their fixed order.
+    Q_PROPERTY(QStringList startShortcuts READ startShortcuts NOTIFY startChanged)
+    // start/letterFilter: how a letter of Start's All apps is chosen and let
+    // go (shell/src/startletters.h), in their fixed order.
+    Q_PROPERTY(QStringList startLetterFilter READ startLetterFilter NOTIFY startChanged)
+    // start/hidden: the apps "Hide from Start" took out of Start (§5.4).
+    Q_PROPERTY(QStringList startHidden READ startHidden NOTIFY startChanged)
+    // start/rememberUsage: Start orders its matches by use (§4.2).
+    Q_PROPERTY(bool rememberAppUsage READ rememberAppUsage WRITE setRememberAppUsage NOTIFY startChanged)
     // desktop/showIcons, which the desktop's own menu sets too.
     Q_PROPERTY(bool desktopIcons READ desktopIcons WRITE setDesktopIcons NOTIFY desktopChanged)
+    // menus/hidden: the keys of the context menu entries the user hid
+    // (Personalization > Context menu, docs/renderer.md §14.12).
+    Q_PROPERTY(QStringList hiddenMenuEntries READ hiddenMenuEntries NOTIFY menusChanged)
     // --- Notifications ---
     Q_PROPERTY(bool doNotDisturb READ doNotDisturb WRITE setDoNotDisturb NOTIFY doNotDisturbChanged)
     // notifications/silenceWhileSharing: Do not disturb by itself while the
@@ -82,11 +145,21 @@ class Preferences : public QObject {
     // --- Power ---
     Q_PROPERTY(int screenOffMinutes READ screenOffMinutes WRITE setScreenOffMinutes NOTIFY idleChanged)
     Q_PROPERTY(bool lockOnIdle READ lockOnIdle WRITE setLockOnIdle NOTIFY idleChanged)
-    // Vela's language (language= in vela.conf): "", "it" or "en". Empty: like
-    // the system. The apps apply it themselves (shell/src/language.h).
+    // A built catalog suffix, or empty to follow the system.
+    Q_PROPERTY(QVariantList languages READ languages CONSTANT)
     Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY languageChanged)
+    // TEMPORARY until Vela Secrets: selected at the next graphical login.
+    Q_PROPERTY(QString secretBackend READ secretBackend WRITE setSecretBackend NOTIFY secretBackendChanged)
+    Q_PROPERTY(bool secretBackendConfigured READ secretBackendConfigured NOTIFY secretBackendChanged)
+    Q_PROPERTY(bool anySecretBackendInstalled READ anySecretBackendInstalled NOTIFY secretBackendChanged)
+    Q_PROPERTY(bool secretBackendInstalled READ secretBackendInstalled NOTIFY secretBackendChanged)
+    // No saved choice while both KWallet and GNOME's provider are installed:
+    // the session's backend is provisional until the user chooses.
+    Q_PROPERTY(bool secretBackendChoiceNeeded READ secretBackendChoiceNeeded NOTIFY secretBackendChanged)
+    Q_PROPERTY(QString credentialStatus READ credentialStatus NOTIFY secretBackendChanged)
+    Q_PROPERTY(QString activeSecretBackend READ activeSecretBackend CONSTANT)
     // theme= in vela.conf: a theme's file name without .conf (themes/,
-    // shell/src/themefile.h); "vela", Vela Official, when it names none.
+    // common/src/themefile.h); "vela", Vela Official, when it names none.
     Q_PROPERTY(QString visualTheme READ visualTheme WRITE setVisualTheme NOTIFY visualThemeChanged)
     // taskbar-style=, startmenu-style=, notifications-style= in vela.conf: each
     // surface's own style over the theme (themes/<surface>/), by surface
@@ -100,6 +173,21 @@ class Preferences : public QObject {
     Q_PROPERTY(QVariantList keyboardLayouts READ keyboardLayouts NOTIFY keyboardChanged)
     Q_PROPERTY(int repeatDelay READ repeatDelay WRITE setRepeatDelay NOTIFY keyboardChanged)
     Q_PROPERTY(int repeatRate READ repeatRate WRITE setRepeatRate NOTIFY keyboardChanged)
+    // Keyboard > Typing's keys (docs/keyboard.md §6): each a value of
+    // keyboardoptions.h's controls, or "custom" for an option of vela.conf
+    // they don't offer. keyboardOptions: all the XKB options, as the
+    // compositor gets them.
+    Q_PROPERTY(QString capsKey READ capsKey WRITE setCapsKey NOTIFY keyboardChanged)
+    Q_PROPERTY(QString composeKey READ composeKey WRITE setComposeKey NOTIFY keyboardChanged)
+    Q_PROPERTY(QString cornerKeys READ cornerKeys WRITE setCornerKeys NOTIFY keyboardChanged)
+    Q_PROPERTY(QString numpadKeys READ numpadKeys WRITE setNumpadKeys NOTIFY keyboardChanged)
+    Q_PROPERTY(QString keyboardOptions READ keyboardOptions NOTIFY keyboardChanged)
+    // Num Lock when Vela starts: "off", "on" or "last" (docs/keyboard.md §7).
+    Q_PROPERTY(QString numLock READ numLock WRITE setNumLock NOTIFY keyboardChanged)
+    // caps-lock-osd=: the Caps Lock display on every toggle (docs/keyboard.md §8.3).
+    Q_PROPERTY(bool capsLockOsd READ capsLockOsd WRITE setCapsLockOsd NOTIFY keyboardChanged)
+    // super-opens-start=: the Win key alone opens Start (docs/keyboard.md §10).
+    Q_PROPERTY(bool superOpensStart READ superOpensStart WRITE setSuperOpensStart NOTIFY keyboardChanged)
     // --- Display: night light and games ---
     Q_PROPERTY(bool nightLight READ nightLight WRITE setNightLight NOTIFY nightLightChanged)
     // Kelvin, 1700-6500 (night-light-temperature; the older strength without it).
@@ -146,7 +234,13 @@ class Preferences : public QObject {
     Q_PROPERTY(int animationDuration READ animationDuration WRITE setAnimationDuration NOTIFY accessibilityChanged)
 
 public:
-    explicit Preferences(QObject* parent = nullptr);
+    enum class WatchMode {
+        Eager,
+        Deferred,
+    };
+
+    explicit Preferences(QObject* parent = nullptr, WatchMode watchMode = WatchMode::Eager);
+    void startWatching();
 
     QString wallpaper() const { return m_wallpaper; }
     QString defaultWallpaper() const { return vela::defaults::wallpaper(); }
@@ -156,19 +250,73 @@ public:
 
     QColor accent() const { return m_accent; }
     void setAccent(const QColor& color);
+    QString accentSource() const { return m_accentSource; }
+    void setAccentSource(const QString& source);
 
     QString appTheme() const { return m_appTheme; }
     void setAppTheme(const QString& theme);
     QString shellTheme() const { return m_shellTheme; }
     void setShellTheme(const QString& theme);
     bool light() const { return m_appTheme == QLatin1String("light"); }
+    QString systemFont() const;
+    QString systemFontChoice() const;
+    QString defaultSystemFont() const;
+    QStringList systemFonts() const;
+    void setSystemFont(const QString& family);
+    QString iconTheme() const;
+    QString iconThemeChoice() const;
+    QVariantList iconThemeChoices() const;
+    // The themes offered (their directory names), without "".
+    QStringList iconThemes() const;
+    // "" goes back to the system's default.
+    void setIconTheme(const QString& theme);
+    QString cursorTheme() const;
+    QString cursorThemeChoice() const;
+    QVariantList cursorThemeChoices() const;
+    QStringList cursorThemes() const;
+    int cursorSize() const;
+    QList<int> cursorSizes() const;
+    bool cursorSizeChosen() const;
+    Q_INVOKABLE void resetCursorSize();
+    void setCursorSize(int size);
+    // The theme's size nearest to `size` (8-256 when its sizes are unknown),
+    // and the next one up or down from `from`: the size field's steps.
+    Q_INVOKABLE int nearestCursorSize(int size) const;
+    Q_INVOKABLE int steppedCursorSize(int from, int direction) const;
+    // "" goes back to the system's default. The size moves to the new
+    // theme's nearest when the theme isn't drawn at it.
+    void setCursorTheme(const QString& theme);
+    // The installed fonts and themes looked for again (the Themes page asks
+    // when it opens): they are read once, not at every look.
+    Q_INVOKABLE void refreshDesktopThemes();
 
     QString taskbarAlignment() const { return m_taskbarAlignment; }
     void setTaskbarAlignment(const QString& alignment);
+    QString taskbarPosition() const { return m_taskbarPosition; }
+    void setTaskbarPosition(const QString& position);
     bool endTask() const { return m_endTask; }
     void setEndTask(bool on);
     bool taskView() const { return m_taskView; }
     void setTaskView(bool on);
+    QString taskbarWindowsFrom() const { return m_taskbarWindowsFrom; }
+    void setTaskbarWindowsFrom(const QString& value);
+    QString taskbarAppsOn() const { return m_taskbarAppsOn; }
+    void setTaskbarAppsOn(const QString& value);
+    QString taskbarClickActive() const { return m_taskbarClickActive; }
+    void setTaskbarClickActive(const QString& value);
+    QStringList taskbarTrayShown() const { return m_taskbarTrayShown; }
+    // On the taskbar (at its end) or in the drawer.
+    Q_INVOKABLE void setTrayIconShown(const QString& key, bool shown);
+    bool taskbarAttention() const { return m_taskbarAttention; }
+    void setTaskbarAttention(bool value);
+    bool taskbarBadges() const { return m_taskbarBadges; }
+    void setTaskbarBadges(bool value);
+    bool taskbarProgress() const { return m_taskbarProgress; }
+    void setTaskbarProgress(bool value);
+    QString superNumberKeys() const { return m_superNumberKeys; }
+    void setSuperNumberKeys(const QString& mode);
+    bool taskbarNumberHints() const { return m_taskbarNumberHints; }
+    void setTaskbarNumberHints(bool value);
     bool taskbarAllScreens() const { return m_taskbarAllScreens; }
     void setTaskbarAllScreens(bool on);
     bool showDesktopCorner() const { return m_showDesktopCorner; }
@@ -177,6 +325,8 @@ public:
     void setClockDate(bool on);
     bool clock24() const { return m_clock24; }
     void setClock24(bool on);
+    QString dateOrder() const { return m_dateOrder; }
+    void setDateOrder(const QString& order);
     bool clockSeconds() const { return m_clockSeconds; }
     void setClockSeconds(bool on);
     QString timeFormat() const;
@@ -194,8 +344,24 @@ public:
     void refreshStartIcon();
     bool startPinned() const { return m_startPinned; }
     void setStartPinned(bool on);
+    QStringList startShortcuts() const { return m_startShortcuts; }
+    QStringList startLetterFilter() const { return m_startLetterFilter; }
+    Q_INVOKABLE void setStartShortcut(const QString& id, bool on);
+    Q_INVOKABLE void setStartLetterOption(const QString& id, bool on);
+    QStringList startHidden() const { return m_startHidden; }
+    // "Show": the app back in Start.
+    Q_INVOKABLE void showInStart(const QString& desktopId);
+    bool rememberAppUsage() const { return m_rememberAppUsage; }
+    void setRememberAppUsage(bool on);
+    // "Clear": Start forgets the launches made until now (start/usageClearedAt).
+    Q_INVOKABLE void clearAppUsage();
     bool desktopIcons() const { return m_desktopIcons; }
     void setDesktopIcons(bool on);
+    QStringList hiddenMenuEntries() const { return m_hiddenMenuEntries; }
+    // Hides or shows again one entry, or several at once (a group's).
+    Q_INVOKABLE void setMenuEntriesHidden(const QStringList& keys, bool hidden);
+    // Every entry back.
+    Q_INVOKABLE void showAllMenuEntries();
 
     bool doNotDisturb() const { return m_doNotDisturb; }
     void setDoNotDisturb(bool on);
@@ -213,8 +379,19 @@ public:
     void setScreenOffMinutes(int minutes);
     bool lockOnIdle() const { return m_lockOnIdle; }
     void setLockOnIdle(bool on);
+    QVariantList languages() const;
     QString language() const { return m_language; }
     void setLanguage(const QString& language);
+    QString secretBackend() const { return m_secretBackend; }
+    bool secretBackendConfigured() const { return m_secretBackendConfigured; }
+    bool anySecretBackendInstalled() const;
+    bool secretBackendInstalled() const;
+    bool secretBackendChoiceNeeded() const;
+    // Check both choices separately before presenting first-login options.
+    Q_INVOKABLE bool isSecretBackendInstalled(const QString& backend) const;
+    QString credentialStatus() const;
+    QString activeSecretBackend() const;
+    void setSecretBackend(const QString& backend);
     QString visualTheme() const { return m_visualTheme; }
     int themesRevision() const { return m_themesRevision; }
     void setVisualTheme(const QString& theme);
@@ -249,6 +426,21 @@ public:
     Q_INVOKABLE void removeKeyboardLayout(int index);
     Q_INVOKABLE void moveKeyboardLayoutUp(int index);
     int repeatDelay() const { return m_repeatDelay; }
+    QString capsKey() const;
+    QString composeKey() const;
+    QString cornerKeys() const;
+    QString numpadKeys() const;
+    void setCapsKey(const QString& value);
+    void setComposeKey(const QString& value);
+    void setCornerKeys(const QString& value);
+    void setNumpadKeys(const QString& value);
+    QString keyboardOptions() const { return m_keyboardOptions.join(u','); }
+    QString numLock() const { return m_numLock; }
+    bool capsLockOsd() const { return m_capsLockOsd; }
+    void setCapsLockOsd(bool on);
+    bool superOpensStart() const { return m_superOpensStart; }
+    void setSuperOpensStart(bool on);
+    void setNumLock(const QString& mode);
     void setRepeatDelay(int ms);
     int repeatRate() const { return m_repeatRate; }
     void setRepeatRate(int perSecond);
@@ -322,7 +514,7 @@ public:
     // "Clear clipboard data": the history (except pinned items), in the shell.
     Q_INVOKABLE void clearClipboard();
 
-    // Set when a vela.conf write fails. The shown value stays what was saved.
+    // Set when a shell or compositor write fails. Shown values stay saved values.
     Q_PROPERTY(QString saveError READ saveError NOTIFY saveErrorChanged)
     QString saveError() const { return m_saveError; }
 
@@ -334,14 +526,17 @@ signals:
     void wallpaperChanged();
     void accentChanged();
     void appThemeChanged();
+    void desktopThemesChanged();
     void taskbarChanged();
     void desktopChanged();
+    void menusChanged();
     void startChanged();
     void clockChanged();
     void doNotDisturbChanged();
     void batteryChanged();
     void idleChanged();
     void languageChanged();
+    void secretBackendChanged();
     void visualThemeChanged();
     void themesChanged();
     void keyboardChanged();
@@ -352,7 +547,18 @@ signals:
     void saveErrorChanged();
 
 private:
-    void setShell(const QString& key, const QVariant& value);
+    bool setShell(const QString& key, const QVariant& value);
+    bool saveShell(const QList<QPair<QString, QVariant>>& changes);
+    // The same write, the changes made by `edit` on the file as read under
+    // its lock (a list another writer may have changed meanwhile).
+    bool saveShell(const std::function<void(QSettings&)>& edit);
+    // Writes the user's KDE file ("kdeglobals", "kcminputrc"), tells KDE
+    // apps, and shows a save error on failure.
+    bool saveKde(const QString& file, const QList<vela::kde::Entry>& entries);
+    // A new cursor theme or size written: the compositor, KDE apps and the
+    // session's other apps told.
+    void cursorChanged();
+    void loadShell(const QSettings& settings);
     // vela.conf: reread, only these keys changed, then "reload-config".
     // False when the file could not be opened, written or committed.
     bool saveCompositor(const QList<QPair<QString, QString>>& changes);
@@ -369,32 +575,78 @@ private:
         m_restoredFromFile = false;
     }
     QString compositorValue(const QString& key) const;
+    QStringList currentKeyboardOptions() const;
     void reloadCompositor(); // vela.conf and the compositor's state
     void queryCompositor(); // night light, magnifier...: the current state
     void watchConfig();
+    void attachExternalWatchers();
     void watchThemes();
     bool saveLayouts();
     QString m_saveError;
+    bool m_shellSaveFailed = false;
+    bool m_compositorSaveFailed = false;
+    QString m_kdeSaveFailed; // kdeglobals or kcminputrc, when its last write failed
+    // The installed fonts and themes, read once (refreshDesktopThemes()).
+    struct InstalledTheme {
+        QString dir; // the directory's name: what is written
+        QString name; // index.theme's Name, else the directory's
+        bool hidden = false; // Hidden=true: a fallback, not offered unless chosen
+    };
+    static QList<InstalledTheme> scanThemes(const std::function<bool(const QString&)>& accept);
+    const QList<InstalledTheme>& installedIconThemes() const;
+    const QList<InstalledTheme>& installedCursorThemes() const;
+    QList<int> cursorSizesOf(const QString& theme) const;
+    mutable std::optional<QList<InstalledTheme>> m_iconThemeCache;
+    mutable std::optional<QList<InstalledTheme>> m_cursorThemeCache;
+    mutable std::optional<QStringList> m_fontCache;
+    mutable QHash<QString, QList<int>> m_cursorSizeCache;
+    // KDE's files changed elsewhere (KDE's settings, another Settings):
+    // desktopThemesChanged only when what the page shows did.
+    QStringList desktopSnapshot() const;
+    void announceDesktopThemes();
+    void checkDesktopThemes();
+    void watchKde();
+    QFileSystemWatcher m_kdeWatcher;
+    QTimer m_kdeDebounce;
+    QStringList m_desktopSnapshot;
+    bool m_watchingExternal = false;
     bool m_restoredFromFile = false;
     bool m_reportingSaveFailure = false;
 
     QString m_wallpaper;
     QStringList m_recentWallpapers;
     QColor m_accent;
+    QString m_accentSource = QStringLiteral("theme");
     QString m_appTheme;
     QString m_shellTheme;
     QString m_taskbarAlignment;
+    QString m_taskbarPosition = QStringLiteral("bottom");
     bool m_endTask = true;
     bool m_taskView = true;
+    QString m_taskbarWindowsFrom = QStringLiteral("desktop");
+    QString m_taskbarAppsOn = QStringLiteral("all");
+    QString m_taskbarClickActive = QStringLiteral("previews");
+    QStringList m_taskbarTrayShown;
+    bool m_taskbarAttention = true;
+    bool m_taskbarBadges = true;
+    bool m_taskbarProgress = true;
+    QString m_superNumberKeys = QStringLiteral("apps");
+    bool m_taskbarNumberHints = true;
     bool m_taskbarAllScreens = true;
     bool m_showDesktopCorner = true;
     bool m_desktopIcons = true;
+    QStringList m_hiddenMenuEntries;
     bool m_startPinned = true;
+    QStringList m_startShortcuts;
+    QStringList m_startLetterFilter;
+    QStringList m_startHidden;
+    bool m_rememberAppUsage = true;
     QString m_startIcon = QStringLiteral("vela");
     QString m_startIconSource;
-    vela::start::Distribution m_distribution = vela::start::distribution();
+    vela::start::Distribution m_distribution;
     bool m_clockDate = true;
     bool m_clock24 = true;
+    QString m_dateOrder;
     bool m_clockSeconds = false;
     bool m_notificationCount = true;
     bool m_doNotDisturb = false;
@@ -405,10 +657,18 @@ private:
     int m_screenOffMinutes = 10;
     bool m_lockOnIdle = true;
     QString m_language;
+    QString m_secretBackend = QStringLiteral("kwallet");
+    bool m_secretBackendConfigured = false;
     QString m_visualTheme;
     QVariantMap m_surfaceStyles;
     QVariantList m_layouts;
     int m_repeatDelay = 400;
+    // vela.conf's keyboard-options, or the system's while it has none.
+    QStringList m_keyboardOptions;
+    QString m_numLock = QStringLiteral("off");
+    bool m_capsLockOsd = true;
+    bool m_superOpensStart = true;
+    void setKeyChoice(int control, const QString& value);
     int m_repeatRate = 30;
     bool m_nightLight = false;
     int m_nightTemperature = 4200;

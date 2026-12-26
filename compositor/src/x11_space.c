@@ -5,6 +5,7 @@
 
 #include <float.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 // A product that is an integer up to floating point error stays that integer.
@@ -90,6 +91,31 @@ int vela_x11_dpi(const struct vela_x11_output *outputs, size_t count)
 
 // One resource per line: "Xft.dpi:" with spaces or tabs allowed around the
 // name, as Xlib and the toolkits read it.
+int vela_x11_cursor_pixels(int cursor_size, int dpi)
+{
+    return (int)lround((double)cursor_size * (dpi > 0 ? dpi : 96) / 96.0);
+}
+
+int vela_x11_resources_lines(char *out, size_t size, int dpi, bool with_dpi, const char *cursor_theme, int cursor_size)
+{
+    if (!out || size == 0) {
+        return -1;
+    }
+    int length = snprintf(out, size, "\n");
+    if (with_dpi && length >= 0 && (size_t)length < size) {
+        length += snprintf(out + length, size - (size_t)length, "Xft.dpi:\t%d\n", dpi);
+    }
+    if (cursor_theme && length >= 0 && (size_t)length < size) {
+        length += snprintf(out + length, size - (size_t)length, "Xcursor.theme:\t%s\nXcursor.size:\t%d\n", cursor_theme,
+            vela_x11_cursor_pixels(cursor_size, dpi));
+    }
+    if (length < 0 || (size_t)length >= size) {
+        out[0] = '\0';
+        return -1;
+    }
+    return length;
+}
+
 bool vela_x11_resources_set_dpi(const char *resources, size_t length)
 {
     static const char name[] = "Xft.dpi";

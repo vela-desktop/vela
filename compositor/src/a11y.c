@@ -3,9 +3,11 @@
 
 #include "a11y.h"
 
+#include "alloc/alloc.h"
 #include "color.h"
 #include "config.h"
 #include "input.h"
+#include "keyboard.h"
 #include "lock.h"
 #include "output.h"
 #include "scene/frame.h"
@@ -15,6 +17,7 @@
 #include "sun.h"
 #include "util.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,29 +46,38 @@ static const char *yes_no(bool on)
 
 // The system time zone's coordinates, from zone1970.tab (or zone.tab):
 // "+4154+01229" for Europe/Rome. Good enough for sun times.
-static bool timezone_coordinates(double *latitude, double *longitude)
+static bool timezone_name(char *zone, size_t size)
 {
-    char zone[256];
     const char *tz = getenv("TZ");
     if (tz && *tz) {
-        snprintf(zone, sizeof(zone), "%s", tz[0] == ':' ? tz + 1 : tz);
-    } else {
-        char target[512];
-        ssize_t n = readlink("/etc/localtime", target, sizeof(target) - 1);
-        if (n <= 0) {
-            return false;
-        }
-        target[n] = '\0';
-        const char *at = strstr(target, "zoneinfo/");
-        if (!at) {
-            return false;
-        }
-        snprintf(zone, sizeof(zone), "%s", at + 9);
+        return vela_format(zone, size, "%s", tz[0] == ':' ? tz + 1 : tz);
     }
-    const char *tables[] = { "/usr/share/zoneinfo/zone1970.tab", "/usr/share/zoneinfo/zone.tab" };
+    char target[512];
+    ssize_t n = readlink("/etc/localtime", target, sizeof(target) - 1);
+    if (n <= 0) {
+        return false;
+    }
+    target[n] = '\0';
+    const char *at = strstr(target, "zoneinfo/");
+    if (!at) {
+        return false;
+    }
+    return vela_format(zone, size, "%s", at + 9);
+}
+
+enum timezone_lookup { TIMEZONE_RETRY, TIMEZONE_MISSING, TIMEZONE_FOUND };
+
+static enum timezone_lookup timezone_coordinates(const char *zone, double *latitude, double *longitude)
+{
+    // The last two: NixOS, which has no /usr/share.
+    const char *tables[] = { "/usr/share/zoneinfo/zone1970.tab", "/usr/share/zoneinfo/zone.tab",
+        "/etc/zoneinfo/zone1970.tab", "/etc/zoneinfo/zone.tab" };
+    bool searched = false;
+    bool failed = false;
     for (size_t t = 0; t < sizeof(tables) / sizeof(tables[0]); ++t) {
         FILE *in = fopen(tables[t], "re");
         if (!in) {
+            failed |= errno != ENOENT && errno != ENOTDIR;
             continue;
         }
         char line[512];
@@ -76,11 +88,30 @@ static bool timezone_coordinates(double *latitude, double *longitude)
                 continue;
             }
             fclose(in);
-            return vela_sun_parse_coordinates(coordinates, latitude, longitude);
+            return vela_sun_parse_coordinates(coordinates, latitude, longitude) ? TIMEZONE_FOUND : TIMEZONE_MISSING;
+        }
+        if (ferror(in)) {
+            failed = true;
+        } else {
+            searched = true;
         }
         fclose(in);
     }
-    return false;
+    return searched && !failed ? TIMEZONE_MISSING : TIMEZONE_RETRY;
+}
+
+// Cache completed lookups, including zones with no listed coordinates.
+static void refresh_coordinates(struct vela_a11y *a11y, bool reload)
+{
+    char zone[sizeof(a11y->zone)];
+    if (!timezone_name(zone, sizeof(zone))) {
+        a11y->zone[0] = '\0';
+        a11y->has_coordinates = false;
+    } else if (reload || strcmp(zone, a11y->zone) != 0) {
+        enum timezone_lookup result = timezone_coordinates(zone, &a11y->latitude, &a11y->longitude);
+        a11y->has_coordinates = result == TIMEZONE_FOUND;
+        snprintf(a11y->zone, sizeof(a11y->zone), "%s", result == TIMEZONE_RETRY ? "" : zone);
+    }
 }
 
 // ----------------------------------------------------------------- color --
@@ -133,18 +164,17 @@ static void apply_color(struct vela_a11y *a11y)
 }
 
 // Today's sunset and sunrise here, in minutes after midnight.
-static bool sun_today(int *set, int *rise)
+static bool sun_today(const struct vela_a11y *a11y, int *set, int *rise)
 {
-    double latitude = 0.0;
-    double longitude = 0.0;
-    if (!timezone_coordinates(&latitude, &longitude)) {
+    if (!a11y->has_coordinates) {
         return false;
     }
+    tzset();
     time_t now = time(NULL);
     struct tm local;
     localtime_r(&now, &local);
-    *set = vela_sun_time(false, &local, latitude, longitude);
-    *rise = vela_sun_time(true, &local, latitude, longitude);
+    *set = vela_sun_time(false, &local, a11y->latitude, a11y->longitude);
+    *rise = vela_sun_time(true, &local, a11y->latitude, a11y->longitude);
     return *set >= 0 && *rise >= 0;
 }
 
@@ -155,6 +185,7 @@ static void check_night_schedule(struct vela_a11y *a11y)
         a11y->scheduled = -1;
         return;
     }
+    tzset();
     time_t now = time(NULL);
     struct tm local;
     localtime_r(&now, &local);
@@ -163,7 +194,7 @@ static void check_night_schedule(struct vela_a11y *a11y)
     int to = a11y->night_to;
     int set = 0;
     int rise = 0;
-    if (sunset && sun_today(&set, &rise)) {
+    if (sunset && sun_today(a11y, &set, &rise)) {
         from = set;
         to = rise;
     }
@@ -183,6 +214,7 @@ static void check_night_schedule(struct vela_a11y *a11y)
 static int handle_schedule_timer(void *data)
 {
     struct vela_a11y *a11y = data;
+    refresh_coordinates(a11y, false);
     check_night_schedule(a11y);
     // A failed gamma test/commit can be temporary. A pending LUT clear must
     // also retry when Night Light is OFF: the monitor may still be tinted.
@@ -200,7 +232,7 @@ static int handle_schedule_timer(void *data)
 
 struct vela_a11y *vela_a11y_create(struct vela_server *server)
 {
-    struct vela_a11y *a11y = calloc(1, sizeof(*a11y));
+    struct vela_a11y *a11y = VELA_NEW(struct vela_a11y);
     a11y->server = server;
     a11y->night_kelvin = VELA_NIGHT_KELVIN_DEFAULT;
     snprintf(a11y->schedule, sizeof(a11y->schedule), "no");
@@ -215,7 +247,11 @@ struct vela_a11y *vela_a11y_create(struct vela_server *server)
     a11y->zoom_from = 1.0;
     a11y->zoom_tween = (struct vela_tween) { -1.0, 1.0, NULL };
     a11y->timer = wl_event_loop_add_timer(server->loop, handle_schedule_timer, a11y);
-    wl_event_source_timer_update(a11y->timer, 60000);
+    if (a11y->timer) {
+        wl_event_source_timer_update(a11y->timer, 60000);
+    } else {
+        wlr_log_errno(WLR_ERROR, "Accessibility: no timer, schedules apply only at the next change");
+    }
     return a11y;
 }
 
@@ -224,7 +260,9 @@ void vela_a11y_destroy(struct vela_a11y *a11y)
     if (!a11y) {
         return;
     }
-    wl_event_source_remove(a11y->timer);
+    if (a11y->timer) {
+        wl_event_source_remove(a11y->timer);
+    }
     free(a11y);
 }
 
@@ -237,9 +275,12 @@ static void start_night_transition(struct vela_a11y *a11y)
     vela_server_schedule_frames(a11y->server);
 }
 
+static void apply_sticky_all(struct vela_a11y *a11y);
+
 /** Reload accessibility preferences, including the optional Night Light backend. */
 void vela_a11y_load(struct vela_a11y *a11y)
 {
+    refresh_coordinates(a11y, true);
     struct vela_config settings;
     vela_config_read(&settings);
     a11y->night_kelvin = vela_night_temperature(vela_config_get(&settings, "night-light-temperature", NULL),
@@ -272,9 +313,10 @@ void vela_a11y_load(struct vela_a11y *a11y)
     a11y->night_light = night;
     a11y->color_filter = filter;
     a11y->sticky_keys = sticky;
-    if (!sticky) {
+    if (!sticky && (a11y->latched || a11y->locked)) {
         a11y->latched = 0;
         a11y->locked = 0;
+        apply_sticky_all(a11y);
     }
     check_night_schedule(a11y);
     // No gradual change at startup: as it was.
@@ -341,11 +383,7 @@ void vela_a11y_set_sticky_keys(struct vela_a11y *a11y, bool on, bool save)
     if (!on && (a11y->latched || a11y->locked)) {
         a11y->latched = 0;
         a11y->locked = 0;
-        struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(a11y->server->seat);
-        if (keyboard) {
-            wlr_keyboard_notify_modifiers(keyboard, keyboard->modifiers.depressed, 0,
-                keyboard->modifiers.locked & ~STICKY_MASK, keyboard->modifiers.group);
-        }
+        apply_sticky_all(a11y);
     }
     a11y->candidate = 0;
     announce(a11y);
@@ -430,7 +468,11 @@ static void update_magnifier(struct vela_a11y *a11y)
         }
     }
     if (!zoomed || !out) {
-        a11y->zoom_output = zoomed ? NULL : a11y->zoom_output;
+        if (!zoomed && !a11y->zoom_animating) {
+            a11y->zoom_output = NULL;
+        } else if (zoomed) {
+            a11y->zoom_output = NULL;
+        }
         return;
     }
     struct wlr_box box = vela_output_box(out);
@@ -457,7 +499,7 @@ static void update_magnifier(struct vela_a11y *a11y)
 void vela_a11y_update_magnifier(struct vela_a11y *a11y)
 {
     update_magnifier(a11y);
-    if (a11y->zoom_output) {
+    if (a11y->zoom_output && a11y->zoom > 1.0) {
         struct wlr_cursor *cursor = a11y->server->cursor;
         a11y->anchor_x = (cursor->x - a11y->view_x) * a11y->zoom;
         a11y->anchor_y = (cursor->y - a11y->view_y) * a11y->zoom;
@@ -534,15 +576,28 @@ static uint32_t sticky_bit(xkb_keysym_t sym)
     }
 }
 
-static void apply_sticky(struct vela_a11y *a11y, struct wlr_keyboard *k)
+static void apply_sticky_all(struct vela_a11y *a11y)
 {
-    wlr_keyboard_notify_modifiers(k, k->modifiers.depressed, a11y->latched,
-        (k->modifiers.locked & ~STICKY_MASK) | a11y->locked, k->modifiers.group);
+    if (!a11y->server || !a11y->server->input) {
+        return;
+    }
+    struct vela_keyboard *kb;
+    wl_list_for_each(kb, &a11y->server->input->keyboards, link)
+    {
+        xkb_layout_index_t group = kb->wlr->xkb_state
+            ? xkb_state_serialize_layout(kb->wlr->xkb_state, XKB_STATE_LAYOUT_LOCKED)
+            : kb->wlr->modifiers.group;
+        kb->syncing = true;
+        wlr_keyboard_notify_modifiers(kb->wlr, kb->wlr->modifiers.depressed, a11y->latched,
+            (kb->wlr->modifiers.locked & ~STICKY_MASK) | a11y->locked, group);
+        kb->syncing = false;
+    }
 }
 
 bool vela_a11y_sticky_key(struct vela_a11y *a11y, struct wlr_keyboard *keyboard, const xkb_keysym_t *syms,
     int count, bool pressed)
 {
+    (void)keyboard;
     if (!a11y->sticky_keys) {
         return false;
     }
@@ -555,7 +610,7 @@ bool vela_a11y_sticky_key(struct vela_a11y *a11y, struct wlr_keyboard *keyboard,
         // The next key used them: they are let go when it's released.
         if (!pressed && a11y->latched) {
             a11y->latched = 0;
-            apply_sticky(a11y, keyboard);
+            apply_sticky_all(a11y);
         }
         return false;
     }
@@ -585,7 +640,7 @@ bool vela_a11y_sticky_key(struct vela_a11y *a11y, struct wlr_keyboard *keyboard,
     } else {
         a11y->latched |= bit;
     }
-    apply_sticky(a11y, keyboard);
+    apply_sticky_all(a11y);
     return super_latched;
 }
 
@@ -598,7 +653,7 @@ bool vela_a11y_json(const struct vela_a11y *a11y, char *out, size_t size)
     char sun[64] = "";
     int set = 0;
     int rise = 0;
-    if (sun_today(&set, &rise)) {
+    if (sun_today(a11y, &set, &rise)) {
         snprintf(sun, sizeof(sun), ",\"sunset\":\"%02d:%02d\",\"sunrise\":\"%02d:%02d\"", set / 60, set % 60,
             rise / 60, rise % 60);
     }

@@ -14,6 +14,7 @@ a test session instead of PAM (VELA_POLKIT_TEST_PASSWORD).
 """
 
 import os
+import re
 import select
 import shutil
 import signal
@@ -23,7 +24,7 @@ import tempfile
 import time
 import unittest
 
-from harness import BUILD, TIME_SCALE, Session, TimeoutError
+from harness import BUILD, TIME_SCALE, PrivateBus, Session, TimeoutError, stop_process_group, tool
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROMPT = os.path.join(BUILD, "polkit", "vela-polkit-prompt")
@@ -106,13 +107,28 @@ def type_and_enter(vela, text):
     vela.input("sleep", KEYMAP_PAUSE, "type", text, "sleep", "80", "key", "Return", "sleep", "80")
 
 
+def caution_pixels(image):
+    """Pixels in the caution color (Theme.caution, dark or light), every
+    other one: the Caps Lock warning's text."""
+    count = 0
+    for y in range(0, image.height, 2):
+        row = image.rows[y]
+        for x in range(0, image.width, 2):
+            r, g, b = row[x * 3], row[x * 3 + 1], row[x * 3 + 2]
+            if (r > 220 and 200 < g < 240 and b < 60) or (130 < r < 175 and 70 < g < 115 and b < 40):
+                count += 1
+    return count
+
+
 class PromptTests(unittest.TestCase):
     def setUp(self):
         self.vela = Session()
         self.vela.start()
-
-    def tearDown(self):
-        self.vela.stop()
+        self.addCleanup(self.vela.stop)
+        # Install the keyboard before showing the prompt, then retain it.
+        # Replacing its keymap while Qt's exclusive layer gains focus can
+        # deliver the first password before the field has keyboard focus.
+        self.vela.input = self.enterContext(self.vela.input_session())
 
     def test_answer_is_sent_and_done_closes(self):
         prompt = Prompt(self.vela)
@@ -143,6 +159,26 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(prompt.read_line(), "response first")
         type_and_enter(self.vela, "second")  # PAM hasn't answered yet
         prompt.assert_silent()
+
+    def test_caps_lock_warning_follows_the_key(self):
+        """The warning under the field follows Caps Lock's real state
+        (docs/keyboard.md §8.2), not the letters typed."""
+        prompt = Prompt(self.vela)
+        prompt.show()
+        self.vela.input("sleep", KEYMAP_PAUSE)
+        before = caution_pixels(self.vela.pixels())
+        self.vela.input("key", "Caps_Lock", "sleep", "80")
+        self.vela.wait_for(lambda _: caution_pixels(self.vela.pixels()) > before + 20,
+                           what="the Caps Lock warning")
+        # A digit typed meanwhile doesn't change it, and the answer keeps
+        # what was typed.
+        self.vela.input("type", "1", "sleep", "80")
+        self.assertGreater(caution_pixels(self.vela.pixels()), before + 20)
+        self.vela.input("key", "Caps_Lock", "sleep", "80")
+        self.vela.wait_for(lambda _: caution_pixels(self.vela.pixels()) <= before + 5,
+                           what="the Caps Lock warning gone")
+        self.vela.input("key", "Return", "sleep", "80")
+        self.assertEqual(prompt.read_line(), "response 1")
 
     def test_escape_says_no(self):
         prompt = Prompt(self.vela)
@@ -229,7 +265,7 @@ class PromptTests(unittest.TestCase):
     def test_keyboard_move_ends_when_the_dialog_appears(self):
         window = self.vela.open_window(300, 200, decorated=True)
         x = self.vela.state().window(window)["x"]
-        self.vela.command("window active move")
+        self.vela.keyboard_interaction("move")
         self.vela.keys("Right", "Right")
         self.vela.wait_for(lambda s: s.window(window)["x"] == x + 20, what="moving by keyboard")
         # vela-input's virtual keyboard has just gone: the seat loses its only
@@ -248,16 +284,80 @@ class PromptTests(unittest.TestCase):
         time.sleep(0.5)
         type_and_enter(self.vela, PASSWORD)
         self.assertEqual(prompt.read_line(), "response " + PASSWORD)
-        # Under the dialog, the window menu can't start another one.
+        # Under the dialog, the window menu can't start another one. It names
+        # the window: "active" is no window while the dialog has the keyboard.
         prompt.send("request 0 Password: ")
-        self.vela.command("window active move")
+        self.vela.command(f"window {window} move")
         type_and_enter(self.vela, PASSWORD)
         self.assertEqual(prompt.read_line(), "response " + PASSWORD)
+        self.assertIsNone(self.vela.state()["keyboardInteraction"])
+
+    def test_popup_grab_and_x11_override_redirect_cannot_steal_keys(self):
+        app_log = self.vela.next_client_log()
+        self.vela.open_window(command=[tool("vela-pattern"), "--log-keys", "--popup", "50,50",
+                                       "--popup-grab", "400", "300"])
+        self.vela.wait_for_client_log(app_log, lambda text: "popup at" in text, "grabbing popup mapped")
+
+        prompt = Prompt(self.vela)
+        prompt.show()
+
+        x11_log = None
+        if os.path.exists(tool("vela-x11")) and "Xwayland not available" not in self.vela.log_text():
+            display = self.vela.wait_for_log("Xwayland on DISPLAY=", lambda line: line.split("DISPLAY=")[1].split()[0])
+            x11_log = os.path.join(self.vela.directory, "x11-or.log")
+            with open(x11_log, "wb") as sink:
+                self.vela.clients.append(subprocess.Popen(
+                    [tool("vela-x11"), "--override-redirect-only", "--log-keys", "120", "80"],
+                    env=dict(self.vela.client_env, DISPLAY=display), stderr=sink))
+            self.vela.wait_for_client_log(x11_log, lambda text: "vela-x11: mapped" in text,
+                                          "X11 override-redirect window mapped")
+
+        type_and_enter(self.vela, PASSWORD)
+        self.assertEqual(prompt.read_line(), "response " + PASSWORD)
+        prompt.send("done")
+        self.assertEqual(prompt.wait_exit(), 0)
+
+        with open(app_log, encoding="utf-8", errors="replace") as log_file:
+            self.assertEqual(re.findall(r"key \d+ 1$", log_file.read(), re.M), [])
+        if x11_log:
+            with open(x11_log, encoding="utf-8", errors="replace") as log_file:
+                self.assertNotIn("vela-x11: key", log_file.read())
+
+
+class PromptKeyboardReplugged(unittest.TestCase):
+    """The Caps Lock warning after the last keyboard went and a mouse came
+    before the next keyboard: the seat loses its keyboard capability and
+    gets it back, with a new wl_keyboard for Qt and the prompt."""
+
+    def setUp(self):
+        self.vela = Session()
+        self.vela.start()
+        self.addCleanup(self.vela.stop)
+
+    def test_the_warning_follows_a_new_keyboard(self):
+        prompt = Prompt(self.vela)
+        with self.vela.input_session() as send:
+            prompt.show()
+            send("sleep", KEYMAP_PAUSE)
+            before = caution_pixels(self.vela.pixels())
+        # That keyboard is gone. A new vela-input adds its pointer first, then
+        # its keyboard: the seat drops the capability, then has it again.
+        Session.input(self.vela, "sleep", KEYMAP_PAUSE, "key", "Caps_Lock", "sleep", "200")
+        self.vela.wait_for(lambda _: caution_pixels(self.vela.pixels()) > before + 20,
+                           what="the Caps Lock warning, with the new keyboard")
+        # Again: a virtual keyboard keeps its own locks (the compositor syncs
+        # real ones), so this one starts with Caps Lock off, and the warning
+        # goes with it. A prompt still on the old wl_keyboard would keep it.
+        Session.input(self.vela, "sleep", KEYMAP_PAUSE)
+        self.vela.wait_for(lambda _: caution_pixels(self.vela.pixels()) <= before + 5,
+                           what="the Caps Lock warning gone with the next keyboard")
 
 
 class PromptOnTwoOutputs(unittest.TestCase):
     def test_dialog_under_the_pointer_and_veils_elsewhere(self):
-        with Session(scale="HEADLESS-1=1,HEADLESS-2=1") as vela:
+        with PrivateBus() as bus, Session(scale="HEADLESS-1=1,HEADLESS-2=1",
+                                         env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            vela.client_env["WAYLAND_DEBUG"] = "client"
             vela.command("test-output add 1920x1080")
             state = vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
             second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
@@ -271,6 +371,19 @@ class PromptOnTwoOutputs(unittest.TestCase):
                 return sorted(item["output"] for item in s["layers"]
                               if item["namespace"] == "vela-polkit-veil" and item["mapped"])
             vela.wait_for(lambda s: veils(s) == ["HEADLESS-1"], what="a veil only on the other output")
+            for scope, output in (("vela-polkit", ""), ("vela-polkit-veil", "HEADLESS-1")):
+                trace = vela.log_text()
+                self.assertRegex(trace, rf'watch_layer\(new id vela_surface_watch_v1[@#]\d+, "{scope}", "{output}"\)')
+                role = re.search(r'get_layer_surface\(new id zwlr_layer_surface_v1[@#]\d+, '
+                                 rf'wl_surface([@#]\d+).*?"{scope}"', trace)
+                self.assertIsNotNone(role)
+                surface = re.escape(role[1])
+                self.assertRegex(trace, rf'vela_surface_watch_v1[@#]\d+\.surface\(wl_surface{surface}\)')
+                effect = re.search(r'get_background_effect\(new id ext_background_effect_surface_v1'
+                                   rf'([@#]\d+), wl_surface{surface}\)', trace)
+                self.assertIsNotNone(effect)
+                self.assertRegex(trace, rf'ext_background_effect_surface_v1{re.escape(effect[1])}'
+                                        r'\.set_blur_region\(wl_region')
             prompt.send("done")
             prompt.wait_exit()
             vela.wait_for(no_prompt, what="dialog and veils gone")
@@ -281,14 +394,14 @@ class AgentTests(unittest.TestCase):
     """The real agent, started by the compositor, with a fake polkitd."""
 
     def start(self, reject=False, language=None, backend=None):
-        self.bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"],
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        self.address = self.bus.stdout.readline().decode().strip()
-        self.fake = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_polkitd.py"), self.address]
-                                     + (["--reject"] if reject else [])
-                                     + (["--backend", backend] if backend else []), stdout=subprocess.PIPE)
-        self.assertEqual(self.fake.stdout.readline().strip(), b"ready")
+        # The system bus of the test: polkitd's, owned by fake_polkitd.py.
+        self.bus = PrivateBus()
+        self.address = self.bus.start()
+        # Cleanups, unlike tearDown, run all, also when one of them fails.
+        self.addCleanup(self.bus.stop)
+        self.start_polkitd(reject, backend)
         self.config = tempfile.mkdtemp(prefix="vela-polkit-test-")
+        self.addCleanup(shutil.rmtree, self.config, ignore_errors=True)
         if language:
             os.makedirs(os.path.join(self.config, "vela"))
             with open(os.path.join(self.config, "vela", "vela.conf"), "w") as conf:
@@ -301,18 +414,22 @@ class AgentTests(unittest.TestCase):
             "XDG_CONFIG_HOME": self.config,
         })
         self.vela.start()
+        self.addCleanup(self.vela.stop)
+        self.connect_control()
+
+    def start_polkitd(self, reject=False, backend=None):
+        self.fake = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_polkitd.py"), self.address]
+                                     + (["--reject"] if reject else [])
+                                     + (["--backend", backend] if backend else []), stdout=subprocess.PIPE,
+                                     start_new_session=True)
+        self.addCleanup(self.fake.stdout.close)
+        self.addCleanup(stop_process_group, self.fake)
+        self.assertEqual(self.fake.stdout.readline().strip(), b"ready")
+
+    def connect_control(self):
+        # A proxy follows the owner it found: a new fake polkitd needs a new one.
         connection = dbus.bus.BusConnection(self.address)
         self.control = dbus.Interface(connection.get_object("org.vela.Test", "/org/vela/Test"), "org.vela.Test")
-
-    def tearDown(self):
-        if hasattr(self, "vela"):
-            self.vela.stop()
-        for process in (getattr(self, "fake", None), getattr(self, "bus", None)):
-            if process:
-                process.terminate()
-                process.wait(3)
-        if hasattr(self, "config"):
-            shutil.rmtree(self.config, ignore_errors=True)
 
     def registrations(self, count=1, timeout=8.0):
         deadline = time.monotonic() + timeout
@@ -446,6 +563,30 @@ class AgentTests(unittest.TestCase):
         os.kill(pid, signal.SIGSEGV)
         self.registrations(count=2)
         self.assertIn("restarting it", self.vela.log_text())
+
+    def test_registers_again_when_polkitd_restarts(self):
+        # libpolkit-agent-1 registers again when polkitd's name comes back
+        # (§4.1): the same process, not one restarted by the compositor.
+        self.start(language="it")
+        self.registrations()
+        agent = self.agent_pid()
+        self.assertIsNotNone(agent)
+        stop_process_group(self.fake)
+        self.start_polkitd()
+        self.connect_control()
+        registrations = self.registrations()
+        self.assertEqual(len(registrations), 1, registrations)
+        kind, _, locale, path = registrations[0]
+        self.assertEqual((kind, locale, path), ("unix-session", "it_IT.UTF-8", "/org/vela/PolkitAgent"))
+        self.assertEqual(self.agent_pid(), agent)
+        # And the new polkitd's requests get answered.
+        self.begin("c1")
+        self.vela.wait_for(dialog_shown, timeout=8, what="the dialog")
+        type_and_enter(self.vela, PASSWORD)
+        self.assertEqual(self.result("c1"), "ok")
+        # A second registration may come late: still only the one.
+        registrations = self.control.Registrations()
+        self.assertEqual(len(registrations), 1, registrations)
 
     def test_not_restarted_when_another_agent_is_registered(self):
         self.start(reject=True)

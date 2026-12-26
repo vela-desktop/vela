@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import dataclasses
+import contextlib
 import datetime as dt
 import getpass
 import hashlib
@@ -11,6 +12,7 @@ from pathlib import Path
 import re
 import selectors
 import signal
+import shutil
 import socket
 import stat
 import subprocess
@@ -25,6 +27,10 @@ TEXT_LIMIT = 2 * 1024 * 1024
 LOG_LIMIT = 64 * 1024 * 1024
 ATTACHMENT_LIMIT = 256 * 1024 * 1024
 ARCHIVE_LIMIT = 1024 * 1024 * 1024
+# Fields of the compositor's state and their values: Vela's own words, never
+# personal data. The keys, and these values under them, are kept as they are
+# even when a login or host name is the same word.
+STATE_WORDS = {"cursor": {"hardware", "software", "none"}, "cursorBuffers": {"dedicated", "ordinary", "none"}}
 SECRET_KEY = r"(?:password|passwd|(?:access[_-]?|refresh[_-]?|auth[_-]?)?token|secret|api[_-]?key|authorization)"
 
 
@@ -39,6 +45,15 @@ class Redactor:
         self.home = str(home or Path.home())
         self.user = user if user is not None else getpass.getuser()
         self.host = host if host is not None else socket.gethostname()
+        self.macs = {}
+
+    def mac(self, match):
+        """The same address is the same token in every file of a report, so
+        a device's events still line up; the address itself never leaves."""
+        key = re.sub(r"[:_-]", "", match[0]).lower()
+        if key not in self.macs:
+            self.macs[key] = f"<mac-{len(self.macs) + 1}>"
+        return self.macs[key]
 
     def text(self, value):
         text = str(value)
@@ -54,15 +69,20 @@ class Redactor:
                       r"(\s*[:=]\s*)([^\n,;]+)", r"\1\2<redacted>", text)
         text = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer <redacted>", text)
         text = re.sub(r"(https?://)[^/\s:@]+:[^/\s@]+@", r"\1<redacted>@", text)
-        text = re.sub(r"(?im)^(\s*(?:serial(?: number)?|uuid)\s*[:=]\s*).+$",
+        text = re.sub(r"(?im)^(\s*(?:serial(?: number)?|\w*uuid)\s*[:=]\s*).+$",
                       r"\1<redacted>", text)
+        # Bluetooth and network hardware addresses, also as BlueZ writes them
+        # in object paths (dev_AA_BB_CC_DD_EE_FF).
+        text = re.sub(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{2}([:_-])[0-9A-Fa-f]{2}(?:\1[0-9A-Fa-f]{2}){4}(?![0-9A-Za-z])",
+                      self.mac, text)
         return text
 
     def value(self, value):
         if isinstance(value, str):
             return self.text(value)
         if isinstance(value, dict):
-            return {self.text(k): "<redacted>" if re.fullmatch(SECRET_KEY, k, re.I)
+            return {k if k in STATE_WORDS else self.text(k): "<redacted>" if re.fullmatch(SECRET_KEY, k, re.I)
+                    else v if isinstance(v, str) and v in STATE_WORDS.get(k, ())
                     else self.value(v) for k, v in value.items()}
         if isinstance(value, (list, tuple)):
             return [self.value(v) for v in value]
@@ -170,6 +190,7 @@ class Environment:
     proc: Path = dataclasses.field(default_factory=lambda: Path("/proc"))
     sys: Path = dataclasses.field(default_factory=lambda: Path("/sys"))
     etc: Path = dataclasses.field(default_factory=lambda: Path("/etc"))
+    share: Path = dataclasses.field(default_factory=lambda: Path("/usr/share"))
     home: Path = dataclasses.field(default_factory=Path.home)
     env: dict = dataclasses.field(default_factory=lambda: dict(os.environ))
     uid: int = dataclasses.field(default_factory=os.getuid)
@@ -204,6 +225,44 @@ class Report:
     def close(self):
         self.temporary.cleanup()
 
+    @contextlib.contextmanager
+    def _artifact_parent(self, name, create=False):
+        """Walk archive components from the private staging directory, never symlinks."""
+        if not isinstance(name, str):
+            raise ValueError("Unsafe archive path.")
+        parts = name.split("/")
+        if any(part in ("", ".", "..") or any(ord(c) < 32 or ord(c) == 127 for c in part)
+               for part in parts):
+            raise ValueError("Unsafe archive path.")
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        parent = os.open(self.directory, flags)
+        try:
+            for component in parts[:-1]:
+                if create:
+                    try:
+                        os.mkdir(component, mode=0o700, dir_fd=parent)
+                    except FileExistsError:
+                        pass
+                child = os.open(component, flags, dir_fd=parent)
+                os.close(parent)
+                parent = child
+            yield parent, parts[-1]
+        finally:
+            os.close(parent)
+
+    @contextlib.contextmanager
+    def _open_artifact(self, name):
+        with self._artifact_parent(name) as (parent, leaf):
+            fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                         dir_fd=parent)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("Staged evidence must be a regular file.")
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                yield stream
+        finally:
+            os.close(fd)
+
     def add_text(self, collection, name, text, source=None, metadata=None):
         return self.add_bytes(collection, name, self.redactor.text(text).encode(),
                               "text", False, source, metadata)
@@ -213,15 +272,15 @@ class Report:
         return self.add_bytes(collection, name, data, "text", False, source, metadata)
 
     def add_bytes(self, collection, name, data, kind, sensitive, source=None, metadata=None):
-        relative = Path(name)
-        if relative.is_absolute() or ".." in relative.parts:
-            raise ValueError("Unsafe archive path.")
         if sum(item["size"] for key, item in self.artifacts.items() if key != name) + len(data) > ARCHIVE_LIMIT:
             raise ValueError("Included evidence exceeds the 1 GiB report limit. Remove a file first.")
-        path = self.directory / relative
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with open(path, "wb") as stream:
-            os.chmod(path, 0o600)
+        with self._artifact_parent(name, create=True) as (parent, leaf):
+            fd = os.open(leaf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
+                         | os.O_NONBLOCK | os.O_CLOEXEC, 0o600, dir_fd=parent)
+        with os.fdopen(fd, "wb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise ValueError("Staged evidence must be a regular file.")
+            os.fchmod(stream.fileno(), 0o600)
             stream.write(data)
         self.artifacts[name] = {"collection": collection, "size": len(data), "kind": kind,
                                 "sensitive": sensitive,
@@ -265,8 +324,10 @@ class Report:
         return name
 
     def remove(self, name):
-        item = self.artifacts.pop(name)
-        (self.directory / name).unlink()
+        item = self.artifacts[name]
+        with self._artifact_parent(name) as (parent, leaf):
+            os.unlink(leaf, dir_fd=parent)
+        del self.artifacts[name]
         collection = item["collection"]
         if not any(a["collection"] == collection for a in self.artifacts.values()):
             self.mark_excluded(collection)
@@ -293,12 +354,14 @@ class Report:
             return self.markdown()
         if name == "manifest.json":
             return json.dumps(self.manifest(), indent=2)
+        if name == "issue.md":
+            return self.issue()
         item = self.artifacts[name]
         if item["kind"] != "text":
             return ("Binary attachment. Automatic text redaction does not apply.\n"
                     "Review the original file before sharing.\n" +
                     json.dumps(item, indent=2))
-        with open(self.directory / name, "rb") as stream:
+        with self._open_artifact(name) as stream:
             data = stream.read(65537)
         return data[:65536].decode("utf-8", errors="replace") + (
             "\n[Preview limited to 64 KiB; the archive includes the collected file.]\n"
@@ -307,10 +370,8 @@ class Report:
     def manifest(self):
         artifacts = {}
         for name, item in self.artifacts.items():
-            digest = hashlib.sha256()
-            with open(self.directory / name, "rb") as stream:
-                for block in iter(lambda: stream.read(65536), b""):
-                    digest.update(block)
+            with self._open_artifact(name) as stream:
+                digest = hashlib.file_digest(stream, "sha256")
             artifacts[name] = dict(item, sha256=digest.hexdigest())
         return self.redactor.value({
             "schema_version": 1, "reporter_version": VERSION, "reporter_build": self.build,
@@ -320,7 +381,8 @@ class Report:
             "limits": {"text_bytes": TEXT_LIMIT, "log_bytes": LOG_LIMIT, "attachment_bytes": ATTACHMENT_LIMIT,
                        "evidence_bytes": ARCHIVE_LIMIT},
             "redaction": {"applied": ["home path", "user and host names", "recognized secret assignments",
-                                    "basic serial/UUID fields", "credentials in HTTP URLs"],
+                                    "basic serial/UUID fields", "credentials in HTTP URLs",
+                                    "hardware (MAC) addresses, as consistent per-report tokens"],
                           "limitations": "Best effort; review free-form text and binary attachments. "
                                          "No original-value mapping is exported."}})
 
@@ -348,6 +410,80 @@ class Report:
                  "Nothing was uploaded. See manifest.json for provenance and limitations.", ""]
         return self.redactor.text("\n".join(text))
 
+    def staged_text(self, name, limit=TEXT_LIMIT):
+        """A staged (already redacted) text file, or "" when it isn't there."""
+        if name not in self.artifacts or self.artifacts[name]["kind"] != "text":
+            return ""
+        with self._open_artifact(name) as stream:
+            return stream.read(limit).decode("utf-8", errors="replace")
+
+    def issue(self):
+        """The bug template's fields (.github/ISSUE_TEMPLATE/bug_report.yml), filled
+        from the description and the collected evidence, to paste in a new issue.
+        Only what the report already holds: nothing is collected for it."""
+        description = self.description
+        # Vela's own words in the evidence go through the final redaction as
+        # a token no text can hold, so a login or host name that is the same
+        # word doesn't remove them.
+        token = f"\0{uuid.uuid4().hex}\0"
+
+        def answer(*keys):
+            text = "\n\n".join(str(description[key]).strip() for key in keys if str(description.get(key) or "").strip())
+            return text or "_Not described._"
+
+        packages = self.staged_text("system/packages.txt")
+        vela = next((line for line in packages.splitlines() if re.match(r"vela(?:-git)?\b", line)), "")
+        build = self.build or {}
+        version = vela or (f"vela-report {build['version']}" + (f" ({build['source_commit']})"
+                           if build.get("source_commit") else "") if build.get("version") else "Unknown")
+
+        platform = []
+        release = dict(re.findall(r'^(\w+)="?([^"\n]*)"?$', self.staged_text("system/os-release.txt"), re.M))
+        if release.get("PRETTY_NAME"):
+            platform.append(f"- Distribution: {release['PRETTY_NAME']}")
+        try:
+            runtime = json.loads(self.staged_text("system/runtime.json") or "{}")
+        except ValueError:
+            runtime = {}
+        if runtime.get("kernel"):
+            platform.append(f"- Kernel: {runtime['kernel']} ({runtime.get('architecture', 'unknown')})")
+        vulkan = self.staged_text("system/vulkan-summary.txt")
+        devices = re.findall(r"deviceName\s*=\s*(.+)", vulkan)
+        drivers = re.findall(r"driverInfo\s*=\s*(.+)", vulkan)
+        for index, device in enumerate(devices):
+            driver = drivers[index].strip() if index < len(drivers) else ""
+            platform.append(f"- GPU: {device.strip()}" + (f", {driver}" if driver else ""))
+        if not devices:
+            for line in self.staged_text("system/pci-graphics.txt").splitlines():
+                if re.search(r"VGA compatible|3D controller|Display controller", line):
+                    platform.append("- GPU: " + line.split(": ", 1)[-1].strip())
+        try:
+            state = json.loads(self.staged_text("session/runtime-state.json") or "{}").get("state", {})
+        except ValueError:
+            state = {}
+        for output in state.get("outputs", []):
+            mode = (f"{output.get('modeWidth')}x{output.get('modeHeight')}" if output.get("modeWidth")
+                    else f"{output.get('w')}x{output.get('h')}")
+            refresh = output.get("refreshMhz")
+            platform.append(f"- Display {output.get('name')}: {mode}" + (f"@{refresh / 1000:g}" if refresh else "")
+                            + f", scale {output.get('scale')}" + (", adaptive sync" if output.get("adaptiveSync") else "")
+                            + (token if output.get("cursor") == "software" else ""))
+        if runtime.get("reporting_desktop"):
+            platform.append(f"- Reported from: {runtime['reporting_desktop']} "
+                            f"({runtime.get('reporting_session_type', 'unknown')} session)")
+        if not platform:
+            platform.append("_Not collected._")
+
+        text = ["### What happened?", "", answer("title", "what_happened"), "",
+                "Expected: " + (str(description.get("expected") or "").strip() or "not described."), "",
+                "### Steps to reproduce", "", answer("steps"), "",
+                "### Vela commit or package version", "", version, "",
+                "### Hardware and software", "", *platform, "",
+                "### Logs and evidence (review before sharing)", "",
+                f"Created with vela-report (report {self.id}): {len(self.artifacts)} files, "
+                f"see report.md in the archive. Attach the archive only after reviewing it.", ""]
+        return self.redactor.text("\n".join(text)).replace(token, ", software cursor")
+
     def summary(self):
         return {"report_id": self.id, "results": self.redactor.value(self.results),
                 "artifacts": self.redactor.value(self.artifacts),
@@ -364,8 +500,10 @@ class Report:
                 with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                     archive.writestr("report.md", self.markdown())
                     archive.writestr("manifest.json", json.dumps(self.manifest(), indent=2) + "\n")
+                    archive.writestr("issue.md", self.issue())
                     for name in self.artifacts:
-                        archive.write(self.directory / name, name)
+                        with self._open_artifact(name) as source, archive.open(name, "w") as target:
+                            shutil.copyfileobj(source, target)
                 stream.flush()
                 os.fsync(stream.fileno())
             if overwrite:

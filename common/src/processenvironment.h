@@ -13,7 +13,8 @@ namespace vela::process {
 void setPrivateEnvironmentDefault(const char* name, const QByteArray& value);
 
 // Start from the current environment, retaining later changes (activation
-// tokens, for example), and remove only our unchanged private defaults.
+// tokens, for example), and remove only our unchanged private defaults. The
+// cursor chosen in kcminputrc goes in XCURSOR_THEME and XCURSOR_SIZE.
 QProcessEnvironment externalProcessEnvironment();
 
 } // namespace vela::process

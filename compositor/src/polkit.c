@@ -37,7 +37,6 @@ void vela_polkit_agent_start(struct vela_server *server)
             return;
         }
         if (!vela_find_program("vela-polkit-agent", "polkit", command, sizeof(command))) {
-            wlr_log(WLR_ERROR, "Polkit agent: vela-polkit-agent not found");
             return;
         }
     }

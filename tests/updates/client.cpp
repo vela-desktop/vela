@@ -11,6 +11,7 @@
 #include "updates/updates.h"
 
 #include <QDBusVirtualObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
 
 #include <memory>
@@ -21,6 +22,13 @@ using vela::updates::Updates;
 class RefusingDaemon : public QDBusVirtualObject {
 public:
     QString errorName;
+    bool hold = false; // refuse() answers instead
+    QList<QDBusMessage> held;
+
+    void refuse(const QDBusConnection& connection, int request) const
+    {
+        connection.send(held.at(request).createErrorReply(errorName, QStringLiteral("refused")));
+    }
 
     QString introspect(const QString&) const override { return {}; }
 
@@ -28,6 +36,11 @@ public:
     {
         if (message.interface() != service) {
             return false;
+        }
+        if (hold) {
+            message.setDelayedReply(true);
+            held.append(message);
+            return true;
         }
         return connection.send(message.createErrorReply(errorName, QStringLiteral("refused")));
     }
@@ -134,6 +147,45 @@ private Q_SLOTS:
     }
 
     // On the session bus, as QML makes it.
+    // Off, on, off again: only the last request's refusal is told. And a
+    // daemon that leaves takes the request with it.
+    void anOlderSwitchsRefusalIsSilent()
+    {
+        QDBusConnection daemon = QDBusConnection::connectToBus(m_sessionAddress, QStringLiteral("refusing"));
+        RefusingDaemon refusing;
+        // Off the bus before the daemon goes, also when a check fails.
+        const auto leave = qScopeGuard([&] {
+            daemon.unregisterService(service);
+            daemon.unregisterObject(objectPath);
+            QDBusConnection::disconnectFromBus(QStringLiteral("refusing"));
+        });
+        refusing.errorName = QStringLiteral("org.vela.Updates.Error.NotAllowed");
+        refusing.hold = true;
+        QVERIFY(daemon.registerVirtualObject(objectPath, &refusing));
+        QVERIFY(daemon.registerService(service));
+        Updates updates(bus());
+        QTRY_VERIFY(updates.available());
+        QSignalSpy errors(&updates, &Updates::errorChanged);
+        for (const bool on : { false, true, false }) {
+            updates.setAutoCheck(on);
+        }
+        QTRY_COMPARE(refusing.held.size(), 3);
+        refusing.refuse(daemon, 0);
+        refusing.refuse(daemon, 1);
+        QTest::qWait(200);
+        QVERIFY(!updates.autoCheck());
+        QCOMPARE(errors.count(), 0);
+        refusing.refuse(daemon, 2);
+        QTRY_VERIFY(updates.autoCheck());
+        QVERIFY(updates.error().contains(QStringLiteral("allowed")));
+
+        updates.setAutoCheck(false);
+        QVERIFY(!updates.autoCheck());
+        daemon.unregisterService(service);
+        QTRY_VERIFY(!updates.available());
+        QVERIFY(updates.autoCheck());
+    }
+
     void sessionBusByDefault()
     {
         QVERIFY(startDaemon());

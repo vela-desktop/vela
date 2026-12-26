@@ -11,10 +11,12 @@
 #include "peek.h"
 #include "systemactions.h"
 #include "transferlocks.h"
+#include "../../common/shellquote.h"
 
 #include <QClipboard>
 #include <QCollator>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDateTime>
@@ -28,6 +30,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
 #include <QLocalSocket>
 #include <QMimeData>
 #include <QMimeDatabase>
@@ -35,21 +38,30 @@
 #include <QProcess>
 #include <QSettings>
 #include <QScreen>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QWindow>
 #include <QThreadPool>
 #include <QStorageInfo>
 #include <QAbstractListModel>
 #include <QTimer>
+#include <QTemporaryDir>
 #include <QUrl>
+#include <QUuid>
 #include <QVariantMap>
 
 #include <fcntl.h>
+#include <limits.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
+#include <filesystem>
 #include <functional>
 #include <utility>
 
@@ -74,8 +86,7 @@ bool runDetached(const QString& program, const QStringList& arguments, const QSt
     return vela::process::startDetached(program, arguments, directory);
 }
 
-// "photo.jpg" -> "photo - Copy.jpg", like Windows when pasting into the same
-// folder.
+// "photo.jpg" -> "photo - Copy.jpg", when pasting into the same folder.
 QString copyName(const QFileInfo& source)
 {
     const bool hasSuffix = !source.isDir() && !source.suffix().isEmpty() && !source.completeBaseName().isEmpty();
@@ -83,46 +94,456 @@ QString copyName(const QFileInfo& source)
                      : source.fileName() + QCoreApplication::translate("Files", " - Copy");
 }
 
-// A hidden free name next to `destination`, on the same disk: the copy is
-// written there and published atomically only once complete.
-// "photo.jpg" -> ".photo.jpg.vela-copy-XXXXXX". With `directory` it
-// creates an empty folder, otherwise an empty file (0600).
-QString makeTemporary(const QString& destination, bool directory)
+// A candidate name only. The creator must claim it exclusively. In
+// particular, never close a placeholder and reopen its path for truncation.
+QString temporaryName(const QString& destination)
 {
     const QFileInfo info(destination);
-    QByteArray name = QFile::encodeName(info.fileName());
-    name.truncate(200); // the whole name must not exceed NAME_MAX
-    QByteArray pattern = QFile::encodeName(info.absolutePath()) + "/." + name + ".vela-copy-XXXXXX";
-    if (directory) {
-        return ::mkdtemp(pattern.data()) ? QFile::decodeName(pattern) : QString();
+    QString name = info.fileName();
+    while (QFile::encodeName(name).size() > 200) {
+        name.chop(name.back().isLowSurrogate() ? 2 : 1);
     }
-    const int fd = ::mkostemp(pattern.data(), O_CLOEXEC);
+    return info.dir().filePath(
+        u'.' + name + QStringLiteral(".vela-copy-") + QUuid::createUuid().toString(QUuid::Id128));
+}
+
+// QDir::entryInfoList also returns an empty list on a read error. An
+// incomplete enumeration must never authorize replacing an old item.
+std::optional<QStringList> sourceChildren(const QString& directory, const std::atomic_bool& stop)
+{
+    QStringList names;
+    std::error_code error;
+    std::filesystem::directory_iterator it(QFile::encodeName(directory).constData(), error);
+    while (!error && !stop.load() && it != std::filesystem::directory_iterator()) {
+        const auto bytes = QByteArray::fromStdString(it->path().filename().native());
+        const auto name = QFile::decodeName(bytes);
+        if (QFile::encodeName(name) != bytes) {
+            return std::nullopt;
+        }
+        names.append(name);
+        it.increment(error);
+    }
+    if (error || stop.load()) {
+        return std::nullopt;
+    }
+    names.sort(Qt::CaseInsensitive);
+    return names;
+}
+
+bool openRegularFile(QFile& file, const QByteArray& path)
+{
+    const int fd = ::open(path.constData(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) {
+        return false;
+    }
+    struct stat st { };
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)
+        || !file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+        ::close(fd);
+        return false;
+    }
+    return true;
+}
+
+QByteArray fileDigest(QFile& file, qint64 size, const std::atomic_bool& stop)
+{
+    if (!file.seek(0) || file.size() != size) {
         return {};
     }
-    ::close(fd);
-    return QFile::decodeName(pattern);
-}
-
-bool removeAny(const QString& path)
-{
-    const QFileInfo info(path);
-    return info.isDir() && !info.isSymLink() ? QDir(path).removeRecursively() : QFile::remove(path);
-}
-
-// Writes to disk everything pending on `directory`'s filesystem.
-void syncDirectory(const QString& directory)
-{
-    const int fd = ::open(QFile::encodeName(directory).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (fd >= 0) {
-        ::syncfs(fd);
-        ::close(fd);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    while (size > 0) {
+        if (stop.load()) {
+            return {};
+        }
+        const auto count = std::min<qint64>(size, 1 << 20);
+        const auto chunk = file.read(count);
+        if (chunk.size() != count) {
+            return {};
+        }
+        hash.addData(chunk);
+        size -= count;
     }
+    return hash.result();
 }
 
-bool renameOver(const QString& from, const QString& to)
+QByteArray fileDigest(const QByteArray& path, qint64 size, const std::atomic_bool& stop)
 {
-    return ::rename(QFile::encodeName(from).constData(), QFile::encodeName(to).constData()) == 0;
+    QFile file;
+    return openRegularFile(file, path) ? fileDigest(file, size, stop) : QByteArray();
+}
+
+QByteArray rawLinkTarget(const QByteArray& path)
+{
+    char target[PATH_MAX];
+    const auto length = ::readlink(path.constData(), target, sizeof(target));
+    return length > 0 && length < PATH_MAX ? QByteArray(target, length) : QByteArray();
+}
+
+// A writer can change bytes before we observe the new ctime after a
+// rename or an unlink. Compare against the source, independently of ctime.
+bool sameContents(
+    const QByteArray& source, const QByteArray& destination, off_t size, bool symlink, const std::atomic_bool& stop)
+{
+    if (symlink) {
+        // Compare the stored targets, including relative and dangling links.
+        // Reject truncation even if the two prefixes happen to match.
+        const auto original = rawLinkTarget(source);
+        return size > 0 && original.size() == size && original == rawLinkTarget(destination);
+    }
+    QFile original;
+    QFile copy;
+    if (!openRegularFile(original, source) || !openRegularFile(copy, destination) || original.size() != size
+        || copy.size() != size) {
+        return false;
+    }
+    while (size > 0) {
+        if (stop.load()) {
+            return false;
+        }
+        const auto count = std::min<off_t>(size, 1 << 20);
+        const auto bytes = original.read(count);
+        if (bytes.size() != count || bytes != copy.read(count)) {
+            return false;
+        }
+        size -= count;
+    }
+    return true;
+}
+
+// Only copy-based moves need a removal list. Record parents before children
+// so that cleanup can remove them in reverse order without a recursive delete.
+struct CopiedSource {
+    struct Links {
+        timespec changed {};
+        nlink_t count = 0;
+    };
+
+    QByteArray path;
+    dev_t device = 0;
+    ino_t inode = 0;
+    timespec modified {};
+    Links links;
+    off_t size = 0;
+    bool directory = false;
+    bool symlink = false;
+    ino_t publishedInode = 0;
+    timespec publishedChange {};
+
+    // Writing, setting permissions and renaming all change ctime. Capture
+    // it after publication, still requiring the original staging inode.
+    bool recordPublication(const QByteArray& destination, dev_t deviceId)
+    {
+        struct stat st { };
+        if (::lstat(destination.constData(), &st) != 0 || st.st_dev != deviceId || st.st_ino != publishedInode
+            || (!directory && st.st_size != size)) {
+            return false;
+        }
+        publishedChange = st.st_ctim;
+        return true;
+    }
+
+    bool publishedAt(const QByteArray& destination, dev_t deviceId, const Links* remaining = nullptr) const
+    {
+        // A pre-existing destination hard link shares the source's ctime
+        // change when we remove another name for the same inode.
+        const auto changed =
+            remaining && deviceId == device && publishedInode == inode ? remaining->changed : publishedChange;
+        struct stat st { };
+        return ::lstat(destination.constData(), &st) == 0 && st.st_dev == deviceId && st.st_ino == publishedInode
+            && (directory
+                || (st.st_size == size && st.st_ctim.tv_sec == changed.tv_sec
+                    && st.st_ctim.tv_nsec == changed.tv_nsec));
+    }
+
+    bool matches(bool removing, const Links& expected) const
+    {
+        struct stat st { };
+        if (::lstat(path.constData(), &st) != 0 || st.st_dev != device || st.st_ino != inode) {
+            return false;
+        }
+        // Removing children changes the directory's timestamps and link count.
+        if (removing && directory) {
+            return true;
+        }
+        return st.st_size == size && st.st_mtim.tv_sec == modified.tv_sec && st.st_mtim.tv_nsec == modified.tv_nsec
+            && st.st_nlink == expected.count && st.st_ctim.tv_sec == expected.changed.tv_sec
+            && st.st_ctim.tv_nsec == expected.changed.tv_nsec;
+    }
+};
+
+// A staged tree changes its root name at publication. The relative paths
+// of its children stay the same.
+QByteArray publishedPath(const QList<CopiedSource>& entries, const CopiedSource& entry, const QByteArray& target)
+{
+    return target + entry.path.mid(entries.first().path.size());
+}
+
+bool verifyCopies(const QList<CopiedSource>& entries, const QByteArray& target, dev_t syncDevice,
+    const std::atomic_bool& stop, bool compareBytes)
+{
+    if (compareBytes) {
+        for (const auto& entry : entries) {
+            if (stop.load()) {
+                return false;
+            }
+            if (entry.directory || (entry.device == syncDevice && entry.inode == entry.publishedInode)) {
+                continue;
+            }
+            const auto published = publishedPath(entries, entry, target);
+            if (!entry.matches(false, entry.links) || !entry.publishedAt(published, syncDevice)
+                || !sameContents(entry.path, published, entry.size, entry.symlink, stop)) {
+                return false;
+            }
+        }
+    }
+    // Comparing a large file can take long enough for an earlier entry to
+    // change. Recheck the entire set before allowing either cleanup.
+    for (const auto& entry : entries) {
+        const auto published = publishedPath(entries, entry, target);
+        if (stop.load() || !entry.matches(false, entry.links) || !entry.publishedAt(published, syncDevice)) {
+            return false;
+        }
+    }
+    return !entries.isEmpty() && !stop.load();
+}
+
+// A moved directory can be replaced by a symlink back to itself. Checking
+// the child's inode alone would then authorize deletion outside the tree.
+struct CleanupFolders {
+    using Identity = QPair<quint64, quint64>;
+    QHash<QByteArray, Identity> folders;
+
+    static bool matches(const QByteArray& path, const Identity& identity, bool allowMount = false)
+    {
+        struct statx info { };
+        // A bind mount can have the same device as its parent.
+        return ::statx(AT_FDCWD, path.constData(), AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT, STATX_TYPE | STATX_INO, &info)
+            == 0
+            && S_ISDIR(info.stx_mode) && (allowMount || !(info.stx_attributes & STATX_ATTR_MOUNT_ROOT))
+            && makedev(info.stx_dev_major, info.stx_dev_minor) == identity.first && info.stx_ino == identity.second;
+    }
+
+    bool parentsMatch(const QByteArray& root, const QByteArray& path, bool allowMount = false) const
+    {
+        for (auto end = path.indexOf('/', root.size()); end >= 0; end = path.indexOf('/', end + 1)) {
+            const auto parent = path.left(end);
+            const auto expected = folders.constFind(parent);
+            if (expected == folders.cend() || !matches(parent, *expected, allowMount)) {
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+// mkdir does not return the inode it created. Observe the parent from
+// before mkdir through the first lookup. Reject any intervening change
+// to this name, including an exchange with another empty directory.
+class DirectoryCreator {
+    int events = -1;
+    QString unverified;
+
+    bool createdOnce(int watch, const QByteArray& name) const
+    {
+        if (::inotify_rm_watch(events, watch) != 0) {
+            return false;
+        }
+        bool created = false;
+        alignas(inotify_event) char buffer[4096];
+        for (;;) {
+            const auto count = ::read(events, buffer, sizeof(buffer));
+            if (count < 0 && errno == EINTR) {
+                continue;
+            }
+            if (count <= 0) {
+                return false;
+            }
+            for (ssize_t pos = 0; pos < count;) {
+                const auto* event = reinterpret_cast<const inotify_event*>(buffer + pos);
+                pos += sizeof(inotify_event) + event->len;
+                if (event->wd != watch) {
+                    return false; // Includes queue overflow.
+                }
+                if (event->mask & IN_IGNORED) {
+                    return created;
+                }
+                if (!event->len) {
+                    return false;
+                }
+                if (name == event->name) {
+                    if (created || event->mask != (IN_CREATE | IN_ISDIR)) {
+                        return false;
+                    }
+                    created = true;
+                }
+            }
+        }
+    }
+
+    // A rename would bypass the drop folder's group and ACL inheritance.
+    // Use this fallback only for directories with ordinary inheritance.
+    static bool plainInheritance(const QByteArray& path, const struct stat& folder)
+    {
+        return !(folder.st_mode & S_ISGID) && ::getxattr(path.constData(), "system.posix_acl_default", nullptr, 0) < 0
+            && (errno == ENODATA || errno == EOPNOTSUPP);
+    }
+
+    // Write-only folders cannot be watched. Move only an empty, verified
+    // directory into place. TMPDIR may be on a different mount.
+    std::optional<ino_t> createInDrop(int fd, const QByteArray& name, const QDir& sibling, dev_t device)
+    {
+        for (const auto& parent : { QDir::temp(), sibling }) {
+            const auto temp = temporaryName(parent.filePath(QStringLiteral("folder")));
+            const auto inode = create(temp, device, 0700, false);
+            if (!inode) {
+                if (!unverified.isEmpty()) {
+                    return {};
+                }
+                continue;
+            }
+            const auto bytes = QFile::encodeName(temp);
+            const auto owned = [&] { return CleanupFolders::matches(bytes, { device, *inode }); };
+            unverified = temp;
+            if (!owned()) {
+                return {};
+            }
+            if (::renameat2(AT_FDCWD, bytes.constData(), fd, name.constData(), RENAME_NOREPLACE) == 0) {
+                unverified.clear();
+                return inode;
+            }
+            const int failure = errno;
+            if (!owned() || ::rmdir(bytes.constData()) != 0) {
+                return {};
+            }
+            unverified.clear();
+            if (failure != EXDEV) {
+                return {};
+            }
+        }
+        return {};
+    }
+
+public:
+    DirectoryCreator() = default;
+    Q_DISABLE_COPY_MOVE(DirectoryCreator)
+    const QString& unverifiedPath() const { return unverified; }
+    ~DirectoryCreator()
+    {
+        if (events >= 0) {
+            ::close(events);
+        }
+    }
+
+    std::optional<ino_t> create(const QString& path, dev_t device, mode_t mode, bool allowDrop = true)
+    {
+        const QFileInfo target(path);
+        const auto parent = QFile::encodeName(target.absolutePath());
+        const auto name = QFile::encodeName(target.fileName());
+        const int fd = ::open(parent.constData(), O_PATH | O_DIRECTORY | O_CLOEXEC);
+        if (fd < 0) {
+            return {};
+        }
+        const auto closeParent = qScopeGuard([fd] { ::close(fd); });
+        struct stat folder { };
+        if (::fstat(fd, &folder) != 0 || folder.st_dev != device) {
+            return {};
+        }
+        if (events < 0) {
+            events = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+            if (events < 0) {
+                return {};
+            }
+        }
+        const auto pinned = QByteArray("/proc/self/fd/") + QByteArray::number(fd);
+        if (!allowDrop && !plainInheritance(pinned, folder)) {
+            return {};
+        }
+        const int watch = ::inotify_add_watch(
+            events, pinned.constData(), IN_ONLYDIR | IN_CREATE | IN_DELETE | IN_MOVE | IN_DELETE_SELF | IN_MOVE_SELF);
+        if (watch < 0) {
+            if (!allowDrop || errno != EACCES || !plainInheritance(pinned, folder)) {
+                return {};
+            }
+            return createInDrop(fd, name, QFileInfo(target.absolutePath()).dir(), device);
+        }
+        const auto child = pinned + '/' + name;
+        struct stat item { };
+        const bool made = ::mkdirat(fd, name.constData(), mode) == 0;
+        const bool inspected = made && ::lstat(child.constData(), &item) == 0;
+        if (!createdOnce(watch, name) || !inspected || !S_ISDIR(item.st_mode) || item.st_dev != device
+            || !CleanupFolders::matches(child, { device, item.st_ino })) {
+            if (made) {
+                unverified = path;
+            }
+            return {};
+        }
+        return item.st_ino;
+    }
+};
+
+bool removeCopiedSources(const QList<CopiedSource>& entries, const QString& destination, dev_t syncDevice,
+    const std::atomic_bool& stop, bool contentsVerified)
+{
+    const auto target = QFile::encodeName(destination);
+    // Exchanges already checked the bytes before discarding the old item.
+    // Recheck all metadata even then, before removing any source entries.
+    if (!verifyCopies(entries, target, syncDevice, stop, !contentsVerified)) {
+        return false;
+    }
+    QHash<QPair<dev_t, ino_t>, CopiedSource::Links> unlinked;
+    CleanupFolders sources;
+    CleanupFolders destinations;
+    for (const auto& entry : entries) {
+        if (entry.directory) {
+            sources.folders.insert(entry.path, { entry.device, entry.inode });
+            destinations.folders.insert(publishedPath(entries, entry, target), { syncDevice, entry.publishedInode });
+        }
+    }
+    for (auto it = entries.crbegin(); it != entries.crend(); ++it) {
+        const auto key = qMakePair(it->device, it->inode);
+        const auto expected = unlinked.value(key, it->links);
+        const auto published = publishedPath(entries, *it, target);
+        if (expected.count != it->links.count && !sameContents(it->path, published, it->size, it->symlink, stop)) {
+            return false;
+        }
+        // Observe link-count changes through the original inode, even if a
+        // writer changes the name we just unlinked.
+        const bool shared = !it->directory && expected.count > 1;
+        const int fd = shared ? ::open(it->path.constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC) : -1;
+        if (shared && fd < 0) {
+            return false;
+        }
+        const auto closeLink = qScopeGuard([fd] {
+            if (fd >= 0) {
+                ::close(fd);
+            }
+        });
+        // A merge may publish into an approved bind mount on the same
+        // device. Only the source tree is being removed.
+        if (stop.load() || !sources.parentsMatch(entries.first().path, it->path)
+            || !destinations.parentsMatch(target, published, true) || !it->publishedAt(published, syncDevice, &expected)
+            || !it->matches(true, expected) || stop.load()
+            || ::unlinkat(AT_FDCWD, it->path.constData(), it->directory ? AT_REMOVEDIR : 0) != 0) {
+            return false;
+        }
+        if (shared) {
+            struct stat st { };
+            if (::fstat(fd, &st) != 0 || st.st_dev != it->device || st.st_ino != it->inode
+                || st.st_nlink != expected.count - 1) {
+                return false;
+            }
+            unlinked.insert(key, { st.st_ctim, st.st_nlink });
+        }
+    }
+    return true;
+}
+
+bool publish(const QString& from, const QString& to, bool replace)
+{
+    // A free name can be claimed by a concurrent writer, even after Keep Both.
+    return ::renameat2(AT_FDCWD, QFile::encodeName(from).constData(), AT_FDCWD, QFile::encodeName(to).constData(),
+               replace ? 0 : RENAME_NOREPLACE)
+        == 0;
 }
 
 bool exchangeWith(const QString& from, const QString& to)
@@ -148,12 +569,149 @@ void sendToShell(const QByteArray& command)
     }
 }
 
+bool entryExists(const QString& path)
+{
+    return QFileInfo::exists(path) || QFileInfo(path).isSymLink();
+}
+
+bool pdfCompiledIn()
+{
+#ifdef VELA_FILES_PDF
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool mediaCompiledIn()
+{
+#ifdef VELA_FILES_MEDIA
+    return true;
+#else
+    return false;
+#endif
+}
+
+QVariantMap fileDetails(const QString& path)
+{
+    const QMimeDatabase mimes;
+    const QFileInfo info(path);
+    QVariantMap out {
+        { QStringLiteral("name"), info.fileName().isEmpty() ? path : info.fileName() },
+        { QStringLiteral("location"), info.absolutePath() },
+        { QStringLiteral("isDir"), info.isDir() },
+        { QStringLiteral("modified"), info.lastModified() },
+        { QStringLiteral("created"), info.birthTime().isValid() ? info.birthTime() : info.metadataChangeTime() },
+    };
+    const QMimeType mime = mimes.mimeTypeForFile(info);
+    out[QStringLiteral("mime")] = mime.name();
+    out[QStringLiteral("icon")] = info.isDir() ? QStringLiteral("folder") : mime.iconName();
+    out[QStringLiteral("type")] = info.isDir() ? QCoreApplication::translate("Files", "File folder") : mime.comment();
+    if (info.isDir()) {
+        out[QStringLiteral("items")] = int(QDir(path).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size());
+    } else {
+        out[QStringLiteral("size")] = double(info.size());
+        out[QStringLiteral("sizeText")] = ::formatSize(info.size());
+        // Only regular files are read: opening a FIFO with no writer blocks.
+        if (info.isFile()) {
+            QImageReader reader(path);
+            if (reader.canRead()) {
+                const QSize size = reader.size();
+                if (size.isValid()) {
+                    out[QStringLiteral("width")] = size.width();
+                    out[QStringLiteral("height")] = size.height();
+                }
+            }
+        }
+    }
+    if (info.isSymLink()) {
+        out[QStringLiteral("target")] = info.symLinkTarget();
+    }
+    return out;
+}
+
+QString previewTextFromFile(const QString& path)
+{
+    const QMimeDatabase mimes;
+    const QFileInfo info(path);
+    if (!info.isFile() || info.size() > 8 * 1024 * 1024) {
+        return {};
+    }
+    const QMimeType mime = mimes.mimeTypeForFile(info);
+    if (!mime.inherits(QStringLiteral("text/plain")) && mime.name() != QLatin1String("application/json")
+        && mime.name() != QLatin1String("application/xml")) {
+        return {};
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    // The beginning is enough: the pane shows a few dozen lines.
+    QString text = QString::fromUtf8(file.read(32 * 1024));
+    text.replace(u'\t', QStringLiteral("    "));
+    return text.isEmpty() ? QStringLiteral(" ") : text;
+}
+
+bool isReadableImage(const QString& path)
+{
+    // Never open FIFOs, sockets or device nodes.
+    const QFileInfo info(path);
+    return info.isFile() && QImageReader(path).canRead();
+}
+
+// Claim the archive name atomically. bsdtar keeps the placeholder's
+// mode, so use normal file permissions narrowed by the user's umask.
+QString claimArchiveName(const QString& directory, const QString& name)
+{
+    for (int attempt = 0; attempt < 1000; ++attempt) {
+        const QString candidate = uniqueNameIn(directory, name);
+        const QByteArray path = QFile::encodeName(QDir(directory).filePath(candidate));
+        const int fd = ::open(path.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666); // NOSONAR(cpp:S2612)
+        if (fd >= 0) {
+            ::close(fd);
+            return candidate;
+        }
+        if (errno != EEXIST) {
+            return {};
+        }
+    }
+    return {};
+}
+
+// bsdtar reads "-C dir" and "@archive" anywhere in its file list, even after
+// "--": such names are passed as "./name".
+QString archiveMemberArgument(const QString& name)
+{
+    return name.startsWith(u'-') || name.startsWith(u'@') ? QStringLiteral("./") + name : name;
+}
+
 } // namespace
+
+QString trashOriginalLocation(const QString& trashedPath)
+{
+    const QFileInfo trashedInfo(trashedPath);
+    const QString trashBase = trashDir();
+    QFile info(trashBase + QStringLiteral("/info/") + trashedInfo.fileName() + QStringLiteral(".trashinfo"));
+    if (!info.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    for (const QByteArray& line : info.readAll().split('\n')) {
+        if (line.startsWith("Path=")) {
+            const QString decoded = QUrl::fromPercentEncoding(line.mid(5).trimmed());
+            if (decoded.isEmpty() || decoded.startsWith(u'/')) {
+                return decoded;
+            }
+            // FreeDesktop Trash spec allows paths relative to the topdir containing Trash.
+            return QDir(QFileInfo(trashBase).absolutePath()).filePath(decoded);
+        }
+    }
+    return {};
+}
 
 QString uniqueNameIn(const QString& directory, const QString& name)
 {
     const QDir dir(directory);
-    if (!QFileInfo::exists(dir.filePath(name))) {
+    if (!entryExists(dir.filePath(name))) {
         return name;
     }
     const QFileInfo info(name);
@@ -163,7 +721,7 @@ QString uniqueNameIn(const QString& directory, const QString& name)
     const QString suffix = hasSuffix ? u'.' + info.suffix() : QString();
     for (int n = 2;; ++n) {
         const QString candidate = base + QStringLiteral(" (%1)").arg(n) + suffix;
-        if (!QFileInfo::exists(dir.filePath(candidate))) {
+        if (!entryExists(dir.filePath(candidate))) {
             return candidate;
         }
     }
@@ -259,8 +817,20 @@ FileOps::FileOps(AppModel* apps, QObject* parent)
     : QObject(parent)
     , m_apps(apps)
     , m_jobModel(new TransferJobsModel(this))
+    , m_previewGeneration(std::make_shared<std::atomic<quint64>>(0))
 {
-    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &FileOps::clipboardChanged);
+    m_transferPool.setMaxThreadCount(4);
+    m_conflictPool.setMaxThreadCount(1);
+    // Recycle Bin, Restore and Undo are renames: one at a time, in the order
+    // asked, and never queued behind long copies.
+    m_metadataPool.setMaxThreadCount(1);
+    // Serialize fallback copies through publication so each sees earlier restore names.
+    m_restorePool.setMaxThreadCount(1);
+    m_quickPool.setMaxThreadCount(2);
+    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
+        ++m_clipboardRevision;
+        emit clipboardChanged();
+    });
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (bus.isConnected()) {
         bus.registerObject(QStringLiteral("/org/vela/Files/Transfers"), this,
@@ -273,9 +843,32 @@ FileOps::FileOps(AppModel* apps, QObject* parent)
 
 FileOps::~FileOps()
 {
+    m_stopConflictScan->store(true);
+    m_previewGeneration->fetch_add(1);
     for (const auto& job : std::as_const(m_jobs)) {
         job->cancelled = true;
     }
+    m_quickPool.clear();
+    m_metadataPool.clear();
+    m_restorePool.clear();
+    m_transferPool.clear();
+    m_conflictPool.clear();
+}
+
+std::shared_ptr<FileOps::Job> FileOps::createJob(
+    const QString& title, const QString& doneTitle, const QStringList& sources, const QString& destination)
+{
+    auto job = std::make_shared<Job>();
+    job->id = m_nextJob++;
+    job->title = title;
+    job->doneTitle = doneTitle;
+    job->sources = sources;
+    job->destination = destination;
+    m_jobs.append(job);
+    m_jobModel->add(jobAsMap(*job));
+    emit jobsChanged();
+    publishJob(job->id);
+    return job;
 }
 
 QVariantMap FileOps::jobAsMap(const Job& job) const
@@ -308,8 +901,9 @@ QAbstractItemModel* FileOps::jobModel() const
 
 int FileOps::activeJobCount() const
 {
-    return int(std::count_if(m_jobs.cbegin(), m_jobs.cend(),
-        [](const std::shared_ptr<Job>& job) { return !job->finished; }));
+    return m_pendingCommands + int(std::count_if(m_jobs.cbegin(), m_jobs.cend(), [](const std::shared_ptr<Job>& job) {
+        return !job->finished;
+    }));
 }
 
 bool FileOps::pathsOnDevice(const QStringList& sources, const QString& destination, const QString& device)
@@ -408,36 +1002,422 @@ void FileOps::dismissJob(int id)
     }
 }
 
+std::optional<FileOps::Conflict> FileOps::Conflict::read(const QByteArray& path)
+{
+    struct stat st { };
+    if (::lstat(path.constData(), &st) != 0) {
+        return std::nullopt;
+    }
+    return Conflict { { st.st_dev, st.st_ino }, st.st_ctim.tv_sec, st.st_ctim.tv_nsec, st.st_mtim.tv_sec,
+        st.st_mtim.tv_nsec, st.st_size, S_ISDIR(st.st_mode), S_ISREG(st.st_mode), st.st_nlink > 1, {} };
+}
+
+bool FileOps::Conflict::matches(const QString& path, bool merging) const
+{
+    const auto current = read(QFile::encodeName(path));
+    // Directory timestamps can change as children arrive. Each child has
+    // its own approval, and a merge must still use the scanned directory.
+    return current && current->identity == identity
+        && (merging
+            || (current->changedSeconds == changedSeconds && current->changedNanos == changedNanos
+                && current->size == size));
+}
+
+// A private staging name can be claimed by another writer. Record only
+// entries created by this job, parents first, even for an ordinary copy.
+struct FileOps::Staging {
+    QList<QPair<QByteArray, Conflict>> entries;
+    bool verifyWrites = false;
+    QFile rootFile;
+    QByteArray rootDigest;
+
+    bool record(const QByteArray& path, dev_t device, ino_t inode)
+    {
+        const auto item = Conflict::read(path);
+        if (!item || item->identity != qMakePair<quint64, quint64>(device, inode)) {
+            return false;
+        }
+        if (!entries.isEmpty() && entries.first().first == path) {
+            // Refresh the directory after populating its children.
+            entries.first().second = *item;
+        } else {
+            entries.append({ path, *item });
+        }
+        return true;
+    }
+
+    // A writer may have edited the inode before record() could see its
+    // post-rename ctime. Compare with the bytes we wrote, even for children.
+    bool verifyLastWrite(QFile& file, const QByteArray& digest, const std::atomic_bool& stop)
+    {
+        const auto& [path, expected] = entries.constLast();
+        if (fileDigest(file, expected.size, stop) != digest || Conflict::read(path) != expected) {
+            // Cleanup must leave the unverified entry and its parents alone.
+            entries.removeLast();
+            return false;
+        }
+        if (&file == &rootFile) {
+            // The exchange changes the root's ctime a second time.
+            rootDigest = digest;
+        }
+        return true;
+    }
+
+    bool publishedAt(const QByteArray& target, const std::atomic_bool& stop)
+    {
+        const auto& [root, expected] = entries.constFirst();
+        const auto published = Conflict::read(target);
+        if (!published || !expected.sameItem(*published)) {
+            return false;
+        }
+        if (expected.regular
+            && (fileDigest(rootFile, expected.size, stop) != rootDigest || Conflict::read(target) != published)) {
+            return false;
+        }
+        // Only the root was renamed. Children kept their relative paths.
+        for (auto it = entries.cbegin() + 1; it != entries.cend(); ++it) {
+            if (stop.load()) {
+                return false;
+            }
+            const auto current = Conflict::read(target + it->first.mid(root.size()));
+            if (!current || current->identity != it->second.identity
+                || (!current->directory && *current != it->second)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool remove(const QByteArray& root) const
+    {
+        if (entries.isEmpty()) {
+            return !Conflict::read(root) && errno == ENOENT;
+        }
+        CleanupFolders parents;
+        for (const auto& [path, item] : entries) {
+            if (item.directory) {
+                const auto current = Conflict::read(path);
+                if (current ? current->identity != item.identity : errno != ENOENT) {
+                    return false;
+                }
+                parents.folders.insert(path, item.identity);
+            }
+        }
+        bool complete = true;
+        for (auto it = entries.crbegin(); it != entries.crend(); ++it) {
+            const auto& [path, item] = *it;
+            const auto current = Conflict::read(path);
+            if (!current && errno == ENOENT) {
+                continue;
+            }
+            if (!current || current->identity != item.identity || (!item.directory && *current != item)
+                || !parents.parentsMatch(root, path)
+                || (::unlinkat(AT_FDCWD, path.constData(), item.directory ? AT_REMOVEDIR : 0) != 0
+                    && errno != ENOENT)) {
+                complete = false;
+            }
+        }
+        return complete;
+    }
+};
+
+// Keep the pre-exchange bytes independent of the ctime observed after
+// rename. An open writer can change the old file and restore its mtime.
+struct FileOps::Exchange {
+    QByteArray oldFile;
+    QHash<QPair<quint64, quint64>, QByteArray> repeatedLinks;
+    QByteArray publishedPath;
+    std::optional<Conflict> published;
+
+    bool replacementUnchanged() const { return published && Conflict::read(publishedPath) == published; }
+
+    bool verifyOldFile(const QByteArray& path, const Conflict& exchanged, const std::atomic_bool& stop) const
+    {
+        return oldFile.isEmpty()
+            || (Conflict::read(path) == exchanged && fileDigest(path, exchanged.size, stop) == oldFile);
+    }
+};
+
+// A file replacing a folder discards the entire old tree. A write below a
+// subfolder need not change the root's timestamps. Keep this inventory
+// separate from the names approved for a folder merge.
+struct FileOps::ReplacementTree {
+    QPair<quint64, quint64> rootIdentity;
+    QMap<QByteArray, Conflict> entries;
+
+    bool sameRoot(const QByteArray& root) const
+    {
+        const auto current = Conflict::read(root);
+        return current && current->directory && current->identity == rootIdentity;
+    }
+
+    static std::shared_ptr<ReplacementTree> scan(const QByteArray& root, const std::atomic_bool& stop)
+    {
+        const auto folder = Conflict::read(root);
+        if (!folder || !folder->directory || stop.load()) {
+            return {};
+        }
+        auto tree = std::make_shared<ReplacementTree>();
+        tree->rootIdentity = folder->identity;
+        // Unlike QDirIterator, report failures opening or reading a directory.
+        // The default iterator does not descend into directory symlinks.
+        std::error_code error;
+        std::filesystem::recursive_directory_iterator it(root.constData(), error);
+        while (!error && !stop.load() && it != std::filesystem::recursive_directory_iterator()) {
+            const auto path = QByteArray::fromStdString(it->path().native());
+            const auto entry = Conflict::read(path);
+            // Never descend into a filesystem outside the exchange's sync.
+            if (!entry || entry->identity.first != tree->rootIdentity.first
+                || (entry->directory && !CleanupFolders::matches(path, entry->identity))) {
+                return {};
+            }
+            tree->entries.insert(path.mid(root.size()), *entry);
+            it.increment(error);
+        }
+        return error || stop.load() || !tree->sameRoot(root) ? nullptr : tree;
+    }
+
+    bool matches(const QByteArray& root, const std::atomic_bool& stop) const
+    {
+        const auto current = scan(root, stop);
+        return current && current->rootIdentity == rootIdentity && current->entries == entries;
+    }
+
+    bool prepare(const QByteArray& root, Exchange& checks, const std::atomic_bool& stop) const
+    {
+        // Only repeated names in this tree need a content baseline. Fail
+        // before publication if we cannot read one of the required files.
+        QSet<QPair<quint64, quint64>> seen;
+        for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+            if (stop.load()) {
+                return false;
+            }
+            if (it->directory || !it->shared || checks.repeatedLinks.contains(it->identity)) {
+                continue;
+            }
+            if (!seen.contains(it->identity)) {
+                seen.insert(it->identity);
+                continue;
+            }
+            const auto path = root + it.key();
+            if (Conflict::read(path) != it.value()) {
+                return false;
+            }
+            const auto bytes = it->regular ? fileDigest(path, it->size, stop) : QByteArray();
+            if (it->regular && bytes.isEmpty()) {
+                return false;
+            }
+            checks.repeatedLinks.insert(it->identity, bytes);
+        }
+        return matches(root, stop);
+    }
+
+    bool remove(const QByteArray& root, const Exchange& checks, const std::atomic_bool& stop) const
+    {
+        if (!matches(root, stop) || !checks.replacementUnchanged()) {
+            return false;
+        }
+        // Reverse lexical order puts children before parents. Never perform
+        // a fresh recursive delete that could pick up an unapproved arrival.
+        QSet<QPair<quint64, quint64>> unlinked;
+        CleanupFolders parents;
+        parents.folders.insert(root, rootIdentity);
+        for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+            if (it->directory) {
+                parents.folders.insert(root + it.key(), it->identity);
+            }
+        }
+        for (auto it = entries.cend(); it != entries.cbegin();) {
+            --it;
+            const auto path = root + it.key();
+            const auto current = Conflict::read(path);
+            if (stop.load() || !current || current->identity != it->identity) {
+                return false;
+            }
+            // Unlinking a sibling can change ctime. Compare its remaining
+            // names against the bytes read before the exchange.
+            const auto baseline = checks.repeatedLinks.constFind(it->identity);
+            if (!it->directory && !unlinked.contains(it->identity) && *current != it.value()) {
+                return false;
+            }
+            if (baseline != checks.repeatedLinks.cend()) {
+                if (!it->sameItem(*current) || (it->regular && fileDigest(path, it->size, stop) != *baseline)
+                    || Conflict::read(path) != current) {
+                    return false;
+                }
+                unlinked.insert(it->identity);
+            }
+            // A scan, a digest read or an earlier unlink can outlive
+            // the verified replacement. Stop before discarding more data.
+            if (stop.load() || !checks.replacementUnchanged() || !parents.parentsMatch(root, path) || stop.load()
+                || ::unlinkat(AT_FDCWD, path.constData(), it->directory ? AT_REMOVEDIR : 0) != 0) {
+                return false;
+            }
+        }
+        // Even an empty directory may have been replaced since the scan.
+        return !stop.load() && checks.replacementUnchanged() && sameRoot(root) && !stop.load()
+            && ::rmdir(root.constData()) == 0;
+    }
+};
+
+bool FileOps::Conflict::prepareExchange(const QString& path, Exchange& checks, const std::atomic_bool& stop) const
+{
+    if (stop.load() || !matches(path)) {
+        return false;
+    }
+    const auto root = QFile::encodeName(path);
+    if (directory && (!replacement || !replacement->prepare(root, checks, stop))) {
+        return false;
+    }
+    if (regular) {
+        checks.oldFile = fileDigest(root, size, stop);
+        if (checks.oldFile.isEmpty()) {
+            return false;
+        }
+    }
+    return !stop.load() && matches(path);
+}
+
+bool FileOps::Conflict::sameItem(const Conflict& other) const
+{
+    // Renaming and unlinking another name both change ctime.
+    return identity == other.identity && size == other.size && modifiedSeconds == other.modifiedSeconds
+        && modifiedNanos == other.modifiedNanos;
+}
+
+bool FileOps::Conflict::removeExchanged(
+    const QString& path, const Conflict& exchanged, const Exchange& checks, const std::atomic_bool& stop) const
+{
+    // The exchange changes ctime, but preserves size and mtime. Check
+    // both the approval and the metadata captured before the final sync.
+    const auto root = QFile::encodeName(path);
+    if (!sameItem(exchanged) || read(root) != exchanged || stop.load()) {
+        return false;
+    }
+    if (directory) {
+        return replacement && replacement->rootIdentity == exchanged.identity
+            && replacement->remove(root, checks, stop);
+    }
+    // A symlink to the moved folder can still resolve every child we
+    // verified. Recheck the published root itself after the last lookup.
+    return checks.replacementUnchanged() && !stop.load() && QFile::remove(path);
+}
+
 // Before copying or moving: is there already something with the same name?
 void FileOps::requestTransfer(const Transfer& transfer)
 {
     int conflicts = 0;
-    QString first;
     for (const QString& source : transfer.sources) {
         const QFileInfo info(source);
         if (info.absolutePath() == QDir(transfer.directory).absolutePath()) {
             continue; // in the same folder: "- Copy" (or nothing, when moving)
         }
-        if (QFileInfo::exists(QDir(transfer.directory).filePath(info.fileName()))) {
-            if (++conflicts == 1) {
-                first = info.fileName();
-            }
+        if (entryExists(QDir(transfer.directory).filePath(info.fileName()))) {
+            ++conflicts;
         }
     }
     if (conflicts > 0) {
-        m_pending = transfer;
-        emit conflict(conflicts, first, transfer.directory);
+        m_pendingQueue.append(transfer);
+        promptNextConflict();
         return;
     }
     startTransfer(transfer, QStringLiteral("keep"));
 }
 
+void FileOps::promptNextConflict()
+{
+    while (!m_awaitingConflict && !m_pendingQueue.isEmpty()) {
+        Transfer& next = m_pendingQueue.first();
+        QList<QPair<QString, QString>> merges;
+        QStringList replacements;
+        int conflicts = 0;
+        QString first;
+        for (const QString& source : std::as_const(next.sources)) {
+            const QFileInfo info(source);
+            if (info.absolutePath() == QDir(next.directory).absolutePath()) {
+                continue;
+            }
+            const QString dest = QDir(next.directory).filePath(info.fileName());
+            if (const auto entry = Conflict::read(QFile::encodeName(dest)); entry && !next.conflicts.contains(dest)) {
+                next.conflicts.insert(dest, *entry);
+                if (entry->directory) {
+                    if (!info.isSymLink() && info.isDir()) {
+                        merges.append({ source, dest });
+                    } else {
+                        replacements.append(dest);
+                    }
+                }
+                if (++conflicts == 1) {
+                    first = info.fileName();
+                }
+            }
+        }
+        if (conflicts == 0) {
+            const Transfer ready = m_pendingQueue.takeFirst();
+            startTransfer(ready, QStringLiteral("keep"));
+            continue;
+        }
+        m_awaitingConflict = true;
+        if (merges.isEmpty() && replacements.isEmpty()) {
+            emit conflict(conflicts, first, next.directory);
+            return;
+        }
+        // Inspect overlapping and replaced directories off the UI thread.
+        // A file appearing while the prompt is open must not become replaceable.
+        QPointer<FileOps> self(this);
+        m_conflictPool.start([self, merges, replacements, conflicts, first, stop = m_stopConflictScan,
+                                 names = std::exchange(next.conflicts, {})]() mutable {
+            for (const auto& dest : std::as_const(replacements)) {
+                if (stop->load()) {
+                    return;
+                }
+                names[dest].replacement = ReplacementTree::scan(QFile::encodeName(dest), *stop);
+            }
+            while (!stop->load() && !merges.isEmpty()) {
+                const auto [source, dest] = merges.takeLast();
+                QDirIterator entries(source, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+                while (!stop->load() && entries.hasNext()) {
+                    entries.next();
+                    const QString path = QDir(dest).filePath(entries.fileName());
+                    const auto entry = Conflict::read(QFile::encodeName(path));
+                    if (!entry) {
+                        continue;
+                    }
+                    names.insert(path, *entry);
+                    const QFileInfo target(path);
+                    if (!entries.fileInfo().isSymLink() && entries.fileInfo().isDir() && !target.isSymLink()
+                        && target.isDir()) {
+                        merges.append({ entries.filePath(), path });
+                    }
+                }
+            }
+            if (stop->load()) {
+                return;
+            }
+            QMetaObject::invokeMethod(qApp, [self, names, conflicts, first, stop] {
+                if (stop->load() || !self || self->m_pendingQueue.isEmpty()) {
+                    return;
+                }
+                Transfer& pending = self->m_pendingQueue.first();
+                pending.conflicts = names;
+                emit self->conflict(conflicts, first, pending.directory);
+            });
+        });
+        return;
+    }
+}
+
 void FileOps::resolveConflict(const QString& choice)
 {
-    const Transfer transfer = std::exchange(m_pending, {});
+    if (m_pendingQueue.isEmpty() || m_pendingQueue.first().conflicts.isEmpty()) {
+        return;
+    }
+    m_awaitingConflict = false;
+    const Transfer transfer = m_pendingQueue.takeFirst();
     if (choice != QLatin1String("cancel") && !transfer.sources.isEmpty()) {
         startTransfer(transfer, choice);
     }
+    promptNextConflict();
 }
 
 // Work units use the same rules as copyOne: each directory and symlink
@@ -478,11 +1458,9 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
             "A drive is being ejected or the transfer lock is unavailable. Try again."));
         return;
     }
-    auto job = std::make_shared<Job>();
-    job->deviceLocks = std::move(locks);
-    job->id = m_nextJob++;
-    job->sources = transfer.sources;
-    job->destination = transfer.directory;
+    if (transfer.cutRevision == m_clipboardRevision) {
+        QGuiApplication::clipboard()->clear(); // moved: they don't paste twice
+    }
     const int count = int(transfer.sources.size());
     const QString where = QFileInfo(transfer.directory).fileName().isEmpty() ? transfer.directory
                                                                               : QFileInfo(transfer.directory).fileName();
@@ -490,14 +1468,12 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
     // order.
     const QString items = count == 1 ? QCoreApplication::translate("Files", "1 item")
                                      : QCoreApplication::translate("Files", "%1 items").arg(count);
-    job->title = (transfer.move ? QCoreApplication::translate("Files", "Moving %1 to %2")
-                                : QCoreApplication::translate("Files", "Copying %1 to %2"))
-                     .arg(items, where);
-    job->doneTitle = QCoreApplication::translate("Files", "Done: %1 to %2").arg(items, where);
-    m_jobs.append(job);
-    m_jobModel->add(jobAsMap(*job));
-    emit jobsChanged();
-    publishJob(job->id);
+    const QString title = (transfer.move ? QCoreApplication::translate("Files", "Moving %1 to %2")
+                                         : QCoreApplication::translate("Files", "Copying %1 to %2"))
+                              .arg(items, where);
+    const QString doneTitle = QCoreApplication::translate("Files", "Done: %1 to %2").arg(items, where);
+    auto job = createJob(title, doneTitle, transfer.sources, transfer.directory);
+    job->deviceLocks = std::move(locks);
 
     QPointer<FileOps> self(this);
     auto post = [self, id = job->id](qint64 done, qint64 total, QString current, bool finished, QString error) {
@@ -510,7 +1486,8 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
             },
             Qt::QueuedConnection);
     };
-    QThreadPool::globalInstance()->start([self, job, transfer, policy, post] {
+    auto& pool = transfer.recordUndo ? m_transferPool : m_restorePool;
+    pool.start([self, job, transfer, policy, post] {
         // Count every directory and symlink as one unit, and files by bytes.
         // This exactly matches copyOne(), including empty nested directories.
         // A same-device move may fall back to copying if rename fails.
@@ -533,69 +1510,338 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
         step.label = transfer.move ? QCoreApplication::translate("Files", "Move") : QCoreApplication::translate("Files", "Copy");
         QString firstArrived;
 
+        QList<CopiedSource> copiedSources;
+        // Different spellings can refer to one entry on a case-insensitive
+        // volume. Only one source can consume that replacement.
+        QSet<QPair<quint64, quint64>> claimed;
+        const auto claim = [&](const QString& path) -> const Conflict* {
+            const auto entry = transfer.conflicts.constFind(path);
+            if (entry == transfer.conflicts.cend() || claimed.contains(entry->identity)) {
+                return nullptr;
+            }
+            claimed.insert(entry->identity);
+            return &entry.value();
+        };
+        // A merge can replace several distinct names for the same inode.
+        // The first rename changes ctime on the remaining links. Only
+        // renew their approvals if both identity and contents still match.
+        using Identity = QPair<quint64, quint64>;
+        QSet<Identity> repeated;
+        {
+            QSet<Identity> seen;
+            for (const auto& entry : transfer.conflicts) {
+                if (job->cancelled) {
+                    break;
+                }
+                if (entry.shared && !entry.directory) {
+                    if (seen.contains(entry.identity)) {
+                        repeated.insert(entry.identity);
+                    }
+                    seen.insert(entry.identity);
+                }
+            }
+        }
+        // Keep the baseline across all selected folders in this transfer.
+        QHash<Identity, QByteArray> mergedLinks;
+        const auto claimChild = [&](const QString& path) -> std::optional<Conflict> {
+            const auto entry = transfer.conflicts.constFind(path);
+            if (entry == transfer.conflicts.cend()) {
+                return std::nullopt;
+            }
+            const auto id = entry->identity;
+            const auto contents = [&] {
+                const auto name = QFile::encodeName(path);
+                return entry->regular ? fileDigest(name, entry->size, job->cancelled) : rawLinkTarget(name);
+            };
+            if (claim(path)) {
+                if (repeated.contains(id) && entry->matches(path)) {
+                    mergedLinks.insert(id, contents());
+                }
+                return *entry;
+            }
+            const auto baseline = mergedLinks.constFind(id);
+            if (baseline == mergedLinks.cend() || baseline->isEmpty()) {
+                return std::nullopt;
+            }
+            const auto current = Conflict::read(QFile::encodeName(path));
+            if (!current || !entry->sameItem(*current) || contents() != *baseline) {
+                return std::nullopt;
+            }
+            return current;
+        };
+        // Open before the first write so syncfs observes writeback errors
+        // throughout the transfer. Rename-only moves need no extra descriptor.
+        int syncFd = -1;
+        dev_t syncDevice = 0;
+        const auto setSyncFd = [&](int fd) {
+            syncFd = fd;
+            struct stat filesystem { };
+            if (fd < 0 || ::fstat(fd, &filesystem) != 0) {
+                return false;
+            }
+            syncDevice = filesystem.st_dev;
+            return true;
+        };
+        const auto closeSync = qScopeGuard([&] {
+            if (syncFd >= 0) {
+                ::close(syncFd);
+            }
+        });
+        const auto syncDestination = [&] {
+            if (::syncfs(syncFd) == 0) {
+                return true;
+            }
+            if (error.isEmpty()) {
+                error =
+                    QCoreApplication::translate("Files", "Out of space or error writing %1").arg(transfer.directory);
+            }
+            return false;
+        };
+        std::optional<Staging> staging;
+        DirectoryCreator directories;
+        QString visibleRoot;
+        const auto recordPublishedCopy = [&](const QString& path, ino_t inode) {
+            if (staging) {
+                if (!staging->record(QFile::encodeName(path), syncDevice, inode)) {
+                    error = QCoreApplication::translate("Files", "Couldn't write %1").arg(path);
+                    return false;
+                }
+            } else if (firstArrived.isEmpty()) {
+                // A merge child is visible even if verification fails.
+                // Select the destination folder, never a private staging name.
+                firstArrived = visibleRoot;
+            }
+            if (!transfer.move) {
+                return true;
+            }
+            if (!copiedSources.last().recordPublication(QFile::encodeName(path), syncDevice)) {
+                error = QCoreApplication::translate("Files", "Couldn't write %1").arg(path);
+                return false;
+            }
+            return true;
+        };
+        bool pendingCopies = false;
+
         // Copies `from` to `to` without ever leaving `to` half-written. A file
         // is written to a hidden temporary next to `to` and becomes `to` with
         // an atomic rename only once the copy is done: if a file with that
         // name existed, it stays intact until that moment. Errors, a full disk
-        // and cancelling remove the temporary. Folders are created (or, if
+        // and cancelling remove only our own temporary. Folders are created (or, if
         // they exist, merged) and copied file by file.
-        std::function<bool(const QString&, const QString&)> copyOne = [&](const QString& from, const QString& to) {
+        using CopyOne = std::function<bool(const QString&, const QString&, const Conflict*, bool)>;
+        CopyOne copyOne = [&](const QString& from, const QString& to, const Conflict* approval, bool staged) {
             const QFileInfo info(from);
+            // Capture the inode before the inner rename. A lookup by
+            // name after publication alone could adopt a different file.
+            dev_t preparedDevice = 0;
+            ino_t preparedInode = 0;
+            std::optional<Conflict> beforeSync;
+            const auto recordDestination = [&](const QString& path, mode_t type, int fd = -1) {
+                struct stat item { };
+                const int result = fd >= 0 ? ::fstat(fd, &item) : ::lstat(QFile::encodeName(path).constData(), &item);
+                if (result != 0 || (item.st_mode & S_IFMT) != type) {
+                    return false;
+                }
+                preparedDevice = item.st_dev;
+                preparedInode = item.st_ino;
+                if (syncFd >= 0 && preparedDevice != syncDevice) {
+                    return false;
+                }
+                if (transfer.move) {
+                    copiedSources.last().publishedInode = preparedInode;
+                }
+                return true;
+            };
+            const bool replace = staged || approval;
             if (job->cancelled) {
                 return false;
             }
+            if (transfer.move) {
+                const QByteArray path = QFile::encodeName(from);
+                struct stat st { };
+                if (::lstat(path.constData(), &st) != 0) {
+                    error = QCoreApplication::translate("Files", "Couldn't read %1").arg(from);
+                    return false;
+                }
+                copiedSources.append(CopiedSource { path, st.st_dev, st.st_ino, st.st_mtim, { st.st_ctim, st.st_nlink },
+                    st.st_size, S_ISDIR(st.st_mode), S_ISLNK(st.st_mode) });
+                if (approval && (S_ISREG(st.st_mode) || S_ISLNK(st.st_mode))
+                    && approval->identity == qMakePair<quint64, quint64>(st.st_dev, st.st_ino)) {
+                    // A merge may already have the desired hard link. Never
+                    // unlink the source if both paths name the very same entry.
+                    struct stat parent { };
+                    struct stat targetParent { };
+                    if (st.st_nlink < 2 || !approval->matches(to)
+                        || ::stat(QFile::encodeName(info.absolutePath()).constData(), &parent) != 0
+                        || ::stat(QFile::encodeName(QFileInfo(to).absolutePath()).constData(), &targetParent) != 0
+                        || (parent.st_dev == targetParent.st_dev && parent.st_ino == targetParent.st_ino)
+                        || st.st_dev != syncDevice) {
+                        error = QCoreApplication::translate("Files", "Couldn't write %1").arg(to);
+                        return false;
+                    }
+                    copiedSources.last().publishedInode = st.st_ino;
+                    copiedSources.last().publishedChange = st.st_ctim;
+                    done += S_ISLNK(st.st_mode) ? 1 : std::max<qint64>(1, st.st_size);
+                    return true;
+                }
+            }
+            QByteArray intendedLink;
+            const auto stillOwned = [&](const QByteArray& path, const std::optional<Conflict>& current) {
+                return current && current->identity == qMakePair<quint64, quint64>(preparedDevice, preparedInode)
+                    && (intendedLink.isEmpty() || rawLinkTarget(path) == intendedLink)
+                    && (!beforeSync || *current == *beforeSync);
+            };
+            const auto publishPrepared = [&](const QString& name) {
+                // A staged file has a fresh name too. Only an explicit
+                // conflict approval allows replacement.
+                const auto path = QFile::encodeName(name);
+                return !job->cancelled && stillOwned(path, Conflict::read(path)) && (!approval || approval->matches(to))
+                    && publish(name, to, approval != nullptr);
+            };
+            const auto discardPrepared = [&](const QString& name) {
+                const auto path = QFile::encodeName(name);
+                const auto current = Conflict::read(path);
+                if (!current && errno == ENOENT) {
+                    return;
+                }
+                if (!stillOwned(path, current) || (::unlink(path.constData()) != 0 && errno != ENOENT)) {
+                    if (!error.isEmpty()) {
+                        error += u'\n';
+                    }
+                    error += QCoreApplication::translate("Files", "Couldn't remove the temporary item %1").arg(name);
+                }
+            };
             if (info.isSymLink()) {
-                const QString temporary = makeTemporary(to, false);
-                QFile::remove(temporary); // the link in its place
-                // The target as written: a relative link stays relative and
-                // points to the file next to it, in the copy.
-                if (temporary.isEmpty() || !QFile::link(info.readSymLink(), temporary) || !renameOver(temporary, to)) {
-                    QFile::remove(temporary);
-                    error = QCoreApplication::translate("Files", "Couldn't create the link %1").arg(to);
+                const QString temporary = temporaryName(to);
+                // A different link may already occupy the name at the
+                // first lookup. Preserve and compare the raw target bytes.
+                intendedLink = rawLinkTarget(QFile::encodeName(from));
+                const bool created = !intendedLink.isEmpty()
+                    && ::symlink(intendedLink.constData(), QFile::encodeName(temporary).constData()) == 0;
+                if (!created || !recordDestination(temporary, S_IFLNK) || !publishPrepared(temporary)) {
+                    if (!job->cancelled) {
+                        error = QCoreApplication::translate("Files", "Couldn't create the link %1").arg(to);
+                    }
+                    if (created) {
+                        discardPrepared(temporary);
+                    }
+                    return false;
+                }
+                if (!recordPublishedCopy(to, preparedInode)) {
                     return false;
                 }
                 done += 1;
                 return true;
             }
             if (info.isDir()) {
-                if (!QDir().mkpath(to)) {
+                const QFileInfo target(to);
+                // A symlink or bind mount can alias the source's parent.
+                // Merging a directory into itself would replace its own children.
+                if (approval) {
+                    const auto source = Conflict::read(QFile::encodeName(from));
+                    if (!source || source->identity == approval->identity) {
+                        error = QCoreApplication::translate("Files", "Couldn't create the folder %1").arg(to);
+                        return false;
+                    }
+                }
+                // A nested mount would put writes outside the filesystem
+                // covered by syncDestination(). Never remove sources on that basis.
+                const auto created = replace ? std::nullopt : directories.create(to, syncDevice, 0777);
+                if (replace ? (target.isSymLink() || !target.isDir() || (approval && !approval->matches(to, true)))
+                            : !created) {
                     error = QCoreApplication::translate("Files", "Couldn't create the folder %1").arg(to);
                     return false;
                 }
-                const QFileInfoList children = QDir(from).entryInfoList(
-                    QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
-                for (const QFileInfo& child : children) {
-                    if (!copyOne(child.absoluteFilePath(), QDir(to).filePath(child.fileName()))) {
+                if (!replace && !staging && firstArrived.isEmpty()) {
+                    firstArrived = visibleRoot;
+                }
+                // Bind all subsequent child writes to the approved directory,
+                // even if its name changed hands after matches().
+                if (!recordDestination(to, S_IFDIR) || (created && *created != preparedInode)
+                    || (approval && approval->identity != qMakePair<quint64, quint64>(preparedDevice, preparedInode))
+                    || (staging && staged
+                        && (staging->entries.isEmpty()
+                            || staging->entries.constFirst().second.identity.second != preparedInode))
+                    || (staging && !staged && !staging->record(QFile::encodeName(to), syncDevice, preparedInode))) {
+                    error = QCoreApplication::translate("Files", "Couldn't create the folder %1").arg(to);
+                    return false;
+                }
+                const auto children = sourceChildren(from, job->cancelled);
+                if (!children) {
+                    if (!job->cancelled) {
+                        error = QCoreApplication::translate("Files", "Couldn't read %1").arg(from);
+                    }
+                    return false;
+                }
+                const auto sameFolder = [&] {
+                    const auto current = Conflict::read(QFile::encodeName(to));
+                    if (!current || !current->directory
+                        || current->identity != qMakePair<quint64, quint64>(syncDevice, preparedInode)) {
+                        error = QCoreApplication::translate("Files", "Couldn't write %1").arg(to);
                         return false;
                     }
+                    return true;
+                };
+                for (const QString& name : *children) {
+                    const QString dest = QDir(to).filePath(name);
+                    if (!sameFolder() || job->cancelled) {
+                        return false;
+                    }
+                    const auto child = approval ? claimChild(dest) : std::nullopt;
+                    // A hard-link comparison may have kept us busy while
+                    // another writer changed the parent directory.
+                    if ((approval && !repeated.isEmpty() && !sameFolder())
+                        || !copyOne(QDir(from).filePath(name), dest, child ? &*child : nullptr, false)) {
+                        return false;
+                    }
+                }
+                if (!sameFolder() || job->cancelled) {
+                    return false;
                 }
                 QFile::setPermissions(to, info.permissions());
                 done += 1;
                 return true;
+            }
+            if (!info.isFile()) {
+                // Never open FIFOs, sockets or device nodes: opening a FIFO with no writer blocks indefinitely.
+                error = QCoreApplication::translate("Files", "Couldn't copy special file %1").arg(info.fileName());
+                return false;
             }
             QFile in(from);
             if (!in.open(QIODevice::ReadOnly)) {
                 error = QCoreApplication::translate("Files", "Couldn't read %1").arg(info.fileName());
                 return false;
             }
-            const QString temporary = makeTemporary(to, false);
-            QFile out(temporary);
-            if (temporary.isEmpty() || !out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                QFile::remove(temporary);
+            const QString temporary = temporaryName(to);
+            // Only a copy displacing an old item needs a write digest.
+            // Move already checks against the source. Keep each descriptor
+            // through verification even if the final mode prevents reopening.
+            std::optional<QCryptographicHash> written;
+            if (staging && staging->verifyWrites) {
+                written.emplace(QCryptographicHash::Sha256);
+            }
+            QFile localFile;
+            QFile& out = staged && written ? staging->rootFile : localFile;
+            out.setFileName(temporary);
+            const auto access = written ? QIODevice::ReadWrite : QIODevice::WriteOnly;
+            if (!out.open(access | QIODevice::NewOnly, QFile::ReadOwner | QFile::WriteOwner)) {
                 error = QCoreApplication::translate("Files", "Couldn't write to %1").arg(QFileInfo(to).absolutePath());
                 return false;
             }
             const auto fail = [&](const QString& message) {
-                out.close();
-                QFile::remove(temporary);
                 error = message;
+                discardPrepared(temporary);
                 return false;
             };
+            // A regular copy only needs search and write access to its
+            // parent. Keep a descriptor on the staging file through sync.
+            if (!recordDestination(temporary, S_IFREG, out.handle())
+                || (syncFd < 0 && !setSyncFd(::fcntl(out.handle(), F_DUPFD_CLOEXEC, 0)))) {
+                return fail(QCoreApplication::translate("Files", "Couldn't write %1").arg(to));
+            }
             while (!in.atEnd()) {
                 if (job->cancelled) {
-                    out.close();
-                    QFile::remove(temporary);
-                    return false;
+                    return fail({});
                 }
                 const QByteArray buffer = in.read(4 << 20);
                 if (buffer.isEmpty() && in.error() != QFile::NoError) {
@@ -603,6 +1849,9 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 }
                 if (out.write(buffer) != buffer.size()) {
                     return fail(QCoreApplication::translate("Files", "Out of space or error writing %1").arg(info.fileName()));
+                }
+                if (written) {
+                    written->addData(buffer);
                 }
                 done += buffer.size();
                 if (lastPost.elapsed() > 100) {
@@ -619,13 +1868,23 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
             out.setFileTime(info.lastModified(), QFileDevice::FileModificationTime);
             // Replacing an existing file: the new data on disk before the old
             // one disappears (syncfs writes the rest at the end).
-            if (QFileInfo::exists(to) && ::fdatasync(out.handle()) != 0) {
-                return fail(QCoreApplication::translate("Files", "Out of space or error writing %1").arg(info.fileName()));
+            if (replace) {
+                beforeSync = Conflict::read(QFile::encodeName(temporary));
+                if (!beforeSync || ::fdatasync(out.handle()) != 0) {
+                    return fail(
+                        QCoreApplication::translate("Files", "Out of space or error writing %1").arg(info.fileName()));
+                }
             }
-            out.close();
-            if (!renameOver(temporary, to)) {
-                QFile::remove(temporary);
-                error = QCoreApplication::translate("Files", "Couldn't write %1").arg(to);
+            if (!publishPrepared(temporary)) {
+                return fail(
+                    job->cancelled ? QString() : QCoreApplication::translate("Files", "Couldn't write %1").arg(to));
+            }
+            if (!recordPublishedCopy(to, preparedInode)) {
+                return false;
+            }
+            if (written && !staging->verifyLastWrite(out, written->result(), job->cancelled)) {
+                error = job->cancelled ? QCoreApplication::translate("Files", "Canceled")
+                                       : QCoreApplication::translate("Files", "Couldn't write %1").arg(to);
                 return false;
             }
             if (info.size() == 0) {
@@ -644,44 +1903,74 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
             if (sameDir && transfer.move) {
                 continue;
             }
-            if (transfer.directory == source || transfer.directory.startsWith(source + u'/')) {
-                error = QCoreApplication::translate("Files", "The destination folder is inside the source folder.");
-                break;
+            const bool sourceIsDir = info.isDir() && !info.isSymLink();
+            if (sourceIsDir) {
+                const QString canonicalSource = info.canonicalFilePath();
+                const QString canonicalDest = QFileInfo(transfer.directory).canonicalFilePath();
+                if (transfer.directory == source || transfer.directory.startsWith(source + u'/')
+                    || (!canonicalSource.isEmpty() && !canonicalDest.isEmpty()
+                        && vela::files::pathContains(canonicalSource, canonicalDest))) {
+                    error = QCoreApplication::translate("Files", "The destination folder is inside the source folder.");
+                    break;
+                }
             }
-            QString name = info.fileName();
-            bool replacing = false;
+            QString name =
+                transfer.targetName.isEmpty() || transfer.sources.size() != 1 ? info.fileName() : transfer.targetName;
+            const Conflict* approval = nullptr;
             if (sameDir) {
                 name = uniqueNameIn(transfer.directory, copyName(info));
-            } else if (QFileInfo::exists(target.filePath(name)) || QFileInfo(target.filePath(name)).isSymLink()) {
+            } else if (entryExists(target.filePath(name))) {
                 if (policy == QLatin1String("skip")) {
                     continue;
                 }
-                if (policy == QLatin1String("keep")) {
+                if (policy == QLatin1String("replace")) {
+                    approval = claim(target.filePath(name));
+                }
+                if (!approval) {
                     name = uniqueNameIn(transfer.directory, name);
-                } else {
-                    // Replace: the old one stays until the new one is ready
-                    // (two folders are merged instead).
-                    replacing = true;
                 }
             }
+            const bool replacing = approval != nullptr;
             const QString destination = target.filePath(name);
             const QFileInfo existing(destination);
-            const bool sourceIsDir = info.isDir() && !info.isSymLink();
-            const bool merging = replacing && sourceIsDir && existing.isDir() && !existing.isSymLink();
+            const bool existingIsDir = existing.isDir() && !existing.isSymLink();
+            const bool existingPresent = entryExists(destination);
+            const bool merging = replacing && sourceIsDir && existingIsDir;
             post(done, total, info.fileName(), false, QString());
+            if (approval && !approval->matches(destination, merging)) {
+                error = QCoreApplication::translate("Files", "Couldn't write %1").arg(destination);
+                break;
+            }
 
             // Move on the same disk: a rename, which replaces an existing file
-            // atomically (folders and different types don't: they go through
-            // the copy).
-            const bool sameKind = !existing.exists() || (!existing.isDir() && !sourceIsDir);
-            if (transfer.move && !merging && sameKind && sameDevice(source, transfer.directory)
-                && renameOver(source, destination)) {
-                done += 1;
-                step.moves.append({ destination, source });
-                if (firstArrived.isEmpty()) {
-                    firstArrived = destination;
+            // or symlink atomically (folders and different types go through the
+            // staged copy / exchange path).
+            const bool sameKind = !existingPresent || (!existingIsDir && !sourceIsDir);
+            if (transfer.move && !merging && sameKind && sameDevice(source, transfer.directory)) {
+                // rename succeeds without moving either name when they
+                // already refer to the same inode. Do not record an Undo.
+                if (approval) {
+                    const auto original = Conflict::read(QFile::encodeName(source));
+                    if (!original || original->identity == approval->identity || !approval->matches(destination)) {
+                        error = QCoreApplication::translate("Files", "Couldn't write %1").arg(destination);
+                        break;
+                    }
                 }
-                continue;
+                if (job->cancelled) {
+                    break;
+                }
+                if (publish(source, destination, replacing)) {
+                    done += 1;
+                    step.moves.append({ destination, source });
+                    if (firstArrived.isEmpty()) {
+                        firstArrived = destination;
+                    }
+                    continue;
+                }
+                if (errno == EEXIST) {
+                    error = QCoreApplication::translate("Files", "Couldn't write %1").arg(destination);
+                    break;
+                }
             }
 
             // A failed/unavailable rename must use full copy accounting.
@@ -689,42 +1978,109 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 total += transferWorkUnits(source) - 1;
                 post(done, total, info.fileName(), false, QString());
             }
+            if (syncFd < 0 && (transfer.move || sourceIsDir || info.isSymLink() || !sameKind)) {
+                const auto directory = QFile::encodeName(transfer.directory);
+                int fd = ::open(directory.constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+                if (fd < 0 && errno == EACCES) {
+                    // A drop folder can allow writes and traversal but deny listing.
+                    // Anchor syncfs to its filesystem without creating a visible name.
+                    fd = ::open(directory.constData(), O_TMPFILE | O_WRONLY | O_EXCL | O_CLOEXEC, 0600);
+                }
+                if (!setSyncFd(fd)) {
+                    error = QCoreApplication::translate("Files", "Couldn't write to %1").arg(transfer.directory);
+                    break;
+                }
+            }
+            copiedSources.clear();
+            staging.reset();
+            visibleRoot = destination;
             bool copied = false;
+            bool synced = false;
             if (merging || (!sourceIsDir && (!replacing || sameKind))) {
                 // Merging folders, or a file (also replacing another file):
                 // atomic file by file.
-                copied = copyOne(source, destination);
+                copied = copyOne(source, destination, approval, false);
             } else {
                 // A new folder, or one type replacing another: prepare the
                 // entire copy next to the destination before publishing it.
-                const QString temporary = makeTemporary(destination, sourceIsDir);
-                if (temporary.isEmpty()) {
+                const QString temporary = temporaryName(destination);
+                const auto stagingPath = QFile::encodeName(temporary);
+                const auto rootInode = sourceIsDir ? directories.create(temporary, syncDevice, 0700) : std::nullopt;
+                if (sourceIsDir && !rootInode) {
                     error = QCoreApplication::translate("Files", "Couldn't write to %1").arg(transfer.directory);
                 } else {
-                    copied = copyOne(source, temporary);
+                    staging.emplace();
+                    staging->verifyWrites = replacing && !transfer.move;
+                    if (rootInode) {
+                        staging->record(stagingPath, syncDevice, *rootInode);
+                    }
+                    copied = (!sourceIsDir || !staging->entries.isEmpty()) && copyOne(source, temporary, nullptr, true);
+                    if (copied && sourceIsDir) {
+                        const auto inode = staging->entries.constFirst().second.identity.second;
+                        copied = staging->record(stagingPath, syncDevice, inode);
+                    }
+                    const auto ownsStaging = [&] {
+                        return !staging->entries.isEmpty() && staging->entries.constFirst().second.matches(temporary)
+                            && (!transfer.move || copiedSources.first().publishedAt(stagingPath, syncDevice));
+                    };
                     if (copied && replacing) {
                         // Write the staged tree before exchanging the names.
-                        syncDirectory(transfer.directory);
+                        copied = syncDestination();
                     }
                     copied = copied && !job->cancelled;
                     if (copied) {
-                        if (replacing) {
-                            copied = exchangeWith(temporary, destination);
+                        if (approval) {
+                            Exchange checks;
+                            copied = ownsStaging() && approval->prepareExchange(destination, checks, job->cancelled)
+                                && ownsStaging() && exchangeWith(temporary, destination);
                             if (copied) {
+                                const auto exchanged = Conflict::read(stagingPath);
+                                const auto targetPath = QFile::encodeName(destination);
+                                checks.publishedPath = targetPath;
+                                checks.published = Conflict::read(targetPath);
+                                const bool published = checks.published && checks.published->directory == sourceIsDir
+                                    && checks.published->identity == staging->entries.constFirst().second.identity
+                                    && (!transfer.move
+                                        || copiedSources.first().recordPublication(targetPath, syncDevice));
+                                if (firstArrived.isEmpty()) {
+                                    firstArrived = destination;
+                                }
                                 // `temporary` now holds the old destination.
                                 // Persist the exchange before removing it. A
                                 // process killed here leaves both items intact.
-                                syncDirectory(transfer.directory);
-                                if (!removeAny(temporary)) {
-                                    error = QCoreApplication::translate("Files", "Replaced %1, but couldn't remove the old item at %2")
-                                                .arg(destination, temporary);
+                                synced = syncDestination();
+                                // The digest can take time. Validate the published tree
+                                // afterwards, then check the old metadata at removal.
+                                const bool verified = synced && published && exchanged
+                                    && checks.verifyOldFile(stagingPath, *exchanged, job->cancelled)
+                                    && (transfer.move
+                                            ? verifyCopies(copiedSources, targetPath, syncDevice, job->cancelled, true)
+                                            : staging->publishedAt(targetPath, job->cancelled));
+                                if (!verified
+                                    || !approval->removeExchanged(temporary, *exchanged, checks, job->cancelled)) {
+                                    if (!error.isEmpty()) {
+                                        error += u'\n';
+                                    }
+                                    // The old item can move again while sync or
+                                    // cleanup is in progress. Never point the
+                                    // user at an unrelated recovery path.
+                                    const auto retained = Conflict::read(stagingPath);
+                                    if (retained && retained->identity == approval->identity) {
+                                        error += QCoreApplication::translate(
+                                            "Files", "Replaced %1, but couldn't remove the old item at %2")
+                                                     .arg(destination, temporary);
+                                    } else {
+                                        error += QCoreApplication::translate(
+                                            "Files", "Replaced %1, but couldn't locate the old item")
+                                                     .arg(destination);
+                                    }
                                 }
                             }
                         } else {
-                            copied = renameOver(temporary, destination);
+                            copied = ownsStaging() && publish(temporary, destination, false);
                         }
                     }
-                    if (!copied && !removeAny(temporary)) {
+                    if (!copied && !staging->remove(stagingPath)) {
                         if (!error.isEmpty()) {
                             error += u'\n';
                         }
@@ -735,47 +2091,66 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                     error = QCoreApplication::translate("Files", "Couldn't write %1").arg(destination);
                 }
             }
-            if (!copied) {
-                break;
-            }
-            if (transfer.move) {
-                // Moves that needed a copy: delete the source only when the
-                // copy is on disk and cleanup has succeeded.
-                if (error.isEmpty()) {
-                    syncDirectory(transfer.directory);
-                    if (removeAny(source)) {
-                        step.moves.append({ destination, source });
-                    } else {
-                        error = QCoreApplication::translate("Files", "Copied %1, but couldn't remove the source %2")
-                                    .arg(destination, source);
-                    }
+            if (!directories.unverifiedPath().isEmpty() && !error.contains(directories.unverifiedPath())) {
+                if (!error.isEmpty()) {
+                    error += u'\n';
                 }
-            } else if (!merging) {
-                step.created.append(destination);
+                error += QCoreApplication::translate("Files", "Couldn't write %1").arg(directories.unverifiedPath());
+            }
+            if (!copied || !error.isEmpty()) {
+                break;
             }
             if (firstArrived.isEmpty()) {
                 firstArrived = destination;
             }
+            if (transfer.move) {
+                // Moves that needed a copy: delete the source only when the
+                // copy is on disk and cleanup has succeeded.
+                if ((!synced && !syncDestination()) || job->cancelled) {
+                    break;
+                }
+                if (!removeCopiedSources(copiedSources, destination, syncDevice, job->cancelled, synced)) {
+                    error = QCoreApplication::translate("Files", "Copied %1, but couldn't remove the source %2")
+                                .arg(destination, source);
+                } else if (!merging) {
+                    // Undoing a whole merge would take pre-existing files with it.
+                    step.moves.append({ destination, source });
+                }
+            } else {
+                pendingCopies = !synced;
+                if (!merging) {
+                    step.created.append(destination);
+                }
+            }
         }
         // Finish new copies with a filesystem sync. Type replacements have
         // already been synced before cleaning up the old destination.
-        if (!step.created.isEmpty()) {
-            syncDirectory(transfer.directory);
+        if (pendingCopies) {
+            syncDestination();
+        }
+        const bool restored = !transfer.trashInfoToRemove.isEmpty() && !step.moves.isEmpty();
+        const bool cancelled = job->cancelled && !restored;
+        if (restored) {
+            for (const QString& infoFile : transfer.trashInfoToRemove) {
+                if (!QFile::remove(infoFile)) {
+                    error =
+                        QCoreApplication::translate("Files", "Restored %1, but couldn't remove its Recycle Bin record.")
+                            .arg(firstArrived);
+                }
+            }
         }
         // No filesystem work remains: release shared locks before the UI
         // publishes completion. Retained result cards must not block eject.
         job->deviceLocks.reset();
-        const bool cancelled = job->cancelled;
         const QString result = error.isEmpty() && cancelled ? QCoreApplication::translate("Files", "Canceled") : error;
-        // Preserve progress on cancellation/failure; never claim 100%.
-        post(error.isEmpty() && !cancelled ? total : done, total, QString(), true, result);
         QMetaObject::invokeMethod(
             qApp,
-            [self, step, firstArrived, fromDesktop = transfer.fromDesktop, id = job->id, ok = error.isEmpty() && !cancelled] {
+            [self, step, firstArrived, fromDesktop = transfer.fromDesktop, recordUndo = transfer.recordUndo,
+                id = job->id, ok = error.isEmpty() && !cancelled] {
                 if (!self) {
                     return;
                 }
-                if (!step.moves.isEmpty() || !step.created.isEmpty()) {
+                if (recordUndo && (!step.moves.isEmpty() || !step.created.isEmpty())) {
                     self->pushUndo(step);
                     if (fromDesktop) {
                         QJsonArray moves;
@@ -806,6 +2181,9 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 }
             },
             Qt::QueuedConnection);
+        // Queue completion after the Undo decision and arrival notification.
+        // Preserve progress on cancellation/failure, never claim 100%.
+        post(error.isEmpty() && !cancelled ? total : done, total, QString(), true, result);
     });
 }
 
@@ -929,18 +2307,30 @@ void FileOps::paste(const QString& directory)
         return;
     }
     if (transfer.move) {
-        QGuiApplication::clipboard()->clear(); // moved: they don't paste twice
+        transfer.cutRevision = m_clipboardRevision;
     }
     requestTransfer(transfer);
 }
 
 void FileOps::copyAsPath(const QStringList& paths)
 {
-    QStringList quoted;
-    for (const QString& path : paths) {
-        quoted.append(u'"' + path + u'"');
+    QGuiApplication::clipboard()->setText(vela::shellArguments(paths));
+}
+
+int dropActionForModifiers(Qt::KeyboardModifiers modifiers)
+{
+    if (modifiers & Qt::ControlModifier) {
+        return 1;
     }
-    QGuiApplication::clipboard()->setText(quoted.join(u'\n'));
+    if (modifiers & Qt::ShiftModifier) {
+        return 2;
+    }
+    return 0;
+}
+
+int FileOps::dropActionFromModifiers() const
+{
+    return dropActionForModifiers(QGuiApplication::queryKeyboardModifiers());
 }
 
 void FileOps::drop(const QStringList& urls, const QString& directory, int action)
@@ -1053,7 +2443,7 @@ QString FileOps::rename(const QString& path, const QString& newName)
         return QCoreApplication::translate("Files", "!A name can't contain the / character");
     }
     const QString target = info.absoluteDir().filePath(clean);
-    if (QFileInfo::exists(target)) {
+    if (entryExists(target)) {
         return QCoreApplication::translate("Files", "!This folder already contains an item named \"%1\".").arg(clean);
     }
     if (!QFile::rename(path, target)) {
@@ -1070,78 +2460,241 @@ QString FileOps::rename(const QString& path, const QString& newName)
 
 void FileOps::trash(const QStringList& paths)
 {
-    UndoStep step;
-    step.label = QCoreApplication::translate("Files", "Delete");
-    for (const QString& path : paths) {
-        QString inTrash;
-        if (QFile::moveToTrash(path, &inTrash)) {
-            step.trashed.append(inTrash);
-            step.originals.append(path);
-        } else {
-            emit failed(QCoreApplication::translate("Files", "Couldn't move \"%1\" to the Recycle Bin.").arg(QFileInfo(path).fileName()));
+    if (paths.isEmpty()) {
+        return;
+    }
+    const int count = int(paths.size());
+    const QString items = count == 1 ? QCoreApplication::translate("Files", "1 item")
+                                     : QCoreApplication::translate("Files", "%1 items").arg(count);
+    auto job = createJob(QCoreApplication::translate("Files", "Moving %1 to Recycle Bin").arg(items),
+        QCoreApplication::translate("Files", "Moved %1 to Recycle Bin").arg(items), paths);
+    QPointer<FileOps> self(this);
+    auto post = [self, id = job->id](qint64 done, qint64 total, QString current, bool finished, QString error) {
+        QMetaObject::invokeMethod(
+            qApp,
+            [=] {
+                if (self) {
+                    self->updateJob(id, done, total, current, finished, error);
+                }
+            },
+            Qt::QueuedConnection);
+    };
+    // Ctrl+Z pressed before this ends waits for its step (undo()).
+    auto result = std::make_shared<UndoStep>();
+    m_pendingTrash.append(result);
+    m_metadataPool.start([self, job, paths, post, result] {
+        UndoStep& step = *result;
+        step.label = QCoreApplication::translate("Files", "Delete");
+        const qint64 total = paths.size();
+        qint64 done = 0;
+        QStringList failures;
+        for (const QString& path : paths) {
+            if (job->cancelled) {
+                break;
+            }
+            const QString name = QFileInfo(path).fileName();
+            post(done, total, name, false, QString());
+            QString inTrash;
+            if (QFile::moveToTrash(path, &inTrash)) {
+                step.trashed.append(inTrash);
+                step.originals.append(path);
+            } else {
+                failures.append(name);
+            }
+            ++done;
         }
-    }
-    if (!step.trashed.isEmpty()) {
-        pushUndo(step);
-    }
+        const bool cancelled = job->cancelled;
+        QString error;
+        if (!failures.isEmpty()) {
+            error = failures.size() == 1
+                ? QCoreApplication::translate("Files", "Couldn't move \"%1\" to the Recycle Bin.").arg(failures.first())
+                : QCoreApplication::translate("Files", "Couldn't move %1 items to the Recycle Bin.")
+                      .arg(failures.size());
+        } else if (cancelled) {
+            error = QCoreApplication::translate("Files", "Canceled");
+        }
+        const bool ok = error.isEmpty();
+        post(ok ? total : done, total, QString(), true, error);
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, result, id = job->id, ok] {
+                if (!self) {
+                    return;
+                }
+                if (self->m_pendingTrash.removeOne(result)) {
+                    if (result->trashed.isEmpty()) {
+                        emit self->undoChanged();
+                    } else {
+                        self->pushUndo(*result);
+                    }
+                }
+                if (ok) {
+                    QTimer::singleShot(1500, self, [self, id] {
+                        if (self) {
+                            self->dismissJob(id);
+                        }
+                    });
+                }
+            },
+            Qt::QueuedConnection);
+    });
+    emit undoChanged();
 }
 
 void FileOps::deletePermanently(const QStringList& paths)
 {
-    for (const QString& path : paths) {
-        const QFileInfo info(path);
-        const bool ok = info.isDir() && !info.isSymLink() ? QDir(path).removeRecursively() : QFile::remove(path);
-        if (!ok) {
-            emit failed(QCoreApplication::translate("Files", "Couldn't delete \"%1\".").arg(info.fileName()));
-        }
-        // From the Recycle Bin: its info record goes too.
-        if (path.startsWith(trashDir() + QStringLiteral("/files/"))) {
-            QFile::remove(trashDir() + QStringLiteral("/info/") + info.fileName() + QStringLiteral(".trashinfo"));
-        }
+    if (paths.isEmpty()) {
+        return;
     }
+    const int count = int(paths.size());
+    const QString items = count == 1 ? QCoreApplication::translate("Files", "1 item")
+                                     : QCoreApplication::translate("Files", "%1 items").arg(count);
+    auto job = createJob(QCoreApplication::translate("Files", "Deleting %1").arg(items),
+        QCoreApplication::translate("Files", "Deleted %1").arg(items), paths);
+    const QString trashBase = trashDir();
+    QPointer<FileOps> self(this);
+    auto post = [self, id = job->id](qint64 done, qint64 total, QString current, bool finished, QString error) {
+        QMetaObject::invokeMethod(
+            qApp,
+            [=] {
+                if (self) {
+                    self->updateJob(id, done, total, current, finished, error);
+                }
+            },
+            Qt::QueuedConnection);
+    };
+    m_transferPool.start([self, job, paths, trashBase, post] {
+        const qint64 total = paths.size();
+        qint64 done = 0;
+        QStringList failures;
+        for (const QString& path : paths) {
+            if (job->cancelled) {
+                break;
+            }
+            const QFileInfo info(path);
+            post(done, total, info.fileName(), false, QString());
+            const bool ok = info.isDir() && !info.isSymLink() ? QDir(path).removeRecursively() : QFile::remove(path);
+            if (!ok) {
+                failures.append(info.fileName());
+            } else if (path.startsWith(trashBase + QStringLiteral("/files/"))) {
+                // From the Recycle Bin: its info record goes too.
+                QFile::remove(trashBase + QStringLiteral("/info/") + info.fileName() + QStringLiteral(".trashinfo"));
+            }
+            ++done;
+        }
+        const bool cancelled = job->cancelled;
+        QString error;
+        if (!failures.isEmpty()) {
+            error = failures.size() == 1
+                ? QCoreApplication::translate("Files", "Couldn't delete \"%1\".").arg(failures.first())
+                : QCoreApplication::translate("Files", "Couldn't delete %1 items.").arg(failures.size());
+        } else if (cancelled) {
+            error = QCoreApplication::translate("Files", "Canceled");
+        }
+        const bool ok = error.isEmpty();
+        post(ok ? total : done, total, QString(), true, error);
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, id = job->id, ok] {
+                if (!self) {
+                    return;
+                }
+                if (ok) {
+                    QTimer::singleShot(1500, self, [self, id] {
+                        if (self) {
+                            self->dismissJob(id);
+                        }
+                    });
+                }
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 void FileOps::emptyTrash()
 {
     QPointer<FileOps> self(this);
-    QThreadPool::globalInstance()->start([self] {
+    m_transferPool.start([self] {
         const QStringList failed = vela::trash::emptyHome();
-        QMetaObject::invokeMethod(qApp, [self, failed] {
-            if (!self || failed.isEmpty()) return;
-            emit self->failed(QCoreApplication::translate("Files",
-                "Couldn't empty the Recycle Bin (%1 items could not be deleted).").arg(failed.size()));
-        }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, failed] {
+                if (!self || failed.isEmpty()) {
+                    return;
+                }
+                emit self->failed(QCoreApplication::translate(
+                    "Files", "Couldn't empty the Recycle Bin (%1 items could not be deleted).")
+                                      .arg(failed.size()));
+            },
+            Qt::QueuedConnection);
     });
 }
 
 QString FileOps::originalLocation(const QString& trashedPath) const
 {
-    QFile info(trashDir() + QStringLiteral("/info/") + QFileInfo(trashedPath).fileName() + QStringLiteral(".trashinfo"));
-    if (!info.open(QIODevice::ReadOnly)) {
-        return {};
-    }
-    for (const QByteArray& line : info.readAll().split('\n')) {
-        if (line.startsWith("Path=")) {
-            return QUrl::fromPercentEncoding(line.mid(5).trimmed());
-        }
-    }
-    return {};
+    return trashOriginalLocation(trashedPath);
 }
 
 void FileOps::restoreFromTrash(const QStringList& paths)
 {
-    for (const QString& path : paths) {
-        const QString original = originalLocation(path);
-        if (original.isEmpty()) {
-            continue;
-        }
-        const QFileInfo target(original);
-        QDir().mkpath(target.absolutePath());
-        const QString destination = QDir(target.absolutePath()).filePath(uniqueNameIn(target.absolutePath(), target.fileName()));
-        if (QFile::rename(path, destination)) {
-            QFile::remove(trashDir() + QStringLiteral("/info/") + QFileInfo(path).fileName() + QStringLiteral(".trashinfo"));
-        }
+    if (paths.isEmpty()) {
+        return;
     }
+    const QString trashBase = trashDir();
+    QPointer<FileOps> self(this);
+    ++m_pendingCommands;
+    m_metadataPool.start([self, paths, trashBase] {
+        QList<Transfer> crossDevice;
+        QStringList failures;
+        for (const QString& path : paths) {
+            const QString original = trashOriginalLocation(path);
+            if (original.isEmpty()) {
+                failures.append(QFileInfo(path).fileName());
+                continue;
+            }
+            const QFileInfo target(original);
+            QDir().mkpath(target.absolutePath());
+            const QString destination =
+                QDir(target.absolutePath()).filePath(uniqueNameIn(target.absolutePath(), target.fileName()));
+            const QString infoFile =
+                trashBase + QStringLiteral("/info/") + QFileInfo(path).fileName() + QStringLiteral(".trashinfo");
+            if (QFile::rename(path, destination)) {
+                QFile::remove(infoFile);
+            } else if (!sameDevice(path, target.absolutePath())) {
+                Transfer fallback;
+                fallback.sources = { path };
+                fallback.directory = target.absolutePath();
+                fallback.move = true;
+                fallback.recordUndo = false;
+                fallback.trashInfoToRemove = { infoFile };
+                // The entry in Trash/files may carry a suffix that keeps
+                // duplicates apart: it comes back as the name it had.
+                fallback.targetName = target.fileName();
+                crossDevice.append(fallback);
+            } else {
+                failures.append(QFileInfo(path).fileName());
+            }
+        }
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, crossDevice, failures] {
+                if (!self) {
+                    return;
+                }
+                for (const Transfer& transfer : crossDevice) {
+                    self->startTransfer(transfer, QStringLiteral("keep"));
+                }
+                --self->m_pendingCommands;
+                emit self->jobsChanged();
+                if (!failures.isEmpty()) {
+                    emit self->failed(failures.size() == 1
+                            ? QCoreApplication::translate("Files", "Couldn't restore \"%1\".").arg(failures.first())
+                            : QCoreApplication::translate("Files", "Couldn't restore %1 items.").arg(failures.size()));
+                }
+            },
+            Qt::QueuedConnection);
+    });
+    emit jobsChanged();
 }
 
 // -------------------------------------------------------- compressing --
@@ -1153,22 +2706,47 @@ void FileOps::compress(const QStringList& paths, const QString& format)
     }
     const QFileInfo first(paths.first());
     const QString directory = first.absolutePath();
-    QStringList names;
-    for (const QString& path : paths) {
-        names.append(QFileInfo(path).fileName());
-    }
-    // The archive takes the name of the first item, like Windows.
     const QString base = first.isDir() ? first.fileName() : first.completeBaseName();
-    const QString archive = uniqueNameIn(directory, base + u'.' + format);
-    QStringList arguments { QStringLiteral("-a"), QStringLiteral("-cf"), archive, QStringLiteral("--") };
-    arguments.append(names);
-    if (runDetached(QStringLiteral("bsdtar"), arguments, directory)) {
-        UndoStep step;
-        step.label = QCoreApplication::translate("Files", "Compress");
-        step.created.append(QDir(directory).filePath(archive));
-        pushUndo(step);
-        emit created(QDir(directory).filePath(archive), false);
+    // Claimed now: a second Compress started at once picks the next name, and
+    // a failed or canceled job only ever removes its own file.
+    const QString archiveName = claimArchiveName(directory, base + u'.' + format);
+    if (archiveName.isEmpty()) {
+        emit failed(QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(base + u'.' + format));
+        return;
     }
+    const QString archivePath = QDir(directory).filePath(archiveName);
+
+    QStringList arguments { QStringLiteral("-a"), QStringLiteral("-cf"), archivePath };
+    if (format == QLatin1String("7z")) {
+        arguments << QStringLiteral("--options") << QStringLiteral("7zip:compression-level=3");
+    }
+
+    // Keep the usual flat layout unless two search results would overwrite
+    // each other on extraction. In that case preserve paths below their
+    // common parent for the entire selection.
+    QSet<QString> names;
+    for (const QString& path : paths) {
+        names.insert(QFileInfo(path).fileName().toCaseFolded());
+    }
+    const bool preservePaths = names.size() != paths.size();
+    QDir root(directory);
+    if (preservePaths) {
+        for (const QString& path : paths) {
+            while (!root.isRoot() && !path.startsWith(root.path() + u'/')) {
+                root.setPath(QFileInfo(root.path()).absolutePath());
+            }
+        }
+    }
+    for (const QString& path : paths) {
+        const QFileInfo info(path);
+        arguments << QStringLiteral("-C") << (preservePaths ? root.path() : info.absolutePath())
+                  << archiveMemberArgument(preservePaths ? root.relativeFilePath(path) : info.fileName());
+    }
+
+    auto job = createJob(QCoreApplication::translate("Files", "Compressing to %1").arg(archiveName),
+        QCoreApplication::translate("Files", "Compressed to %1").arg(archiveName), paths, directory);
+    runArchiveJob(job, arguments, directory, archivePath, archiveName, QCoreApplication::translate("Files", "Compress"),
+        QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(archiveName), false);
 }
 
 bool FileOps::isArchive(const QString& path) const
@@ -1194,15 +2772,112 @@ void FileOps::extractAll(const QString& path)
     if (base == info.fileName()) {
         base = info.completeBaseName();
     }
-    const QString folder = uniqueNameIn(info.absolutePath(), base);
-    const QString target = QDir(info.absolutePath()).filePath(folder);
-    QDir().mkpath(target);
-    runDetached(QStringLiteral("bsdtar"), { QStringLiteral("-xf"), path, QStringLiteral("-C"), target }, info.absolutePath());
-    UndoStep step;
-    step.label = QCoreApplication::translate("Files", "Extract");
-    step.created.append(target);
-    pushUndo(step);
-    emit created(target, false);
+    const QString target = QDir(info.absolutePath()).filePath(base);
+
+    auto job = createJob(QCoreApplication::translate("Files", "Extracting %1").arg(info.fileName()),
+        QCoreApplication::translate("Files", "Extracted %1").arg(info.fileName()), { path }, target);
+    runArchiveJob(job, { QStringLiteral("-xf"), info.absoluteFilePath() }, info.absolutePath(), target, info.fileName(),
+        QCoreApplication::translate("Files", "Extract"),
+        QCoreApplication::translate("Files", "Couldn't extract \"%1\".").arg(info.fileName()), true);
+}
+
+void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments,
+    const QString& workingDirectory, const QString& output, const QString& current, const QString& undoLabel,
+    const QString& failure, bool extracting)
+{
+    QPointer<FileOps> self(this);
+    auto post = [self, id = job->id](qint64 done, qint64 total, QString current, bool finished, QString error) {
+        QMetaObject::invokeMethod(
+            qApp,
+            [=] {
+                if (self) {
+                    self->updateJob(id, done, total, current, finished, error);
+                }
+            },
+            Qt::QueuedConnection);
+    };
+    m_transferPool.start(
+        [self, job, arguments, workingDirectory, output, current, undoLabel, failure, post, extracting] {
+            post(0, 0, current, false, QString());
+            QString published = output;
+            QStringList args = arguments;
+            std::unique_ptr<QTemporaryDir> staging;
+            if (extracting) {
+                staging = std::make_unique<QTemporaryDir>(
+                    QDir(workingDirectory).filePath(QStringLiteral(".vela-extract-XXXXXX")));
+                if (!staging->isValid() || !QDir(staging->path()).mkdir(QStringLiteral("contents"))) {
+                    post(0, 0, QString(), true, failure);
+                    return;
+                }
+                args << QStringLiteral("-C") << staging->filePath(QStringLiteral("contents"));
+            }
+            vela::process::ExternalProcess proc;
+            proc.setWorkingDirectory(workingDirectory);
+            proc.setStandardOutputFile(QProcess::nullDevice());
+            proc.start(QStringLiteral("bsdtar"), args);
+            QString error;
+            if (!proc.waitForStarted(5000)) {
+                error = QCoreApplication::translate("Files", "Couldn't start archive tool (bsdtar).");
+            } else {
+                while (!proc.waitForFinished(100)) {
+                    if (job->cancelled) {
+                        proc.terminate();
+                        if (!proc.waitForFinished(1500)) {
+                            proc.kill();
+                            proc.waitForFinished(1500);
+                        }
+                        break;
+                    }
+                }
+                if (job->cancelled) {
+                    error = QCoreApplication::translate("Files", "Canceled");
+                } else if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+                    const QString detail = QString::fromLocal8Bit(proc.readAllStandardError()).trimmed();
+                    error = detail.isEmpty() ? failure : detail.section(u'\n', 0, 0);
+                }
+            }
+            if (extracting && error.isEmpty()) {
+                const QByteArray source = QFile::encodeName(staging->filePath(QStringLiteral("contents")));
+                const QDir parent(workingDirectory);
+                const QString base = QFileInfo(output).fileName();
+                // Never replace a folder created while bsdtar was running.
+                do {
+                    published = parent.filePath(uniqueNameIn(workingDirectory, base));
+                    if (::renameat2(AT_FDCWD, source.constData(), AT_FDCWD, QFile::encodeName(published).constData(),
+                            RENAME_NOREPLACE)
+                        == 0) {
+                        break;
+                    }
+                    if (errno != EEXIST) {
+                        error = failure;
+                    }
+                } while (error.isEmpty());
+            }
+            staging.reset();
+            const bool ok = error.isEmpty();
+            if (!extracting && !ok) {
+                QFile::remove(output);
+            }
+            post(ok ? 1 : 0, 1, QString(), true, error);
+            QMetaObject::invokeMethod(
+                qApp,
+                [self, output = published, undoLabel, id = job->id, ok] {
+                    if (!self || !ok) {
+                        return;
+                    }
+                    UndoStep step;
+                    step.label = undoLabel;
+                    step.created.append(output);
+                    self->pushUndo(step);
+                    emit self->created(output, false);
+                    QTimer::singleShot(1500, self, [self, id] {
+                        if (self) {
+                            self->dismissJob(id);
+                        }
+                    });
+                },
+                Qt::QueuedConnection);
+        });
 }
 
 // ---------------------------------------------------------------- undo --
@@ -1218,72 +2893,176 @@ void FileOps::pushUndo(UndoStep step)
 
 QString FileOps::undoText() const
 {
+    if (!m_pendingTrash.isEmpty()) {
+        return QCoreApplication::translate("Files", "Delete");
+    }
     return m_undo.isEmpty() ? QString() : m_undo.last().label;
 }
 
 void FileOps::undo()
 {
+    if (!m_pendingTrash.isEmpty()) {
+        // The same serial pool fills this result before reading it. Queue now
+        // so later Restore requests cannot overtake the immediate Undo.
+        applyUndo(m_pendingTrash.takeLast());
+        emit undoChanged();
+        return;
+    }
     if (m_undo.isEmpty()) {
         return;
     }
-    const UndoStep step = m_undo.takeLast();
+    applyUndo(std::make_shared<UndoStep>(m_undo.takeLast()));
     emit undoChanged();
-    for (const auto& [current, original] : step.moves) {
-        if (!QFileInfo::exists(original)) {
-            QDir().mkpath(QFileInfo(original).absolutePath());
-            if (!QFile::rename(current, original)) {
-                // Between different disks: brought back by copying.
-                startTransfer({ { current }, QFileInfo(original).absolutePath(), true }, QStringLiteral("keep"));
-            }
-        }
-    }
-    for (const QString& path : step.created) {
-        QFile::moveToTrash(path);
-    }
-    for (qsizetype i = 0; i < step.trashed.size(); ++i) {
-        // From the Recycle Bin (…/Trash/files/name) back to its place, without
-        // the record in …/Trash/info.
-        const QString inTrash = step.trashed.at(i);
-        if (!QFileInfo::exists(step.originals.at(i)) && QFile::rename(inTrash, step.originals.at(i))) {
-            const QFileInfo info(inTrash);
-            QFile::remove(info.absoluteDir().absoluteFilePath(
-                QStringLiteral("../info/") + info.fileName() + QStringLiteral(".trashinfo")));
-        }
-    }
 }
 
-static void sendShellFileDialog(const QByteArray& action, const QStringList& paths)
+void FileOps::applyUndo(std::shared_ptr<const UndoStep> result)
+{
+    QPointer<FileOps> self(this);
+    ++m_pendingCommands;
+    m_metadataPool.start([self, result] {
+        const UndoStep& step = *result;
+        QList<Transfer> crossDevice;
+        int failedCount = 0;
+        for (const auto& [current, original] : step.moves) {
+            if (!entryExists(original)) {
+                QDir().mkpath(QFileInfo(original).absolutePath());
+                if (!QFile::rename(current, original)) {
+                    if (!sameDevice(current, QFileInfo(original).absolutePath())) {
+                        Transfer fallback;
+                        fallback.sources = { current };
+                        fallback.directory = QFileInfo(original).absolutePath();
+                        fallback.move = true;
+                        fallback.recordUndo = false;
+                        fallback.targetName = QFileInfo(original).fileName();
+                        crossDevice.append(fallback);
+                    } else {
+                        ++failedCount;
+                    }
+                }
+            } else {
+                ++failedCount;
+            }
+        }
+        for (const QString& path : step.created) {
+            if (entryExists(path) && !QFile::moveToTrash(path)) {
+                ++failedCount;
+            }
+        }
+        for (qsizetype i = 0; i < step.trashed.size(); ++i) {
+            // From the Recycle Bin (…/Trash/files/name) back to its place, without
+            // the record in …/Trash/info.
+            const QString inTrash = step.trashed.at(i);
+            const QString original = step.originals.at(i);
+            if (!entryExists(original) && QFile::rename(inTrash, original)) {
+                const QFileInfo info(inTrash);
+                QFile::remove(info.absoluteDir().absoluteFilePath(
+                    QStringLiteral("../info/") + info.fileName() + QStringLiteral(".trashinfo")));
+            } else {
+                ++failedCount;
+            }
+        }
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, crossDevice, failedCount] {
+                if (!self) {
+                    return;
+                }
+                for (const Transfer& transfer : crossDevice) {
+                    self->startTransfer(transfer, QStringLiteral("keep"));
+                }
+                --self->m_pendingCommands;
+                emit self->jobsChanged();
+                if (failedCount > 0) {
+                    emit self->failed(QCoreApplication::translate("Files", "Couldn't undo all changes."));
+                }
+            },
+            Qt::QueuedConnection);
+    });
+    emit jobsChanged();
+}
+
+void FileOps::sendShellFileDialog(const QByteArray& action, const QStringList& paths)
 {
     // Capture before the IPC round trip: another Explorer window might gain
     // focus while an older shell is being probed.
     QString sourceScreen;
     if (QWindow* window = QGuiApplication::focusWindow()) {
-        if (QScreen* screen = window->screen()) sourceScreen = screen->name();
+        if (QScreen* screen = window->screen()) {
+            sourceScreen = screen->name();
+        }
     }
     const QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
     const QString display = qEnvironmentVariable("WAYLAND_DISPLAY", QStringLiteral("wayland-0"));
-    QLocalSocket socket;
-    socket.connectToServer(runtimeDir + QStringLiteral("/vela-shell-") + display + QStringLiteral(".sock"));
-    if (!socket.waitForConnected(300)) return;
+    const QString socketPath = runtimeDir + QStringLiteral("/vela-shell-") + display + QStringLiteral(".sock");
 
-    // A running shell may predate the screen-aware JSON format. Old shells
-    // silently accept ping but give no reply; new shells answer "2".
-    socket.write("ping\n");
-    if (!socket.waitForBytesWritten(300)) return;
-    if (!socket.canReadLine()) socket.waitForReadyRead(300);
-    const bool screenAware = socket.canReadLine() && socket.readLine().trimmed() == "2";
+    auto* socket = new QLocalSocket(this);
+    auto* timer = new QTimer(socket);
+    timer->setSingleShot(true);
+    auto sent = std::make_shared<bool>(false);
+    auto connected = std::make_shared<bool>(false);
 
-    QByteArray payload;
-    if (screenAware) {
-        QJsonObject request;
-        request.insert(QStringLiteral("paths"), QJsonArray::fromStringList(paths));
-        if (!sourceScreen.isEmpty()) request.insert(QStringLiteral("screen"), sourceScreen);
-        payload = QJsonDocument(request).toJson(QJsonDocument::Compact);
-    } else {
-        payload = QJsonDocument(QJsonArray::fromStringList(paths)).toJson(QJsonDocument::Compact);
-    }
-    socket.write(action + ' ' + payload + '\n');
-    socket.waitForBytesWritten(300);
+    const auto sendPayload = [socket, timer, sent, action, paths, sourceScreen](bool screenAware) {
+        if (*sent) {
+            return;
+        }
+        *sent = true;
+        timer->stop();
+        QByteArray payload;
+        if (screenAware) {
+            QJsonObject request;
+            request.insert(QStringLiteral("paths"), QJsonArray::fromStringList(paths));
+            if (!sourceScreen.isEmpty()) {
+                request.insert(QStringLiteral("screen"), sourceScreen);
+            }
+            payload = QJsonDocument(request).toJson(QJsonDocument::Compact);
+        } else {
+            payload = QJsonDocument(QJsonArray::fromStringList(paths)).toJson(QJsonDocument::Compact);
+        }
+        timer->start(5000);
+        socket->write(action + ' ' + payload + '\n');
+        socket->disconnectFromServer();
+    };
+
+    connect(socket, &QLocalSocket::connected, socket, [socket, timer, connected] {
+        *connected = true;
+        // A running shell may predate the screen-aware JSON format. Old shells
+        // silently accept ping but give no reply; new shells answer "2".
+        socket->write("ping\n");
+        socket->flush();
+        timer->start(300);
+    });
+    connect(socket, &QLocalSocket::readyRead, socket, [socket, sendPayload] {
+        if (socket->canReadLine()) {
+            const bool screenAware = socket->readLine().trimmed() == "2";
+            sendPayload(screenAware);
+        }
+    });
+    const auto fail = [this, socket, timer, sent, reported = std::make_shared<bool>(false)] {
+        if (*reported) {
+            return;
+        }
+        *reported = true;
+        *sent = true;
+        timer->stop();
+        socket->abort();
+        socket->deleteLater();
+        emit failed(QCoreApplication::translate("Files", "Couldn't reach the Vela desktop shell."));
+    };
+    connect(socket, &QLocalSocket::disconnected, socket, [socket, timer] {
+        timer->stop();
+        socket->deleteLater();
+    });
+    connect(timer, &QTimer::timeout, socket, [connected, sent, sendPayload, fail] {
+        if (*connected && !*sent) {
+            sendPayload(false);
+        } else {
+            fail();
+        }
+    });
+    connect(socket, &QLocalSocket::errorOccurred, socket, fail);
+
+    timer->start(500);
+    socket->connectToServer(socketPath);
 }
 
 void FileOps::showProperties(const QStringList& paths)
@@ -1316,7 +3095,7 @@ void FileOps::createLinks(const QStringList& paths)
     for (const QString& path : paths) {
         QString directory = QFileInfo(path).absolutePath();
         if (!QFileInfo(directory).isWritable()) {
-            // Like Windows: not possible here, it goes on the desktop.
+            // Fall back to the desktop when the source folder is read-only.
             directory = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
         }
         const QString link = createLink(path, directory);
@@ -1377,100 +3156,76 @@ QString FileOps::linkTarget(const QString& path) const
 
 QVariantMap FileOps::details(const QString& path) const
 {
-    static const QMimeDatabase mimes;
-    const QFileInfo info(path);
-    QVariantMap out {
-        { QStringLiteral("name"), info.fileName().isEmpty() ? path : info.fileName() },
-        { QStringLiteral("location"), info.absolutePath() },
-        { QStringLiteral("isDir"), info.isDir() },
-        { QStringLiteral("modified"), info.lastModified() },
-        { QStringLiteral("created"), info.birthTime().isValid() ? info.birthTime() : info.metadataChangeTime() },
-    };
-    const QMimeType mime = mimes.mimeTypeForFile(info);
-    out[QStringLiteral("mime")] = mime.name();
-    out[QStringLiteral("icon")] = info.isDir() ? QStringLiteral("folder") : mime.iconName();
-    out[QStringLiteral("type")] = info.isDir() ? QCoreApplication::translate("Files", "File folder") : mime.comment();
-    if (info.isDir()) {
-        out[QStringLiteral("items")] = int(QDir(path).entryList(QDir::AllEntries | QDir::NoDotAndDotDot).size());
-    } else {
-        out[QStringLiteral("size")] = double(info.size());
-        out[QStringLiteral("sizeText")] = ::formatSize(info.size());
-        // Only regular files are read: opening a FIFO with no writer blocks.
-        if (info.isFile()) {
-            QImageReader reader(path);
-            if (reader.canRead()) {
-                const QSize size = reader.size();
-                if (size.isValid()) {
-                    out[QStringLiteral("width")] = size.width();
-                    out[QStringLiteral("height")] = size.height();
-                }
-            }
-        }
-    }
-    if (info.isSymLink()) {
-        out[QStringLiteral("target")] = info.symLinkTarget();
-    }
-    return out;
+    return fileDetails(path);
 }
 
 QString FileOps::previewText(const QString& path) const
 {
-    static const QMimeDatabase mimes;
-    const QFileInfo info(path);
-    if (!info.isFile() || info.size() > 8 * 1024 * 1024) {
-        return {};
-    }
-    const QMimeType mime = mimes.mimeTypeForFile(info);
-    if (!mime.inherits(QStringLiteral("text/plain")) && mime.name() != QLatin1String("application/json")
-        && mime.name() != QLatin1String("application/xml")) {
-        return {};
-    }
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return {};
-    }
-    // The beginning is enough: the pane shows a few dozen lines.
-    QString text = QString::fromUtf8(file.read(32 * 1024));
-    text.replace(u'\t', QStringLiteral("    "));
-    return text.isEmpty() ? QStringLiteral(" ") : text;
+    return previewTextFromFile(path);
 }
 
 bool FileOps::isImage(const QString& path) const
 {
-    return QImageReader(path).canRead();
+    return isReadableImage(path);
 }
 
 bool FileOps::pdfSupported() const
 {
-#ifdef VELA_FILES_PDF
-    return true;
-#else
-    return false;
-#endif
+    return pdfCompiledIn();
 }
 
 bool FileOps::mediaSupported() const
 {
-#ifdef VELA_FILES_MEDIA
-    return true;
-#else
-    return false;
-#endif
+    return mediaCompiledIn();
+}
+
+void FileOps::loadPreview(const QString& path, const QString& mode)
+{
+    const quint64 generation = m_previewGeneration->fetch_add(1) + 1;
+    auto counter = m_previewGeneration;
+    if (path.isEmpty()) {
+        emit previewReady(path, mode, {});
+        return;
+    }
+    QPointer<FileOps> self(this);
+    m_quickPool.start([self, counter, generation, path, mode] {
+        if (counter->load() != generation) {
+            return;
+        }
+        QVariantMap out = fileDetails(path);
+        if (counter->load() != generation) {
+            return;
+        }
+        const bool isDir = out.value(QStringLiteral("isDir")).toBool();
+        if (mode == QLatin1String("preview") && !isDir) {
+            const QString text = previewTextFromFile(path);
+            out[QStringLiteral("text")] = text;
+            out[QStringLiteral("isImage")] = text.isEmpty() && isReadableImage(path);
+        }
+        if (counter->load() != generation) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, counter, generation, path, mode, out] {
+                if (self && counter->load() == generation) {
+                    emit self->previewReady(path, mode, out);
+                }
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 void FileOps::peek(const QString& path)
 {
     QPointer<FileOps> self(this);
-    QThreadPool::globalInstance()->start([self, path] {
-        if (!self) {
-            return;
-        }
-        QVariantMap out = self->details(path);
+    m_quickPool.start([self, path] {
+        QVariantMap out = fileDetails(path);
         const bool isDir = out.value(QStringLiteral("isDir")).toBool();
         // A FIFO, socket or device is never opened: it could block this thread for good.
         const bool regular = QFileInfo(path).isFile();
         QString kind = peek::classify(out.value(QStringLiteral("mime")).toString(), isDir,
-            regular && QImageReader(path).canRead(), self->pdfSupported(), self->mediaSupported());
+            regular && QImageReader(path).canRead(), pdfCompiledIn(), mediaCompiledIn());
         if (!isDir && !regular) {
             kind = QStringLiteral("other");
         } else if (kind == QLatin1String("other")) {
@@ -1500,9 +3255,14 @@ void FileOps::peek(const QString& path)
                 out[QStringLiteral("truncated")] = cut;
             }
         }
-        if (self) {
-            QMetaObject::invokeMethod(self, [self, path, out] { if (self) emit self->peekReady(path, out); }, Qt::QueuedConnection);
-        }
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, path, out] {
+                if (self) {
+                    emit self->peekReady(path, out);
+                }
+            },
+            Qt::QueuedConnection);
     });
 }
 
@@ -1521,6 +3281,9 @@ QStringList FileOps::subfolders(const QString& path, bool hidden) const
     }
     QStringList names = QDir(path).entryList(filters);
     QCollator collator;
+    if (collator.locale() == QLocale::c()) {
+        collator.setLocale(QLocale(QLocale::English));
+    }
     collator.setNumericMode(true);
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     std::sort(names.begin(), names.end(), collator);

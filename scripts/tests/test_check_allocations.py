@@ -24,6 +24,7 @@ void rejected(FILE *file, const char *path, int count)
     struct item *many = calloc(count, sizeof(*many)); // reject: calloc
     many = realloc(many, 2 * count * sizeof(*many)); // reject: realloc
     many = reallocarray (many, count, sizeof(*many)); // reject: reallocarray
+    many = vela_try_realloc(many, count, sizeof(*many)); // reject: vela_try_realloc
     char *a = strdup(path); // reject: strdup
     char *b = strndup(path, 4); // reject: strndup
     char *c;
@@ -129,7 +130,7 @@ def expected(text: str) -> list[tuple[int, str]]:
 class Scan(unittest.TestCase):
     def test_every_rejected_form_is_reported(self):
         wanted = expected(REJECTED)
-        self.assertEqual(len(wanted), 17)
+        self.assertEqual(len(wanted), 18)
         self.assertEqual(sorted(m.scan(REJECTED)), sorted(wanted))
         # Every rejected name has a fixture.
         names = {call for _, call in wanted}
@@ -180,6 +181,14 @@ class Repository(unittest.TestCase):
     def test_the_sources_match_the_baseline(self):
         baseline = m.read_baseline(m.BASELINE.read_text(encoding="utf-8"))
         self.assertEqual(m.check(m.collect(), baseline), [])
+
+    def test_recoverable_storage_only_for_regions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for relative in (*m.REGION_STORAGE, "compositor/src/scene/frame.c"):
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                (root / relative).write_text("void f(void) { vela_try_realloc(0, 4, 8); }\n")
+            self.assertEqual(m.collect(root), {"compositor/src/scene/frame.c": [(1, "vela_try_realloc")]})
 
     def test_scope_skips_tests_and_the_helpers(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -41,6 +41,15 @@ void vela_x11_to_logical(const struct vela_x11_output *output, double x, double 
 // Xft.dpi for X11 apps, which then scale themselves: 96 at the largest scale.
 int vela_x11_dpi(const struct vela_x11_output *outputs, size_t count);
 
+// The lines appended to the root's resources (each on a line of its own,
+// even after a last line with no newline): Xft.dpi when `with_dpi`, and the
+// pointer for X11 apps when `cursor_theme` isn't NULL: Xcursor.theme and
+// Xcursor.size, a size in the root's pixels (X11 apps draw 1:1, §3.9), the
+// logical `cursor_size` at `dpi`. The length written, -1 when it doesn't fit.
+int vela_x11_resources_lines(char *out, size_t size, int dpi, bool with_dpi, const char *cursor_theme, int cursor_size);
+// A logical cursor size in the root's pixels at that Xft.dpi (96 is 1:1).
+int vela_x11_cursor_pixels(int cursor_size, int dpi);
+
 // Whether X resources (the root's RESOURCE_MANAGER, `length` bytes, not
 // terminated) set Xft.dpi.
 bool vela_x11_resources_set_dpi(const char *resources, size_t length);

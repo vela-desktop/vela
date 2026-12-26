@@ -3,6 +3,8 @@
 
 #include "nested.h"
 
+#include "alloc/alloc.h"
+#include "geometry.h"
 #include "output.h"
 
 #include <math.h>
@@ -124,7 +126,7 @@ static const struct wl_registry_listener registry_listener = {
 
 struct vela_nested *vela_nested_create(struct vela_output *output)
 {
-    struct vela_nested *nested = calloc(1, sizeof(*nested));
+    struct vela_nested *nested = VELA_NEW(struct vela_nested);
     nested->output = output;
     nested->remote = wlr_wl_backend_get_remote_display(output->wlr->backend);
     nested->surface = wlr_wl_output_get_surface(output->wlr);
@@ -132,9 +134,9 @@ struct vela_nested *vela_nested_create(struct vela_output *output)
     nested->height = output->wlr->height;
     nested->host_scale = 1.0;
     nested->extra_scale = 1.0;
-    const char *scale = getenv("VELA_SCALE");
-    if (scale && *scale && !strchr(scale, '=')) {
-        nested->extra_scale = fmax(0.25, strtod(scale, NULL));
+    float requested = vela_requested_scale(getenv("VELA_SCALE"), output->wlr->name);
+    if (requested > 0.0f) {
+        nested->extra_scale = requested;
     }
     // The proxies are on the default queue: the wlroots backend dispatches
     // their events with its own.
@@ -181,7 +183,8 @@ void vela_nested_resize(struct vela_nested *nested, int width, int height)
     // size again: that isn't a logical size. KWin sends a configure on every
     // state change (activation, focus): if the size doesn't change nothing is
     // touched, or the output mode would be redone every time.
-    bool buffer_size = width == nested->output->wlr->width && height == nested->output->wlr->height;
+    bool buffer_size =
+        nested->host_scale != 1.0 && width == nested->output->wlr->width && height == nested->output->wlr->height;
     if (width <= 0 || height <= 0 || buffer_size || (width == nested->width && height == nested->height)) {
         return;
     }

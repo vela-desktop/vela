@@ -8,8 +8,9 @@
 // line each on $XDG_RUNTIME_DIR/vela-<WAYLAND_DISPLAY>.sock: "logout", "lock",
 // "night-light toggle", "window <id> maximize"... Some lines are questions
 // answered on the same connection: "modifiers", "workspaces", "accessibility",
-// "window-rects", "brightness" and "state" (all the visible state, for the
-// functional tests). "watch <topic>" keeps the connection open for changes.
+// "window-rects", "brightness", "allow-activation <pid>" (activation.h) and
+// "state" (all the visible state, for the functional tests). "watch <topic>"
+// keeps the connection open for changes.
 
 #include <stdbool.h>
 
@@ -23,8 +24,12 @@ void vela_commands_stop(struct vela_server *server);
 // "watch <topic>" keeps a connection open and sends it the topic's whole
 // state as one line, now and after every change: the owner of the topic calls
 // this when it changed. Topics: "brightness" (brightness.h), "capture"
-// (capture_watch.h).
+// (capture_watch.h), "lock" (lock.h).
 void vela_commands_notify(struct vela_server *server, const char *topic);
+
+// Whether the compositor was started for the functional tests
+// (VELA_TEST_COMMANDS=1 on the headless backend): test-only hooks apply.
+bool vela_commands_test_mode(struct vela_server *server);
 
 
 

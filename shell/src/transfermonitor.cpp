@@ -234,3 +234,5 @@ void TransferMonitor::cancel(const QString& owner, int id)
     msg << id;
     QDBusConnection::sessionBus().asyncCall(msg);
 }
+
+#include "moc_transfermonitor.cpp"

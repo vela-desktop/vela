@@ -1,0 +1,94 @@
+// SPDX-FileCopyrightText: 2026 Brando Giuffrida
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import QtQuick
+import Vela.Controls
+
+// A row of Start's search results (docs/start-menu.md §4.3, §5.3): the icon
+// (32) and the title in full, and a dimmed second line when there is one.
+// A click activates it; the right button asks for its menu; an app's row
+// can be dragged out as its launcher (onto the desktop or the taskbar),
+// like a tile.
+ListItem {
+    id: row
+
+    required property int index
+    required property string kind
+    required property string resultId
+    required property string title
+    required property string subtitle
+    required property string iconName
+    // The keyboard's row (Start's selection).
+    property bool current: false
+    property url launcherUrl
+    signal contextRequested(real x, real y) // in the row's coordinates
+    signal launcherDropped()
+
+    height: subtitle !== "" ? 56 : 48
+    checked: current
+    padding: 0
+    leftPadding: 12
+    rightPadding: 12
+    Accessible.role: Accessible.ListItem
+    Accessible.name: title
+    Accessible.description: subtitle
+    Accessible.selected: current
+
+    Drag.active: launcherDrag.active
+    Drag.dragType: Drag.Automatic
+    Drag.supportedActions: Qt.CopyAction
+    Drag.proposedAction: Qt.CopyAction
+    Drag.mimeData: ({ "text/uri-list": launcherUrl.toString() })
+    Drag.onDragFinished: action => { if (action === Qt.CopyAction) row.launcherDropped() }
+
+    DragHandler {
+        id: launcherDrag
+        enabled: row.launcherUrl.toString() !== ""
+        acceptedButtons: Qt.LeftButton
+        target: null
+    }
+
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        onTapped: eventPoint => row.contextRequested(eventPoint.position.x, eventPoint.position.y)
+    }
+
+    contentItem: Item {
+        Icon {
+            id: icon
+            anchors.verticalCenter: parent.verticalCenter
+            name: row.iconName
+            size: 32
+            smooth: true
+            mipmap: true
+        }
+        Column {
+            anchors {
+                left: icon.right
+                leftMargin: 12
+                right: parent.right
+                verticalCenter: parent.verticalCenter
+            }
+            spacing: 2
+
+            Text {
+                objectName: "resultTitle"
+                width: parent.width
+                text: row.title
+                color: row.expressive && row.selected ? Theme.secondaryContainerText : Theme.text
+                font.pixelSize: Theme.fontBody
+                font.weight: row.font.weight
+                elide: Text.ElideRight
+            }
+            Text {
+                objectName: "resultSubtitle"
+                width: parent.width
+                visible: text !== ""
+                text: row.subtitle
+                color: Theme.textSecondary
+                font.pixelSize: Theme.fontCaption
+                elide: Text.ElideRight
+            }
+        }
+    }
+}

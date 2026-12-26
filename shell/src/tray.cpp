@@ -3,6 +3,8 @@
 
 #include "tray.h"
 
+#include "../../common/trayitem.h"
+
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -65,33 +67,6 @@ QImage decodePixmaps(const QVariant& value)
     }
     argument.endArray();
     return best;
-}
-
-// The ToolTip title: (sa(iiay)ss).
-QString tooltipTitle(const QVariant& value)
-{
-    if (!value.canConvert<QDBusArgument>()) {
-        return {};
-    }
-    const QDBusArgument argument = value.value<QDBusArgument>();
-    QString iconName;
-    QString title;
-    QString description;
-    argument.beginStructure();
-    argument >> iconName;
-    argument.beginArray();
-    while (!argument.atEnd()) {
-        int width = 0;
-        int height = 0;
-        QByteArray bytes;
-        argument.beginStructure();
-        argument >> width >> height >> bytes;
-        argument.endStructure();
-    }
-    argument.endArray();
-    argument >> title >> description;
-    argument.endStructure();
-    return title;
 }
 
 // An icon by name, looked up first in the directory the app gives
@@ -242,11 +217,14 @@ void StatusNotifierWatcher::RegisterStatusNotifierHost(const QString&)
 // ---------------------------------------------------------------- icons --
 
 struct TrayModel::Item {
+    int id = 0; // this registration's: an app that comes back gets another
     QString address;
     QString service;
     QString path;
     QString title;
+    QString key; // what the user's choice is saved by: Id, or the title
     QString status;
+    QImage pixmap;
     QString icon; // source for Image
     QString menuPath;
     bool itemIsMenu = false;
@@ -257,6 +235,29 @@ struct TrayModel::Item {
 TrayModel::TrayModel(QObject* parent)
     : QAbstractListModel(parent)
 {
+    connect(this, &QAbstractItemModel::rowsInserted, this, &TrayModel::entriesChanged);
+    connect(this, &QAbstractItemModel::rowsRemoved, this, &TrayModel::entriesChanged);
+    connect(this, &QAbstractItemModel::dataChanged, this, &TrayModel::entriesChanged);
+}
+
+QVariantList TrayModel::entries() const
+{
+    QVariantList result;
+    for (int row = 0; row < rowCount(); ++row) {
+        const Item* item = itemAt(row);
+        if (item->loaded && !item->icon.isEmpty()) {
+            result.append(QVariantMap {
+                { QStringLiteral("row"), row },
+                { QStringLiteral("item"), item->id },
+                { QStringLiteral("icon"), item->icon },
+                { QStringLiteral("title"), item->title },
+                { QStringLiteral("key"), item->key },
+                { QStringLiteral("attention"), item->status == QLatin1String("NeedsAttention") },
+                { QStringLiteral("passive"), item->status == QLatin1String("Passive") },
+            });
+        }
+    }
+    return result;
 }
 
 TrayModel::~TrayModel() = default;
@@ -305,6 +306,7 @@ void TrayModel::addItem(const QString& address)
         }
     }
     auto item = std::make_unique<Item>();
+    item->id = ++m_lastItem;
     item->address = address;
     const qsizetype slash = address.indexOf(QLatin1Char('/'));
     item->service = slash < 0 ? address : address.left(slash);
@@ -359,9 +361,12 @@ void TrayModel::refresh(Item* item)
         }
         const QVariantMap properties = reply.value();
         item->status = properties.value(QStringLiteral("Status")).toString();
-        item->title = tooltipTitle(properties.value(QStringLiteral("ToolTip")));
+        item->title = vela::tray::tooltipTitle(properties.value(QStringLiteral("ToolTip")));
         if (item->title.isEmpty()) {
             item->title = properties.value(QStringLiteral("Title")).toString();
+        }
+        if (item->key.isEmpty() || vela::tray::hasId(properties)) {
+            item->key = vela::tray::key(properties);
         }
         item->itemIsMenu = properties.value(QStringLiteral("ItemIsMenu")).toBool();
         item->menuPath = properties.value(QStringLiteral("Menu")).value<QDBusObjectPath>().path();
@@ -371,22 +376,35 @@ void TrayModel::refresh(Item* item)
         const bool attention = item->status == QLatin1String("NeedsAttention");
         const QString themePath = properties.value(QStringLiteral("IconThemePath")).toString();
         QString name = properties.value(QLatin1String(attention ? "AttentionIconName" : "IconName")).toString();
-        QImage image = decodePixmaps(properties.value(QLatin1String(attention ? "AttentionIconPixmap" : "IconPixmap")));
+        QImage image;
+        if (name.isEmpty()) {
+            image = decodePixmaps(properties.value(QLatin1String(attention ? "AttentionIconPixmap" : "IconPixmap")));
+        }
         if (attention && name.isEmpty() && image.isNull()) {
             name = properties.value(QStringLiteral("IconName")).toString();
-            image = decodePixmaps(properties.value(QStringLiteral("IconPixmap")));
+            if (name.isEmpty()) image = decodePixmaps(properties.value(QStringLiteral("IconPixmap")));
         }
         if (!name.isEmpty()) {
+            item->pixmap = {};
             item->icon = iconSource(name, themePath);
         } else if (!image.isNull()) {
             const QString key = QString::number(++m_serial);
-            m_pixmaps.insert(key, image);
+            item->pixmap = std::move(image);
             item->icon = QStringLiteral("image://tray/") + key;
         }
         item->loaded = true;
         const int row = rowOf(item);
         Q_EMIT dataChanged(index(row), index(row));
     });
+}
+
+QImage TrayModel::pixmap(const QString& key) const
+{
+    const QString url = QStringLiteral("image://tray/") + key;
+    for (const auto& item : m_items) {
+        if (item->icon == url) return item->pixmap;
+    }
+    return {};
 }
 
 int TrayModel::rowOf(const Item* item) const
@@ -402,6 +420,16 @@ int TrayModel::rowOf(const Item* item) const
 TrayModel::Item* TrayModel::itemAt(int row) const
 {
     return row >= 0 && row < int(m_items.size()) ? m_items[size_t(row)].get() : nullptr;
+}
+
+TrayModel::Item* TrayModel::itemById(int id) const
+{
+    for (const auto& item : m_items) {
+        if (item->id == id) {
+            return item.get();
+        }
+    }
+    return nullptr;
 }
 
 int TrayModel::rowCount(const QModelIndex& parent) const
@@ -443,23 +471,29 @@ void TrayModel::activate(int row, int anchorX)
         requestMenu(row, anchorX);
         return;
     }
+    const int req = ++m_menuRequest;
     QDBusMessage call = QDBusMessage::createMethodCall(item->service, item->path, itemInterface,
         QStringLiteral("Activate"));
     call << 0 << 0;
     auto* pending = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
     const QString address = item->address;
-    connect(pending, &QDBusPendingCallWatcher::finished, this, [this, address, anchorX](QDBusPendingCallWatcher* p) {
-        p->deleteLater();
-        // Many apps (libappindicator, Electron) can't Activate: on click they
-        // show the menu.
-        if (p->isError()) {
-            for (size_t i = 0; i < m_items.size(); ++i) {
-                if (m_items[i]->address == address) {
-                    requestMenu(int(i), anchorX);
+    connect(
+        pending, &QDBusPendingCallWatcher::finished, this, [this, address, anchorX, req](QDBusPendingCallWatcher* p) {
+            p->deleteLater();
+            if (req != m_menuRequest) {
+                return; // a newer menu or activation superseded this click
+            }
+            // Many apps (libappindicator, Electron) can't Activate: on click they
+            // show the menu.
+            if (p->isError()) {
+                for (size_t i = 0; i < m_items.size(); ++i) {
+                    if (m_items[i]->address == address) {
+                        requestMenu(int(i), anchorX);
+                        return;
+                    }
                 }
             }
-        }
-    });
+        });
 }
 
 void TrayModel::secondaryActivate(int row)
@@ -482,10 +516,18 @@ void TrayModel::scroll(int row, int delta)
     }
 }
 
-void TrayModel::requestMenu(int row, int anchorX)
+void TrayModel::requestMenu(int row, int anchorX, bool always)
 {
     Item* item = itemAt(row);
-    if (!item || item->menuPath.isEmpty() || item->menuPath == QLatin1String("/")) {
+    if (!item) {
+        return;
+    }
+    const int req = ++m_menuRequest;
+    if (item->menuPath.isEmpty() || item->menuPath == QLatin1String("/")) {
+        // No menu of the app's: a right click still gets the shell's entries.
+        if (always) {
+            Q_EMIT menuReady(item->id, anchorX, {});
+        }
         return;
     }
     QDBusConnection bus = QDBusConnection::sessionBus();
@@ -498,24 +540,29 @@ void TrayModel::requestMenu(int row, int anchorX)
     QDBusMessage layout = QDBusMessage::createMethodCall(item->service, item->menuPath, menuInterface,
         QStringLiteral("GetLayout"));
     layout << 0 << -1 << QStringList();
+    const int id = item->id;
     auto* pending = new QDBusPendingCallWatcher(bus.asyncCall(layout), this);
-    connect(pending, &QDBusPendingCallWatcher::finished, this, [this, row, anchorX](QDBusPendingCallWatcher* p) {
-        p->deleteLater();
-        const QDBusMessage reply = p->reply();
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2) {
-            return;
-        }
-        const QVariantMap root = parseMenuEntry(reply.arguments().at(1).value<QDBusArgument>());
-        const QVariantList entries = root.value(QStringLiteral("children")).toList();
-        if (!entries.isEmpty()) {
-            Q_EMIT menuReady(row, anchorX, entries);
-        }
-    });
+    connect(pending, &QDBusPendingCallWatcher::finished, this,
+        [this, id, req, anchorX, always](QDBusPendingCallWatcher* p) {
+            p->deleteLater();
+            if (req != m_menuRequest || !itemById(id)) {
+                return; // a newer menu was requested, or the app left while its menu loaded
+            }
+            const QDBusMessage reply = p->reply();
+            QVariantList entries;
+            if (reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() >= 2) {
+                const QVariantMap root = parseMenuEntry(reply.arguments().at(1).value<QDBusArgument>());
+                entries = root.value(QStringLiteral("children")).toList();
+            }
+            if (!entries.isEmpty() || always) {
+                Q_EMIT menuReady(id, anchorX, entries);
+            }
+        });
 }
 
-void TrayModel::activateMenuEntry(int row, int entryId)
+void TrayModel::activateMenuEntry(int id, int entryId)
 {
-    Item* item = itemAt(row);
+    Item* item = itemById(id);
     if (!item || item->menuPath.isEmpty()) {
         return;
     }
@@ -541,3 +588,5 @@ QImage TrayImageProvider::requestImage(const QString& id, QSize* size, const QSi
 }
 
 #include "tray.moc"
+
+#include "moc_tray.cpp"

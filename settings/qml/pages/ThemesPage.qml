@@ -14,9 +14,29 @@ import Vela.Controls
 // Start).
 Page {
     id: page
+    // Settings' Preferences, named once: qmllint can check page.prefs.
+    readonly property var prefs: Prefs
+    property string fontFilter
+    readonly property var visibleFonts: fontFilter.trim() === "" ? page.prefs.systemFonts
+        : page.prefs.systemFonts.filter(name => name.toLowerCase().includes(fontFilter.trim().toLowerCase()))
+    // "System default (…)" first, then the families the filter leaves.
+    readonly property var fontChoices: [{ text: qsTr("System default (%1)").arg(page.prefs.defaultSystemFont), value: "" }]
+        .concat(page.visibleFonts.map(name => ({ text: name, value: name })))
     // The theme in use, as the shell takes it (themefile.h): its tokens and
     // what is wrong in it; again when a theme file changes (themesRevision).
-    readonly property var resolved: { Prefs.visualTheme; Prefs.themesRevision; return Prefs.resolveTheme(Prefs.visualTheme) }
+    readonly property var resolved: { page.prefs.visualTheme; page.prefs.themesRevision; return page.prefs.resolveTheme(page.prefs.visualTheme) }
+
+    // The installed fonts and themes are read once, here when the page opens.
+    Component.onCompleted: page.prefs.refreshDesktopThemes()
+
+    // The entry of a { text, value } list with that value (-1: none).
+    function indexOf(choices, value) {
+        for (let i = 0; i < choices.length; ++i) {
+            if (choices[i].value === value)
+                return i
+        }
+        return -1
+    }
 
     // A problem of themefile.h (Problem, toVariant()) in a line of the page.
     function describe(problem) {
@@ -51,10 +71,12 @@ Page {
     }
 
     CardGroup {
+        // Only when the theme in use has something wrong.
+        visible: !page.resolved.installed || page.resolved.problems.length > 0
         Card {
             visible: !page.resolved.installed
             icon: "dialog-warning"
-            title: qsTr("\"%1\" isn't installed").arg(Prefs.visualTheme)
+            title: qsTr("\"%1\" isn't installed").arg(page.prefs.visualTheme)
             description: qsTr("vela.conf names a theme Vela can't find: Vela's own look is used")
         }
         Card {
@@ -81,6 +103,64 @@ Page {
                 }
             }
         }
+    }
+
+    CardGroup {
+        title: qsTr("System appearance")
+        Card {
+            icon: "preferences-desktop-font"
+            title: qsTr("System font")
+            description: qsTr("For Vela, the title bars, and KDE and Qt apps")
+            trailing: Choice {
+                width: 220
+                model: page.fontChoices
+                currentIndex: page.indexOf(page.fontChoices, page.prefs.systemFontChoice)
+                onChosen: index => page.prefs.systemFontChoice = page.fontChoices[index].value
+                Accessible.name: qsTr("System font")
+            }
+            contentItem: TextBox {
+                width: parent.width
+                placeholderText: qsTr("Find a font")
+                text: page.fontFilter
+                onTextChanged: page.fontFilter = text
+                Accessible.name: qsTr("Find a font")
+            }
+        }
+        Card {
+            icon: "preferences-desktop-icons"
+            title: qsTr("Icon theme")
+            description: qsTr("For Vela, the title bars, and KDE and Qt apps. Vela shows its light or dark version to match the mode")
+            trailing: Choice {
+                readonly property var choices: page.prefs.iconThemeChoices
+                model: choices
+                currentIndex: page.indexOf(choices, page.prefs.iconThemeChoice)
+                onChosen: index => page.prefs.iconThemeChoice = choices[index].value
+                Accessible.name: qsTr("Icon theme")
+            }
+        }
+        Card {
+            icon: "preferences-desktop-cursor"
+            title: qsTr("Cursor theme")
+            description: qsTr("The pointer, in every app")
+            trailing: Choice {
+                readonly property var choices: page.prefs.cursorThemeChoices
+                model: choices
+                currentIndex: page.indexOf(choices, page.prefs.cursorThemeChoice)
+                onChosen: index => page.prefs.cursorThemeChoice = choices[index].value
+                Accessible.name: qsTr("Cursor theme")
+            }
+        }
+        Card {
+            icon: "preferences-desktop-cursor"
+            title: qsTr("Cursor size")
+            description: qsTr("In pixels at 100% scale, one of the sizes the cursor theme is drawn at")
+            trailing: CursorSizeField {
+                prefs: page.prefs
+            }
+        }
+    }
+
+    CardGroup {
         OwnThemesCard {}
         ResetThemesCard {}
     }

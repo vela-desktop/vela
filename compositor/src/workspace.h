@@ -7,11 +7,11 @@
 // Virtual desktops, like Windows 11.
 //
 // Each window is on one desktop (or all: "Show this window on all desktops");
-// only those on the current desktop are visible, the other trees are off. The
-// taskbar shows only the current desktop's windows (their wlr-foreign-toplevel
-// handle exists only for them), while the ext-foreign-toplevel list has them
-// all: the shell's Task View shows their previews and knows where each is from
-// the "workspaces" message (JSON) the compositor sends it on every change.
+// only those on the current desktop are visible, the other trees are off. Both
+// the wlr-foreign-toplevel handles and the ext-foreign-toplevel list have every
+// desktop's windows: the shell knows where each is from the "workspaces"
+// message (JSON) the compositor sends it on every change, and its taskbar
+// filters them ("Show windows from", docs/taskbar.md §4).
 //
 // The switch: the windows being left go to layers.windows_out, which slides
 // away fading; the new ones (layers.windows) come from the other side. At the
@@ -29,9 +29,15 @@ struct vela_buffer;
 struct vela_server;
 struct vela_view;
 
+struct vela_workspace {
+    char *name; // "": "Desktop N"
+    uint64_t id; // session-local identity, preserved across renames and moves
+};
+
 struct vela_workspaces {
     struct vela_server *server;
-    char **names; // one per desktop; "": "Desktop N"
+    struct vela_workspace *desktops;
+    uint64_t last_id;
     int count;
     int capacity;
     int current;
@@ -76,7 +82,7 @@ bool vela_view_on_current_workspace(const struct vela_view *view);
 // back to their layer at `wall_ms`. false once it's over.
 bool vela_workspaces_tick(struct vela_server *server, double now_ms, double wall_ms);
 
-// The state for the shell: {"current":0,"names":[...],"windows":{...},...}.
+// The state for the shell: {"current":0,"names":[...],"ids":[...],"windows":{...},...}.
 void vela_workspaces_json(struct vela_server *server, struct vela_buffer *out);
 void vela_workspaces_announce(struct vela_server *server); // to the shell, on every change
 

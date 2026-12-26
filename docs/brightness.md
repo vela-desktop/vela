@@ -4,12 +4,12 @@ Design of display brightness in Vela: a slider per monitor, in quick settings
 and in Settings → Display, that changes the monitor's own backlight. External
 monitors are driven over DDC/CI, spoken by Vela itself; the built-in screen
 of a laptop through its kernel backlight. The compositor owns the state of
-every output. This document comes before the code: decisions are made here,
-and the code follows them.
+every output. This document came before the code: the decisions were made
+here, and the code follows them.
 
-> **Status:** design approved; B0 done, its timings measured with `--bench`
-> on the monitors of §3; B1 to B4 done, tested on fake monitors and a
-> fake backlight; the tests on real hardware of §12 remain (§15).
+> **Status:** Implemented. **Checked:** 20 November 2026, `215337ef`.
+>
+> **Remaining:** the tests on real hardware of §12 ([hardware](hardware.md#brightness)). Stages B0–B4 are in §15.
 
 ## 1. Goals
 

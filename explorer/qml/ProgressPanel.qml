@@ -24,24 +24,32 @@ Item {
         anchors.fill: parent
         spacing: root.gap
         clip: true
+        WheelScroll {}
         model: Ops.jobModel
         interactive: contentHeight > height
         // Even if the user was scrolled down through old errors, new jobs
         // take focus at the top rather than remaining outside the viewport.
         onCountChanged: if (count > 0) Qt.callLater(() => positionViewAtBeginning())
 
+        // Expressive: each transfer an M3 card (medium corners, no outline)
+        // with M3's linear progress indicator (4, primary on secondary
+        // container).
         delegate: Rectangle {
             id: card
+            readonly property bool expressive: Theme.expressive
             required property var modelData
             objectName: "transferJob:" + modelData.id
+            readonly property bool indeterminate: !modelData.finished && modelData.total <= 0
             readonly property real fraction: modelData.total > 0
                 ? Math.max(0, Math.min(1, modelData.done / modelData.total)) : 0
             width: ListView.view.width
             height: root.cardHeight
-            radius: Theme.radiusOverlay
+            radius: expressive ? Theme.shapeMedium : Theme.radiusOverlay
             color: Theme.dialog
-            border.width: 1
+            border.width: expressive ? 0 : 1
             border.color: Theme.dialogStroke
+            Accessible.role: Accessible.Pane
+            Accessible.name: card.modelData.title
 
             Text {
                 x: 16
@@ -73,25 +81,35 @@ Item {
                 width: parent.width - 32
                 text: card.modelData.finished
                     ? (card.modelData.error !== "" ? qsTr("Transfer incomplete") : qsTr("Completed"))
-                    : card.modelData.total <= 0 ? qsTr("Preparing transfer…")
-                    : Math.round(card.fraction * 100) + qsTr("% complete")
+                    : card.indeterminate ? (card.modelData.current || qsTr("Preparing transfer…"))
+                    : qsTr("%1% complete").arg(Math.round(card.fraction * 100))
                         + (card.modelData.current !== "" ? " · " + card.modelData.current : "")
                 color: Theme.textSecondary
                 font.pixelSize: Theme.fontCaption
                 elide: Text.ElideMiddle
             }
             Rectangle {
+                objectName: "transferTrack"
                 x: 16
-                y: 90
+                y: card.expressive ? 91 : 90
                 width: parent.width - 32
-                height: 6
-                radius: 3
-                color: Theme.control
+                height: card.expressive ? 4 : 6
+                radius: height / 2
+                color: card.expressive ? Theme.secondaryContainer : Theme.control
                 clip: true
                 Rectangle {
-                    width: parent.width * card.fraction
+                    width: parent.width * (card.indeterminate ? 0.32 : card.fraction)
+                    property real phase: 0
+                    x: card.indeterminate && Theme.animationEffects ? phase * (parent.width + width) - width : 0
+                    NumberAnimation on phase {
+                        running: card.indeterminate && card.visible && Theme.animationEffects
+                        from: 0
+                        to: 1
+                        duration: Theme.long * 4
+                        loops: Animation.Infinite
+                    }
                     height: parent.height
-                    radius: 3
+                    radius: height / 2
                     color: card.modelData.error !== "" ? Theme.critical : Theme.accentFill
                     Behavior on width { NumberAnimation { duration: Theme.normal } }
                 }

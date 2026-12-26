@@ -3,12 +3,15 @@
 
 #pragma once
 
+#include "batteryicon.h"
 #include "requested.h"
 
 #include <QDBusObjectPath>
 #include <QObject>
 #include <QString>
 #include <QVariantMap>
+
+#include <optional>
 
 namespace vela::bluetooth {
 class Bluetooth;
@@ -25,6 +28,7 @@ class Bluetooth;
 class SystemStatus : public QObject {
     Q_OBJECT
     // Network
+    Q_PROPERTY(bool networkReady READ networkReady NOTIFY networkChanged)
     Q_PROPERTY(bool networkConnected READ networkConnected NOTIFY networkChanged)
     Q_PROPERTY(bool networkWireless READ networkWireless NOTIFY networkChanged)
     Q_PROPERTY(QString networkName READ networkName NOTIFY networkChanged)
@@ -35,6 +39,11 @@ class SystemStatus : public QObject {
     Q_PROPERTY(bool batteryPresent READ batteryPresent NOTIFY batteryChanged)
     Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY batteryChanged)
     Q_PROPERTY(bool batteryCharging READ batteryCharging NOTIFY batteryChanged)
+    // "discharging", "charging" or "charged" (full on its charger, where
+    // batteryCharging is true too).
+    Q_PROPERTY(QString batteryState READ batteryState NOTIFY batteryChanged)
+    // Its icon at its charge (batteryicon.h).
+    Q_PROPERTY(QString batteryIconName READ batteryIconName NOTIFY batteryChanged)
     // Power saving
     Q_PROPERTY(bool powerSaverAvailable READ powerSaverAvailable NOTIFY powerProfileChanged)
     Q_PROPERTY(bool powerSaver READ powerSaver NOTIFY powerProfileChanged)
@@ -50,13 +59,14 @@ public:
     explicit SystemStatus(vela::bluetooth::Bluetooth* bluetooth, QObject* parent = nullptr);
     ~SystemStatus() override;
 
+    bool networkReady() const { return m_networkReady; }
     bool networkConnected() const { return m_networkConnected; }
     bool networkWireless() const { return m_networkWireless; }
     QString networkName() const { return m_networkName; }
     int wifiStrength() const { return m_wifiStrength; }
     bool wifiAvailable() const { return m_wifiAvailable; }
     // What the user asked for until NetworkManager has done it (requested.h).
-    bool wifiEnabled() const { return m_wifiRequest.value(m_wifiEnabled); }
+    bool wifiEnabled() const { return m_deferredWifi.value_or(m_wifiRequest.value(m_wifiEnabled)); }
     Q_INVOKABLE void setWifiEnabled(bool on);
 
     // Airplane mode: no Wi-Fi or Bluetooth.
@@ -66,6 +76,8 @@ public:
     bool batteryPresent() const { return m_batteryPresent; }
     int batteryPercent() const { return m_batteryPercent; }
     bool batteryCharging() const { return m_batteryCharging; }
+    QString batteryState() const;
+    QString batteryIconName() const { return vela::battery::iconName(m_batteryPercent, m_batteryCharging); }
 
     bool powerSaverAvailable() const { return m_powerProfilesAvailable; }
     bool powerSaver() const { return m_powerProfile == QLatin1String("power-saver"); }
@@ -91,6 +103,8 @@ private Q_SLOTS:
     void refreshBluetooth();
 
 private:
+    bool m_networkReady = false;
+    std::optional<bool> m_deferredWifi;
     bool m_networkConnected = false;
     bool m_networkWireless = false;
     QString m_networkName;
@@ -106,8 +120,13 @@ private:
     bool m_batteryPresent = false;
     int m_batteryPercent = 0;
     bool m_batteryCharging = false;
+    bool m_batteryCharged = false;
 
     bool m_powerProfilesAvailable = false;
     QString m_powerProfile;
     QStringList m_powerProfiles;
+
+    int m_networkGeneration = 0;
+    int m_batteryGeneration = 0;
+    int m_powerProfileGeneration = 0;
 };

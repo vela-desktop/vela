@@ -2,5 +2,5 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# La schermata di blocco di Vela: la password si verifica come all'accesso.
+# Vela lock screen: verify the password the same way as at login.
 auth include login

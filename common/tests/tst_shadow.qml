@@ -18,13 +18,37 @@ Item {
     Shadow { id: dialog; target: panel; depth: Theme.shadow.dialog }
     Shadow { id: cut; target: panel; above: 6; below: 10 }
 
+    PanelMotion {
+        id: motion
+        x: 12
+        y: 30
+        width: 200
+        height: 300
+        Item { id: lower; y: 150; width: 200; height: 150 }
+        Shadow { id: cached; target: lower; panelMotion: motion }
+    }
+
     TestCase {
         name: "Shadow"
         when: windowShown
 
         // The four strips, in their order: above, below, left, right.
         function strips(shadow) {
-            return [0, 1, 2, 3].map(i => shadow.children[i])
+            const pieces = findChild(shadow, "shadowStrips")
+            return [0, 1, 2, 3].map(i => pieces.children[i])
+        }
+
+        function test_shadow_layer_aligns_to_window_and_strips_follow_target() {
+            const pieces = findChild(cached, "shadowStrips")
+            const layerItem = pieces.parent
+            for (const y of [150, 100]) {
+                lower.y = y
+                compare(layerItem.mapToItem(root, 0, 0), Qt.point(0, 0))
+                compare(layerItem.width, root.width)
+                compare(layerItem.height, root.height)
+                compare(pieces.mapToItem(lower, 0, 0), Qt.point(-cached.reach, -cached.reach))
+            }
+            lower.y = 150
         }
 
         function test_reach_of_each_depth() {

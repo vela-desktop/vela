@@ -4,8 +4,10 @@
 """The session: lock and unlock, outputs turned off and on, and the
 supervisor restarting the compositor after a crash (locked too)."""
 
+import json
 import os
 import select
+import shlex
 import signal
 import socket
 import subprocess
@@ -35,6 +37,30 @@ def child_compositor(supervisor_pid):
 
 
 class Lock(unittest.TestCase):
+    def test_clean_unlock_allows_launcher_to_finish(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = os.path.join(directory, "finished")
+            launcher = f"{shlex.quote(tool('vela-testlock'))} 300 && echo done > {shlex.quote(marker)}"
+            with Session(env={"VELA_LOCK": launcher}) as vela:
+                vela.command("lock")
+                vela.wait_for(lambda _: os.path.exists(marker), read_state=False,
+                              what="locker returned from its unlock roundtrip")
+                self.assertFalse(vela.state()["locked"])
+
+    def test_clean_unlock_reaps_a_launcher_that_lingers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = os.path.join(directory, "pid")
+            launcher = f"{shlex.quote(tool('vela-testlock'))} 300 && echo $$ > {shlex.quote(marker)} && exec sleep 30"
+            with Session(env={"VELA_LOCK": launcher}) as vela:
+                vela.command("lock")
+                vela.wait_for(lambda _: os.path.exists(marker) and os.path.getsize(marker) > 0,
+                              read_state=False, what="launcher finishing after unlock")
+                with open(marker) as record:
+                    pid = int(record.read())
+                vela.wait_for(lambda _: not os.path.exists(f"/proc/{pid}"), read_state=False,
+                              what="lingering launcher reaped")
+                self.assertFalse(vela.state()["locked"])
+
     def test_lock_hides_windows_and_unlock_restores_focus(self):
         with Session(lock_hold_ms=1500) as vela:
             window = vela.open_window()
@@ -299,26 +325,25 @@ class Lock(unittest.TestCase):
 
 
 class DamageFailure(unittest.TestCase):
-    """A pixman region operation that runs out of memory must never leave
-    stale pixels: the frame redraws whole buffers instead of trusting broken
-    damage. The failures are real (an LD_PRELOAD shim makes malloc fail
-    inside the chosen operation), not simulated in Vela's code."""
+    """A region operation that runs out of memory must never leave stale
+    pixels. The test binary makes the first growth request in the chosen
+    call fail. The compositor must recover by redrawing whole buffers."""
 
-    SHIM = os.path.join(BUILD, "compositor", "libvela-pixman-fail-preload.so")
-    # copy also reaches wlroots' own region code (wlr_region_transform).
-    OPERATIONS = ("union", "union_rect", "intersect", "subtract", "copy")
+    BINARY = "vela-compositor-region-fail"
+    # from_wlr copies the damage accumulated by the wlroots ring.
+    OPERATIONS = ("union", "union_rect", "intersect", "subtract", "from_wlr")
 
     def start(self, **options):
-        self.assertTrue(os.path.exists(self.SHIM), "build the vela-pixman-fail-preload target")
-        directory = tempfile.mkdtemp(prefix="vela-pixman-fail-")
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", directory], check=False))
-        # The shim gets the directory as an inherited descriptor and opens a
+        self.assertTrue(os.path.exists(os.path.join(BUILD, "compositor", self.BINARY)),
+                        f"build the {self.BINARY} target")
+        directory = tempfile.TemporaryDirectory(prefix="vela-region-fail-")
+        self.addCleanup(directory.cleanup)
+        # The binary gets the directory as an inherited descriptor and opens a
         # fixed name in it: no path travels through the environment.
-        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        fd = os.open(directory.name, os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, fd)
-        self.trigger = os.path.join(directory, "pixman-fail")
-        self.injections = 0
-        return Session(env={"LD_PRELOAD": self.SHIM, "VELA_TEST_PIXMAN_FAIL_DIR": str(fd)}, pass_fds=(fd,),
+        self.trigger = os.path.join(directory.name, "region-fail")
+        return Session(binary=self.BINARY, env={"VELA_TEST_REGION_FAIL_DIR": str(fd)}, pass_fds=(fd,),
                        **options)
 
     def arm(self, vela, operation, skip, case):
@@ -326,12 +351,14 @@ class DamageFailure(unittest.TestCase):
             trigger.write(f"{vela.process.pid} {operation} {skip} {case}")
         os.replace(self.trigger + ".tmp", self.trigger)
 
-    def disarm(self, vela):
+    def disarm(self, vela, operation, case):
         """True when the armed failure really happened."""
-        injected = not os.path.exists(self.trigger)
-        if not injected:
+        try:
             os.unlink(self.trigger)  # this change needed fewer allocations
-        return injected
+        except FileNotFoundError:
+            vela.wait_for_log(f"region-fail: injected {operation} failure (case {case})")
+            return True
+        return False
 
     def assert_matches_full_redraw(self, vela, what):
         # One capture after each of a few small frames (the pointer moving in
@@ -366,7 +393,15 @@ class DamageFailure(unittest.TestCase):
 
     def check_failed_region_operations(self, decorated):
         with self.start() as vela:
-            window = vela.open_window(400, 300, decorated=decorated)
+            # A horizontal move of one window can leave a single rectangle.
+            # The protruding popup makes the damage span several bands. Its
+            # intersection with the stationary window's shadow also needs
+            # storage, so this reaches both the ring import and drawing.
+            vela.open_window(1100, 800)
+            command = [tool("vela-pattern"), "--popup", "350,80"]
+            if decorated:
+                command.append("--decorated")
+            window = vela.open_window(command=command + ["400", "300"])
             vela.wait_for(lambda s: s["focused"] == window)
             injected = {operation: 0 for operation in self.OPERATIONS}
             case = 0
@@ -378,15 +413,14 @@ class DamageFailure(unittest.TestCase):
                         # animation whose later frames would damage the lost
                         # area again. Return ends it, so the pointer moved
                         # below no longer drags the window.
-                        vela.command("window active move")
-                        time.sleep(0.1 * TIME_SCALE)
+                        vela.keyboard_interaction("move")
                         before = vela.state().window(window)["x"]
                         recovered = self.recoveries(vela)
                         self.arm(vela, operation, skip, case)
                         vela.input("key", "Right" if case % 2 else "Left")
                         vela.wait_for(lambda s: s.window(window)["x"] != before, what="the window moved")
                         time.sleep(0.2 * TIME_SCALE)
-                        if self.disarm(vela):
+                        if self.disarm(vela, operation, case):
                             injected[operation] += 1
                             # Recovered on its own, before a screen capture
                             # could force a frame of its own.
@@ -401,21 +435,33 @@ class DamageFailure(unittest.TestCase):
             self.assertIn("drawing hit a failed region operation", log)
 
     def test_failed_region_operation_while_locking_shows_only_the_lock(self):
-        for operation in self.OPERATIONS:
+        # Full-screen black needs no heap storage. Exercise recovery both
+        # before drawing and after a successful submission of an unsafe frame.
+        for operation, message in (("rotate", "damage lost (out of memory)"),
+                                   ("draw", "drawing hit a failed region operation")):
             with self.subTest(operation=operation):
-                with self.start(lock_hold_ms=10000) as vela:
-                    vela.open_window(800, 600)
-                    self.arm(vela, operation, 0, 1)
-                    vela.command("lock")
-                    vela.wait_for_log("vela-testlock: locked")
-                    time.sleep(0.2 * TIME_SCALE)
-                    self.disarm(vela)
-                    image = vela.pixels()
-                    lock_color = (16, 32, 64)  # what vela-testlock paints
-                    for y in range(0, image.height, 16):
-                        for x in range(0, image.width, 16):
-                            self.assertEqual(image.at(x, y), lock_color, (x, y))
-                    self.assert_matches_full_redraw(vela, f"lock after {operation}")
+                self.check_lock_recovery(operation, message)
+
+    def check_lock_recovery(self, operation, message):
+        with self.start(lock_hold_ms=10000) as vela:
+            vela.open_window(800, 600)
+            time.sleep(0.5 * TIME_SCALE)
+            self.arm(vela, operation, 0, 1)
+            vela.command("lock")
+            vela.wait_for_log("vela-testlock: locked")
+            self.assertTrue(self.disarm(vela, operation, 1))
+            log = vela.log_text()
+            injected = log.index(f"region-fail: injected {operation} failure")
+            self.assertLess(log.index("Screen locked"), injected)
+            self.assertLess(log.index(message, injected), log.index("vela-testlock: locked"))
+            self.assertNotIn("unsafe frame reported to the lock", log)
+            time.sleep(0.2 * TIME_SCALE)
+            image = vela.pixels()
+            lock_color = (16, 32, 64)  # what vela-testlock paints
+            for y in range(0, image.height, 16):
+                for x in range(0, image.width, 16):
+                    self.assertEqual(image.at(x, y), lock_color, (x, y))
+            self.assert_matches_full_redraw(vela, f"lock after {operation}")
 
 
 class ConfigurationRead(unittest.TestCase):
@@ -694,7 +740,140 @@ class Shell(unittest.TestCase):
         self.assertNotIn("restarting it", log)
 
 
+def boot_id():
+    with open("/proc/sys/kernel/random/boot_id") as boot:
+        return boot.read().strip().replace("-", "")
+
+
+class PostCrashRecord(unittest.TestCase):
+    """What a failure Vela recovered from leaves for the next shell
+    (compositor/src/incident.h, docs/post-crash-notification.md): written
+    before the restart, one per session, gone when the session ends."""
+
+    @staticmethod
+    def path(vela):
+        return os.path.join(vela.env.get("XDG_RUNTIME_DIR", "/tmp"), f"vela-incident-{vela.display}")
+
+    def record(self, vela, timeout=10):
+        deadline = time.monotonic() + timeout * TIME_SCALE
+        while not os.path.exists(self.path(vela)):
+            self.assertLess(time.monotonic(), deadline, "no incident record")
+            time.sleep(0.05)
+        info = os.lstat(self.path(vela))
+        self.assertEqual(info.st_mode & 0o777, 0o600)
+        with open(self.path(vela)) as record:
+            lines = record.read().splitlines()
+        self.assertEqual(lines[0], "vela-incident 1")
+        return dict(line.split("=", 1) for line in lines[1:])
+
+    def test_shell_failure_is_recorded_and_cleared_at_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            once = os.path.join(directory, "crashed")
+            # Killed once, then it stays: Vela recovered.
+            startup = f"sh -c 'if [ ! -e {once} ]; then touch {once}; kill -KILL $$; fi; exec sleep 600'"
+            with Session(startup=startup) as vela:
+                vela.wait_for_log('exited (signal Killed): restarting it')
+                record = self.record(vela)
+                self.assertEqual(record["component"], "shell")
+                self.assertEqual(record["reason"], "signal Killed")
+                self.assertEqual(record["count"], "1")
+                self.assertEqual(record["boot"], boot_id())
+                self.assertRegex(record["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$")
+                self.assertEqual(record["first"], record["time"])
+                # No supervisor, so no vela-session whose log it could name.
+                self.assertEqual(record["session"], "0")
+                path = self.path(vela)
+            # A direct launch: the compositor clears it at the end.
+            self.assertFalse(os.path.exists(path))
+
+    def test_supervised_shell_failure_names_the_supervisor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            once = os.path.join(directory, "crashed")
+            startup = f"sh -c 'if [ ! -e {once} ]; then touch {once}; kill -KILL $$; fi; exec sleep 600'"
+            with Session(supervise=True, startup=startup) as vela:
+                vela.wait_for_log('exited (signal Killed): restarting it')
+                record = self.record(vela)
+                self.assertEqual(record["component"], "shell")
+                # vela-session execs the supervisor: its log names this PID.
+                self.assertEqual(record["session"], str(vela.process.pid))
+
+    def test_a_record_left_on_the_socket_is_cleared_when_a_session_starts(self):
+        # A session killed before cleaning up left records; a private
+        # runtime directory, so no real session's record is touched.
+        for supervise in (False, True):
+            with self.subTest(supervise=supervise), tempfile.TemporaryDirectory() as runtime:
+                os.chmod(runtime, 0o700)
+                stale = "vela-incident 1\nid=" + "ab" * 16 + "\ncomponent=shell\nreason=code 1\n"
+                for n in range(10):
+                    for suffix in ("", ".taken"):
+                        path = os.path.join(runtime, f"vela-incident-wayland-{n}{suffix}")
+                        with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w") as record:
+                            record.write(stale)
+                with Session(supervise=supervise, env={"XDG_RUNTIME_DIR": runtime}) as vela:
+                    own = os.path.join(runtime, f"vela-incident-{vela.display}")
+                    self.assertFalse(os.path.exists(own))
+                    self.assertFalse(os.path.exists(own + ".taken"))
+                    # Other sockets' records are theirs.
+                    others = [n for n in os.listdir(runtime) if n.startswith("vela-incident-")]
+                    self.assertEqual(len(others), 18)
+
+    def test_repeated_failures_make_one_record(self):
+        with Session(startup="sh -c 'exit 3'") as vela:
+            vela.wait_for_log("keeps exiting (code 3): not restarting it")
+            record = self.record(vela)
+            # Three exits, two restarts: the last isn't followed by a shell
+            # that could tell it.
+            self.assertEqual(record["count"], "2")
+            self.assertEqual(record["reason"], "code 3")
+
+    def test_clean_exit_records_nothing(self):
+        with Session(startup="sh -c 'exit 0'") as vela:
+            vela.wait_for_log('exited (code 0)')
+            time.sleep(0.5)
+            self.assertFalse(os.path.exists(self.path(vela)))
+
+    def test_compositor_failure_is_recorded_and_sign_out_clears_it(self):
+        with Session(supervise=True) as vela:
+            first = child_compositor(vela.process.pid)
+            self.assertIsNotNone(first)
+            os.kill(first, signal.SIGKILL)
+            vela.wait_for_log("vela-supervise: restarting it")
+            record = self.record(vela)
+            self.assertEqual(record["component"], "compositor")
+            self.assertEqual(record["reason"], "signal Killed")
+            self.assertEqual(record["session"], str(vela.process.pid))
+            vela.wait_for(lambda s: s["outputs"], timeout=15, reconnect=True)
+            second = child_compositor(vela.process.pid)
+            self.assertNotIn(second, (None, first))
+            path = self.path(vela)
+            os.kill(second, signal.SIGTERM) # "Sign out"
+            self.assertEqual(vela.process.wait(timeout=20), 0)
+            self.assertFalse(os.path.exists(path))
+
+
 class CommandSocket(unittest.TestCase):
+    def test_invalid_line_is_discarded_and_the_next_question_survives(self):
+        with Session() as vela, socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(5)
+            client.connect(vela.socket_path)
+            client.sendall(b"modifiers\x00modifiers\naccessibility\n")
+            with client.makefile("rb") as replies:
+                self.assertIn(b'"nightLight"', replies.readline())
+
+    def test_pipelined_replies_survive_backpressure_and_half_close(self):
+        with Session() as vela, socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(10)
+            client.connect(vela.socket_path)
+            count = 512
+            client.sendall(b"state\nmodifiers\n" * count)
+            client.shutdown(socket.SHUT_WR)
+            time.sleep(0.1)
+            with client.makefile("rb") as replies:
+                for _ in range(count):
+                    self.assertIn("outputs", json.loads(replies.readline()))
+                    self.assertEqual(replies.readline(), b"0\n")
+                self.assertEqual(replies.readline(), b"")
+
     def test_client_that_hangs_up_before_the_reply_does_not_kill_the_session(self):
         # A large reply ("state" with windows) to clients that reset the
         # connection at once: writing to them must not raise SIGPIPE.
@@ -707,6 +886,28 @@ class CommandSocket(unittest.TestCase):
                     client.connect(vela.socket_path)
                     client.sendall(b"state\n")
             self.assertEqual(len(vela.state().windows), 20)
+
+
+class DmabufDiagnostics(unittest.TestCase):
+    """PR 19's opt-in trace, plus the real Vulkan export/import path."""
+
+    def test_vulkan_export_renders_and_can_be_captured(self):
+        with Session(size="640x480@60", env={"VELA_ALLOCATOR": "vulkan", "VELA_DEBUG_DMABUF": "1"}) as vela:
+            vela.wait_for_log("Output buffer allocator: Vulkan DMA-BUF export")
+            vela.wait_for_log("DMABUF trace: after initial wlr_output_commit_state")
+            vela.wait_for_log("DMABUF trace: Vulkan export plane=")
+            vela.wait_for_log("DMABUF trace: render target ready")
+            wallpaper = subprocess.Popen([tool("vela-panel"), "wallpaper", "--color", "804020"], env=vela.client_env)
+            vela.clients.append(wallpaper)
+            vela.open_window(200, 150)
+            vela.wait_for_log("DMABUF trace: after frame wlr_output_commit_state")
+            vela.wait_for(lambda _: vela.pixels().at(10, 10) == (128, 64, 32),
+                          what="Vulkan-exported output pixels", read_state=False)
+
+    def test_trace_off_by_default(self):
+        with Session(size="640x480@60", env={"VELA_DEBUG_DMABUF": "0"}) as vela:
+            vela.open_window()
+            self.assertNotIn("DMABUF trace:", vela.log_text())
 
 
 class Supervisor(unittest.TestCase):
@@ -768,15 +969,61 @@ class Supervisor(unittest.TestCase):
                     self.assertNotIn("the compositor crashed", log)
                     self.assertNotIn("restarting it", log)
 
+    def test_logout_refuses_reconnect_before_disconnect_even_if_cleanup_crashes(self):
+        options, setenv, _ = self._libc_failures()
+        trigger = os.path.join(os.path.dirname(setenv), "before-disconnect")
+        with Session(supervise=True, expected_exit=1, **options) as vela:
+            vela.open_window()
+            pid = child_compositor(vela.process.pid)
+            self.assertIsNotNone(pid)
+            path = os.path.join(vela.env["XDG_RUNTIME_DIR"], vela.display)
+            with open(trigger, "w"):
+                pass
+            vela.command("logout")
+
+            def stopped(_):
+                with open(f"/proc/{pid}/stat") as stat:
+                    return stat.read().rsplit(")", 1)[1].split()[0] == "T"
+
+            vela.wait_for(stopped, read_state=False, what="about to disconnect clients")
+            try:
+                self.assertIsNone(vela.clients[0].poll())
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.settimeout(2 * TIME_SCALE)
+                    with self.assertRaises(ConnectionRefusedError):
+                        client.connect(path)
+            finally:
+                os.unlink(trigger)
+                os.kill(pid, signal.SIGKILL)
+            self.assertEqual(vela.process.wait(timeout=10 * TIME_SCALE), 1)
+            self.assertNotIn("restarting it", vela.log_text())
+
     def test_restart_after_crash(self):
-        with Session(supervise=True) as vela:
+        with Session(supervise=True) as vela, socket.socket(socket.AF_UNIX) as reconnect:
+            vela.open_window()
             first = child_compositor(vela.process.pid)
             self.assertIsNotNone(first)
-            os.kill(first, signal.SIGSEGV)
+            # Reconnect while there is no compositor. The replacement must
+            # actually serve this queued connection on the original listener.
+            vela.process.send_signal(signal.SIGSTOP)
+            try:
+                vela.wait_for(lambda _: os.waitid(os.P_PID, vela.process.pid, os.WSTOPPED | os.WNOHANG),
+                              read_state=False, what="supervisor stopped")
+                os.kill(first, signal.SIGSEGV)
+                vela.clients[0].wait(timeout=10 * TIME_SCALE)
+                reconnect.settimeout(2 * TIME_SCALE)
+                reconnect.connect(os.path.join(vela.env["XDG_RUNTIME_DIR"], vela.display))
+            finally:
+                vela.process.send_signal(signal.SIGCONT)
             vela.wait_for_log("restarted after a crash")
-            second = vela.wait_for(lambda s: child_compositor(vela.process.pid) not in (None, first),
-                                   read_state=False, what="a new compositor")
-            vela.wait_for(lambda s: s["outputs"], what="the new compositor responds")
+            vela.wait_for(lambda s: child_compositor(vela.process.pid) not in (None, first),
+                          read_state=False, what="a new compositor")
+            vela.wait_for(lambda s: s["outputs"], what="the new compositor responds", reconnect=True)
+            reconnect.setblocking(True)
+            fd = reconnect.fileno()
+            outputs = subprocess.check_output([tool("vela-randr")], pass_fds=(fd,), timeout=5 * TIME_SCALE,
+                                              env=dict(vela.client_env, WAYLAND_SOCKET=str(fd)))
+            self.assertIn(b"HEADLESS-1", outputs)
 
     def test_unwritable_lock_marker_ends_session_without_restart(self):
         # Replacing a non-empty directory with the marker must fail.
@@ -831,7 +1078,7 @@ class Supervisor(unittest.TestCase):
             os.kill(second, signal.SIGSEGV)
             vela.wait_for(lambda s: child_compositor(vela.process.pid) not in (None, second),
                           read_state=False, what="a third compositor")
-            vela.wait_for(lambda s: s["outputs"], what="the third compositor responds")
+            vela.wait_for(lambda s: s["outputs"], what="the third compositor responds", reconnect=True)
             self.assertFalse(vela.state()["locked"])
             self.assertEqual(vela.log_text().count("restarting locked"), 1)
 

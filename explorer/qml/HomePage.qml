@@ -4,16 +4,18 @@
 import QtQuick
 import Vela.Controls
 
-// Explorer's Home, like Windows 11: the Quick access folders as tiles, then
-// Favorite files and recently used ones.
+// Explorer's Home view: Quick access folder tiles, Favorite files and
+// recently used files.
 Flickable {
     id: page
     property var tab
     contentHeight: column.height + 32
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    readonly property var recent: Places.recentFiles(40)
+    WheelScroll {}
+    readonly property var recent: Places.recent
     property var favorites: Places.favorites
+    Component.onCompleted: Places.refreshRecent()
     Connections {
         target: Places
         function onFavoritesChanged() { page.favorites = Places.favorites }
@@ -26,14 +28,14 @@ Flickable {
         width: column.width
         height: 32
         radius: Theme.radius
-        color: rowMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
-        Image {
+        color: rowMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
+        Accessible.role: Accessible.ListItem
+        Accessible.name: row.modelData.name
+        Icon {
             x: 8
             anchors.verticalCenter: parent.verticalCenter
-            width: 16
-            height: 16
-            source: "image://fileicon/" + encodeURIComponent(row.modelData.icon)
-            sourceSize: Qt.size(width, height)
+            size: 16
+            source: Theme.fileIcons + encodeURIComponent(row.modelData.icon)
         }
         Text {
             x: 34
@@ -48,7 +50,7 @@ Flickable {
             x: parent.width * 0.42
             width: 150
             anchors.verticalCenter: parent.verticalCenter
-            text: Qt.formatDateTime(row.modelData.modified, "dd/MM/yyyy HH:mm")
+            text: Qt.formatDateTime(row.modelData.modified, Dates.numericTime)
             color: Theme.textSecondary
             font.pixelSize: Theme.fontCaption + 1
         }
@@ -73,15 +75,15 @@ Flickable {
                     const path = row.modelData.path
                     const favorite = Places.isFavorite(path)
                     page.tab.menus.open([
-                        { text: qsTr("&Open"), icon: "document-open", action: () => Ops.open([path]) },
-                        { text: qsTr("Open file &location"), icon: "folder-open", action: () => page.tab.navigate(row.modelData.location, path) },
+                        { key: "file.open", text: qsTr("&Open"), icon: "document-open", action: () => Ops.open([path]) },
+                        { key: "file.location", text: qsTr("Open file &location"), icon: "folder-open-symbolic", action: () => page.tab.navigate(row.modelData.location, path) },
                         { separator: true },
                         favorite
-                            ? { text: qsTr("Remove from &Favorites"), icon: "starred-symbolic", action: () => Places.setFavorite(path, false) }
-                            : { text: qsTr("Add to &Favorites"), icon: "starred-symbolic", action: () => Places.setFavorite(path, true) },
-                        { text: qsTr("&Share"), icon: "document-share", action: () => Ops.share([path]) },
-                        { text: qsTr("Copy as &path"), icon: "edit-copy-path", action: () => Ops.copyAsPath([path]) },
-                        { text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([path]) }
+                            ? { key: "file.favorite", text: qsTr("Remove from &Favorites"), icon: "starred-symbolic", action: () => Places.setFavorite(path, false) }
+                            : { key: "file.favorite", text: qsTr("Add to &Favorites"), icon: "starred-symbolic", action: () => Places.setFavorite(path, true) },
+                        { key: "file.share", text: qsTr("&Share"), icon: "document-share", action: () => Ops.share([path]) },
+                        { key: "file.copyPath", text: qsTr("Copy as &path"), icon: "edit-copy-path", action: () => Ops.copyAsPath([path]) },
+                        { key: "file.properties", text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([path]) }
                     ], p.x, p.y)
                 }
             }
@@ -113,14 +115,14 @@ Flickable {
                     width: 220
                     height: 64
                     radius: Theme.radius
-                    color: tileMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
-                    Image {
+                    color: tileMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: tile.modelData.name
+                    Icon {
                         x: 10
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 40
-                        height: 40
-                        source: "image://fileicon/" + encodeURIComponent(tile.modelData.icon)
-                        sourceSize: Qt.size(width, height)
+                        size: 40
+                        source: Theme.fileIcons + encodeURIComponent(tile.modelData.icon)
                     }
                     Column {
                         x: 60
@@ -165,8 +167,9 @@ Flickable {
                         anchors.fill: parent
                         onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
                         onDropped: drop => {
-                            Ops.drop(drop.urls.map(u => u.toString()), tile.modelData.path, 0)
-                            drop.accept(Qt.MoveAction)
+                            const act = Ops.dropActionFromModifiers()
+                            Ops.drop(drop.urls.map(u => u.toString()), tile.modelData.path, act)
+                            drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                         }
                     }
                 }
