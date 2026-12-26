@@ -55,6 +55,7 @@
 #include "launcherentry.h"
 #include "transfermonitor.h"
 #include "tray.h"
+#include "touchscreenwatch.h"
 #include "wallpaperprovider.h"
 #include "screensharing.h"
 #include "screenwindows.h"
@@ -596,6 +597,8 @@ int main(int argc, char* argv[])
         &config, &Config::startHiddenChanged, &apps, [&apps, &config] { apps.setHidden(config.startHidden()); });
     apps.reload();
     SearchResults results(&apps); // Start's search (docs/start-menu.md §4.3)
+    TouchscreenWatch touchscreen;
+    QObject::connect(&touchscreen, &TouchscreenWatch::availableChanged, &results, &SearchResults::setHasTouchscreen);
     resultsModel = &results;
 
     ShellController shell;
@@ -940,6 +943,9 @@ int main(int argc, char* argv[])
             startMenu = window;
         } else if (qstrcmp(panel.qml, "NotificationPopups") == 0) {
             notificationPopups = window;
+        }
+        if (window == notificationPopups || qstrcmp(panel.qml, "NotificationCenter") == 0) {
+            notificationActivation.watch(window, window == notificationPopups);
         }
     }
     placeStartMenu(startMenu, config.taskbarAlignment(), config.taskbarPosition(), style->theme(), style->light());

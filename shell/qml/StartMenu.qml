@@ -369,10 +369,10 @@ Window {
         value: root.screen ? root.screen.name : ""
     }
 
-    function open() {
+    function open(target) {
         // A second Super can reopen the menu while it is still closing: it
         // turns back from where it is, as it was.
-        if (!motion.closing) {
+        if (!motion.closing || !Menus.onScreen(root, target)) {
             powerButton.menuOpen = false
             Results.query = ""
             search.text = ""
@@ -381,7 +381,7 @@ Window {
                 Apps.letter = ""
             }
             resetSelection()
-            Menus.placeOnTargetScreen(root) // the output of the taskbar it opens from
+            Menus.placeOnTargetScreen(root, target)
             Apps.startOpened() // "New" lasts a few openings (§5.6)
             Power.refresh() // asked again, asynchronously (§7.1)
         }
@@ -397,7 +397,7 @@ Window {
             return
         }
         Shell.startMenuOpen = false
-        motion.close()
+        motion.close(!visible)
     }
 
     function launch(row) {
@@ -677,10 +677,11 @@ Window {
     Connections {
         target: Shell
         function onToggleStartRequested() {
-            if (motion.opened) {
+            const target = Menus.targetScreen()
+            if (motion.opened && Menus.onScreen(root, target)) {
                 root.close()
             } else {
-                root.open()
+                root.open(target)
             }
         }
     }
@@ -708,6 +709,9 @@ Window {
         }
     }
 
+    // Removing a display can hide the layer without a focus change.
+    // Reset the toggle so one swipe reopens it on the remaining display.
+    onVisibleChanged: if (!visible && motion.opened) close()
     onActiveChanged: {
         if (!active && visible && !Menus.isOpen) {
             close()
@@ -879,7 +883,7 @@ Window {
                     letterClickable: root.letterByListLetter && (Apps.letter === "" || root.letterClickAgain)
                     onLetterClicked: root.chooseLetter(Apps.letter === "" ? appRow.letter : "")
                     onLauncherDropped: root.launcherCopied()
-                    onClicked: root.launch(index)
+                    onActivated: root.launch(index)
                     onContextRequested: (x, y) => root.openAppMenu(appRow, x, y, appRow.appId, false)
                 }
 
@@ -1135,7 +1139,7 @@ Window {
                     styleVariant: root.expressive ? "expressive" : ""
                     current: root.part === "results" && ListView.isCurrentItem
                     launcherUrl: kind === "app" ? Apps.desktopUrl(resultId) : ""
-                    onClicked: root.activateResult(index)
+                    onActivated: root.activateResult(index)
                     onLauncherDropped: root.close()
                     onContextRequested: (x, y) => {
                         if (kind === "app") {

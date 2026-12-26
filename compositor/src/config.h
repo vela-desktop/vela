@@ -49,6 +49,14 @@
 //   touch-hold-time=500      300-2000 ms
 //   touch-double-tap-time=500  200-1500 ms
 //   touch-tolerance=8        4-32 logical px a tap or hold may move
+//   touch-indicator=no       show each contact except on the lock screen
+//   touchscreen-edge-right=notifications
+//   touchscreen-edge-left=task-view
+//   touchscreen-edge-bottom=start
+//   touchscreen-edge-top=no
+//   touchscreen-edge-fullscreen=tab  tab, yes or no
+//   touchscreen-three-fingers=app    app, desktop or no
+//   touchscreen-four-fingers=desktop
 //   language=                catalog code or empty (like the system)
 //   polkit-agent=yes         start Vela's polkit agent (docs/polkit-agent.md)
 //   brightness=yes           drive the monitors' brightness (docs/brightness.md)

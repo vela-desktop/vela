@@ -659,7 +659,10 @@ static void run_command(struct vela_server *server, const char *line, const stru
             vela_switcher_pick(server, command->data.index);
         }
         break;
-    case VELA_CMD_TEST_SHELL: vela_capture_watch_test_shell(server->capture_watch, command->data.text); break;
+    case VELA_CMD_TEST_SHELL:
+        vela_capture_watch_test_shell(server->capture_watch, command->data.text);
+        vela_layers_identify_shell(server);
+        break;
     case VELA_CMD_TEST_OUTPUT: vela_test_output_command(server, command->data.text); break;
     case VELA_CMD_TEST_TITLE_LINE_BOX:
         // For tests: titles drawn from now on keep only their line box and a

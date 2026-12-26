@@ -42,7 +42,7 @@ Item {
         }
         radius: Styles.taskbar.corner(8, Theme.radius)
         color: mouse.pressed ? Theme.subtlePressed
-            : mouse.containsMouse || root.highlighted ? Theme.subtleHover : Theme.subtleRest
+            : mouse.pointing || root.highlighted ? Theme.subtleHover : Theme.subtleRest
     }
     Icon {
         anchors.centerIn: parent
@@ -63,10 +63,8 @@ Item {
             topMargin: root.vertical ? 4 : root.inset + 4
         }
     }
-    MouseArea {
+    TaskbarArea {
         id: mouse
-        anchors.fill: parent
-        hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
         property point pressPoint
         property real dragX: 0
@@ -84,7 +82,7 @@ Item {
             const p = mapToItem(null, event.x, event.y)
             dragX = p.x - pressPoint.x
             dragY = p.y - pressPoint.y
-            if (!dragging && Math.hypot(dragX, dragY) > 8) {
+            if (!dragging && Math.hypot(dragX, dragY) > (touch.touching ? touch.tolerance : 8)) {
                 dragging = true
                 root.clearTooltip()
             }
@@ -103,15 +101,15 @@ Item {
             dragging = false
         }
         onClicked: event => {
-            if (dragged) {
+            if (dragged || (touch.touching && touch.moved)) {
                 dragged = false
                 return
             }
-            root.invoked(event.button)
+            root.invoked(touch.held() ? Qt.RightButton : event.button)
         }
         onWheel: event => Tray.scroll(root.entry.row, event.angleDelta.y)
-        onContainsMouseChanged: {
-            if (containsMouse && root.entry.title !== "") delay.restart()
+        onPointingChanged: {
+            if (pointing && root.entry.title !== "") delay.restart()
             else root.clearTooltip()
         }
     }

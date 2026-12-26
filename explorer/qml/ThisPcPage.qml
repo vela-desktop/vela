@@ -65,11 +65,14 @@ Flickable {
                         font.pixelSize: Theme.fontBody
                         elide: Text.ElideRight
                     }
-                    MouseArea {
+                    OpenArea {
                         id: folderMouse
                         anchors.fill: parent
-                        hoverEnabled: true
-                        onDoubleClicked: page.tab.navigate(folder.modelData.path)
+                        itemKey: folder.modelData.path
+                        touch: folderTouch
+                        TouchPress { id: folderTouch }
+                        acceptedButtons: Qt.LeftButton
+                        onActivated: page.tab.navigate(folder.modelData.path)
                     }
                 }
             }
@@ -146,28 +149,26 @@ Flickable {
                             font.pixelSize: Theme.fontCaption
                         }
                     }
-                    MouseArea {
+                    OpenArea {
                         id: driveMouse
                         anchors.fill: parent
-                        hoverEnabled: true
-                        acceptedButtons: Qt.LeftButton | Qt.RightButton
-                        onDoubleClicked: drive.open()
-                        onClicked: mouse => {
-                            if (mouse.button === Qt.RightButton) {
-                                const p = mapToItem(null, mouse.x, mouse.y)
-                                const d = drive.modelData
-                                const entries = [{ text: qsTr("&Open"), icon: "document-open", action: () => drive.open() }]
-                                if (drive.mounted) {
-                                    entries.push(
-                                        { text: qsTr("Open in new &tab"), icon: "tab-new", action: () => page.tab.openInNewTab(d.path) },
-                                        { separator: true },
-                                        { text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(d.path) })
-                                    if (d.removable) entries.push({ text: qsTr("E&ject"), icon: "media-eject", action: () => Places.eject(d.device) })
-                                    entries.push({ separator: true },
-                                        { text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([d.path]) })
-                                }
-                                page.tab.menus.open(entries, p.x, p.y)
+                        itemKey: drive.mounted ? drive.modelData.path : drive.modelData.volume
+                        touch: driveTouch
+                        TouchPress { id: driveTouch }
+                        onActivated: drive.open()
+                        onContextRequested: p => {
+                            const d = drive.modelData
+                            const entries = [{ text: qsTr("&Open"), icon: "document-open", action: () => drive.open() }]
+                            if (drive.mounted) {
+                                entries.push(
+                                    { text: qsTr("Open in new &tab"), icon: "tab-new", action: () => page.tab.openInNewTab(d.path) },
+                                    { separator: true },
+                                    { text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(d.path) })
+                                if (d.removable) entries.push({ text: qsTr("E&ject"), icon: "media-eject", action: () => Places.eject(d.device) })
+                                entries.push({ separator: true },
+                                    { text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([d.path]) })
                             }
+                            page.tab.menus.open(entries, p.x, p.y)
                         }
                     }
                 }

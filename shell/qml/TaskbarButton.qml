@@ -13,7 +13,8 @@ Item {
     id: root
 
     property string tooltip: ""
-    readonly property bool hovered: mouse.containsMouse
+    readonly property bool touching: mouse.touch.touching
+    readonly property bool hovered: mouse.pointing
     property bool active: false
     property string shortcutNumber: ""
     property string countBadge: ""
@@ -67,7 +68,7 @@ Item {
     Fill {
         anchors.fill: parent
         radius: root.style.buttonRadius
-        color: root.needsAttention && root.attentionLit ? Theme.attention : mouse.pressed ? Theme.subtlePressed : mouse.containsMouse || root.active || root.dropHighlighted ? Theme.subtleHover : Theme.subtleRest
+        color: root.needsAttention && root.attentionLit ? Theme.attention : mouse.pressed ? Theme.subtlePressed : root.hovered || root.active || root.dropHighlighted ? Theme.subtleHover : Theme.subtleRest
     }
 
     Item {
@@ -178,10 +179,8 @@ Item {
         }
     }
 
-    MouseArea {
+    TaskbarArea {
         id: mouse
-        anchors.fill: parent
-        hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         property real pressX: 0 // along the bar
         property real dragX: 0
@@ -200,7 +199,7 @@ Item {
         onPositionChanged: mouse => {
             if (!pressed || !root.draggable || !(pressedButtons & Qt.LeftButton)) return
             dragX = alongOf(mouse) - pressX
-            if (!dragging && Math.abs(dragX) > 8) dragging = true
+            if (!dragging && Math.abs(dragX) > (touch.touching ? touch.tolerance : 8)) dragging = true
         }
         onReleased: mouse => {
             if (dragging) {
@@ -209,15 +208,19 @@ Item {
                 root.dropped(dragX)
             }
         }
+        onCanceled: {
+            dragging = false
+            dragX = 0
+        }
         onWheel: wheel => root.wheeled(wheel.angleDelta.y)
         onClicked: mouse => {
-            if (dragged) {
+            if (dragged || (touch.touching && touch.moved)) {
                 dragged = false
                 return
             }
             if (mouse.button === Qt.MiddleButton) {
                 root.middleClicked()
-            } else if (mouse.button === Qt.RightButton) {
+            } else if (mouse.button === Qt.RightButton || touch.held()) {
                 root.rightClicked(mouse.modifiers & Qt.ShiftModifier)
             } else {
                 root.clicked()

@@ -81,6 +81,23 @@ Item {
             compare(label.textFormat, Text.PlainText)
         }
 
+        function test_flick_between_paired_devices() {
+            Bluetooth.devices = Array.from({ length: 14 }, (_, i) =>
+                Bluetooth.device(i + 1, { name: "Device " + i, paired: true }))
+            tryVerify(() => list.contentHeight > 700)
+            const f = touchEvent(list)
+            f.press(0, list, 95, 285).commit()
+            for (const y of [265, 222, 181, 135, 80]) {
+                wait(18)
+                f.move(0, list, 95, y).commit()
+            }
+            f.release(0, list, 95, 70).commit()
+            tryVerify(() => list.contentY > list.originY + 100)
+            list.cancelFlick()
+            compare(list.expanded, "")
+            list.contentY = list.originY
+        }
+
         function test_a_click_opens_one() {
             compare(list.finalHeight, 52 * 2 + 2)
             mouseClick(row("Mouse"), 20, 20)

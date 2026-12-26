@@ -157,7 +157,7 @@ Item {
         highlightFollowsCurrentItem: false
         rightMargin: 8
         bottomMargin: 24
-        interactive: false // dragging selects; scrolling is by wheel and scroll bar
+        interactive: false // TouchScroll handles fingers, mouse drags select
         WheelScroll {
             area: view
             zooms: true
@@ -230,6 +230,8 @@ Item {
                 }
             }
             onPressed: mouse => {
+                if (touchScroll.touch.touching)
+                    return
                 view.tab.focusView()
                 start = Qt.point(mouse.x, mouse.y + list.contentY)
                 lastX = mouse.x
@@ -241,7 +243,7 @@ Item {
                 }
             }
             onPositionChanged: mouse => {
-                if (!(mouse.buttons & Qt.LeftButton)) return
+                if (touchScroll.touch.touching || !(mouse.buttons & Qt.LeftButton)) return
                 lastX = mouse.x
                 lastY = mouse.y
                 const y = mouse.y + list.contentY
@@ -252,7 +254,15 @@ Item {
             onReleased: { banding = false; band.width = 0 }
             onCanceled: { banding = false; band.width = 0 }
             onClicked: mouse => {
-                if (mouse.button === Qt.RightButton) {
+                touchScroll.touch.previousTap = null
+                if (touchScroll.touch.touching) {
+                    if (touchScroll.stopping || touchScroll.touch.moved)
+                        return
+                    view.tab.focusView()
+                    if (!touchScroll.touch.held())
+                        view.model.clearSelection()
+                }
+                if (mouse.button === Qt.RightButton || touchScroll.touch.held()) {
                     const p = mapToItem(null, mouse.x, mouse.y)
                     view.tab.backgroundMenu(p.x, p.y)
                 }
@@ -343,7 +353,7 @@ Item {
                     required property int index
                     x: view.columnX(index + 1) + 8
                     width: view.columnWidth(modelData.key) - 16
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
                     text: modelData.key === 1 ? row.modifiedText : modelData.key === 2 ? row.type
                         : modelData.key === 3 ? row.sizeText
                         : view.tab.isTrash ? row.originalLocation : row.location
@@ -354,37 +364,13 @@ Item {
                 }
             }
 
-            // Dragging toward other apps (or another folder): the selected
-            // files.
-            Item {
-                id: proxy
-                Drag.active: rowMouse.drag.active
-                Drag.dragType: Drag.Automatic
-                Drag.supportedActions: Qt.CopyAction | Qt.MoveAction | Qt.LinkAction
-                Drag.proposedAction: Qt.MoveAction
-                Drag.mimeData: ({ "text/uri-list": view.tab.dragUrls(row.index).join("\r\n") })
-                Drag.imageSource: Theme.fileIcons + encodeURIComponent(row.iconName)
-                Drag.imageSourceSize: Qt.size(32, 32)
-            }
-            MouseArea {
+            FileItemArea {
                 id: rowMouse
                 anchors.fill: parent
-                hoverEnabled: true
-                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-                drag.target: proxy
-                drag.threshold: 8
-                onPressed: mouse => view.tab.pressItem(row.index, mouse.button, mouse.modifiers)
-                onReleased: mouse => { proxy.x = 0; proxy.y = 0; view.tab.releaseItem(row.index, mouse.button, mouse.modifiers) }
-                onCanceled: { proxy.x = 0; proxy.y = 0 }
-                onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) view.tab.activate(row.index) }
-                onClicked: mouse => {
-                    if (mouse.button === Qt.RightButton) {
-                        const p = mapToItem(null, mouse.x, mouse.y)
-                        view.tab.itemMenu(row.index, p.x, p.y)
-                    } else if (mouse.button === Qt.MiddleButton && row.isDir) {
-                        view.tab.openInNewTab(row.path)
-                    }
-                }
+                tab: view.tab
+                entry: row
+                scroll: touchScroll
+                dragIconSize: 32
             }
             // Folders accept dragged files (even when selected, unless the drag contains this folder itself).
             DropArea {
@@ -423,6 +409,11 @@ Item {
         }
     }
 
+    TouchScroll {
+        id: touchScroll
+        view: list
+        onSideways: distance => view.scrollHorizontalBy(distance)
+    }
     ScrollBar {
         id: scrollBar
         flickable: list

@@ -272,7 +272,7 @@ void vela_workspaces_json(struct vela_server *server, struct vela_buffer *out)
     vela_buffer_append(out, "]}");
 }
 
-void vela_workspaces_announce(struct vela_server *server)
+static void announce_on(struct vela_server *server, struct vela_output *output)
 {
     if (!server->workspaces) {
         return;
@@ -290,8 +290,13 @@ void vela_workspaces_announce(struct vela_server *server)
     struct vela_buffer line = { 0 };
     vela_buffer_append(&line, "workspaces ");
     vela_workspaces_json(server, &line);
-    vela_shell_send(server, vela_buffer_text(&line));
+    vela_shell_send_to(server, output, vela_buffer_text(&line));
     vela_buffer_finish(&line);
+}
+
+void vela_workspaces_announce(struct vela_server *server)
+{
+    announce_on(server, NULL);
 }
 
 // ---------------------------------------------------------------- windows --
@@ -347,6 +352,11 @@ static bool is_outgoing(const struct vela_workspaces *ws, const struct vela_view
 // ---------------------------------------------------------------- switch --
 
 void vela_workspaces_switch(struct vela_server *server, int index, bool refocus_after)
+{
+    vela_workspaces_switch_on(server, index, refocus_after, NULL);
+}
+
+void vela_workspaces_switch_on(struct vela_server *server, int index, bool refocus_after, struct vela_output *output)
 {
     struct vela_workspaces *ws = server->workspaces;
     if (index < 0 || index >= ws->count || index == ws->current || server->locked) {
@@ -407,7 +417,7 @@ void vela_workspaces_switch(struct vela_server *server, int index, bool refocus_
         }
     }
     wlr_log(WLR_INFO, "Desktop %d of %d", index + 1, ws->count);
-    vela_workspaces_announce(server);
+    announce_on(server, output);
 }
 
 bool vela_workspaces_tick(struct vela_server *server, double now_ms, double wall_ms)

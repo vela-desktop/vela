@@ -4,10 +4,12 @@
 #ifndef VELA_ACTIVATION_H
 #define VELA_ACTIVATION_H
 
+#include <stdint.h>
 #include <sys/types.h>
 
 struct vela_server;
 struct vela_view;
+struct wlr_surface;
 
 // App-initiated activation is separate from explicit taskbar/click/Alt+Tab
 // focus. Wayland needs a token issued to the foreground surface, or to the
@@ -22,5 +24,9 @@ void vela_activation_request_x11(struct vela_view *view);
 // replaces an unused one: the last click counts.
 #define VELA_ACTIVATION_GRANT_MS 2000
 void vela_activation_grant_x11(struct vela_server *server, pid_t pid);
+// A native touch can activate from a panel without moving the pointer or
+// giving the panel the keyboard. Its client can use the down serial once.
+void vela_activation_grant_touch(struct vela_server *server, struct wlr_surface *surface, uint32_t serial);
+void vela_activation_revoke_touch(struct vela_server *server);
 
 #endif

@@ -29,6 +29,12 @@ Item {
         property bool isFolder: true
         property string location: TestFolder
         property int zoomed: 0
+        property var actions: []
+        function pressItem(row, button, modifiers) { actions.push(["press", row, button]) }
+        function releaseItem(row, button, modifiers) { actions.push(["release", row, button]) }
+        function itemMenu(row, x, y) { actions.push(["menu", row]) }
+        function backgroundMenu(x, y) { actions.push(["background"]) }
+        function activate(row) { actions.push(["open", row]) }
         function zoom(steps) { zoomed += steps }
         function focusView() {}
         function dragUrls(row) { return [] }
@@ -199,6 +205,114 @@ Item {
             tryVerify(() => Math.abs(list.contentY - 400) <= 1, 2000, "contentY=" + list.contentY)
             list.contentY = 0
             details.visible = false
+        }
+
+        function cleanup() {
+            icons.visible = false
+            details.visible = false
+        }
+        function test_touch_items_data() {
+            return [{tag: "icons", view: icons, y: 22}, {tag: "details", view: details, y: 48}]
+        }
+        function startTouch(view) {
+            view.visible = true
+            const list = flickable(view)
+            list.cancelFlick()
+            list.contentY = 0
+            list.forceLayout()
+            waitForRendering(view)
+            fakeTab.actions = []
+            return touchEvent(view)
+        }
+        function test_touch_items(row) {
+            const view = row.view
+            const f = startTouch(view)
+            folder.selectRows([0, 1, 2], false)
+            f.press(0, view, 100, row.y).commit()
+            wait(600)
+            compare(fakeTab.actions, [], "keep the selection until the tap is known")
+            f.release(0, view, 100, row.y).commit()
+            compare(fakeTab.actions, [["press", 0, Qt.RightButton], ["menu", 0]])
+            compare(folder.selectedRows().length, 3)
+            fakeTab.actions = []
+            for (let i = 0; i < 2; ++i) {
+                wait(40)
+                f.press(0, view, 100, row.y).commit()
+                compare(fakeTab.actions.length, 2 * i, "open on the second release")
+                f.release(0, view, 100, row.y).commit()
+            }
+            const tap = [["press", 0, Qt.LeftButton], ["release", 0, Qt.LeftButton]]
+            compare(fakeTab.actions, tap.concat(tap, [["open", 0]]))
+            fakeTab.actions = []
+            wait(30)
+            mouseClick(view, 100, row.y, Qt.RightButton)
+            compare(fakeTab.actions, [["press", 0, Qt.RightButton], ["release", 0, Qt.RightButton], ["menu", 0]])
+            view.visible = false
+        }
+        function test_touch_flick_data() { return test_touch_items_data() }
+        function test_touch_flick(row) {
+            const view = row.view
+            const list = flickable(view)
+            const f = startTouch(view)
+            f.press(0, view, 100, 320).commit()
+            for (let y = 300; y >= 100; y -= 20) {
+                wait(16)
+                f.move(0, view, 100, y).commit()
+            }
+            f.release(0, view, 100, 100).commit()
+            verify(list.contentY > 150)
+            const end = list.contentY
+            tryVerify(() => list.contentY > end + 10, 500, "continue after release")
+            f.press(0, view, 100, 200).commit()
+            f.release(0, view, 100, 200).commit()
+            const stopped = list.contentY
+            wait(70)
+            compare(list.contentY, stopped)
+            compare(fakeTab.actions, [], "stopping a flick must not select or open a file")
+            view.visible = false
+        }
+        function test_touch_sideways() {
+            const f = startTouch(details)
+            const width = details.nameWidth
+            details.setColumnWidth(0, 500)
+            f.press(0, details, 320, 128).commit()
+            for (let x = 300; x >= 100; x -= 20)
+                f.move(0, details, x, 128).commit()
+            f.release(0, details, 100, 128).commit()
+            verify(details.horizontalOffset > 150)
+            compare(flickable(details).contentY, 0)
+            compare(fakeTab.actions, [])
+            details.horizontalOffset = 0
+            details.setColumnWidth(0, width)
+            details.visible = false
+        }
+        function test_touch_empty() {
+            const f = startTouch(icons)
+            folder.selectRows([0, 1, 2], false)
+            f.press(0, icons, 280, 180).commit()
+            f.move(0, icons, 280, 160).commit()
+            f.move(0, icons, 280, 80).commit()
+            f.release(0, icons, 280, 80).commit()
+            verify(flickable(icons).contentY > 50)
+            compare(folder.selectedRows().length, 3)
+            flickable(icons).cancelFlick()
+            wait(40)
+            f.press(0, icons, 280, 180).commit()
+            wait(600)
+            f.release(0, icons, 280, 180).commit()
+            compare(fakeTab.actions, [["background"]])
+            wait(30)
+            f.press(0, icons, 280, 180).commit()
+            f.release(0, icons, 280, 180).commit()
+            compare(folder.selectedRows().length, 0)
+            // The very same gap still starts a mouse selection band.
+            flickable(icons).contentY = 0
+            wait(40)
+            mousePress(icons, 280, 20)
+            mouseMove(icons, 80, 80)
+            mouseRelease(icons, 80, 80)
+            compare(folder.selectedRows().length, 3)
+            icons.visible = false
         }
 
         // Over the files, and over the header: 72 pixels a notch.

@@ -11,6 +11,7 @@
 #include "server.h"
 #include "snap.h"
 #include "switcher.h"
+#include "touch.h"
 #include "view.h"
 #include "workspace.h"
 
@@ -257,6 +258,9 @@ void vela_fullscreen_restack(struct vela_server *server)
     }
     // A window that isn't in front can have changed layer after its dialogs.
     vela_views_keep_transients_above(server);
+    if (server->input) {
+        vela_touch_check_tabs(server->input->touch);
+    }
 }
 
 static void focus_view(struct vela_server *server, struct vela_view *view, bool release_pointer_lock)
@@ -273,6 +277,9 @@ static void focus_view(struct vela_server *server, struct vela_view *view, bool 
     if (view->minimized) {
         vela_view_set_minimized(view, false); // turns it back on and returns here
         return;
+    }
+    if (vela_view_is_system_prompt(view)) {
+        vela_input_cancel_swipe(server->input);
     }
 
     // Bring it forward and to the head of the list in any case. System dialogs

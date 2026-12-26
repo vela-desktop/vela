@@ -115,7 +115,8 @@ Item {
             litDown: detailsButton.down
             enabled: tile.usable
             Accessible.name: tile.label
-            onClicked: tile.menu ? tile.details() : tile.toggled()
+            TouchPress { id: mainTouch }
+            onClicked: mainTouch.choose(tile.menu ? tile.details : tile.toggled, tile.contextMenu)
         }
         TileButton {
             id: detailsButton
@@ -129,7 +130,8 @@ Item {
             bare: face.inline
             enabled: tile.usable
             Accessible.name: qsTr("%1 settings").arg(tile.label)
-            onClicked: tile.details()
+            TouchPress { id: detailsTouch }
+            onClicked: detailsTouch.choose(tile.details, tile.contextMenu)
         }
         // Off: a thin border, which fades away as the tile turns on. A
         // style without borders keeps only a line along the bottom edge.
@@ -171,6 +173,7 @@ Item {
             color: tile.checked ? "white" : Theme.text
         }
         TapHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
             acceptedButtons: Qt.RightButton
             enabled: tile.usable
             onTapped: tile.contextMenu()

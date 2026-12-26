@@ -12,7 +12,9 @@
 #include <QDBusPendingReply>
 #include <QGuiApplication>
 #include <QLocalSocket>
+#include <QMouseEvent>
 #include <QTimer>
+#include <QTouchEvent>
 #include <QWindow>
 #include <QtDebug>
 #include <QtGui/qguiapplication_platform.h>
@@ -45,7 +47,7 @@ public:
         }
     }
 
-    void requestToken(QWindow* clicked)
+    void requestToken(QWindow* clicked, uint touchSerial)
     {
         auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
         if (!wayland || !wayland->lastInputSeat() || !clicked || !m_activation->isActive()) {
@@ -53,8 +55,17 @@ public:
             return;
         }
         // The click's, now: another may come before the surface does.
-        const uint serial = wayland->lastInputSerial();
         wl_seat* seat = wayland->lastInputSeat();
+        if (touchSerial) {
+            // A native touch on a popup leaves both pointer and keyboard
+            // where they are. Ask with the touch serial alone: wlroots
+            // rejects a source surface that has neither kind of focus.
+            init(m_activation->get_activation_token());
+            set_serial(touchSerial, seat);
+            commit();
+            return;
+        }
+        const uint serial = wayland->lastInputSerial();
         SurfaceWatch* watch = SurfaceWatch::get(clicked);
         if (wl_surface* surface = watch->surface()) {
             // Queue the token synchronously while the pointer is still on the
@@ -170,11 +181,66 @@ NotificationActivation::~NotificationActivation()
     }
 }
 
+void NotificationActivation::watch(QWindow* window, bool popups)
+{
+    if (popups) {
+        m_popups = window;
+    }
+    window->installEventFilter(this);
+}
+
+// Observe the window before Quick turns a touch into a click, including
+// clicks on action buttons, whose clicked() carries no device.
+bool NotificationActivation::eventFilter(QObject* window, QEvent* event)
+{
+    Input& input = window == m_popups ? m_popupInput : m_centerInput;
+    switch (event->type()) {
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+    case QEvent::TouchEnd: {
+        // A second finger can press a different button and lift first.
+        // Remember each down across intervening mouse clicks and use the
+        // serial of the contact that is actually releasing the button.
+        const auto* touch = static_cast<QTouchEvent*>(event);
+        input.touchSerial = 0;
+        for (const auto& point : touch->points()) {
+            if (point.state() == QEventPoint::State::Pressed) {
+                auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+                input.contacts.insert(point.id(), wayland ? wayland->lastInputSerial() : 0);
+            } else if (point.state() == QEventPoint::State::Released) {
+                input.touchSerial = input.contacts.take(point.id());
+            }
+        }
+        input.fromTouch = true;
+        break;
+    }
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick:
+    case QEvent::MouseButtonRelease:
+        input.fromTouch =
+            static_cast<QMouseEvent*>(event)->pointingDevice()->type() == QInputDevice::DeviceType::TouchScreen;
+        break;
+    case QEvent::KeyPress: input.fromTouch = false; break;
+    case QEvent::TouchCancel:
+    case QEvent::Hide: input = {}; break;
+    default: break;
+    }
+    // TouchEnd is the last contact on this window, even over different
+    // buttons. A PointHandler on the stack would only follow the first.
+    if (window == m_popups
+        && (event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchEnd
+            || event->type() == QEvent::TouchCancel || event->type() == QEvent::Hide)) {
+        window->setProperty("touching", event->type() == QEvent::TouchBegin);
+    }
+    return false;
+}
+
 void NotificationActivation::prepare(
     const QString& sender, QWindow* clicked, std::function<void(const QString& token)> done)
 {
     auto* click = new Click(this, std::move(done));
-    click->requestToken(clicked);
+    const Input& input = clicked == m_popups ? m_popupInput : m_centerInput;
+    click->requestToken(clicked, input.fromTouch ? input.touchSerial : 0);
     click->requestX11(sender);
 }
 

@@ -203,6 +203,9 @@ struct vela_server {
     // when it ends (vela_now_ns).
     pid_t x11_grant_pid;
     int64_t x11_grant_until;
+    uint32_t touch_grant_serial;
+    int64_t touch_grant_until;
+    struct wl_listener touch_grant_destroy;
     struct wlr_xwayland *xwayland; // NULL without Xwayland
     struct wl_listener xwayland_ready;
     struct wl_listener xwayland_new_surface;

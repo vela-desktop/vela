@@ -31,6 +31,7 @@ ListItem {
     property bool letterChosen: false
     // While dragged: Start's pinned apps take it (application/x-vela-start-pin).
     readonly property bool dragging: launcherDrag.active
+    signal activated()
     signal contextRequested(real x, real y) // in the row's coordinates
     signal launcherDropped()
     signal letterClicked()
@@ -55,15 +56,20 @@ ListItem {
 
     DragHandler {
         id: launcherDrag
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
         enabled: row.launcherUrl.toString() !== ""
         acceptedButtons: Qt.LeftButton
         target: null
     }
 
     TapHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
         acceptedButtons: Qt.RightButton
         onTapped: eventPoint => row.contextRequested(eventPoint.position.x, eventPoint.position.y)
     }
+
+    TouchPress { id: touch }
+    onClicked: touch.choose(row.activated, () => row.contextRequested(touch.position.x, touch.position.y))
 
     contentItem: Item {
         Item {

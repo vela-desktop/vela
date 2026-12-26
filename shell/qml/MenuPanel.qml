@@ -493,6 +493,7 @@ Item {
 
                     MouseArea {
                         id: rowMouse
+                        TouchPress { id: rowTouch }
                         anchors.fill: parent
                         enabled: !row.entry.separator && row.entry.header === undefined && !row.entry.iconRow
                         hoverEnabled: true
@@ -509,9 +510,10 @@ Item {
                             }
                         }
                         onClicked: mouse => {
-                            // Right button: the entry's menu (such as a jump list
-                            // file); if it has none, it acts like the left one.
-                            if (mouse.button === Qt.RightButton && row.entry.context) {
+                            if (rowTouch.touching && rowTouch.moved) return
+                            // A hold reaches the pin and removal commands
+                            // of a jump list file without hovering over it.
+                            if (row.entry.context && (mouse.button === Qt.RightButton || rowTouch.held())) {
                                 const p = mapToItem(panel.parent, mouse.x, mouse.y)
                                 panel.contextRequested(row.entry, p.x, p.y)
                                 return

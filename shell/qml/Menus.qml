@@ -62,9 +62,12 @@ QtObject {
         return Qt.application.screens.find(s => s.name === name)
             || Qt.application.screens.find(s => s.name === Shell.primaryScreen) || null
     }
-    // Puts `window` (hidden) on the panel's output; that output.
-    function placeOnTargetScreen(window) {
-        const screen = targetScreen()
+    // Resolve the target once per request, including a request to close.
+    // A gesture on a different display moves the panel there.
+    function onScreen(window, screen) {
+        return !screen || (window.screen && window.screen.name === screen.name)
+    }
+    function placeOnTargetScreen(window, screen = targetScreen()) {
         if (screen) {
             Shell.placeOnScreen(window, screen.name)
         }
@@ -90,8 +93,8 @@ QtObject {
     // centered pill there, else in the clock's corner (Styles.taskbar's
     // trayCorner). Returns the window's left edge on the output, or -1 in the
     // corner (for the panel's screenPoint()).
-    function placeTrayPanel(window, button, x, width) {
-        const screen = placeOnTargetScreen(window)
+    function placeTrayPanel(window, button, x, width, screen) {
+        placeOnTargetScreen(window, screen)
         const anchors = screen ? trayAnchors[screen.name] : undefined
         if (!anchors || anchors[button] === undefined || Styles.taskbar.vertical) {
             Shell.placeAnchored(window, Styles.taskbar.trayCorner, 0, 0)

@@ -4,6 +4,7 @@
 #include "touch_sequence.h"
 
 #include <linux/input-event-codes.h>
+#include <math.h>
 #include <string.h>
 
 void vela_touch_core_init(struct vela_touch_core *core, const struct vela_touch_ops *ops)
@@ -208,8 +209,18 @@ static void apply(struct vela_touch_core *core, struct vela_touch_sequence *sequ
     core->ops.schedule(core->ops.data, sequence);
 }
 
+static void replay_edge(
+    struct vela_touch_core *core, struct vela_touch_sequence *sequence, uint32_t time_msec, bool lifting);
+
 void vela_touch_sequence_tick(struct vela_touch_core *core, struct vela_touch_sequence *sequence, uint32_t now_msec)
 {
+    if (sequence->edge.count) {
+        if ((int32_t)(now_msec - sequence->edge.samples[0].time_msec) < VELA_EDGE_WAIT_MS) {
+            core->ops.schedule(core->ops.data, sequence);
+            return;
+        }
+        replay_edge(core, sequence, now_msec, false);
+    }
     struct vela_touch_finger *first = vela_touch_sequence_finger(sequence, sequence->first_id);
     if (!first || !sequence->first_down) {
         return;
@@ -228,11 +239,30 @@ bool vela_touch_sequence_ring_wanted(const struct vela_touch_sequence *sequence,
 
 bool vela_touch_sequence_deadline(const struct vela_touch_sequence *sequence, uint32_t *when)
 {
+    if (sequence->edge.count) {
+        *when = sequence->edge.samples[0].time_msec + VELA_EDGE_WAIT_MS;
+        return true;
+    }
     return sequence->first_down && !sequence->pair
         && vela_touch_press_deadline(&sequence->press, &sequence->settings, when);
 }
 
 // ------------------------------------------------------------ sequences --
+
+static void end_swipe(struct vela_touch_core *core, struct vela_touch_sequence *sequence, bool cancelled)
+{
+    if (sequence->pair_moved) {
+        vela_pair_cancel(&sequence->pair_state);
+        sequence->pair_moved = false;
+    }
+    if (core->swipe_sequence == sequence) {
+        core->swipe_sequence = NULL;
+        core->ops.swipe(core->ops.data, sequence,
+            cancelled || core->ops.locked(core->ops.data) ? VELA_TOUCH_SWIPE_CANCEL : VELA_TOUCH_SWIPE_FINISH);
+    }
+    sequence->swipe = (struct vela_swipe) { 0 };
+    sequence->swipe_eligible = false;
+}
 
 static void sequence_end(struct vela_touch_core *core, struct vela_touch_sequence *sequence)
 {
@@ -244,6 +274,7 @@ static void sequence_end(struct vela_touch_core *core, struct vela_touch_sequenc
     sequence->pointer_refused = false;
     sequence->first_down = false;
     sequence->route = VELA_TOUCH_ROUTE_NONE;
+    sequence->edge.count = 0;
     core->ops.schedule(core->ops.data, sequence);
 }
 
@@ -269,6 +300,8 @@ void vela_touch_sequence_take_back(
     if (!sequence->active) {
         return;
     }
+    sequence->edge.count = 0;
+    end_swipe(core, sequence, true);
     for (int i = 0; i < VELA_TOUCH_FINGERS; ++i) {
         struct vela_touch_finger *finger = &sequence->fingers[i];
         // Checked one by one: a cancel ends the other fingers of its client.
@@ -290,36 +323,49 @@ void vela_touch_sequence_take_back(
     core->ops.schedule(core->ops.data, sequence);
 }
 
+void vela_touch_sequence_interrupt_gesture(
+    struct vela_touch_core *core, struct vela_touch_sequence *sequence, uint32_t time_msec)
+{
+    if (sequence->edge.count || sequence->swipe.ours
+        || (sequence->swipe.action != VELA_SWIPE_NONE && sequence->route != VELA_TOUCH_ROUTE_NATIVE)) {
+        vela_touch_sequence_take_back(core, sequence, time_msec);
+    } else {
+        end_swipe(core, sequence, true);
+    }
+}
+
 static void native_down(struct vela_touch_core *core, struct vela_touch_finger *finger, uint32_t time_msec)
 {
     finger->native = true;
+    finger->down_x = finger->lx;
+    finger->down_y = finger->ly;
     core->ops.native_down(core->ops.data, finger, time_msec);
 }
 
-static void start_sequence(struct vela_touch_core *core, struct vela_touch_sequence *sequence,
-    struct vela_touch_finger *finger, uint32_t time_msec)
+// Check the owner at the physical down and again at replay. An earlier
+// tap waiting only for its release no longer holds the pointer.
+static bool admit_first(struct vela_touch_core *core, struct vela_touch_sequence *sequence, uint32_t time_msec)
 {
-    sequence->active = true;
-    sequence->settings = core->settings;
-    sequence->pair = false;
-    sequence->pointer_refused = false;
-    bool constrained = false;
-    sequence->route = core->ops.route_at(core->ops.data, sequence, finger->lx, finger->ly, &constrained);
+    if (sequence->route != VELA_TOUCH_ROUTE_NATIVE) {
+        vela_touch_core_flush_release(core, time_msec);
+        if (!vela_touch_sequence_owns_pointer(core, sequence)) {
+            vela_touch_sequence_take_back(core, sequence, time_msec);
+            return false;
+        }
+    }
+    return true;
+}
+
+static void deliver_first(struct vela_touch_core *core, struct vela_touch_sequence *sequence,
+    struct vela_touch_finger *finger, uint32_t time_msec, bool constrained)
+{
     if (sequence->route == VELA_TOUCH_ROUTE_NATIVE) {
-        core->ops.hide_cursor(core->ops.data);
         native_down(core, finger, time_msec);
+        if (finger->ignored) {
+            sequence->swipe_eligible = false;
+        }
         return;
     }
-    // The emulated pointer: only if nothing else holds it (invariant 3). A
-    // tap's release still waiting holds it no longer.
-    vela_touch_core_flush_release(core, time_msec);
-    if (!vela_touch_sequence_owns_pointer(core, sequence)) {
-        sequence->pointer_refused = true;
-        finger->ignored = true;
-        return;
-    }
-    core->ops.hide_cursor(core->ops.data);
-    sequence->first_id = finger->id;
     sequence->first_down = true;
     // A game holding the pointer gets the press at once; the lock has no
     // press and hold (§5.6).
@@ -332,9 +378,182 @@ static void start_sequence(struct vela_touch_core *core, struct vela_touch_seque
     apply(core, sequence, action, finger->lx, finger->ly, time_msec);
 }
 
+static bool eligible(struct vela_touch_pick pick)
+{
+    return !pick.constrained && (pick.route != VELA_TOUCH_ROUTE_NATIVE || pick.shell);
+}
+
+static void start_sequence(struct vela_touch_core *core, struct vela_touch_sequence *sequence,
+    struct vela_touch_finger *finger, uint32_t time_msec)
+{
+    // The device reuses its sequence object. A new edge gesture (even
+    // over a native target) must never take back the previous tap.
+    if (core->pointer_sequence == sequence) {
+        vela_touch_core_flush_release(core, time_msec);
+    }
+    sequence->active = true;
+    sequence->settings = core->settings;
+    sequence->pair = false;
+    sequence->pointer_refused = false;
+    sequence->first_id = finger->id;
+    sequence->press.state = VELA_TOUCH_PRESS_CANCELLED;
+    const bool locked = core->ops.locked(core->ops.data);
+    enum vela_touch_edge edge =
+        locked ? VELA_EDGE_COUNT : core->ops.edge_at(core->ops.data, sequence, finger->lx, finger->ly);
+    if (edge != VELA_EDGE_COUNT) {
+        sequence->edge.edge = edge;
+        sequence->edge.count = 1;
+        sequence->edge.samples[0] = (struct vela_touch_sample) { finger->lx, finger->ly, time_msec };
+    }
+    struct vela_touch_pick pick = core->ops.route_at(core->ops.data, sequence, finger->lx, finger->ly);
+    sequence->route = pick.route;
+    sequence->swipe_eligible = !locked && eligible(pick);
+    if (!admit_first(core, sequence, time_msec)) {
+        return;
+    }
+    core->ops.hide_cursor(core->ops.data);
+    if (sequence->edge.count) {
+        core->ops.schedule(core->ops.data, sequence);
+        return;
+    }
+    deliver_first(core, sequence, finger, time_msec, pick.constrained);
+}
+
+static bool stationary(const struct vela_held_edge *held, int count, double tolerance)
+{
+    for (int i = 1; i < count; ++i) {
+        if (hypot(held->samples[i].x - held->samples[0].x, held->samples[i].y - held->samples[0].y) > tolerance) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void replay_edge(
+    struct vela_touch_core *core, struct vela_touch_sequence *sequence, uint32_t time_msec, bool lifting)
+{
+    struct vela_held_edge *held = &sequence->edge;
+    const int count = held->count;
+    held->count = 0;
+    if (!admit_first(core, sequence, time_msec)) {
+        return;
+    }
+    const struct vela_touch_sample down = held->samples[0];
+    struct vela_touch_finger *first = vela_touch_sequence_finger(sequence, sequence->first_id);
+    if (!first || core->ops.locked(core->ops.data)
+        || !core->ops.same_target(core->ops.data, sequence, down.x, down.y, false)) {
+        vela_touch_sequence_take_back(core, sequence, time_msec);
+        return;
+    }
+    // Refresh local coordinates only on the same target. Another device
+    // may have hit something else while this one was waiting.
+    struct vela_touch_pick pick = core->ops.route_at(core->ops.data, sequence, down.x, down.y);
+    if (pick.route != sequence->route) {
+        vela_touch_sequence_take_back(core, sequence, time_msec);
+        return;
+    }
+    first->lx = down.x;
+    first->ly = down.y;
+    sequence->swipe_eligible &= eligible(pick);
+    if (lifting && pick.route != VELA_TOUCH_ROUTE_NATIVE
+        && (!sequence->settings.hold || time_msec - down.time_msec < sequence->settings.hold_ms)
+        && stationary(held, count, sequence->settings.tolerance)) {
+        // Even a game with a pointer lock needs the button down for a
+        // frame. Replaying a press and release together would lose it.
+        first->ignored = true;
+        click(core, sequence, BTN_LEFT, down.x, down.y, time_msec);
+        return;
+    }
+    deliver_first(core, sequence, first, down.time_msec, pick.constrained);
+    if (first->native) {
+        core->ops.native_frame(core->ops.data);
+    }
+    for (int i = 1; i < count; ++i) {
+        const struct vela_touch_sample move = held->samples[i];
+        vela_touch_sequence_motion(core, sequence, first->id, move.x, move.y, move.time_msec);
+        if (first->native) {
+            core->ops.native_frame(core->ops.data);
+        }
+    }
+    core->ops.schedule(core->ops.data, sequence);
+}
+
+static void prepare_swipe(struct vela_touch_sequence *sequence)
+{
+    if (!sequence->swipe_eligible || sequence->swipe.ours || sequence->down < 3) {
+        return;
+    }
+    sequence->swipe.action = VELA_SWIPE_NONE;
+    if (sequence->down > 4
+        || (sequence->route != VELA_TOUCH_ROUTE_NATIVE
+            && (!sequence->pair || sequence->pair_state.state != VELA_PAIR_WAITING))) {
+        sequence->swipe_eligible = false;
+        return;
+    }
+    sequence->swipe.action = sequence->down == 3 ? sequence->settings.three_fingers : sequence->settings.four_fingers;
+    for (int i = 0; i < VELA_TOUCH_FINGERS; ++i) {
+        struct vela_touch_finger *finger = &sequence->fingers[i];
+        if (finger->down) {
+            finger->swipe_x = finger->lx;
+            finger->swipe_y = finger->ly;
+        }
+    }
+}
+
+// Until the hand moves together the shell keeps its native contacts.
+// The waiting pair on an emulated app has sent neither a press nor a scroll.
+static bool swipe_motion(struct vela_touch_core *core, struct vela_touch_sequence *sequence, uint32_t time_msec)
+{
+    if (sequence->swipe.action == VELA_SWIPE_NONE) {
+        return false;
+    }
+    if (sequence->swipe.ours
+        && (core->ops.locked(core->ops.data) || !core->ops.allow_swipe(core->ops.data, sequence))) {
+        end_swipe(core, sequence, true);
+        return true;
+    }
+    struct vela_swipe_contact contacts[VELA_TOUCH_FINGERS];
+    int count = 0;
+    for (int i = 0; i < VELA_TOUCH_FINGERS; ++i) {
+        struct vela_touch_finger *finger = &sequence->fingers[i];
+        if (!finger->down) {
+            continue;
+        }
+        if (!sequence->swipe.ours && finger->native && finger->ignored) {
+            end_swipe(core, sequence, true);
+            return false;
+        }
+        contacts[count++] = (struct vela_swipe_contact) { finger->lx - finger->swipe_x, finger->ly - finger->swipe_y };
+    }
+    double dx = 0.0, dy = 0.0;
+    bool together = vela_touch_swipe_motion(contacts, count, &dx, &dy);
+    if (!sequence->swipe.ours) {
+        if (!together) {
+            return sequence->route != VELA_TOUCH_ROUTE_NATIVE;
+        }
+        if (core->swipe_sequence || core->ops.locked(core->ops.data)
+            || !core->ops.allow_swipe(core->ops.data, sequence)) {
+            end_swipe(core, sequence, true);
+            return false;
+        }
+        const enum vela_swipe_action action = sequence->swipe.action;
+        vela_touch_sequence_take_back(core, sequence, time_msec);
+        core->swipe_sequence = sequence;
+        sequence->swipe.action = action;
+        sequence->swipe.ours = true;
+    }
+    sequence->swipe.dx = dx;
+    sequence->swipe.dy = dy;
+    core->ops.swipe(core->ops.data, sequence, VELA_TOUCH_SWIPE_UPDATE);
+    return true;
+}
+
 void vela_touch_sequence_down(struct vela_touch_core *core, struct vela_touch_sequence *sequence, int32_t id, double lx,
     double ly, uint32_t time_msec)
 {
+    if (sequence->edge.count && id != sequence->first_id) {
+        replay_edge(core, sequence, time_msec, false);
+    }
     struct vela_touch_finger *finger = finger_add(core, sequence, id);
     if (!finger) {
         return;
@@ -346,15 +565,28 @@ void vela_touch_sequence_down(struct vela_touch_core *core, struct vela_touch_se
         return;
     }
     if (sequence->pointer_refused) {
+        end_swipe(core, sequence, true);
         finger->ignored = true;
         return;
+    }
+    // Test every additional finger, including those an emulated app
+    // would never see. A native app anywhere under the hand vetoes a swipe.
+    struct vela_touch_pick pick = core->ops.route_at(core->ops.data, sequence, lx, ly);
+    if (!eligible(pick)) {
+        end_swipe(core, sequence, true);
+    }
+    prepare_swipe(sequence);
+    if (sequence->pair_moved && sequence->swipe.action == VELA_SWIPE_NONE) {
+        end_swipe(core, sequence, true);
     }
     if (sequence->route == VELA_TOUCH_ROUTE_NATIVE) {
         // Every finger is its own point, on what is under it if that takes
         // touch; otherwise it reaches nobody.
-        bool constrained = false;
-        if (core->ops.route_at(core->ops.data, sequence, lx, ly, &constrained) == VELA_TOUCH_ROUTE_NATIVE) {
+        if (pick.route == VELA_TOUCH_ROUTE_NATIVE) {
             native_down(core, finger, time_msec);
+            if (finger->ignored) {
+                end_swipe(core, sequence, true);
+            }
         } else {
             finger->ignored = true;
         }
@@ -384,8 +616,39 @@ void vela_touch_sequence_motion(struct vela_touch_core *core, struct vela_touch_
     if (!finger) {
         return;
     }
+    if (sequence->edge.count) {
+        enum vela_edge_result result =
+            vela_touch_edge_move(&sequence->edge, (struct vela_touch_sample) { lx, ly, time_msec });
+        if (result == VELA_EDGE_WAIT) {
+            finger->lx = lx;
+            finger->ly = ly;
+            return;
+        }
+        if (result == VELA_EDGE_CLAIM) {
+            if (!core->ops.locked(core->ops.data)) {
+                core->ops.edge_swipe(core->ops.data, sequence);
+            }
+            vela_touch_sequence_take_back(core, sequence, time_msec);
+            return;
+        }
+        replay_edge(core, sequence, time_msec, false);
+    }
     finger->lx = lx;
     finger->ly = ly;
+    if (finger->tap_serial && hypot(lx - finger->down_x, ly - finger->down_y) > sequence->settings.tolerance) {
+        finger->tap_serial = 0;
+    }
+    if (swipe_motion(core, sequence, time_msec)) {
+        if (sequence->pair && !finger->ignored) {
+            // A failed three-finger swipe must not become a two-finger tap.
+            // Keep the pair waiting in case a fourth finger joins first.
+            int index = finger->id == sequence->pair_ids[0] ? 0 : 1;
+            sequence->pair_moved |=
+                hypot(lx - sequence->pair_state.start_x[index], ly - sequence->pair_state.start_y[index])
+                > sequence->settings.tolerance;
+        }
+        return;
+    }
     if (finger->ignored) {
         return;
     }
@@ -440,6 +703,10 @@ void vela_touch_sequence_up(
     if (!finger) {
         return;
     }
+    if (sequence->edge.count) {
+        replay_edge(core, sequence, time_msec, true);
+    }
+    end_swipe(core, sequence, false);
     if (!finger->ignored && finger->native) {
         core->ops.native_up(core->ops.data, finger, time_msec);
     } else if (!finger->ignored && sequence->pair) {
@@ -471,6 +738,10 @@ void vela_touch_sequence_cancel(
     if (!finger) {
         return;
     }
+    if (sequence->edge.count) {
+        vela_touch_sequence_take_back(core, sequence, time_msec);
+    }
+    end_swipe(core, sequence, true);
     if (!finger->ignored && finger->native) {
         finger->ignored = true;
         core->ops.native_cancel(core->ops.data, finger);
@@ -492,6 +763,7 @@ void vela_touch_sequence_cancel(
 void vela_touch_sequence_adopt(struct vela_touch_core *core, struct vela_touch_sequence *sequence,
     struct vela_touch_finger *finger, uint32_t time_msec)
 {
+    end_swipe(core, sequence, true);
     // The press is the finger's own. Vela takes the matching release
     // without sending either half to the seat.
     vela_pointer_owner_press(&core->owner, VELA_POINTER_SOURCE_FINGER, BTN_LEFT);

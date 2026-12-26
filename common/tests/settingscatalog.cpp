@@ -38,6 +38,7 @@ private slots:
             listed.insert(QString::fromLatin1(page.file));
             QVERIFY2(*page.title, page.id);
             QVERIFY2(*page.icon, page.id);
+            QCOMPARE(page.needsTouchscreen, id == QLatin1String("touch") || id == QLatin1String("touchscreen"));
         }
         QCOMPARE(listed, files);
     }

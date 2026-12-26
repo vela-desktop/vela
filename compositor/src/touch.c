@@ -3,8 +3,10 @@
 
 #include "touch.h"
 
+#include "touch_feedback.h"
 #include "touch_sequence.h"
 
+#include "activation.h"
 #include "alloc/alloc.h"
 #include "config.h"
 #include "decoration.h"
@@ -19,6 +21,8 @@
 #include "scene/scene.h"
 #include "scene/surface.h"
 #include "server.h"
+#include "shell.h"
+#include "switcher.h"
 #include "util.h"
 #include "view.h"
 #include "workspace.h"
@@ -69,6 +73,7 @@ struct vela_touch_device {
 
     // Touchscreen: the sequence in progress (§5.3), and its press timer.
     struct vela_touch_sequence sequence;
+    struct vela_touch_feedback feedback;
     struct wl_event_source *press_timer;
     struct touch_destination destination;
     struct wl_listener target_unmap;
@@ -135,6 +140,9 @@ static struct vela_touch_device *device_of(struct vela_touch *touch, struct wlr_
 
 bool vela_touch_has_touchscreen(const struct vela_touch *touch)
 {
+    if (!touch) {
+        return false;
+    }
     const struct vela_touch_device *device;
     wl_list_for_each(device, &touch->devices, link)
     {
@@ -416,12 +424,17 @@ static void op_schedule(void *data, struct vela_touch_sequence *sequence)
     if (!device->press_timer) {
         device->press_timer = wl_event_loop_add_timer(device->touch->server->loop, handle_press_timer, device);
         if (!device->press_timer) {
-            wlr_log_errno(WLR_ERROR, "Touch: no timer, press and hold is off for this touch");
+            wlr_log_errno(WLR_ERROR, "Touch: no timer, cannot defer this touch");
+            if (sequence->edge.count) {
+                vela_touch_sequence_tick(&device->touch->core, sequence, when);
+            }
             return;
         }
     }
     int32_t wait = (int32_t)(when - now_msec());
-    wl_event_source_timer_update(device->press_timer, wait > 0 ? wait : 1);
+    if (wl_event_source_timer_update(device->press_timer, wait > 0 ? wait : 1) < 0 && sequence->edge.count) {
+        vela_touch_sequence_tick(&device->touch->core, sequence, when);
+    }
 }
 
 // --------------------------------------------------------------- routing --
@@ -471,8 +484,7 @@ static bool op_same_target(void *data, const struct vela_touch_sequence *sequenc
         && down->edges == here.edges;
 }
 
-static enum vela_touch_route op_route_at(
-    void *data, struct vela_touch_sequence *sequence, double lx, double ly, bool *constrained)
+static struct vela_touch_pick op_route_at(void *data, struct vela_touch_sequence *sequence, double lx, double ly)
 {
     struct vela_touch *touch = data;
     struct vela_server *server = touch->server;
@@ -485,18 +497,24 @@ static enum vela_touch_route op_route_at(
         .x11 = hit->surface && surface_is_x11(hit->surface),
         .accepts_touch = hit->surface && wlr_surface_accepts_touch(hit->surface, server->seat),
     };
-    *constrained = hit->surface
+    bool constrained = hit->surface
         && wlr_pointer_constraints_v1_constraint_for_surface(
             server->input->pointer_constraints, hit->surface, server->seat);
     enum vela_touch_route route = vela_touch_route(&target);
-    if (route != VELA_TOUCH_ROUTE_NATIVE && sequence->down == 1) {
+    if (sequence->down == 1) {
         struct vela_touch_device *device = wl_container_of(sequence, device, sequence);
-        device->destination = dest;
-        if (dest.surface) {
+        // A held native down needs the same unmap guard as a pending
+        // emulated press. At replay wlroots takes over that lifetime.
+        vela_unlisten(&device->target_unmap);
+        bool deferred = route != VELA_TOUCH_ROUTE_NATIVE || sequence->edge.count;
+        device->destination = deferred ? dest : (struct touch_destination) { 0 };
+        if (deferred && dest.surface) {
             vela_listen(&dest.surface->events.unmap, &device->target_unmap, handle_target_unmap);
         }
     }
-    return route;
+    const struct vela_owner *owner = hit->owner;
+    bool shell = owner && owner->kind == VELA_OWNER_LAYER && ((const struct vela_layer_surface *)owner)->shell;
+    return (struct vela_touch_pick) { .route = route, .constrained = constrained, .shell = shell };
 }
 
 // A touch down on a window activates it, like a click (§5.3); on a panel
@@ -556,7 +574,13 @@ static void op_native_down(void *data, struct vela_touch_finger *finger, uint32_
     finger->origin_y = finger->ly - hit->sy / finger->density;
     // A popup grab gets first refusal. Focusing the window underneath it
     // first would dismiss the popup and also deliver the same touch there.
-    if (wlr_seat_touch_notify_down(server->seat, hit->surface, time_msec, finger->seat_id, hit->sx, hit->sy)) {
+    uint32_t serial =
+        wlr_seat_touch_notify_down(server->seat, hit->surface, time_msec, finger->seat_id, hit->sx, hit->sy);
+    if (serial) {
+        const struct vela_owner *owner = hit->owner;
+        if (owner && owner->kind == VELA_OWNER_LAYER) {
+            finger->tap_serial = serial;
+        }
         focus_touched(touch, hit);
     } else {
         finger->ignored = true;
@@ -601,6 +625,10 @@ static void op_native_up(void *data, struct vela_touch_finger *finger, uint32_t 
 {
     struct vela_touch *touch = data;
     struct wlr_seat *seat = touch->server->seat;
+    struct wlr_touch_point *point = wlr_seat_touch_get_point(seat, finger->seat_id);
+    if (finger->tap_serial && !seat->drag && point && point->surface && point->surface->mapped) {
+        vela_activation_grant_touch(touch->server, point->surface, finger->tap_serial);
+    }
     // An app-local drag can have no data source. Finish its grab here:
     // wlroots' touch drop path expects a transfer to finish.
     if (seat->drag && seat->drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH
@@ -655,6 +683,151 @@ static void op_native_cancel(void *data, struct vela_touch_finger *finger)
     }
 }
 
+static void op_native_frame(void *data)
+{
+    struct vela_touch *touch = data;
+    wlr_seat_touch_notify_frame(touch->server->seat);
+}
+
+// ------------------------------------------------------------- gestures --
+
+bool vela_touch_swiping(const struct vela_touch *touch)
+{
+    return touch && touch->core.swipe_sequence;
+}
+
+void vela_touch_cancel_gestures(struct vela_touch *touch)
+{
+    if (!touch || wl_list_empty(&touch->devices)) {
+        return;
+    }
+    uint32_t time_msec = now_msec();
+    struct vela_touch_device *device;
+    wl_list_for_each(device, &touch->devices, link)
+    {
+        vela_touch_hide_tab(&device->feedback);
+        vela_touch_sequence_interrupt_gesture(&touch->core, &device->sequence, time_msec);
+    }
+}
+
+static struct vela_output *mapped_output(const struct vela_touch_device *device)
+{
+    return device->output ? device->output->data : NULL;
+}
+
+static uint64_t fullscreen_window(const struct vela_touch_device *device)
+{
+    struct vela_output *output = mapped_output(device);
+    struct vela_view *view = output ? vela_views_front_fullscreen(device->touch->server, output) : NULL;
+    return view ? view->map_serial : 0;
+}
+
+void vela_touch_check_tabs(struct vela_touch *touch)
+{
+    if (!touch) {
+        return;
+    }
+    struct vela_touch_device *device;
+    wl_list_for_each(device, &touch->devices, link)
+    {
+        if (device->feedback.fullscreen && device->feedback.fullscreen != fullscreen_window(device)) {
+            vela_touch_hide_tab(&device->feedback);
+        }
+    }
+}
+
+static bool gestures_allowed(struct vela_server *server)
+{
+    return !server->locked && !server->seat->drag && !server->input->swipe.ours
+        && server->cursor_mode == VELA_CURSOR_PASSTHROUGH && !server->interaction->grab_button
+        && !wlr_seat_touch_has_grab(server->seat) && !vela_focus_modal_layer(server)
+        && !vela_views_system_prompt(server);
+}
+
+static enum vela_touch_edge op_edge_at(void *data, struct vela_touch_sequence *sequence, double lx, double ly)
+{
+    struct vela_touch *touch = data;
+    const struct vela_touch_device *device = wl_container_of(sequence, device, sequence);
+    const struct wlr_box *box = &device->output_box;
+    // Most downs are not on an edge. Don't walk the window stack for them.
+    enum vela_touch_edge edge =
+        vela_touch_edge_at(&sequence->settings, lx - box->x, ly - box->y, box->width, box->height, false);
+    if (edge == VELA_EDGE_COUNT || vela_touch_swiping(touch) || vela_switcher_active(touch->server)
+        || !gestures_allowed(touch->server)
+        || (sequence->settings.fullscreen == VELA_FULLSCREEN_OFF && fullscreen_window(device))) {
+        return VELA_EDGE_COUNT;
+    }
+    return edge;
+}
+
+static void op_edge_swipe(void *data, struct vela_touch_sequence *sequence)
+{
+    struct vela_touch *touch = data;
+    struct vela_server *server = touch->server;
+    struct vela_touch_device *device = wl_container_of(sequence, device, sequence);
+    struct vela_output *output = mapped_output(device);
+    if (!output || !gestures_allowed(server) || vela_touch_swiping(touch) || vela_switcher_active(server)) {
+        return;
+    }
+    uint64_t fullscreen = fullscreen_window(device);
+    if (fullscreen && sequence->settings.fullscreen != VELA_FULLSCREEN_DIRECT) {
+        if (sequence->settings.fullscreen == VELA_FULLSCREEN_OFF
+            || !vela_touch_confirm_edge(&device->feedback, server, &device->output_box, &sequence->edge, fullscreen)) {
+            return;
+        }
+    }
+    vela_touch_hide_tab(&device->feedback);
+    static const char *const commands[] = {
+        [VELA_EDGE_OFF] = NULL,
+        [VELA_EDGE_NOTIFICATIONS] = "notification-center",
+        [VELA_EDGE_QUICK_SETTINGS] = "quick-settings",
+        [VELA_EDGE_TASK_VIEW] = "task-view",
+        [VELA_EDGE_START] = "toggle-start",
+        [VELA_EDGE_DESKTOP] = "show-desktop",
+        [VELA_EDGE_KEYBOARD] = NULL,
+    };
+    const char *command = commands[sequence->settings.edges[sequence->edge.edge]];
+    if (command) {
+        vela_shell_send_to(server, output, command);
+    }
+}
+
+static bool op_allow_swipe(void *data, const struct vela_touch_sequence *sequence)
+{
+    struct vela_touch *touch = data;
+    struct vela_server *server = touch->server;
+    if (!gestures_allowed(server) || vela_input_shortcuts_inhibited(server->input)
+        || (vela_switcher_active(server) && server->switcher->generation != sequence->swipe.switcher)) {
+        return false;
+    }
+    if (!sequence->swipe.ours) {
+        // A shell restart can remove a point without another motion on it.
+        for (int i = 0; i < VELA_TOUCH_FINGERS; ++i) {
+            const struct vela_touch_finger *finger = &sequence->fingers[i];
+            if (finger->down && finger->native) {
+                struct wlr_touch_point *point = wlr_seat_touch_get_point(server->seat, finger->seat_id);
+                if (!point || !point->surface || !point->surface->mapped) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+static void op_swipe(void *data, struct vela_touch_sequence *sequence, enum vela_touch_swipe_phase phase)
+{
+    struct vela_touch *touch = data;
+    struct vela_input *input = touch->server->input;
+    const struct vela_touch_device *device = wl_container_of(sequence, device, sequence);
+    if (phase == VELA_TOUCH_SWIPE_UPDATE) {
+        vela_input_swipe_update(input, &sequence->swipe, mapped_output(device));
+    } else {
+        bool cancelled = phase == VELA_TOUCH_SWIPE_CANCEL || !op_allow_swipe(data, sequence);
+        vela_input_swipe_finish(input, &sequence->swipe, cancelled ? NULL : mapped_output(device), cancelled);
+    }
+}
+
 // ------------------------------------------------------------ sequences --
 
 void vela_touch_cancel_all(struct vela_touch *touch)
@@ -667,6 +840,7 @@ void vela_touch_cancel_all(struct vela_touch *touch)
     wl_list_for_each(device, &touch->devices, link)
     {
         vela_touch_sequence_take_back(&touch->core, &device->sequence, time_msec);
+        vela_touch_feedback_clear(&device->feedback);
         if (device->tablet) {
             vela_touch_pen_forget(&device->pen);
         }
@@ -705,6 +879,13 @@ static void handle_touch_down(struct wl_listener *listener, void *data)
     touch->server->input->super_tap = false;
     vela_input_hide_super_hints(touch->server->input);
     vela_touch_sequence_down(&touch->core, &device->sequence, event->touch_id, lx, ly, event->time_msec);
+    if (touch->core.settings.indicator && !touch->server->locked && !device->sequence.pointer_refused) {
+        struct vela_touch_finger *finger = vela_touch_sequence_finger(&device->sequence, event->touch_id);
+        if (finger) {
+            vela_touch_mark_down(
+                &device->feedback.dots[finger - device->sequence.fingers], touch->server, &device->output_box, lx, ly);
+        }
+    }
 }
 
 static void handle_touch_motion(struct wl_listener *listener, void *data)
@@ -717,9 +898,11 @@ static void handle_touch_motion(struct wl_listener *listener, void *data)
     if (!device || !layout_point(touch, device, event->x, event->y, &lx, &ly)) {
         return;
     }
-    if (vela_touch_sequence_finger(&device->sequence, event->touch_id)) {
+    struct vela_touch_finger *finger = vela_touch_sequence_finger(&device->sequence, event->touch_id);
+    if (finger) {
         vela_lock_note_activity(touch->server->lock);
         vela_touch_sequence_motion(&touch->core, &device->sequence, event->touch_id, lx, ly, event->time_msec);
+        vela_touch_mark_move(&device->feedback.dots[finger - device->sequence.fingers], lx, ly);
     }
 }
 
@@ -729,8 +912,11 @@ static void handle_touch_up(struct wl_listener *listener, void *data)
     struct wlr_touch_up_event *event = data;
     struct vela_touch_device *device = device_of(touch, &event->touch->base);
     if (device) {
-        if (device->output && touch->core.settings.enabled
-            && vela_touch_sequence_finger(&device->sequence, event->touch_id)) {
+        struct vela_touch_finger *finger = vela_touch_sequence_finger(&device->sequence, event->touch_id);
+        if (finger) {
+            vela_touch_mark_hide(&device->feedback.dots[finger - device->sequence.fingers]);
+        }
+        if (device->output && touch->core.settings.enabled && finger) {
             vela_lock_note_activity(touch->server->lock);
         }
         vela_touch_sequence_up(&touch->core, &device->sequence, event->touch_id, event->time_msec);
@@ -743,6 +929,10 @@ static void handle_touch_cancel(struct wl_listener *listener, void *data)
     struct wlr_touch_cancel_event *event = data;
     struct vela_touch_device *device = device_of(touch, &event->touch->base);
     if (device) {
+        struct vela_touch_finger *finger = vela_touch_sequence_finger(&device->sequence, event->touch_id);
+        if (finger) {
+            vela_touch_mark_hide(&device->feedback.dots[finger - device->sequence.fingers]);
+        }
         // A release into the drag grab would commit the drop. Keep the
         // normal device-cancel release for ordinary pointer presses.
         struct wlr_drag *drag = touch->server->seat->drag;
@@ -759,7 +949,7 @@ static void handle_touch_frame(struct wl_listener *listener, void *data)
     struct vela_touch *touch = wl_container_of(listener, touch, touch_frame);
     // Only to the clients that were sent touch events since the last frame
     // (wlroots keeps track), the last finger's up included.
-    wlr_seat_touch_notify_frame(touch->server->seat);
+    op_native_frame(touch);
 }
 
 // ------------------------------------------------------------ the pen --
@@ -910,6 +1100,7 @@ static void remap(struct vela_touch *touch)
             continue;
         }
         vela_touch_sequence_take_back(&touch->core, &device->sequence, now_msec());
+        vela_touch_feedback_clear(&device->feedback);
         if (device->tablet) {
             vela_touch_pen_cancel(&touch->core, &device->pen, now_msec());
             if (mapped != device->output || (mapped && mapped->transform != device->output_transform)) {
@@ -952,6 +1143,15 @@ void vela_touch_reload(struct vela_touch *touch, const struct vela_config *confi
     vela_touch_settings_read(&touch->core.settings, config);
     if (enabled && !touch->core.settings.enabled) {
         vela_touch_cancel_all(touch);
+    }
+    struct vela_touch_device *device;
+    wl_list_for_each(device, &touch->devices, link)
+    {
+        if (!touch->core.settings.indicator) {
+            vela_touch_feedback_clear(&device->feedback);
+        } else {
+            vela_touch_hide_tab(&device->feedback);
+        }
     }
     remap(touch);
 }
@@ -1019,6 +1219,7 @@ static void device_destroy(struct vela_touch_device *device, bool notify)
     if (device->press_timer) {
         wl_event_source_remove(device->press_timer);
     }
+    vela_touch_feedback_finish(&device->feedback);
     if (touch->ring_device == device) {
         ring_hide(touch);
     }
@@ -1052,6 +1253,9 @@ void vela_touch_add_device(struct vela_touch *touch, struct wlr_input_device *wl
     device->wlr = wlr;
     device->builtin = builtin;
     device->tablet = wlr->type == WLR_INPUT_DEVICE_TABLET;
+    if (!device->tablet && !vela_touch_has_touchscreen(touch)) {
+        vela_layers_identify_shell(touch->server);
+    }
     vela_listen(&wlr->events.destroy, &device->destroy, handle_device_destroy);
     // Attached before any remap: wlr_cursor refuses to map a device it does
     // not know, and remap() would then believe the mapping done.
@@ -1219,6 +1423,11 @@ struct vela_touch *vela_touch_create(struct vela_server *server)
         .native_motion = op_native_motion,
         .native_up = op_native_up,
         .native_cancel = op_native_cancel,
+        .native_frame = op_native_frame,
+        .edge_at = op_edge_at,
+        .edge_swipe = op_edge_swipe,
+        .allow_swipe = op_allow_swipe,
+        .swipe = op_swipe,
         .pointer_motion = op_pointer_motion,
         .pointer_button = op_pointer_button,
         .abandon_press = op_abandon_press,

@@ -34,8 +34,8 @@ static void handle_new_token(struct wl_listener *listener, void *data)
     struct vela_server *server = wl_container_of(listener, server, new_activation_token);
     struct wlr_xdg_activation_token_v1 *token = data;
     // wlroots validates a supplied input serial and source focus at commit,
-    // but both fields are optional in the protocol. A token without them is
-    // not evidence of user interaction. Remember approval at issuance: a
+    // but both fields are optional in the protocol. A panel touched without
+    // focus proves the interaction separately below. Remember approval at issuance: a
     // launcher may close its surface before the launched app uses the token.
     if (!server->locked && token->seat == server->seat && token->surface
         && (token->surface == server->seat->keyboard_state.focused_surface || clicked_panel(server, token))) {
@@ -61,12 +61,67 @@ static void handle_request_activation(struct wl_listener *listener, void *data)
     }
 }
 
+void vela_activation_revoke_touch(struct vela_server *server)
+{
+    if (server->touch_grant_serial) {
+        vela_unlisten(&server->touch_grant_destroy);
+        server->touch_grant_serial = 0;
+        server->touch_grant_until = 0;
+    }
+}
+
+static void touch_client_gone(struct wl_listener *listener, void *data)
+{
+    struct vela_server *server = wl_container_of(listener, server, touch_grant_destroy);
+    vela_activation_revoke_touch(server);
+}
+
+void vela_activation_grant_touch(struct vela_server *server, struct wlr_surface *surface, uint32_t serial)
+{
+    struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+    if (server->locked || !serial || !root || !wlr_layer_surface_v1_try_from_wlr_surface(root)) {
+        return;
+    }
+    vela_activation_revoke_touch(server);
+    server->touch_grant_serial = serial;
+    server->touch_grant_until = vela_now_ns() + VELA_ACTIVATION_GRANT_MS * VELA_NS_PER_MS;
+    server->touch_grant_destroy.notify = touch_client_gone;
+    wl_client_add_destroy_listener(wl_resource_get_client(surface->resource), &server->touch_grant_destroy);
+}
+
+// A token without set_surface has no source client in new_token. Check the
+// actual recipient of done, after wlroots has checked the serial and before
+// the app can use the result. A serial alone never identifies the panel.
+static void panel_token_done(struct vela_server *server, const struct wl_protocol_logger_message *message)
+{
+    if (server->locked || vela_now_ns() >= server->touch_grant_until) {
+        vela_activation_revoke_touch(server);
+        return;
+    }
+    struct wl_client *client = wl_resource_get_client(message->resource);
+    if (wl_client_get_destroy_listener(client, touch_client_gone) != &server->touch_grant_destroy) {
+        return;
+    }
+    struct wlr_xdg_activation_token_v1 *token =
+        wlr_xdg_activation_v1_find_token(server->activation, message->arguments[0].s);
+    if (token && !token->surface && token->seat == server->seat && token->serial == server->touch_grant_serial) {
+        token->data = server;
+        vela_activation_revoke_touch(server);
+    }
+}
+
 // wlroots discards unknown or expired token strings before emitting
 // request_activate. Observe those requests without taking over validation.
 static void observe_activation_request(
     void *data, enum wl_protocol_logger_type direction, const struct wl_protocol_logger_message *message)
 {
     struct vela_server *server = data;
+    if (server->touch_grant_serial && direction == WL_PROTOCOL_LOGGER_EVENT && message->arguments_count == 1
+        && strcmp(message->message->name, "done") == 0
+        && strcmp(wl_resource_get_class(message->resource), "xdg_activation_token_v1") == 0) {
+        panel_token_done(server, message);
+        return;
+    }
     if (direction != WL_PROTOCOL_LOGGER_REQUEST || message->arguments_count != 2
         || strcmp(message->message->name, "activate") != 0
         || strcmp(wl_resource_get_class(message->resource), "xdg_activation_v1") != 0) {
@@ -141,6 +196,7 @@ void vela_activation_init(struct vela_server *server)
 
 void vela_activation_finish(struct vela_server *server)
 {
+    vela_activation_revoke_touch(server);
     vela_unlisten(&server->new_activation_token);
     vela_unlisten(&server->request_activation);
     wl_protocol_logger_destroy(server->activation_logger);

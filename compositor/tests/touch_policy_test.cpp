@@ -7,6 +7,7 @@
 
 extern "C" {
 #include "config.h"
+#include "touch_gesture.h"
 #include "touch_policy.h"
 }
 
@@ -68,6 +69,45 @@ TEST(TouchSettings, Defaults)
     EXPECT_EQ(s.hold_ms, 500u);
     EXPECT_EQ(s.double_tap_ms, 500u);
     EXPECT_EQ(s.tolerance, 8.0);
+    EXPECT_FALSE(s.indicator);
+    EXPECT_EQ(s.edges[VELA_EDGE_RIGHT], VELA_EDGE_NOTIFICATIONS);
+    EXPECT_EQ(s.edges[VELA_EDGE_LEFT], VELA_EDGE_TASK_VIEW);
+    EXPECT_EQ(s.edges[VELA_EDGE_BOTTOM], VELA_EDGE_START);
+    EXPECT_EQ(s.edges[VELA_EDGE_TOP], VELA_EDGE_OFF);
+    EXPECT_EQ(s.fullscreen, VELA_FULLSCREEN_TAB);
+    EXPECT_EQ(s.three_fingers, VELA_SWIPE_APP);
+    EXPECT_EQ(s.four_fingers, VELA_SWIPE_DESKTOP);
+}
+
+TEST(TouchSettings, GesturesAreIndependentOfTheTouchpad)
+{
+    Config config({ { "touch-indicator", "yes" }, { "touchscreen-edge-right", "quick-settings" },
+        { "touchscreen-edge-bottom", "no" }, { "touchscreen-edge-top", "keyboard" },
+        { "touchscreen-edge-left", "desktop" }, { "touchscreen-edge-fullscreen", "yes" },
+        { "touchscreen-three-fingers", "desktop" }, { "touchscreen-four-fingers", "no" },
+        { "touchpad-three-fingers", "app" } });
+    vela_touch_settings s;
+    vela_touch_settings_read(&s, &config.config);
+    EXPECT_TRUE(s.indicator);
+    EXPECT_EQ(s.edges[VELA_EDGE_RIGHT], VELA_EDGE_QUICK_SETTINGS);
+    EXPECT_EQ(s.edges[VELA_EDGE_LEFT], VELA_EDGE_DESKTOP);
+    EXPECT_EQ(s.edges[VELA_EDGE_BOTTOM], VELA_EDGE_OFF);
+    EXPECT_EQ(s.edges[VELA_EDGE_TOP], VELA_EDGE_KEYBOARD);
+    EXPECT_EQ(s.fullscreen, VELA_FULLSCREEN_DIRECT);
+    EXPECT_EQ(s.three_fingers, VELA_SWIPE_DESKTOP);
+    EXPECT_EQ(s.four_fingers, VELA_SWIPE_NONE);
+}
+
+TEST(TouchSettings, UnknownGestureNamesUseTheirOwnDefaults)
+{
+    Config config({ { "touchscreen-edge-right", "center" }, { "touchscreen-edge-fullscreen", "always" },
+        { "touchscreen-four-fingers", "other" }, { "touchscreen-three-fingers", "maybe" } });
+    vela_touch_settings s;
+    vela_touch_settings_read(&s, &config.config);
+    EXPECT_EQ(s.edges[VELA_EDGE_RIGHT], VELA_EDGE_NOTIFICATIONS);
+    EXPECT_EQ(s.fullscreen, VELA_FULLSCREEN_TAB);
+    EXPECT_EQ(s.three_fingers, VELA_SWIPE_APP);
+    EXPECT_EQ(s.four_fingers, VELA_SWIPE_DESKTOP);
 }
 
 TEST(TouchSettings, ValuesAndRanges)

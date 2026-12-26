@@ -8,14 +8,17 @@ import Vela.Controls
 // "Enhance pointer precision", lines per wheel notch. The compositor applies
 // them (vela.conf).
 Page {
+    id: page
+    readonly property var prefs: Prefs
+
     CardGroup {
         Card {
             icon: "input-mouse"
             title: qsTr("Primary mouse button")
             trailing: Choice {
                 model: [qsTr("Left"), qsTr("Right")]
-                currentIndex: Prefs.mouseLeftHanded ? 1 : 0
-                onChosen: index => Prefs.mouseLeftHanded = index === 1
+                currentIndex: page.prefs.mouseLeftHanded ? 1 : 0
+                onChosen: index => page.prefs.mouseLeftHanded = index === 1
             }
         }
         Card {
@@ -27,8 +30,8 @@ Page {
                 to: 20
                 stepSize: 1
                 live: false
-                value: Prefs.mouseSpeed
-                onReleased: value => Prefs.mouseSpeed = Math.round(value)
+                value: page.prefs.mouseSpeed
+                onReleased: value => page.prefs.mouseSpeed = Math.round(value)
             }
         }
         Card {
@@ -36,8 +39,8 @@ Page {
             title: qsTr("Enhance pointer precision")
             description: qsTr("The pointer goes further when you move the mouse faster (acceleration)")
             trailing: Switch {
-                checked: Prefs.mousePrecision
-                onToggled: Prefs.mousePrecision = checked
+                checked: page.prefs.mousePrecision
+                onToggled: page.prefs.mousePrecision = checked
             }
         }
     }
@@ -54,8 +57,8 @@ Page {
                 to: 20
                 stepSize: 1
                 live: false
-                value: Prefs.wheelLines
-                onReleased: value => Prefs.wheelLines = Math.round(value)
+                value: page.prefs.wheelLines
+                onReleased: value => page.prefs.wheelLines = Math.round(value)
             }
         }
     }
@@ -63,12 +66,13 @@ Page {
     CardGroup {
         title: qsTr("Related settings")
         LinkCard {
-            visible: Prefs.hasTouchpad
+            visible: page.prefs.hasTouchpad
             icon: "input-touchpad"
             title: qsTr("Touchpad")
             description: qsTr("Taps, gestures, scrolling")
             onClicked: root.navigate("touchpad")
         }
+        TouchLink {}
         LinkCard {
             icon: "preferences-desktop-accessibility"
             title: qsTr("Accessibility")

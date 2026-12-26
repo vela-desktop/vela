@@ -24,7 +24,8 @@
 //                                     --wait: created now, shown once a line
 //                                     arrives on stdin; one flat color
 //
-// Draws at scale 1 in shared memory and stays until closed.
+// --log-touch binds wl_touch and writes its downs, ups and cancellation
+// to stderr. Draws at scale 1 in shared memory and stays until closed.
 
 #define _GNU_SOURCE
 #include <stdint.h>
@@ -51,11 +52,52 @@ static int flat = -1; // the one color of a wallpaper or a menu (--color), or -1
 static int clear;
 static int waiting; // with --wait, until shown
 static int running = 1;
+static int logTouch;
+static struct wl_touch *touch;
+
+static void onDown(void *data, struct wl_touch *device, uint32_t serial, uint32_t time, struct wl_surface *target,
+    int32_t id, wl_fixed_t x, wl_fixed_t y)
+{
+    fprintf(stderr, "touch-down %d\n", id);
+}
+
+static void onUp(void *data, struct wl_touch *device, uint32_t serial, uint32_t time, int32_t id)
+{
+    fprintf(stderr, "touch-up %d\n", id);
+}
+
+static void onMotion(void *data, struct wl_touch *device, uint32_t time, int32_t id, wl_fixed_t x, wl_fixed_t y)
+{
+}
+static void onFrame(void *data, struct wl_touch *device)
+{
+}
+static void onCancel(void *data, struct wl_touch *device)
+{
+    fprintf(stderr, "touch-cancel\n");
+}
+
+static const struct wl_touch_listener touchListener = {
+    .down = onDown, .up = onUp, .motion = onMotion, .frame = onFrame, .cancel = onCancel
+};
+
+static void onCapabilities(void *data, struct wl_seat *seat, uint32_t capabilities)
+{
+    if (!touch && (capabilities & WL_SEAT_CAPABILITY_TOUCH)) {
+        touch = wl_seat_get_touch(seat);
+        wl_touch_add_listener(touch, &touchListener, NULL);
+    }
+}
+
+static const struct wl_seat_listener seatListener = { .capabilities = onCapabilities };
 
 static void onGlobal(void* data, struct wl_registry* registry, uint32_t name, const char* interface, uint32_t version)
 {
     if (!strcmp(interface, wl_compositor_interface.name)) {
         compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 4);
+    } else if (logTouch && !strcmp(interface, wl_seat_interface.name)) {
+        struct wl_seat *seat = wl_registry_bind(registry, name, &wl_seat_interface, 1);
+        wl_seat_add_listener(seat, &seatListener, NULL);
     } else if (!strcmp(interface, wl_shm_interface.name)) {
         shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
     } else if (!strcmp(interface, zwlr_layer_shell_v1_interface.name)) {
@@ -164,6 +206,8 @@ int main(int argc, char** argv)
     for (int i = 2; i < argc; ++i) {
         if (!strcmp(argv[i], "--blur")) {
             blur = 1;
+        } else if (!strcmp(argv[i], "--log-touch")) {
+            logTouch = 1;
         } else if (menu && !strcmp(argv[i], "--no-keyboard")) {
             keyboard = 0;
         } else if (menu && !strcmp(argv[i], "--modal")) {
@@ -189,6 +233,9 @@ int main(int argc, char** argv)
     }
     wl_registry_add_listener(wl_display_get_registry(display), &registryListener, NULL);
     wl_display_roundtrip(display);
+    if (logTouch) {
+        wl_display_roundtrip(display); // bind touch before the layer maps
+    }
     if (!compositor || !shm || !layerShell || (blur && !effects)) {
         fprintf(stderr, "vela-panel: missing protocols (wlr-layer-shell, ext-background-effect)\n");
         return 1;

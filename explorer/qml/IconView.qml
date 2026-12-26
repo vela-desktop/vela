@@ -43,7 +43,7 @@ Item {
         cellHeight: view.cellHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        interactive: false // dragging selects
+        interactive: false // TouchScroll handles fingers, mouse drags select
         WheelScroll {
             area: view
             zooms: true
@@ -129,6 +129,8 @@ Item {
                 }
             }
             onPressed: mouse => {
+                if (touchScroll.touch.touching)
+                    return
                 view.tab.focusView()
                 start = Qt.point(mouse.x, mouse.y + grid.contentY)
                 lastX = mouse.x
@@ -140,7 +142,7 @@ Item {
                 }
             }
             onPositionChanged: mouse => {
-                if (!(mouse.buttons & Qt.LeftButton)) return
+                if (touchScroll.touch.touching || !(mouse.buttons & Qt.LeftButton)) return
                 lastX = mouse.x
                 lastY = mouse.y
                 const y = mouse.y + grid.contentY
@@ -151,7 +153,15 @@ Item {
             onReleased: { banding = false; band.width = 0 }
             onCanceled: { banding = false; band.width = 0 }
             onClicked: mouse => {
-                if (mouse.button === Qt.RightButton) {
+                touchScroll.touch.previousTap = null
+                if (touchScroll.touch.touching) {
+                    if (touchScroll.stopping || touchScroll.touch.moved)
+                        return
+                    view.tab.focusView()
+                    if (!touchScroll.touch.held())
+                        view.model.clearSelection()
+                }
+                if (mouse.button === Qt.RightButton || touchScroll.touch.held()) {
                     const p = mapToItem(null, mouse.x, mouse.y)
                     view.tab.backgroundMenu(p.x, p.y)
                 }
@@ -235,35 +245,13 @@ Item {
                 }
             }
 
-            Item {
-                id: proxy
-                Drag.active: cellMouse.drag.active
-                Drag.dragType: Drag.Automatic
-                Drag.supportedActions: Qt.CopyAction | Qt.MoveAction | Qt.LinkAction
-                Drag.proposedAction: Qt.MoveAction
-                Drag.mimeData: ({ "text/uri-list": view.tab.dragUrls(cell.index).join("\r\n") })
-                Drag.imageSource: Theme.fileIcons + encodeURIComponent(cell.iconName)
-                Drag.imageSourceSize: Qt.size(48, 48)
-            }
-            MouseArea {
+            FileItemArea {
                 id: cellMouse
                 anchors { fill: parent; margins: 2 }
-                hoverEnabled: true
-                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-                drag.target: proxy
-                drag.threshold: 8
-                onPressed: mouse => view.tab.pressItem(cell.index, mouse.button, mouse.modifiers)
-                onReleased: mouse => { proxy.x = 0; proxy.y = 0; view.tab.releaseItem(cell.index, mouse.button, mouse.modifiers) }
-                onCanceled: { proxy.x = 0; proxy.y = 0 }
-                onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) view.tab.activate(cell.index) }
-                onClicked: mouse => {
-                    if (mouse.button === Qt.RightButton) {
-                        const p = mapToItem(null, mouse.x, mouse.y)
-                        view.tab.itemMenu(cell.index, p.x, p.y)
-                    } else if (mouse.button === Qt.MiddleButton && cell.isDir) {
-                        view.tab.openInNewTab(cell.path)
-                    }
-                }
+                tab: view.tab
+                entry: cell
+                scroll: touchScroll
+                dragIconSize: 48
             }
             DropArea {
                 id: cellDrop
@@ -301,6 +289,10 @@ Item {
         }
     }
 
+    TouchScroll {
+        id: touchScroll
+        view: grid
+    }
     ScrollBar {
         id: scrollBar
         flickable: grid

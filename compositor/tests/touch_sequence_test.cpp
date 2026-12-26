@@ -30,6 +30,11 @@ struct World {
     // What route_at() answers, and the rest of the world's state.
     enum vela_touch_route route = VELA_TOUCH_ROUTE_EMULATED; // the function vela_touch_route() hides the tag
     bool constrained = false;
+    bool shell = false;
+    bool allowSwipe = true;
+    enum vela_touch_edge edge = VELA_EDGE_COUNT;
+    std::vector<uint32_t> times;
+    std::vector<uint32_t> releasedSerials;
     bool sameTarget = true;
     bool locked = false;
     bool timers = true; // arm_release() succeeds
@@ -40,11 +45,10 @@ struct World {
         const vela_touch_ops ops = {
             .data = this,
             .route_at =
-                [](void *data, vela_touch_sequence *, double lx, double ly, bool *constrained) {
+                [](void *data, vela_touch_sequence *, double lx, double ly) {
                     auto *w = static_cast<World *>(data);
                     w->record("route " + xy(lx, ly));
-                    *constrained = w->constrained;
-                    return w->route;
+                    return vela_touch_pick { w->route, w->constrained, w->shell };
                 },
             .same_target = [](void *data, const vela_touch_sequence *, double, double,
                                bool) { return static_cast<World *>(data)->sameTarget; },
@@ -64,15 +68,22 @@ struct World {
             .hide_cursor = [](void *data) { static_cast<World *>(data)->record("hide"); },
             .show_cursor = [](void *data) { static_cast<World *>(data)->record("show"); },
             .native_down =
-                [](void *data, vela_touch_finger *finger, uint32_t) {
+                [](void *data, vela_touch_finger *finger, uint32_t t) {
+                    if (static_cast<World *>(data)->shell) {
+                        finger->tap_serial = t;
+                    }
+                    static_cast<World *>(data)->times.push_back(t);
                     static_cast<World *>(data)->record("native-down " + std::to_string(finger->seat_id));
                 },
             .native_motion =
-                [](void *data, vela_touch_finger *finger, uint32_t) {
+                [](void *data, vela_touch_finger *finger, uint32_t t) {
+                    static_cast<World *>(data)->times.push_back(t);
                     static_cast<World *>(data)->record("native-motion " + std::to_string(finger->seat_id));
                 },
             .native_up =
-                [](void *data, vela_touch_finger *finger, uint32_t) {
+                [](void *data, vela_touch_finger *finger, uint32_t t) {
+                    static_cast<World *>(data)->releasedSerials.push_back(finger->tap_serial);
+                    static_cast<World *>(data)->times.push_back(t);
                     static_cast<World *>(data)->record("native-up " + std::to_string(finger->seat_id));
                 },
             // One client owns every native finger here: its cancel ends them
@@ -88,6 +99,18 @@ struct World {
                             }
                         }
                     }
+                },
+            .native_frame = [](void *data) { static_cast<World *>(data)->record("frame"); },
+            .edge_at = [](void *data, vela_touch_sequence *, double,
+                           double) { return static_cast<World *>(data)->edge; },
+            .edge_swipe = [](void *data, vela_touch_sequence *) { static_cast<World *>(data)->record("edge"); },
+            .allow_swipe = [](void *data,
+                               const vela_touch_sequence *) { return static_cast<World *>(data)->allowSwipe; },
+            .swipe =
+                [](void *data, vela_touch_sequence *s, vela_touch_swipe_phase phase) {
+                    static_cast<World *>(data)->record(phase == VELA_TOUCH_SWIPE_CANCEL ? "swipe-cancel"
+                            : phase == VELA_TOUCH_SWIPE_FINISH                          ? "swipe-finish"
+                                                               : "swipe " + xy(s->swipe.dx, s->swipe.dy));
                 },
             .pointer_motion =
                 [](void *data, vela_pointer_source source, double lx, double ly, uint32_t) {
@@ -170,6 +193,306 @@ struct World {
 };
 
 using Log = std::vector<std::string>;
+
+// --------------------------------------------------------------- gestures --
+
+TEST(TouchSequence, OnlyActiveDisplayedEdgesWait)
+{
+    World w;
+    auto edge = [&](int x, int y, bool fullscreen = false) {
+        return vela_touch_edge_at(&w.core.settings, x, y, 800, 600, fullscreen);
+    };
+    EXPECT_EQ(edge(2, 300), VELA_EDGE_LEFT);
+    EXPECT_EQ(edge(799, 300), VELA_EDGE_RIGHT);
+    EXPECT_EQ(edge(400, 599), VELA_EDGE_BOTTOM);
+    EXPECT_EQ(edge(400, 1), VELA_EDGE_COUNT);
+    EXPECT_EQ(edge(6, 599), VELA_EDGE_BOTTOM);
+    EXPECT_EQ(edge(2, 590), VELA_EDGE_LEFT);
+    EXPECT_EQ(edge(400, 300), VELA_EDGE_COUNT);
+    EXPECT_EQ(edge(800, 599), VELA_EDGE_COUNT);
+    w.core.settings.edges[VELA_EDGE_LEFT] = VELA_EDGE_KEYBOARD;
+    w.core.settings.edges[VELA_EDGE_BOTTOM] = VELA_EDGE_OFF;
+    EXPECT_EQ(edge(1, 599), VELA_EDGE_COUNT);
+    EXPECT_EQ(edge(799, 300, true), VELA_EDGE_RIGHT);
+    w.core.settings.fullscreen = VELA_FULLSCREEN_OFF;
+    EXPECT_EQ(edge(799, 300, true), VELA_EDGE_COUNT);
+    EXPECT_EQ(edge(799, 300), VELA_EDGE_RIGHT);
+}
+
+TEST(TouchSequence, InwardSwipeNeverReachesTheApp)
+{
+    for (auto route : { VELA_TOUCH_ROUTE_NATIVE, VELA_TOUCH_ROUTE_EMULATED }) {
+        World w;
+        w.edge = VELA_EDGE_RIGHT;
+        w.route = route;
+        w.down(1, 799, 100, 1000);
+        uint32_t when = 0;
+        ASSERT_TRUE(vela_touch_sequence_deadline(&w.screen, &when));
+        EXPECT_EQ(when, 1200u);
+        w.move(1, 780, 103, 1050);
+        EXPECT_EQ(w.take(), (Log { "hide" }));
+        w.move(1, 750, 105, 1100);
+        w.move(1, 700, 110, 1150);
+        w.tick(1201);
+        w.up(1, 1210);
+        EXPECT_EQ(w.take(), (Log { "edge" }));
+        EXPECT_FALSE(vela_touch_sequence_deadline(&w.screen, &when));
+        EXPECT_FALSE(w.screen.active);
+        EXPECT_FALSE(w.core.release_pending);
+    }
+}
+
+TEST(TouchSequence, NativeReplayKeepsOriginalTimesAndFramesAcrossWrap)
+{
+    World w;
+    w.edge = VELA_EDGE_BOTTOM;
+    w.route = VELA_TOUCH_ROUTE_NATIVE;
+    w.down(1, 100, 599, UINT32_MAX - 30);
+    w.move(1, 103, 593, UINT32_MAX - 10);
+    w.move(1, 109, 590, 12);
+    EXPECT_TRUE(w.times.empty());
+    w.move(1, 139, 589, 27); // along the edge
+    w.up(1, 91);
+    EXPECT_EQ(w.take(),
+        (Log { "hide", "native-down 0", "frame", "native-motion 0", "frame", "native-motion 0", "frame",
+            "native-motion 0", "native-up 0" }));
+    EXPECT_EQ(w.times, (std::vector<uint32_t> { UINT32_MAX - 30, UINT32_MAX - 10, 12, 27, 91 }));
+}
+
+TEST(TouchSequence, EdgeTapKeepsTheGapEvenForAGame)
+{
+    for (bool game : { true, false }) {
+        World w;
+        w.edge = VELA_EDGE_LEFT;
+        w.constrained = game;
+        w.core.settings.hold = game;
+        w.down(1, 2, 100, 1000);
+        w.move(1, 5, 102, 1020);
+        w.up(1, 1110);
+        EXPECT_EQ(w.take(), (Log { "hide", "motion finger 2,100", "button finger left down", "arm 16" }));
+        vela_touch_core_flush_release(&w.core, 1126);
+        EXPECT_EQ(w.take(), (Log { "button finger left up" }));
+    }
+}
+
+TEST(TouchSequence, EdgeWaitCountsTowardsTheHold)
+{
+    World w;
+    w.edge = VELA_EDGE_TOP;
+    w.down(1, 100, 1, 1000);
+    w.tick(1199);
+    EXPECT_EQ(w.take(), (Log { "hide" }));
+    w.tick(1200);
+    EXPECT_EQ(w.take(), (Log { "motion finger 100,1" }));
+    uint32_t when = 0;
+    ASSERT_TRUE(vela_touch_sequence_deadline(&w.screen, &when));
+    EXPECT_EQ(when, 1500u);
+    w.tick(1500);
+    w.up(1, 1510);
+    EXPECT_EQ(w.take(), (Log { "motion finger 100,1", "button finger right down", "arm 16" }));
+}
+
+TEST(TouchSequence, SecondFingerAndAFullQueueForceReplay)
+{
+    World w;
+    w.edge = VELA_EDGE_LEFT;
+    w.route = VELA_TOUCH_ROUTE_NATIVE;
+    w.down(1, 2, 100, 1000);
+    w.down(2, 82, 100, 1010);
+    EXPECT_EQ(w.take(), (Log { "hide", "native-down 0", "frame", "native-down 1" }));
+    w.up(1, 1030);
+    w.up(2, 1050);
+    w.times.clear();
+    w.down(3, 5, 100, 2000);
+    for (int i = 1; i < VELA_EDGE_SAMPLES; ++i) {
+        w.move(3, 5, 100, 2000 + i);
+    }
+    EXPECT_TRUE(w.times.empty());
+    w.move(3, 60, 100, 2100);
+    ASSERT_EQ(w.times.size(), VELA_EDGE_SAMPLES + 1);
+    EXPECT_EQ(w.times.front(), 2000u);
+    EXPECT_EQ(w.times.back(), 2100u);
+}
+
+TEST(TouchSequence, NoReplayOnCancelLockRemapOrTargetChange)
+{
+    for (int why = 0; why < 4; ++why) {
+        World w;
+        w.edge = VELA_EDGE_LEFT;
+        w.route = VELA_TOUCH_ROUTE_NATIVE;
+        w.down(1, 2, 100, 1000);
+        switch (why) {
+        case 0: w.cancel(1, 1010); break;
+        case 1: w.locked = true; break;
+        case 2: vela_touch_sequence_take_back(&w.core, &w.screen, 1010); break;
+        case 3: w.sameTarget = false; break;
+        }
+        w.tick(1200);
+        w.move(1, 100, 100, 1220);
+        w.up(1, 1240);
+        EXPECT_EQ(w.take(), (Log { "hide" }));
+        EXPECT_FALSE(w.screen.active);
+    }
+}
+
+TEST(TouchSequence, ThreeFingersOnTheShellAreCancelledOnlyWhenTheyMoveTogether)
+{
+    World w;
+    w.route = VELA_TOUCH_ROUTE_NATIVE;
+    w.shell = true;
+    for (int i = 1; i <= 3; ++i) {
+        w.down(i, i * 50, 300, 1000 + i);
+    }
+    w.take();
+    w.move(1, 50, 150, 1030);
+    w.move(2, 100, 150, 1040);
+    EXPECT_EQ(w.take(), (Log { "native-motion 0", "native-motion 1" }));
+    w.move(3, 150, 150, 1050);
+    EXPECT_EQ(w.take(), (Log { "native-cancel 0", "swipe 0,-150" }));
+    EXPECT_EQ(w.screen.swipe.action, VELA_SWIPE_APP);
+    EXPECT_EQ(w.core.swipe_sequence, &w.screen);
+    w.up(1, 1080);
+    w.move(2, 120, 300, 1090);
+    w.up(2, 1100);
+    w.up(3, 1110);
+    EXPECT_EQ(w.take(), (Log { "swipe-finish" }));
+    EXPECT_EQ(w.core.swipe_sequence, nullptr);
+}
+
+TEST(TouchSequence, AFourthFingerBeforeRecognitionResetsTheOrigin)
+{
+    World w;
+    w.down(1, 100, 100, 1000);
+    w.down(2, 120, 100, 1005);
+    w.down(3, 140, 100, 1010);
+    w.move(1, 120, 100, 1015);
+    w.down(4, 160, 100, 1020);
+    w.take();
+    w.move(1, 240, 100, 1030);
+    for (int i = 2; i <= 4; ++i) {
+        w.move(i, 200 + 20 * i, 100, 1030 + i);
+    }
+    EXPECT_EQ(w.screen.swipe.action, VELA_SWIPE_DESKTOP);
+    EXPECT_EQ(w.take(), (Log { "swipe 120,0" }));
+    w.cancel(2, 1050);
+    w.up(3, 1060);
+    w.up(1, 1070);
+    w.up(4, 1080);
+    EXPECT_EQ(w.take(), (Log { "swipe-cancel" }));
+    EXPECT_EQ(w.core.swipe_sequence, nullptr);
+}
+
+TEST(TouchSequence, OneNativeAppOrConstraintVetoesTheEntireGesture)
+{
+    for (int veto = 1; veto <= 3; ++veto) {
+        for (bool constrained : { false, true }) {
+            World w;
+            w.route = VELA_TOUCH_ROUTE_NATIVE;
+            for (int i = 1; i <= 3; ++i) {
+                w.shell = constrained || i != veto;
+                w.constrained = constrained && i == veto;
+                w.down(i, 50 * i, 300, 1000 + i);
+            }
+            w.take();
+            for (int i = 1; i <= 3; ++i) {
+                w.move(i, 50 * i, 100, 1050 + i);
+            }
+            EXPECT_EQ(w.take(), (Log { "native-motion 0", "native-motion 1", "native-motion 2" }));
+            EXPECT_EQ(w.core.swipe_sequence, nullptr);
+        }
+    }
+}
+
+TEST(TouchSequence, AnEmulatedPairCannotStealAScrollOrANativeContact)
+{
+    for (bool scrolling : { false, true }) {
+        World w;
+        w.down(1, 100, 300, 1000);
+        w.down(2, 120, 300, 1010);
+        if (scrolling) {
+            w.move(1, 100, 240, 1020);
+        } else {
+            w.route = VELA_TOUCH_ROUTE_NATIVE;
+        }
+        w.down(3, 140, 300, 1030);
+        w.take();
+        w.move(1, 100, 100, 1060);
+        w.move(2, 120, 100, 1070);
+        w.move(3, 140, 100, 1080);
+        EXPECT_EQ(w.core.swipe_sequence, nullptr);
+        EXPECT_EQ(w.core.scroll_sequence, &w.screen);
+    }
+}
+
+TEST(TouchSequence, AFailedSwipeDoesNotTurnIntoATwoFingerTap)
+{
+    World w;
+    for (int i = 1; i <= 3; ++i) {
+        w.down(i, 100 * i, 300, 1000 + i);
+    }
+    w.take();
+    w.move(1, 100, 100, 1050);
+    for (int i = 1; i <= 3; ++i) {
+        w.up(i, 1080 + i);
+    }
+    EXPECT_EQ(w.take(), Log {});
+}
+
+TEST(TouchSequence, TheThirdFingerDoesNotResetTapTolerance)
+{
+    World w;
+    w.down(1, 100, 100, 1000);
+    w.down(2, 200, 100, 1010);
+    w.move(1, 107, 100, 1020);
+    w.down(3, 300, 100, 1030);
+    w.move(1, 114, 100, 1040);
+    w.take();
+    for (int i = 1; i <= 3; ++i) {
+        w.up(i, 1050 + i);
+    }
+    EXPECT_EQ(w.take(), Log {});
+}
+
+TEST(TouchSequence, ReplayingADownCannotHideTheCursorAgainAfterPenHover)
+{
+    World w;
+    w.edge = VELA_EDGE_LEFT;
+    w.route = VELA_TOUCH_ROUTE_NATIVE;
+    w.down(1, 1, 100, 1000);
+    vela_touch_pen_move(&w.core, &w.pen, 300, 300, 1100);
+    w.take();
+    w.tick(1200);
+    EXPECT_EQ(w.take(), (Log { "native-down 0", "frame" }));
+}
+
+TEST(TouchSequence, InhibitionAndLockDuringRecognition)
+{
+    for (bool before : { false, true }) {
+        World w;
+        w.route = VELA_TOUCH_ROUTE_NATIVE;
+        w.shell = true;
+        w.allowSwipe = !before;
+        for (int i = 1; i <= 3; ++i) {
+            w.down(i, 100 * i, 300, 1000 + i);
+        }
+        w.take();
+        for (int i = 1; i <= 3; ++i) {
+            w.move(i, 100 * i, 100, 1050 + i);
+        }
+        if (before) {
+            EXPECT_EQ(w.take(), (Log { "native-motion 0", "native-motion 1", "native-motion 2" }));
+        } else {
+            ASSERT_EQ(w.core.swipe_sequence, &w.screen);
+            w.take();
+            w.locked = true;
+            vela_touch_sequence_take_back(&w.core, &w.screen, 1080);
+            w.locked = false;
+            w.up(1, 1090);
+            EXPECT_EQ(w.take(), (Log { "swipe-cancel" }));
+        }
+        EXPECT_EQ(w.core.swipe_sequence, nullptr);
+    }
+}
 
 // ------------------------------------------------------------------- taps --
 
@@ -511,6 +834,23 @@ TEST(TouchSequence, NativeFingersAreTheirOwnPoints)
     EXPECT_FALSE(vela_touch_sequence_ring_wanted(&w.screen, false));
 }
 
+TEST(TouchSequence, OnlyAPanelTapKeepsItsDownSerial)
+{
+    World w;
+    w.route = VELA_TOUCH_ROUTE_NATIVE;
+    w.shell = true;
+    w.down(1, 100, 100, 1000);
+    w.down(2, 140, 100, 1010);
+    w.move(1, 108, 100, 1020);
+    w.move(2, 134, 106, 1030);
+    w.move(2, 140, 100, 1040);
+    w.up(1, 1050);
+    w.up(2, 1060);
+    w.down(3, 100, 100, 2000);
+    vela_touch_sequence_cancel(&w.core, &w.screen, 3, 2020);
+    EXPECT_EQ(w.releasedSerials, (std::vector<uint32_t> { 1000, 0 }));
+}
+
 TEST(TouchSequence, NativeSecondFingerOffATouchSurfaceReachesNobody)
 {
     World w;
@@ -594,6 +934,35 @@ TEST(TouchSequence, MouseButtonHeldRefusesTheSequence)
     ASSERT_TRUE(vela_pointer_owner_release(&w.core.owner, VELA_POINTER_SOURCE_MOUSE, BTN_LEFT));
     w.down(3, 100, 100, 1050);
     EXPECT_EQ(w.take(), (Log { "hide", "motion finger 100,100" }));
+}
+
+TEST(TouchSequence, ClaimingAnEdgeCannotAbandonThePreviousTap)
+{
+    for (auto route : { VELA_TOUCH_ROUTE_EMULATED, VELA_TOUCH_ROUTE_NATIVE }) {
+        World w;
+        w.down(1, 100, 100, 1000);
+        w.up(1, 1050);
+        ASSERT_TRUE(w.core.release_pending);
+        w.take();
+        w.route = route;
+        w.edge = VELA_EDGE_LEFT;
+        w.down(2, 1, 100, 1051);
+        w.move(2, 60, 100, 1060);
+        EXPECT_EQ(w.take(), (Log { "button finger left up", "hide", "edge" }));
+        EXPECT_FALSE(w.core.release_pending);
+    }
+}
+
+TEST(TouchSequence, AnEdgeTapCannotWaitOutTheMouse)
+{
+    World w;
+    w.edge = VELA_EDGE_LEFT;
+    ASSERT_TRUE(vela_pointer_owner_press(&w.core.owner, VELA_POINTER_SOURCE_MOUSE, BTN_LEFT));
+    w.down(1, 1, 100, 1000);
+    ASSERT_TRUE(vela_pointer_owner_release(&w.core.owner, VELA_POINTER_SOURCE_MOUSE, BTN_LEFT));
+    w.up(1, 1080);
+    EXPECT_EQ(w.take(), Log {});
+    EXPECT_FALSE(w.core.release_pending);
 }
 
 TEST(TouchSequence, MousePressDuringTheWaitTakesThePointer)

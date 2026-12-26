@@ -256,19 +256,20 @@ Window {
         }
     }
 
-    function openPreviews(task, latched, cycling, spring) {
+    function openPreviews(task, latched, cycling, spring, touch) {
         Menus.preview = { button: task, center: root.centerOnScreen(task), screen: root.screenName, latched: latched,
-                          cycling: !!cycling, startingWindow: cycling ? task.cycleWindow : "", spring: !!spring }
+                          cycling: !!cycling, startingWindow: cycling ? task.cycleWindow : "", spring: !!spring,
+                          touch: !!touch }
     }
 
-    function activateButton(task) {
+    function activateButton(task, touch) {
         previewDelay.stop()
         if (Menus.tooltip && Menus.tooltip.owner === task) Menus.tooltip = null
         if (Menus.preview && Menus.preview.latched && Menus.preview.button === task) {
             Menus.preview = null
-        } else if (task.windowActive && task.windowCount > 1 && !task.attention
-                   && Config.taskbarClickActive !== "next") {
-            openPreviews(task, true)
+        } else if (task.windowCount > 1 && (touch || (task.windowActive && !task.attention
+                                                    && Config.taskbarClickActive !== "next"))) {
+            openPreviews(task, true, false, false, touch)
         } else {
             Menus.preview = null
             root.taskModel.activate(task.index)
@@ -491,7 +492,12 @@ Window {
             item("winx.taskManager", qsTr("Task manage&r"), "office-chart-area", "task-manager"),
             item("winx.settings", qsTr("Setti&ngs"), "preferences-system-symbolic", "settings"),
             item("winx.files", qsTr("File &Explorer"), "system-file-manager-symbolic", "files"),
-            { key: "winx.search", text: qsTr("&Search"), icon: "search", action: () => { root.fromHere(); if (!Shell.startMenuOpen) Shell.toggleStartMenu() } },
+            { key: "winx.search", text: qsTr("&Search"), icon: "search", action: () => {
+                if (!Shell.startMenuOpen) {
+                    root.fromHere()
+                    Shell.toggleStartMenu()
+                }
+            } },
             { separator: true },
             { key: "winx.shutdown", text: qsTr("Sh&ut down or sign out"), icon: "system-shutdown", children: [
                 { text: qsTr("Sign &out"), icon: "system-log-out", action: () => Shell.logout() },
@@ -613,8 +619,10 @@ Window {
         MouseArea {
             id: emptyArea
             anchors.fill: parent
-            acceptedButtons: Qt.RightButton
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            TouchPress { id: emptyTouch }
             onClicked: mouse => {
+                if (mouse.button !== Qt.RightButton && !emptyTouch.held()) return
                 root.openFromBar([
                     { text: qsTr("Task &manager"), icon: "office-chart-area", enabled: System.available("task-manager"), action: () => System.trigger("task-manager") },
                     { text: qsTr("Taskbar &settings"), icon: "configure", enabled: System.available("taskbar-settings"), action: () => System.trigger("taskbar-settings") }
@@ -823,7 +831,7 @@ Window {
                         flashAttention: Theme.animationEffects && !Notifications.silenced
                         running: windowCount > 0
                         active: windowActive
-                        onClicked: root.activateButton(task)
+                        onClicked: root.activateButton(task, touching)
                         onMiddleClicked: {
                             root.taskModel.launchNew(index)
                             Menus.windowChosen()
@@ -1000,7 +1008,7 @@ Window {
             }
             radius: root.style.corner(8, Theme.radius)
             color: transferMouse.pressed ? Theme.subtlePressed
-                : transferMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
+                : transferMouse.pointing ? Theme.subtleHover : Theme.subtleRest
         }
         // Side by side; one above the other on a vertical bar.
         Icon {
@@ -1016,10 +1024,8 @@ Window {
             color: Theme.text
             font.pixelSize: Theme.fontCaption
         }
-        MouseArea {
+        TaskbarArea {
             id: transferMouse
-            anchors.fill: parent
-            hoverEnabled: true
             onClicked: transferIndicator.openTransferMenu()
         }
     }
@@ -1301,7 +1307,7 @@ Window {
                 rightMargin: root.vertical ? 6 : 0
             }
             radius: root.style.corner(8, Theme.radius)
-            color: sharingMouse.pressed ? Theme.subtlePressed : sharingMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
+            color: sharingMouse.pressed ? Theme.subtlePressed : sharingMouse.pointing ? Theme.subtleHover : Theme.subtleRest
         }
         Icon {
             id: sharingIcon
@@ -1319,11 +1325,9 @@ Window {
             x: sharingIcon.x + sharingIcon.width - 5
             y: sharingIcon.y + sharingIcon.height - 6
         }
-        MouseArea {
+        TaskbarArea {
             id: sharingMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            onContainsMouseChanged: containsMouse ? sharingTooltipDelay.restart() : screenSharing.hideTooltip()
+            onPointingChanged: pointing ? sharingTooltipDelay.restart() : screenSharing.hideTooltip()
             onClicked: {
                 screenSharing.hideTooltip()
                 screenSharing.openMenu()
@@ -1373,17 +1377,15 @@ Window {
                 rightMargin: root.vertical ? 6 : 0
             }
             radius: root.style.corner(8, Theme.radius)
-            color: microphoneMouse.pressed ? Theme.subtlePressed : microphoneMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
+            color: microphoneMouse.pressed ? Theme.subtlePressed : microphoneMouse.pointing ? Theme.subtleHover : Theme.subtleRest
         }
         Icon {
             anchors.centerIn: parent
             name: "audio-input-microphone"
         }
-        MouseArea {
+        TaskbarArea {
             id: microphoneMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            onContainsMouseChanged: containsMouse ? tooltipDelay.restart() : microphone.hideTooltip()
+            onPointingChanged: pointing ? tooltipDelay.restart() : microphone.hideTooltip()
             onClicked: {
                 microphone.hideTooltip()
                 System.trigger("sound-settings")
@@ -1467,7 +1469,7 @@ Window {
             }
             radius: root.style.corner(8, Theme.radius)
             color: caffeineMouse.pressed ? Theme.subtlePressed : Theme.subtleHover
-            opacity: caffeineMouse.containsMouse ? 1 : 0
+            opacity: caffeineMouse.pressed || caffeineMouse.pointing ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         }
         Icon {
@@ -1476,12 +1478,10 @@ Window {
             opacity: Access.caffeine ? 1 : 0.45
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         }
-        MouseArea {
+        TaskbarArea {
             id: caffeineMouse
-            anchors.fill: parent
-            hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onContainsMouseChanged: containsMouse ? caffeineTooltipDelay.restart() : caffeine.hideTooltip()
+            onPointingChanged: pointing ? caffeineTooltipDelay.restart() : caffeine.hideTooltip()
             onClicked: {
                 caffeine.hideTooltip()
                 caffeine.openMenu()
@@ -1508,7 +1508,7 @@ Window {
                 rightMargin: root.vertical ? 4 : 0
             }
             radius: root.style.corner(4, root.floating ? root.style.ownButtonRadius : Theme.radius)
-            color: systemMouse.pressed ? Theme.subtlePressed : systemMouse.containsMouse || Menus.quickSettingsOpen ? Theme.subtleHover : Theme.subtleRest
+            color: systemMouse.pressed ? Theme.subtlePressed : systemMouse.pointing || Menus.quickSettingsOpen ? Theme.subtleHover : Theme.subtleRest
         }
         Grid {
             id: iconsRow
@@ -1530,13 +1530,12 @@ Window {
                 name: Status.batteryIconName
             }
         }
-        MouseArea {
+        TaskbarArea {
             id: systemMouse
-            anchors.fill: parent
-            hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onClicked: mouse => {
-                if (mouse.button === Qt.LeftButton) {
+                if (touch.touching && touch.moved) return
+                if (mouse.button === Qt.LeftButton && !touch.held()) {
                     root.fromHere()
                     Shell.quickSettingsRequested()
                     return
@@ -1607,7 +1606,7 @@ Window {
             }
             // A floating style's buttons' corners: its highlight is one of them.
             radius: root.style.corner(4, root.floating ? root.style.ownButtonRadius : Theme.radius)
-            color: clockMouse.containsMouse || Menus.notificationCenterOpen ? Theme.subtleHover : Theme.subtleRest
+            color: clockMouse.pressed || clockMouse.pointing || Menus.notificationCenterOpen ? Theme.subtleHover : Theme.subtleRest
         }
         // Notifications to read: a number next to the clock, like Windows 11,
         // unless Settings > Notifications hides it (with "Do not disturb",
@@ -1693,13 +1692,12 @@ Window {
             }
         }
 
-        MouseArea {
+        TaskbarArea {
             id: clockMouse
-            anchors.fill: parent
-            hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             onClicked: mouse => {
-                if (mouse.button === Qt.LeftButton) {
+                if (touch.touching && touch.moved) return
+                if (mouse.button === Qt.LeftButton && !touch.held()) {
                     root.fromHere()
                     Shell.notificationCenterRequested()
                     return
@@ -1751,7 +1749,7 @@ Window {
             id: showDesktopTooltipDelay
             interval: 500
             onTriggered: {
-                if (root.visible && showDesktop.visible && showDesktopMouse.containsMouse) {
+                if (root.visible && showDesktop.visible && showDesktopMouse.pointing) {
                     showDesktop.showTooltip()
                 }
             }
@@ -1763,16 +1761,14 @@ Window {
             height: root.vertical ? 2 : 18
             radius: 1
             color: Theme.textSecondary
-            opacity: showDesktopMouse.containsMouse ? 0.9 : 0
+            opacity: showDesktopMouse.pressed || showDesktopMouse.pointing ? 0.9 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         }
-        MouseArea {
+        TaskbarArea {
             id: showDesktopMouse
-            anchors.fill: parent
-            hoverEnabled: true
             acceptedButtons: Qt.LeftButton
-            onContainsMouseChanged: {
-                if (containsMouse) {
+            onPointingChanged: {
+                if (pointing) {
                     showDesktopTooltipDelay.restart()
                 } else {
                     showDesktop.hideTooltip()

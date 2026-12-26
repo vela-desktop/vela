@@ -69,34 +69,83 @@ Rectangle {
     onLeavingChanged: {
         if (leaving) {
             appear.stop()
+            restore.stop()
+            exitSlide.to = slide.x + 60 * Theme.motion
             leave.start()
         }
     }
     ParallelAnimation {
         id: leave
-        Eased { target: slide; property: "x"; to: 60 * Theme.motion }
+        Eased { id: exitSlide; target: slide; property: "x" }
         // Linear: on the curve it would be gone after a third of the time
         // (docs/visual-coherence.md §6.4).
         NumberAnimation { target: toast; property: "opacity"; to: 0; duration: Theme.normal }
         onFinished: toast.gone()
     }
 
+    // Claim a drag in either direction, including one starting on an
+    // action. Only a completed swipe to the right dismisses the popup.
+    DragHandler {
+        target: null
+        enabled: !toast.leaving
+        acceptedDevices: PointerDevice.TouchScreen
+        dragThreshold: Style.touchTolerance
+        onActiveChanged: {
+            if (active) {
+                appear.stop()
+                restore.stop()
+                toast.opacity = 1
+            }
+        }
+        onTranslationChanged: {
+            if (active)
+                slide.x = Math.max(0, activeTranslation.x)
+        }
+        // Qt can report UngrabExclusive after CancelGrabExclusive too.
+        // The last update may still be queued when the finger lifts.
+        property bool swiping: false
+        onGrabChanged: (transition, point) => {
+            if (transition === PointerDevice.GrabExclusive)
+                swiping = true
+            if (!swiping || toast.leaving || (transition !== PointerDevice.UngrabExclusive
+                                              && transition !== PointerDevice.CancelGrabExclusive))
+                return
+            swiping = false
+            const dx = point.scenePosition.x - point.scenePressPosition.x
+            const dy = point.scenePosition.y - point.scenePressPosition.y
+            if (transition === PointerDevice.UngrabExclusive && dx >= toast.width * 0.3 && dx > Math.abs(dy))
+                toast.dismiss()
+            else
+                restore.restart()
+        }
+    }
+    Eased { id: restore; target: slide; property: "x"; to: 0 }
+
     // A passive right-button handler on the entire tile also works
     // over nested action buttons and links, without stealing their
     // existing left clicks or hover handling.
     TapHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
         acceptedButtons: Qt.RightButton
         enabled: !toast.leaving
         onTapped: toast.dismiss()
     }
 
     MouseArea {
-        id: toastMouse
         anchors.fill: parent
-        hoverEnabled: true
         // Left click: invoke the app's default action, if any;
         // otherwise dismiss as before.
-        onClicked: toast.hasDefaultAction ? toast.invoke("default") : toast.dismiss()
+        onClicked: {
+            if (bodyTouch.touching && bodyTouch.moved) return
+            if (toast.hasDefaultAction) toast.invoke("default")
+            else toast.dismiss()
+        }
+    }
+
+    // Keep the right click on the toast, as in NotificationList.
+    Item {
+        anchors.fill: parent
+        TouchPress { id: bodyTouch }
     }
 
     Column {
@@ -161,13 +210,19 @@ Rectangle {
                     implicitHeight: 30
                     text: modelData.label
                     font.pixelSize: Theme.fontCaption
-                    onClicked: toast.invoke(modelData.key)
+                    TouchPress { id: actionTouch }
+                    onClicked: if (!actionTouch.touching || !actionTouch.moved) toast.invoke(modelData.key)
                 }
             }
         }
     }
 
-    // Close: appears with the mouse over, at the top right.
+    // Close: appears with the mouse over, at the top right. A touch on
+    // this corner while the button is hidden is a tap on the notification.
+    HoverHandler {
+        id: pointerOver
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+    }
     Button {
         id: closeButton
         anchors { right: parent.right; top: parent.top; margins: 8 }
@@ -175,7 +230,8 @@ Rectangle {
         height: 24
         padding: 0
         subtle: true
-        opacity: toastMouse.containsMouse || hovered ? 1 : 0
+        opacity: pointerOver.hovered ? 1 : 0
+        enabled: pointerOver.hovered
         Behavior on opacity { Eased { duration: Theme.fast } }
         Accessible.name: qsTr("Close")
         onClicked: toast.dismiss()

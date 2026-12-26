@@ -11,12 +11,16 @@
 // switches to the chosen window, Esc cancels.
 
 #include <stdbool.h>
+#include <stdint.h>
 
+struct vela_output;
 struct vela_server;
 struct vela_view;
 
 struct vela_switcher {
     bool active;
+    bool gesture; // lift confirms this switcher, releasing Alt does not
+    uint64_t generation; // a cancelled swipe must not commit a later Alt+Tab
     struct vela_view **views; // most recently used first
     int count;
     int capacity;
@@ -28,6 +32,7 @@ void vela_switcher_destroy(struct vela_switcher *switcher);
 
 // One step forward (+1) or back; the first one opens the panel.
 void vela_switcher_step(struct vela_server *server, int direction);
+void vela_switcher_swipe(struct vela_server *server, int direction, const struct vela_output *output);
 // Closes the panel; activate: switches to the chosen window.
 void vela_switcher_finish(struct vela_server *server, bool activate);
 bool vela_switcher_active(const struct vela_server *server);

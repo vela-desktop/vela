@@ -6,8 +6,8 @@ import Vela.Controls
 
 // The notification center's past notifications (NotificationCenter.qml),
 // grouped by app under its name: each one's icon, summary, time, body and
-// actions; a click invokes its default action, a right click or Close
-// (with the mouse over it) dismisses it.
+// actions. A click invokes its default action. A hold, right click or
+// Close (with the mouse over it) dismisses it.
 ListView {
     id: list
     // The notification center's style (Styles.notifications); the tests
@@ -58,7 +58,7 @@ ListView {
         readonly property real inner: Math.min(outer, Theme.shapeExtraSmall)
         width: list.width
         height: itemContent.height + 20
-        radius: list.style.cardRadius
+        radius: outer
         // undefined: the default look keeps `radius` alone.
         topLeftRadius: expressive ? (first ? outer : inner) : undefined
         topRightRadius: expressive ? (first ? outer : inner) : undefined
@@ -69,22 +69,37 @@ ListView {
         Accessible.name: summary
         Accessible.description: body
 
-        HoverHandler { id: itemHover }
+        function dismiss() { list.dismissed(item.notificationId) }
+        function invoke(key) { list.invoked(item.notificationId, key) }
+
+        HoverHandler {
+            id: itemHover
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+        }
         // Passive right-click handling works across child controls
         // without changing their left-button actions.
         TapHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
             acceptedButtons: Qt.RightButton
-            onTapped: list.dismissed(item.notificationId)
+            onTapped: item.dismiss()
         }
         MouseArea {
             id: itemMouse
             anchors.fill: parent
             hoverEnabled: true
             onClicked: {
-                if (item.hasDefaultAction) {
-                    list.invoked(item.notificationId, "default")
-                }
+                if (bodyTouch.touching && bodyTouch.moved) return
+                if (bodyTouch.held())
+                    item.dismiss()
+                else if (item.hasDefaultAction)
+                    item.invoke("default")
             }
+        }
+        // A handler inside MouseArea would also grab right clicks meant
+        // for the card. Observe just above it, below the action buttons.
+        Item {
+            anchors.fill: parent
+            TouchPress { id: bodyTouch }
         }
         Row {
             id: itemContent
@@ -144,7 +159,8 @@ ListView {
                         delegate: SmallButton {
                             required property var modelData
                             text: modelData.label
-                            onClicked: list.invoked(item.notificationId, modelData.key)
+                            TouchPress { id: actionTouch }
+                            onClicked: actionTouch.choose(() => item.invoke(modelData.key), item.dismiss)
                         }
                     }
                 }
@@ -155,7 +171,7 @@ ListView {
             anchors { right: parent.right; top: parent.top; margins: 6 }
             visible: itemHover.hovered
             icon.name: "window-close"
-            onClicked: list.dismissed(item.notificationId)
+            onClicked: item.dismiss()
         }
     }
 

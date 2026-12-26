@@ -47,13 +47,13 @@ Window {
         value: root.visible
     }
 
-    function open() {
+    function open(target) {
         Menus.notificationCenterOpen = false
         // Reopened while leaving: it turns back from where it is, as it was.
-        if (!motion.closing) {
+        if (!motion.closing || !Menus.onScreen(root, target)) {
             page = ""
             d.settle()
-            root.screenLeft = Menus.placeTrayPanel(root, "icons", motion.x, motion.width)
+            root.screenLeft = Menus.placeTrayPanel(root, "icons", motion.x, motion.width, target)
         }
         visible = true
         Menus.quickSettingsOpen = true
@@ -66,23 +66,25 @@ Window {
             return
         }
         Menus.quickSettingsOpen = false
-        motion.close()
+        motion.close(!visible)
     }
     function toggle() {
-        if (motion.opened) {
+        const target = Menus.targetScreen()
+        if (motion.opened && Menus.onScreen(root, target)) {
             close()
         } else {
-            open()
+            open(target)
         }
     }
     // Win+Ctrl+V, "Open volume mixer": straight to the sound page.
     function toggleSound() {
-        if (motion.opened && page === "sound") {
+        const target = Menus.targetScreen()
+        if (motion.opened && page === "sound" && Menus.onScreen(root, target)) {
             close()
             return
         }
-        if (!motion.opened) {
-            open()
+        if (!motion.opened || !Menus.onScreen(root, target)) {
+            open(target)
         }
         showPage("sound")
     }
@@ -161,6 +163,9 @@ Window {
         onBack: root.showPage("")
     }
 
+    // Removing a display can hide the layer without a focus change.
+    // Reset the toggle so one swipe reopens it on the remaining display.
+    onVisibleChanged: if (!visible && motion.opened) close()
     onActiveChanged: {
         if (!active && motion.opened && !Menus.isOpen) {
             close()

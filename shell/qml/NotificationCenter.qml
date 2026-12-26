@@ -27,13 +27,13 @@ Window {
     readonly property var history: Notifications.history
     property date month: Shell.now() // the month the calendar shows
 
-    function open() {
+    function open(target) {
         Menus.quickSettingsOpen = false
         // Reopened while leaving: it turns back from where it is, as it was.
-        if (!motion.closing) {
+        if (!motion.closing || !Menus.onScreen(root, target)) {
             Notifications.collectPopups()
             month = Shell.now()
-            Menus.placeTrayPanel(root, "clock", motion.x, motion.width)
+            Menus.placeTrayPanel(root, "clock", motion.x, motion.width, target)
         }
         visible = true
         Menus.notificationCenterOpen = true
@@ -46,12 +46,19 @@ Window {
             return
         }
         Menus.notificationCenterOpen = false
-        motion.close()
+        motion.close(!visible)
     }
 
     Connections {
         target: Shell
-        function onNotificationCenterRequested() { motion.opened ? root.close() : root.open() }
+        function onNotificationCenterRequested() {
+            const target = Menus.targetScreen()
+            if (motion.opened && Menus.onScreen(root, target)) {
+                root.close()
+            } else {
+                root.open(target)
+            }
+        }
         function onQuickSettingsRequested() { root.close() }
     }
     // The taskbar moved to another edge: the panel's place, and the origin
@@ -61,6 +68,9 @@ Window {
         function onPositionChanged() { root.close() }
     }
 
+    // Removing a display can hide the layer without a focus change.
+    // Reset the toggle so one swipe reopens it on the remaining display.
+    onVisibleChanged: if (!visible && motion.opened) close()
     onActiveChanged: {
         if (!active && motion.opened && !Menus.isOpen) {
             close()

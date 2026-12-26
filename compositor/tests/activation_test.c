@@ -323,6 +323,56 @@ static uint32_t point_at(int index, bool click)
     return serial;
 }
 
+static void panel_touch(struct client *clients)
+{
+    struct wlr_seat_client *panel = wlr_seat_client_for_wl_client(server.seat, clients[0].server_side);
+    uint32_t serial = wlr_seat_client_next_serial(panel);
+    vela_activation_grant_touch(&server, surfaces[0], serial);
+    request_token(&clients[0], false, true, serial);
+    activate(&clients[1], clients[0].token, true);
+    request_token(&clients[0], false, true, serial);
+    activate(&clients[1], clients[0].token, false); // only one token
+
+    uint32_t later = wlr_seat_client_next_serial(panel);
+    vela_activation_grant_touch(&server, surfaces[0], serial);
+    vela_activation_grant_touch(&server, surfaces[0], later);
+    request_token(&clients[0], false, true, serial);
+    activate(&clients[1], clients[0].token, false);
+    now += VELA_ACTIVATION_GRANT_MS * VELA_NS_PER_MS - 1;
+    request_token(&clients[0], false, true, later);
+    activate(&clients[1], clients[0].token, true);
+    vela_activation_grant_touch(&server, surfaces[0], serial);
+    now += VELA_ACTIVATION_GRANT_MS * VELA_NS_PER_MS;
+    request_token(&clients[0], false, true, serial);
+    activate(&clients[1], clients[0].token, false);
+
+    // Even a serial valid for the other client cannot redeem a panel's grant.
+    uint32_t other = focus_client(&clients[1], 1);
+    vela_activation_grant_touch(&server, surfaces[0], other);
+    request_token(&clients[1], false, true, other);
+    activate(&clients[1], clients[1].token, false);
+    vela_activation_revoke_touch(&server);
+    vela_activation_grant_touch(&server, surfaces[1], other); // ordinary app
+    request_token(&clients[1], false, true, other);
+    activate(&clients[1], clients[1].token, false);
+
+    server.locked = true;
+    vela_activation_grant_touch(&server, surfaces[0], serial);
+    server.locked = false;
+    request_token(&clients[0], false, true, serial);
+    activate(&clients[1], clients[0].token, false);
+    vela_activation_grant_touch(&server, surfaces[0], serial);
+    server.locked = true;
+    request_token(&clients[0], false, true, serial);
+    server.locked = false;
+    activate(&clients[1], clients[0].token, false);
+    vela_activation_grant_touch(&server, surfaces[0], serial);
+    vela_activation_revoke_touch(&server); // lock, then unlock
+    request_token(&clients[0], false, true, serial);
+    activate(&clients[1], clients[0].token, false);
+    vela_activation_grant_touch(&server, surfaces[0], serial);
+}
+
 // The popups' click: client 0's surface never has the keyboard, client 1's
 // app wants to come to the front.
 static void panel_click(struct client *clients)
@@ -361,6 +411,7 @@ static void panel_click(struct client *clients)
     request_token(&clients[0], true, true, clicked);
     activate(&clients[1], clients[0].token, false);
 
+    panel_touch(clients);
     zwlr_layer_surface_v1_destroy(panel);
     pump(&clients[0]);
 }
@@ -452,8 +503,10 @@ int main(void)
         wl_compositor_destroy(clients[i].compositor);
         wl_display_disconnect(clients[i].display);
     }
-    vela_activation_finish(&server);
+    assert(server.touch_grant_serial);
     wl_display_destroy_clients(server.display);
+    assert(!server.touch_grant_serial);
+    vela_activation_finish(&server);
     wl_display_destroy(server.display);
     puts("activation: background requests denied; foreground grants preserved");
     return 0;

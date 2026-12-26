@@ -78,12 +78,25 @@ Vela Settings preserves unrelated lines when it updates a key and asks the compo
 | `touchpad-four-fingers` | `desktop` | Four-finger gesture mode. |
 | `touchscreen` | `yes` | Take input from touchscreens and pens ([touch](touch.md#510-settings)). `no` ignores them; they stay detected. |
 | `touchscreen-output` | empty | A built-in touchscreen or pen uses the enabled built-in panel. With just one output enabled every device uses it, even with the lid closed. With multiple outputs, external devices need a valid enabled connector here (such as `HDMI-A-1`). A built-in device without an enabled panel then stays unmapped. Unmapped devices are ignored ([touch](touch.md#52-which-output-a-device-belongs-to)). |
-| `touch-hold` | `yes` | Press and hold for a right click, in apps without touch support and on Vela's title bars. `no`: the press goes down after a short wait instead, and holding does nothing. |
+| `touch-hold` | `yes` | Hold and release for a right click on title bars, in the shell, in Files and in apps using the emulated pointer. With `no`, the emulated press goes down after a short wait. |
 | `touch-hold-time` | `500` | Press and hold time in milliseconds, 300–2000. |
 | `touch-double-tap-time` | `500` | Time between the taps of a double tap in milliseconds, 200–1500. |
-| `touch-tolerance` | `8` | Movement allowed for a tap or hold in logical pixels, 4–32. Moving farther starts a drag. Two taps on the title bar can be up to twice this distance apart and still count as a double tap. |
+| `touch-tolerance` | `8` | Movement allowed for a tap or hold in logical pixels, 4–32. Two taps on a title bar, a file or a desktop icon can be up to twice this distance apart. |
+| `touch-indicator` | `no` | Show a circle under each finger while the screen is unlocked. |
+| `touchscreen-edge-right` | `notifications` | Action on swiping inward. Each edge accepts `notifications`, `quick-settings`, `task-view`, `start`, `desktop` (show the desktop) or `no`. The reserved `keyboard` value has no effect yet. |
+| `touchscreen-edge-left` | `task-view` | Action from the left edge. |
+| `touchscreen-edge-bottom` | `start` | Action from the bottom edge. |
+| `touchscreen-edge-top` | `no` | Action from the top edge. |
+| `touchscreen-edge-fullscreen` | `tab` | Over a fullscreen app, swipe twice from the same spot within two seconds (`tab`), swipe once (`yes`) or leave the edges to the app (`no`). |
+| `touchscreen-three-fingers` | `app` | Swipe sideways to switch apps (`app`) or desktops (`desktop`), up for Task View or down to show the desktop. `no` turns off all three-finger gestures. Native touch apps keep their fingers. |
+| `touchscreen-four-fingers` | `desktop` | The same choices for four fingers. Independent of the touchpad. |
 
-Use Settings for the values it exposes. It validates changes and reloads the compositor. Until the touch pages ship, edit the touchscreen and pen keys in `vela.conf` and send `reload-config` to apply them.
+In Settings, **Accessibility › Touch** controls taps, holds and the indicator.
+**Bluetooth & devices › Touchscreen** chooses the display and gestures. Both
+pages appear when a touchscreen is connected, even if input is switched off.
+Without another input device, turning it off can leave you unable to turn it
+back on. A pen alone does not make the pages appear. Settings validates and
+applies changes. After editing `vela.conf` by hand, send `reload-config`.
 
 ### Custom shortcuts
 
@@ -258,13 +271,14 @@ The shell's own choices (wallpaper, accent, mode, taskbar, Start, desktop) are i
 An already-running app cannot raise a background window merely because a
 message arrived. This applies with ordinary windows and fullscreen games.
 Wayland activation requires a single-use token issued with a valid seat input
-serial and the keyboard-focused source surface. A valid grant can be passed
-to another app even after its launcher closes. Legacy X11 activation requests
+serial and, outside the panel cases below, the keyboard-focused source surface.
+A valid grant can be passed to another app even after its launcher closes.
+Legacy X11 activation requests
 carry no such grant, so only the foreground window and its transients may
 request focus while another surface has the keyboard; minimized windows and
 windows on another desktop stay where they are.
 
-Clicking a notification or one of its buttons, in its popup or in the
+Clicking or tapping a notification or one of its buttons, in its popup or in the
 notification center, lets the app that sent it come to the front, also when its
 window is minimized, on another desktop or behind a fullscreen app. Whether it
 does is the app's choice: it must offer the action and raise its window. The
@@ -275,9 +289,12 @@ the click:
   the `ActivationToken` signal of the notification specification. The popups
   never take the keyboard, so a token is also valid when it carries the serial
   of the last button press and names the layer surface under the pointer.
-  Ordinary windows don't get this exception: an app could otherwise raise
-  itself because the pointer happens to be over it. An app or toolkit that
-  ignores the signal still only asks for attention.
+  A native tap leaves the pointer in place. In that case the panel's client
+  can request one token with the seat and the touch-down serial alone, within
+  two seconds of lifting the finger. A later panel touch replaces this grant.
+  Cancellation gives none, and locking the screen clears it. Ordinary windows
+  get neither exception. An app or toolkit that ignores the signal still
+  only asks for attention.
 - **X11.** The shell names the sender's process to the compositor
   (`allow-activation <pid>` on the command socket). The next activation request
   from a window of that process, as the X server reports it, is approved, once
