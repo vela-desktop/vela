@@ -537,6 +537,10 @@ static bool parse_test_touch(char words[TEST_INPUT_WORDS][VELA_TEST_INPUT_NAME],
         out->verb = VELA_TEST_INPUT_CANCEL;
         return true;
     }
+    if (strcmp(words[count - 1], "defer") == 0) {
+        out->defer_frame = true;
+        --count;
+    }
     if (strcmp(verb, "up") == 0 && count == 3) {
         out->verb = VELA_TEST_INPUT_UP;
         return test_input_finger(words[2], out);

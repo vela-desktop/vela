@@ -688,8 +688,8 @@ rotation included:
 
 ```
 test-touch add NAME [internal] | test-touch NAME remove
-test-touch NAME down ID X Y | test-touch NAME move ID X Y
-test-touch NAME up ID | test-touch NAME cancel
+test-touch NAME down ID X Y [defer] | test-touch NAME move ID X Y [defer]
+test-touch NAME up ID [defer] | test-touch NAME cancel
 test-pen add NAME [internal] | test-pen NAME remove
 test-pen NAME in X Y | test-pen NAME move X Y | test-pen NAME out
 test-pen NAME down | test-pen NAME up | test-pen NAME button N pressed|released
@@ -701,7 +701,9 @@ X and Y of `down`, `move` and `in` are in the device's own range, 0 to 1, as
 hardware reports them; the compositor maps them to the output. `tilt X Y`
 takes degrees, -90 to 90. NAME is letters, digits, `-` and `_`, and not `add`
 itself (`test-touch add remove` would otherwise name a device `remove`). Each command replies once it has been
-handled, so a test's events arrive in the order it sends them. Test devices
+handled, so a test's events arrive in the order it sends them. A touch event
+with `defer` leaves the hardware frame open until the next event without it.
+This tests contacts that begin or end in the same frame. Test devices
 have no udev device, so `add` says whether each is built in, and
 `test-output add` accepts a unique name (`eDP-1`, through `wlr_output_set_name`)
 for an output standing for the built-in panel. The backend reserves the
