@@ -143,6 +143,22 @@ Item {
             compare(outer.contentY, row.count * 72)
         }
 
+        // A new burst can start between pixels during another movement.
+        // A short flick still has to land on the same pixel as a long one.
+        function test_a_burst_from_between_pixels_data() {
+            return [
+                { tag: "down", from: 504.25, count: 3, end: 720 },
+                { tag: "up", from: 935.75, count: -3, end: 720 },
+                { tag: "fast", from: 0.125, count: 10, end: 720 }
+            ]
+        }
+        function test_a_burst_from_between_pixels(row) {
+            outer.contentY = row.from
+            turn(outer, row.count)
+            settle(outer)
+            compare(outer.contentY, row.end)
+        }
+
         function test_a_fine_wheel_adds_up_to_the_same() {
             for (let i = 0; i < 8; ++i) {
                 mouseWheel(outer, 5, 5, 0, -15)

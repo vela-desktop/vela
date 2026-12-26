@@ -1238,6 +1238,13 @@ its own `flick()`, through public API: the view knows it is moving, so its
 scroll bar shows. The other way starts at once from where the view is. At an
 end the event goes on to what is around the view.
 
+In 0.3 the wheel keeps its fractional destination between events and
+calculates each flick to the nearest pixel. Starting between pixels used
+to shorten a 10 ms flick by a millisecond with effects disabled. Three
+notches from 504.25 px stopped at 718 px instead of 720 px.
+[The regression test](../common/tests/tst_wheelscroll.qml) checks both
+directions, a burst of ten notches and the scroll bar during movement.
+
 | Property | For |
 |---|---|
 | `area` | an item beside or around the view where the wheel scrolls it too: Start's alphabet, Files' header |

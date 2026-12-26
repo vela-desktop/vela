@@ -245,7 +245,11 @@ WheelScroller::Step WheelScroller::plan(Qt::Orientation orientation, qreal dista
         return { true, 0 };
     }
     goal = to;
-    return { true, to - position };
+    // Flickable rounds its destination to a whole pixel and adjusts its
+    // deceleration accordingly. Start with that same distance, or from a
+    // fractional position the adjustment can cut a short flick by 1 ms.
+    // Keep the unrounded goal above for the next high-resolution tick.
+    return { true, std::round(to) - position };
 }
 
 // The view's own flick, with the speed and the deceleration that end after
@@ -253,7 +257,9 @@ WheelScroller::Step WheelScroller::plan(Qt::Orientation orientation, qreal dista
 // shows, a list corrects its end, a press stops it).
 void WheelScroller::glide(qreal dx, qreal dy, int duration)
 {
-    const qreal seconds = std::max(duration, shortest) / 1000.0;
+    // Qt's timeline truncates to milliseconds. Leave a microsecond of
+    // headroom for rounding in the velocity and deceleration calculation.
+    const qreal seconds = (std::max(duration, shortest) + 0.001) / 1000.0;
     const qreal major = std::max(std::abs(dx), std::abs(dy));
     const qreal deceleration = 2 * major / (seconds * seconds);
     const qreal vx = dx == 0 ? 0 : -std::copysign(std::sqrt(2 * deceleration * std::abs(dx)), dx);
