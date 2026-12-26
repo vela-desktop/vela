@@ -718,7 +718,7 @@ Window {
                         if (!contains(Qt.point(mouse.x, mouse.y)))
                             return
                         if (iconTouch.doubleTap(icon.path)) {
-                            Desktop.openOnScreen([icon.path], root.screen ? root.screen.name : Shell.primaryScreen)
+                            openIcon()
                         } else if (iconTouch.held()) {
                             menu(mouse)
                         }
@@ -728,9 +728,12 @@ Window {
                         root.openMenu(root.fileEntries(icons.selectedPaths()), p.x, p.y)
                     }
                     onClicked: mouse => { if (mouse.button === Qt.RightButton) menu(mouse) }
+                    function openIcon() {
+                        Desktop.openOnScreen([icon.path], root.screen ? root.screen.name : Shell.primaryScreen)
+                    }
                     onDoubleClicked: mouse => {
                         if (!iconTouch.touching && mouse.button === Qt.LeftButton) {
-                            Desktop.openOnScreen([icon.path], root.screen ? root.screen.name : Shell.primaryScreen)
+                            openIcon()
                         }
                     }
 
@@ -740,7 +743,10 @@ Window {
                     // move).
                     DragHandler {
                         id: iconDrag
-                        dragThreshold: iconTouch.touching ? iconTouch.tolerance : Qt.styleHints.startDragDistance
+                        Binding on dragThreshold {
+                            when: iconTouch.touching
+                            value: iconTouch.tolerance
+                        }
                         target: null
                         acceptedButtons: Qt.LeftButton
                         enabled: !icon.renaming
