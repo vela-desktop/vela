@@ -86,8 +86,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(VkPhysicalDe
             continue;
         }
         if (properties) {
-            snprintf(properties[written].extensionName, sizeof(properties[written].extensionName),
-                "%s", required_extensions[i]);
+            snprintf(properties[written].extensionName, sizeof(properties[written].extensionName), "%s",
+                required_extensions[i]);
         }
         ++written;
     }

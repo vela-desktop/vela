@@ -205,8 +205,8 @@ static bool init(struct vela_server *server)
     if (vela_env_flag("VELA_EXPERIMENTAL_KGSL")) {
         const char *backends = getenv("WLR_BACKENDS");
         const char *kmd = getenv("TURNIP_KMD");
-        if (!server->nested || !backends || strcmp(backends, "wayland") != 0 || !kmd
-            || strcmp(kmd, "kgsl") != 0 || backend_drm_fd >= 0) {
+        if (!server->nested || !backends || strcmp(backends, "wayland") != 0 || !kmd || strcmp(kmd, "kgsl") != 0
+            || backend_drm_fd >= 0) {
             wlr_log(WLR_ERROR, "VELA_EXPERIMENTAL_KGSL requires WLR_BACKENDS=wayland, TURNIP_KMD=kgsl and no DRM fd");
             return false;
         }

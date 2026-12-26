@@ -302,8 +302,9 @@ static bool select_buffer_allocator(
         wlr_log(WLR_ERROR, "KGSL mode requires the Vulkan buffer allocator (no GBM render node)");
         return false;
     }
-    vk->export_buffers = vk->kgsl || (allocator && strcmp(allocator, "auto")
-        ? strcmp(allocator, "vulkan") == 0 : (vk->venus || vk->amd_native_context));
+    vk->export_buffers = vk->kgsl
+        || (allocator && strcmp(allocator, "auto") ? strcmp(allocator, "vulkan") == 0
+                                                   : (vk->venus || vk->amd_native_context));
     wlr_log(WLR_INFO, "Output buffer allocator: %s (Vulkan driver %s%s)",
         vk->export_buffers ? "Vulkan DMA-BUF export" : "GBM", driver->driverName,
         vk->amd_native_context ? ", virtio_gpu native context" : "");

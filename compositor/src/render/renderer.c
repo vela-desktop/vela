@@ -175,8 +175,7 @@ static bool init(struct vela_renderer *r)
     // between Vulkan and the kernel.
     uint64_t syncobj_timeline = 0;
     if (vk->render_fd >= 0 && vk->sync_file
-        && drmGetCap(vk->render_fd, DRM_CAP_SYNCOBJ_TIMELINE, &syncobj_timeline) == 0
-        && syncobj_timeline) {
+        && drmGetCap(vk->render_fd, DRM_CAP_SYNCOBJ_TIMELINE, &syncobj_timeline) == 0 && syncobj_timeline) {
         r->sync_timeline = wlr_drm_syncobj_timeline_create(vk->render_fd);
     }
     r->base.features.timeline = r->sync_timeline != NULL;

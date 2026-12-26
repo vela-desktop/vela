@@ -14,9 +14,9 @@ extern "C" {
 #include <cstring>
 #include <fcntl.h>
 #include <string>
-#include <sys/pidfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -79,7 +79,7 @@ TEST(SecurityPolicy, ExperimentalKgslShellPeer)
 {
     int pair[2];
     ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair), 0);
-    int pidfd = pidfd_open(getpid(), 0);
+    int pidfd = int(syscall(SYS_pidfd_open, getpid(), 0));
     if (pidfd < 0) {
         close(pair[0]);
         close(pair[1]);
