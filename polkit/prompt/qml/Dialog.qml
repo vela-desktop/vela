@@ -514,17 +514,19 @@ Window {
                 Row {
                     anchors { fill: parent; margins: 24 }
                     spacing: 8
-                    Button {
+                    AnswerButton {
+                        request: field.item
                         width: (parent.width - 8) / 2
                         accent: true
                         text: qsTr("Yes")
                         usable: window.canAnswer
-                        onClicked: window.answer()
+                        onAnswered: window.answer()
                     }
-                    Button {
+                    AnswerButton {
+                        request: field.item
                         width: (parent.width - 8) / 2
                         text: qsTr("No")
-                        onClicked: Request.cancel()
+                        onAnswered: Request.cancel()
                     }
                 }
             }

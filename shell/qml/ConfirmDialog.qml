@@ -134,17 +134,19 @@ Window {
                 // Expressive: "Yes" closest to the trailing edge.
                 layoutDirection: root.expressive ? Qt.RightToLeft : Qt.LeftToRight
 
-                Button {
+                AnswerButton {
+                    request: root.action
                     objectName: "confirmYes"
                     text: root.yesText
                     accent: !root.expressive
-                    onClicked: root.answer(true)
+                    onAnswered: root.answer(true)
                 }
-                Button {
+                AnswerButton {
+                    request: root.action
                     objectName: "confirmNo"
                     text: qsTr("No")
                     subtle: root.expressive
-                    onClicked: root.answer(false)
+                    onAnswered: root.answer(false)
                 }
             }
         }

@@ -150,6 +150,23 @@ Item {
             verify(view.contentY <= 24)
             scrollDialog.close()
             tryCompare(scrollDialog, "visible", false, 3000)
+            verify(opener.activeFocus)
+        }
+
+        function test_order_matches_focus() {
+            opener.forceActiveFocus()
+            scrollDialog.open()
+            first.forceActiveFocus()
+            dialog.open()
+            verify(dialog.current)
+            verify(!scrollDialog.current)
+            waitForRendering(dialog)
+            mouseClick(button("cancel"))
+            tryCompare(dialog, "visible", false, 3000)
+            verify(first.activeFocus)
+            keyClick(Qt.Key_Escape)
+            tryCompare(scrollDialog, "visible", false, 3000)
+            verify(opener.activeFocus)
         }
 
         function test_content_and_buttons() {
@@ -157,10 +174,16 @@ Item {
             verify(extra.visible)
             compare(extra.width, 460 - 48)
             compare(button("save").text, "Save")
-            verify(button("save").accent)
+            compare(button("save").accent, !dialog.expressive)
+            compare(button("cancel").subtle, dialog.expressive)
             verify(!button("save").enabled)
             verify(!button("cancel").accent)
-            compare(button("save").width, button("cancel").width)
+            if (dialog.expressive) {
+                compare(button("save").width, button("save").implicitWidth)
+                compare(button("cancel").width, button("cancel").implicitWidth)
+            } else {
+                compare(button("save").width, button("cancel").width)
+            }
             root.valid = true
             verify(button("save").enabled)
         }

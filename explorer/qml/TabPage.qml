@@ -251,7 +251,7 @@ PageLayout {
         if (result.startsWith("!")) {
             retryRenamePath = path
             retryRenameText = newName
-            showError(result.substring(1))
+            win.showError(result.substring(1), page)
         } else {
             retryRenamePath = ""
             retryRenameText = ""

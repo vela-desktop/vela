@@ -408,7 +408,9 @@ AppWindow {
         buttons: [{ text: qsTr("Keep copying"), accent: true, value: "ok" }]
     }
 
-    function showError(message) {
+    function showError(message, renameOwner) {
+        if (renameOwner)
+            errorDialog.renameOwner = renameOwner
         errorDialog.text = message
         errorDialog.open()
     }
@@ -439,7 +441,13 @@ AppWindow {
         fallbackFocus: root.current ? root.current.focusTarget : null
         id: errorDialog
         title: qsTr("File Explorer")
-        onChosen: if (root.current) root.current.afterError()
+        property Item renameOwner: null
+        onDismissed: {
+            const owner = renameOwner
+            renameOwner = null
+            if (owner && owner === root.current && !root.inputBlocked)
+                owner.afterError()
+        }
     }
     Dialog {
         fallbackFocus: root.current ? root.current.focusTarget : null
@@ -471,7 +479,6 @@ AppWindow {
         hiddenEntries: Style.hiddenMenuEntries
         anchors.fill: parent
         fill: Theme.flyout
-        z: 100
         fallbackFocus: root.current ? root.current.focusTarget : null
     }
 }

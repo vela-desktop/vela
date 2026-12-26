@@ -30,6 +30,11 @@ Item {
     readonly property bool closing: motion.closing
     property alias fallbackFocus: inputScope.fallback
     readonly property bool current: inputScope.current
+    readonly property var overlayReturnPath: inputScope.returnPath
+    property int opening: 0
+    property Item keyRecorder: null
+    readonly property Item recording: current && keyRecorder?.activeFocus ? keyRecorder : null
+    onRecordingChanged: inputScope.route?.setRecorder(dialog, recording)
     signal chosen(string value)
     signal dismissed()
 
@@ -40,9 +45,10 @@ Item {
 
     anchors.fill: parent
     visible: false
-    z: 1000
+    z: inputScope.layer
 
     function open() {
+        ++opening
         inputScope.enter()
         visible = true
         scroller.contentY = 0
@@ -144,6 +150,7 @@ Item {
         Rectangle {
             id: panel
             objectName: "dialogPanel"
+            enabled: dialog.current
             width: parent.width
             height: scroller.height + footer.height
             radius: dialog.expressive ? Theme.shapeExtraLarge : Theme.radiusOverlay
@@ -250,10 +257,10 @@ Item {
                             id: choices
                             // Do not destroy the focused button on retranslation.
                             model: dialog.buttons.length
-                            delegate: Button {
+                            delegate: AnswerButton {
                                 required property int index
                                 readonly property var choice: dialog.buttons[index] ?? { text: "", value: "", enabled: false }
-                                property var pressedChoice
+                                request: dialog.opening + ":" + choice.value
                                 objectName: "button:" + choice.value
                                 styleVariant: dialog.styleVariant
                                 width: dialog.expressive ? Math.min(implicitWidth, actions.width)
@@ -262,12 +269,8 @@ Item {
                                 accent: !dialog.expressive && choice.accent === true
                                 subtle: dialog.expressive && choice.accent !== true
                                 usable: dialog.usable(choice)
-                                onPressed: pressedChoice = choice.value
-                                onCanceled: pressedChoice = undefined
-                                onClicked: {
-                                    const valid = pressedChoice === undefined || pressedChoice === choice.value
-                                    pressedChoice = undefined
-                                    if (valid && dialog.current && !dialog.closing && enabled)
+                                onAnswered: {
+                                    if (dialog.current && !dialog.closing)
                                         dialog.close(choice.value)
                                 }
                             }

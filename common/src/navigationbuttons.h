@@ -27,6 +27,9 @@ public:
     Q_INVOKABLE void invalidate() { ++m_generation; }
     Q_INVOKABLE void enter(QObject* owner);
     Q_INVOKABLE void leave(QObject* owner);
+    Q_INVOKABLE void setRecorder(QObject* owner, QObject* field);
+    bool recording(QObject* item) const { return item && item == m_recorder; }
+    bool acceptsDrag(QEvent* event);
     Q_INVOKABLE void registerHandler(QObject* handler);
     Q_INVOKABLE void unregisterHandler(QObject* handler);
 
@@ -37,6 +40,8 @@ signals:
 private:
     QList<QObject*> m_overlays;
     QObject* m_handler = nullptr;
+    QPointer<QObject> m_recorder;
+    bool m_drag = false;
     quint64 m_generation = 0;
 };
 

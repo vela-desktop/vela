@@ -49,7 +49,8 @@ FocusScope {
         answered(kind === "confirm-passkey" || kind === "authorize-pairing" || kind === "authorize-service" ? "reject" : "cancel", "")
     }
 
-    onQuestionChanged: field.reset(false)
+    function discardAnswer() { field.reset(false) }
+    onQuestionChanged: discardAnswer()
     Keys.onReturnPressed: event => { if (!event.isAutoRepeat) accept() }
     Keys.onEnterPressed: event => { if (!event.isAutoRepeat) accept() }
 
@@ -144,19 +145,21 @@ FocusScope {
         }
         Row {
             spacing: 8
-            Button {
+            AnswerButton {
+                request: view.question.id
                 objectName: "accept"
                 visible: !view.shown
                 accent: true
                 usable: view.valid
                 text: view.kind === "authorize-pairing" || view.kind === "authorize-service" ? qsTr("Allow") : qsTr("Pair")
-                onClicked: view.accept()
+                onAnswered: view.accept()
             }
-            Button {
+            AnswerButton {
+                request: view.question.id
                 objectName: "decline"
                 visible: view.declinable
                 text: view.kind === "authorize-pairing" || view.kind === "authorize-service" ? qsTr("Deny") : qsTr("Cancel")
-                onClicked: view.decline()
+                onAnswered: view.decline()
             }
         }
     }

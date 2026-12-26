@@ -21,6 +21,10 @@
 #include <QTranslator>
 #include <QDir>
 #include <QEvent>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QQuickItem>
 #include <QVariantList>
 #include <QStandardItemModel>
 #include <QFile>
@@ -57,6 +61,7 @@ class TestTransferOps : public QObject {
     Q_PROPERTY(int lastCancelled READ lastCancelled NOTIFY cancelledChanged)
     Q_PROPERTY(int previewRequests READ previewRequests NOTIFY previewRequestsChanged)
 public:
+    QMimeData m_drag;
     QObject* m_trashSelection = new vela::files::removal::TrashSelection(this);
     TestTransferOps()
     {
@@ -106,6 +111,39 @@ public:
     // What a file's menu asks (TabPage.qml), and what it ran.
     bool canPaste() const { return true; }
     int activeJobCount() const { return 0; }
+    Q_INVOKABLE bool enterFiles(QQuickItem* target, int x, int y)
+    {
+        m_drag.setUrls({ QUrl::fromLocalFile(folder + QStringLiteral("/file-001.txt")) });
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+        const QPointF pos = target->mapToScene(QPointF(x, y));
+#else
+        const QPoint pos = target->mapToScene(QPointF(x, y)).toPoint();
+#endif
+        QDragEnterEvent event(pos, Qt::CopyAction, &m_drag, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(target->window(), &event);
+        return event.isAccepted();
+    }
+
+    Q_INVOKABLE bool dropFiles(QQuickItem* target, int x, int y)
+    {
+        const QPointF pos = target->mapToScene(QPointF(x, y));
+        QDropEvent event(pos, Qt::CopyAction, &m_drag, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(target->window(), &event);
+        return event.isAccepted();
+    }
+
+    Q_INVOKABLE int dropActionFromModifiers() const { return 1; }
+    Q_INVOKABLE void drop(const QStringList& paths, const QString&, int, const QString& = {}, const QString& = {})
+    {
+        emit asked(QStringLiteral("drop"), paths);
+    }
+
+    Q_INVOKABLE QString rename(const QString& path, const QString& name)
+    {
+        emit asked(QStringLiteral("rename"), { path, name });
+        return QStringLiteral("!Try another name");
+    }
+
     Q_INVOKABLE void resolveConflict(const QString& answer)
     {
         emit resolved(answer);

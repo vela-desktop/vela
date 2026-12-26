@@ -189,6 +189,7 @@ set(CONTROLS_QML_FILES
     controls/Chevron.qml
     controls/FocusRing.qml
     controls/Button.qml
+    controls/AnswerButton.qml
     controls/Command.qml
     controls/CommandLayout.qml
     controls/CommandStrip.qml

@@ -14,6 +14,7 @@ Item {
     height: 600
 
     Component { id: windowComponent; Files.Main {} }
+    SignalSpy { id: renames; target: Ops; signalName: "asked" }
     SignalSpy { id: answers; target: Ops; signalName: "resolved" }
 
     TestCase {
@@ -47,6 +48,67 @@ Item {
             compare(win.tabs.length, 2)
             compare(page.location, location)
             verify(win.inputBlocked)
+        }
+
+        function test_hold_through_next_question_data() {
+            return test_next_question_data()
+        }
+
+        function test_hold_through_next_question(data) {
+            Ops.conflict(1, "first.txt", TestFolder)
+            const button = findChild(prompt, "button:replace")
+            waitForRendering(prompt)
+            mousePress(button)
+            verify(button.pressed)
+            if (data.accessible)
+                verify(Ops.press(button))
+            else
+                keyClick(Qt.Key_Return)
+            tryCompare(answers, "count", 1)
+            verify(prompt.text.includes("second.txt"))
+            mouseRelease(button)
+            waitForRendering(prompt)
+            compare(answers.count, 1)
+            mouseClick(button)
+            compare(answers.count, 2)
+        }
+
+        function test_error_above_pending_conflict() {
+            Ops.conflict(1, "first.txt", TestFolder)
+            win.showError("Failed elsewhere")
+            const top = win.inputRoute.overlay
+            verify(top !== prompt)
+            waitForRendering(top)
+            mouseClick(findChild(top, "button:ok"))
+            tryCompare(top, "visible", false)
+            compare(answers.count, 0)
+            verify(prompt.current)
+            keyClick(Qt.Key_Escape)
+            tryCompare(answers, "count", 1)
+            compare(answers.signalArguments[0][0], "cancel")
+        }
+
+        function test_rename_error_keeps_focus() {
+            win.current.navigate(TestFolder, TestFolder + "/file-001.txt")
+            tryCompare(win.current.model, "selectionCount", 1)
+            renames.clear()
+            keyClick(Qt.Key_F2)
+            tryCompare(win.current, "renamingPath", TestFolder + "/file-001.txt")
+            tryVerify(() => win.activeFocusItem && win.activeFocusItem.selectAll !== undefined)
+            keyClick(Qt.Key_A, Qt.ControlModifier)
+            keyClick(Qt.Key_X)
+            keyClick(Qt.Key_Return)
+            tryCompare(renames, "count", 1)
+            verify(win.inputBlocked)
+            keyClick(Qt.Key_Return)
+            if (win.inputBlocked)
+                compare(win.current.renamingPath, "")
+            tryVerify(() => !win.inputBlocked)
+            tryVerify(() => win.activeFocusItem?.selectedText === "x")
+            wait(2 * Theme.normal)
+            compare(renames.count, 1)
+            keyClick(Qt.Key_Escape)
+            compare(win.current.renamingPath, "")
         }
 
         function test_next_question_data() {

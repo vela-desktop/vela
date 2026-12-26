@@ -247,7 +247,7 @@ Item {
 
     function togglePin(index) {
         const entry = visibleEntries[index]
-        if (!selectable(entry) || !entry.pin)
+        if (!enabled || !selectable(entry) || !entry.pin)
             return
         entry.pin.toggle()
         pinToggled()

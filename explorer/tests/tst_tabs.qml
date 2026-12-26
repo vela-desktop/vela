@@ -50,6 +50,48 @@ Item {
             return b.menus.panels[0]
         }
 
+        function test_modal_blocks_external_drags() {
+            const target = findChild(win.contentItem, "fileTab:1")
+            tryVerify(() => target.width > 0)
+            tryVerify(() => c.model.count > 0)
+            const x = c.width - 80
+            const y = c.height - 100
+            verify(Ops.enterFiles(c, x, y))
+            Ops.conflict(1, "first.txt", TestFolder)
+            verify(!Ops.dropFiles(c, x, y))
+            compare(asked.count, 0)
+            verify(!Ops.enterFiles(target, 30, 14))
+            compare(win.current, c)
+            keyClick(Qt.Key_Escape)
+            verify(win.inputBlocked)
+            verify(!Ops.enterFiles(target, 30, 14))
+            compare(win.current, c)
+            tryVerify(() => !win.inputBlocked)
+            verify(Ops.enterFiles(c, x, y))
+            verify(Ops.dropFiles(c, x, y))
+            tryCompare(asked, "count", 1)
+            compare(asked.signalArguments[0][0], "drop")
+            verify(Ops.enterFiles(target, 30, 14))
+            compare(win.current, b)
+            Ops.dropFiles(target, 30, 14)
+        }
+
+        function test_modal_covers_menu_actions() {
+            const panel = openOnB()
+            const row = findChild(panel, "menuRow:3")
+            verify(row)
+            Ops.conflict(1, "first.txt", TestFolder)
+            Ops.press(row)
+            wait(20)
+            compare(win.tabs.length, 3)
+            verify(win.tabs.includes(b))
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !findChild(win, "fileConflict").visible)
+            if (b.menus.isOpen)
+                keyClick(Qt.Key_Escape)
+            tryVerify(() => !win.inputBlocked)
+        }
+
         function test_resolve_tab_data() {
             const cases = []
             for (const command of ["duplicate", "move", "close", "others"]) {

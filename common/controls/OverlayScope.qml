@@ -9,7 +9,8 @@ QtObject {
     id: scope
     required property Item owner
     property Item fallback: null
-    property Item opener: null
+    property var returnPath: []
+    property real layer: 1000
     readonly property var host: owner?.Window.window ?? null
     readonly property var route: host ? Navigation.forWindow(host) : null
     readonly property bool current: !!route && route.overlay === owner
@@ -18,7 +19,13 @@ QtObject {
         if (!route)
             return
         if (!current) {
-            opener = host.activeFocusItem
+            // The previous dialog may disappear during our entrance.
+            // Keep its route back to the original opener as well.
+            const previous = route.overlay
+            const path = previous?.overlayReturnPath ?? []
+            const next = [host.activeFocusItem, ...path]
+            returnPath = next.filter((item, index) => item && next.indexOf(item) === index && !contains(item, owner))
+            layer = Math.max(1000, (previous?.z ?? 0) + 1)
             route.enter(owner)
         } else {
             route.invalidate()
@@ -44,10 +51,10 @@ QtObject {
         const restore = current
         route.leave(owner)
         if (restore) {
-            const item = usable(opener) ? opener : usable(fallback) ? fallback : null
+            const item = returnPath.find(candidate => usable(candidate)) || (usable(fallback) ? fallback : null)
             if (item)
                 item.forceActiveFocus(Qt.OtherFocusReason)
         }
-        opener = null
+        returnPath = []
     }
 }

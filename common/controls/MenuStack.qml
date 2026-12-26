@@ -14,7 +14,19 @@ Item {
     id: root
     visible: false
     property alias fallbackFocus: inputScope.fallback
-    OverlayScope { id: inputScope; owner: root }
+    readonly property var overlayReturnPath: inputScope.returnPath
+    OverlayScope {
+        id: inputScope
+        owner: root
+        onCurrentChanged: {
+            if (!current && root.visible) {
+                hoverTimer.stop()
+                root.pending = null
+            }
+        }
+    }
+    enabled: inputScope.current
+    z: inputScope.layer
 
     // The panels' background (MenuPanel.fill).
     property color fill: Theme.popup
@@ -83,7 +95,7 @@ Item {
         panel.activated.connect((index, button) => {
             const row = panel.visibleEntries[index]
             const entry = button < 0 ? row : row?.iconRow?.[button]
-            if (!root.visible || root.panels[level] !== panel || !entry || entry.enabled === false)
+            if (!inputScope.current || !root.visible || root.panels[level] !== panel || !entry || entry.enabled === false)
                 return
             root.closeAll(true)
             if (entry.action) {
@@ -150,7 +162,7 @@ Item {
                 closeAll(true)
             } else {
                 closeFrom(panel.level)
-                panels[panel.level - 1].forceActiveFocus()
+                if (inputScope.current) panels[panel.level - 1].forceActiveFocus()
             }
             return
         }
@@ -170,7 +182,7 @@ Item {
                 child.entries = entries
             } else {
                 closeFrom(panel.level + 1)
-                panel.forceActiveFocus()
+                if (inputScope.current) panel.forceActiveFocus()
             }
         }
     }

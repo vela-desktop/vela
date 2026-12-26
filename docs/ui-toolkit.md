@@ -532,6 +532,18 @@ it finishes closing. Block input to the underlying view until the last
 modal finishes closing. If the opener disappeared, return focus to the
 nearest surviving owner unless a newer overlay already holds it.
 
+[OverlayScope](../common/controls/OverlayScope.qml) records the return
+path when one dialog opens over another. Give menus and dialogs in the
+same layer a common parent and leave their stacking order to the scope.
+The [window route](../common/src/navigationbuttons.cpp) rejects external
+drops through a modal, including a drag that began before it opened.
+Only a focused shortcut recorder inside the top dialog can take Tab
+instead of moving focus. An [AnswerButton](../common/controls/AnswerButton.qml)
+pairs its press with a request identity, so a mouse release after an
+answer from the keyboard cannot confirm the next question. The
+[Files tests](../explorer/tests/tst_conflicts.qml) also cover a failed
+rename, a competing error and the return to text editing.
+
 Queue two [Files transfers](../explorer/src/fileops.cpp) with one file
 conflict each, using fake operations. Have `resolveConflict` emit the
 second conflict synchronously inside [`chosen`](../explorer/qml/Main.qml).

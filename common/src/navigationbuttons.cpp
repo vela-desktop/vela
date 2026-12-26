@@ -8,6 +8,7 @@
 
 #include <QCoreApplication>
 #include <QKeyEvent>
+#include <QDragLeaveEvent>
 #include <QMetaObject>
 #include <QMouseEvent>
 
@@ -28,12 +29,44 @@ void Route::enter(QObject* owner)
         connect(owner, &QObject::destroyed, this, &Route::leave);
     }
     m_overlays.append(owner);
+    m_recorder.clear();
+    // An external drop can target a DropArea through an ordinary
+    // MouseArea. Cancel its grab and highlight before the modal opens.
+    if (m_drag) {
+        m_drag = false;
+        if (auto* window = qobject_cast<QWindow*>(parent())) {
+            QDragLeaveEvent cancelled;
+            QCoreApplication::sendEvent(window, &cancelled);
+        }
+    }
     invalidate();
     emit changed();
 }
 
+void Route::setRecorder(QObject* owner, QObject* field)
+{
+    if (owner && overlay() == owner) {
+        m_recorder = field;
+    }
+}
+
+bool Route::acceptsDrag(QEvent* event)
+{
+    if (event->type() == QEvent::DragEnter) {
+        m_drag = !overlay();
+    }
+    const bool accepted = m_drag && !overlay();
+    if (event->type() == QEvent::DragLeave || event->type() == QEvent::Drop) {
+        m_drag = false;
+    }
+    return accepted || event->type() == QEvent::DragLeave;
+}
+
 void Route::leave(QObject* owner)
 {
+    if (overlay() == owner) {
+        m_recorder.clear();
+    }
     if (m_overlays.removeOne(owner)) {
         disconnect(owner, &QObject::destroyed, this, &Route::leave);
         invalidate();
@@ -104,6 +137,15 @@ Buttons* Buttons::instance()
 bool Buttons::eventFilter(QObject* watched, QEvent* event)
 {
     const QEvent::Type type = event->type();
+    if (type == QEvent::DragEnter || type == QEvent::DragMove || type == QEvent::DragLeave || type == QEvent::Drop) {
+        auto* window = qobject_cast<QWindow*>(watched);
+        auto* route = window ? existingRoute(window) : nullptr;
+        if (route && !route->acceptsDrag(event)) {
+            event->ignore();
+            return true;
+        }
+        return false;
+    }
     if (type == QEvent::KeyPress || type == QEvent::ShortcutOverride) {
         const auto* key = static_cast<QKeyEvent*>(event);
         // Qt Quick can advance tab focus in the child before a parent
@@ -114,6 +156,11 @@ bool Buttons::eventFilter(QObject* watched, QEvent* event)
         auto* window = qobject_cast<QWindow*>(watched);
         auto* route = window ? existingRoute(window) : nullptr;
         if (route && route->overlay()) {
+            // Reserve the combination on ShortcutOverride. Only the
+            // focused recorder may receive Tab as part of a shortcut.
+            if (type == QEvent::KeyPress && route->recording(window->focusObject())) {
+                return false;
+            }
             event->accept();
             if (type == QEvent::KeyPress
                 && !(key->modifiers() & (Qt::AltModifier | Qt::ControlModifier | Qt::MetaModifier))) {
