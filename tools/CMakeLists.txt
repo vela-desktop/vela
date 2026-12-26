@@ -70,6 +70,20 @@ vela_client_protocol(proto-xdg-shell ${TOOLS_WAYLAND_PROTOCOLS_DIR}/stable/xdg-s
 vela_client_protocol(proto-presentation-time
     ${TOOLS_WAYLAND_PROTOCOLS_DIR}/stable/presentation-time/presentation-time.xml presentation-time)
 add_executable(vela-bench-probe vela-bench-probe.c)
+add_library(vela-bench-pixels SHARED vela-bench-pixels.c)
+set_target_properties(vela-bench-pixels PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_compile_options(vela-bench-pixels PRIVATE -Wall -Wextra)
+add_test(NAME benchmark-native-pixels COMMAND ${Python3_EXECUTABLE}
+    ${PROJECT_SOURCE_DIR}/benchmarks/tests/native_pixels_parity.py $<TARGET_FILE:vela-bench-pixels>)
+set_tests_properties(benchmark-native-pixels PROPERTIES TIMEOUT 90)
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_FLAGS MATCHES "-fsanitize=[^ ]*address")
+    # ctypes loads the instrumented library into a stock Python interpreter.
+    # Initialize ASan before Python and exclude the interpreter's own leaks.
+    execute_process(COMMAND ${CMAKE_C_COMPILER} -print-file-name=libasan.so
+        OUTPUT_VARIABLE bench_asan OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    set_tests_properties(benchmark-native-pixels PROPERTIES ENVIRONMENT_MODIFICATION
+        "LD_PRELOAD=set:${bench_asan};ASAN_OPTIONS=string_append::detect_leaks=0")
+endif()
 target_link_libraries(vela-bench-probe PRIVATE proto-xdg-shell proto-presentation-time)
 target_compile_options(vela-bench-probe PRIVATE -Wall -Wextra -Wno-unused-parameter)
 add_executable(vela-bench-kwin-input-fixture ../benchmarks/tests/kwin_input_fixture.c)
@@ -153,8 +167,13 @@ if(TARGET KF6::Screen AND TARGET Qt6::Gui AND TARGET Qt6::DBus)
     add_executable(vela-bench-scene vela-bench-scene.cpp)
     target_link_libraries(vela-bench-scene PRIVATE Qt6::Gui)
     target_compile_options(vela-bench-scene PRIVATE -Wall -Wextra)
-    add_executable(vela-bench-desktop vela-bench-desktop.cpp)
-    target_link_libraries(vela-bench-desktop PRIVATE KF6::Screen Qt6::Gui Qt6::DBus)
+    add_executable(vela-bench-desktop vela-bench-desktop.cpp vela-bench-capture.c)
+    set_target_properties(vela-bench-desktop PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    target_link_libraries(vela-bench-desktop PRIVATE KF6::Screen Qt6::Gui Qt6::DBus vela-capture)
+    add_dependencies(vela-bench-desktop vela-bench-pixels)
+    add_test(NAME benchmark-desktop-raw COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/benchmarks/tests/raw_capture.py $<TARGET_FILE:vela-bench-desktop>)
+    set_tests_properties(benchmark-desktop-raw PROPERTIES TIMEOUT 40 SKIP_RETURN_CODE 77)
     target_compile_options(vela-bench-desktop PRIVATE -Wall -Wextra)
     add_test(NAME benchmark-desktop-analyze COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_analyze_parity.py $<TARGET_FILE:vela-bench-desktop>)

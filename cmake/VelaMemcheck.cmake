@@ -14,7 +14,7 @@ function(vela_memcheck_targets)
     add_dependencies(vela-cpu-tests vela-memcheck-native vela-memcheck-qt vela-memcheck-notifications)
     foreach(helper IN ITEMS ${vela_qml_apps} vela-report-gui vela-credential-pending-fixture
             vela-display-test-server vela-bench-corpus vela-bench-cpuload vela-bench-desktop
-            vela-bench-input-fixture vela-bench-probe vela-slowgpu)
+            vela-bench-input-fixture vela-bench-pixels vela-bench-probe vela-slowgpu)
         if(TARGET ${helper})
             add_dependencies(vela-cpu-tests ${helper})
         endif()

@@ -10,6 +10,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- The benchmark suite now saves desktop screenshots as PNGs after each
+  session ends and checks their pixels in C. Rebuild the benchmark tools
+  and refresh setup before running [P3 v8](benchmarks/desktop-observation.md).
+  Temporary RGB files need up to 6.7 GiB per session at 3840 × 2160.
+
 - Tooltips, menus and window previews are no longer hidden. The tooltips of the
   icons in the taskbar's hidden icons panel appeared behind it and now rest
   beside it, and the taskbar's tooltips and previews show above open panels such

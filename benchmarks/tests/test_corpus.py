@@ -1,15 +1,16 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
+import base64
 import copy
 import hashlib
 import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from vela_bench import BenchError,corpus
-from vela_bench.pixels import png_bytes,png_rgb
+from vela_bench import BenchError, corpus, platform_workloads
+from vela_bench.pixels import image_hash, png_bytes, png_rgb
 
 
 def inventory(available=True):
@@ -55,6 +56,74 @@ def image(case='qt-wayland',scale=1.,duplicate=False,*,size=(100,80),origin=(40,
 
 
 class Corpus(unittest.TestCase):
+    def run_opened(self, directory):
+        # Exercise one actual generation path with a private synthetic capture.
+        tools = inventory(False)
+        tools['qt-wayland'] = inventory()['qt-wayland']
+        record = {'uid': 1001, 'corpus_inventory': tools}
+        w, h, rgb = image()
+        profile = {'primary': 'HEADLESS-1', 'outputs': [], 'mode': {'width': w, 'height': h}}
+        host, keys = Mock(), Mock()
+        host.run.return_value.stdout = json.dumps({
+            'event': 'capture', 'backend': 'ext-image-copy-capture-v1', 'index': 0, 'width': w, 'height': h,
+            'begin_monotonic_ns': 900_000_000, 'end_monotonic_ns': 900_000_001,
+            'png_base64': base64.b64encode(png_bytes(w, h, rgb)).decode()})
+        keys.next.return_value = {'event': 'injected', 'before_monotonic_ns': 10, 'after_monotonic_ns': 11}
+        result = {'scenarios': {}}
+        with (patch.object(platform_workloads, 'SCALES', (1.,)), patch.object(platform_workloads, 'STATES', ('opened',)),
+              patch.object(platform_workloads, 'apply_outputs', return_value=[]),
+              patch.object(corpus, 'Lines') as lines, patch.object(corpus, 'settle'),
+              patch.object(corpus, 'user_command'), patch.object(corpus, 'stop_process'),
+              patch.object(corpus, 'stop_instrument')):
+            lines.return_value.records = [source()]
+            lines.return_value.next.return_value = lines.return_value.records[0]
+            corpus.run(host, record, directory, 'vela', Mock(helper=directory/'launcher.py'), profile,
+                       Mock(), None, result, Mock(), keys, None)
+        return result['scenarios']['corpus-qt-wayland-100-opened'], profile
+
+    def test_creation_and_audit_each_decode_one_verified_original_and_crop(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with patch.object(corpus, 'png_rgb', wraps=png_rgb) as decode:
+            row, profile = self.run_opened(directory)
+            for stage in ('creation', 'audit'):
+                if stage == 'audit':
+                    self.assertEqual(corpus.row_metrics(row, directory, profile, 'vela',
+                                                        inventory()['qt-wayland'], 1001), row['metrics'])
+                with self.subTest(stage=stage):
+                    self.assertEqual(decode.call_count, 2)
+                    for call, kind in zip(decode.call_args_list, ('image', 'crop'), strict=True):
+                        self.assertEqual(call.args[0], directory/row[kind+'_file'])
+                        self.assertEqual(hashlib.sha256(call.kwargs['raw']).hexdigest(), row[kind+'_sha256'])
+                decode.reset_mock()
+        for kind in ('image', 'crop'):
+            path = directory/row[kind+'_file']
+            original = path.read_bytes()
+            path.write_bytes(original + b'!')
+            with self.subTest(kind=kind), self.assertRaisesRegex(BenchError, 'evidence changed'):
+                corpus.row_metrics(row, directory, profile, 'vela', inventory()['qt-wayland'], 1001)
+            self.assertEqual(path.read_bytes(), original + b'!')
+            path.write_bytes(original)
+
+    def test_creation_checks_crop_after_writing(self):
+        def damaged(path, data, *, crop=False):
+            path.write_bytes(data[:-1] if crop else data)
+
+        def failed(path, data, *, crop=False):
+            if crop:
+                raise OSError('crop write failed')
+            path.write_bytes(data)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with (patch.object(corpus, 'save_capture', side_effect=damaged),
+                  self.assertRaisesRegex(BenchError, 'evidence changed')):
+                self.run_opened(Path(tmp))
+            with (patch.object(corpus, 'save_capture', side_effect=failed),
+                  self.assertRaisesRegex(OSError, 'crop write failed')):
+                self.run_opened(Path(tmp))
+            with (patch.object(corpus, 'png_bytes', return_value=png_bytes(1, 1, b'abc')),
+                  self.assertRaisesRegex(BenchError, 'crop resampled')):
+                self.run_opened(Path(tmp))
+
     def test_settling_precedes_each_action_and_final_capture(self):
         row = {"source_events": [{"monotonic_ns": 10_000_000}, {"monotonic_ns": 830_000_000}],
                "injections": [{"before_monotonic_ns": 810_000_000, "after_monotonic_ns": 811_000_000}],
@@ -236,8 +305,8 @@ class Corpus(unittest.TestCase):
                     'pointer_parking':receipt(corpus.PARK_COMMAND, 10),
                     'capture':{'event':'capture', 'backend':'ext-image-copy-capture-v1', 'index':0,
                                'width':w, 'height':h, 'begin_monotonic_ns':50, 'end_monotonic_ns':51},
-                    'image_file':path.name, 'image_sha256':corpus.image_hash(path),
-                    'crop_file':crop_path.name, 'crop_sha256':corpus.image_hash(crop_path)}
+                    'image_file':path.name, 'image_sha256':image_hash(path),
+                    'crop_file':crop_path.name, 'crop_sha256':image_hash(crop_path)}
 
         def audit(row):
             return corpus.row_metrics(row, directory, profile, 'vela', item, 1001)
@@ -332,7 +401,6 @@ class Corpus(unittest.TestCase):
 
 class CorpusTransitions(unittest.TestCase):
     def test_quiet_pipe_and_duplicate_maximize_cannot_finish_restore(self):
-        from unittest.mock import Mock
         process, events = Mock(), Mock(pending=b'')
         initial = source()
         previous = dict(initial, maximized=True, canvas_width=1097, canvas_height=581)

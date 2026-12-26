@@ -118,11 +118,13 @@ def archive_methods(expected, recorded):
     Never take a measurement specification or an action list from the
     archive. Each track must use one method across all targets and blocks.
     """
-    from .desktop import SPEC_V4, SPEC_V5, SPEC_V6
-    from .platform_workloads import SPEC_V7, SPEC_V8, SPEC_V9
+    from . import desktop, platform_workloads
     if not isinstance(recorded, list) or not all(isinstance(b, dict) for b in recorded):
         raise BenchError("Invalid archived measurement schedule")
-    for track, methods in (("desktop", (SPEC_V4, SPEC_V5, SPEC_V6)), ("platform", (SPEC_V7, SPEC_V8, SPEC_V9))):
+    for track, methods in (
+        ("desktop", (desktop.SPEC_V4, desktop.SPEC_V5, desktop.SPEC_V6, desktop.SPEC_V7)),
+        ("platform", (platform_workloads.SPEC_V7, platform_workloads.SPEC_V8, platform_workloads.SPEC_V9)),
+    ):
         for spec in methods:
             if any(b.get("workload") == spec["version"] for b in recorded):
                 expected = [dict(b, workload=spec["version"], measurement_spec=spec)

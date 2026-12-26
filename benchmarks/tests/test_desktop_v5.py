@@ -16,10 +16,27 @@ from vela_bench.model import fingerprint
 
 
 class HistoricalDesktopMethods(unittest.TestCase):
+    def test_session_staging_changes_the_method_and_cannot_relabel_a_v7_campaign(self):
+        plan, _ = fixture(phases=['motion'])
+        plan['run_id'] = 'a' * 32
+        observed = next(b for b in plan['blocks'] if b['track'] == 'desktop')
+        self.assertEqual(observed['workload'], 'p3-desktop-observation-v8')
+        legacy = dict(desktop.SPEC_V6, version='p3-desktop-observation-v7',
+                      scene_method='native-desktop-scene-v3')
+        self.assertEqual(desktop.SPECS[legacy['version']], legacy)
+        staging = dict(format='rgb888', frames_per_action=12, write='after-action',
+                       fdatasync='session-end', png='after-teardown')
+        self.assertEqual(observed['measurement_spec'], dict(legacy, version=desktop.VERSION, capture_staging=staging))
+        campaign.planned_block_request(plan, observed['id'], observed['target'], verify_current=True)
+        self.old(observed, legacy)
+        with self.assertRaisesRegex(BenchError, 'installed instrument'):
+            campaign.planned_block_request(plan, observed['id'], observed['target'], verify_current=True)
+
     def test_archive_binds_native_scene_method_to_observation_version(self):
         ready = dict(event='scene-ready', protocol='wayland', width=640, height=360)
         for version in desktop.EXTENDED_VERSIONS:
-            expected = 'native-desktop-scene-v3' if version == desktop.VERSION else 'native-desktop-scene-v2'
+            scene_v3 = version in (desktop.SPEC_V7['version'], desktop.VERSION)
+            expected = 'native-desktop-scene-v3' if scene_v3 else 'native-desktop-scene-v2'
             for method in ('native-desktop-scene-v2', 'native-desktop-scene-v3'):
                 state = dict(source(1, 1), method=method)
                 with self.subTest(version=version, method=method):
@@ -30,13 +47,14 @@ class HistoricalDesktopMethods(unittest.TestCase):
                             desktop.sources_audit([ready, state], desktop.SCENE, UID, method=version)
 
     def test_detector_and_observation_intervals_are_independent(self):
-        for spec in (desktop.SPEC_V2, desktop.SPEC_V3, desktop.SPEC_V4, desktop.SPEC_V5, desktop.SPEC_V6, desktop.SPEC):
+        current_detector = (desktop.SPEC_V5, desktop.SPEC_V6, desktop.SPEC_V7, desktop.SPEC)
+        for spec in (desktop.SPEC_V2, desktop.SPEC_V3, desktop.SPEC_V4, *current_detector):
             version = spec['version']
-            expected = desktop.DETECTOR if spec in (desktop.SPEC_V5, desktop.SPEC_V6, desktop.SPEC) else desktop.LEGACY_DETECTOR
+            expected = desktop.DETECTOR if spec in current_detector else desktop.LEGACY_DETECTOR
             self.assertEqual(spec['pixel_audit'], expected)
             self.assertEqual(version in desktop.INTERVAL_VERSIONS,
-                             spec in (desktop.SPEC_V4, desktop.SPEC_V5, desktop.SPEC_V6, desktop.SPEC))
-            self.assertEqual(version in desktop.WORKSPACE_VERSIONS, spec in (desktop.SPEC_V5, desktop.SPEC_V6, desktop.SPEC))
+                             spec in (desktop.SPEC_V4, *current_detector))
+            self.assertEqual(version in desktop.WORKSPACE_VERSIONS, spec in current_detector)
             with patch.object(desktop, 'evidence') as read:
                 reader = desktop.capture_reader(spec['pixel_audit'])
                 reader('image.png', b'image', 'same-digest')
@@ -51,8 +69,9 @@ class HistoricalDesktopMethods(unittest.TestCase):
 
     def test_old_suites_are_readable_but_mixed_methods_are_rejected(self):
         for left, right in ((desktop.SPEC_V4, desktop.SPEC_V4), (desktop.SPEC_V5, desktop.SPEC_V5),
-                            (desktop.SPEC_V6, desktop.SPEC_V6), (desktop.SPEC_V4, desktop.SPEC_V5),
-                            (desktop.SPEC_V5, desktop.SPEC_V6), (desktop.SPEC_V6, desktop.SPEC)):
+                            (desktop.SPEC_V6, desktop.SPEC_V6), (desktop.SPEC_V7, desktop.SPEC_V7),
+                            (desktop.SPEC_V4, desktop.SPEC_V5), (desktop.SPEC_V5, desktop.SPEC_V6),
+                            (desktop.SPEC_V6, desktop.SPEC_V7), (desktop.SPEC_V7, desktop.SPEC)):
             plan, _ = fixture(phases=['motion'])
             schedule = plan['execution']
             for matrix in (schedule['blocks'], plan['blocks']):

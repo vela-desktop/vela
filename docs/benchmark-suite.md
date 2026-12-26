@@ -1155,7 +1155,7 @@ relative changes; relative changes from near-zero baselines need care.
 
 The [operator guide](../benchmarks/suite.md) is normative for current
 commands. The immutable plan expands each repetition into eight independent
-sessions per desktop using P2 v4, P3 v7 and P4 v10. Normal mode and fast
+sessions per desktop using P2 v4, P3 v8 and P4 v10. Normal mode and fast
 mode exercise the same cases. A single acknowledgement covers the entire
 selected schedule, restoration and offline export. The report distinguishes
 execution, primary coverage, replication, comparison eligibility and missing
@@ -1167,10 +1167,12 @@ Since v5, P3 records the source of workspace IDs, prepares the Vela pair before
 login and binds reanalysis to the [versioned scene detector](../benchmarks/desktop-observation.md).
 P3 v6 also verifies native focus exchange and scene continuity across the
 launcher and drag in every B3 control and load. P3 v7 records Qt state
-changes as events instead of polling. The reader accepts complete P3 v4,
-v5 and v6 matrices with their original methods. P4 v8 replaces polling
-at the end of fixed work with a completion signal and a final CPU and memory
-inventory. The [resource method](../benchmarks/resources.md#window-boundaries)
+changes as events instead of polling. P3 v8 defers image compression and
+file synchronization until the desktop has stopped. The reader accepts
+complete P3 matrices from v4 through v7 with their original methods.
+P4 v8 replaces polling at the end of fixed work with a completion signal
+and a final CPU and memory inventory.
+The [resource method](../benchmarks/resources.md#window-boundaries)
 records the remaining delay. P4 v9 ends the idle measurement with the first
 regular inventory that starts after the full window has elapsed, avoiding a
 duplicate final reading. P4 v10 binds the local Qt application and font to
@@ -1358,9 +1360,69 @@ that check makes no input timing claim. These validate implementation paths,
 not physical display timing or kernel uinput. Physical v2 acceptance and
 normal repetitions remain deferred; no old acceptance is transferred to v2.
 
+### P3 v8 capture and verification
+
+On the Vela 0.3 development branch, `observe` and the P5 desktop track
+use [`p3-desktop-observation-v8`](../benchmarks/desktop-observation.md).
+V7's per-frame PNG processing added work between samples. V8 keeps the
+two baseline captures, ten subsequent captures, nominal 100 ms sleep and
+the same pixel detector. The change in work between captures can affect
+sample spacing, so the suite records a separate method. Inspect actual
+capture intervals before drawing conclusions about temporal resolution.
+
+The adapter sends timestamps and visual observations as it captures each
+frame. After each action it passes twelve RGB888 images to the controller
+for storage on the pilot filesystem. This bounds the adapter's image
+buffer to one action and keeps file writes outside the sampling loop.
+The trade-off is [temporary disk space](../benchmarks/desktop-observation.md#capture-and-storage-in-v8)
+and possible background writeback during the session. After desktop
+teardown the worker synchronizes every batch before encoding any PNGs.
+The archive retains all original samples. A failed transfer, sync or
+conversion prevents a successful block.
+
+The [private C17 library](../tools/vela-bench-pixels.c) handles PNG row
+filters, desktop markers, rectangles and grid samples, and the P4 pattern
+and corpus pixel searches. Python still checks hashes, PNG structure,
+decompression limits and measurement rules. P4 computes corpus metrics
+from one decode of each original during collection. Reopening the archive
+independently checks the original and the crop against the same rules.
+The [operator guide](../benchmarks/README.md#p3-native-desktop-observation)
+describes installation and the Python reference implementation.
+
+On 2026-12-26 a private Vela smoke test used a 1920 × 1080 virtual output
+at 60 Hz and scale 1, a Ryzen 9 9950X, Radeon RX 9070 XT with RADV on Mesa
+26.3.3, and Btrfs on a Netac NVMe drive. The test ran the controller with
+fixture input and local processes. Neither phase wrote a desktop PNG before
+the compositor stopped. Each batch received one `fdatasync`. Reopening
+all 336 PNGs reproduced the controller's results.
+
+| Phase | Actions | PNGs | Finalization after shutdown | Offline audit |
+| --- | ---: | ---: | ---: | ---: |
+| Motion | 10 | 120 | 0.989 s | 0.227 s |
+| Responsiveness | 18 | 216 | 2.137 s | 0.219 s |
+
+These single observations establish the order of operations and evidence
+integrity. A separate virtual KWin test captured twelve 1920 × 1080 frames
+of the benchmark scene through ScreenShot2. After KWin stopped, all twelve
+PNGs matched the live marker and grid observations. The automated
+`benchmark-desktop-raw` test uses a simulated service on a private D-Bus
+to exercise malformed transfers. Full Plasma actions, slow applications,
+the supervised TTY lifecycle, kernel input and physical display timing
+remain unqualified for v8.
+
+On the same machine, a separate replay used the twelve original PNGs of
+the first 1080p window drag on each desktop. Four paired runs alternated
+the Python reference and the Release C library. Each run decoded every
+image from memory and recomputed markers, rectangles and grid values with
+a fresh row cache for the sequence. All observations matched. The median
+time fell from 669 to 89 ms for Vela and from 705 to 128 ms for Plasma.
+These timings exclude file I/O, digest reuse and the rest of the suite.
+Encoding the same RGB samples with the new filters instead of Qt changed
+the combined PNG size by −7.65% for Vela and +0.63% for Plasma. Archive
+size depends on the image content.
+
 ### P3 implementation and acceptance scope
 
-`observe` now runs [`p3-desktop-observation-v7`](../benchmarks/desktop-observation.md).
 The following description covers the superseded `p3-desktop-observation-v2`
 workload, with independently selectable responsiveness/motion/slow-apps phases, one repetition
 in fast mode or three in normal mode. It uses the common privileged campaign

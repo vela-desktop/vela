@@ -11,10 +11,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from . import BenchError, desktop_base, contention
-from .archive import atomic_json,read_json,decode_json
+from .archive import read_json,decode_json
 from .calibration import Lines,stop_process
 from .diagnostics import user_command,stop_instrument
 from .desktop_pixels import DETECTOR, LEGACY_DETECTOR, evidence
+from .desktop_spool import CaptureSession
 from .measurements import PRODUCER_ACQUIRE_EVIDENCE, SPEC_V3 as P2_SPEC_V3
 from .measurements import producer_metrics
 from .pixels import PNGRowCache
@@ -28,7 +29,7 @@ marker=desktop_base.marker
 validate_frames=desktop_base.validate_frames
 # Keep the original raw action functions available for historical callers.
 action_metrics=desktop_base.action_metrics
-VERSION='p3-desktop-observation-v7'
+VERSION='p3-desktop-observation-v8'
 PHASES=('responsiveness','motion','slow-apps')
 SPEC_V3=dict(desktop_base.LEGACY_SPEC,version='p3-desktop-observation-v3',phases=list(PHASES),pixel_audit=LEGACY_DETECTOR,
           menu_changed_tiles_minimum=4,producer_static_pixels=True,scene_method='native-desktop-scene-v2',alt_tab='held-native-switcher-and-identified-focus-return',
@@ -49,9 +50,15 @@ SPEC_V5 = dict(SPEC_V4, version='p3-desktop-observation-v5', pixel_audit=DETECTO
                workspaces='vela-disposable-pair-before-login-plasma-owned-id-v2')
 SPEC_V6 = dict(SPEC_V5, version='p3-desktop-observation-v6', load_scene='launcher-focus-and-drag-on-one-scene-v1',
                panel_gaps='separate-pause-and-repeat-count')
-SPEC = dict(SPEC_V6, version=VERSION, scene_method='native-desktop-scene-v3')
-SPECS = {spec['version']: spec for spec in (desktop_base.LEGACY_SPEC, SPEC_V2, SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6, SPEC)}
-LOAD_SCENE_VERSIONS = (SPEC_V6['version'], VERSION)
+SPEC_V7 = dict(SPEC_V6, version='p3-desktop-observation-v7', scene_method='native-desktop-scene-v3')
+# The capture path changes the work between observations even when the
+# nominal cadence, detector and archived PNG evidence stay the same.
+SPEC = dict(SPEC_V7, version=VERSION, capture_staging={
+    'format': 'rgb888', 'frames_per_action': 12, 'write': 'after-action',
+    'fdatasync': 'session-end', 'png': 'after-teardown'})
+SPECS = {spec['version']: spec for spec in
+         (desktop_base.LEGACY_SPEC, SPEC_V2, SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6, SPEC_V7, SPEC)}
+LOAD_SCENE_VERSIONS = (SPEC_V6['version'], SPEC_V7['version'], VERSION)
 WORKSPACE_VERSIONS = (SPEC_V5['version'], *LOAD_SCENE_VERSIONS)
 INTERVAL_VERSIONS = (SPEC_V4['version'], *WORKSPACE_VERSIONS)
 EXTENDED_VERSIONS = (SPEC_V2['version'], SPEC_V3['version'], *INTERVAL_VERSIONS)
@@ -262,10 +269,12 @@ def check_workspace_pair(out, back):
         raise BenchError('Workspace round trip did not restore the same identified scene')
 
 
-def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixel_reader=None,method=VERSION):
+def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixel_reader=None,method=VERSION,staged=False):
     if check_pixels and pixel_reader is None:
         pixel_reader = capture_reader(SPECS[method]['pixel_audit'])
     options={'pixel_reader':pixel_reader,'rectangles':True} if check_pixels else {}
+    if staged:
+        options['staged'] = True
     rows=validate_frames(action['captures'],target,profile,directory,action['id'],**options)
     kind=action['kind']
     receipts=action['injections']
@@ -424,7 +433,8 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
 
 
 class Controller:
-    def __init__(self,host,record,directory,target,layout,profile,health,progress,result,*,on_instrument=None):
+    def __init__(self,host,record,directory,target,layout,profile,health,progress,result,*,on_instrument=None,spool=None):
+        self.spool=spool
         self.host,self.record,self.directory,self.target,self.layout,self.profile=host,record,directory,target,layout,profile
         self.health,self.progress,self.result=health,progress,result
         self.on_instrument=on_instrument
@@ -504,7 +514,7 @@ class Controller:
     def capture(self,name,kind,callback):
         if self.progress:
             self.progress(name)
-        command=user_command(self.record,self.layout,'capture',['/usr/bin/python3','-I',str(self.layout.helper),'_capture',self.target,self.profile['primary']],runtime_seconds=60)
+        command=user_command(self.record,self.layout,'capture',['/usr/bin/python3','-I',str(self.layout.helper),'_capture',self.target,self.profile['primary'],'--raw'],runtime_seconds=60)
         process=None
         rows=[]
         injections=[]
@@ -514,25 +524,27 @@ class Controller:
             self.active_injections=injections
             try:
                 process=self.host.spawn(command,errors)
-                lines=Lines(process,max_record_bytes=desktop_base.MAX_CAPTURE_RECORD_BYTES)
+                lines=Lines(process)
+                deadline=time.monotonic()+65
                 for index in range(12):
                     self.health()
-                    row=lines.next(time.monotonic()+30)
+                    row=lines.next(min(deadline,time.monotonic()+30))
                     validate_frames([row],self.target,self.profile,self.directory,name,partial=True,offset=index,
-                                    previous_end=rows[-1]['end_monotonic_ns'] if rows else -1,allow_inline_png=True)
+                                    previous_end=rows[-1]['end_monotonic_ns'] if rows else -1,staged=True)
                     if not isinstance(row.get('rectangles'),dict):
                         raise BenchError('Capture lacks declared native scene geometry')
                     rows.append(row)
                     self.collect()
                     if index>=1:
                         callback(index,rows)
+                self.spool.stage(lines, name, rows, deadline)
                 if process.wait(timeout=5):
                     raise BenchError('Desktop capture process failed')
                 self.collect()
                 if kind.startswith('workspace-'):
                     action['workspace_after']=self.workspace()
                 action['source_streams']={role:list(rows) for role,rows in self.streams.items()}
-                action['metrics']=metrics(action,self.directory,self.target,self.profile,action['source_streams'],self.record['uid'],check_pixels=False)
+                action['metrics']=metrics(action,self.directory,self.target,self.profile,action['source_streams'],self.record['uid'],check_pixels=False,staged=True)
                 return action
             except BaseException as exc:
                 action['source_streams']={role:list(rows) for role,rows in self.streams.items()}
@@ -758,21 +770,24 @@ def observed_load_metrics(rows, mode, window, uid, *, capture, method=VERSION):
     return contention.metrics(rows, mode, window, uid, capture=capture, verify_progress=method in INTERVAL_VERSIONS)
 
 
-def run_observation(host,record,directory,target,layout,profile,phase,health,progress=None,*,on_instrument=None):
+def run_observation(host,record,directory,target,layout,profile,phase,health,progress=None,*,on_instrument=None,spool=None):
+    standalone = spool is None
+    if standalone:
+        spool = CaptureSession(directory, target)
     result={'schema':1,'method':VERSION,'spec':SPEC,'phase':phase,'status':'failed','failures':[],
             'actions':[],'loads':{},'source_streams':{},'uid':record['uid'],'uinput_cleanup':'failed','family_complete':False}
+    spool.observation = result
     c=None
     try:
         if phase not in PHASES:
             raise BenchError('Unknown P3 phase')
         if phase in ('responsiveness','motion'):
             base=desktop_base.run_observation(host,record,directory,target,layout,profile,phase,health,progress,
-                                        on_instrument=on_instrument)
-            atomic_json(directory/f'{target}-desktop-base.json',base)
+                                        on_instrument=on_instrument,spool=spool)
             result['base']=base
             if base['status']!='passed':
                 raise BenchError('P3 base actions failed: '+'; '.join(base['failures']))
-        c=Controller(host,record,directory,target,layout,profile,health,progress,result,on_instrument=on_instrument)
+        c=Controller(host,record,directory,target,layout,profile,health,progress,result,on_instrument=on_instrument,spool=spool)
         c.input()
         c.start()
         if phase=='responsiveness':
@@ -819,7 +834,8 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
         if result['uinput_cleanup']!='passed':
             result['status']='failed'
             result['failures'].append('Desktop input cleanup not verified')
-        atomic_json(directory/f'{target}-desktop.json',result)
+        if standalone:
+            spool.finish(result)
     return result
 
 

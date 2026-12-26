@@ -8,11 +8,11 @@ import re
 import select
 import time
 
-from . import BenchError
+from . import BenchError, native_pixels
 from .archive import decode_json
 from .calibration import Lines, stop_process
 from .diagnostics import user_command, stop_instrument
-from .pixels import png_rgb, png_bytes, image_hash, save_capture
+from .pixels import png_rgb, png_bytes, image_bytes, save_capture
 from .input_isolation import PARK_COMMAND
 from .targets import measured
 
@@ -85,17 +85,19 @@ def palette(case):
 def markers(rgb,width,case):
     centers=[]
     for corner, color in enumerate(palette(case)):
-        points=set()
-        offset=0
-        while True:
-            offset=rgb.find(color,offset)
-            if offset<0:
-                break
-            if offset%3==0:
-                points.add(offset//3)
-            offset+=3 if offset%3==0 else 1
-            if len(points)>65536:
-                raise BenchError('Corpus marker exceeds bounded area')
+        points = native_pixels.color_points(rgb, width, color)
+        if points is None:
+            points=set()
+            offset=0
+            while True:
+                offset=rgb.find(color,offset)
+                if offset<0:
+                    break
+                if offset%3==0:
+                    points.add(offset//3)
+                offset+=3 if offset%3==0 else 1
+                if len(points)>65536:
+                    raise BenchError('Corpus marker exceeds bounded area')
         candidates=[]
         while points:
             pending=[points.pop()]
@@ -167,8 +169,8 @@ def physical_scale(meta,case,mode,scale):
             meta['x11_height']/meta['canvas_height']*mode['height']/meta['x11_root_height'])
 
 
-def image_metrics(path,meta,case,mode,scale,*,row_cache=None):
-    w,h,rgb=png_rgb(path,row_cache=row_cache)
+def image_metrics(path,meta,case,mode,scale,*,raw=None,row_cache=None):
+    w,h,rgb=png_rgb(path,raw=raw,row_cache=row_cache)
     if [w,h]!=[mode['width'],mode['height']]:
         raise BenchError('Corpus capture is not physical output size')
     a,b,c,d=markers(rgb,w,case)
@@ -193,7 +195,16 @@ def image_metrics(path,meta,case,mode,scale,*,row_cache=None):
     return metrics,(x2-x,y2-y,crop)
 
 
-def row_metrics(row,directory,profile,target,item,uid,*,parking=PARK_COMMAND,row_cache=None):
+def _verified_image(path, digest):
+    """Return the exact encoded bytes authenticated by the evidence digest."""
+    raw = image_bytes(path)
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise BenchError('Corpus original/crop evidence changed')
+    return raw
+
+
+def row_metrics(row,directory,profile,target,item,uid,*,parking=PARK_COMMAND,row_cache=None,create_crop=False):
+    """Derive both metrics and crop once. Only the live collector writes a crop."""
     from .platform_workloads import SCALES,STATES,scaling_geometry,scaling_transition
     from .conditions import compare_outputs
     case,scale,state=row['case'],row['scale'],row['state']
@@ -204,8 +215,7 @@ def row_metrics(row,directory,profile,target,item,uid,*,parking=PARK_COMMAND,row
     for key,suffix in (('image','.png'),('crop','-crop.png')):
         name=stem+suffix
         paths[key]=directory/name
-        if (row.get(key+'_file')!=name or paths[key].is_symlink()
-                or image_hash(paths[key])!=row.get(key+'_sha256')):
+        if row.get(key+'_file')!=name or paths[key].is_symlink():
             raise BenchError('Corpus original/crop evidence changed')
     meta=source_audit(row['source_events'],case,item,uid)
     if row.get('source')!=meta:
@@ -236,8 +246,13 @@ def row_metrics(row,directory,profile,target,item,uid,*,parking=PARK_COMMAND,row
         scaling_geometry('maximized', mode, scale, (prior['canvas_width']*sx, prior['canvas_height']*sy))
     sx, sy = physical_scale(meta, case, mode, scale)
     scaling_geometry(state, mode, scale, (meta['canvas_width']*sx, meta['canvas_height']*sy))
-    metrics,crop=image_metrics(paths['image'],meta,case,profile['mode'],scale,row_cache=row_cache)
-    if png_rgb(paths['crop'])!=(crop[0],crop[1],bytearray(crop[2])):
+    metrics,crop=image_metrics(paths['image'],meta,case,mode,scale,
+                               raw=_verified_image(paths['image'], row.get('image_sha256')), row_cache=row_cache)
+    if create_crop:
+        encoded = png_bytes(*crop)
+        save_capture(paths['crop'], encoded, crop=True)
+        row['crop_sha256'] = hashlib.sha256(encoded).hexdigest()
+    if png_rgb(paths['crop'], raw=_verified_image(paths['crop'], row.get('crop_sha256'))) != crop:
         raise BenchError('Corpus crop resampled or differs from original pixels')
     left, top, right, bottom = metrics['canvas_bounds']
     scaling_geometry(state, mode, scale, (right-left, bottom-top), (left, top))
@@ -361,13 +376,7 @@ def run(host,record,directory,target,layout,profile,health,progress,result,keybo
                          'image_file':image,'image_sha256':hashlib.sha256(png).hexdigest(),'crop_file':cropname}
                     result['scenarios'][label]=row
                     audit_settling(row)
-                    metrics,crop=image_metrics(directory/image,meta,case,profile['mode'],scale)
-                    encoded=png_bytes(*crop)
-                    save_capture(directory/cropname, encoded, crop=True)
-                    row['crop_sha256']=hashlib.sha256(encoded).hexdigest()
-                    row['metrics']=row_metrics(row,directory,profile,target,item,record['uid'])
-                    if row['metrics']!=metrics:
-                        raise BenchError('Corpus pixel summary changed during capture')
+                    row['metrics']=row_metrics(row,directory,profile,target,item,record['uid'],create_crop=True)
                 finally:
                     # Stop the owned systemd instrument cgroup before its waiting
                     # transport; browser descendants belong to that instrument.

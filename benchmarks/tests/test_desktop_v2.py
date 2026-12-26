@@ -352,7 +352,7 @@ class DesktopEvidence(unittest.TestCase):
                 desktop.audit_observation(directory,'vela',PROFILE,'slow-apps')
             # The method alone, matrix aside: a legacy one fails the
             # specification check before the matrix is looked at.
-            for legacy in (f'p3-desktop-observation-v{i}' for i in range(1,7)):
+            for legacy in sorted(desktop.SPECS.keys() - {desktop.VERSION}):
                 atomic_json(directory/'vela-desktop.json',dict(value,method=legacy))
                 with self.subTest(method=legacy),self.assertRaisesRegex(BenchError,'specification changed'):
                     desktop.audit_observation(directory,'vela',PROFILE,'slow-apps')

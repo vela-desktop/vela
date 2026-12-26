@@ -1,13 +1,65 @@
 # Reading the P3 desktop observations
 
 The desktop track of the [benchmark suite](README.md#p3-native-desktop-observation)
-uses `p3-desktop-observation-v7`. Its evidence describes visible changes on
+uses `p3-desktop-observation-v8`. Its evidence describes visible changes on
 the captured output. Keep these results separate from the neutral client's
 presentation feedback. Neither method measures optical input latency.
 
+## Capture and storage in v8
+
+V8 moves PNG compression and file synchronization for desktop actions out
+of the measured session. Calibration retains its own capture path. The
+desktop actions keep the v7 scene, input sequence, detector and nominal
+100 ms sleep. Deferring compression can change the actual sample spacing,
+so compare blocks only within the same method. The `capture_staging` field
+in the plan identifies the new sequence.
+
+1. During each action, the unprivileged adapter sends a JSON record for
+   each sample. It includes the capture interval, geometry, marker positions
+   and tile values. The controller can act on the two baseline records
+   immediately. The adapter holds up to twelve images in memory.
+2. After the last sample, the adapter sends all twelve RGB888 frames in
+   order through the same pipe, without row padding. The controller writes
+   one preallocated, anonymous file per action on the pilot's filesystem.
+   The desktop receives no file handle or path. Only one action needs an
+   image buffer in the adapter. The kernel can still cache file pages or
+   write them back while later actions run.
+3. After the benchmark account's processes stop, the supervised worker
+   calls `fdatasync` once per file. All files must synchronize before PNG
+   encoding begins. The worker encodes one frame at a time, records its
+   filename and SHA-256 digest, and closes each temporary file after its
+   twelve PNGs are written. The archive retains one lossless PNG per sample,
+   including repeated images. It contains no temporary RGB files.
+
+For an output of width *W* and height *H* in physical pixels, allow
+`12 × W × H × 3` bytes of raw storage per action. All actions in a session
+coexist on disk. A 1920 × 1080 action uses about 71.2 MiB and a 3840 × 2160
+action about 284.8 MiB. The limit of 8192 pixels per side and 16,777,216
+pixels per frame bounds each batch at 576 MiB.
+
+| Phase | Actions | Maximum temporary RGB storage |
+| --- | ---: | ---: |
+| Motion | 10 | 5.625 GiB |
+| Responsiveness | 18 | 10.125 GiB |
+| Slow applications | 24 | 13.5 GiB |
+
+Before desktop launch, the worker checks free space for the session's raw
+frames at the selected resolution plus 144 MiB for one batch of PNGs and
+12 MiB for recovery. It rechecks space during staging and encoding. Allow
+additional space for calibration, logs, earlier blocks and exported results.
+The filesystem must support preallocation and the pipe-to-file transfer.
+
+A changed geometry, a short or oversized stream, a missing or reordered
+batch, a failed write or sync, or a PNG above 12 MiB invalidates the block.
+When an action fails, the worker can still convert complete batches for
+diagnosis after teardown. Interrupted teardown invalidates the observation
+and releases the files. A crash can lose the temporary images. Resume
+requires a fresh attempt at an incomplete block. The offline audit checks
+the saved PNGs against the observations before accepting the metrics.
+
 ## Native scene readiness
 
-In P3 v7 the Qt client reports readiness after its first backing-store
+Since P3 v7 the Qt client reports readiness after its first backing-store
 flush. The flush does not prove that the window is visible. The Vela and
 Plasma integration tests wait for the same marker in two consecutive
 captures. The controller checks the captured pixels independently of the
@@ -114,7 +166,7 @@ position alone cannot authorize removal. A cleanup error invalidates the
 observation even if all captures succeeded. CTest's
 `benchmark-desktop-workspace` covers both adapters on private test services.
 
-For each shortcut, v5 through v7 check the first two captures before input and the
+For each shortcut, v5 through v8 check the first two captures before input and the
 last two after it. The scene marker must be present on workspace one and
 absent on workspace two. The native scene history must begin by the first
 capture and continue across both actions. The marker must return to its
@@ -145,7 +197,7 @@ consecutive samples showing identical window geometry or a repeated panel
 state under the tolerance above. A zero means there were no such adjacent
 samples. It cannot prove uninterrupted motion. Neither this field nor the
 capture gap counts missed refreshes. When panel sampling is insufficient,
-v6 and v7 record separate `metric_gaps` entries for the pause and the repeat count.
+v6 through v8 record separate `metric_gaps` entries for the pause and the repeat count.
 Reports and comparisons expand the shared entry in older v4 and v5 archives.
 
 ## Reading the load pairs
@@ -158,8 +210,8 @@ continued progress across the observation window. The GPU case requires
 timestamp-based calibration. Device and account identities are checked
 across the load records. Contention does not establish global saturation.
 
-For each B3 control and load, v6 and v7 check the visual change on opening and
-the return to baseline on closing. It requires the scene to lose native
+For each B3 control and load, v6 through v8 check the visual change on opening
+and the return to baseline on closing. The scene must lose native
 focus after the launcher shortcut and regain it after Escape. The same
 scene stream must continue into the drag with the same window marker at
 the start of the drag. These checks complement the sampled grid. Other
@@ -174,11 +226,12 @@ establish a slowdown. If either measurement is unavailable, the difference
 is null. Compare independent blocks. The five launcher interactions in one
 session share that session and do not provide five independent repetitions.
 
-Historical v1–v6 archives retain their original timing, load calculations
-and pixel detectors. V4 introduced the interval differences also used in v5 through v7.
-Older v3 differences of upper bounds carry less information. An offline
-audit can reopen a complete v4, v5 or v6 matrix. Resume and release comparisons
-require matching instruments and methods in every block.
+Historical v1–v7 archives retain their original timing, load calculations
+and pixel detectors. V4 introduced the interval differences still used in v8.
+Older v3 differences of upper bounds carry less information. The suite reader
+can reopen complete P3 matrices from v4 through v7 with their original methods.
+New runs and resume require the current method. Release comparisons require
+matching methods on both sides.
 
 ## Reopening a private observation
 
@@ -196,7 +249,8 @@ Use the matching target (`vela` or `plasma`) and phase (`responsiveness`,
 `motion` or `slow-apps`). This command runs offline. It verifies the recorded
 method, inputs, source events, load evidence, image hashes and derived metrics.
 Every PNG is hashed, even when another capture contains identical bytes.
-The decoder can reuse unchanged scanline segments within this audit only.
+The reader can reuse pixel evidence for matching hashes within one audit
+with a fixed detector.
 
 A successful `P3_AUDITED` record still has `physical_acceptance: false`.
 Virtual display feedback, the guest GPU driver and host scheduling can affect

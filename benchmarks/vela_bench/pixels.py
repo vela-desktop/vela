@@ -10,7 +10,7 @@ import shutil
 import struct
 import zlib
 
-from . import BenchError
+from . import BenchError, native_pixels
 
 CAPTURE_LIMIT = 12 * 1024 * 1024
 
@@ -138,6 +138,9 @@ def png_rgb(path, *, raw=None, row_cache=None):
         raise BenchError(f'Invalid PNG zlib stream in {path}: {exc}') from exc
     if len(decoded) != (stride+1)*height or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
         raise BenchError('PNG decompression length changed')
+    rgb = native_pixels.decode(decoded, width, height, channels)
+    if rgb is not None:
+        return width, height, rgb
     previous, rgb = bytes(stride), bytearray(width*height*3)
     zero = bytes(channels)
     row_bytes = width * 3
@@ -165,11 +168,23 @@ def png_bytes(width,height,rgb):
     if (type(width) is not int or type(height) is not int or not 0<width<=8192 or not 0<height<=8192
             or width*height>16777216 or len(rgb)!=width*height*3):
         raise BenchError('Invalid unscaled RGB crop dimensions')
+    rows=b''.join(b'\0'+bytes(rgb[y*width*3:(y+1)*width*3]) for y in range(height))
+    return _rgb_png(width, height, rows)
+
+
+def desktop_png(width, height, rgb):
+    """Use adaptive row filters only for newly captured P3 desktop evidence."""
+    rows = native_pixels.filter_rows(rgb, width, height)
+    if rows is None:
+        return png_bytes(width, height, rgb)
+    return _rgb_png(width, height, rows, level=5)
+
+
+def _rgb_png(width, height, rows, *, level=3):
     def chunk(kind,data):
         return struct.pack('!I',len(data))+kind+data+struct.pack('!I',zlib.crc32(kind+data)&0xffffffff)
-    rows=b''.join(b'\0'+bytes(rgb[y*width*3:(y+1)*width*3]) for y in range(height))
     return (b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!IIBBBBB',width,height,8,2,0,0,0))
-            +chunk(b'IDAT',zlib.compress(rows,3))+chunk(b'IEND',b''))
+            +chunk(b'IDAT',zlib.compress(rows,level))+chunk(b'IEND',b''))
 
 
 def pattern_size(metadata, output_size, scale):
@@ -189,11 +204,10 @@ def pattern_size(metadata, output_size, scale):
     return bw, bh
 
 
-def pattern_metrics(path, metadata, output_size, scale, *, row_cache=None):
-    width, height, rgb = png_rgb(path, row_cache=row_cache)
-    if [width,height] != list(output_size):
-        raise BenchError('Pattern capture is not physical output size')
-    bw, bh = pattern_size(metadata, output_size, scale)
+def _pattern_origin(rgb, width, height, bw, bh):
+    native = native_pixels.pattern_origin(rgb, width, height, bw, bh)
+    if native is not None:
+        return native
     votes = Counter()
     # Voting only locates an unscaled coordinate field. The entire expected
     # buffer rectangle is checked below, never just its surviving good pixels.
@@ -207,25 +221,15 @@ def pattern_metrics(path, metadata, output_size, scale, *, row_cache=None):
                 votes[(ox,oy)]+=1
     if not votes:
         raise BenchError('No complete identified coordinate pattern')
-    origin,count=votes.most_common(1)[0]
-    if count < max(8,bw*bh//64):
-        raise BenchError('Ambiguous or resampled coordinate pattern')
-    corner = int(8*scale+1.999999)
+    return votes.most_common(1)[0]
+
+
+def _compare_pattern(rgb, width, height, bw, bh, ox, oy, corner):
+    native = native_pixels.pattern_comparison(rgb, width, height, bw, bh, ox, oy, corner)
+    if native is not None:
+        return native
     bad, checked, offscreen = 0, 0, 0
     bounds=[bw,bh,-1,-1]
-    ox,oy=origin
-    # Every smaller buffer is an exact prefix of a larger pattern. Check the
-    # first column and row beyond the claimed extent for the same coordinates.
-    # Repeated matches distinguish a stale frame from isolated background RGB.
-    for edge in (((bw, y) for y in range(bh)), ((x, bh) for x in range(bw))):
-        matches = 0
-        for x, y in edge:
-            if 0 <= ox+x < width and 0 <= oy+y < height:
-                i = ((oy+y)*width+ox+x)*3
-                if tuple(rgb[i:i+3]) == (x&255, y&255, ((x>>8)&15)*16+((y>>8)&15)):
-                    matches += 1
-                    if matches >= 8:
-                        raise BenchError('Coordinate pattern continues beyond the reported buffer')
     for y in range(bh):
         for x in range(bw):
             if (x < corner or x >= bw-corner) and (y < corner or y >= bh-corner):
@@ -241,6 +245,32 @@ def pattern_metrics(path, metadata, output_size, scale, *, row_cache=None):
             if not different:
                 bounds=[min(bounds[0],x),min(bounds[1],y),max(bounds[2],x),max(bounds[3],y)]
             checked += 1
+    return bad, checked, offscreen, bounds
+
+
+def pattern_metrics(path, metadata, output_size, scale, *, row_cache=None):
+    width, height, rgb = png_rgb(path, row_cache=row_cache)
+    if [width,height] != list(output_size):
+        raise BenchError('Pattern capture is not physical output size')
+    bw, bh = pattern_size(metadata, output_size, scale)
+    origin, count = _pattern_origin(rgb, width, height, bw, bh)
+    if count < max(8,bw*bh//64):
+        raise BenchError('Ambiguous or resampled coordinate pattern')
+    corner = int(8*scale+1.999999)
+    ox,oy=origin
+    # Every smaller buffer is an exact prefix of a larger pattern. Check the
+    # first column and row beyond the claimed extent for the same coordinates.
+    # Repeated matches distinguish a stale frame from isolated background RGB.
+    for edge in (((bw, y) for y in range(bh)), ((x, bh) for x in range(bw))):
+        matches = 0
+        for x, y in edge:
+            if 0 <= ox+x < width and 0 <= oy+y < height:
+                i = ((oy+y)*width+ox+x)*3
+                if tuple(rgb[i:i+3]) == (x&255, y&255, ((x>>8)&15)*16+((y>>8)&15)):
+                    matches += 1
+                    if matches >= 8:
+                        raise BenchError('Coordinate pattern continues beyond the reported buffer')
+    bad, checked, offscreen, bounds = _compare_pattern(rgb, width, height, bw, bh, ox, oy, corner)
     if not checked:
         raise BenchError('Coordinate pattern has no pixels outside the excluded corners')
     return {'origin':list(origin),'buffer_size':[bw,bh],'checked_pixels':checked,

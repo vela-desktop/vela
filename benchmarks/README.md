@@ -93,7 +93,7 @@ packages and grants no sudoers/polkit permissions. Its resources are:
 | `/var/lib/vela-benchmark/tmp`, `var-tmp` | Shared disposable temporary directories for session and user-manager services |
 | `/var/lib/vela-benchmark/mail` | Root-owned directory containing any optional mailbox created by `useradd`; removed at uninstall |
 | `/var/lib/vela-benchmark/setup.json` | Root-only account identity, installation tag and installed-file hashes |
-| `/usr/local/libexec/vela-benchmark/` | Root-owned launcher and a fixed list of Python modules; no imports from the operator's checkout during a pilot |
+| `/usr/local/libexec/vela-benchmark/` | Root-owned launcher, fixed Python modules and selected native instruments, including the P3 pixel library. Pilots never import from the operator's checkout. |
 | `/etc/pam.d/vela-benchmark` | Account/session integration through `system-login`; password authentication is denied |
 | `/etc/systemd/system/user@UID.service.d/70-vela-benchmark.conf` | Filesystem isolation for this UID's user manager and indirectly activated services |
 | `/etc/systemd/system/vela-benchmark-pilot.service` | Fixed lifecycle/calibration worker, 600 s runtime deadline and 300 s recovery deadline |
@@ -642,13 +642,21 @@ command with environment variables does not select this mode: the supervised
 launcher deliberately sanitizes its environment. `--vela-sync-test` is also
 available for `session-test`, `qualify`, `plan`, `run` and `observe`.
 
-P3 has its own fixed observation workload, [`p3-desktop-observation-v7`](desktop-observation.md), and
+P3 has its own fixed observation workload, [`p3-desktop-observation-v8`](desktop-observation.md), and
 keeps its results separate from P2 client timings. It reuses the same
 supervised campaign, account isolation, calibration, condition verification,
 checkpoint/resume, restoration and offline export. It does not change the
 desktops' effects, shortcuts or animation settings.
 
-V7 follows native Qt events and waits for the first client flush. V6 added
+V8 buffers twelve images per action, writes their packed RGB data to a
+private temporary file after the action, and synchronizes all batches
+after desktop teardown. The supervised worker then creates the PNGs.
+Check [temporary storage requirements](desktop-observation.md#capture-and-storage-in-v8)
+on the filesystem backing `/var/lib/vela-benchmark`. At 3840 × 2160 the
+24-action slow-apps session alone stages about 6.7 GiB of RGB data. Each
+sample still has its own PNG and digest in the results.
+
+V7 introduced native Qt events and the wait for the first client flush. V6 added
 launcher focus checks and scene continuity during observed loads.
 V5 validates scene corners with a per-channel tolerance and restricts
 workspace cleanup to identified additions. Vela uses a pair in its disposable
@@ -659,21 +667,32 @@ metadata. Original PNGs are decoded for legacy and
 current P3 audits. The identified scene marker also fits a 512-pixel snapped
 window on a 1024-pixel output, without dropping identity bits.
 
-Before taking over the session, the controller checks the installed scene
-for `native-desktop-scene-v3` and the input helper for all 23 desktop
+Before taking over the session, the controller checks the installed adapter
+for `--capture-raw`, the scene for `native-desktop-scene-v3`, the private
+pixel library and the input helper for all 23 desktop
 commands. Observed slow-apps also requires `pending-after-client-flush-v1`
 from the GPU producer. Refresh the installed tools together. The Benchmark
 lifecycle workflow verifies command receipts and the resulting kernel
 events through uinput and evdev on a disposable runner.
 
-Build/install the scene alongside the existing instruments. Inspect the plan
-from the ordinary desktop without changing the host:
+Build the tools from a trusted checkout. Building `vela-bench-desktop` also
+builds `libvela-bench-pixels.so`. Refresh all installed instruments with
+`--tools-dir` before previewing the plan. A launcher-only update keeps the
+previous native tools.
 
 ```sh
 cmake --build build-native-displays --target vela-bench-scene vela-bench-input vela-bench-desktop vela-bench-probe vela-screen-dump vela-slowgpu vela-bench-cpuload
 sudo scripts/vela-bench setup --tools-dir build-native-displays/tools
 scripts/vela-bench observe --dry-run --target vela --target plasma --fast
 ```
+
+Setup records the library hash alongside the other instruments. The installed
+controller checks ownership and hashes before loading the library from
+`/usr/local/libexec/vela-benchmark/`. Privileged runs refuse other library
+paths. Source-only reports use the Python reference implementation by
+default. Unprivileged tests can explicitly load a trusted build by absolute
+path. If the selected engine fails, the operation fails. CTest's
+`benchmark-native-pixels` compares the C and Python implementations.
 
 After logout, run from the local TTY:
 
@@ -734,7 +753,7 @@ verified; there were no cleanup errors or greeter recovery restarts.
 These separate campaigns establish initial-machine fast acceptance of the
 implemented P3 actions. Their scene builds differ, and they provide no repeated
 performance-comparison evidence; normal P3 repetition acceptance remains unrun.
-Failed analyses keep their captures and input intervals alongside the error.
+Failed analyses retain input intervals and any captures successfully finalized.
 The historical physical campaigns cover P3 v1 only. P3 v2 additionally implements
 held Alt+Tab with two identified focus sources, native window menus, resize,
 snap/maximize/restore, workspace out/back with owned workspace cleanup, and
@@ -753,10 +772,11 @@ so changing load pixels cannot satisfy the native UI detector. Two-workspace
 setup is an explicit disposable fixture; default effects remain enabled.
 The separate `observe` command leaves full-suite and comparison flags false.
 Use `run` or `run-all` to include both methods in a single plan.
-All three production-controller phases pass on private Vela and virtual KWin.
-Physical acceptance of the current method is outstanding. Private
-compositor checks use fixture input and cannot qualify kernel uinput or
-physical timing.
+Earlier private Vela and virtual KWin checks covered all three phases.
+The [v8 headless checks](../docs/benchmark-suite.md#p3-v8-capture-and-verification)
+cover a subset. Physical acceptance of the current method is outstanding.
+Private compositor checks use fixture input and cannot qualify kernel uinput
+or physical timing.
 
 Run the private production-controller regression (no root, physical VT or
 personal desktop changes):
@@ -767,10 +787,11 @@ VELA_BUILD="$PWD/build-native-displays" python3 benchmarks/tests/desktop_integra
 VELA_BUILD="$PWD/build-native-displays" python3 benchmarks/tests/desktop_integration.py --plasma motion
 ```
 
-Each command owns a private D-Bus/process group and also reopens the PNG evidence for raw audit. That offline step
-can take several minutes and runs after the scene is stopped. Test fixtures
-are development evidence only; the installed runner always uses kernel uinput
-and the P0-qualified backend with no fallback.
+Each command owns a private D-Bus session and process group and reopens the
+PNG evidence for audit. This standalone test finalizes the images when the
+observation controller closes. The supervised TTY worker waits for the
+entire benchmark account to stop and uses kernel uinput and the P0-qualified
+backend.
 
 ### Integration with current upstream tools
 

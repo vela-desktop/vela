@@ -6,6 +6,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "vela-bench-capture.h"
 #include <QGuiApplication>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -30,6 +31,7 @@
 #include <KScreen/SetConfigOperation>
 #include <KScreen/Output>
 #include <KScreen/Mode>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -194,20 +196,21 @@ static QJsonObject sceneRectangles(const QImage &image, const QJsonArray &found)
     }
     return result;
 }
-static QJsonObject imageRecord(const QImage &image)
+static QImage rgbImage(const QImage &image)
 {
     if (image.isNull() || image.width() > 8192 || image.height() > 8192
         || quint64(image.width()) * image.height() > 16777216)
         fail("invalid image dimensions");
-    // Always encode 8-bit RGB PNG so 10-bit/HDR captures remain compatible
-    // with the bounded 8-bit audit decoder and decode faster.
-    const QImage encoded = image.convertToFormat(QImage::Format_RGB888);
+    // KWin may supply a borrowed pipe buffer, including an already packed image.
+    // Always own the normalized bytes once the capture buffer is released.
+    const QImage encoded =
+        image.format() == QImage::Format_RGB888 ? image.copy() : image.convertToFormat(QImage::Format_RGB888);
     if (encoded.isNull()) fail("cannot convert capture to 8-bit RGB");
-    QByteArray png;
-    QBuffer buffer(&png);
-    if (!encoded.save(&buffer, "PNG")) fail("cannot encode capture");
-    if (png.size() > 12 * 1024 * 1024) fail("capture exceeds the fixed 12 MiB PNG budget");
-    // The audit reads the encoded 8-bit RGB pixels, including for HDR captures.
+    return encoded;
+}
+static QJsonObject imageRecord(const QImage &encoded, bool includePng)
+{
+    // Match the exact 8-bit RGB pixels that the offline audit will decode.
     const QImage rgb32 = encoded.convertToFormat(QImage::Format_RGB32);
     if (rgb32.isNull()) fail("cannot prepare 8-bit detector pixels");
     QJsonArray tiles;
@@ -216,8 +219,16 @@ static QJsonObject imageRecord(const QImage &image)
         for (int x = 0; x < 32; ++x) tiles.append(int(row[(2 * x + 1) * rgb32.width() / 64] & 0xffffffu));
     }
     const auto found = markers(rgb32);
-    return { { "width", image.width() }, { "height", image.height() }, { "markers", found }, { "tiles", tiles },
-        { "rectangles", sceneRectangles(rgb32, found) }, { "png_base64", QString::fromLatin1(png.toBase64()) } };
+    QJsonObject record { { "width", encoded.width() }, { "height", encoded.height() }, { "markers", found },
+        { "tiles", tiles }, { "rectangles", sceneRectangles(rgb32, found) } };
+    if (includePng) {
+        QByteArray png;
+        QBuffer buffer(&png);
+        if (!encoded.save(&buffer, "PNG")) fail("cannot encode capture");
+        if (png.size() > 12 * 1024 * 1024) fail("capture exceeds the fixed 12 MiB PNG budget");
+        record.insert("png_base64", QString::fromLatin1(png.toBase64()));
+    }
+    return record;
 }
 static KScreen::ConfigPtr wait(KScreen::ConfigOperation *operation, bool setting = false)
 {
@@ -350,81 +361,138 @@ static void apply(const KScreen::ConfigPtr &config, const QByteArray &raw)
     if (!enabled) fail("refusing to disable every output");
     wait(new KScreen::SetConfigOperation(config), true);
 }
-static void capture(const QString &name, int count)
+static QImage kwinFrame(const QString &name, quint64 begin, quint64 &end)
 {
+    int pipefd[2];
+    if (pipe2(pipefd, O_CLOEXEC) < 0) fail("cannot allocate capture pipe");
+    auto message = QDBusMessage::createMethodCall(
+        "org.kde.KWin.ScreenShot2", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2", "CaptureScreen");
+    message << name
+            << QVariantMap { { "native-resolution", true }, { "include-cursor", false },
+                   { "hide-caller-windows", false } }
+            << QVariant::fromValue(QDBusUnixFileDescriptor(pipefd[1]));
+    QDBusReply<QVariantMap> reply = QDBusConnection::sessionBus().call(message, QDBus::Block, 10000);
+    // Release the descriptor copy held by the D-Bus argument too, so a
+    // short write from the service gives EOF instead of a timeout.
+    message = QDBusMessage();
+    close(pipefd[1]);
+    if (!reply.isValid()) {
+        close(pipefd[0]);
+        fail(reply.error().message());
+    }
+    const auto metadata = reply.value();
+    const quint64 width = metadata["width"].toUInt(), height = metadata["height"].toUInt();
+    const quint64 stride = metadata["stride"].toUInt(), size = stride * height;
+    bool formatOk = false;
+    const uint fmt = metadata["format"].toUInt(&formatOk);
+    const quint64 minimumStride = width * (fmt == uint(QImage::Format_RGB888) ? 3 : 4);
+    if (metadata["type"].toString() != "raw" || !width || !height || width > 8192 || height > 8192
+        || width * height > 16777216 || stride < minimumStride || stride > width * 16 || size > 268435456) {
+        close(pipefd[0]);
+        fail("invalid capture geometry");
+    }
+    if (!formatOk || fmt <= uint(QImage::Format_Invalid) || fmt >= uint(QImage::NImageFormats)) {
+        close(pipefd[0]);
+        fail("unsupported capture format");
+    }
+    QByteArray rawPixels(qsizetype(size), Qt::Uninitialized);
+    quint64 received = 0;
+    while (received < size) {
+        const quint64 elapsed = monotonicNs() - begin;
+        if (elapsed > 12000000000ull) {
+            close(pipefd[0]);
+            fail("capture writer deadline");
+        }
+        const int remainingMs = int((12000000000ull - elapsed) / 1000000ull) + 1;
+        struct pollfd descriptor = { .fd = pipefd[0], .events = POLLIN, .revents = 0 };
+        const int ready = poll(&descriptor, 1, qMin(remainingMs, 1000));
+        if (ready < 0) {
+            if (errno == EINTR) continue;
+            close(pipefd[0]);
+            fail("capture pipe poll failed");
+        }
+        if (ready == 0) continue;
+        const ssize_t chunk = read(pipefd[0], rawPixels.data() + received, size - received);
+        if (chunk < 0) {
+            if (errno == EINTR) continue;
+            close(pipefd[0]);
+            fail("capture pipe read failed");
+        }
+        if (chunk == 0) {
+            close(pipefd[0]);
+            fail("capture writer closed early");
+        }
+        received += quint64(chunk);
+    }
+    close(pipefd[0]);
+    end = monotonicNs();
+    QImage image(reinterpret_cast<const uchar *>(rawPixels.constData()), int(width), int(height), qsizetype(stride),
+        QImage::Format(fmt));
+    if (image.isNull()) fail("unsupported capture format");
+    return rgbImage(image);
+}
+
+static QImage velaFrame(bench_capture *source, quint64 &end)
+{
+    uint32_t width, height;
+    if (!bench_capture_next(source, &width, &height)) fail("ext-image-copy capture failed");
+    end = monotonicNs();
+    if (width > 8192 || height > 8192 || quint64(width) * height > 16777216) fail("invalid image dimensions");
+    QImage image(int(width), int(height), QImage::Format_RGB888);
+    if (image.isNull() || !bench_capture_rgb(source, image.bits(), image.bytesPerLine(), image.sizeInBytes()))
+        fail("cannot copy ext-image-copy pixels");
+    return image;
+}
+
+static constexpr int actionSamples = 12;
+static constexpr auto kwinBackend = "kwin-screenshot2-v1";
+static constexpr auto velaBackend = "ext-image-copy-capture-v1";
+
+static void capture(const QString &name, int count, bool raw, const char *backend)
+{
+    std::array<QImage, actionSamples> frames;
+    bench_capture *source = nullptr;
+    const auto connector = name.toLatin1();
+    if (!std::strcmp(backend, velaBackend)) {
+        source = bench_capture_open(connector.constData());
+        if (!source) fail("cannot bind the requested ext-image-copy output");
+    } else if (std::strcmp(backend, kwinBackend))
+        fail("unknown capture backend");
     for (int i = 0; i < count; ++i) {
         const quint64 begin = monotonicNs();
-        int pipefd[2];
-        if (pipe2(pipefd, O_CLOEXEC) < 0) fail("cannot allocate capture pipe");
-        auto message = QDBusMessage::createMethodCall(
-            "org.kde.KWin.ScreenShot2", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2", "CaptureScreen");
-        message << name
-                << QVariantMap { { "native-resolution", true }, { "include-cursor", false },
-                       { "hide-caller-windows", false } }
-                << QVariant::fromValue(QDBusUnixFileDescriptor(pipefd[1]));
-        QDBusReply<QVariantMap> reply = QDBusConnection::sessionBus().call(message, QDBus::Block, 10000);
-        close(pipefd[1]);
-        if (!reply.isValid()) {
-            close(pipefd[0]);
-            fail(reply.error().message());
+        quint64 end;
+        const QImage image = source ? velaFrame(source, end) : kwinFrame(name, begin, end);
+        if (raw) {
+            if (i && image.size() != frames[0].size()) fail("capture geometry changed during action");
+            frames[i] = image;
         }
-        const auto metadata = reply.value();
-        const quint64 width = metadata["width"].toUInt(), height = metadata["height"].toUInt();
-        const quint64 stride = metadata["stride"].toUInt(), size = stride * height;
-        bool formatOk = false;
-        const uint fmt = metadata["format"].toUInt(&formatOk);
-        if (metadata["type"].toString() != "raw" || !width || !height || width > 8192 || height > 8192
-            || width * height > 16777216 || stride < width * 4 || stride > width * 16 || size > 268435456) {
-            close(pipefd[0]);
-            fail("invalid capture geometry");
-        }
-        if (!formatOk || fmt <= uint(QImage::Format_Invalid) || fmt >= uint(QImage::NImageFormats)) {
-            close(pipefd[0]);
-            fail("unsupported capture format");
-        }
-        QByteArray rawPixels(qsizetype(size), Qt::Uninitialized);
-        quint64 received = 0;
-        while (received < size) {
-            const quint64 elapsed = monotonicNs() - begin;
-            if (elapsed > 12000000000ull) {
-                close(pipefd[0]);
-                fail("capture writer deadline");
-            }
-            const int remainingMs = int((12000000000ull - elapsed) / 1000000ull) + 1;
-            struct pollfd descriptor = { .fd = pipefd[0], .events = POLLIN, .revents = 0 };
-            const int ready = poll(&descriptor, 1, qMin(remainingMs, 1000));
-            if (ready < 0) {
-                if (errno == EINTR) continue;
-                close(pipefd[0]);
-                fail("capture pipe poll failed");
-            }
-            if (ready == 0) continue;
-            const ssize_t chunk = read(pipefd[0], rawPixels.data() + received, size - received);
-            if (chunk < 0) {
-                if (errno == EINTR) continue;
-                close(pipefd[0]);
-                fail("capture pipe read failed");
-            }
-            if (chunk == 0) {
-                close(pipefd[0]);
-                fail("capture writer closed early");
-            }
-            received += quint64(chunk);
-        }
-        close(pipefd[0]);
-        const auto end = monotonicNs();
-        QImage image(reinterpret_cast<const uchar *>(rawPixels.constData()), int(width), int(height), qsizetype(stride),
-            QImage::Format(fmt));
-        if (image.isNull()) fail("unsupported capture format");
-        auto record = imageRecord(image);
+        auto record = imageRecord(image, !raw);
         record.insert("event", "capture");
-        record.insert("backend", "kwin-screenshot2-v1");
+        record.insert("backend", QString::fromLatin1(backend));
         record.insert("index", i);
         record.insert("begin_monotonic_ns", QString::number(begin));
         record.insert("end_monotonic_ns", QString::number(end));
         print(record);
+        if (std::ferror(stdout)) fail("cannot deliver capture metadata");
         if (i + 1 < count) QThread::msleep(100);
     }
+    bench_capture_close(source);
+    if (!raw) return;
+    // The controller needs the second frame's geometry to begin the action.
+    // Only the JSON records are flushed during observation. The trailer is
+    // exactly 12 RGB frames in index order, without QImage row padding.
+    for (const auto &frame : frames) {
+        const size_t row = size_t(frame.width()) * 3;
+        if (row == size_t(frame.bytesPerLine())) {
+            const size_t size = row * frame.height();
+            if (std::fwrite(frame.constBits(), 1, size, stdout) != size) fail("short raw capture write");
+            continue;
+        }
+        for (int y = 0; y < frame.height(); ++y) {
+            if (std::fwrite(frame.constScanLine(y), 1, row, stdout) != row) fail("short raw capture write");
+        }
+    }
+    if (std::fflush(stdout) != 0) fail("cannot flush capture data");
 }
 enum class VelaReply { NotSent, Missing, Received };
 
@@ -768,10 +836,12 @@ static void workspace(const QString &target, const QString &operation, const QSt
 int main(int argc, char **argv)
 {
     if (argc == 2 && !std::strcmp(argv[1], "--help")) {
-        std::puts("Usage: vela-bench-desktop --resolve-wayland | --outputs | --apply JSON | --capture CONNECTOR "
-                  "[COUNT] | --analyze PNG | --workspace vela state | --workspace plasma state|create|remove ID | "
-                  "--idle-inhibit vela|plasma\n"
-                  "Unprivileged adapter; JSONL output; no backend fallback.");
+        std::puts(
+            "Usage: vela-bench-desktop --resolve-wayland | --outputs | --apply JSON | --capture CONNECTOR "
+            "[COUNT] | --capture-raw CONNECTOR BACKEND | --analyze PNG | "
+            "--workspace vela state | --workspace plasma state|create|remove ID | "
+            "--idle-inhibit vela|plasma\n"
+            "Unprivileged adapter. JSONL output. --capture-raw appends 12 packed RGB888 frames. No backend fallback.");
         return 0;
     }
     if (getuid() == 0 || geteuid() == 0) fail("desktop operations must run unprivileged");
@@ -822,7 +892,17 @@ int main(int argc, char **argv)
         if (!number(16) || !number(20) || number(16) > 8192 || number(20) > 8192
             || quint64(number(16)) * number(20) > 16777216)
             fail("oversized PNG");
-        print(imageRecord(QImage::fromData(input.read(info.st_size), "PNG")));
+        print(imageRecord(rgbImage(QImage::fromData(input.read(info.st_size), "PNG")), true));
+        return 0;
+    }
+    if (argc >= 2 && !std::strcmp(argv[1], "--capture-raw")) {
+        if (argc != 4) fail("expected --capture-raw CONNECTOR BACKEND");
+        const auto name = QString::fromLocal8Bit(argv[2]);
+        if (!QRegularExpression(QStringLiteral("\\A[A-Za-z][A-Za-z0-9_-]{0,63}\\z")).match(name).hasMatch())
+            fail("invalid output connector");
+        const QByteArray backend(argv[3]);
+        QCoreApplication application(argc, argv);
+        capture(name, actionSamples, true, backend.constData());
         return 0;
     }
     QGuiApplication application(argc, argv);
@@ -834,8 +914,8 @@ int main(int argc, char **argv)
     } else if ((argc == 3 || argc == 4) && !std::strcmp(argv[1], "--capture")) {
         bool valid = true;
         int count = argc == 4 ? QString::fromLocal8Bit(argv[3]).toInt(&valid) : 1;
-        if (!valid || count < 1 || count > 12) fail("capture count outside 1..12");
-        capture(QString::fromLocal8Bit(argv[2]), count);
+        if (!valid || count < 1 || count > actionSamples) fail("capture count outside 1..12");
+        capture(QString::fromLocal8Bit(argv[2]), count, false, kwinBackend);
     } else
         fail("unsupported operation; see --help");
 }
