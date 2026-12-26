@@ -19,6 +19,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
   automatic locking through `org.freedesktop.ScreenSaver`. Closing the app
   releases its requests. You can still lock the screen at any time.
 
+- File Explorer, Settings and the authentication dialog now draw with Vulkan,
+  like the shell and the compositor, instead of OpenGL. Apps opened from File
+  Explorer and Settings keep their own graphics settings.
+
 - Tooltips, menus and window previews are no longer hidden. The tooltips of the
   icons in the taskbar's hidden icons panel appeared behind it and now rest
   beside it, and the taskbar's tooltips and previews show above open panels such

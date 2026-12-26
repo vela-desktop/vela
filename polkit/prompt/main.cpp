@@ -111,6 +111,7 @@ private:
             delete object;
             return nullptr;
         }
+        vela::rendering::requireVulkan(window);
         return window;
     }
 
@@ -174,8 +175,14 @@ int main(int argc, char* argv[])
     }
     // Always Wayland: the overlay layer exists only there.
     qputenv("QT_QPA_PLATFORM", "wayland");
+    // The agent that asked ends with the compositor: a prompt that outlived it
+    // would have nobody to answer. Without a reconnection Qt exits as soon as
+    // the connection breaks, which counts as "No", and no Vulkan swapchain is
+    // left on the old display (docs/vulkan-device-loss.md).
+    qunsetenv("QT_WAYLAND_RECONNECT");
     vela::rendering::configureApplication();
     QGuiApplication app(argc, argv);
+    vela::rendering::selectVulkan();
     app.setApplicationName(QStringLiteral("vela-polkit-prompt"));
     app.setDesktopFileName(QStringLiteral("vela-polkit-prompt"));
     // Windows close when we say so, not when they disappear.

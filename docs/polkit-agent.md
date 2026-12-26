@@ -151,6 +151,11 @@ identities, cancellable)`:
   - Cancelled while waiting: it is just removed from the queue.
 - **The prompt crashes or closes its pipe:** this counts as "No" for the
   current request. A crashing UI never leaves polkitd waiting.
+- **The compositor restarts:** the agent ends with it, so the prompt doesn't
+  reconnect to the new one as Vela's apps do
+  ([Qt Quick windows across a restart](vulkan-device-loss.md#qt-quick-windows-across-a-restart)).
+  It exits when its Wayland connection breaks and the request counts as "No".
+  The new compositor starts a new agent, and the program has to ask again.
 - A request withdrawn by polkit completes with `G_IO_ERROR_CANCELLED` (GTask
   does that for a cancelled `GCancellable`); polkitd doesn't look at the
   answer to a request it withdrew.
@@ -430,7 +435,8 @@ None of them uses polkitd or PAM.
   Alt+Tab) and back on afterwards, a keyboard Move ended by the dialog and
   refused under it, dialog under the pointer and veils on the other outputs,
   the dialog's output unplugged or disabled with another one left, or unplugged
-  with none.
+  with none, Vulkan whatever Qt's default is, and a clean exit without an answer
+  when the compositor crashes.
 - **Whole agent (functional, `test_polkit.py`).** The compositor starts the
   real `vela-polkit-agent` (`VELA_POLKIT_AGENT`), which registers with
   `fake_polkitd.py` on a private bus given as `DBUS_SYSTEM_BUS_ADDRESS`.
@@ -441,7 +447,8 @@ None of them uses polkitd or PAM.
   dialog counting as "No" with the agent going on, two requests queued,
   restarted after a crash, not restarted when another agent owns the
   session, registered again (once, by the same process) when polkitd
-  restarts, test mode refused against an authority that isn't the fake.
+  restarts, a request open while the compositor crashes and the next one after
+  it, test mode refused against an authority that isn't the fake.
 - The whole agent also ran under AddressSanitizer and UBSan through the
   functional tests: no reports.
 - **By hand, by the user** (with the correct password only):
