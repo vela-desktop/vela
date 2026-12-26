@@ -531,6 +531,21 @@ class Session:
                 data += chunk
         return json.loads(data)
 
+    def touch(self, *words):
+        """test-touch on the command socket (docs/touch.md §10): a touchscreen
+        for the tests. Waits until the compositor has handled it."""
+        line = "test-touch " + " ".join(map(str, words))
+        reply = self.query(line)
+        if not reply.get("ok"):
+            raise AssertionError(f"{line!r}: {reply.get('error')}")
+
+    def pen(self, *words):
+        """test-pen on the command socket: a pen for the tests."""
+        line = "test-pen " + " ".join(map(str, words))
+        reply = self.query(line)
+        if not reply.get("ok"):
+            raise AssertionError(f"{line!r}: {reply.get('error')}")
+
     def state(self, timeout=None):
         return State(self.query("state", timeout=timeout))
 
@@ -595,8 +610,7 @@ class Session:
     def input_session(self):
         """One vela-input (and so one virtual keyboard) for a whole scene.
 
-        A new vela-input per action brings its keymap to the seat: the
-        notification center loses the keyboard and closes, like Start."""
+        This keeps the same devices, keymap and held keys across actions."""
         session = subprocess.Popen([tool("vela-input"), "-"], env=self.client_env,
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         pending = bytearray()

@@ -520,10 +520,11 @@ class QuickSettings(test_shell.RealShell):
         super().setUp()
 
     def open_panel(self, *actions):
-        """Opens the panel and does `actions` in it, in one vela-input: a new
-        one's keyboard takes the focus, and the panel closes."""
+        """Start each measurement on the main Quick Settings page."""
         if self.mapped(self.vela.state(), self.QS):
-            self.vela.input("key", "Escape")
+            # Replacing the virtual keyboard keeps the panel focused. On
+            # a subpage Escape now goes back, so toggle the whole panel.
+            self.vela.input("key", "super+a")
             self.vela.wait_for(lambda s: not self.mapped(s, self.QS), what="Quick Settings closed")
         self.vela.input("move", 400, 400, "key", "super+a", "sleep", 1200, *actions)
         layer = self.settled_layer(self.QS)

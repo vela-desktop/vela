@@ -19,6 +19,7 @@
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/util/box.h>
 
+struct vela_hit;
 struct vela_server;
 struct vela_view;
 struct wlr_seat_client;
@@ -56,12 +57,21 @@ struct vela_interaction {
     struct {
         struct vela_view *view;
         uint32_t time_msec;
+        double x, y; // where, for a double tap (docs/touch.md §5.5)
+        bool touch;
     } last_title_click, last_icon_click;
+    // The press or release being handled comes from a finger (touch.c): the
+    // wider resize band, and double taps with their own time and distance
+    // (docs/touch.md §5.5).
+    bool touch;
+    uint32_t touch_double_tap_ms;
+    double touch_tolerance;
     // The title pressed: the drag starts only if the mouse really moves.
     struct {
         struct vela_view *view;
         double x;
         double y;
+        double tolerance;
     } pending_title_drag;
     // Keyboard "Move"/"Size".
     struct {
@@ -87,6 +97,8 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
 // only from the window under the pointer (from_modifier: false).
 void vela_interact_begin(struct vela_server *server, struct vela_view *view, int mode, uint32_t edges,
     bool from_modifier);
+// Use the finger as the anchor without moving the pointer if the request fails.
+bool vela_interact_begin_touch(struct vela_view *view, int mode, uint32_t edges, double x, double y);
 void vela_interact_begin_xdg(
     struct vela_view *view, int mode, uint32_t edges, struct wlr_seat_client *seat, uint32_t serial);
 bool vela_interact_validate_window_menu(struct vela_view *view, struct wlr_seat_client *seat, uint32_t serial);
@@ -103,6 +115,15 @@ void vela_interact_cancel_keyboard(struct vela_server *server);
 void vela_interact_cancel_for_lock(struct vela_server *server);
 // Refresh the lock-surface pointer focus without synthesizing mouse movement.
 void vela_interact_retarget_lock_pointer(struct vela_server *server);
+
+// The window whose title bar or wider touch resize band the finger hit
+// (docs/touch.md §5.3, §5.5). The title bar has no resize edges.
+struct vela_view *vela_interact_touch_decoration(
+    struct vela_server *server, const struct vela_hit *hit, double lx, double ly, uint32_t *edges);
+// A press is abandoned without a release (docs/touch.md, invariant 4): the
+// app's surface is left, its buttons are released for nobody, and a move or
+// resize in progress stops where it is.
+void vela_interact_abandon_press(struct vela_server *server, uint32_t time_msec);
 
 // Drop a pending or active pointer drag without losing its button release.
 void vela_interact_cancel_drag(struct vela_view *view);

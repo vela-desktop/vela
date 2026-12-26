@@ -76,8 +76,14 @@ Vela Settings preserves unrelated lines when it updates a key and asks the compo
 | `touchpad-natural-scroll` | `yes` | Natural scrolling. |
 | `touchpad-three-fingers` | `app` | Three-finger gesture mode: `app`, `desktop` or `no`. |
 | `touchpad-four-fingers` | `desktop` | Four-finger gesture mode. |
+| `touchscreen` | `yes` | Take input from touchscreens and pens ([touch](touch.md#510-settings)). `no` ignores them; they stay detected. |
+| `touchscreen-output` | empty | A built-in touchscreen or pen uses the enabled built-in panel. With just one output enabled every device uses it, even with the lid closed. With multiple outputs, external devices need a valid enabled connector here (such as `HDMI-A-1`). A built-in device without an enabled panel then stays unmapped. Unmapped devices are ignored ([touch](touch.md#52-which-output-a-device-belongs-to)). |
+| `touch-hold` | `yes` | Press and hold for a right click, in apps without touch support and on Vela's title bars. `no`: the press goes down after a short wait instead, and holding does nothing. |
+| `touch-hold-time` | `500` | Press and hold time in milliseconds, 300–2000. |
+| `touch-double-tap-time` | `500` | Time between the taps of a double tap in milliseconds, 200–1500. |
+| `touch-tolerance` | `8` | Movement allowed for a tap or hold in logical pixels, 4–32. Moving farther starts a drag. Two taps on the title bar can be up to twice this distance apart and still count as a double tap. |
 
-The Settings app is the preferred way to edit these values because it applies validation and reloads the compositor at the correct time.
+Use Settings for the values it exposes. It validates changes and reloads the compositor. Until the touch pages ship, edit the touchscreen and pen keys in `vela.conf` and send `reload-config` to apply them.
 
 ### Custom shortcuts
 

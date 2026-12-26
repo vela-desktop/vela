@@ -10,6 +10,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Touchscreens now work in Wayland and X11 apps. You can drag windows by
+  their title bars, press and hold for a menu, and scroll with two fingers
+  in apps that expect a mouse. A pen works as a pointer, including its
+  side buttons (#94).
+
 - Tooltips, menus and window previews are no longer hidden. The tooltips of the
   icons in the taskbar's hidden icons panel appeared behind it and now rest
   beside it, and the taskbar's tooltips and previews show above open panels such

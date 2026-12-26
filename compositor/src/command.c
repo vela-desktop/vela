@@ -3,6 +3,7 @@
 
 #include "command.h"
 #include "command_parse.h"
+#include "test_input.h"
 
 #include "alloc/alloc.h"
 #include "a11y.h"
@@ -97,7 +98,7 @@ struct vela_commands {
     char path[108];
     struct wl_list clients;
     int client_count;
-    // test-output, test-power, test-shell and test-title-line-box: only in a
+    // Output, power, shell, title, touch and pen fixtures: only in a
     // headless session
     // started with VELA_TEST_COMMANDS=1 (the functional tests).
     bool test_commands;
@@ -142,8 +143,13 @@ static void state_json(struct vela_server *server, struct vela_buffer *json)
     const char *t = "true";
     const char *f = "false";
     struct vela_view *focused = vela_views_focused(server);
-    vela_buffer_appendf(json, "{\"locked\":%s,\"workspace\":%d,\"workspaces\":%d,\"focused\":",
-        server->locked ? t : f, server->workspaces->current, server->workspaces->count);
+    // The cursor hidden by a touch, and the seat advertising touch
+    // (docs/touch.md §5.1, §5.7).
+    vela_buffer_appendf(json,
+        "{\"locked\":%s,\"cursorHidden\":%s,\"touch\":%s,\"workspace\":%d,\"workspaces\":%d,\"focused\":",
+        server->locked ? t : f, server->input->cursor_hidden ? t : f,
+        (server->seat->capabilities & WL_SEAT_CAPABILITY_TOUCH) ? t : f, server->workspaces->current,
+        server->workspaces->count);
     struct vela_readback_stats readbacks = vela_renderer_readback_stats(server->renderer);
     // The private state socket exposes retention and terminal counts so GPU
     // lifecycle tests can prove they cancelled real in-flight work.
@@ -370,6 +376,18 @@ static bool answer(struct client *client, const char *line, const struct vela_co
         vela_buffer_append(&reply, json);
         break;
     }
+    case VELA_CMD_TEST_INPUT:
+        // test-touch, test-pen: answered once handled, so that a test's events
+        // arrive in the order it sends them (docs/touch.md §10).
+        if (!vela_commands_test_mode(server)) {
+            wlr_log(WLR_ERROR, "Refused a test-only command: start a headless compositor with VELA_TEST_COMMANDS=1");
+            vela_buffer_append(&reply, "{\"ok\":false,\"error\":\"test commands are off\"}");
+        } else if (!command->valid) {
+            vela_buffer_append(&reply, "{\"ok\":false,\"error\":\"invalid arguments\"}");
+        } else {
+            vela_test_input_command(server, &command->data.test_input, &reply);
+        }
+        break;
     default: return false;
     }
     vela_buffer_append(&reply, "\n");

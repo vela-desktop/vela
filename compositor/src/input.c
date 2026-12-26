@@ -23,8 +23,11 @@
 #include "scene/surface.h"
 #include "server.h"
 #include "shell.h"
+#include "snap.h"
 #include "custom.h"
 #include "super_numbers.h"
+#include "test_input.h"
+#include "touch.h"
 #include "util.h"
 
 #include <math.h>
@@ -59,6 +62,9 @@
 #include <libinput.h>
 #include <wlr/backend/libinput.h>
 #include <wlr/types/wlr_switch.h>
+#ifdef VELA_HAVE_UDEV
+#include <libudev.h>
+#endif
 #ifdef VELA_HAVE_LOGIND
 #include <systemd/sd-bus.h>
 #endif
@@ -320,6 +326,7 @@ void vela_input_reload(struct vela_input *input)
     load_super_numbers(input, &settings);
     load_keyboard_choices(input, &settings);
     load_custom_shortcuts(input);
+    vela_touch_reload(input->touch, &settings);
     vela_config_finish(&settings);
     load_pointer_settings(input);
 }
@@ -439,6 +446,45 @@ static void add_lid_switch(struct vela_input *input, struct wlr_input_device *de
 }
 #endif
 
+// udev marks the device as built in (docs/touch.md §5.2): systemd sets
+// ID_INTEGRATION=internal for I²C, SPI and platform devices and for USB
+// devices on a fixed port. The bus alone doesn't tell: many built-in
+// touchscreens are USB.
+static bool device_builtin(struct wlr_input_device *device)
+{
+#if WLR_HAS_LIBINPUT_BACKEND && defined(VELA_HAVE_UDEV)
+    if (!wlr_input_device_is_libinput(device)) {
+        return false;
+    }
+    struct udev_device *udev = libinput_device_get_udev_device(wlr_libinput_get_device_handle(device));
+    if (!udev) {
+        return false;
+    }
+    const char *integration = udev_device_get_property_value(udev, "ID_INTEGRATION");
+    bool builtin = integration && strcmp(integration, "internal") == 0;
+    udev_device_unref(udev);
+    return builtin;
+#else
+    (void)device;
+    return false;
+#endif
+}
+
+void vela_input_update_capabilities(struct vela_input *input)
+{
+    // Keep the keyboard across unplug/replug (keyboard.c). Dropping this
+    // capability on a touch hotplug would also dismiss the focused panel.
+    struct wlr_seat *seat = input->server->seat;
+    uint32_t caps = WL_SEAT_CAPABILITY_POINTER | (seat->capabilities & WL_SEAT_CAPABILITY_KEYBOARD);
+    if (!wl_list_empty(&input->keyboards)) {
+        caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+    }
+    if (vela_touch_has_touchscreen(input->touch)) {
+        caps |= WL_SEAT_CAPABILITY_TOUCH;
+    }
+    wlr_seat_set_capabilities(seat, caps);
+}
+
 static void add_device(struct vela_input *input, struct wlr_input_device *device)
 {
     struct vela_server *server = input->server;
@@ -450,17 +496,21 @@ static void add_device(struct vela_input *input, struct wlr_input_device *device
         add_pointer(input, device);
         wlr_cursor_attach_input_device(server->cursor, device);
         break;
+    case WLR_INPUT_DEVICE_TOUCH:
+    case WLR_INPUT_DEVICE_TABLET: vela_touch_add_device(input->touch, device, device_builtin(device)); break;
 #if WLR_HAS_LIBINPUT_BACKEND
     case WLR_INPUT_DEVICE_SWITCH: add_lid_switch(input, device); break;
 #endif
     default:
         break;
     }
-    uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
-    if (!wl_list_empty(&input->keyboards)) {
-        caps |= WL_SEAT_CAPABILITY_KEYBOARD;
-    }
-    wlr_seat_set_capabilities(server->seat, caps);
+    vela_input_update_capabilities(input);
+}
+
+void vela_input_add_test_device(struct vela_input *input, struct wlr_input_device *device, bool builtin)
+{
+    vela_touch_add_device(input->touch, device, builtin);
+    vela_input_update_capabilities(input);
 }
 
 static void handle_new_input(struct wl_listener *listener, void *data)
@@ -562,7 +612,7 @@ void vela_input_release_constraint(struct vela_input *input, struct wlr_surface 
 
 // Relative mouse motion: false if the pointer is locked; if confined, the
 // motion stops at the region's edge.
-static bool constrain_motion(struct vela_input *input, double *dx, double *dy)
+bool vela_input_constrain_motion(struct vela_input *input, double *dx, double *dy)
 {
     struct wlr_seat *seat = input->server->seat;
     struct wlr_pointer_constraint_v1 *constraint = input->active_constraint;
@@ -616,6 +666,12 @@ static void handle_motion(struct wl_listener *listener, void *data)
     struct vela_server *server = input->server;
     struct wlr_pointer_motion_event *event = data;
     vela_lock_note_activity(server->lock);
+    // A finger or the pen holds the pointer: their drag goes on (docs/touch.md
+    // §5.3).
+    if (!vela_touch_admit_mouse_motion(input->touch)) {
+        return;
+    }
+    vela_input_show_cursor(input);
     // Raw motion goes to games even if the cursor doesn't move. The
     // accelerated motion is in the focused surface's coordinates, like
     // wl_pointer's: X11 pixels for an X11 window.
@@ -626,7 +682,7 @@ static void handle_motion(struct wl_listener *listener, void *data)
         event->unaccel_dy);
     double dx = event->delta_x;
     double dy = event->delta_y;
-    if (!constrain_motion(input, &dx, &dy)) {
+    if (!vela_input_constrain_motion(input, &dx, &dy)) {
         return; // pointer locked by the app
     }
     wlr_cursor_move(server->cursor, &event->pointer->base, dx, dy);
@@ -639,6 +695,10 @@ static void handle_motion_absolute(struct wl_listener *listener, void *data)
     struct vela_server *server = input->server;
     struct wlr_pointer_motion_absolute_event *event = data;
     vela_lock_note_activity(server->lock);
+    if (!vela_touch_admit_mouse_motion(input->touch)) {
+        return;
+    }
+    vela_input_show_cursor(input);
     double x = event->x;
     double y = event->y;
     // Nested: the backend divides by the buffer pixels, which with a host at a
@@ -657,7 +717,7 @@ static void handle_motion_absolute(struct wl_listener *listener, void *data)
     wlr_cursor_absolute_to_layout_coords(server->cursor, &event->pointer->base, x, y, &lx, &ly);
     double dx = lx - server->cursor->x;
     double dy = ly - server->cursor->y;
-    if (!constrain_motion(input, &dx, &dy)) {
+    if (!vela_input_constrain_motion(input, &dx, &dy)) {
         return;
     }
     wlr_cursor_move(server->cursor, &event->pointer->base, dx, dy);
@@ -683,6 +743,13 @@ static void handle_button(struct wl_listener *listener, void *data)
                 return;
             }
         }
+    }
+    // The pointer's owner (docs/touch.md, invariant 3): a button pressed
+    // while a finger or the pen holds the pointer is ignored, and so is its
+    // release.
+    if (!vela_touch_admit_mouse_button(input->touch, event->button, event->state == WL_POINTER_BUTTON_STATE_PRESSED)) {
+        vela_lock_note_activity(input->server->lock);
+        return;
     }
     vela_interact_button(input->server, event);
 }
@@ -850,8 +917,34 @@ static void handle_request_set_primary_selection(struct wl_listener *listener, v
     wlr_seat_set_primary_selection(input->server->seat, event->source, event->serial);
 }
 
-// Dragging between apps: accepted only from whoever really holds the button on
-// its own surface (the click's serial).
+// A point survives minimizing its window (the client still gets the up).
+// It must no longer let that client start a new grab. Check the ancestors
+// too: a popup or subsurface can remain mapped on a hidden desktop.
+static const struct vela_owner *touch_origin(struct vela_server *server, struct wlr_surface *surface)
+{
+    struct wlr_surface *root = surface && surface->mapped ? wlr_surface_get_root_surface(surface) : NULL;
+    const struct vela_node *node = root ? vela_scene_surface_node(server->scene, root) : NULL;
+    const struct vela_owner *owner = NULL;
+    while (node) {
+        if (!node->enabled || node->ignores_input) {
+            return NULL;
+        }
+        if (!owner && node->data) {
+            owner = node->data;
+        }
+        node = node->parent ? &node->parent->node : NULL;
+    }
+    if (owner && owner->kind == VELA_OWNER_VIEW) {
+        const struct vela_view *view = (const struct vela_view *)owner;
+        if (!view->mapped || view->minimized || !vela_view_on_current_workspace(view)) {
+            return NULL;
+        }
+    }
+    return owner;
+}
+
+// Dragging between apps: accepted only from whoever really holds the button,
+// or the finger, on its own surface (the press's serial).
 static void handle_request_start_drag(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, request_start_drag);
@@ -859,10 +952,19 @@ static void handle_request_start_drag(struct wl_listener *listener, void *data)
     struct wlr_seat *seat = input->server->seat;
     // Reject delayed client requests once the session is locked, even if
     // their pre-lock pointer serial is still considered valid by wlroots.
-    if (!input->server->locked
-        && wlr_seat_validate_pointer_grab_serial(seat, event->origin, event->serial)) {
+    struct wlr_touch_point *point = NULL;
+    if (input->server->locked) {
+        // Refused below.
+    } else if (wlr_seat_validate_pointer_grab_serial(seat, event->origin, event->serial)) {
         wlr_seat_start_pointer_drag(seat, event->drag, event->serial);
-    } else if (event->drag->source) {
+        return;
+    } else if ((point = vela_touch_serial_point(seat, event->drag->seat_client, event->serial))
+        && point->surface == event->origin && touch_origin(input->server, point->surface)) {
+        // Started by a finger on a wl_touch app (docs/touch.md §5.3).
+        wlr_seat_start_touch_drag(seat, event->drag, event->serial, point);
+        return;
+    }
+    if (event->drag->source) {
         wlr_data_source_destroy(event->drag->source);
     }
 }
@@ -900,6 +1002,27 @@ static struct wl_client *active_popup_grab_client(struct vela_server *server)
     return NULL;
 }
 
+void vela_input_cancel_drag(struct vela_input *input)
+{
+    struct wlr_seat *seat = input->server->seat;
+    struct wlr_drag *drag = seat->drag;
+    if (!drag || drag->cancelling) {
+        return;
+    }
+    // Ending the grab alone leaves the source waiting until some other
+    // drag starts. Cancelling its source also ends the grabs and destroys
+    // the drag. A completed drop, though, can still be transferring data.
+    if (drag->source && !drag->dropped) {
+        wlr_data_source_destroy(drag->source);
+        return;
+    }
+    switch (drag->grab_type) {
+    case WLR_DRAG_GRAB_KEYBOARD_POINTER: wlr_seat_pointer_end_grab(seat); break;
+    case WLR_DRAG_GRAB_KEYBOARD_TOUCH: wlr_seat_touch_end_grab(seat); break;
+    case WLR_DRAG_GRAB_KEYBOARD: wlr_seat_keyboard_end_grab(seat); break;
+    }
+}
+
 void vela_input_end_grabs(struct vela_input *input, bool include_drag)
 {
     struct wlr_seat *seat = input->server->seat;
@@ -914,11 +1037,7 @@ void vela_input_end_grabs(struct vela_input *input, bool include_drag)
         // Callers passing include_drag=true (lock, privileged focus) manage
         // focus themselves; suppress handle_drag_destroy's refocus callback.
         input->drag_refocus = false;
-        switch (seat->drag->grab_type) {
-        case WLR_DRAG_GRAB_KEYBOARD_POINTER: wlr_seat_pointer_end_grab(seat); break;
-        case WLR_DRAG_GRAB_KEYBOARD_TOUCH: wlr_seat_touch_end_grab(seat); break;
-        case WLR_DRAG_GRAB_KEYBOARD: wlr_seat_keyboard_end_grab(seat); break;
-        }
+        vela_input_cancel_drag(input);
     }
     if (!seat->drag) {
         if (wlr_seat_pointer_has_grab(seat)) {
@@ -960,6 +1079,18 @@ static bool popup_grab_authorized(struct vela_server *server, struct wl_client *
     }
     if (ptr && ptr->resource && wl_resource_get_client(ptr->resource) == grab_client) {
         return true;
+    }
+    // A layer surface need not take keyboard focus to open a menu from
+    // a touch. Only a live point on the requesting client counts.
+    struct wlr_touch_point *point;
+    wl_list_for_each(point, &seat->touch_state.touch_points, link)
+    {
+        if (point->client && point->client->client == grab_client) {
+            const struct vela_owner *owner = touch_origin(server, point->surface);
+            if (owner && owner->kind == VELA_OWNER_LAYER) {
+                return true;
+            }
+        }
     }
     return false;
 }
@@ -1118,12 +1249,30 @@ void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *sur
     }
 }
 
+// Where the icon is: the cursor's place, or the finger's for a touch drag.
+static void drag_icon_place(struct vela_drag_icon *icon)
+{
+    if (!icon->touch) {
+        icon->x = icon->input->server->cursor->x;
+        icon->y = icon->input->server->cursor->y;
+    }
+    vela_node_set_position(&icon->tree->node, icon->x + icon->dx, icon->y + icon->dy);
+}
+
 void vela_input_update_drag_icon(struct vela_input *input)
+{
+    if (input->drag_icon) {
+        drag_icon_place(input->drag_icon);
+    }
+}
+
+void vela_input_update_drag_icon_at(struct vela_input *input, double lx, double ly)
 {
     struct vela_drag_icon *icon = input->drag_icon;
     if (icon) {
-        struct wlr_cursor *cursor = input->server->cursor;
-        vela_node_set_position(&icon->tree->node, cursor->x + icon->dx, cursor->y + icon->dy);
+        icon->x = lx;
+        icon->y = ly;
+        drag_icon_place(icon);
     }
 }
 
@@ -1132,7 +1281,7 @@ static void handle_drag_icon_commit(struct wl_listener *listener, void *data)
     struct vela_drag_icon *icon = wl_container_of(listener, icon, commit);
     icon->dx += icon->surface->current.dx;
     icon->dy += icon->surface->current.dy;
-    vela_input_update_drag_icon(icon->input);
+    drag_icon_place(icon);
 }
 
 static void handle_drag_icon_destroy(struct wl_listener *listener, void *data)
@@ -1145,6 +1294,7 @@ static void handle_drag_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, drag_destroy);
     vela_unlisten(&input->drag_destroy);
+    vela_unlisten(&input->drag_point_destroy);
     if (input->drag_refocus) {
         input->drag_refocus = false;
         struct vela_server *server = input->server;
@@ -1157,15 +1307,32 @@ static void handle_drag_destroy(struct wl_listener *listener, void *data)
     }
 }
 
+static void handle_drag_point_destroy(struct wl_listener *listener, void *data)
+{
+    struct vela_input *input = wl_container_of(listener, input, drag_point_destroy);
+    vela_unlisten(&input->drag_point_destroy);
+    // A client leaving mid-drag can take its point with it. With an
+    // app-local drag there is no data source to end the grab for us.
+    vela_input_cancel_drag(input);
+}
+
 static void handle_start_drag(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, start_drag);
     struct wlr_drag *drag = data;
-    // From here the drag drives the pointer.
-    memset(&input->implicit_grab, 0, sizeof(input->implicit_grab));
+    // A native touch drag leaves a simultaneous mouse press with its app.
+    if (drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_POINTER) {
+        memset(&input->implicit_grab, 0, sizeof(input->implicit_grab));
+    }
     input->drag_refocus = false;
     vela_unlisten(&input->drag_destroy);
     vela_listen(&drag->events.destroy, &input->drag_destroy, handle_drag_destroy);
+    if (drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH) {
+        struct wlr_touch_point *point = wlr_seat_touch_get_point(input->server->seat, drag->grab_touch_id);
+        if (point) {
+            vela_listen(&point->events.destroy, &input->drag_point_destroy, handle_drag_point_destroy);
+        }
+    }
     if (!drag->icon) {
         return;
     }
@@ -1176,10 +1343,14 @@ static void handle_start_drag(struct wl_listener *listener, void *data)
     icon->surface = surface;
     icon->tree = vela_tree_create(input->server->layers.drag);
     icon->node = vela_surface_node_create(icon->tree, surface);
+    // A finger's drag starts where the finger is; the cursor may be
+    // elsewhere (docs/touch.md §5.3).
+    icon->touch = drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH
+        && vela_touch_point_at(input->touch, drag->touch_id, &icon->x, &icon->y);
     vela_listen(&surface->events.commit, &icon->commit, handle_drag_icon_commit);
     vela_listen(&drag->icon->events.destroy, &icon->destroy, handle_drag_icon_destroy);
     input->drag_icon = icon;
-    vela_input_update_drag_icon(input);
+    drag_icon_place(icon);
 }
 
 // --------------------------------------------------------------- pasting --
@@ -1276,6 +1447,8 @@ struct vela_input *vela_input_create(struct vela_server *server)
     wl_list_init(&input->lid_switches);
     wl_list_init(&input->keyboards);
     input->wheel_factor = 1.0;
+    wl_list_init(&input->app_cursor_destroy.link);
+    input->touch = vela_touch_create(server);
     input->three_fingers = VELA_SWIPE_APP;
     input->four_fingers = VELA_SWIPE_DESKTOP;
     struct wl_display *display = server->display;
@@ -1321,6 +1494,7 @@ struct vela_input *vela_input_create(struct vela_server *server)
     vela_listen(&seat->events.request_start_drag, &input->request_start_drag, handle_request_start_drag);
     vela_listen(&seat->events.start_drag, &input->start_drag, handle_start_drag);
     wl_list_init(&input->drag_destroy.link);
+    wl_list_init(&input->drag_point_destroy.link);
     vela_listen(&seat->events.pointer_grab_begin, &input->pointer_grab_begin, handle_pointer_grab_begin);
     vela_listen(&seat->events.keyboard_grab_begin, &input->keyboard_grab_begin, handle_keyboard_grab_begin);
     vela_listen(&seat->events.touch_grab_begin, &input->touch_grab_begin, handle_touch_grab_begin);
@@ -1350,11 +1524,18 @@ void vela_input_destroy(struct vela_input *input)
     if (!input) {
         return;
     }
+    vela_unlisten(&input->app_cursor_destroy);
     free(input->custom);
     input->custom = NULL;
     input->custom_count = 0;
     // wlroots checks that no listener stays attached to the objects it
-    // destroys: keyboards and mice are detached here, before the backend.
+    // destroys: keyboards, mice, touchscreens and pens are detached here,
+    // before the backend.
+    // Touch first: the test devices then go without reaching it, as the
+    // interaction it would call is already gone.
+    vela_touch_destroy(input->touch);
+    input->touch = NULL;
+    vela_test_input_destroy(input->server);
     struct vela_keyboard *keyboard, *next_keyboard;
     wl_list_for_each_safe (keyboard, next_keyboard, &input->keyboards, link) {
         vela_keyboard_destroy(keyboard);
@@ -1374,6 +1555,7 @@ void vela_input_destroy(struct vela_input *input)
 #endif
     drag_icon_destroy(input->drag_icon);
     vela_unlisten(&input->drag_destroy);
+    vela_unlisten(&input->drag_point_destroy);
     if (input->cancel_grab_idle) {
         wl_event_source_remove(input->cancel_grab_idle);
         input->cancel_grab_idle = NULL;
@@ -1432,13 +1614,65 @@ void vela_input_destroy(struct vela_input *input)
 void vela_input_set_cursor_name(struct vela_server *server, const char *name)
 {
     server->input->cursor_name = name;
-    wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, name);
+    if (!server->input->cursor_hidden) {
+        wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, name);
+    }
+}
+
+static void handle_app_cursor_destroy(struct wl_listener *listener, void *data)
+{
+    struct vela_input *input = wl_container_of(listener, input, app_cursor_destroy);
+    (void)data;
+    vela_unlisten(&input->app_cursor_destroy);
+    input->app_cursor = NULL;
 }
 
 void vela_input_set_cursor_surface(struct vela_server *server, struct wlr_surface *surface, int32_t x, int32_t y)
 {
-    server->input->cursor_name = NULL;
-    wlr_cursor_set_surface(server->cursor, surface, x, y);
+    struct vela_input *input = server->input;
+    input->cursor_name = NULL;
+    // Kept even while hidden: vela_input_show_cursor() shows it again.
+    vela_unlisten(&input->app_cursor_destroy);
+    input->app_cursor = surface;
+    input->app_cursor_x = x;
+    input->app_cursor_y = y;
+    if (surface) {
+        vela_listen(&surface->events.destroy, &input->app_cursor_destroy, handle_app_cursor_destroy);
+    }
+    if (!server->input->cursor_hidden) {
+        wlr_cursor_set_surface(server->cursor, surface, x, y);
+    }
+}
+
+void vela_input_hide_cursor(struct vela_input *input)
+{
+    if (!input->cursor_hidden) {
+        input->cursor_hidden = true;
+        vela_snap_hover_maximize(input->server, NULL);
+        wlr_cursor_unset_image(input->server->cursor);
+    }
+}
+
+void vela_input_show_cursor(struct vela_input *input)
+{
+    if (!input->cursor_hidden) {
+        return;
+    }
+    input->cursor_hidden = false;
+    struct vela_server *server = input->server;
+    if (input->cursor_name) {
+        wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, input->cursor_name);
+        return;
+    }
+    // An app's image: the last one it set, at once, also with a button held
+    // (no enter comes then). A pointer at rest is also sent in again, so
+    // that the app under it now sets its own.
+    wlr_cursor_set_surface(server->cursor, input->app_cursor, input->app_cursor_x, input->app_cursor_y);
+    if (server->seat->pointer_state.button_count == 0 && !server->seat->drag && !input->active_constraint) {
+        wlr_seat_pointer_clear_focus(server->seat);
+        vela_interact_motion(server, (uint32_t)(vela_now_ns() / VELA_NS_PER_MS));
+        wlr_seat_pointer_notify_frame(server->seat);
+    }
 }
 
 void vela_input_reload_cursor(struct vela_input *input)
@@ -1450,7 +1684,7 @@ void vela_input_reload_cursor(struct vela_input *input)
     // only while it shows one of its cursors: that cursor again, from the new
     // theme, before the old one goes. An app's surface, or a hidden pointer,
     // holds none and stays as it is.
-    if (input->cursor_name) {
+    if (input->cursor_name && !input->cursor_hidden) {
         wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, input->cursor_name);
     }
     vela_xwayland_reload_cursor(server); // X11 windows' default cursor, X11 apps' theme and size

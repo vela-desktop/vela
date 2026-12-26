@@ -121,8 +121,7 @@ class RealShell(unittest.TestCase):
         time.sleep(1.0) # the shell sees the file
 
     def background_input(self, *actions):
-        """vela-input running while the test watches: one virtual keyboard
-        for the whole sequence (a new one takes the focus from the panels)."""
+        """Run the sequence on one virtual keyboard while the test watches."""
         process = subprocess.Popen([tool("vela-input"), *map(str, actions)], env=self.vela.client_env,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(process.wait)
@@ -410,6 +409,12 @@ class QtShell(RealShell):
                     time.sleep(0.5 * TIME_SCALE) # opened, and with the keyboard
                 time.sleep(0.5 * TIME_SCALE)
                 self.assertTrue(self.mapped(self.vela.state(), panel), "closed with the keyboard")
+                # Changing another seat capability must not revoke the
+                # keyboard the panel keeps while no device is connected.
+                self.vela.touch("add", "screen")
+                self.vela.touch("screen", "remove")
+                time.sleep(0.2 * TIME_SCALE)
+                self.assertTrue(self.mapped(self.vela.state(), panel), "closed on touchscreen hotplug")
                 self.vela.input("key", "Escape")
                 self.vela.wait_for(lambda s, panel=panel: not self.mapped(s, panel), what=f"{panel} closed")
 
@@ -532,8 +537,7 @@ class QtShell(RealShell):
                 time.sleep(1.5)
 
     def test_super_repeatedly_opens_and_closes_the_real_menu(self):
-        # One virtual keyboard, as on the user's desktop. Creating a fresh
-        # keyboard for each key would briefly change focus and close the menu.
+        # Use the same keyboard for every press, as on the user's desktop.
         actions = []
         for _ in range(10):
             actions += ["key", "super", "sleep", "400", "key", "super", "sleep", "350"]
@@ -824,12 +828,13 @@ class QtShell(RealShell):
         an animation (`normal`, 450 ms at 300%), menus and Task View vanish
         at once."""
         self.slow_animations()
-        # A panel opened from the keyboard first: a new virtual keyboard's
-        # first key may be lost, and Properties is closed with one.
+        # Move off the desktop menu's first row before its hover opens
+        # View. Escape in a submenu would close just that submenu.
         cases = (("the clipboard", lambda: self.vela.input("key", "super+v"), "vela-clipboard", True),
                  ("Properties", lambda: self.shell_command(f'properties {json.dumps([self.vela.directory])}'),
                   "vela-properties", True),
-                 ("the desktop menu", lambda: self.vela.input("move", 900, 500, "sleep", "300", "click", "right"),
+                 ("the desktop menu", lambda: self.vela.input("move", 900, 500, "sleep", 300, "click", "right",
+                                                              "move", 700, 450),
                   "vela-context-menu", False),
                  ("Task View", lambda: self.vela.input("key", "super+Tab"), "vela-task-view", False))
         took = {}
@@ -936,8 +941,7 @@ class QtShell(RealShell):
                                    what="a fullscreen window on the second display")
         self.assertEqual(state.window(window)["output"], "HEADLESS-2")
         def open_and_close(key, namespace):
-            # One virtual keyboard per scene: a new one sends its keymap first
-            # and can lose the Escape, or take the keyboard from the panel.
+            # Keep one virtual keyboard for the opening shortcut and Escape.
             with self.input_session() as send:
                 send("key", key)
                 state = self.vela.wait_for(lambda s: self.layer(s, namespace) and s["focusedLayer"] == namespace,
