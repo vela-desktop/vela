@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Deleting a file inside a folder in the Recycle Bin now preserves the
+  restore information of a separate item with the same name.
+
 - File Explorer, Settings and the authentication prompt now use the same
   required Vulkan renderer as the shell. Applications launched from Vela
   keep their own graphics settings.
