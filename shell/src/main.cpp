@@ -341,7 +341,7 @@ const Panel panels[] = {
     { "SourceChooser", "vela-share", layerOverlay, centered, 0, keysOnDemand },
     // The Bluetooth agent's questions (docs/bluetooth.md §9.3).
     { "BluetoothDialog", "vela-bluetooth-question", layerOverlay, centered, 0, keysOnDemand },
-    { "PropertiesDialog", "vela-properties", layerTop, centered, 0, keysOnDemand },
+    { "PropertiesWindow", "vela-properties", layerTop, centered, 0, keysOnDemand },
     { "QuickSettings", "vela-quick-settings", layerTop, bottomRight, 0, keysOnDemand },
     { "NotificationCenter", "vela-notification-center", layerTop, bottomRight, 0, keysOnDemand },
     // All the space above the taskbar, which stays visible and clickable,
@@ -368,7 +368,7 @@ const Panel panels[] = {
     // notifications and the volume, which are there too: over the panels it
     // would be in front anyway, shown last (docs/visual-coherence.md §6.14).
     { "TaskbarTooltip", "vela-taskbar-tooltip", layerOverlay, bottomLeft, 0, keysNone, {}, true },
-    { "FileDialogs", "vela-file-dialogs", layerTop, centered, 0, keysOnDemand },
+    { "FileDialogsWindow", "vela-file-dialogs", layerTop, centered, 0, keysOnDemand },
     { "ClipboardPanel", "vela-clipboard", layerTop, bottomRight, 0, keysOnDemand },
 };
 

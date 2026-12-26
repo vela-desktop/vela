@@ -9,15 +9,14 @@ import Vela.Controls
 // Permissions (in place of "Security": read, write, execute for owner, group
 // and others) and Details. OK applies and closes, Apply applies and stays,
 // Cancel closes.
-Window {
+Item {
     id: root
-    visible: false
+    required property Window host
     // The dialog with room for its shadow around it (docs/visual-coherence.md
     // §6.9).
     readonly property real room: shadow.reach
     width: room + 440 + room
     height: room + 600 + room
-    color: "transparent"
 
     property var paths: []
     property var info: ({})
@@ -36,23 +35,15 @@ Window {
     property string defaultApp: ""
     property string defaultAppIcon: ""
 
-    Connections {
-        target: Menus
-        function onPropertiesRequested(paths, screen) {
-            Shell.placeOnScreen(root, screen || Shell.primaryScreen)
-            root.load(paths)
-            root.tab = 0
-            root.visible = true
-            motion.open()
-            panel.forceActiveFocus()
-        }
+    function openProperties(list, screen) {
+        Shell.placeOnScreen(host, screen || Shell.primaryScreen)
+        load(list)
+        tab = 0
+        host.visible = true
+        motion.open()
+        panel.forceActiveFocus()
     }
-    // From Explorer too (vela-files), through the shell's socket.
-    Connections {
-        target: Shell
-        function onPropertiesRequested(paths) { Menus.showProperties(paths, Shell.primaryScreen) }
-        function onPropertiesOnScreenRequested(paths, screen) { Menus.showProperties(paths, screen) }
-    }
+
     Connections {
         target: Properties
         function onSizeCounted(token, bytes, onDisk, files, folders) {
@@ -117,8 +108,8 @@ Window {
         motion.close()
     }
 
-    onActiveChanged: {
-        if (!active && motion.opened && !Menus.isOpen) {
+    function deactivate() {
+        if (motion.opened && !Menus.isOpen) {
             close()
         }
     }
@@ -153,8 +144,9 @@ Window {
         width: 440
         height: 600
         scaleFrom: 1.05
+        initialOpacity: Theme.firstFade(Screen.refreshRate)
         duration: Theme.normal
-        onClosed: root.visible = false
+        onClosed: root.host.visible = false
 
         Shadow {
             id: shadow

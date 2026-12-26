@@ -380,7 +380,7 @@ QtObject {
     // too, which are shorter: one that starts slowly seems to ignore the click.
     readonly property var decelerate: [0.0, 0.0, 0.2, 1.0, 1.0, 1.0]
 
-    // A menu can be created, polished and swapped before the animation
+    // A panel can be created, polished and swapped before the animation
     // clock advances. Sample the fade at the middle of the first frame
     // instead of presenting a fully transparent panel. Solve x(t) for
     // the same cubic curve used by Eased, once at opening.

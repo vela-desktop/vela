@@ -11,15 +11,14 @@ import Vela.Controls
 // - "Choose another app": suggested apps and all the others, "Just once" or
 //   "Always" (it becomes the default app for that file type);
 // - New > Shortcut: the two-step wizard (the item, then the name).
-Window {
+Item {
     id: root
-    visible: false
+    required property Window host
     // The dialog with room for its shadow around it (docs/visual-coherence.md
     // §6.9).
     readonly property real room: shadow.reach
     width: room + motion.width + room
     height: room + motion.height + room
-    color: "transparent"
 
     property string mode: "" // "share", "openWith" or "shortcut"
     // Share
@@ -37,25 +36,9 @@ Window {
     property int step: 0
     property string error: ""
 
-    Connections {
-        target: Menus
-        function onShareRequested(paths, screen) { root.openShare(paths, screen) }
-        function onOpenWithRequested(path, screen) { root.openWith(path, screen) }
-        function onNewShortcutRequested(folder, screen, directoryId) { root.openShortcut(folder, screen, directoryId) }
-    }
-    // From Explorer too.
-    Connections {
-        target: Shell
-        function onShareRequested(paths) { root.openShare(paths, Shell.primaryScreen) }
-        function onOpenWithRequested(path) { root.openWith(path, Shell.primaryScreen) }
-        function onNewShortcutRequested(folder, screen, directoryId) { root.openShortcut(folder, screen, directoryId) }
-        function onShareOnScreenRequested(paths, screen) { root.openShare(paths, screen) }
-        function onOpenWithOnScreenRequested(path, screen) { root.openWith(path, screen) }
-    }
-
     function show(screen) {
-        Shell.placeOnScreen(root, screen || Shell.primaryScreen)
-        visible = true
+        Shell.placeOnScreen(host, screen || Shell.primaryScreen)
+        host.visible = true
         motion.open()
         panel.forceActiveFocus()
     }
@@ -147,8 +130,8 @@ Window {
         return Qt.point((Screen.width - root.width) / 2 + p.x, (Screen.height - root.height) / 2 + p.y)
     }
 
-    onActiveChanged: {
-        if (!active && motion.opened && !Menus.isOpen) {
+    function deactivate() {
+        if (motion.opened && !Menus.isOpen) {
             close()
         }
     }
@@ -210,9 +193,10 @@ Window {
         width: root.mode === "openWith" ? 440 : root.mode === "shortcut" ? 500 : 420
         height: (root.mode === "share" ? share.height : root.mode === "openWith" ? openWith.height : shortcut.height) + 48
         scaleFrom: 1.05
+        initialOpacity: Theme.firstFade(Screen.refreshRate)
         duration: Theme.normal
         onClosed: {
-            root.visible = false
+            root.host.visible = false
             root.mode = ""
         }
 

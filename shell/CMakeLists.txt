@@ -179,6 +179,8 @@ set(VELA_QML_FILES
     qml/BluetoothDialog.qml
     qml/BluetoothDevices.qml
     qml/SourceChooser.qml
+    qml/DialogWindow.qml
+    qml/PropertiesWindow.qml
     qml/PropertiesDialog.qml
     qml/CheckBox.qml
     qml/QuickSettings.qml
@@ -201,6 +203,7 @@ set(VELA_QML_FILES
     qml/TrayIcon.qml
     qml/TrayOverflow.qml
     qml/TaskbarTooltip.qml
+    qml/FileDialogsWindow.qml
     qml/FileDialogs.qml
     qml/ClipboardPanel.qml
     qml/ClipboardList.qml
