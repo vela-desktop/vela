@@ -22,7 +22,8 @@ Window {
     property string dragging: "" // the window being dragged
 
     function open() {
-        if (visible) {
+        const target = Menus.targetScreen()
+        if (visible && Menus.onScreen(root, target)) {
             close()
             return
         }
@@ -30,7 +31,7 @@ Window {
         Menus.taskViewOpen = true
         refresh()
         Capture.capture(windows.map(w => w.id))
-        Menus.placeOnTargetScreen(root)
+        Menus.placeOnTargetScreen(root, target)
         visible = true
         motion.open()
         content.forceActiveFocus()

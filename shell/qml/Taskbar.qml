@@ -491,7 +491,12 @@ Window {
             item("winx.taskManager", qsTr("Task manage&r"), "office-chart-area", "task-manager"),
             item("winx.settings", qsTr("Setti&ngs"), "preferences-system-symbolic", "settings"),
             item("winx.files", qsTr("File &Explorer"), "system-file-manager-symbolic", "files"),
-            { key: "winx.search", text: qsTr("&Search"), icon: "search", action: () => { root.fromHere(); if (!Shell.startMenuOpen) Shell.toggleStartMenu() } },
+            { key: "winx.search", text: qsTr("&Search"), icon: "search", action: () => {
+                if (!Shell.startMenuOpen) {
+                    root.fromHere()
+                    Shell.toggleStartMenu()
+                }
+            } },
             { separator: true },
             { key: "winx.shutdown", text: qsTr("Sh&ut down or sign out"), icon: "system-shutdown", children: [
                 { text: qsTr("Sign &out"), icon: "system-log-out", action: () => Shell.logout() },

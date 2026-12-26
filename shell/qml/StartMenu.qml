@@ -369,10 +369,10 @@ Window {
         value: root.screen ? root.screen.name : ""
     }
 
-    function open() {
+    function open(target) {
         // A second Super can reopen the menu while it is still closing: it
         // turns back from where it is, as it was.
-        if (!motion.closing) {
+        if (!motion.closing || !Menus.onScreen(root, target)) {
             powerButton.menuOpen = false
             Results.query = ""
             search.text = ""
@@ -381,7 +381,7 @@ Window {
                 Apps.letter = ""
             }
             resetSelection()
-            Menus.placeOnTargetScreen(root) // the output of the taskbar it opens from
+            Menus.placeOnTargetScreen(root, target)
             Apps.startOpened() // "New" lasts a few openings (§5.6)
             Power.refresh() // asked again, asynchronously (§7.1)
         }
@@ -677,10 +677,11 @@ Window {
     Connections {
         target: Shell
         function onToggleStartRequested() {
-            if (motion.opened) {
+            const target = Menus.targetScreen()
+            if (motion.opened && Menus.onScreen(root, target)) {
                 root.close()
             } else {
-                root.open()
+                root.open(target)
             }
         }
     }
