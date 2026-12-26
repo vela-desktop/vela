@@ -15,8 +15,9 @@ These packages are for **building Vela from source**, not the runtime requiremen
 The Fedora and Ubuntu development lists include private Qt headers for the RHI glyph test. Production builds with `VELA_BUILD_TOOLS=OFF` use public Qt headers only. Keep the development lists synchronized with CI.
 
 For manual source installations, build dependencies alone are insufficient:
-install the runtime portal backends separately, especially
-`xdg-desktop-portal-wlr` for screen sharing and screenshots. See the
+install the [portal frontend](desktop-portals.md) and the GTK and wlr
+backends separately. Vela builds its own FileChooser and Settings backend.
+See the
 [manual installation notes](installation.md#other-distributions).
 
 <details>
@@ -667,6 +668,7 @@ bluetooth/          vela-bluetooth, its pairing agent and client library (docs/b
 brightness/         vela-brightness: DDC/CI and backlights (docs/brightness.md)
 capture/            the screen capture engine shared by tools and recorders
 updates/            vela-update-daemon (docs/updates.md)
+portals/            desktop portal backend and private file chooser protocol
 session/            login entry, systemd target and portal integration
 packaging/          cross-distro vela-update and shared updater tests
 packaging/arch/     Arch Linux PKGBUILD

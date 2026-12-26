@@ -10,6 +10,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- In a Vela session, applications using the desktop portal can open and
+  save files with File Explorer's navigation and views. A Wayland dialog
+  follows its calling window to the correct display. For sandboxed apps,
+  choose "Allow editing" to let the app write back to the selected files.
+  Apps can also follow Vela's colors and reduced motion preference.
+
 - File Explorer finishes loading a slow folder even when other apps keep
   adding files. It groups changes into a follow-up refresh.
 

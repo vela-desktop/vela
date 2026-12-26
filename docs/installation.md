@@ -176,11 +176,11 @@ The Experimental DEB and Beta packages starting with `v0.2.1` require
 `libarchive-tools`. It provides `bsdtar` for Compress and Extract All
 even when APT skips recommendations.
 
-Both the Beta `v0.2.0` and Experimental DEBs require `xdg-desktop-portal-wlr`
-and recommend `xdg-desktop-portal` and `xdg-desktop-portal-gtk`, so file
-choosers in sandboxed apps, screenshots and screen sharing work after a
-normal installation. Install them manually only if APT skips recommendations
-(or when still on Beta `0.1.0–0.1.2`):
+The 0.3 DEB requires `xdg-desktop-portal` and `xdg-desktop-portal-wlr`
+and recommends `xdg-desktop-portal-gtk`. Beta 0.2 recommends the frontend
+as well as GTK. A normal installation covers file choosers in sandboxed
+apps, screenshots and screen sharing. If you skip recommendations or
+still use Beta 0.1.0–0.1.2, install the packages with the following command.
 
 ```sh
 sudo apt install xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr
@@ -349,8 +349,9 @@ session ([NixOS](nixos.md)).
 Manual source installations do **not** resolve runtime package dependencies.
 Install `xdg-desktop-portal` and `xdg-desktop-portal-wlr` before launching
 Vela: `session/vela-portals.conf` routes ScreenCast and Screenshot to `wlr`.
-For generic portals such as file selection, Vela currently prefers
-`xdg-desktop-portal-gtk` (KDE is an optional fallback). Screen sharing also
+In 0.3 Vela installs its own [FileChooser and Settings
+backend](desktop-portals.md). Install `xdg-desktop-portal-gtk` for the
+other interfaces. KDE is an optional fallback. Screen sharing also
 requires a working PipeWire/WirePlumber stack.
 
 For example, on Debian Unstable (forky/sid):

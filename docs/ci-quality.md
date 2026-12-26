@@ -108,7 +108,8 @@ sessions; passing `vulkaninfo` alone is not sufficient.
 
 Install all dependencies needed by the GPU scenarios, including Xwayland,
 `dbus-daemon`, `python-dbus` (the Python `dbus` module), `gdbus` (from
-GLib) and `VK_LAYER_KHRONOS_validation` (usually the
+GLib), `python-gobject` (Gio and GLib bindings), `xdg-desktop-portal` and
+`VK_LAYER_KHRONOS_validation` (usually the
 `vulkan-validation-layers` package), in addition to the normal build packages.
 Missing optional test prerequisites are an error in strict hardware CI, not a
 silent pass.
@@ -177,7 +178,7 @@ not supply this label). Register it under Settings → Actions → Runners.
 The CachyOS/Arch runner must have the normal
 [build dependencies](development.md#distribution-dependencies), plus
 `vulkan-tools`, `vulkan-radeon`, `vulkan-validation-layers`, `python-numpy`, `python-pillow`,
-`python-dbus`, `ccache` and the X11 tools of the native-resolution tests (`xorg-xwayland`,
+`python-dbus`, `python-gobject`, `xdg-desktop-portal`, `ccache` and the X11 tools of the native-resolution tests (`xorg-xwayland`,
 `xorg-xrandr`, `xorg-xrdb`, `xorg-xprop`).
 It must be able to access an AMD DRM render node and the RADV Vulkan 1.4
 driver. Install dependencies **on the host**, not inside the workflow;
@@ -309,7 +310,8 @@ skipped) on `main` at `10e43095` on 15 November 2026, and again on
 
 Install the [normal build dependencies](development.md#distribution-dependencies)
 plus `vulkan-intel`, `vulkan-tools`, `vulkan-validation-layers`,
-`python-numpy`, `python-pillow`, `python-dbus`, `dbus`,
+`python-numpy`, `python-pillow`, `python-dbus`, `python-gobject`,
+`xdg-desktop-portal`, `dbus`,
 `xorg-xwayland`, `xorg-xrandr`, `xorg-xrdb`, `xorg-xprop`, `breeze-icons`,
 `ccache` on the host. The workflow never installs packages or uses sudo.
 `hicolor-icon-theme` alone supplies no standard action icons. The real-shell

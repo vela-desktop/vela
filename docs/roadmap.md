@@ -120,6 +120,13 @@ screen-reader access, touch interaction and fractional scaling.
   requires real workflows and a comparison of the whole migration
   against the desktop before it began.
 
+**[Desktop portals](desktop-portals.md)** also target 0.3. Give apps a
+dedicated file chooser with Files navigation and selection. Publish
+application colors and reduced motion through the Settings portal.
+Select both backends only in Vela. Keep the existing GTK and KDE
+fallbacks and wlr capture. Support Wayland window parenting for the
+chooser, including across displays.
+
 **Experimental HDR** is a parallel candidate for 0.3. The initial scope of
 [renderer stage S7](renderer.md#11-stages) is 10-bit HDR output on compatible
 DRM/KMS displays, with Wayland `color-management-v1` support for parametric
@@ -206,6 +213,7 @@ own design, cost/maintenance analysis and definition of done.
 | **On-screen keyboard** | [#95](https://github.com/vela-desktop/vela/pull/95) | #95 (design) | design open, code pending | 0.3 proposed |
 | **Experimental HDR** (renderer S7) | [renderer §11](renderer.md#11-stages) | — | not implemented | 0.3 candidate |
 | **Vela UI Toolkit** | [Toolkit guide](ui-toolkit.md) | [#440](https://github.com/vela-desktop/vela/pull/440) | application toolkit, gallery, reference app and desktop migrations in review | 0.3 |
+| **Desktop portals** | [Portal guide](desktop-portals.md) | based on [#440](https://github.com/vela-desktop/vela/pull/440) | Files, Settings and cross-client Wayland dialogs | 0.3 |
 | **Benchmark suite** | in PR | [#109](https://github.com/vela-desktop/vela/pull/109) | P0–P2 merged ([#353](https://github.com/vela-desktop/vela/pull/353), [#355](https://github.com/vela-desktop/vela/pull/355), [#358](https://github.com/vela-desktop/vela/pull/358)); further stages ongoing | 0.3 / unassigned |
 
 ## Next — Not yet assigned to a release
@@ -215,7 +223,6 @@ provisional targets.
 
 | Candidate | Status |
 |---|---|
-| Native xdg-desktop-portal-vela backend where beneficial | Design separately; retain GTK for generic dialogs and xdg-desktop-portal-wlr for screencast/screenshots until a tested replacement exists |
 | Window rules, remembering position/size, cross-monitor/desktop shortcuts and picture-in-picture | Unscheduled |
 | Super+P projection menu, mirroring and improved VRR/animation policy | Unscheduled; physical display validation required |
 | External touchscreen-to-output mapping beyond initial #94 scope | Unscheduled |
@@ -225,7 +232,7 @@ provisional targets.
 | Screenshot annotations, Files batch rename | Unscheduled; the post-crash notification leading to Vela Report merged via #335 |
 | Voluntary project support: a localized Support Vela link in Settings > System > About, and on a welcome page if one is introduced, to the project's support page | Proposed for 0.3; never a donation prompt at login, recurring notifications or supporter-only features |
 | Further Ubuntu updater and package integration validation | Continuous |
-| More Wayland protocols (fifo, commit-timing, xdg-foreign, xdg-toplevel-icon, xdg-dialog) | Evaluate individually; security-context support already merged via #258 |
+| More Wayland protocols (fifo, commit-timing, xdg-toplevel-icon) | Evaluate individually; security-context support already merged via #258 |
 | Live blur behind compositor title bars | Unscheduled; a cache for unchanged blurred backgrounds was rejected ([visual coherence §9](visual-coherence.md#9-rejected)) |
 | Official pacman package repository for system-managed updates | Unscheduled |
 | Additional languages and community translation workflow | Continuous |

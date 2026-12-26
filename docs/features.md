@@ -208,9 +208,13 @@ changes as the desktop evolves. For the complete key reference see
   dims and blurs and one dialog asks: who is asking, for what, and the password. Nothing
   else takes the keyboard until you answer; requests queue up instead of being refused
   ([design](polkit-agent.md)).
-- **Integrates with desktop services**: GTK for generic application portals,
-  wlr for screen capture, and the KDE wallet (so Chrome,
-  Brave and VS Code keep their logins), color schemes and icon themes.
+- **Opens and saves files from other apps** through the [desktop
+  portal](desktop-portals.md). Use Files navigation, search and views.
+  Choose whether the app can edit the selection. Apps can follow Vela's
+  colors and reduced motion preference.
+- **Integrates with desktop services** including GTK for other portals,
+  wlr for screen capture and the KDE wallet so Chrome, Brave and VS Code
+  keep their logins. Vela also uses KDE color schemes and icon themes.
 
 ## Under the surface
 

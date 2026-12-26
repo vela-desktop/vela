@@ -98,7 +98,7 @@ jobs:
           dpkg-deb --info build-ubuntu/packages/*.deb
           dpkg-deb -f build-ubuntu/packages/*.deb Depends
           # A minimal install needs icons, the wlr backend and archive tools.
-          for dependency in breeze-icon-theme qt6-svg-plugins xdg-desktop-portal-wlr libarchive-tools; do
+          for dependency in breeze-icon-theme qt6-svg-plugins xdg-desktop-portal xdg-desktop-portal-wlr libarchive-tools; do
             dpkg-deb -f build-ubuntu/packages/*.deb Depends |
               tr ',' '\n' | grep -Eq "^[[:space:]]*${dependency}([[:space:]]|$)" || {
                 echo "Missing hard DEB dependency: $dependency" >&2
@@ -173,7 +173,7 @@ jobs:
           }
           # BlueZ, Qt Multimedia preview and the generic GTK portal remain
           # recommendations; screen capture uses the hard wlr dependency checked above.
-          for recommendation in bluez qml6-module-qtmultimedia xdg-desktop-portal xdg-desktop-portal-gtk; do
+          for recommendation in bluez qml6-module-qtmultimedia xdg-desktop-portal-gtk; do
             dpkg-deb -f build-ubuntu/packages/*.deb Recommends |
               tr ',' '\n' | grep -Eq "^[[:space:]]*${recommendation}([[:space:]]|$)" || {
                 echo "Missing DEB recommendation: $recommendation" >&2
@@ -255,7 +255,7 @@ jobs:
               fi
             done
           # Check the minimal install with --no-install-recommends.
-          for dependency in breeze-icon-theme qt6-svg-plugins xdg-desktop-portal-wlr libarchive-tools; do
+          for dependency in breeze-icon-theme qt6-svg-plugins xdg-desktop-portal xdg-desktop-portal-wlr libarchive-tools; do
             dpkg-query -W -f='${Status}\n' "$dependency" | grep -Fx 'install ok installed'
           done
           test -f /usr/share/icons/breeze-dark/index.theme
@@ -263,6 +263,12 @@ jobs:
           test -x /usr/bin/vela-compositor
           test -x /usr/bin/vela-session
           test -x /usr/bin/vela-update
+          test -x /usr/libexec/vela/xdg-desktop-portal-vela
+          test -f /usr/share/xdg-desktop-portal/portals/vela.portal
+          grep -Fxq 'Exec=/usr/libexec/vela/xdg-desktop-portal-vela' /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.service
+          grep -Fxq 'ExecStart=/usr/libexec/vela/xdg-desktop-portal-vela' /usr/lib/systemd/user/xdg-desktop-portal-vela.service
+          grep -Fxq 'org.freedesktop.impl.portal.FileChooser=vela;gtk;kde' /usr/share/xdg-desktop-portal/vela-portals.conf
+          grep -Fxq 'org.freedesktop.impl.portal.Settings=vela;gtk;kde' /usr/share/xdg-desktop-portal/vela-portals.conf
           test -x /usr/libexec/vela/vela-bluetooth
           ldd /usr/libexec/vela/vela-bluetooth | grep -F libsystemd.so
           test -x /usr/libexec/vela/vela-update-daemon

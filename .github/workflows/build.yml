@@ -609,6 +609,12 @@ jobs:
           # DNF installs the recommended GTK portal by default; the wlr capture
           # backend must be available even when weak dependencies are disabled.
           rpm -q xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr
+          test -x /usr/libexec/vela/xdg-desktop-portal-vela
+          test -f /usr/share/xdg-desktop-portal/portals/vela.portal
+          grep -Fxq 'Exec=/usr/libexec/vela/xdg-desktop-portal-vela' /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.service
+          grep -Fxq 'ExecStart=/usr/libexec/vela/xdg-desktop-portal-vela' /usr/lib/systemd/user/xdg-desktop-portal-vela.service
+          grep -Fxq 'org.freedesktop.impl.portal.FileChooser=vela;gtk;kde' /usr/share/xdg-desktop-portal/vela-portals.conf
+          grep -Fxq 'org.freedesktop.impl.portal.Settings=vela;gtk;kde' /usr/share/xdg-desktop-portal/vela-portals.conf
           test -f /usr/share/xdg-desktop-portal/vela-portals.conf
           grep -Fxq 'default=gtk;kde' /usr/share/xdg-desktop-portal/vela-portals.conf
           grep -Fxq 'org.freedesktop.impl.portal.ScreenCast=wlr' /usr/share/xdg-desktop-portal/vela-portals.conf
@@ -619,7 +625,7 @@ jobs:
           if [[ "$package_name" == vela ]]; then other_package=vela-git; else other_package=vela; fi
           rpm -q --conflicts "$package_name" | grep -Fx "$other_package"
           installed_requires=$(rpm -q --requires "$package_name")
-          for dependency in git sudo util-linux rpm dnf5 breeze-icon-theme xdg-desktop-portal-wlr; do
+          for dependency in git sudo util-linux rpm dnf5 breeze-icon-theme xdg-desktop-portal xdg-desktop-portal-wlr; do
             grep -Fx "$dependency" <<< "$installed_requires"
           done
           # The DNF fixture job exercises rpmbuild. Here, verify the package
