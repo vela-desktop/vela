@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import Vela.Controls
 
 LinkCard {
     property bool accessibility: false

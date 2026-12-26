@@ -5,25 +5,30 @@
 
 import os
 from pathlib import Path
+import signal
 import time
 import unittest
 
 from harness import PrivateBus, Session, TIME_SCALE
+from test_session import child_compositor
 from test_settings_text import SETTINGS
 from test_touch import TouchSession
 
 
 @unittest.skipUnless(os.path.exists(SETTINGS), "Settings not built (VELA_BUILD_SHELL=OFF)")
-class TouchSettings(TouchSession):
+class SettingsSession(TouchSession):
+    supervise = False
+
     def setUp(self):
         bus = self.enterContext(PrivateBus())
-        self.vela = Session(size="1920x1080@120", env={"DBUS_SESSION_BUS_ADDRESS": bus.address})
+        self.vela = Session(size="1920x1080@120", supervise=self.supervise,
+                            env={"DBUS_SESSION_BUS_ADDRESS": bus.address})
         self.vela.start()
         self.shell = self.vela.fake_shell()
         self.vela.input("move", 20, 20)
 
     def open(self, page="touchscreen"):
-        env = dict(self.vela.client_env, QT_QPA_PLATFORM="wayland", QT_WAYLAND_RECONNECT="0",
+        env = dict(self.vela.client_env, QT_QPA_PLATFORM="wayland", QT_WAYLAND_RECONNECT="1" if self.supervise else "0",
                    WAYLAND_DEBUG="client", LC_ALL="C.UTF-8")
         self.log_path = self.vela.next_client_log()
         self.window = self.vela.open_focused(command=[SETTINGS, "--page", page], env=env, timeout=15)
@@ -44,22 +49,24 @@ class TouchSettings(TouchSession):
         self.assertIn(self.window, [w["id"] for w in self.vela.state().windows])
         self.assertNotRegex(self.log(self.log_path), r"(?m)Touch\w+\.qml:\d+.*(Error|Unable to assign|Binding loop)")
 
+    def toggle(self):
+        self.vela.input("move", self.x + 1040, self.y + 145, "click", "left")
+        self.sleep(0.25)
+
+
+class TouchSettings(SettingsSession):
     def test_hotplug_while_disabled_and_back_on_with_a_mouse(self):
         self.write_config("touchscreen=no")
         self.vela.command("reload-config")
         self.vela.pen("add", "pen")
         self.open()
 
-        def toggle():
-            self.vela.input("move", self.x + 1040, self.y + 145, "click", "left")
-            self.sleep(0.25)
-
-        toggle()  # A pen alone does not make the touchscreen page available.
+        self.toggle()  # A pen alone does not make the touchscreen page available.
         self.assertEqual(self.setting("touchscreen"), "no")
         self.vela.touch("add", "screen")
         self.wait_log(self.log_path, lambda text: ".get_touch(" in text, "Qt's touch device")
         self.sleep(0.2)
-        toggle()
+        self.toggle()
         self.saved("touchscreen", "yes")
         self.vela.touch("add", "other")
         self.vela.touch("screen", "remove")
@@ -67,11 +74,11 @@ class TouchSettings(TouchSession):
         self.saved("touchscreen", "no")
         self.vela.touch("other", "remove")
         self.sleep(0.25)
-        toggle()
+        self.toggle()
         self.assertEqual(self.setting("touchscreen"), "no")
         self.vela.touch("add", "screen")
         self.sleep(0.25)
-        toggle()
+        self.toggle()
         self.saved("touchscreen", "yes")
         self.check_page()
 
@@ -120,3 +127,44 @@ class TouchSettings(TouchSession):
         self.vela.wait_for_log("screen mapped to HEADLESS-2")
         self.assertEqual(self.setting("touchscreen-output"), "HEADLESS-2")
         self.check_page()
+
+
+class ReconnectedSettings(SettingsSession):
+    supervise = True
+
+    def test_the_touch_page_follows_the_new_seat(self):
+        self.write_config("touchscreen=no")
+        self.vela.command("reload-config")
+        self.vela.touch("add", "old")
+        self.open()
+        settings = self.vela.clients[-1]
+        self.wait_log(self.log_path, lambda text: ".get_touch(" in text, "the original touchscreen")
+
+        # Kill only this test supervisor's compositor. Settings stays
+        # running while Qt recreates its window on the new connection.
+        old = child_compositor(self.vela.process.pid)
+        self.assertIsNotNone(old)
+        os.kill(old, signal.SIGKILL)
+        self.vela.wait_for_log("vela-supervise: restarting it")
+        state = self.vela.wait_for(lambda s: len(s.windows) == 1 and s["focused"], timeout=15,
+                                   what="Settings after the restart", reconnect=True)
+        self.assertNotIn(child_compositor(self.vela.process.pid), (None, old))
+        self.assertIsNone(settings.poll())
+        self.window = state["focused"]
+        self.x, self.y, _, _ = self.vela.wait_still(self.window)
+        self.sleep(0.35)
+        self.toggle()  # No touchscreen on the new compositor yet.
+        self.assertEqual(self.setting("touchscreen"), "no")
+        offset = len(self.log(self.log_path))
+        self.vela.touch("add", "new")
+        self.wait_log(self.log_path, lambda text: ".get_touch(" in text[offset:], "the new touchscreen")
+        self.sleep(0.25)
+        self.toggle()
+        self.saved("touchscreen", "yes")
+        self.vela.touch("new", "remove")
+        self.sleep(0.25)
+        self.toggle()
+        self.assertEqual(self.setting("touchscreen"), "yes")
+        self.check_page()
+        self.vela.input("key", "alt+F4")
+        self.assertEqual(settings.wait(timeout=10 * TIME_SCALE), 0)

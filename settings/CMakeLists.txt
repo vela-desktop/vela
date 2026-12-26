@@ -187,6 +187,7 @@ target_link_libraries(vela-settings PRIVATE
     vela-system-status vela-brightness-model vela-keyboard-options vela-tray-icons
     vela-alloc
     vela-settings-catalog # Settings' pages (common/src/settingscatalog.h)
+    vela-touchscreen
     vela-shortcuts # the matcher and Vela's shortcut table (common/shortcuts)
     vela-terminal-lookup # Default apps > Terminal (common/terminal)
     PkgConfig::DISPLAYS_WAYLAND

@@ -228,6 +228,7 @@ target_link_libraries(vela-shell PRIVATE
     vela-battery vela-shell-config vela-calculator vela-toplevels vela-clipboard
     vela-notification-activation vela-alloc
     vela-settings-catalog # Settings' pages (common/src/settingscatalog.h)
+    vela-touchscreen
     vela-shortcuts # custom shortcuts' file (common/shortcuts/custom.h)
     Qt6::DBus
     Qt6::Gui
