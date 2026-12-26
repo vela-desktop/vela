@@ -318,7 +318,20 @@ public:
         return source.matches(false, source.links);
     }
 
-    bool finish(const CopiedSource& source, const QString& destination, const std::atomic_bool& stop) const
+    bool sourceSurvives(const CopiedSource& source) const
+    {
+        using namespace vela::files::removal;
+        // The temporary may be the last name of an edited object after
+        // a writer replaced the source. Check the original name against
+        // the pinned inode again, independent of the exchange result.
+        const auto named = identify(QFile::decodeName(source.path));
+        struct stat st { };
+        return named.valid() && named.parent == original.parent && named.item == original.item
+            && named == identify(fd, original.parent) && ::fstat(fd, &st) == 0 && st.st_nlink > 1;
+    }
+
+    bool finish(
+        const CopiedSource& source, const QString& destination, const std::atomic_bool& stop, QString& recovery) const
     {
         using namespace vela::files::removal;
         const auto id = identify(fd, original.parent);
@@ -329,7 +342,11 @@ public:
         Plan plan;
         plan.targets.append({ QFile::decodeName(source.path), id });
         const auto result = execute(confirm(plan, stop), {}, stop, [](qsizetype, const QString&) {});
-        return result.size() == 1 && result.front().status == Status::Deleted;
+        if (result.size() != 1) {
+            return false;
+        }
+        recovery = result.front().recovery;
+        return result.front().status == Status::Deleted;
     }
 
 private:
@@ -1915,7 +1932,9 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
             const auto discardPrepared = [&](const QString& name) {
                 const auto path = QFile::encodeName(name);
                 const auto current = Conflict::read(path);
-                if (retainedCopy) {
+                if (retainedCopy
+                    || (!exchangedInPlace && current && linkedMove
+                        && !linkedMove->sourceSurvives(copiedSources.last()))) {
                     error = QCoreApplication::translate("Files", "Kept an unverified copy at %1.").arg(name);
                     return;
                 }
@@ -2418,12 +2437,17 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                 if ((!synced && !syncDestination()) || job->cancelled) {
                     break;
                 }
+                QString recovery;
                 if (!transfer.destination->matches()
                     || !(linkedMove
-                            ? linkedMove->finish(copiedSources.first(), destination, job->cancelled)
+                            ? linkedMove->finish(copiedSources.first(), destination, job->cancelled, recovery)
                             : removeCopiedSources(copiedSources, destination, syncDevice, job->cancelled, synced))) {
                     error = QCoreApplication::translate("Files", "Copied %1, but couldn't remove the source %2")
                                 .arg(destination, source);
+                    if (!recovery.isEmpty()) {
+                        error += u'\n'
+                            + QCoreApplication::translate("Files", "Check the recovery folder at %1.").arg(recovery);
+                    }
                 } else {
                     consumed = true;
                     if (linkedMove) {

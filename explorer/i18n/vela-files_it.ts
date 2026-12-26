@@ -525,6 +525,10 @@
         <source>Kept an unverified copy at %1.</source>
         <translation>Una copia non verificata è stata conservata in %1.</translation>
     </message>
+    <message>
+        <source>Check the recovery folder at %1.</source>
+        <translation>Controlla la cartella di recupero in %1.</translation>
+    </message>
 </context>
 <context>
     <name>HomePage</name>
