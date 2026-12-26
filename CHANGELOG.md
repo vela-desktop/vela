@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Steam, SDL games and media players can keep the screen on and prevent
+  automatic locking through `org.freedesktop.ScreenSaver`. Closing the app
+  releases its requests. You can still lock the screen at any time.
+
 - Tooltips, menus and window previews are no longer hidden. The tooltips of the
   icons in the taskbar's hidden icons panel appeared behind it and now rest
   beside it, and the taskbar's tooltips and previews show above open panels such
