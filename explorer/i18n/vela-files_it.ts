@@ -47,6 +47,14 @@
         <source>Search %1</source>
         <translation>Cerca in %1</translation>
     </message>
+    <message>
+        <source>Parent folders</source>
+        <translation>Cartelle superiori</translation>
+    </message>
+    <message>
+        <source>Subfolders of %1</source>
+        <translation>Sottocartelle di %1</translation>
+    </message>
 </context>
 <context>
     <name>AppModel</name>

@@ -36,21 +36,18 @@ Item {
     onCurrentViewChanged: if (!currentView) forgetArrival()
 
     // --- history ---
-    property var history: []
-    property int historyIndex: -1
-    readonly property bool canGoBack: historyIndex > 0
-    readonly property bool canGoForward: historyIndex < history.length - 1
+    LocationHistory {
+        id: history
+        onRevisited: key => page.navigate(key, "", true)
+    }
+    readonly property bool canGoBack: history.canGoBack
+    readonly property bool canGoForward: history.canGoForward
     readonly property bool canGoUp: isFolder && location !== "/"
 
     function navigate(loc, select, fromHistory) {
         if (loc === "") return
         forgetArrival()
-        if (!fromHistory) {
-            const h = history.slice(0, historyIndex + 1)
-            if (h[h.length - 1] !== loc) h.push(loc)
-            history = h
-            historyIndex = h.length - 1
-        }
+        if (!fromHistory) history.visit(loc)
         renamingPath = ""
         retryRenamePath = ""
         retryRenameText = ""
@@ -61,8 +58,8 @@ Item {
         }
         focusView()
     }
-    function back() { if (canGoBack) { historyIndex--; navigate(history[historyIndex], "", true) } }
-    function forward() { if (canGoForward) { historyIndex++; navigate(history[historyIndex], "", true) } }
+    function back() { history.back() }
+    function forward() { history.forward() }
     function up() {
         if (!canGoUp) return
         const parent = location.substring(0, location.lastIndexOf("/")) || "/"

@@ -120,12 +120,7 @@ AppWindow {
             name = "home"
         }
         reveal = ""
-        if (!fromHistory && (name !== current || history.length === 0)) {
-            const h = history.slice(0, historyIndex + 1)
-            h.push(name)
-            history = h
-            historyIndex = h.length - 1
-        }
+        if (!fromHistory) history.visit(name)
         current = name
         search.text = ""
         reveal = what || ""
@@ -134,20 +129,13 @@ AppWindow {
     // The pages visited, for Back and Forward like Windows 11's Settings:
     // Alt+arrows, the keyboard's Back/Forward keys and the mouse's side
     // buttons (common/src/navigationbuttons.cpp), whatever has the focus.
-    property var history: [initialPage]
-    property int historyIndex: 0
-    function back() {
-        if (historyIndex > 0) {
-            historyIndex--
-            navigate(history[historyIndex], true)
-        }
+    LocationHistory {
+        id: history
+        initial: root.initialPage
+        onRevisited: key => root.navigate(key, true)
     }
-    function forward() {
-        if (historyIndex < history.length - 1) {
-            historyIndex++
-            navigate(history[historyIndex], true)
-        }
-    }
+    function back() { history.back() }
+    function forward() { history.forward() }
     NavigationShortcuts {
         onBack: root.back()
         onForward: root.forward()
@@ -340,6 +328,8 @@ AppWindow {
         PageHeader {
             id: header
             y: 20
+            width: Math.max(0, parent.width - 24)
+            menus: headingMenus
             crumbs: root.crumbs
             onNavigate: name => root.navigate(name)
         }
@@ -378,6 +368,13 @@ AppWindow {
             anchors { horizontalCenter: pageLoader.horizontalCenter; bottom: parent.bottom; bottomMargin: 24 }
         }
     }
+    MenuStack {
+        id: headingMenus
+        anchors.fill: parent
+        z: 90
+        fallbackFocus: search
+    }
+
     // TEMPORARY until Vela Secrets: explicit provider selection on every
     // login while both providers are installed and secret-backend is unset.
     // Neither Enter nor dismissing this dialog silently chooses one.

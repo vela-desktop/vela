@@ -5553,4 +5553,11 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Impossibile salvare la frequenza dei controlli automatici degli aggiornamenti.</translation>
     </message>
 </context>
+<context>
+    <name>PageHeader</name>
+    <message>
+        <source>Parent pages</source>
+        <translation>Pagine superiori</translation>
+    </message>
+</context>
 </TS>

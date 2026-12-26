@@ -81,101 +81,42 @@ Item {
             onClicked: bar.focusAddress()
         }
 
-        // Breadcrumbs, right-aligned when the path is wider than the bar.
-        // scroll: it only shows the path's end
-        Flickable {
+        Breadcrumbs {
+            id: trail
+            objectName: "addressTrail"
             visible: !bar.editing
             anchors { fill: parent; leftMargin: 4; rightMargin: 4 }
-            contentWidth: crumbRow.width
-            contentX: Math.max(0, crumbRow.width - width)
-            interactive: false
-            Row {
-                id: crumbRow
-                height: parent.height
-                Repeater {
-                    model: bar.crumbs
-                    delegate: Row {
-                        id: crumb
-                        required property var modelData
-                        required property int index
-                        height: parent.height
-                        Fill {
-                            objectName: "crumb" + crumb.index
-                            height: 26
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: crumbContent.width + 12
-                            radius: Theme.nested(address.radius, 3, Theme.radius) // 3 inside the bar
-                            color: crumbMouse.containsMouse || crumbDrop.containsDrag ? Theme.hoverLayer : Theme.restLayer
-                            Accessible.role: Accessible.Button
-                            Accessible.name: crumb.modelData.label
-                            Row {
-                                id: crumbContent
-                                anchors.centerIn: parent
-                                spacing: 6
-                                Icon {
-                                    visible: !!crumb.modelData.icon
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    size: 16
-                                    source: crumb.modelData.icon ? Theme.fileIcons + crumb.modelData.icon : ""
-                                }
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: crumb.modelData.label
-                                    color: Theme.text
-                                    font.pixelSize: Theme.fontBody
-                                }
-                            }
-                            MouseArea {
-                                id: crumbMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                acceptedButtons: Qt.LeftButton | Qt.MiddleButton
-                                onClicked: mouse => mouse.button === Qt.MiddleButton ? bar.tab.openInNewTab(crumb.modelData.location)
-                                                                                     : bar.tab.navigate(crumb.modelData.location)
-                            }
-                            DropArea {
-                                id: crumbDrop
-                                anchors.fill: parent
-                                enabled: crumb.modelData.location.startsWith("/")
-                                onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
-                                onDropped: drop => {
-                                    const act = Ops.dropActionFromModifiers()
-                                    Ops.drop(drop.urls.map(u => u.toString()), crumb.modelData.location, act)
-                                    drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-                                }
-                            }
-                        }
-                        // The arrow: this piece's subfolders.
-                        Fill {
-                            visible: crumb.modelData.location.startsWith("/") && crumb.modelData.location !== Places.trash
-                            height: 26
-                            width: 18
-                            anchors.verticalCenter: parent.verticalCenter
-                            radius: Theme.nested(address.radius, 3, Theme.radius)
-                            color: chevronMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
-                            Chevron {
-                                anchors.centerIn: parent
-                                color: Theme.textSecondary
-                            }
-                            MouseArea {
-                                id: chevronMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                onClicked: {
-                                    const base = crumb.modelData.location
-                                    const names = Ops.subfolders(base, bar.tab.showHidden)
-                                    const entries = names.slice(0, 60).map(n => ({
-                                        text: n.replace(/&/g, "&&"), icon: "folder",
-                                        action: () => bar.tab.navigate((base === "/" ? "" : base) + "/" + n)
-                                    }))
-                                    if (entries.length === 0) entries.push({ text: qsTr("No folders"), enabled: false })
-                                    const p = mapToItem(null, 0, height)
-                                    bar.tab.menus.open(entries, p.x, p.y + 2)
-                                }
-                            }
-                        }
-                    }
+            corner: Theme.nested(address.radius, 3, Theme.radius)
+            allowDrops: true
+            overflowLabel: qsTr("Parent folders")
+            items: bar.crumbs.map(c => ({
+                key: c.location, title: c.label, icon: c.icon,
+                menuTitle: c.location.startsWith("/") && c.location !== Places.trash
+                    ? qsTr("Subfolders of %1").arg(c.label) : ""
+            }))
+            onActivated: key => bar.tab.navigate(key)
+            onAlternate: key => bar.tab.openInNewTab(key)
+            onDropped: (key, event) => {
+                if (!key.startsWith("/")) {
+                    event.accepted = false
+                    return
                 }
+                const act = Ops.dropActionFromModifiers()
+                Ops.drop(event.urls.map(u => u.toString()), key, act)
+                event.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
+            }
+            onBranches: (base, opener) => {
+                const names = Ops.subfolders(base, bar.tab.showHidden)
+                const entries = names.slice(0, 60).map(n => ({
+                    text: n.replace(/&/g, "&&"), icon: "folder",
+                    action: () => bar.tab.navigate((base === "/" ? "" : base) + "/" + n)
+                }))
+                if (entries.length === 0) entries.push({ text: qsTr("No folders"), enabled: false })
+                showMenu(entries, opener, "")
+            }
+            onShowMenu: (entries, opener, initial) => {
+                const p = opener.mapToItem(null, 0, opener.height)
+                bar.tab.menus.open(entries, p.x, p.y + 2, { keyboard: opener.visualFocus, initialCommand: initial })
             }
         }
 

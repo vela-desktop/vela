@@ -6,42 +6,18 @@ import Vela.Controls
 
 // The page title with the path, like Windows 11: "System  ›  Display", where
 // the earlier pieces are links.
-Row {
+Breadcrumbs {
     id: header
-    property var crumbs: [] // [{name, title}]
+    property var crumbs: []
+    required property MenuStack menus
     signal navigate(string name)
-    spacing: 12
 
-    Repeater {
-        model: header.crumbs
-        delegate: Row {
-            required property var modelData
-            required property int index
-            readonly property bool current: index === header.crumbs.length - 1
-            spacing: 12
-            Text {
-                id: crumb
-                text: modelData.title
-                color: parent.current ? Theme.text : crumbMouse.containsMouse ? Theme.textSecondary : Theme.textTertiary
-                font.pixelSize: Theme.fontTitle
-                // Expressive: M3's emphasized headline (Bold).
-                font.weight: Theme.weightEmphasis
-                MouseArea {
-                    id: crumbMouse
-                    anchors.fill: parent
-                    enabled: !parent.parent.current
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: header.navigate(modelData.name)
-                }
-            }
-            Text {
-                visible: !parent.current
-                anchors.verticalCenter: crumb.verticalCenter
-                text: "›"
-                color: Theme.textTertiary
-                font.pixelSize: Theme.fontTitle - 4
-            }
-        }
+    heading: true
+    items: crumbs.map(c => ({ key: c.name, title: c.title }))
+    overflowLabel: qsTr("Parent pages")
+    onActivated: key => navigate(key)
+    onShowMenu: (entries, opener, initial) => {
+        const p = opener.mapToItem(menus, 0, opener.height)
+        menus.open(entries, p.x, p.y + 2, { keyboard: opener.visualFocus, initialCommand: initial })
     }
 }
