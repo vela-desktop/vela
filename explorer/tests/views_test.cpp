@@ -175,6 +175,7 @@ public:
     Q_INVOKABLE QVariantList appsFor(const QString&) const { return {}; }
     Q_INVOKABLE bool isLink(const QString&) const { return false; }
     Q_INVOKABLE bool isArchive(const QString&) const { return false; }
+    Q_INVOKABLE void copy(const QStringList& paths) { emit asked(QStringLiteral("copy"), paths); }
     Q_INVOKABLE void open(const QStringList& paths) { emit asked(QStringLiteral("open"), paths); }
     Q_INVOKABLE void arrive(const QString& path, bool rename, const QString& request)
     {

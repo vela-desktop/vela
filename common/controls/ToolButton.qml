@@ -3,7 +3,6 @@
 
 import QtQuick
 import QtQuick.Templates as T
-import Vela.Controls
 
 // Command bar or address bar button: no background until hovered; an icon
 // (`icon.name`), optional text, an arrow if it opens a menu; `checked` (a pane
@@ -42,8 +41,16 @@ T.ToolButton {
     icon.height: 16
     Accessible.name: text !== "" ? text : tooltip
 
-    Keys.onReturnPressed: clicked()
-    Keys.onEnterPressed: clicked()
+    function activate(event) {
+        if (event.isAutoRepeat || !enabled)
+            return
+        if (action)
+            action.trigger(button)
+        else
+            clicked()
+    }
+    Keys.onReturnPressed: event => activate(event)
+    Keys.onEnterPressed: event => activate(event)
     onClicked: tip.dismiss()
 
     background: Fill {
@@ -79,6 +86,7 @@ T.ToolButton {
                 visible: button.text !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 text: button.text
+                textFormat: Text.PlainText
                 color: button.expressive && button.checked ? Theme.secondaryContainerText : Theme.text
                 font.pixelSize: Theme.fontBody
                 font.weight: button.expressive ? Font.Medium : Font.Normal

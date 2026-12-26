@@ -1269,6 +1269,10 @@
         <source>Paste &amp;shortcut</source>
         <translation>Incolla c&amp;ollegamento</translation>
     </message>
+    <message>
+        <source>Ctrl+C</source>
+        <translation>Ctrl+C</translation>
+    </message>
 </context>
 <context>
     <name>ThisPcPage</name>

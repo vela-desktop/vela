@@ -24,36 +24,144 @@ Item {
     StatusBar { id: status; anchors { left: parent.left; right: parent.right; bottom: parent.bottom } model: files }
     SignalSpy { id: clicks; target: copy; signalName: "clicked" }
 
+    Component { id: filesWindow; Main {} }
+    SignalSpy { id: asked; target: Ops; signalName: "asked" }
+    TestCase {
+        name: "FilesCopy"
+        when: windowShown
+        property var win
+        property var page
+        property var button
+        readonly property string original: TestFolder + "/file-000.txt"
+        readonly property string second: TestFolder + "/file-001.txt"
+
+        function init() {
+            win = createTemporaryObject(filesWindow, null)
+            verify(win)
+            win.show()
+            win.requestActivate()
+            tryVerify(() => win.active)
+            page = win.current
+            button = findChild(page, "command:file.copy")
+            verify(button)
+            tryVerify(() => page.model.indexOf(original) >= 0)
+            page.model.select(page.model.indexOf(original))
+            page.focusView()
+            tryVerify(() => page.viewFocused && button.enabled)
+            asked.clear()
+        }
+
+        function checkCopy(path) {
+            tryCompare(asked, "count", 1)
+            compare(asked.signalArguments[0][0], "copy")
+            compare(asked.signalArguments[0][1], [path])
+        }
+
+        function test_dispatch_data() {
+            return ["click", "space", "return", "enter", "assistive", "shortcut"].map(tag => ({ tag }))
+        }
+
+        function test_dispatch(data) {
+            compare(button.width, Theme.expressive ? 28 : 32)
+            compare(button.icon.name, "edit-copy")
+            compare(button.Accessible.name, "Copy (Ctrl+C)")
+            if (data.tag === "click")
+                mouseClick(button)
+            else if (data.tag === "assistive")
+                verify(Ops.press(button))
+            else if (data.tag === "shortcut")
+                keyClick(Qt.Key_C, Qt.ControlModifier)
+            else {
+                button.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(({ space: Qt.Key_Space, return: Qt.Key_Return, enter: Qt.Key_Enter })[data.tag])
+                Ops.repeatEnter(win)
+            }
+            checkCopy(original)
+            wait(10)
+            compare(asked.count, 1)
+        }
+
+        function test_text_and_other_pages_data() {
+            return ["editor", "home:", "thispc:", "noSelection", "inactive"].map(tag => ({ tag }))
+        }
+
+        function test_text_and_other_pages(data) {
+            if (data.tag === "editor") {
+                page.focusAddress()
+                const editor = findChild(page, "addressEditor")
+                tryVerify(() => editor.activeFocus && editor.selectedText.length > 0)
+                compare(page.model.selectedPaths(), [original])
+            } else if (data.tag === "noSelection") {
+                page.model.clearSelection()
+                verify(!button.enabled)
+                mouseClick(button)
+            } else if (data.tag === "inactive") {
+                win.newTab(TestFolder, "")
+                tryVerify(() => !button.enabled)
+                page.copyAction.trigger()
+            } else {
+                page.navigate(data.tag)
+                verify(!button.enabled)
+                mouseClick(button)
+            }
+            keyClick(Qt.Key_C, Qt.ControlModifier)
+            wait(20)
+            compare(asked.count, 0)
+        }
+
+        function test_menu_opens_on_one_file_toolbar_follows_the_selection() {
+            page.itemMenu(page.model.indexOf(original), 50, 50, false)
+            const panel = page.menus.panels[0]
+            const row = panel.visibleEntries[0].iconRow
+            const index = row.findIndex(entry => entry.key === "file.copy")
+            verify(index >= 0)
+            compare(row[index].text, page.copyAction.text)
+            page.model.select(page.model.indexOf(second))
+            panel.activated(0, index)
+            checkCopy(original)
+            asked.clear()
+            mouseClick(button)
+            checkCopy(second)
+        }
+    }
+
     TestCase {
         name: "ToolButton"
         when: windowShown
+        function stateLayerColor(amount) {
+            const c = Theme.surfaceVariantText
+            return Qt.rgba(c.r, c.g, c.b, amount)
+        }
+        readonly property color rest: Theme.expressive ? stateLayerColor(0) : Theme.subtleRest
+        readonly property color hover: Theme.expressive ? stateLayerColor(Theme.stateHover) : Theme.subtleHover
+        readonly property color pressed: Theme.expressive ? stateLayerColor(Theme.statePressed) : Theme.subtlePressed
 
         function init() {
             mouseMove(root, 390, 290)
             start.forceActiveFocus()
             clicks.clear()
-            tryVerify(() => Colors.same(copy.background.color, Theme.subtleRest), 2000)
+            tryVerify(() => Colors.same(copy.background.color, rest), 2000)
         }
 
         function test_states_reach_their_colors() {
             mouseMove(copy, 5, 5)
-            tryVerify(() => Colors.same(copy.background.color, Theme.subtleHover), 2000, "hovered")
+            tryVerify(() => Colors.same(copy.background.color, hover), 2000, "hovered")
             mousePress(copy, 5, 5)
-            tryVerify(() => Colors.same(copy.background.color, Theme.subtlePressed), 2000, "pressed")
+            tryVerify(() => Colors.same(copy.background.color, pressed), 2000, "pressed")
             mouseRelease(copy, 5, 5)
             mouseMove(root, 390, 290)
-            tryVerify(() => Colors.same(copy.background.color, Theme.subtleRest), 2000, "back at rest")
-            verify(Colors.same(pane.background.color, Theme.subtleHover), "checked rests on the hover color")
+            tryVerify(() => Colors.same(copy.background.color, rest), 2000, "back at rest")
+            verify(Colors.same(pane.background.color, Theme.expressive ? Theme.secondaryContainer : hover), "checked rests on the hover color")
         }
 
         function test_hover_fades() {
             mouseMove(copy, 5, 5)
             wait(Theme.fast / 3)
-            verify(Colors.between(copy.background.color, Theme.subtleRest, Theme.subtleHover))
+            verify(Colors.between(copy.background.color, rest, hover))
         }
 
         function test_size_and_content() {
-            compare(copy.width, 32)
+            compare(copy.width, Theme.expressive ? 28 : 32)
             compare(copy.height, 32)
             verify(sort.width > 60)
             const content = sort.contentItem.children[0]

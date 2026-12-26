@@ -109,7 +109,7 @@ uncover local implementations.
 | Family | What a developer uses | Where to prove it |
 |---|---|---|
 | Text, icons and surfaces | Shared roles, `Icon`, `Fill`, corners, shadows, focus rings and motion | Shell panels and Settings cards. Check accent contrast, clipping, focus and interrupted motion. |
-| Buttons, toolbars and shortcuts | Shared `Button` and command layout. Files keeps its [tool button](../explorer/qml/ToolButton.qml) on Qt Templates. | Files and Start. Move a command into overflow and activate it once. |
+| Buttons, toolbars and shortcuts | Shared `Button` and command layout. Files keeps its [tool button](../common/controls/ToolButton.qml) on Qt Templates. | Files and Start. Move a command into overflow and activate it once. |
 | Switches, sliders and choices | Shared `Switch` and `Slider`. The shell owns `CheckBox`. Settings owns `RadioButton` and the Qt combo box adaptation in `Choice`. | Quick Settings and Settings. Check disabled states, radio exclusivity, refusal, continuous drag and release. |
 | Editing, search and validation | Shared `TextBox` and Qt text editing. Hosts supply validation, search results and protected prompts. | Start, Settings, Files rename and the mock polkit prompt. Try composition, invalid input and cancellation. |
 | Lists, grids and multiple selection | Qt views, shared `ListItem` and `WheelScroll`. Hosts own selection models and custom delegates. | Shell lists and Files [icons](../explorer/qml/IconView.qml) and [details](../explorer/qml/DetailsView.qml). Recycle rows, reorder and switch views with several items selected. |
@@ -512,7 +512,7 @@ the dialog closes. Repeat with an assistive action. Each activation
 must answer only the prompt that received it.
 
 Share overflow layout and command identity across two focus models.
-In Files, [tool buttons](../explorer/qml/ToolButton.qml) take Tab focus.
+In Files, [tool buttons](../common/controls/ToolButton.qml) take Tab focus.
 In [Start](start-menu.md#8-keyboard-and-accessibility), the search field
 keeps focus and the footer tracks and announces a logical selection.
 Move the selected shortcut into overflow and back. Check its announced

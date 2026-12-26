@@ -30,6 +30,7 @@ QtObject {
     function iconFor(path) { return "folder" }
     function isMediaFolder(path) { return path === "/home/ada/Pictures" }
     function refreshRecent() {}
+    function refreshDrives() {}
     signal mounted(string volume, string path, string error)
     signal ejected(string error)
     function eject(device) {}

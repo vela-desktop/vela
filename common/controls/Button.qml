@@ -41,8 +41,16 @@ T.Button {
     // M3's label large is Medium.
     font.weight: expressive ? Font.Medium : Font.Normal
 
-    Keys.onReturnPressed: event => { if (!event.isAutoRepeat && enabled) clicked() }
-    Keys.onEnterPressed: event => { if (!event.isAutoRepeat && enabled) clicked() }
+    function activate(event) {
+        if (event.isAutoRepeat || !enabled)
+            return
+        if (action)
+            action.trigger(control)
+        else
+            clicked()
+    }
+    Keys.onReturnPressed: event => activate(event)
+    Keys.onEnterPressed: event => activate(event)
 
     // Expressive: Material's state layer (Theme.stateHover, statePressed)
     // of the content's color over the fill, so the states read in both

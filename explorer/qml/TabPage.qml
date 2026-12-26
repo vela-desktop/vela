@@ -191,7 +191,17 @@ Item {
     property string renamingPath: ""
     property string retryRenamePath: ""
     property string retryRenameText: ""
-    function copySelection() { if (folder.selectionCount > 0) Ops.copy(folder.selectedPaths()) }
+    readonly property alias copyAction: copyCommand
+    Command {
+        id: copyCommand
+        commandId: "file.copy"
+        text: qsTr("Copy")
+        icon.name: "edit-copy"
+        hint: qsTr("Ctrl+C")
+        tooltip: qsTranslate("CommandBar", "Copy (Ctrl+C)")
+        enabled: page.currentView && page.isFolder && folder.selectionCount > 0
+        onTriggered: Ops.copy(folder.selectedPaths())
+    }
     function cutSelection() { if (folder.selectionCount > 0 && writable) Ops.cut(folder.selectedPaths()) }
     // Resolve the original destination even after navigation. A command
     // can still run there, but may only take the selection of its original
@@ -395,7 +405,7 @@ Item {
         const files = paths.filter(p => !folder.isDirAt(folder.indexOf(p)))
         const entries = [{ iconRow: [
             { key: "file.cut", icon: "edit-cut", get text() { return qsTr("Cut") }, action: () => Ops.cut(paths) },
-            { key: "file.copy", icon: "edit-copy", get text() { return qsTr("Copy") }, action: () => Ops.copy(paths) },
+            copyCommand.menuEntry(() => Ops.copy(paths), () => !!page && paths.length > 0),
             { key: "file.rename", icon: "edit-rename", get text() { return qsTr("Rename") }, enabled: single !== "", action: () => page.renamingPath = single },
             { key: "file.share", icon: "document-share", get text() { return qsTr("Share") }, enabled: files.length > 0, action: () => Ops.share(files) },
             { key: "file.delete", icon: "edit-delete", get text() { return qsTr("Delete") }, action: () => Ops.trash(paths) }
@@ -526,7 +536,10 @@ Item {
             else if (ctrl && shift && ViewKeys.viewModeFor(event.key, event.nativeScanCode) !== "")
                 win.setViewMode(page.location, ViewKeys.viewModeFor(event.key, event.nativeScanCode))
             else if (ctrl && event.key === Qt.Key_A) folder.selectAll()
-            else if (ctrl && event.key === Qt.Key_C) page.copySelection()
+            else if (event.modifiers === Qt.ControlModifier && event.key === Qt.Key_C) {
+                if (!event.isAutoRepeat && page.currentView && !win.inputBlocked)
+                    copyCommand.trigger(keys)
+            }
             else if (ctrl && event.key === Qt.Key_X) page.cutSelection()
             else if (ctrl && event.key === Qt.Key_V) page.paste()
             else if (ctrl && event.key === Qt.Key_Z) Ops.undo()
@@ -663,8 +676,8 @@ Item {
 
         Component { id: homeComponent; HomePage { tab: page } }
         Component { id: thisPcComponent; ThisPcPage { tab: page } }
-        Component { id: detailsComponent; DetailsView { tab: page } }
-        Component { id: iconComponent; IconView { tab: page; mode: page.viewMode } }
+        Component { id: detailsComponent; DetailsView { tab: page; model: folder } }
+        Component { id: iconComponent; IconView { tab: page; model: folder; mode: page.viewMode } }
 
         StatusBar {
             id: statusBar

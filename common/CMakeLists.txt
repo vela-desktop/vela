@@ -178,6 +178,8 @@ set(CONTROLS_QML_FILES
     controls/Chevron.qml
     controls/FocusRing.qml
     controls/Button.qml
+    controls/Command.qml
+    controls/ToolButton.qml
     controls/Switch.qml
     controls/Slider.qml
     controls/TextBox.qml

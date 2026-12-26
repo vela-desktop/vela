@@ -37,7 +37,13 @@ Item {
         Item { visible: !bar.tab.isTrash; width: 4; height: 1 }
 
         ToolButton { visible: !bar.tab.isTrash; icon.name: "edit-cut"; tooltip: qsTr("Cut (Ctrl+X)"); usable: bar.hasSelection && bar.writable; onClicked: bar.tab.cutSelection() }
-        ToolButton { visible: !bar.tab.isTrash; icon.name: "edit-copy"; tooltip: qsTr("Copy (Ctrl+C)"); usable: bar.hasSelection; onClicked: bar.tab.copySelection() }
+        ToolButton {
+            objectName: "command:file.copy"
+            visible: !bar.tab.isTrash
+            action: bar.tab.copyAction
+            text: ""
+            tooltip: bar.tab.copyAction.tooltip
+        }
         ToolButton { visible: !bar.tab.isTrash; icon.name: "edit-paste"; tooltip: qsTr("Paste (Ctrl+V)"); usable: Ops.canPaste && bar.writable; onClicked: bar.tab.paste() }
         ToolButton { visible: !bar.tab.isTrash; icon.name: "edit-rename"; tooltip: qsTr("Rename (F2)"); usable: bar.tab.model && bar.tab.model.selectionCount === 1 && bar.writable; onClicked: bar.tab.renameSelection() }
         ToolButton {
