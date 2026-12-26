@@ -374,6 +374,8 @@ Window {
         value: root.screen ? root.screen.name : ""
     }
 
+    LoggingCategory { id: panelLog; name: "vela.shell.panels"; defaultLogLevel: LoggingCategory.Info }
+
     function open() {
         // A second Super can reopen the menu while it is still closing: it
         // turns back from where it is, as it was.
@@ -393,6 +395,7 @@ Window {
         visible = true
         Shell.startMenuOpen = true
         motion.open()
+        console.debug(panelLog, "Start entrance opacity", motion.opacity)
         search.forceActiveFocus()
         Effects.setBlur(root, [motion.visibleArea], root.blurRadius)
     }

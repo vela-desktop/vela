@@ -870,7 +870,7 @@ switches and 44 inline choices in card trailing slots. The migration
 uses [SwitchRow](../settings/qml/SwitchRow.qml) and
 [ChoiceRow](../settings/qml/ChoiceRow.qml) on six pages. Accessibility,
 Bluetooth, Mouse, Power, Taskbar and Touchpad together use 37 rows.
-The counts after the migration are 137 imports in 145 files, 22 inline
+The counts after the migration are 137 imports in 148 files, 22 inline
 switches and 31 inline choices including the row implementations. The six pages use
 23 switch rows and 14 choice rows.
 

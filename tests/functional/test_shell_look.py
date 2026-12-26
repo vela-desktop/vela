@@ -47,6 +47,20 @@ class PanelGraphics(test_shell.RealShell):
     KEPT = 10 # panelGraphicsKept in shell/src/main.cpp
     NC = "vela-notification-center"
 
+    def test_start_first_sample(self):
+        # The layer can be present while all its content is transparent.
+        # Inspect the value set by open() before the animation advances.
+        for _ in range(2):
+            offset = len(self.vela.log_text())
+            self.vela.input("key", "super")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-start-menu"), what="Start mapped")
+            openings = re.findall(r"Start entrance opacity ([0-9.e+-]+)", self.vela.log_text()[offset:])
+            self.assertEqual(len(openings), 1)
+            self.assertGreater(float(openings[0]), 0)
+            self.assertLess(float(openings[0]), 1)
+            self.vela.input("sleep", 400, "key", "Escape")
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-start-menu"), what="Start closed")
+
     def released(self, offset):
         return self.vela.log_text()[offset:].count(f"{self.NC} released its graphics")
 
