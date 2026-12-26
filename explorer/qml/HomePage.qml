@@ -63,29 +63,25 @@ Flickable {
             font.pixelSize: Theme.fontCaption + 1
             elide: Text.ElideMiddle
         }
-        MouseArea {
+        OpenArea {
             id: rowMouse
             anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onDoubleClicked: Ops.open([row.modelData.path])
-            onClicked: mouse => {
-                if (mouse.button === Qt.RightButton) {
-                    const p = mapToItem(null, mouse.x, mouse.y)
-                    const path = row.modelData.path
-                    const favorite = Places.isFavorite(path)
-                    page.tab.menus.open([
-                        { key: "file.open", text: qsTr("&Open"), icon: "document-open", action: () => Ops.open([path]) },
-                        { key: "file.location", text: qsTr("Open file &location"), icon: "folder-open-symbolic", action: () => page.tab.navigate(row.modelData.location, path) },
-                        { separator: true },
-                        favorite
-                            ? { key: "file.favorite", text: qsTr("Remove from &Favorites"), icon: "starred-symbolic", action: () => Places.setFavorite(path, false) }
-                            : { key: "file.favorite", text: qsTr("Add to &Favorites"), icon: "starred-symbolic", action: () => Places.setFavorite(path, true) },
-                        { key: "file.share", text: qsTr("&Share"), icon: "document-share", action: () => Ops.share([path]) },
-                        { key: "file.copyPath", text: qsTr("Copy as &path"), icon: "edit-copy-path", action: () => Ops.copyAsPath([path]) },
-                        { key: "file.properties", text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([path]) }
-                    ], p.x, p.y)
-                }
+            itemKey: row.modelData.path
+            onActivated: Ops.open([row.modelData.path])
+            onContextRequested: p => {
+                const path = row.modelData.path
+                const favorite = Places.isFavorite(path)
+                page.tab.menus.open([
+                    { key: "file.open", text: qsTr("&Open"), icon: "document-open", action: () => Ops.open([path]) },
+                    { key: "file.location", text: qsTr("Open file &location"), icon: "folder-open-symbolic", action: () => page.tab.navigate(row.modelData.location, path) },
+                    { separator: true },
+                    favorite
+                        ? { key: "file.favorite", text: qsTr("Remove from &Favorites"), icon: "starred-symbolic", action: () => Places.setFavorite(path, false) }
+                        : { key: "file.favorite", text: qsTr("Add to &Favorites"), icon: "starred-symbolic", action: () => Places.setFavorite(path, true) },
+                    { key: "file.share", text: qsTr("&Share"), icon: "document-share", action: () => Ops.share([path]) },
+                    { key: "file.copyPath", text: qsTr("Copy as &path"), icon: "edit-copy-path", action: () => Ops.copyAsPath([path]) },
+                    { key: "file.properties", text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([path]) }
+                ], p.x, p.y)
             }
         }
     }
@@ -142,25 +138,21 @@ Flickable {
                             font.pixelSize: Theme.fontCaption
                         }
                     }
-                    MouseArea {
+                    OpenArea {
                         id: tileMouse
                         anchors.fill: parent
-                        hoverEnabled: true
+                        itemKey: tile.modelData.path
                         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
-                        onDoubleClicked: page.tab.navigate(tile.modelData.path)
-                        onClicked: mouse => {
-                            if (mouse.button === Qt.MiddleButton) {
-                                page.tab.openInNewTab(tile.modelData.path)
-                            } else if (mouse.button === Qt.RightButton) {
-                                const p = mapToItem(null, mouse.x, mouse.y)
-                                page.tab.menus.open([
-                                    { text: qsTr("&Open"), icon: "document-open", action: () => page.tab.navigate(tile.modelData.path) },
-                                    { text: qsTr("Open in new &tab"), icon: "tab-new", action: () => page.tab.openInNewTab(tile.modelData.path) },
-                                    { separator: true },
-                                    { text: qsTr("&Unpin from Quick access"), icon: "window-unpin", action: () => Places.unpin(tile.modelData.path) },
-                                    { text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([tile.modelData.path]) }
-                                ], p.x, p.y)
-                            }
+                        onMiddleClicked: page.tab.openInNewTab(tile.modelData.path)
+                        onActivated: page.tab.navigate(tile.modelData.path)
+                        onContextRequested: p => {
+                            page.tab.menus.open([
+                                { text: qsTr("&Open"), icon: "document-open", action: () => page.tab.navigate(tile.modelData.path) },
+                                { text: qsTr("Open in new &tab"), icon: "tab-new", action: () => page.tab.openInNewTab(tile.modelData.path) },
+                                { separator: true },
+                                { text: qsTr("&Unpin from Quick access"), icon: "window-unpin", action: () => Places.unpin(tile.modelData.path) },
+                                { text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([tile.modelData.path]) }
+                            ], p.x, p.y)
                         }
                     }
                     DropArea {

@@ -15,11 +15,12 @@ QtObject {
         { icon: "folder-pictures", name: "Pictures", path: "/home/ada/Pictures" }
     ]
     property var drives: [
-        { icon: "drive-harddisk", name: "Local Disk", path: "/", volume: "", mounted: true, removable: false, device: "" },
-        { icon: "drive-removable-media", name: "USB", path: "", volume: "usb-1", mounted: false, removable: true, device: "/dev/sdb1" }
+        { icon: "drive-harddisk", name: "Local Disk", path: "/", volume: "", mounted: true, removable: false, device: "", total: 1024, free: 500 },
+        { icon: "drive-removable-media", name: "USB", path: "", volume: "usb-1", mounted: false, removable: true, device: "/dev/sdb1", total: 512 }
     ]
     property var pinned: ["/home/ada/Documents", "/home/ada/Pictures"]
     property var recent: []
+    property var favorites: []
 
     function isPinned(path) { return pinned.indexOf(path) >= 0 }
     function pin(path) { pinned = pinned.concat([path]) }
@@ -29,5 +30,6 @@ QtObject {
     function iconFor(path) { return "folder" }
     function isMediaFolder(path) { return path === "/home/ada/Pictures" }
     function refreshRecent() {}
+    function refreshDrives() {}
     function eject(device) {}
 }

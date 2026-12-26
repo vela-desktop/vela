@@ -22,6 +22,8 @@ Item {
         id: tab
         property string location: "/home/ada/Documents/Notes"
         property bool isFolder: true
+        property string mountingVolume: ""
+        property var newTabMounts: []
         property bool canGoBack: true
         property bool canGoForward: false
         property bool canGoUp: true
@@ -66,6 +68,8 @@ Item {
     SignalSpy { id: volume; target: pane; signalName: "openVolume" }
     SignalSpy { id: volumeNewTab; target: pane; signalName: "openVolumeInNewTab" }
     SignalSpy { id: menu; target: pane; signalName: "contextMenu" }
+    Component { id: homePage; HomePage {} }
+    Component { id: pcPage; ThisPcPage {} }
 
     TestCase {
         name: "FilesNavigation"
@@ -138,6 +142,57 @@ Item {
             compare(volumeNewTab.count, 1)
             compare(volumeNewTab.signalArguments[0][0], "usb-1")
             compare(newTab.count, 0)
+        }
+
+        function test_hold_a_place() {
+            const docs = place("/home/ada/Documents")
+            const f = touchEvent(docs)
+            f.press(0, docs, 60, 16).commit()
+            wait(600)
+            compare(menu.count, 0)
+            f.release(0, docs, 60, 16).commit()
+            compare(menu.count, 1)
+            compare(navigated.count, 0)
+            wait(30)
+            f.press(0, docs, 60, 16).commit()
+            f.release(0, docs, 60, 16).commit()
+            compare(navigated.count, 1)
+        }
+
+        function openArea(item, key) {
+            if (item.itemKey === key)
+                return item
+            for (const child of item.children) {
+                const match = openArea(child, key)
+                if (match)
+                    return match
+            }
+            return null
+        }
+        function test_touch_open_data() {
+            return [{tag: "pinned", page: homePage, key: "/home/ada/Documents"},
+                    {tag: "drive", page: pcPage, key: "/"}]
+        }
+        function test_touch_open(row) {
+            const page = createTemporaryObject(row.page, root, {tab: tab, width: 900, height: 600})
+            verify(page)
+            const item = openArea(page.contentItem, row.key)
+            verify(item)
+            waitForRendering(page)
+            const f = touchEvent(item)
+            f.press(0, item, 44, 30).commit()
+            wait(600)
+            compare(tab.menus.opened, [])
+            f.release(0, item, 44, 30).commit()
+            compare(tab.menus.opened.length, 1)
+            compare(tab.asked, [])
+            for (let i = 0; i < 2; ++i) {
+                wait(40)
+                f.press(0, item, 44, 30).commit()
+                compare(tab.asked, [])
+                f.release(0, item, 44, 30).commit()
+            }
+            compare(tab.asked, ["navigate " + row.key])
         }
 
         function test_context_menu_pins() {

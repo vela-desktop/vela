@@ -81,14 +81,17 @@ Flickable {
         }
         MouseArea {
             id: mouse
+            TouchPress { id: touch }
             anchors.fill: parent
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
             onClicked: mouse => {
+                if (touch.touching && touch.moved)
+                    return
                 if (mouse.button === Qt.MiddleButton) {
                     if (entry.volume !== "") pane.openVolumeInNewTab(entry.volume)
                     else pane.openInNewTab(entry.location)
-                } else if (mouse.button === Qt.RightButton) {
+                } else if (mouse.button === Qt.RightButton || touch.held()) {
                     const p = entry.mapToItem(null, mouse.x, mouse.y)
                     pane.contextMenu(pane.entryMenu(entry), p.x, p.y)
                 } else if (entry.volume !== "") {
