@@ -27,12 +27,9 @@ struct vela_touch_finger {
     int32_t seat_id; // unique on the seat: two devices may use the same ids
     double lx, ly; // where it is, in the layout
     // On wl_touch (§5.3). touch.c keeps there its surface's origin in the
-    // layout, and its density, for later motion; and, when known, that
-    // origin's offset from its window's node, which may move meanwhile.
+    // layout and its density, updated for later motion.
     bool native;
     double origin_x, origin_y, density;
-    bool root_known;
-    double root_dx, root_dy;
     // Reaches nobody any more: cancelled, or its sequence taken back. It is
     // still tracked until it lifts.
     bool ignored;
@@ -66,7 +63,11 @@ struct vela_touch_ops {
     void *data;
     // What is under a finger at touch down (§5.3). `constrained`: the surface
     // there holds a pointer constraint (a game, §5.6).
-    enum vela_touch_route (*route_at)(void *data, double lx, double ly, bool *constrained);
+    enum vela_touch_route (*route_at)(
+        void *data, struct vela_touch_sequence *sequence, double lx, double ly, bool *constrained);
+    // The target may have disappeared or been covered since touch down.
+    // Scrolling also requires the pointer to still focus that target.
+    bool (*same_target)(void *data, const struct vela_touch_sequence *sequence, double lx, double ly, bool scroll);
     bool (*locked)(void *data);
     // A finger of any device that is down has this seat id.
     bool (*seat_id_live)(void *data, int32_t seat_id);

@@ -23,6 +23,7 @@
 #include "scene/surface.h"
 #include "server.h"
 #include "shell.h"
+#include "snap.h"
 #include "custom.h"
 #include "super_numbers.h"
 #include "test_input.h"
@@ -325,9 +326,9 @@ void vela_input_reload(struct vela_input *input)
     load_super_numbers(input, &settings);
     load_keyboard_choices(input, &settings);
     load_custom_shortcuts(input);
+    vela_touch_reload(input->touch, &settings);
     vela_config_finish(&settings);
     load_pointer_settings(input);
-    vela_touch_reload(input->touch);
 }
 
 bool vela_input_has_touchpad(const struct vela_input *input)
@@ -611,7 +612,7 @@ void vela_input_release_constraint(struct vela_input *input, struct wlr_surface 
 
 // Relative mouse motion: false if the pointer is locked; if confined, the
 // motion stops at the region's edge.
-static bool constrain_motion(struct vela_input *input, double *dx, double *dy)
+bool vela_input_constrain_motion(struct vela_input *input, double *dx, double *dy)
 {
     struct wlr_seat *seat = input->server->seat;
     struct wlr_pointer_constraint_v1 *constraint = input->active_constraint;
@@ -681,7 +682,7 @@ static void handle_motion(struct wl_listener *listener, void *data)
         event->unaccel_dy);
     double dx = event->delta_x;
     double dy = event->delta_y;
-    if (!constrain_motion(input, &dx, &dy)) {
+    if (!vela_input_constrain_motion(input, &dx, &dy)) {
         return; // pointer locked by the app
     }
     wlr_cursor_move(server->cursor, &event->pointer->base, dx, dy);
@@ -716,7 +717,7 @@ static void handle_motion_absolute(struct wl_listener *listener, void *data)
     wlr_cursor_absolute_to_layout_coords(server->cursor, &event->pointer->base, x, y, &lx, &ly);
     double dx = lx - server->cursor->x;
     double dy = ly - server->cursor->y;
-    if (!constrain_motion(input, &dx, &dy)) {
+    if (!vela_input_constrain_motion(input, &dx, &dy)) {
         return;
     }
     wlr_cursor_move(server->cursor, &event->pointer->base, dx, dy);
@@ -916,6 +917,32 @@ static void handle_request_set_primary_selection(struct wl_listener *listener, v
     wlr_seat_set_primary_selection(input->server->seat, event->source, event->serial);
 }
 
+// A point survives minimizing its window (the client still gets the up).
+// It must no longer let that client start a new grab. Check the ancestors
+// too: a popup or subsurface can remain mapped on a hidden desktop.
+static const struct vela_owner *touch_origin(struct vela_server *server, struct wlr_surface *surface)
+{
+    struct wlr_surface *root = surface && surface->mapped ? wlr_surface_get_root_surface(surface) : NULL;
+    const struct vela_node *node = root ? vela_scene_surface_node(server->scene, root) : NULL;
+    const struct vela_owner *owner = NULL;
+    while (node) {
+        if (!node->enabled || node->ignores_input) {
+            return NULL;
+        }
+        if (!owner && node->data) {
+            owner = node->data;
+        }
+        node = node->parent ? &node->parent->node : NULL;
+    }
+    if (owner && owner->kind == VELA_OWNER_VIEW) {
+        const struct vela_view *view = (const struct vela_view *)owner;
+        if (!view->mapped || view->minimized || !vela_view_on_current_workspace(view)) {
+            return NULL;
+        }
+    }
+    return owner;
+}
+
 // Dragging between apps: accepted only from whoever really holds the button,
 // or the finger, on its own surface (the press's serial).
 static void handle_request_start_drag(struct wl_listener *listener, void *data)
@@ -931,7 +958,8 @@ static void handle_request_start_drag(struct wl_listener *listener, void *data)
     } else if (wlr_seat_validate_pointer_grab_serial(seat, event->origin, event->serial)) {
         wlr_seat_start_pointer_drag(seat, event->drag, event->serial);
         return;
-    } else if (wlr_seat_validate_touch_grab_serial(seat, event->origin, event->serial, &point)) {
+    } else if ((point = vela_touch_serial_point(seat, event->drag->seat_client, event->serial))
+        && point->surface == event->origin && touch_origin(input->server, point->surface)) {
         // Started by a finger on a wl_touch app (docs/touch.md §5.3).
         wlr_seat_start_touch_drag(seat, event->drag, event->serial, point);
         return;
@@ -974,6 +1002,27 @@ static struct wl_client *active_popup_grab_client(struct vela_server *server)
     return NULL;
 }
 
+void vela_input_cancel_drag(struct vela_input *input)
+{
+    struct wlr_seat *seat = input->server->seat;
+    struct wlr_drag *drag = seat->drag;
+    if (!drag || drag->cancelling) {
+        return;
+    }
+    // Ending the grab alone leaves the source waiting until some other
+    // drag starts. Cancelling its source also ends the grabs and destroys
+    // the drag. A completed drop, though, can still be transferring data.
+    if (drag->source && !drag->dropped) {
+        wlr_data_source_destroy(drag->source);
+        return;
+    }
+    switch (drag->grab_type) {
+    case WLR_DRAG_GRAB_KEYBOARD_POINTER: wlr_seat_pointer_end_grab(seat); break;
+    case WLR_DRAG_GRAB_KEYBOARD_TOUCH: wlr_seat_touch_end_grab(seat); break;
+    case WLR_DRAG_GRAB_KEYBOARD: wlr_seat_keyboard_end_grab(seat); break;
+    }
+}
+
 void vela_input_end_grabs(struct vela_input *input, bool include_drag)
 {
     struct wlr_seat *seat = input->server->seat;
@@ -988,11 +1037,7 @@ void vela_input_end_grabs(struct vela_input *input, bool include_drag)
         // Callers passing include_drag=true (lock, privileged focus) manage
         // focus themselves; suppress handle_drag_destroy's refocus callback.
         input->drag_refocus = false;
-        switch (seat->drag->grab_type) {
-        case WLR_DRAG_GRAB_KEYBOARD_POINTER: wlr_seat_pointer_end_grab(seat); break;
-        case WLR_DRAG_GRAB_KEYBOARD_TOUCH: wlr_seat_touch_end_grab(seat); break;
-        case WLR_DRAG_GRAB_KEYBOARD: wlr_seat_keyboard_end_grab(seat); break;
-        }
+        vela_input_cancel_drag(input);
     }
     if (!seat->drag) {
         if (wlr_seat_pointer_has_grab(seat)) {
@@ -1034,6 +1079,18 @@ static bool popup_grab_authorized(struct vela_server *server, struct wl_client *
     }
     if (ptr && ptr->resource && wl_resource_get_client(ptr->resource) == grab_client) {
         return true;
+    }
+    // A layer surface need not take keyboard focus to open a menu from
+    // a touch. Only a live point on the requesting client counts.
+    struct wlr_touch_point *point;
+    wl_list_for_each(point, &seat->touch_state.touch_points, link)
+    {
+        if (point->client && point->client->client == grab_client) {
+            const struct vela_owner *owner = touch_origin(server, point->surface);
+            if (owner && owner->kind == VELA_OWNER_LAYER) {
+                return true;
+            }
+        }
     }
     return false;
 }
@@ -1237,6 +1294,7 @@ static void handle_drag_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, drag_destroy);
     vela_unlisten(&input->drag_destroy);
+    vela_unlisten(&input->drag_point_destroy);
     if (input->drag_refocus) {
         input->drag_refocus = false;
         struct vela_server *server = input->server;
@@ -1249,15 +1307,32 @@ static void handle_drag_destroy(struct wl_listener *listener, void *data)
     }
 }
 
+static void handle_drag_point_destroy(struct wl_listener *listener, void *data)
+{
+    struct vela_input *input = wl_container_of(listener, input, drag_point_destroy);
+    vela_unlisten(&input->drag_point_destroy);
+    // A client leaving mid-drag can take its point with it. With an
+    // app-local drag there is no data source to end the grab for us.
+    vela_input_cancel_drag(input);
+}
+
 static void handle_start_drag(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, start_drag);
     struct wlr_drag *drag = data;
-    // From here the drag drives the pointer.
-    memset(&input->implicit_grab, 0, sizeof(input->implicit_grab));
+    // A native touch drag leaves a simultaneous mouse press with its app.
+    if (drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_POINTER) {
+        memset(&input->implicit_grab, 0, sizeof(input->implicit_grab));
+    }
     input->drag_refocus = false;
     vela_unlisten(&input->drag_destroy);
     vela_listen(&drag->events.destroy, &input->drag_destroy, handle_drag_destroy);
+    if (drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH) {
+        struct wlr_touch_point *point = wlr_seat_touch_get_point(input->server->seat, drag->grab_touch_id);
+        if (point) {
+            vela_listen(&point->events.destroy, &input->drag_point_destroy, handle_drag_point_destroy);
+        }
+    }
     if (!drag->icon) {
         return;
     }
@@ -1419,6 +1494,7 @@ struct vela_input *vela_input_create(struct vela_server *server)
     vela_listen(&seat->events.request_start_drag, &input->request_start_drag, handle_request_start_drag);
     vela_listen(&seat->events.start_drag, &input->start_drag, handle_start_drag);
     wl_list_init(&input->drag_destroy.link);
+    wl_list_init(&input->drag_point_destroy.link);
     vela_listen(&seat->events.pointer_grab_begin, &input->pointer_grab_begin, handle_pointer_grab_begin);
     vela_listen(&seat->events.keyboard_grab_begin, &input->keyboard_grab_begin, handle_keyboard_grab_begin);
     vela_listen(&seat->events.touch_grab_begin, &input->touch_grab_begin, handle_touch_grab_begin);
@@ -1479,6 +1555,7 @@ void vela_input_destroy(struct vela_input *input)
 #endif
     drag_icon_destroy(input->drag_icon);
     vela_unlisten(&input->drag_destroy);
+    vela_unlisten(&input->drag_point_destroy);
     if (input->cancel_grab_idle) {
         wl_event_source_remove(input->cancel_grab_idle);
         input->cancel_grab_idle = NULL;
@@ -1571,6 +1648,7 @@ void vela_input_hide_cursor(struct vela_input *input)
 {
     if (!input->cursor_hidden) {
         input->cursor_hidden = true;
+        vela_snap_hover_maximize(input->server, NULL);
         wlr_cursor_unset_image(input->server->cursor);
     }
 }
@@ -1590,7 +1668,7 @@ void vela_input_show_cursor(struct vela_input *input)
     // (no enter comes then). A pointer at rest is also sent in again, so
     // that the app under it now sets its own.
     wlr_cursor_set_surface(server->cursor, input->app_cursor, input->app_cursor_x, input->app_cursor_y);
-    if (server->seat->pointer_state.button_count == 0 && !server->seat->drag) {
+    if (server->seat->pointer_state.button_count == 0 && !server->seat->drag && !input->active_constraint) {
         wlr_seat_pointer_clear_focus(server->seat);
         vela_interact_motion(server, (uint32_t)(vela_now_ns() / VELA_NS_PER_MS));
         wlr_seat_pointer_notify_frame(server->seat);

@@ -22,6 +22,7 @@
 struct vela_server;
 struct vela_view;
 struct wlr_input_device;
+struct wlr_seat;
 struct wlr_seat_client;
 
 struct vela_touch;
@@ -38,17 +39,24 @@ void vela_touch_add_device(struct vela_touch *touch, struct wlr_input_device *de
 bool vela_touch_has_touchscreen(const struct vela_touch *touch);
 
 // vela.conf was read again: the settings and the mapping.
-void vela_touch_reload(struct vela_touch *touch);
+void vela_touch_reload(struct vela_touch *touch, const struct vela_config *config);
 
 // The screen locks: every sequence in progress ends without reaching
 // anybody (invariant 4).
 void vela_touch_cancel_all(struct vela_touch *touch);
+// End the current two-finger scroll before changing pointer focus.
+void vela_touch_end_scroll(struct vela_touch *touch, uint32_t time_msec);
 
 // The pointer's owner (invariant 3), for the mouse and the touchpad: false
 // if their button or motion must be ignored because a finger or the pen
 // holds the pointer.
 bool vela_touch_admit_mouse_button(struct vela_touch *touch, uint32_t button, bool pressed);
 bool vela_touch_admit_mouse_motion(struct vela_touch *touch);
+
+// The live point that started the seat's current implicit touch grab.
+struct wlr_touch_point *vela_touch_serial_point(struct wlr_seat *seat, struct wlr_seat_client *client, uint32_t serial);
+// The active touch behind an app's window-menu, move or resize request.
+struct wlr_touch_point *vela_touch_grab_point(struct vela_view *view, struct wlr_seat_client *client, uint32_t serial);
 
 // An app with its own title bar asks to move or resize its window (`mode`:
 // enum vela_cursor_mode) with `serial` from a touch down: if it is the only

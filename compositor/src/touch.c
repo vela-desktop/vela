@@ -7,6 +7,7 @@
 
 #include "alloc/alloc.h"
 #include "config.h"
+#include "decoration.h"
 #include "focus.h"
 #include "geometry.h"
 #include "input.h"
@@ -34,6 +35,7 @@
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_tablet_tool.h>
 #include <wlr/types/wlr_touch.h>
 #include <wlr/util/log.h>
@@ -41,12 +43,24 @@
 #include <wlr/xwayland.h>
 #endif
 
+_Static_assert(VELA_POINTER_OWNER_BUTTONS >= WLR_POINTER_BUTTONS_CAP, "track every button the seat can hold");
+
+// Where a deferred press started. A title button or border belongs to
+// the decorated window even when another surface is visible below it.
+struct touch_destination {
+    struct wlr_surface *surface;
+    enum vela_decoration_part part;
+    uint32_t edges;
+    bool decoration;
+};
+
 struct vela_touch_device {
     struct wl_list link; // vela_touch.devices
     struct vela_touch *touch;
     struct wlr_input_device *wlr;
     bool builtin;
     bool tablet; // a pen, not a touchscreen
+    bool mapping_known;
     struct wlr_output *output; // the output it is mapped to; NULL: its input is ignored
     struct wlr_box output_box; // that output's place when mapped, to see it change
     enum wl_output_transform output_transform;
@@ -56,10 +70,14 @@ struct vela_touch_device {
     // Touchscreen: the sequence in progress (§5.3), and its press timer.
     struct vela_touch_sequence sequence;
     struct wl_event_source *press_timer;
+    struct touch_destination destination;
+    struct wl_listener target_unmap;
 
     // Pen (§5.4).
     struct vela_touch_pen pen;
-    double pen_x, pen_y; // the tool's position, 0-1
+    double pen_x, pen_y; // the tool's position in this output transform, 0-1
+    uint32_t pen_axes;
+    bool tip_down; // physical, even for a rejected or interrupted stroke
 };
 
 struct vela_touch {
@@ -135,6 +153,21 @@ static void op_pointer_motion(void *data, enum vela_pointer_source source, doubl
 {
     struct vela_touch *touch = data;
     struct vela_server *server = touch->server;
+    if (server->input->active_constraint) {
+        if (source == VELA_POINTER_SOURCE_FINGER && !server->seat->pointer_state.button_count && !server->seat->drag) {
+            // Touching another window can unbind the old constraint. Apply
+            // its cursor hint before computing the new absolute motion.
+            struct vela_hit hit = vela_scene_at(server->scene, lx, ly);
+            vela_input_release_constraint_if_other(server->input, hit.surface);
+        }
+        double dx = lx - server->cursor->x;
+        double dy = ly - server->cursor->y;
+        if (!vela_input_constrain_motion(server->input, &dx, &dy)) {
+            return;
+        }
+        lx = server->cursor->x + dx;
+        ly = server->cursor->y + dy;
+    }
     wlr_cursor_warp_closest(server->cursor, NULL, lx, ly);
     server->interaction->touch = source == VELA_POINTER_SOURCE_FINGER;
     vela_interact_motion(server, time_msec);
@@ -156,8 +189,11 @@ static void op_pointer_button(
         .state = pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED,
     };
     interaction->touch = source == VELA_POINTER_SOURCE_FINGER;
-    interaction->touch_double_tap_ms = touch->core.settings.double_tap_ms;
-    interaction->touch_tolerance = touch->core.settings.tolerance;
+    if (interaction->touch && touch->core.pointer_sequence) {
+        const struct vela_touch_settings *settings = &touch->core.pointer_sequence->settings;
+        interaction->touch_double_tap_ms = settings->double_tap_ms;
+        interaction->touch_tolerance = settings->tolerance;
+    }
     vela_interact_button(server, &event);
     interaction->touch = false;
     wlr_seat_pointer_notify_frame(server->seat);
@@ -276,6 +312,23 @@ static void ring_create(struct vela_touch *touch)
     vela_node_set_enabled(&touch->ring->node, false);
 }
 
+static void ring_destroy(struct vela_touch *touch)
+{
+    if (!touch->ring) {
+        return;
+    }
+    // Destroying a scene tree detaches its children. Each node is ours.
+    vela_node_destroy(&touch->ring_fill_rect->node);
+    vela_node_destroy(&touch->ring_fill->node);
+    vela_node_destroy(&touch->ring_track_rect->node);
+    vela_node_destroy(&touch->ring->node);
+    touch->ring_fill_rect = NULL;
+    touch->ring_fill = NULL;
+    touch->ring_track_rect = NULL;
+    touch->ring = NULL;
+    touch->ring_device = NULL;
+}
+
 // `progress` 0 to 1: the fill grows from the center until it covers the
 // track.
 static void ring_layout(struct vela_touch *touch, double progress)
@@ -347,6 +400,11 @@ static void op_schedule(void *data, struct vela_touch_sequence *sequence)
 {
     struct vela_touch_device *device = wl_container_of(sequence, device, sequence);
     (void)data;
+    if (!sequence->active || sequence->pointer_refused || sequence->press.state == VELA_TOUCH_PRESS_PRESSED) {
+        // After a press the pointer's own implicit grab tracks the surface.
+        vela_unlisten(&device->target_unmap);
+        device->destination = (struct touch_destination) { 0 };
+    }
     ring_sync(device);
     uint32_t when = 0;
     if (!vela_touch_sequence_deadline(sequence, &when)) {
@@ -378,22 +436,67 @@ static bool surface_is_x11(struct wlr_surface *surface)
 #endif
 }
 
-static enum vela_touch_route op_route_at(void *data, double lx, double ly, bool *constrained)
+static struct touch_destination destination_at(
+    struct vela_server *server, const struct vela_hit *hit, double lx, double ly)
+{
+    struct touch_destination dest = { .surface = hit->surface };
+    struct vela_view *view = vela_interact_touch_decoration(server, hit, lx, ly, &dest.edges);
+    if (view) {
+        dest.decoration = true;
+        dest.surface = vela_view_surface(view);
+        if (!dest.edges) {
+            dest.part = vela_decoration_part_at(view->decoration, lx, ly);
+        }
+    }
+    return dest;
+}
+
+static void handle_target_unmap(struct wl_listener *listener, void *data)
+{
+    struct vela_touch_device *device = wl_container_of(listener, device, target_unmap);
+    vela_touch_sequence_take_back(&device->touch->core, &device->sequence, now_msec());
+}
+
+static bool op_same_target(void *data, const struct vela_touch_sequence *sequence, double lx, double ly, bool scroll)
+{
+    struct vela_touch *touch = data;
+    const struct vela_touch_device *device = wl_container_of(sequence, device, sequence);
+    const struct touch_destination *down = &device->destination;
+    if (scroll && (!down->surface || down->surface != touch->server->seat->pointer_state.focused_surface)) {
+        return false;
+    }
+    struct vela_hit hit = vela_scene_at(touch->server->scene, lx, ly);
+    struct touch_destination here = destination_at(touch->server, &hit, lx, ly);
+    return down->surface == here.surface && down->decoration == here.decoration && down->part == here.part
+        && down->edges == here.edges;
+}
+
+static enum vela_touch_route op_route_at(
+    void *data, struct vela_touch_sequence *sequence, double lx, double ly, bool *constrained)
 {
     struct vela_touch *touch = data;
     struct vela_server *server = touch->server;
     struct vela_hit *hit = &touch->hit;
     *hit = vela_scene_at(server->scene, lx, ly);
+    struct touch_destination dest = destination_at(server, hit, lx, ly);
     struct vela_touch_target target = {
         .surface = hit->surface != NULL,
-        .decoration = vela_interact_touch_owned(server, lx, ly),
+        .decoration = dest.decoration,
         .x11 = hit->surface && surface_is_x11(hit->surface),
         .accepts_touch = hit->surface && wlr_surface_accepts_touch(hit->surface, server->seat),
     };
     *constrained = hit->surface
         && wlr_pointer_constraints_v1_constraint_for_surface(
             server->input->pointer_constraints, hit->surface, server->seat);
-    return vela_touch_route(&target);
+    enum vela_touch_route route = vela_touch_route(&target);
+    if (route != VELA_TOUCH_ROUTE_NATIVE && sequence->down == 1) {
+        struct vela_touch_device *device = wl_container_of(sequence, device, sequence);
+        device->destination = dest;
+        if (dest.surface) {
+            vela_listen(&dest.surface->events.unmap, &device->target_unmap, handle_target_unmap);
+        }
+    }
+    return route;
 }
 
 // A touch down on a window activates it, like a click (§5.3); on a panel
@@ -423,15 +526,24 @@ static void focus_touched(struct vela_touch *touch, const struct vela_hit *hit)
 
 // ----------------------------------------------------------- native touch --
 
-// Where the window of `surface` (its root's node) is in the layout now.
-static bool root_coords(struct vela_touch *touch, struct wlr_surface *surface, double *lx, double *ly)
+// A child can move relative to its window while the finger stays on it.
+// The offsets are in surface units, the root node is in layout units.
+static void surface_origin(struct vela_touch *touch, struct vela_touch_finger *finger, struct wlr_surface *surface)
 {
-    const struct vela_node *node = vela_scene_surface_node(touch->server->scene, wlr_surface_get_root_surface(surface));
-    if (!node) {
-        return false;
+    double dx = 0.0, dy = 0.0;
+    struct wlr_subsurface *sub;
+    while (surface && (sub = wlr_subsurface_try_from_wlr_surface(surface))) {
+        dx += sub->current.x;
+        dy += sub->current.y;
+        surface = sub->parent;
     }
-    vela_node_coords(node, lx, ly);
-    return true;
+    const struct vela_node *node = surface ? vela_scene_surface_node(touch->server->scene, surface) : NULL;
+    if (node) {
+        finger->density = vela_surface_density(surface);
+        vela_node_coords(node, &finger->origin_x, &finger->origin_y);
+        finger->origin_x += dx / finger->density;
+        finger->origin_y += dy / finger->density;
+    }
 }
 
 static void op_native_down(void *data, struct vela_touch_finger *finger, uint32_t time_msec)
@@ -442,15 +554,13 @@ static void op_native_down(void *data, struct vela_touch_finger *finger, uint32_
     finger->density = vela_surface_density(hit->surface);
     finger->origin_x = finger->lx - hit->sx / finger->density;
     finger->origin_y = finger->ly - hit->sy / finger->density;
-    // The surface's place in its window, to follow the window if it moves
-    // while the finger is down.
-    double root_x = 0.0;
-    double root_y = 0.0;
-    finger->root_known = root_coords(touch, hit->surface, &root_x, &root_y);
-    finger->root_dx = finger->origin_x - root_x;
-    finger->root_dy = finger->origin_y - root_y;
-    focus_touched(touch, hit);
-    wlr_seat_touch_notify_down(server->seat, hit->surface, time_msec, finger->seat_id, hit->sx, hit->sy);
+    // A popup grab gets first refusal. Focusing the window underneath it
+    // first would dismiss the popup and also deliver the same touch there.
+    if (wlr_seat_touch_notify_down(server->seat, hit->surface, time_msec, finger->seat_id, hit->sx, hit->sy)) {
+        focus_touched(touch, hit);
+    } else {
+        finger->ignored = true;
+    }
 }
 
 static void op_native_motion(void *data, struct vela_touch_finger *finger, uint32_t time_msec)
@@ -458,13 +568,15 @@ static void op_native_motion(void *data, struct vela_touch_finger *finger, uint3
     struct vela_touch *touch = data;
     struct vela_server *server = touch->server;
     struct wlr_seat *seat = server->seat;
-    if (!wlr_seat_touch_get_point(seat, finger->seat_id)) {
+    struct wlr_touch_point *point = wlr_seat_touch_get_point(seat, finger->seat_id);
+    if (!point) {
         finger->ignored = true; // its surface went away
         return;
     }
     // A drag and drop the finger started: what is under it gets the drop
     // offer, as under the pointer.
-    if (wlr_seat_touch_has_grab(seat) && seat->drag) {
+    if (seat->drag && seat->drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH
+        && seat->drag->grab_touch_id == finger->seat_id) {
         struct vela_hit hit = vela_scene_at(server->scene, finger->lx, finger->ly);
         if (hit.surface) {
             wlr_seat_touch_point_focus(seat, hit.surface, time_msec, finger->seat_id, hit.sx, hit.sy);
@@ -478,12 +590,8 @@ static void op_native_motion(void *data, struct vela_touch_finger *finger, uint3
     // In the touched surface's coordinates as it is now: the mouse, or a
     // snap, may have moved its window meanwhile (the finger is not moved to
     // what is under it now).
-    struct wlr_touch_point *point = wlr_seat_touch_get_point(seat, finger->seat_id);
-    double root_x = 0.0;
-    double root_y = 0.0;
-    if (finger->root_known && point->surface && root_coords(touch, point->surface, &root_x, &root_y)) {
-        finger->origin_x = root_x + finger->root_dx;
-        finger->origin_y = root_y + finger->root_dy;
+    if (point->surface) {
+        surface_origin(touch, finger, point->surface);
     }
     wlr_seat_touch_notify_motion(seat, time_msec, finger->seat_id, (finger->lx - finger->origin_x) * finger->density,
         (finger->ly - finger->origin_y) * finger->density);
@@ -492,13 +600,29 @@ static void op_native_motion(void *data, struct vela_touch_finger *finger, uint3
 static void op_native_up(void *data, struct vela_touch_finger *finger, uint32_t time_msec)
 {
     struct vela_touch *touch = data;
-    wlr_seat_touch_notify_up(touch->server->seat, time_msec, finger->seat_id);
+    struct wlr_seat *seat = touch->server->seat;
+    // An app-local drag can have no data source. Finish its grab here:
+    // wlroots' touch drop path expects a transfer to finish.
+    if (seat->drag && seat->drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH
+        && seat->drag->grab_touch_id == finger->seat_id && !seat->drag->source) {
+        vela_input_cancel_drag(touch->server->input);
+    }
+    wlr_seat_touch_notify_up(seat, time_msec, finger->seat_id);
 }
 
 // wl_touch.cancel ends every touch of a client at once (invariant 1): the
 // client's fingers on every device reach nobody from now on.
 static void native_cancel_client(struct vela_touch *touch, struct wlr_seat_client *client)
 {
+    struct wlr_seat *seat = touch->server->seat;
+    // Cancelling the points alone leaves wlroots' drag grab waiting for an
+    // up that will never come. Only the driving client's cancel ends it.
+    if (seat->drag && seat->drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH) {
+        struct wlr_touch_point *driver = wlr_seat_touch_get_point(seat, seat->drag->grab_touch_id);
+        if (driver && driver->client == client) {
+            vela_input_cancel_drag(touch->server->input);
+        }
+    }
     struct vela_touch_device *device;
     wl_list_for_each(device, &touch->devices, link)
     {
@@ -513,7 +637,12 @@ static void native_cancel_client(struct vela_touch *touch, struct wlr_seat_clien
             }
         }
     }
-    wlr_seat_touch_notify_cancel(touch->server->seat, client);
+    // The popup grab has no wl_cancel handler. Still notify wlroots so it
+    // removes the points, after delivering the cancellation ourselves.
+    if (!seat->touch_state.grab->interface->wl_cancel) {
+        wlr_seat_touch_send_cancel(seat, client);
+    }
+    wlr_seat_touch_notify_cancel(seat, client);
 }
 
 static void op_native_cancel(void *data, struct vela_touch_finger *finger)
@@ -550,10 +679,15 @@ void vela_touch_cancel_all(struct vela_touch *touch)
 static bool layout_point(
     struct vela_touch *touch, struct vela_touch_device *device, double x, double y, double *lx, double *ly)
 {
-    if (!device->output) {
+    if (!touch->core.settings.enabled || !device->output) {
         return false;
     }
     wlr_cursor_absolute_to_layout_coords(touch->server->cursor, device->wlr, x, y, lx, ly);
+    // Both endpoints are valid device coordinates. Keep the last one
+    // inside this output even after converting to Wayland's fixed point.
+    const struct wlr_box *box = &device->output_box;
+    *lx = fmax(box->x, fmin(*lx, (double)box->x + box->width - 1.0 / 256.0));
+    *ly = fmax(box->y, fmin(*ly, (double)box->y + box->height - 1.0 / 256.0));
     return true;
 }
 
@@ -562,12 +696,14 @@ static void handle_touch_down(struct wl_listener *listener, void *data)
     struct vela_touch *touch = wl_container_of(listener, touch, touch_down);
     struct wlr_touch_down_event *event = data;
     struct vela_touch_device *device = device_of(touch, &event->touch->base);
-    vela_lock_note_activity(touch->server->lock);
     double lx = 0.0;
     double ly = 0.0;
-    if (!device || !touch->core.settings.enabled || !layout_point(touch, device, event->x, event->y, &lx, &ly)) {
+    if (!device || !layout_point(touch, device, event->x, event->y, &lx, &ly)) {
         return;
     }
+    vela_lock_note_activity(touch->server->lock);
+    touch->server->input->super_tap = false;
+    vela_input_hide_super_hints(touch->server->input);
     vela_touch_sequence_down(&touch->core, &device->sequence, event->touch_id, lx, ly, event->time_msec);
 }
 
@@ -581,7 +717,10 @@ static void handle_touch_motion(struct wl_listener *listener, void *data)
     if (!device || !layout_point(touch, device, event->x, event->y, &lx, &ly)) {
         return;
     }
-    vela_touch_sequence_motion(&touch->core, &device->sequence, event->touch_id, lx, ly, event->time_msec);
+    if (vela_touch_sequence_finger(&device->sequence, event->touch_id)) {
+        vela_lock_note_activity(touch->server->lock);
+        vela_touch_sequence_motion(&touch->core, &device->sequence, event->touch_id, lx, ly, event->time_msec);
+    }
 }
 
 static void handle_touch_up(struct wl_listener *listener, void *data)
@@ -590,6 +729,10 @@ static void handle_touch_up(struct wl_listener *listener, void *data)
     struct wlr_touch_up_event *event = data;
     struct vela_touch_device *device = device_of(touch, &event->touch->base);
     if (device) {
+        if (device->output && touch->core.settings.enabled
+            && vela_touch_sequence_finger(&device->sequence, event->touch_id)) {
+            vela_lock_note_activity(touch->server->lock);
+        }
         vela_touch_sequence_up(&touch->core, &device->sequence, event->touch_id, event->time_msec);
     }
 }
@@ -600,6 +743,13 @@ static void handle_touch_cancel(struct wl_listener *listener, void *data)
     struct wlr_touch_cancel_event *event = data;
     struct vela_touch_device *device = device_of(touch, &event->touch->base);
     if (device) {
+        // A release into the drag grab would commit the drop. Keep the
+        // normal device-cancel release for ordinary pointer presses.
+        struct wlr_drag *drag = touch->server->seat->drag;
+        if (drag && drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_POINTER
+            && touch->core.pointer_sequence == &device->sequence && event->touch_id == device->sequence.first_id) {
+            vela_touch_sequence_take_back(&touch->core, &device->sequence, event->time_msec);
+        }
         vela_touch_sequence_cancel(&touch->core, &device->sequence, event->touch_id, event->time_msec);
     }
 }
@@ -613,6 +763,15 @@ static void handle_touch_frame(struct wl_listener *listener, void *data)
 }
 
 // ------------------------------------------------------------ the pen --
+
+// Keep tracking the physical tool while disabled. A barrel event carries
+// no position, and cancelling a stroke must not turn its tail into hover.
+#define PEN_XY (WLR_TABLET_TOOL_AXIS_X | WLR_TABLET_TOOL_AXIS_Y)
+
+static bool pen_enabled(const struct vela_touch_device *device)
+{
+    return device->output && device->touch->core.settings.enabled && (!device->tip_down || device->pen.tip);
+}
 
 static void pen_move(struct vela_touch *touch, struct vela_touch_device *device, uint32_t time_msec)
 {
@@ -631,14 +790,19 @@ static void handle_tool_proximity(struct wl_listener *listener, void *data)
     if (!device) {
         return;
     }
-    vela_lock_note_activity(touch->server->lock);
     if (event->state == WLR_TABLET_TOOL_PROXIMITY_OUT) {
+        device->tip_down = false;
+        device->pen_axes = 0;
         vela_touch_pen_release_all(&touch->core, &device->pen, event->time_msec);
         return;
     }
     device->pen_x = event->x;
     device->pen_y = event->y;
-    pen_move(touch, device, event->time_msec);
+    device->pen_axes = PEN_XY;
+    if (pen_enabled(device)) {
+        vela_lock_note_activity(touch->server->lock);
+        pen_move(touch, device, event->time_msec);
+    }
 }
 
 static void handle_tool_axis(struct wl_listener *listener, void *data)
@@ -646,17 +810,20 @@ static void handle_tool_axis(struct wl_listener *listener, void *data)
     struct vela_touch *touch = wl_container_of(listener, touch, tool_axis);
     struct wlr_tablet_tool_axis_event *event = data;
     struct vela_touch_device *device = device_of(touch, &event->tablet->base);
-    if (!device || !(event->updated_axes & (WLR_TABLET_TOOL_AXIS_X | WLR_TABLET_TOOL_AXIS_Y))) {
+    if (!device || !(event->updated_axes & PEN_XY)) {
         return; // pressure, tilt and distance are step 3's
     }
-    vela_lock_note_activity(touch->server->lock);
     if (event->updated_axes & WLR_TABLET_TOOL_AXIS_X) {
         device->pen_x = event->x;
     }
     if (event->updated_axes & WLR_TABLET_TOOL_AXIS_Y) {
         device->pen_y = event->y;
     }
-    pen_move(touch, device, event->time_msec);
+    device->pen_axes |= event->updated_axes & PEN_XY;
+    if (device->pen_axes == PEN_XY && pen_enabled(device)) {
+        vela_lock_note_activity(touch->server->lock);
+        pen_move(touch, device, event->time_msec);
+    }
 }
 
 static void handle_tool_tip(struct wl_listener *listener, void *data)
@@ -664,12 +831,26 @@ static void handle_tool_tip(struct wl_listener *listener, void *data)
     struct vela_touch *touch = wl_container_of(listener, touch, tool_tip);
     struct wlr_tablet_tool_tip_event *event = data;
     struct vela_touch_device *device = device_of(touch, &event->tablet->base);
-    if (!device || !device->output) {
+    // The eraser end behaves like the tip (§5.4).
+    bool down = event->state == WLR_TABLET_TOOL_TIP_DOWN;
+    if (!device || device->tip_down == down) {
+        return;
+    }
+    bool enabled = pen_enabled(device);
+    device->tip_down = down;
+    device->pen_x = event->x;
+    device->pen_y = event->y;
+    device->pen_axes = PEN_XY;
+    if (!enabled) {
         return;
     }
     vela_lock_note_activity(touch->server->lock);
-    // The eraser end behaves like the tip (§5.4).
-    vela_touch_pen_tip(&touch->core, &device->pen, event->state == WLR_TABLET_TOOL_TIP_DOWN, event->time_msec);
+    if (down) {
+        // A mouse may have moved during a stationary hover. A tip event
+        // can arrive without a preceding X/Y update.
+        pen_move(touch, device, event->time_msec);
+    }
+    vela_touch_pen_tip(&touch->core, &device->pen, down, event->time_msec);
 }
 
 static void handle_tool_button(struct wl_listener *listener, void *data)
@@ -677,7 +858,11 @@ static void handle_tool_button(struct wl_listener *listener, void *data)
     struct vela_touch *touch = wl_container_of(listener, touch, tool_button);
     struct wlr_tablet_tool_button_event *event = data;
     struct vela_touch_device *device = device_of(touch, &event->tablet->base);
-    if (device && device->output) {
+    if (device && device->pen_axes == PEN_XY && pen_enabled(device)) {
+        vela_lock_note_activity(touch->server->lock);
+        if (event->state == WLR_BUTTON_PRESSED && (event->button == BTN_STYLUS || event->button == BTN_STYLUS2)) {
+            pen_move(touch, device, event->time_msec);
+        }
         vela_touch_pen_button(
             &touch->core, &device->pen, event->button, event->state == WLR_BUTTON_PRESSED, event->time_msec);
     }
@@ -703,7 +888,9 @@ static void remap(struct vela_touch *touch)
         wlrs[count] = wlr;
         outputs[count] = (struct vela_touch_output) {
             .name = wlr->name,
-            .enabled = wlr->enabled && wlr_output_layout_get(server->output_layout, wlr) != NULL,
+            // An idle screen stays in the layout. Its digitizer must
+            // still be able to wake it, even after a config reload.
+            .enabled = (wlr->enabled || !output->powered) && wlr_output_layout_get(server->output_layout, wlr) != NULL,
             .internal = vela_is_internal_panel(wlr->name),
         };
         ++count;
@@ -717,7 +904,7 @@ static void remap(struct vela_touch *touch)
         if (mapped) {
             wlr_output_layout_get_box(server->output_layout, mapped, &box);
         }
-        bool changed = mapped != device->output || !wlr_box_equal(&box, &device->output_box)
+        bool changed = !device->mapping_known || mapped != device->output || !wlr_box_equal(&box, &device->output_box)
             || (mapped && (mapped->transform != device->output_transform || mapped->scale != device->output_scale));
         if (!changed) {
             continue;
@@ -725,8 +912,11 @@ static void remap(struct vela_touch *touch)
         vela_touch_sequence_take_back(&touch->core, &device->sequence, now_msec());
         if (device->tablet) {
             vela_touch_pen_cancel(&touch->core, &device->pen, now_msec());
+            if (mapped != device->output || (mapped && mapped->transform != device->output_transform)) {
+                device->pen_axes = 0;
+            }
         }
-        if (mapped != device->output) {
+        if (!device->mapping_known || mapped != device->output) {
             if (mapped) {
                 wlr_log(WLR_INFO, "Touch: %s mapped to %s", device->wlr->name, mapped->name);
             } else {
@@ -736,6 +926,7 @@ static void remap(struct vela_touch *touch)
                     device->wlr->name);
             }
         }
+        device->mapping_known = true;
         device->output = mapped;
         device->output_box = box;
         device->output_transform = mapped ? mapped->transform : WL_OUTPUT_TRANSFORM_NORMAL;
@@ -750,18 +941,15 @@ static void handle_layout_change(struct wl_listener *listener, void *data)
     remap(touch);
 }
 
-void vela_touch_reload(struct vela_touch *touch)
+void vela_touch_reload(struct vela_touch *touch, const struct vela_config *config)
 {
-    if (!touch) {
+    if (!touch || wl_list_empty(&touch->devices)) {
         return;
     }
-    struct vela_config config;
-    vela_config_read(&config);
     bool enabled = touch->core.settings.enabled;
     // Sequences in progress keep the settings they started with
     // (vela_touch_sequence.settings).
-    vela_touch_settings_read(&touch->core.settings, &config);
-    vela_config_finish(&config);
+    vela_touch_settings_read(&touch->core.settings, config);
     if (enabled && !touch->core.settings.enabled) {
         vela_touch_cancel_all(touch);
     }
@@ -834,11 +1022,13 @@ static void device_destroy(struct vela_touch_device *device, bool notify)
     if (touch->ring_device == device) {
         ring_hide(touch);
     }
+    vela_unlisten(&device->target_unmap);
     wl_list_remove(&device->destroy.link);
     wl_list_remove(&device->link);
     free(device);
     if (wl_list_empty(&touch->devices)) {
         stop_listening(touch);
+        ring_destroy(touch);
     }
 }
 
@@ -857,6 +1047,7 @@ void vela_touch_add_device(struct vela_touch *touch, struct wlr_input_device *wl
         return;
     }
     struct vela_touch_device *device = VELA_NEW(struct vela_touch_device);
+    wl_list_init(&device->target_unmap.link);
     device->touch = touch;
     device->wlr = wlr;
     device->builtin = builtin;
@@ -868,7 +1059,10 @@ void vela_touch_add_device(struct vela_touch *touch, struct wlr_input_device *wl
     wl_list_insert(touch->devices.prev, &device->link);
     if (wl_list_length(&touch->devices) == 1) {
         // The first device: the settings now, then listening (invariant 6).
-        vela_touch_reload(touch);
+        struct vela_config config;
+        vela_config_read(&config);
+        vela_touch_settings_read(&touch->core.settings, &config);
+        vela_config_finish(&config);
     }
     start_listening(touch);
     wlr_log(
@@ -908,19 +1102,37 @@ bool vela_touch_point_at(struct vela_touch *touch, int32_t seat_id, double *lx, 
     return true;
 }
 
+struct wlr_touch_point *vela_touch_serial_point(struct wlr_seat *seat, struct wlr_seat_client *client, uint32_t serial)
+{
+    struct wlr_touch_point *point = NULL;
+    // After two fingers lift in turn, the sole remaining point between
+    // the two lifts need not be the one that received the grab serial.
+    if (!client || seat->drag || !wlr_seat_validate_touch_grab_serial(seat, NULL, serial, &point)
+        || point->client != client || !point->surface || (uint32_t)point->touch_id != seat->touch_state.grab_id) {
+        return NULL;
+    }
+    return point;
+}
+
+struct wlr_touch_point *vela_touch_grab_point(struct vela_view *view, struct wlr_seat_client *client, uint32_t serial)
+{
+    struct wlr_surface *surface = vela_view_surface(view);
+    struct wlr_touch_point *point = vela_touch_serial_point(view->server->seat, client, serial);
+    // Only the window's own client, for the finger it holds on that window.
+    if (!point || !surface || wlr_surface_get_root_surface(point->surface) != surface) {
+        return NULL;
+    }
+    return point;
+}
+
 bool vela_touch_begin_app_grab(struct vela_server *server, struct vela_view *view, struct wlr_seat_client *client,
     uint32_t serial, int mode, uint32_t edges)
 {
     struct vela_touch *touch = server->input->touch;
-    struct wlr_surface *surface = vela_view_surface(view);
-    struct wlr_touch_point *point = NULL;
-    if (!touch || server->locked || server->cursor_mode != VELA_CURSOR_PASSTHROUGH || !surface || !view->mapped
-        || view->minimized || !vela_view_on_current_workspace(view) || server->seat->drag
-        || !wlr_seat_validate_touch_grab_serial(server->seat, NULL, serial, &point)) {
-        return false;
-    }
-    // Only the window's own client, for the finger it holds on that window.
-    if (point->client != client || !point->surface || wlr_surface_get_root_surface(point->surface) != surface) {
+    struct wlr_touch_point *point = vela_touch_grab_point(view, client, serial);
+    if (!point || !touch || server->locked || server->cursor_mode != VELA_CURSOR_PASSTHROUGH || !view->mapped
+        || view->minimized || !vela_view_on_current_workspace(view) || vela_focus_modal_layer(server)
+        || (vela_views_system_prompt(server) && !vela_view_is_system_prompt(view))) {
         return false;
     }
     struct vela_touch_device *device = NULL;
@@ -936,11 +1148,11 @@ bool vela_touch_begin_app_grab(struct vela_server *server, struct vela_view *vie
     if (!vela_touch_sequence_owns_pointer(&touch->core, &device->sequence)) {
         return false;
     }
-    wlr_cursor_warp_closest(server->cursor, NULL, finger->lx, finger->ly);
-    vela_interact_begin(server, view, mode, edges, true);
-    if (server->cursor_mode == VELA_CURSOR_PASSTHROUGH) {
+    if (!vela_interact_begin_touch(view, mode, edges, finger->lx, finger->ly)) {
         return false; // a full-screen window: not moved
     }
+    vela_touch_core_end_scroll(&touch->core, time_msec);
+    wlr_cursor_warp_closest(server->cursor, NULL, finger->lx, finger->ly);
     // The app stops seeing the finger (the point goes away); from now on it
     // drives the emulated pointer, already pressed, and lifting it ends the
     // grab (§5.3).
@@ -950,6 +1162,13 @@ bool vela_touch_begin_app_grab(struct vela_server *server, struct vela_view *vie
 }
 
 // ------------------------------------------------------ the mouse's side --
+
+void vela_touch_end_scroll(struct vela_touch *touch, uint32_t time_msec)
+{
+    if (touch) {
+        vela_touch_core_end_scroll(&touch->core, time_msec);
+    }
+}
 
 bool vela_touch_admit_mouse_button(struct vela_touch *touch, uint32_t button, bool pressed)
 {
@@ -991,6 +1210,7 @@ struct vela_touch *vela_touch_create(struct vela_server *server)
     const struct vela_touch_ops ops = {
         .data = touch,
         .route_at = op_route_at,
+        .same_target = op_same_target,
         .locked = op_locked,
         .seat_id_live = op_seat_id_live,
         .hide_cursor = op_hide_cursor,
@@ -1019,10 +1239,7 @@ void vela_touch_destroy(struct vela_touch *touch)
     // Shutting down: the interaction is already gone, so a tap's release
     // still waiting for its gap is dropped, not delivered.
     touch->core.release_pending = false;
-    if (touch->ring) {
-        vela_node_destroy(&touch->ring->node);
-        touch->ring = NULL;
-    }
+    ring_destroy(touch);
     struct vela_touch_device *device, *next;
     wl_list_for_each_safe(device, next, &touch->devices, link)
     {

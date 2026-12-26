@@ -6,7 +6,6 @@
 #include "config.h"
 #include "util.h"
 
-#include <errno.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,9 +27,10 @@ static int number(const struct vela_config *config, const char *key, int fallbac
 {
     const char *text = vela_config_get(config, key, "");
     char *end = NULL;
-    errno = 0;
+    // On overflow strtol returns LONG_MIN or LONG_MAX, which clamp to the
+    // same endpoints as any other whole number outside the setting's range.
     long value = strtol(text, &end, 10);
-    if (!*text || *end || errno == ERANGE) {
+    if (text == end || *end) {
         return fallback;
     }
     return value < min ? min : value > max ? max : (int)value;

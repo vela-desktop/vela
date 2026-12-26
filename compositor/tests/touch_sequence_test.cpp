@@ -30,6 +30,7 @@ struct World {
     // What route_at() answers, and the rest of the world's state.
     enum vela_touch_route route = VELA_TOUCH_ROUTE_EMULATED; // the function vela_touch_route() hides the tag
     bool constrained = false;
+    bool sameTarget = true;
     bool locked = false;
     bool timers = true; // arm_release() succeeds
     int schedules = 0;
@@ -39,12 +40,14 @@ struct World {
         const vela_touch_ops ops = {
             .data = this,
             .route_at =
-                [](void *data, double lx, double ly, bool *constrained) {
+                [](void *data, vela_touch_sequence *, double lx, double ly, bool *constrained) {
                     auto *w = static_cast<World *>(data);
                     w->record("route " + xy(lx, ly));
                     *constrained = w->constrained;
                     return w->route;
                 },
+            .same_target = [](void *data, const vela_touch_sequence *, double, double,
+                               bool) { return static_cast<World *>(data)->sameTarget; },
             .locked = [](void *data) { return static_cast<World *>(data)->locked; },
             .seat_id_live =
                 [](void *data, int32_t seat_id) {
@@ -190,6 +193,41 @@ TEST(TouchSequence, TapIsAClickAtTouchUpReleasedAfterTheGap)
     EXPECT_EQ(w.take(), Log {});
 }
 
+TEST(TouchSequence, ADelayedPressNeverChangesTarget)
+{
+    for (bool drag : { false, true }) {
+        World w;
+        w.down(1, 100, 100, 1000);
+        w.take();
+        w.sameTarget = false;
+        if (drag) {
+            w.move(1, 150, 100, 1120);
+            w.sameTarget = true; // no retry on the next motion
+            w.move(1, 160, 100, 1140);
+        }
+        w.up(1, 1200);
+        EXPECT_EQ(w.take(), Log {});
+        EXPECT_EQ(w.core.owner.count, 0);
+        EXPECT_FALSE(w.core.release_pending);
+    }
+}
+
+TEST(TouchSequence, AWaitingPairCannotScrollTheNextTarget)
+{
+    World w;
+    w.down(1, 100, 100, 1000);
+    w.down(2, 150, 100, 1010);
+    w.take();
+    w.sameTarget = false;
+    w.move(1, 100, 140, 1100);
+    w.sameTarget = true;
+    w.move(2, 150, 140, 1110);
+    w.up(1, 1200);
+    w.up(2, 1210);
+    EXPECT_EQ(w.take(), Log {});
+    EXPECT_EQ(w.core.scroll_sequence, nullptr);
+}
+
 TEST(TouchSequence, TapWithoutATimerIsReleasedAtOnce)
 {
     World w;
@@ -249,6 +287,31 @@ TEST(TouchSequence, MovingPastTheToleranceDragsFromTheFirstPoint)
     w.up(1, 1040);
     EXPECT_EQ(w.take(), (Log { "button finger left up" }));
     EXPECT_EQ(w.core.pointer_sequence, nullptr);
+}
+
+TEST(TouchSequence, MotionAndLiftRespectTheDeadlineBeforeTheTimerRuns)
+{
+    for (bool move : { false, true }) {
+        World w;
+        w.down(1, 100, 100, 1000);
+        w.take();
+        if (move) {
+            w.move(1, 125, 100, 1500);
+        }
+        w.up(1, 1510);
+        w.tick(1520);
+        EXPECT_EQ(w.take(),
+            (Log { move ? "motion finger 125,100" : "motion finger 100,100", "button finger right down", "arm 16" }));
+    }
+
+    World w;
+    w.core.settings.hold = false;
+    w.down(1, 100, 100, 1000);
+    w.take();
+    w.up(1, 1040);
+    w.tick(1050);
+    EXPECT_EQ(w.take(), (Log { "motion finger 100,100", "button finger left down", "button finger left up" }));
+    EXPECT_FALSE(w.core.release_pending);
 }
 
 TEST(TouchSequence, WithoutHoldThePressComesAfterTheWait)
@@ -604,6 +667,24 @@ TEST(TouchSequence, TakeBackDropsItsWaitingRelease)
     EXPECT_EQ(w.core.owner.count, 0);
 }
 
+TEST(TouchSequence, TakeBackAfterTheLastLiftCancelsOnlyItsOwnTap)
+{
+    World w;
+    w.down(1, 100, 100, 1000);
+    w.up(1, 1010);
+    ASSERT_FALSE(w.screen.active);
+    ASSERT_TRUE(w.core.release_pending);
+    w.take();
+    vela_touch_sequence_take_back(&w.core, &w.other, 1011);
+    EXPECT_TRUE(w.core.release_pending);
+    EXPECT_EQ(w.take(), Log {});
+    vela_touch_sequence_take_back(&w.core, &w.screen, 1012);
+    EXPECT_FALSE(w.core.release_pending);
+    EXPECT_EQ(w.core.pointer_sequence, nullptr);
+    vela_touch_core_flush_release(&w.core, 1030);
+    EXPECT_EQ(w.take(), (Log { "abandon" }));
+}
+
 TEST(TouchSequence, TakeBackCancelsEachNativeClientOnce)
 {
     World w;
@@ -778,6 +859,27 @@ TEST(TouchSequence, TapsReleaseFreesThePointerForTheOtherTouchscreen)
     EXPECT_TRUE(vela_touch_sequence_owns_pointer(&w.core, &w.other));
 }
 
+TEST(TouchSequence, OverlappingTapsRestoreTheirOwnCoordinatesAfterThePreviousRelease)
+{
+    for (int fingers : { 1, 2 }) {
+        World w;
+        w.down(1, 100, 100, 1000);
+        if (fingers == 2) {
+            w.down(2, 120, 100, 1010);
+        }
+        w.down(1, 400, 400, 1020, &w.other);
+        w.up(1, 1030, &w.other);
+        w.take();
+        w.up(1, 1031);
+        if (fingers == 2) {
+            w.up(2, 1032);
+        }
+        EXPECT_EQ(w.take(),
+            (Log { "button finger left up", "motion finger 100,100",
+                fingers == 2 ? "button finger right down" : "button finger left down", "arm 16" }));
+    }
+}
+
 // ------------------------------------------- a scroll and the other inputs --
 
 // Two fingers scrolling on the first touchscreen.
@@ -840,6 +942,57 @@ TEST(TouchSequence, AnotherTouchscreensScrollEndsTheFirst)
     w.up(1, 1060, &w.other);
     EXPECT_EQ(w.take(), (Log { "scroll-stop" }));
     EXPECT_EQ(w.core.scroll_sequence, nullptr);
+}
+
+TEST(TouchSequence, OnlyThePairDeliveringDeltasCanStopScrolling)
+{
+    for (bool cancel : { false, true }) {
+        World w;
+        w.down(1, 100, 200, 1000);
+        w.down(2, 140, 200, 1010);
+        ASSERT_TRUE(vela_pointer_owner_press(&w.core.owner, VELA_POINTER_SOURCE_MOUSE, BTN_LEFT));
+        w.take();
+        w.move(1, 100, 170, 1020);
+        if (cancel) {
+            w.cancel(1, 1030);
+        } else {
+            w.up(1, 1030);
+        }
+        w.up(2, 1040);
+        EXPECT_EQ(w.take(), Log {});
+    }
+}
+
+TEST(TouchSequence, WaitingPairsCannotInterleaveTheirScrolls)
+{
+    World w;
+    w.down(1, 100, 200, 1000);
+    w.down(2, 140, 200, 1010);
+    w.down(1, 400, 400, 1020, &w.other);
+    w.down(2, 440, 400, 1030, &w.other);
+    w.take();
+    w.move(1, 100, 180, 1040);
+    w.move(1, 400, 370, 1050, &w.other);
+    EXPECT_EQ(w.take(), (Log { "scroll 0,-10", "scroll-stop", "scroll 0,-15" }));
+    w.move(2, 140, 180, 1060);
+    w.up(1, 1070);
+    EXPECT_EQ(w.take(), Log {});
+    EXPECT_EQ(w.core.scroll_sequence, &w.other);
+    w.move(2, 440, 370, 1080, &w.other);
+    w.up(2, 1090, &w.other);
+    EXPECT_EQ(w.take(), (Log { "scroll 0,-15", "scroll-stop" }));
+}
+
+TEST(TouchSequence, StationaryPenPressFinishesScrollingBeforeTheButton)
+{
+    World w;
+    scrolling(w);
+    vela_touch_pen_button(&w.core, &w.pen, BTN_STYLUS, true, 1040);
+    EXPECT_EQ(w.take(), (Log { "scroll-stop", "button pen right down" }));
+    vela_touch_pen_button(&w.core, &w.pen, BTN_STYLUS, false, 1050);
+    w.move(1, 100, 150, 1060);
+    w.up(2, 1070);
+    EXPECT_EQ(w.take(), (Log { "button pen right up" }));
 }
 
 // ----------------------------------------------- moving a window by its app --

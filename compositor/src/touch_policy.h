@@ -69,7 +69,7 @@ int vela_touch_map_output(bool builtin, const struct vela_touch_output *outputs,
 
 // Where a touch sequence goes, decided once at touch down (§5.3).
 enum vela_touch_route {
-    VELA_TOUCH_ROUTE_NONE, // nothing there, or an output the device isn't mapped to
+    VELA_TOUCH_ROUTE_NONE, // inactive or unrouted sequence
     VELA_TOUCH_ROUTE_VELA, // Vela's title bar or a resize border
     VELA_TOUCH_ROUTE_EMULATED, // an emulated pointer
     VELA_TOUCH_ROUTE_NATIVE, // wl_touch
@@ -88,7 +88,7 @@ enum vela_touch_route vela_touch_route(const struct vela_touch_target *target);
 // ---------------------------------------------------- the pointer's owner --
 
 // What can press the one pointer (invariant 3).
-#define VELA_POINTER_OWNER_BUTTONS 8
+#define VELA_POINTER_OWNER_BUTTONS 16
 enum vela_pointer_source {
     VELA_POINTER_SOURCE_MOUSE, // a mouse or touchpad
     VELA_POINTER_SOURCE_FINGER, // a finger on the emulated pointer

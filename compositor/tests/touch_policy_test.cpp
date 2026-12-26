@@ -94,6 +94,18 @@ TEST(TouchSettings, NotANumberIsTheDefault)
     EXPECT_EQ(s.double_tap_ms, 500u);
 }
 
+TEST(TouchSettings, ClampOverflowOnlyForWholeNumbers)
+{
+    const std::string huge(80, '9');
+    Config config(
+        { { "touch-hold-time", huge }, { "touch-double-tap-time", "-" + huge }, { "touch-tolerance", huge + "px" } });
+    vela_touch_settings s;
+    vela_touch_settings_read(&s, &config.config);
+    EXPECT_EQ(s.hold_ms, 2000u);
+    EXPECT_EQ(s.double_tap_ms, 200u);
+    EXPECT_EQ(s.tolerance, 8.0);
+}
+
 TEST(TouchSettings, OutputNameTooLongIsIgnored)
 {
     Config config({ { "touchscreen-output", std::string(200, 'x') } });

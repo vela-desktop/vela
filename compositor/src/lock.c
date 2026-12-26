@@ -574,6 +574,9 @@ static void handle_unlock(struct wl_listener *listener, void *data)
         wl_event_source_remove(lock->pointer_retarget_idle);
         lock->pointer_retarget_idle = NULL;
     }
+    // Neither a held pen tip nor a finger on the locker owns a press
+    // on the restored desktop.
+    vela_touch_cancel_all(server->input->touch);
     server->locked = false;
     // Only now may a crash restart the session unlocked.
     vela_lock_state_store(server->lock_state, false);
@@ -601,6 +604,7 @@ static void handle_lock_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_lock *lock = wl_container_of(listener, lock, destroy);
     if (lock->server->locked) {
+        vela_touch_cancel_all(lock->server->input->touch);
         lock_stop_launcher(lock);
     } else {
         allow_launcher_exit(lock);

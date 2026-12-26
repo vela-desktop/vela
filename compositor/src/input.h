@@ -144,6 +144,7 @@ struct vela_input {
 
     struct vela_drag_icon *drag_icon;
     struct wl_listener drag_destroy;
+    struct wl_listener drag_point_destroy;
     bool drag_refocus;
     struct wl_event_source *cancel_grab_idle;
 
@@ -234,6 +235,8 @@ bool vela_input_shortcuts_inhibited(const struct vela_input *input);
 // The pointer is on `surface` (NULL: none): its constraint, if any, becomes
 // active.
 void vela_input_constrain(struct vela_input *input, struct wlr_surface *surface);
+// Clamp a motion to an active confinement. A lock blocks motion entirely.
+bool vela_input_constrain_motion(struct vela_input *input, double *dx, double *dy);
 // Lets go of the active lock or confinement if it belongs to `surface` (a
 // root surface, or NULL: nothing), as when its window is minimized.
 void vela_input_release_constraint(struct vela_input *input, struct wlr_surface *surface);
@@ -243,6 +246,8 @@ void vela_input_release_constraint_if_other(struct vela_input *input, struct wlr
 // The keyboard to this surface (also to an X11 menu that asks), with the keys
 // and modifiers held now.
 void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *surface);
+// Cancel a drag and its outstanding offer, keeping normal refocus.
+void vela_input_cancel_drag(struct vela_input *input);
 // Cancel active seat grabs (popup grabs, and optionally drag grabs).
 void vela_input_end_grabs(struct vela_input *input, bool include_drag);
 // Cancel any in-progress compositor swipe gesture.
