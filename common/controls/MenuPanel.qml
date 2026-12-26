@@ -40,7 +40,9 @@ Item {
     Accessible.role: Accessible.PopupMenu
     readonly property var visibleEntries: {
         const shown = MenuFilter.visible(entries, hiddenEntries)
-        return keyboardMode ? MenuFilter.iconRowsAsRows(shown) : shown
+        // Switching from a pointer to keys underlines mnemonics. Only
+        // an icon strip actually needs to become a new list of rows.
+        return shown.some(entry => !!entry.iconRow) && keyboardMode ? MenuFilter.iconRowsAsRows(shown) : shown
     }
     // The entries changed while open (Settings hid or showed one): the
     // keyboard selection follows the same unambiguous command or clears.
@@ -325,6 +327,8 @@ Item {
     // and goes at once (docs/visual-coherence.md K5): ContextMenu destroys it.
     PanelMotion {
         id: motion
+        objectName: "menuEntrance"
+        initialOpacity: Theme.firstFade(Screen.refreshRate)
         anchors.fill: parent
         offset: Qt.point(0, panel.above ? 8 : -8)
         duration: Theme.normal

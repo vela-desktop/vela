@@ -216,6 +216,44 @@ Item {
             }
         }
 
+        function test_first_swap_can_show_the_panel() {
+            open([{ text: "&View", children: [entry("Details")] }, entry("Refresh")])
+            const motion = findChild(stack.panels[0], "menuEntrance")
+            verify(motion.opacity > 0 && motion.opacity < 1)
+            keyClick(Qt.Key_Home)
+            keyClick(Qt.Key_Right)
+            const submenu = findChild(stack.panels[1], "menuEntrance")
+            verify(submenu.opacity > 0 && submenu.opacity < 1)
+            let previous = 1
+            for (const hz of [60, 90, 120, 144, 180, 240, 360]) {
+                const sample = Theme.firstFade(hz)
+                verify(sample > 0 && sample < previous)
+                previous = sample
+            }
+            compare(Theme.firstFade(0), Theme.firstFade(60))
+            stack.closeAll(false)
+            wait(0)
+            verify(!findChild(stack, "menuEntrance"))
+            verify(!stack.pending)
+            compare(stack.panels.length, 0)
+        }
+
+        function test_keyboard_keeps_plain_rows() {
+            open([{ text: "&View", children: [entry("Details")] }, entry("Refresh")])
+            const panel = stack.panels[0]
+            const row = findChild(panel, "menuRow:0")
+            const previous = panel.visibleEntries
+            verify(row)
+            keyClick(Qt.Key_Home)
+            keyClick(Qt.Key_Right)
+            compare(stack.panels.length, 2)
+            verify(panel.keyboardMode)
+            verify(panel.visibleEntries === previous)
+            wait(0)
+            compare(findChild(panel, "menuRow:0"), row)
+            compare(panel.expandedIndex, 0)
+        }
+
         function test_arrows_after_pointer_or_touch_data() {
             return [{ tag: "hover" }, { tag: "tap" }]
         }

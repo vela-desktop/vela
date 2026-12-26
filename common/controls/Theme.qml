@@ -377,6 +377,29 @@ QtObject {
     // too, which are shorter: one that starts slowly seems to ignore the click.
     readonly property var decelerate: [0.0, 0.0, 0.2, 1.0, 1.0, 1.0]
 
+    // A menu can be created, polished and swapped before the animation
+    // clock advances. Sample the fade at the middle of the first frame
+    // instead of presenting a fully transparent panel. Solve x(t) for
+    // the same cubic curve used by Eased, once at opening.
+    function firstFade(refresh) {
+        const rate = refresh > 0 ? refresh : 60
+        const elapsed = Math.min(0.5, 500 / (rate * Math.max(1, fast)))
+        let lo = 0
+        let hi = 1
+        for (let i = 0; i < 12; ++i) {
+            const t = (lo + hi) / 2
+            const s = 1 - t
+            const x = 3 * s * s * t * decelerate[0] + 3 * s * t * t * decelerate[2] + t * t * t
+            if (x < elapsed)
+                lo = t
+            else
+                hi = t
+        }
+        const t = (lo + hi) / 2
+        const s = 1 - t
+        return 3 * s * s * t * decelerate[1] + 3 * s * t * t * decelerate[3] + t * t * t
+    }
+
     // --- spatial motion: QML only, the compositor keeps the curve above
     // (windows don't bounce). motion-variant=expressive moves positions,
     // sizes and corners on M3 Expressive's spatial springs, as the
