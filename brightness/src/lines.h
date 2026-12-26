@@ -10,7 +10,7 @@
 // Compositor → helper: set <seq> <raw>, live on|off, power on|off,
 // session active|inactive, probe, sample <id>, cancel <seq>.
 // Helper → compositor: state <state> (ready <raw> <max>), value <seq> <raw>,
-// refused <seq> <raw>, sampled <id>, busy, idle.
+// refused <seq> <raw>, waking <id>, sampled <id>, busy, idle.
 
 #include "scheduler.h"
 

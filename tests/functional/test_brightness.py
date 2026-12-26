@@ -234,6 +234,18 @@ class Basics(BrightnessTest):
 class DisplayKeys(BrightnessTest):
     monitors = "[HEADLESS-1]\nvalue = 50\n[HEADLESS-2]\nvalue = 50\n"
 
+    def test_tap_during_the_monitors_wake_delay(self):
+        self.ready()
+        with self.vela.input_session() as send:
+            send("move", 300, 300)
+            self.vela.command("test-power off")
+            wait_brightness(self.vela, lambda o: o["HEADLESS-1"]["state"] == "off", "off")
+            self.vela.command("test-power on")
+            self.ready()
+            send("key", "XF86MonBrightnessUp")
+            self.assertTrue(self.vela.query("brightness")["osd"]["pending"])
+            self.confirmed("HEADLESS-1", 0.52, timeout=5)
+
     def test_two_keyboards_keep_their_own_target_until_unplugged(self):
         self.add_output()
         self.ready()
@@ -704,11 +716,15 @@ class QuickSettings(test_shell.RealShell):
 
 
 class QuickSettingsLive(QuickSettings):
-    # The monitor's buttons, ms after its helper starts.
+    # The first monitor's buttons, ms after its helper starts. The OSD
+    # focus test also plugs in a second monitor during a key press.
     monitors = """
 [HEADLESS-1]
 value = 70
 buttons = 7000:30, 15000:90
+
+[HEADLESS-2]
+value = 50
 """
 
     # While the panel is open the slider follows the monitor's buttons; once

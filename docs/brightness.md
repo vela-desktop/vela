@@ -383,6 +383,7 @@ Helper → compositor:
 | `state <state>` | `ready <raw> <max>`, `unsupported`, `no-answer`, `no-access`, `no-bus`, `not-responding` |
 | `value <seq> <raw>` | a confirmed value: for target `seq` after writes, or from a live read (the last `seq` it has seen) |
 | `refused <seq> <raw>` | the budget ran out: the monitor kept `<raw>` |
+| `waking <id>` | the sample is waiting for the monitor's wake-up delay |
 | `sampled <id>` | successful read, following any new value or maximum, even if neither changed |
 | `busy` / `idle` | a transaction started or ended (for the watchdog, §6) |
 
@@ -556,7 +557,11 @@ A release ends repeats. Losing the keyboard, target or session, restarting
 the helper or preparing for sleep invalidates unfinished work.
 
 With no outstanding write, a tap starts a one-shot read. Its replies
-must reach the same output instance within 1.5 s. The compositor folds
+must reach the same output instance within 1.5 s. If the helper reports
+that the monitor is waking, the compositor adds the two-second wake-up
+delay once. A successful wake-up read can serve as the sample. Cancelling
+a write forces the helper to report the next reading even if it matches
+a previous readback that only the helper saw. The compositor folds
 queued steps into one target, each two percentage points rounded to at
 least one device unit. Subsequent repeats advance the latest target
 through the slider's existing write path and helper safeguards. An

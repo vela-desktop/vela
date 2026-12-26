@@ -3,6 +3,7 @@
 
 #include "brightness.h"
 
+#include "../../brightness/src/tuning.h"
 #include "alloc/alloc.h"
 #include "backlight_choice.h"
 #include "brightness_model.h"
@@ -67,7 +68,7 @@ struct helper {
 // Only while waiting for a one-shot read. Bound the queue even for
 // synthetic input faster than the keyboard's maximum repeat rate (100 Hz).
 #define SAMPLE_MS 1500
-#define MAX_STEPS 256
+#define MAX_STEPS ((SAMPLE_MS + VELA_WAKE_MS) / 10 + 1)
 
 struct key_step {
     const struct vela_keyboard *keyboard;
@@ -86,6 +87,7 @@ struct vela_brightness_output {
     uint64_t instance; // changes on replacement, session loss and sleep
     uint64_t sample;
     int64_t deadline_ns;
+    bool waking;
     struct wl_event_source *timeout;
     struct key_step steps[MAX_STEPS];
     size_t count;
@@ -293,7 +295,7 @@ static void helper_line(struct helper *helper, const char *line)
     if (!output) {
         return;
     }
-    if (strncmp(line, "sampled ", 8) == 0) {
+    if (strncmp(line, "sampled ", 8) == 0 || strncmp(line, "waking ", 7) == 0) {
         sampled(output, line);
         return;
     }
@@ -661,6 +663,7 @@ static struct vela_brightness_output *find_output(struct vela_server *server, co
 static void drop_sample(struct vela_brightness_output *output)
 {
     output->sample = 0;
+    output->waking = false;
     output->count = 0;
     if (output->timeout) {
         wl_event_source_timer_update(output->timeout, 0);
@@ -772,13 +775,28 @@ static bool can_step(const struct vela_brightness_output *output)
 
 static void sampled(struct vela_brightness_output *output, const char *line)
 {
+    bool waking = line[0] == 'w';
     char expected[64];
-    snprintf(expected, sizeof(expected), "sampled %" PRIu64, output->sample);
+    snprintf(expected, sizeof(expected), "%s %" PRIu64, waking ? "waking" : "sampled", output->sample);
     if (!output->sample || strcmp(expected, line) != 0) {
         return;
     }
-    if (vela_now_ns() >= output->deadline_ns) {
+    int64_t now = vela_now_ns();
+    if (now >= output->deadline_ns) {
         sample_timeout(output);
+        return;
+    }
+    if (waking) {
+        // Allow the helper's mandatory quiet period once. Repeats and
+        // retries must never extend the original read budget further.
+        if (!output->waking) {
+            output->waking = true;
+            output->deadline_ns += VELA_WAKE_MS * VELA_NS_PER_MS;
+            int ms = (int)((output->deadline_ns - now + VELA_NS_PER_MS - 1) / VELA_NS_PER_MS);
+            if (wl_event_source_timer_update(output->timeout, ms) < 0) {
+                sample_timeout(output);
+            }
+        }
         return;
     }
     if (can_step(output) && !output->brightness->firmware_keys) {
@@ -814,6 +832,11 @@ static bool request_step(struct vela_keyboard *keyboard, bool repeat)
         }
         brightness->osd = brightness->server->locked ? NULL : output;
         brightness->osd_serial = ++brightness->serial;
+        // This press may itself have woken the display. Notify the existing
+        // helper before sampling, ahead of the scheduled idle callback.
+        if (output->model.off && output->helper && output->output->powered && output->output->wlr->enabled) {
+            sync_output(output);
+        }
         if (!can_step(output)) {
             publish(brightness);
             return false;
@@ -831,7 +854,7 @@ static bool request_step(struct vela_keyboard *keyboard, bool repeat)
                     publish(brightness);
                     return false;
                 }
-                output->deadline_ns = vela_now_ns() + SAMPLE_MS * 1000000LL;
+                output->deadline_ns = vela_now_ns() + SAMPLE_MS * VELA_NS_PER_MS;
                 output->sample = keyboard->brightness_press;
                 output->baseline = output->model.confirmed;
                 char line[64];

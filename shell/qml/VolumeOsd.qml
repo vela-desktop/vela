@@ -131,6 +131,7 @@ Window {
 
     Timer {
         id: hideTimer
+        objectName: "osdHideTimer"
         interval: 2000
         onTriggered: {
             if (root.brightness ? root.brightnessPending : hover.hovered || barMouse.pressed) {
@@ -165,7 +166,11 @@ Window {
         width: 232
         height: 52
         offset: Qt.point(0, root.fromTop ? -12 : 12)
-        onClosed: root.visible = false
+        onClosed: {
+            hideTimer.stop()
+            root.brightnessPending = false
+            root.visible = false
+        }
         onVisibleAreaChanged: Effects.setBlur(root, [visibleArea]) // the travel while it moves, the pill at rest
 
         Shadow {
