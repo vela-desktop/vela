@@ -22,6 +22,7 @@
 #include <QQuickWindow>
 #include <QTemporaryDir>
 #include <QTransform>
+#include <QVulkanInstance>
 #include <QtQml/qqmlextensionplugin.h>
 #include <rhi/qrhi.h>
 
@@ -323,7 +324,12 @@ int main(int argc, char** argv)
     QTemporaryDir home;
     qputenv("XDG_CONFIG_HOME", home.filePath(QStringLiteral("config")).toUtf8());
     qputenv("XDG_CACHE_HOME", home.filePath(QStringLiteral("cache")).toUtf8());
-    qputenv("QT_QPA_PLATFORM", "offscreen");
+    // An offscreen QPA plugin need not support QVulkanInstance. CTest
+    // starts a private Xvfb for xcb. No windows or swapchains are shown.
+    if (qgetenv("QT_QPA_PLATFORM") != "xcb" || qEnvironmentVariableIsEmpty("DISPLAY")) {
+        std::fprintf(stderr, "SKIP: use xvfb-run -a env QT_QPA_PLATFORM=xcb for Vulkan readback\n");
+        return 77;
+    }
     qputenv("QT_QUICK_BACKEND", "rhi");
     // Each comparison process must start with a fresh AA selection. The
     // default invocation still exercises and asserts the production policy.
@@ -349,14 +355,24 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "FAIL: cannot create capture directory\n");
         return 1;
     }
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+    vela::rendering::selectVulkan();
+    QVulkanInstance instance;
+    if (!instance.create()) {
+        std::fprintf(stderr, "SKIP: cannot create a Vulkan instance\n");
+        return 77;
+    }
     Scene scene;
     if (!scene.root) {
         return 1;
     }
+    scene.window.setVulkanInstance(&instance);
     if (!scene.initialize()) {
-        std::fprintf(stderr, "SKIP: cannot initialize the OpenGL RHI scene graph\n");
+        std::fprintf(stderr, "SKIP: cannot initialize the Vulkan RHI scene graph\n");
         return 77;
+    }
+    if (scene.window.rendererInterface()->graphicsApi() != QSGRendererInterface::Vulkan) {
+        std::fprintf(stderr, "FAIL: expected the Vulkan RHI\n");
+        return 1;
     }
     auto* label = scene.root->findChild<QQuickItem*>(QStringLiteral("label"));
     if (!label) {
@@ -367,7 +383,7 @@ int main(int argc, char** argv)
         scene.root->setProperty("fontFamily", family);
     }
     const QFontInfo font(label->property("font").value<QFont>());
-    std::printf("Qt %s; OpenGL RHI device: %s; resolved font: %s; mode: %s\n", qVersion(),
+    std::printf("Qt %s; Vulkan RHI device: %s; resolved font: %s; mode: %s\n", qVersion(),
         scene.control.rhi()->driverInfo().deviceName.constData(), qPrintable(font.family()),
         comparisonMode.isEmpty() ? "production regression" : qPrintable(comparisonMode));
     for (const qreal dpr : { 1.0, 1.25, 1.5, 1.75, 2.0 }) {

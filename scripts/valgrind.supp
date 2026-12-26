@@ -62,6 +62,20 @@
    fun:pthread_create*
 }
 
+# When dlopen() outgrows a library's array of search scopes, the loader queues
+# the old one in a list of fixed size until no thread can be reading it. At
+# exit __libc_freeres, which only checkers call, frees that list without the
+# arrays still in it.
+{
+   glibc-search-scopes-queued-at-exit
+   Memcheck:Leak
+   match-leak-kinds: definite
+   fun:malloc
+   ...
+   fun:resize_scopes
+   fun:dl_open_worker_begin
+}
+
 # GLib keeps a thread's stack of default main contexts in that thread's TLS:
 # lost with the TLS above, in a forked child of a process with a QThread.
 {

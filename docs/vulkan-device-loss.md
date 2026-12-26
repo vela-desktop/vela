@@ -49,6 +49,43 @@ disconnect, failure during cleanup and an actual Wayland request on a
 connection queued across a crash. `functional-apps` checks that Settings
 and Files exit without a signal with reconnection enabled.
 
+## Qt Quick windows across a restart
+
+On the 0.3 branch Files and Settings render with Vulkan. With Qt 6.12.1, a Vulkan
+window left alone while Qt replaces a broken Wayland connection keeps its
+swapchain for the old display. After a compositor restart both apps then
+crashed or never came back, while their OpenGL builds recovered.
+
+[`recoverAfterReconnect()`](../common/src/windowrecovery.cpp) watches for
+screen removal and for the compositor global going away on Qt's registry
+queue. The latter covers Qt's placeholder screen when all monitors have gone.
+Only a connection error starts recovery, so unplugging a monitor keeps the
+window. It releases the background effects and calls `QWindow::destroy()` while
+the old display still exists, which retires the swapchain through the normal
+platform surface event. Once Qt has a working connection it binds the effects
+again and shows the window. The process, its QML state and models survive.
+
+The authentication prompt draws with Vulkan too and crashed the same way, but
+it has nothing to recover: the agent it answers to ends with the compositor.
+It removes `QT_WAYLAND_RECONNECT` from its own environment, so Qt exits as soon
+as the connection breaks ([polkit agent](polkit-agent.md#43-queue-and-cancellation)).
+
+A Qt file dialog drawn in process owns a second Vulkan surface. It is closed
+through its normal path first, since restoring only its platform window leaves
+a dialog that cannot be dismissed. Reopen it after the restart.
+
+Some state is lost, as it was with OpenGL. A maximized window comes back
+maximized but forgets its previous size. The Display page keeps its own
+connection and needs Settings to be reopened. xdg-shell tells a client nothing
+about being minimized, so a minimized window can reappear.
+
+`Recovery` in [test_apps.py](../tests/functional/test_apps.py) kills only the
+disposable supervised child, with and without outputs, maximized and under a
+file dialog. It requires the same process, new buffers on the new connection
+and a new frame after input. It does not reset the GPU. `PromptAcrossARestart`
+and `AgentTests` in [test_polkit.py](../tests/functional/test_polkit.py) do the
+same under an open prompt.
+
 ## Resource and synchronization ownership
 
 The renderer checks Vulkan results for queue submission, command buffer
