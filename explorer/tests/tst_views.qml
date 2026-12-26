@@ -120,6 +120,49 @@ Item {
             return null
         }
 
+        function test_selection_band_data() {
+            return [ { tag: "Details", item: details }, { tag: "Icons", item: icons } ]
+        }
+
+        function test_selection_band(data) {
+            const view = data.item
+            const items = flickable(view)
+            view.visible = true
+            try {
+                for (const reorder of [false, true]) {
+                    folder.sortBy(0, false)
+                    folder.select(0)
+                    const first = folder.pathAt(0)
+                    wait(0)
+                    items.positionViewAtEnd()
+                    items.forceLayout()
+                    waitForPolish(items)
+                    items.contentY = items.originY + items.contentHeight - items.height + items.bottomMargin
+                    items.forceLayout()
+                    const y = items.height - 16
+                    compare(items.indexAt(40, y + items.contentY), -1)
+                    mousePress(items, 40, y, Qt.LeftButton, Qt.ControlModifier)
+                    if (reorder) {
+                        folder.sortBy(0, true)
+                        wait(0)
+                        items.forceLayout()
+                    }
+                    mouseMove(items, 88, y - 50, 20, Qt.LeftButton)
+                    mouseRelease(items, 88, y - 50, Qt.LeftButton, Qt.ControlModifier)
+                    if (reorder) {
+                        compare(folder.selectedPaths(), [first])
+                    } else {
+                        verify(folder.isSelected(0))
+                        verify(folder.isSelected(folder.count - 1))
+                    }
+                }
+            } finally {
+                folder.sortBy(0, false)
+                items.positionViewAtBeginning()
+                view.visible = false
+            }
+        }
+
         function test_details_view() {
             scrollAndCheck(details, flickable(details), "rowFill", details.rowHeight * 25, 10)
         }

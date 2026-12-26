@@ -617,7 +617,7 @@ PageLayout {
     onRenamingPathChanged: if (renamingPath !== "") peek?.hide()
     function moveTo(row, shift, ctrl) {
         if (row < 0 || row >= folder.count) return
-        if (shift) folder.extendSelection(row, ctrl)
+        if (shift) folder.extendSelection(row, ctrl, true)
         else if (ctrl) folder.currentIndex = row
         else folder.select(row)
         if (contentLoader.item && contentLoader.item.ensureVisible) contentLoader.item.ensureVisible(row)

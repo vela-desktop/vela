@@ -280,7 +280,6 @@ void FolderModel::setPath(const QString& path)
         return;
     }
     cancelArrival();
-    m_pendingSelect.clear();
     m_path = clean;
     const bool hadSearch = !m_search.isEmpty();
     m_search.clear();
@@ -297,7 +296,6 @@ void FolderModel::setSearch(const QString& search)
         return;
     }
     cancelArrival();
-    m_pendingSelect.clear();
     m_search = search;
     emit searchChanged();
     start(false);
@@ -432,7 +430,6 @@ void FolderModel::receive(quint64 generation, const QString& directory, QList<En
         // The path now names another folder. Leave captures tied to the
         // old one, but let a fresh command use the new listing and watcher.
         cancelArrival();
-        m_pendingSelect.clear();
         watchDirectory(directory);
     }
     if (m_refreshing) {
@@ -445,6 +442,7 @@ void FolderModel::receive(quint64 generation, const QString& directory, QList<En
         insertBatch(std::move(entries));
     }
     if (finished && generation == m_generation->load()) {
+        m_pendingSelect.clear();
         m_loading = false;
         if (m_refreshAfterLoad) {
             m_refreshAfterLoad = false;
@@ -848,6 +846,7 @@ qint64 FolderModel::selectionSize() const
 void FolderModel::setCurrentIndex(int row)
 {
     if (row != m_current) {
+        cancelArrival();
         m_current = row;
         emit currentIndexChanged();
     }
@@ -895,13 +894,18 @@ void FolderModel::setRangeAnchor(int row)
     }
 }
 
-void FolderModel::extendSelection(int to, bool add)
+void FolderModel::extendSelection(int to, bool add, bool keyboard)
 {
     if (to < 0 || to >= m_items.size()) {
         return;
     }
     // An insertion, a new sort order or a refresh can move the anchor.
     // Reuse the row only while it still names the original entry.
+    // Before the first selection, Ctrl+arrow can establish a keyboard
+    // cursor. A lost anchor must never fall back to its former row.
+    if (m_anchorHint < 0 && keyboard) {
+        setRangeAnchor(m_current);
+    }
     int from = m_anchorHint;
     if (from >= 0 && pathAt(from) != m_anchorPath) {
         from = indexOf(m_anchorPath);
@@ -1015,13 +1019,13 @@ QVariant FolderModel::deletionPlan(const QStringList& paths) const
 QString FolderModel::expectArrival()
 {
     cancelArrival();
-    m_pendingSelect.clear();
     m_arrival = QUuid::createUuid().toString(QUuid::WithoutBraces);
     return m_arrival;
 }
 
 void FolderModel::cancelArrival()
 {
+    m_pendingSelect.clear();
     m_arrival.clear();
     m_arrived.clear();
     m_arrivalGeneration = 0;
@@ -1087,10 +1091,12 @@ void FolderModel::receiveArrival(
 void FolderModel::selectPath(const QString& path)
 {
     cancelArrival();
-    m_pendingSelect = path;
     const int row = indexOf(path);
     if (row >= 0) {
-        checkPending(row);
+        select(row);
+        emit pathAppeared(row, false);
+    } else if (m_loading) {
+        m_pendingSelect = path;
     }
 }
 

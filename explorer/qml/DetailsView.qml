@@ -188,72 +188,19 @@ Item {
         }
 
         // The empty space: click, right button, rubber band, dropped files.
-        MouseArea {
-            id: background
-            parent: list
-            anchors.fill: parent
-            z: -1
+        SelectionBand {
+            viewport: list
+            folder: view.model
+            tab: view.tab
+            scroller: scrollBar
+            scrollStep: 18
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            property point start
-            property bool banding: false
-            property real lastX: 0
-            property real lastY: 0
-            property var base: []
-            function updateBand(mx, my) {
-                const y = my + list.contentY
-                band.x = Math.min(start.x, mx)
-                band.y = Math.min(start.y, y) - list.contentY
-                band.width = Math.abs(mx - start.x)
-                band.height = Math.abs(y - start.y)
-                const first = Math.max(0, Math.floor(Math.min(start.y, y) / view.rowHeight))
-                const last = Math.min(view.model.count - 1, Math.floor(Math.max(start.y, y) / view.rowHeight))
+            rowsIn: (left, top, right, bottom) => {
+                const first = Math.max(0, Math.floor(top / view.rowHeight))
+                const last = Math.min(view.model.count - 1, Math.floor(bottom / view.rowHeight))
                 const rows = []
                 for (let r = first; r <= last; ++r) rows.push(r)
-                view.model.selectRows(view.base(rows, base), false)
-            }
-            Timer {
-                interval: 30
-                repeat: true
-                running: background.banding
-                onTriggered: {
-                    const edge = 28
-                    const before = list.contentY
-                    if (background.lastY < edge) {
-                        scrollBar.scrollBy(-18)
-                    } else if (background.lastY > list.height - edge) {
-                        scrollBar.scrollBy(18)
-                    }
-                    if (list.contentY !== before)
-                        background.updateBand(background.lastX, background.lastY)
-                }
-            }
-            onPressed: mouse => {
-                view.tab.focusView()
-                start = Qt.point(mouse.x, mouse.y + list.contentY)
-                lastX = mouse.x
-                lastY = mouse.y
-                banding = false
-                base = (mouse.modifiers & Qt.ControlModifier) ? view.model.selectedRows() : []
-                if (mouse.button === Qt.LeftButton && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
-                    view.model.clearSelection()
-                }
-            }
-            onPositionChanged: mouse => {
-                if (!(mouse.buttons & Qt.LeftButton)) return
-                lastX = mouse.x
-                lastY = mouse.y
-                const y = mouse.y + list.contentY
-                if (!banding && Math.abs(y - start.y) + Math.abs(mouse.x - start.x) < 6) return
-                banding = true
-                updateBand(mouse.x, mouse.y)
-            }
-            onReleased: { banding = false; band.width = 0 }
-            onCanceled: { banding = false; band.width = 0 }
-            onClicked: mouse => {
-                if (mouse.button === Qt.RightButton) {
-                    const p = mapToItem(null, mouse.x, mouse.y)
-                    view.tab.backgroundMenu(p.x, p.y)
-                }
+                return rows
             }
         }
 
@@ -398,15 +345,6 @@ Item {
                 }
             }
         }
-
-        Rectangle {
-            id: band
-            width: 0
-            visible: width > 0
-            color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.18)
-            border.width: 1
-            border.color: Theme.accent
-        }
     }
 
     FolderStatus {
@@ -470,13 +408,6 @@ Item {
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         acceptedModifiers: Qt.ControlModifier
         onWheel: event => view.tab.zoom(event.angleDelta.y > 0 ? 1 : -1)
-    }
-
-    // With Ctrl: the previous selection plus the rubber band's.
-    function base(rows, extra) {
-        const all = rows.slice()
-        for (const r of extra) if (all.indexOf(r) < 0 && r >= 0) all.push(r)
-        return all
     }
 
     // Files dropped in the folder's space.

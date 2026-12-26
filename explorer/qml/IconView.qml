@@ -78,30 +78,18 @@ Item {
             }
         }
 
-        MouseArea {
-            id: background
-            parent: grid
-            anchors.fill: parent
-            z: -1
+        SelectionBand {
+            viewport: grid
+            folder: view.model
+            tab: view.tab
+            scroller: scrollBar
+            scrollStep: 24
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            property point start
-            property bool banding: false
-            property real lastX: 0
-            property real lastY: 0
-            property var base: []
-            function updateBand(mx, my) {
-                const y = my + grid.contentY
-                band.x = Math.min(start.x, mx)
-                band.y = Math.min(start.y, y) - grid.contentY
-                band.width = Math.abs(mx - start.x)
-                band.height = Math.abs(y - start.y)
-                // The cells the rubber band touches.
-                const x0 = Math.min(start.x, mx) - grid.leftMargin
-                const x1 = Math.max(start.x, mx) - grid.leftMargin
-                const r0 = Math.max(0, Math.floor(Math.min(start.y, y) / view.cellHeight))
-                const r1 = Math.floor(Math.max(start.y, y) / view.cellHeight)
-                const c0 = Math.max(0, Math.floor(x0 / view.cellWidth))
-                const c1 = Math.min(view.columns - 1, Math.floor(x1 / view.cellWidth))
+            rowsIn: (left, top, right, bottom) => {
+                const r0 = Math.max(0, Math.floor(top / view.cellHeight))
+                const r1 = Math.floor(bottom / view.cellHeight)
+                const c0 = Math.max(0, Math.floor((left - grid.leftMargin) / view.cellWidth))
+                const c1 = Math.min(view.columns - 1, Math.floor((right - grid.leftMargin) / view.cellWidth))
                 const rows = []
                 for (let r = r0; r <= r1; ++r) {
                     for (let c = c0; c <= c1; ++c) {
@@ -109,52 +97,7 @@ Item {
                         if (i < view.model.count) rows.push(i)
                     }
                 }
-                for (const extra of base) if (rows.indexOf(extra) < 0 && extra >= 0) rows.push(extra)
-                view.model.selectRows(rows, false)
-            }
-            Timer {
-                interval: 30
-                repeat: true
-                running: background.banding
-                onTriggered: {
-                    const edge = 28
-                    const before = grid.contentY
-                    if (background.lastY < edge) {
-                        scrollBar.scrollBy(-24)
-                    } else if (background.lastY > grid.height - edge) {
-                        scrollBar.scrollBy(24)
-                    }
-                    if (grid.contentY !== before)
-                        background.updateBand(background.lastX, background.lastY)
-                }
-            }
-            onPressed: mouse => {
-                view.tab.focusView()
-                start = Qt.point(mouse.x, mouse.y + grid.contentY)
-                lastX = mouse.x
-                lastY = mouse.y
-                banding = false
-                base = (mouse.modifiers & Qt.ControlModifier) ? view.model.selectedRows() : []
-                if (mouse.button === Qt.LeftButton && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
-                    view.model.clearSelection()
-                }
-            }
-            onPositionChanged: mouse => {
-                if (!(mouse.buttons & Qt.LeftButton)) return
-                lastX = mouse.x
-                lastY = mouse.y
-                const y = mouse.y + grid.contentY
-                if (!banding && Math.abs(y - start.y) + Math.abs(mouse.x - start.x) < 6) return
-                banding = true
-                updateBand(mouse.x, mouse.y)
-            }
-            onReleased: { banding = false; band.width = 0 }
-            onCanceled: { banding = false; band.width = 0 }
-            onClicked: mouse => {
-                if (mouse.button === Qt.RightButton) {
-                    const p = mapToItem(null, mouse.x, mouse.y)
-                    view.tab.backgroundMenu(p.x, p.y)
-                }
+                return rows
             }
         }
 
@@ -280,15 +223,6 @@ Item {
                     drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                 }
             }
-        }
-
-        Rectangle {
-            id: band
-            width: 0
-            visible: width > 0
-            color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.18)
-            border.width: 1
-            border.color: Theme.accent
         }
     }
 

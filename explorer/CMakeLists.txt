@@ -72,6 +72,7 @@ set(FILES_QML_FILES
     qml/FilesLayer.qml
     qml/AddressBar.qml
     qml/CommandBar.qml
+    qml/SelectionBand.qml
     qml/DetailsView.qml
     qml/IconView.qml
     qml/HomePage.qml

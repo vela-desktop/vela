@@ -128,13 +128,13 @@ public:
     Q_INVOKABLE bool isSelected(int row) const;
     Q_INVOKABLE void select(int row); // only this one
     Q_INVOKABLE void toggle(int row);
-    Q_INVOKABLE void extendSelection(int to, bool add);
+    Q_INVOKABLE void extendSelection(int to, bool add, bool keyboard = false);
     void selectRange(int from, int to, bool add);
     Q_INVOKABLE void selectRows(const QList<int>& rows, bool add);
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void invertSelection();
-    Q_INVOKABLE void selectPath(const QString& path); // as soon as it appears (new, pasted)
+    Q_INVOKABLE void selectPath(const QString& path); // reveal a child during the current visit
     Q_INVOKABLE QStringList selectedPaths() const;
     Q_INVOKABLE QList<int> selectedRows() const;
     Q_INVOKABLE QStringList selectedUrls() const;

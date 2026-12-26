@@ -50,6 +50,18 @@ Item {
             return b.menus.panels[0]
         }
 
+        function test_extend_from_a_keyboard_cursor_before_first_selection() {
+            tryCompare(c.model, "count", 300)
+            c.focusView()
+            keyClick(Qt.Key_Home, Qt.ControlModifier)
+            compare(c.model.currentIndex, 0)
+            compare(c.model.selectionCount, 0)
+            keyClick(Qt.Key_End, Qt.ShiftModifier)
+            compare(c.model.selectionCount, 300)
+            keyClick(Qt.Key_Up, Qt.ShiftModifier)
+            compare(c.model.selectionCount, 299)
+        }
+
         function test_shift_follows_the_entry_across_sorting() {
             tryCompare(c.model, "count", 300)
             c.model.sortBy(0, false)

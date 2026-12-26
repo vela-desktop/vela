@@ -14,7 +14,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
   adding files. It groups changes into a follow-up refresh.
 
 - Shift-click and Shift-arrow selection in File Explorer now follow the
-  original file when the folder is sorted or new files appear.
+  original file when the folder is sorted or new files appear. An active
+  selection rectangle stops when the rows move. A late folder listing
+  no longer replaces a newer choice.
 
 - File Explorer no longer crashes when you type a name with no matching
   first letter before selecting a file.

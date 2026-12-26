@@ -418,6 +418,46 @@ private slots:
         QCOMPARE(model.count(), 3);
     }
 
+    void pendingSelectionExpires_data()
+    {
+        QTest::addColumn<bool>("manual");
+        QTest::newRow("finished scan") << false;
+        QTest::newRow("explicit choice") << true;
+    }
+
+    void pendingSelectionExpires()
+    {
+        QFETCH(bool, manual);
+        QTemporaryDir root;
+        const auto first = root.filePath(QStringLiteral("a"));
+        const auto second = root.filePath(QStringLiteral("b"));
+        writeFile(second);
+        FolderModel model;
+        QSignalSpy appeared(&model, &FolderModel::pathAppeared);
+        model.setPath(root.path());
+        model.selectPath(first);
+        if (manual) {
+            model.clearSelection();
+        }
+        QTRY_VERIFY(!model.loading() && model.count() == 1);
+        if (manual) {
+            model.select(0);
+        }
+        writeFile(first);
+        model.reload();
+        QTRY_VERIFY(!model.loading() && model.count() == 2);
+        QCOMPARE(appeared.count(), 0);
+        QCOMPARE(model.selectedPaths(), manual ? QStringList { second } : QStringList {});
+
+        // Up still highlights the requested child during that visit.
+        model.setPath(root.filePath(QStringLiteral("missing")));
+        model.setPath(root.path());
+        model.selectPath(first);
+        QTRY_VERIFY(!model.loading() && model.count() == 2);
+        QCOMPARE(appeared.count(), 1);
+        QCOMPARE(model.selectedPaths(), QStringList { first });
+    }
+
     void rangeFollowsTheOriginalEntry()
     {
         QTemporaryDir root;
