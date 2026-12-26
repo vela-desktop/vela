@@ -27,7 +27,7 @@
 
 namespace vela::lock {
 
-enum class Mode { Clock, Login, Checking };
+enum class Mode { Clock, Login, Checking, Recovery };
 
 // What the lock shows besides the look.
 struct Scene {
@@ -258,7 +258,10 @@ inline void paint(QImage& image, const QImage& background, const QImage& blurred
         // Expressive: the text 24 from the pill's ends (M3's text
         // field's 16 plus the corner's round, Vela's choice).
         const QRectF textBox = look.expressive ? field.adjusted(24, 0, -24, 0) : field.adjusted(14, 0, -14, 0);
-        if (scene.mode == Mode::Checking) {
+        if (scene.mode == Mode::Recovery) {
+            p.setPen(look.expressive ? look.onSurfaceVariant : QColor(255, 255, 255, 210));
+            p.drawText(textBox, Qt::AlignCenter, QCoreApplication::translate("Lock", "Waiting for resume…"));
+        } else if (scene.mode == Mode::Checking) {
             p.setPen(look.expressive ? look.onSurfaceVariant : QColor(255, 255, 255, 170));
             p.drawText(textBox, Qt::AlignVCenter | Qt::AlignLeft, QCoreApplication::translate("Lock", "Signing in…"));
         } else if (scene.passwordEmpty) {

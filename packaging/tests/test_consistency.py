@@ -225,7 +225,7 @@ class CrossDistroPackagingParity(unittest.TestCase):
         self.assertIn("services.upower.enable = lib.mkDefault true;", read("packaging/nix/module.nix"))
 
     def test_updater_runtime_tools_are_required_everywhere(self):
-        core = {"git", "curl", "sudo", "util-linux"}
+        core = {"git", "curl", "sudo", "util-linux", "systemd"}
         for path in ("packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.beta"):
             self.assertTrue(core <= set(arch_array(path, "depends")), path)
         self.assertTrue(core <= fedora_spec_field("Requires"))

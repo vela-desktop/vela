@@ -4,6 +4,10 @@
 <context>
     <name>Lock</name>
     <message>
+        <source>Waiting for resume…</source>
+        <translation>In attesa della ripresa…</translation>
+    </message>
+    <message>
         <source>Signing in…</source>
         <translation>Accesso in corso…</translation>
     </message>

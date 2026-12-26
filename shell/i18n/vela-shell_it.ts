@@ -740,6 +740,13 @@
     </message>
 </context>
 <context>
+    <name>PowerController</name>
+    <message>
+        <source>Automatic suspend failed. The session remains locked if protection started.</source>
+        <translation>Sospensione automatica non riuscita. Se la protezione è stata attivata, la sessione resta bloccata.</translation>
+    </message>
+</context>
+<context>
     <name>Properties</name>
     <message>
         <source>%1 (%2 bytes)</source>
@@ -2612,6 +2619,10 @@
     <message>
         <source>Microphone on</source>
         <translation>Microfono attivato</translation>
+    </message>
+    <message>
+        <source>Brightness unavailable</source>
+        <translation>Luminosità non disponibile</translation>
     </message>
 </context>
 <context>

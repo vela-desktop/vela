@@ -223,7 +223,7 @@ endif()
 # Build the desktop from a development tree without first building every
 # test executable. Keep optional components in sync with install(TARGETS).
 add_custom_target(vela-desktop)
-foreach(program IN ITEMS vela-compositor vela-brightness vela-bluetooth vela-update-daemon
+foreach(program IN ITEMS vela-compositor vela-brightness vela-bluetooth vela-update-daemon xdg-desktop-portal-vela
         vela-login-watch vela-terminal vela-shell vela-settings vela-files vela-lock
         vela-polkit-agent vela-polkit-prompt vela-report-gui)
     if(TARGET ${program})
@@ -374,7 +374,7 @@ if(VELA_PACKAGE_DEB)
     # ScreenCast and Screenshot use wlr; this is required even without Recommends.
     # Compress and Extract All invoke bsdtar from libarchive-tools.
     set(CPACK_DEBIAN_PACKAGE_DEPENDS
-        "git, curl, apt, dpkg, sudo, util-linux, libarchive-tools, xdg-utils, xdg-terminal-exec, xdg-desktop-portal-wlr, breeze-icon-theme, qt6-svg-plugins, qt6-wayland, layer-shell-qt, xwayland, pipewire, wireplumber, polkitd, dbus-user-session, python3 (>= 3.13), qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript")
+        "git, curl, apt, dpkg, sudo, util-linux, libarchive-tools, xdg-utils, xdg-terminal-exec, xdg-desktop-portal-wlr, breeze-icon-theme, qt6-svg-plugins, qt6-wayland, layer-shell-qt, xwayland, pipewire, wireplumber, polkitd, systemd, dbus-user-session, python3 (>= 3.13), qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript")
     # Beta updates require cosign to verify signed release provenance, matching
     # Arch's PKGBUILD.beta (Ubuntu 26.10 ships cosign in universe).
     if(VELA_PACKAGE_CHANNEL STREQUAL "beta")
@@ -398,6 +398,7 @@ if(VELA_PACKAGE_DEB)
         install(FILES "${PROJECT_SOURCE_DIR}/packaging/verify-attestation.py"
             DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
         install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-state"
+            "${PROJECT_SOURCE_DIR}/packaging/vela-update-supervisor"
             DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
     endif()
     set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")

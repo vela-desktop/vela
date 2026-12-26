@@ -2443,6 +2443,10 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Einstellungen</translation>
     </message>
     <message>
+        <source>Power &amp; battery</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Choose your password manager</source>
         <translation>Passwortmanager auswählen</translation>
     </message>
@@ -2903,20 +2907,16 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Nie</translation>
     </message>
     <message>
-        <source> minute</source>
-        <translation> Minute</translation>
+        <source>%1 min</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <source> minutes</source>
-        <translation> Minuten</translation>
+        <source>On battery</source>
+        <translation type="unfinished">Akkubetrieb</translation>
     </message>
     <message>
-        <source> hour</source>
-        <translation> Stunde</translation>
-    </message>
-    <message>
-        <source> hours</source>
-        <translation> Stunden</translation>
+        <source>Plugged in</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Energy saver</source>
@@ -2933,6 +2933,66 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Battery</source>
         <translation>Akku</translation>
+    </message>
+    <message>
+        <source>Could not save your change</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Power settings unavailable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check the power settings in vela.conf and vela-shell.conf.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Wait for the desktop to reconnect and try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Laptop defaults</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Screen off and suspend on battery at %1 and %2. Plugged in at %3 and %4.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use laptop defaults</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Turn off the screen after</source>
+        <translation type="unfinished">Bildschirm ausschalten nach</translation>
+    </message>
+    <message>
+        <source>Suspend after</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Automatic suspend unavailable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The desktop cannot confirm protection during sleep.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Only an active local session can suspend automatically.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The desktop needs ScreenSaver and the Inhibit portal.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The desktop cannot check for running updates.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The system does not allow unattended suspend.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Battery notifications</source>
@@ -2953,14 +3013,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Power</source>
         <translation>Energie</translation>
-    </message>
-    <message>
-        <source>Screen and sleep</source>
-        <translation>Bildschirm und Standbymodus</translation>
-    </message>
-    <message>
-        <source>After this long without using the mouse or keyboard, the screen turns off</source>
-        <translation>Nach dieser Zeit ohne Verwendung von Maus oder Tastatur wird der Bildschirm ausgeschaltet</translation>
     </message>
     <message>
         <source>Lock the screen when it turns off</source>
@@ -4420,14 +4472,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Hinweise von Apps und vom System, „Nicht stören“, ihre Anzahl neben der Uhr</translation>
     </message>
     <message>
-        <source>Power</source>
-        <translation>Energie</translation>
-    </message>
-    <message>
-        <source>Sleep, battery usage, energy saver</source>
-        <translation>Standbymodus, Akkunutzung, Energiesparmodus</translation>
-    </message>
-    <message>
         <source>Screen and sleep, power mode</source>
         <translation>Bildschirm und Standbymodus, Energiemodus</translation>
     </message>
@@ -4458,6 +4502,10 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>The selected password manager is not installed. Install it or choose the other provider, then sign out and back in.</source>
         <translation>Der ausgewählte Passwortmanager ist nicht installiert. Installiere ihn oder wähle den anderen Anbieter aus und melde dich dann ab und wieder an.</translation>
+    </message>
+    <message>
+        <source>Screen, sleep and battery notifications</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>This password manager will be used after signing out and back in. The running session still uses the previous choice.</source>

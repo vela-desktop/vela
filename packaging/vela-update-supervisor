@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Vela contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Observe one interactive update, outside its transient user scope."""
+
+import ctypes
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import select
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import time
+import uuid
+
+
+SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+CONTROL_FD = 7
+
+
+def warn(message):
+    try:
+        print("vela-update:", message, file=sys.stderr, flush=True)
+    except OSError:
+        pass  # The initiating terminal may have gone away.
+
+
+def forward_signals(pid):
+    def forward(signum, _frame):
+        try:
+            os.kill(pid, signum)
+        except ProcessLookupError:
+            pass
+
+    for signum in SIGNALS:
+        signal.signal(signum, forward)
+
+
+def session_key():
+    return hashlib.sha256(os.environb[b"WAYLAND_DISPLAY"]).hexdigest()[:32]
+
+
+def hold_worker_lock():
+    # Never unlink the shared inode. The shell checks the actual record
+    # locks and watches attribute changes and close-after-write events.
+    path = Path(os.environ["XDG_RUNTIME_DIR"], f"vela-update-{session_key()}.lock")
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise OSError("invalid worker lock")
+        fcntl.lockf(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        os.utime(fd)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def line(channel):
+    with channel.makefile("rb", buffering=0) as stream:
+        return stream.readline(32)
+
+
+def run_worker(control, command):
+    # This process stays in the scope until *all* descendants have exited.
+    # sudo, the verifier and the native package managers run synchronously.
+    # Even if elevation changes a cgroup, orphaned descendants are reparented
+    # here. ECHILD acknowledges completion independently of scope membership.
+    if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+        warn("cannot follow orphaned update processes")
+        return 1
+    startup, peer = socket.socketpair()
+    script = os.fork()
+    if not script:
+        control.close()
+        startup.close()
+        os.dup2(peer.fileno(), CONTROL_FD, inheritable=True)
+        os.set_inheritable(CONTROL_FD, True)
+        os.environ["_VELA_UPDATE_WORKER"] = "1"
+        os.execvp("sh", ["sh", *command])
+    peer.close()
+    forward_signals(script)
+    # Acquire only after preflight and after forking the script. Neither
+    # this lock nor the observer's lease can reach an elevated process.
+    lock = None
+    with control, startup:
+        try:
+            if line(startup) == b"ready\n":
+                try:
+                    lock = hold_worker_lock()
+                except OSError:
+                    warn("could not register the update worker with the shell")
+                control.sendall(f"{script}\nready\n".encode())
+                # Cancellation while waiting for permission must still
+                # let us reap the script, even if the observer is busy.
+                readable, _, _ = select.select([control, startup], [], [])
+                if control in readable and line(control) == b"start\n":
+                    startup.sendall(b"start\n")
+        except OSError:
+            pass  # Lost either endpoint before start. Closing cancels it.
+    status = 1
+    while True:
+        try:
+            child, result = os.waitpid(-1, 0)
+        except ChildProcessError:
+            if lock is not None:
+                os.close(lock)
+            return status
+        if child == script:
+            for signum in SIGNALS:
+                signal.signal(signum, signal.SIG_IGN)
+            code = os.waitstatus_to_exitcode(result)
+            status = code if code >= 0 else 128 - code
+
+
+def scope_events(worker, script):
+    # One atomic move, with the script stopped at the recipe handoff. No
+    # other process in the launching terminal changes cgroup.
+    name = f"vela-update-{session_key()}-{uuid.uuid4().hex}.scope"
+    try:
+        subprocess.run([
+            "busctl", "--user", "--timeout=2s", "call", "org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
+            "StartTransientUnit", "ssa(sv)a(sa(sv))", name, "fail", "2",
+            "PIDs", "au", "2", str(worker), str(script),
+            "CollectMode", "s", "inactive-or-failed", "0",
+        ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=3, check=True)
+        # StartTransientUnit returns a job. Verify that both processes have
+        # actually entered the new scope before allowing work to start.
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            groups = [Path(f"/proc/{pid}/cgroup").read_text().strip() for pid in (worker, script)]
+            if groups[0] == groups[1] and groups[0].startswith("0::/") and groups[0].endswith("/" + name):
+                return Path("/sys/fs/cgroup" + groups[0][3:], "cgroup.events")
+            time.sleep(0.025)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    warn("could not verify the update scope")
+    return None
+
+
+def populated(events):
+    if events is None:
+        return False
+    try:
+        return "populated 0" not in events.read_text().splitlines()
+    except FileNotFoundError:
+        return False  # The user manager collected the scope.
+    except OSError:
+        return True  # Never infer completion from an unreadable scope.
+
+
+def acquire(connection):
+    connection.settimeout(1)
+    connection.sendall(b"power-job 1\n")
+    reply = bytearray()
+    deadline = time.monotonic() + 1
+    while len(reply) < 32 and not reply.endswith(b"\n"):
+        if (remaining := deadline - time.monotonic()) <= 0:
+            raise TimeoutError
+        connection.settimeout(remaining)
+        part = connection.recv(32)
+        if not part:
+            raise ConnectionError
+        reply.extend(part)
+    if reply not in (b"ok\n", b"busy\n"):
+        raise ConnectionError
+    return reply == b"ok\n"
+
+
+def observe(worker, control):
+    # No lease or scope for --check, fetching the recipe, or reading it.
+    # Only the unprivileged script knows when it has finished preflight.
+    with control.makefile("rb") as requests:
+        identity = requests.readline(32)
+        if requests.readline(32) != b"ready\n":
+            return
+    script = int(identity)
+    display = os.environ["WAYLAND_DISPLAY"]
+    path = os.path.join(os.environ["XDG_RUNTIME_DIR"], f"vela-{display}.sock")
+    events = scope_events(worker, script)
+    started = committed = warned = held = False
+    connection = None
+    with os.fdopen(os.pidfd_open(worker), "rb", buffering=0) as pidfd:
+        while True:
+            if select.select([pidfd], [], [], 0)[0] and not populated(events):
+                break
+            try:
+                if connection is None:
+                    connection = socket.socket(socket.AF_UNIX)
+                    connection.settimeout(1)
+                    connection.connect(path)
+                if not held:
+                    held = acquire(connection)
+                    committed = not held
+                warned = False
+            except OSError:
+                if connection is not None:
+                    connection.close()
+                connection = None
+                held = False
+                if not warned:
+                    warn("automatic suspend protection is unavailable")
+                    warned = True
+            if not started and not committed:
+                try:
+                    control.sendall(b"start\n")
+                except OSError:
+                    pass  # The script already exited. Still reconcile.
+                control.close()
+                started = True
+            if held:
+                # The connection carries no other messages. A readable socket
+                # means the compositor disappeared or lost synchronization.
+                ready, _, _ = select.select([pidfd, connection], [], [])
+                if connection in ready:
+                    connection.close()
+                    connection = None
+                    held = False
+                elif populated(events):
+                    # The subreaper itself may have been killed. Check for
+                    # remaining scope members without interrupting the lease.
+                    time.sleep(0.25)
+            else:
+                time.sleep(0.5)
+    if connection is not None:
+        connection.close()  # Disconnect is the release, including SIGKILL.
+
+
+def main(command):
+    control, peer = socket.socketpair()
+    worker = os.fork()
+    if not worker:
+        control.close()
+        os._exit(run_worker(peer, command))
+    peer.close()
+    forward_signals(worker)
+    with control:
+        observe(worker, control)
+    _, result = os.waitpid(worker, 0)
+    code = os.waitstatus_to_exitcode(result)
+    return code if code >= 0 else 128 - code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

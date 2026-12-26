@@ -69,6 +69,27 @@ case "$requested_channel" in
  *) echo "vela-update: unknown channel: $requested_channel" >&2; exit 2 ;;
 esac
 
+# Settings and direct terminal launches share this entry point. Outside
+# Vela (including the first installation) there is no session policy to hold.
+supervised=${_VELA_UPDATE_WORKER:-0}
+unset _VELA_UPDATE_WORKER
+if [ "$supervised" = 0 ] && [ -n "${WAYLAND_DISPLAY:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+    case ":${XDG_CURRENT_DESKTOP:-}:" in
+        *:Vela:*) in_vela=1 ;;
+        *) in_vela=0 ;;
+    esac
+    for option in "$@"; do
+        case "$option" in --check|-h|--help) in_vela=0 ;; esac
+    done
+    if [ "$in_vela" = 1 ]; then
+        for helper in "$(dirname "$0")/vela-update-supervisor" \
+            /usr/lib/vela/vela-update-supervisor /usr/libexec/vela/vela-update-supervisor; do
+            if [ -f "$helper" ]; then exec python3 -I "$helper" "$0" "$@"; fi
+        done
+        echo "vela-update: automatic suspend protection is unavailable" >&2
+    fi
+fi
+
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/vela/updates.conf"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/vela-update"
 MIRROR="$CACHE/vela.git"
@@ -1113,6 +1134,13 @@ showRecipe() {
 }
 
 showRecipe
+if [ "$supervised" = 1 ]; then
+    # FD 7 is only the private startup handshake. The compositor socket
+    # never enters this shell, a build environment, or privilege elevation.
+    printf 'ready\n' >&7
+    IFS= read -r decision <&7 && [ "$decision" = start ] || exit 1
+    exec 7>&-
+fi
 
 # Prefer a public release if its checksum AND signed build provenance verify.
 # Failed verification must never install or cache an untrusted package.

@@ -1,13 +1,14 @@
 # Laptop power management in Vela 0.3
 
-> **Status:** 0.3 in progress. P0.1 implements source detection, charge
-> reporting and the system battery inventory. The remaining items are
-> proposed. **Baseline:** 26 December 2026, `669e380f`. The inhibition
-> design assumes [#391](https://github.com/vela-desktop/vela/pull/391)
-> (`org.freedesktop.ScreenSaver`, reviewed at `2924fd7c`) lands before P0.4.
+> The 0.3 draft implements P0.1 through P0.7 against the 26 December
+> 2026 baseline (`669e380f`) and includes the ScreenSaver service from
+> [#391](https://github.com/vela-desktop/vela/pull/391). P1 and P2 are
+> proposals. The starting-point table describes the pre-P0 behavior.
 >
-> **Remaining:** Continue from [P0.2](#p0--daily-use) and collect
-> [physical evidence](#release-evidence) on Intel and AMD laptops.
+> Automatic suspend requires an explicit timer or acceptance of laptop
+> defaults. Keep upgrades and unversioned configurations opted out.
+> [Installed and physical qualification](#release-evidence) on Intel and
+> AMD laptops remains open before recommending 0.3 for daily use.
 
 The goal for 0.3 is to recommend Vela for everyday use on a laptop with
 integrated graphics. Someone should be able to unplug the charger, give a
@@ -164,7 +165,8 @@ External sleep protection in the compositor must work with every client
 slot occupied and the shell absent.
 
 Only the active local Vela session on the physical seat may apply automatic
-policy. Nested, headless and test sessions never act on the host. On loss
+policy. Nested, headless and test sessions never automate host power.
+The existing interactive Start actions remain user initiated. On loss
 of session activity, cancel uncommitted actions and release Vela's temporary
 holds and hardware handling. Defer machine-wide automation when another
 local session is active on another seat. Preserve manual system controls.
@@ -305,7 +307,7 @@ state. Never send a second call to find out.
 
 ### Protection across sleep
 
-For 0.3 this replaces the shell-owned delay in the [current handshake](start-menu.md#71-power)
+For 0.3 this supersedes the [shell-owned delay](start-menu.md#71-power)
 on physical sessions. Keep interactive authorization and errors in Start.
 Move the single Vela sleep `delay` and `PrepareForSleep` subscription
 to the compositor. Use bounded asynchronous sd-bus dispatch on the
@@ -892,6 +894,18 @@ lifetimes pass together. The reasons panel can follow in P1.
 ## Release evidence
 
 ### Automated coverage
+
+The P0 implementation separates reproducible tests from the device
+measurements below. The following checks run without changing host power.
+
+| Test | What it exercises |
+|---|---|
+| [Power policy](../shell/tests/powerpolicy_test.cpp) and [Settings](../tests/functional/test_settings_text.py) | Legacy and fractional durations, concurrent edits, malformed files, requested state, stale acknowledgements and lost connections. |
+| [Controller](../shell/tests/powercontroller_test.cpp) and [deadlines](../compositor/tests/power_test.c) | Two private peers and a deterministic compositor clock. Blockers, new input, query retries and changes to configuration or lock coverage revoke old permissions. |
+| [Sleep](../compositor/tests/sleep_test.c), [locker](../compositor/tests/lock_launcher_test.c) and [SleepGuard](../shell/tests/sleepguard_test.cpp) | A private logind fixture and test lock client cover delay ownership, late unlocks, restart, refusal and reconciliation. |
+| [ScreenSaver](../compositor/tests/screensaver_test.c) and [public portal](../tests/functional/portal_integration.py) | Independent cookies, locked timeouts, the distribution frontend, a sandboxed client and delegation to installed GTK and KDE backends. |
+| [Files](../explorer/tests/transfers.cpp) and [updates](updates.md) | Concurrent transfers, cancellation, scope rejection, observer death and a surviving installer fixture. |
+| [Brightness keys](../tests/functional/test_brightness.py) | Simulated devices and multiple headless outputs, two keyboards, removal during repeat, firmware changes, focus and OSD behavior. |
 
 Keep the time and policy decisions deterministic with a fake monotonic
 clock. Extend [session tests](../tests/functional/test_session.py),

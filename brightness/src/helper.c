@@ -3,6 +3,7 @@
 
 #include "helper.h"
 
+#include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -86,6 +87,16 @@ void vela_helper_line(struct vela_helper *helper, const char *line)
     case VELA_COMMAND_SESSION:
         vela_scheduler_session(&helper->scheduler, command.on, now);
         break;
+    case VELA_COMMAND_CANCEL:
+        if (helper->scheduler.pending && helper->scheduler.seq == command.seq) {
+            helper->scheduler.pending = false;
+            vela_scheduler_probe(&helper->scheduler, now);
+        }
+        break;
+    case VELA_COMMAND_SAMPLE:
+        helper->sample = command.seq;
+        vela_scheduler_probe(&helper->scheduler, now);
+        break;
     case VELA_COMMAND_PROBE:
         vela_scheduler_probe(&helper->scheduler, now);
         break;
@@ -121,6 +132,14 @@ int64_t vela_helper_run(struct vela_helper *helper)
         enum vela_result result = backend->read(backend->data, &value, &max);
         helper->send(helper->send_data, "idle\n");
         vela_scheduler_read_done(&helper->scheduler, result, value, max, tick(helper));
+        // The value (and any new maximum) has already reached the compositor.
+        // Never acknowledge an unsuccessful read as a usable baseline.
+        if (action.read == VELA_READ_PROBE && helper->sample && result == VELA_RESULT_OK) {
+            char line[VELA_LINE_MAX];
+            snprintf(line, sizeof(line), "sampled %" PRIu64 "\n", helper->sample);
+            helper->sample = 0;
+            helper->send(helper->send_data, line);
+        }
     } else {
         uint32_t applied = action.value;
         enum vela_result result = backend->write(backend->data, action.value, &applied);

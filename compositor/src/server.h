@@ -145,6 +145,8 @@ struct vela_server {
     struct vela_input *input; // devices, keyboards, gestures (input.h)
     struct vela_a11y *a11y; // night light, filters, magnifier, sticky keys (a11y.h)
     struct vela_lock *lock; // screen lock and inactivity (lock.h)
+    struct vela_power *power;
+    struct vela_sleep *sleep;
     // Locked (ext-session-lock-v1): only the lock program shows.
     bool locked;
 

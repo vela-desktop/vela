@@ -314,6 +314,10 @@
         <translation>Cancelado</translation>
     </message>
     <message>
+        <source>Automatic suspend protection is unavailable.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Replaced %1, but couldn&apos;t locate the old item</source>
         <translation>Se ha reemplazado %1, pero no se ha podido localizar el elemento anterior</translation>
     </message>

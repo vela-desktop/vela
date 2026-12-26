@@ -9,6 +9,7 @@
 #include "foldermodel.h"
 #include "links.h"
 #include "peek.h"
+#include "suspendguard.h"
 #include "systemactions.h"
 #include "transferlocks.h"
 #include "../../common/shellquote.h"
@@ -816,9 +817,12 @@ private:
 FileOps::FileOps(AppModel* apps, QObject* parent)
     : QObject(parent)
     , m_apps(apps)
+    , m_suspend(new SuspendGuard(this))
     , m_jobModel(new TransferJobsModel(this))
     , m_previewGeneration(std::make_shared<std::atomic<quint64>>(0))
 {
+    connect(m_suspend, &SuspendGuard::unavailable, this,
+        [this] { emit failed(QCoreApplication::translate("Files", "Automatic suspend protection is unavailable.")); });
     m_transferPool.setMaxThreadCount(4);
     m_conflictPool.setMaxThreadCount(1);
     // Recycle Bin, Restore and Undo are renames: one at a time, in the order
@@ -987,6 +991,7 @@ void FileOps::cancelJob(int id)
     for (const auto& job : std::as_const(m_jobs)) {
         if (job->id == id) {
             job->cancelled = true;
+            m_suspend->cancel(id);
         }
     }
 }
@@ -1487,7 +1492,12 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
             Qt::QueuedConnection);
     };
     auto& pool = transfer.recordUndo ? m_transferPool : m_restorePool;
-    pool.start([self, job, transfer, policy, post] {
+    m_suspend->start(pool, job->id, [self, job, transfer, policy, post] {
+        if (job->cancelled) {
+            job->deviceLocks.reset();
+            post(0, 0, QString(), true, QCoreApplication::translate("Files", "Canceled"));
+            return;
+        }
         // Count every directory and symlink as one unit, and files by bytes.
         // This exactly matches copyOne(), including empty nested directories.
         // A same-device move may fall back to copying if rename fails.
@@ -2482,7 +2492,7 @@ void FileOps::trash(const QStringList& paths)
     // Ctrl+Z pressed before this ends waits for its step (undo()).
     auto result = std::make_shared<UndoStep>();
     m_pendingTrash.append(result);
-    m_metadataPool.start([self, job, paths, post, result] {
+    m_suspend->start(m_metadataPool, job->id, [self, job, paths, post, result] {
         UndoStep& step = *result;
         step.label = QCoreApplication::translate("Files", "Delete");
         const qint64 total = paths.size();
@@ -2643,7 +2653,7 @@ void FileOps::restoreFromTrash(const QStringList& paths)
     const QString trashBase = trashDir();
     QPointer<FileOps> self(this);
     ++m_pendingCommands;
-    m_metadataPool.start([self, paths, trashBase] {
+    m_suspend->start(m_metadataPool, 0, [self, paths, trashBase] {
         QList<Transfer> crossDevice;
         QStringList failures;
         for (const QString& path : paths) {
@@ -2707,16 +2717,8 @@ void FileOps::compress(const QStringList& paths, const QString& format)
     const QFileInfo first(paths.first());
     const QString directory = first.absolutePath();
     const QString base = first.isDir() ? first.fileName() : first.completeBaseName();
-    // Claimed now: a second Compress started at once picks the next name, and
-    // a failed or canceled job only ever removes its own file.
-    const QString archiveName = claimArchiveName(directory, base + u'.' + format);
-    if (archiveName.isEmpty()) {
-        emit failed(QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(base + u'.' + format));
-        return;
-    }
-    const QString archivePath = QDir(directory).filePath(archiveName);
-
-    QStringList arguments { QStringLiteral("-a"), QStringLiteral("-cf"), archivePath };
+    const QString archiveName = base + u'.' + format;
+    QStringList arguments { QStringLiteral("-a"), QStringLiteral("-cf"), QString() };
     if (format == QLatin1String("7z")) {
         arguments << QStringLiteral("--options") << QStringLiteral("7zip:compression-level=3");
     }
@@ -2745,7 +2747,7 @@ void FileOps::compress(const QStringList& paths, const QString& format)
 
     auto job = createJob(QCoreApplication::translate("Files", "Compressing to %1").arg(archiveName),
         QCoreApplication::translate("Files", "Compressed to %1").arg(archiveName), paths, directory);
-    runArchiveJob(job, arguments, directory, archivePath, archiveName, QCoreApplication::translate("Files", "Compress"),
+    runArchiveJob(job, arguments, directory, QString(), archiveName, QCoreApplication::translate("Files", "Compress"),
         QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(archiveName), false);
 }
 
@@ -2796,9 +2798,12 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             },
             Qt::QueuedConnection);
     };
-    m_transferPool.start(
+    m_suspend->start(m_transferPool, job->id,
         [self, job, arguments, workingDirectory, output, current, undoLabel, failure, post, extracting] {
-            post(0, 0, current, false, QString());
+            if (job->cancelled) {
+                post(0, 0, QString(), true, QCoreApplication::translate("Files", "Canceled"));
+                return;
+            }
             QString published = output;
             QStringList args = arguments;
             std::unique_ptr<QTemporaryDir> staging;
@@ -2806,11 +2811,29 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
                 staging = std::make_unique<QTemporaryDir>(
                     QDir(workingDirectory).filePath(QStringLiteral(".vela-extract-XXXXXX")));
                 if (!staging->isValid() || !QDir(staging->path()).mkdir(QStringLiteral("contents"))) {
+                    staging.reset();
                     post(0, 0, QString(), true, failure);
                     return;
                 }
                 args << QStringLiteral("-C") << staging->filePath(QStringLiteral("contents"));
+            } else {
+                // Claim only after acknowledgement, and remove only our own
+                // output if a concurrent Compress took the requested name.
+                const QString name = claimArchiveName(workingDirectory, current);
+                if (name.isEmpty()) {
+                    post(0, 0, QString(), true, failure);
+                    return;
+                }
+                published = QDir(workingDirectory).filePath(name);
+                args[2] = published;
+                if (name != current) {
+                    QMetaObject::invokeMethod(qApp, [job, name] {
+                        job->title = QCoreApplication::translate("Files", "Compressing to %1").arg(name);
+                        job->doneTitle = QCoreApplication::translate("Files", "Compressed to %1").arg(name);
+                    });
+                }
             }
+            post(0, 0, extracting ? current : QFileInfo(published).fileName(), false, QString());
             vela::process::ExternalProcess proc;
             proc.setWorkingDirectory(workingDirectory);
             proc.setStandardOutputFile(QProcess::nullDevice());
@@ -2824,7 +2847,7 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
                         proc.terminate();
                         if (!proc.waitForFinished(1500)) {
                             proc.kill();
-                            proc.waitForFinished(1500);
+                            proc.waitForFinished(-1);
                         }
                         break;
                     }
@@ -2856,7 +2879,7 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             staging.reset();
             const bool ok = error.isEmpty();
             if (!extracting && !ok) {
-                QFile::remove(output);
+                QFile::remove(published);
             }
             post(ok ? 1 : 0, 1, QString(), true, error);
             QMetaObject::invokeMethod(
@@ -2919,7 +2942,7 @@ void FileOps::applyUndo(std::shared_ptr<const UndoStep> result)
 {
     QPointer<FileOps> self(this);
     ++m_pendingCommands;
-    m_metadataPool.start([self, result] {
+    m_suspend->start(m_metadataPool, 0, [self, result] {
         const UndoStep& step = *result;
         QList<Transfer> crossDevice;
         int failedCount = 0;

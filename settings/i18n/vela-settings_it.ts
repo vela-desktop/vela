@@ -2443,6 +2443,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Impostazioni</translation>
     </message>
     <message>
+        <source>Power &amp; battery</source>
+        <translation>Alimentazione e batteria</translation>
+    </message>
+    <message>
         <source>Choose your password manager</source>
         <translation>Scegli il gestore delle password</translation>
     </message>
@@ -2903,20 +2907,16 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Mai</translation>
     </message>
     <message>
-        <source> minute</source>
-        <translation> minuto</translation>
+        <source>%1 min</source>
+        <translation>%1 min</translation>
     </message>
     <message>
-        <source> minutes</source>
-        <translation> minuti</translation>
+        <source>On battery</source>
+        <translation>A batteria</translation>
     </message>
     <message>
-        <source> hour</source>
-        <translation> ora</translation>
-    </message>
-    <message>
-        <source> hours</source>
-        <translation> ore</translation>
+        <source>Plugged in</source>
+        <translation>Alimentazione esterna</translation>
     </message>
     <message>
         <source>Energy saver</source>
@@ -2933,6 +2933,66 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Battery</source>
         <translation>Batteria</translation>
+    </message>
+    <message>
+        <source>Could not save your change</source>
+        <translation>Impossibile salvare la modifica</translation>
+    </message>
+    <message>
+        <source>Power settings unavailable</source>
+        <translation>Impostazioni di alimentazione non disponibili</translation>
+    </message>
+    <message>
+        <source>Check the power settings in vela.conf and vela-shell.conf.</source>
+        <translation>Controlla le impostazioni di alimentazione in vela.conf e vela-shell.conf.</translation>
+    </message>
+    <message>
+        <source>Wait for the desktop to reconnect and try again.</source>
+        <translation>Attendi che il desktop si riconnetta e riprova.</translation>
+    </message>
+    <message>
+        <source>Laptop defaults</source>
+        <translation>Impostazioni predefinite per portatili</translation>
+    </message>
+    <message>
+        <source>Screen off and suspend on battery at %1 and %2. Plugged in at %3 and %4.</source>
+        <translation>A batteria, spegnimento dello schermo dopo %1 e sospensione dopo %2. Con alimentazione esterna, dopo %3 e %4.</translation>
+    </message>
+    <message>
+        <source>Use laptop defaults</source>
+        <translation>Usa i valori per portatili</translation>
+    </message>
+    <message>
+        <source>Turn off the screen after</source>
+        <translation>Spegni lo schermo dopo</translation>
+    </message>
+    <message>
+        <source>Suspend after</source>
+        <translation>Sospendi dopo</translation>
+    </message>
+    <message>
+        <source>Automatic suspend unavailable</source>
+        <translation>Sospensione automatica non disponibile</translation>
+    </message>
+    <message>
+        <source>The desktop cannot confirm protection during sleep.</source>
+        <translation>Il desktop non può confermare la protezione durante la sospensione.</translation>
+    </message>
+    <message>
+        <source>Only an active local session can suspend automatically.</source>
+        <translation>Solo una sessione locale attiva può sospendere il computer automaticamente.</translation>
+    </message>
+    <message>
+        <source>The desktop needs ScreenSaver and the Inhibit portal.</source>
+        <translation>Il desktop richiede ScreenSaver e il portale Inhibit.</translation>
+    </message>
+    <message>
+        <source>The desktop cannot check for running updates.</source>
+        <translation>Il desktop non può verificare se ci sono aggiornamenti in corso.</translation>
+    </message>
+    <message>
+        <source>The system does not allow unattended suspend.</source>
+        <translation>Il sistema non consente la sospensione senza conferma.</translation>
     </message>
     <message>
         <source>Battery notifications</source>
@@ -2953,14 +3013,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Power</source>
         <translation>Alimentazione</translation>
-    </message>
-    <message>
-        <source>Screen and sleep</source>
-        <translation>Schermo e sospensione</translation>
-    </message>
-    <message>
-        <source>After this long without using the mouse or keyboard, the screen turns off</source>
-        <translation>Dopo questo tempo senza usare mouse e tastiera lo schermo si spegne</translation>
     </message>
     <message>
         <source>Lock the screen when it turns off</source>
@@ -4420,16 +4472,12 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Avvisi dalle app e dal sistema, non disturbare, il loro numero accanto all&apos;orologio</translation>
     </message>
     <message>
-        <source>Power</source>
-        <translation>Alimentazione</translation>
-    </message>
-    <message>
-        <source>Sleep, battery usage, energy saver</source>
-        <translation>Sospensione, utilizzo della batteria, risparmio energia</translation>
-    </message>
-    <message>
         <source>Screen and sleep, power mode</source>
         <translation>Schermo e sospensione, modalità di risparmio energia</translation>
+    </message>
+    <message>
+        <source>Screen, sleep and battery notifications</source>
+        <translation>Schermo, sospensione e notifiche della batteria</translation>
     </message>
     <message>
         <source>Clipboard</source>

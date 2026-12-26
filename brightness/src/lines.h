@@ -8,9 +8,9 @@
 // (docs/brightness.md §5.6). Pure.
 //
 // Compositor → helper: set <seq> <raw>, live on|off, power on|off,
-// session active|inactive, probe.
+// session active|inactive, probe, sample <id>, cancel <seq>.
 // Helper → compositor: state <state> (ready <raw> <max>), value <seq> <raw>,
-// refused <seq> <raw>, busy, idle.
+// refused <seq> <raw>, sampled <id>, busy, idle.
 
 #include "scheduler.h"
 
@@ -27,6 +27,8 @@ enum vela_command_kind {
     VELA_COMMAND_POWER,
     VELA_COMMAND_SESSION,
     VELA_COMMAND_PROBE,
+    VELA_COMMAND_SAMPLE,
+    VELA_COMMAND_CANCEL,
 };
 
 struct vela_command {

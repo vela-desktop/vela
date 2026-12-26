@@ -2457,6 +2457,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Conta local</translation>
     </message>
     <message>
+        <source>Power &amp; battery</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Find a setting</source>
         <translation>Encontrar uma configuração</translation>
     </message>
@@ -2901,20 +2905,16 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Nunca</translation>
     </message>
     <message>
-        <source> minute</source>
-        <translation> minuto</translation>
+        <source>%1 min</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <source> minutes</source>
-        <translation> minutos</translation>
+        <source>On battery</source>
+        <translation type="unfinished">Na bateria</translation>
     </message>
     <message>
-        <source> hour</source>
-        <translation> hora</translation>
-    </message>
-    <message>
-        <source> hours</source>
-        <translation> horas</translation>
+        <source>Plugged in</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Energy saver</source>
@@ -2931,6 +2931,66 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Battery</source>
         <translation>Bateria</translation>
+    </message>
+    <message>
+        <source>Could not save your change</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Power settings unavailable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check the power settings in vela.conf and vela-shell.conf.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Wait for the desktop to reconnect and try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Laptop defaults</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Screen off and suspend on battery at %1 and %2. Plugged in at %3 and %4.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use laptop defaults</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Turn off the screen after</source>
+        <translation type="unfinished">Desligar a tela após</translation>
+    </message>
+    <message>
+        <source>Suspend after</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Automatic suspend unavailable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The desktop cannot confirm protection during sleep.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Only an active local session can suspend automatically.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The desktop needs ScreenSaver and the Inhibit portal.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The desktop cannot check for running updates.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The system does not allow unattended suspend.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Battery notifications</source>
@@ -2951,14 +3011,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Power</source>
         <translation>Energia</translation>
-    </message>
-    <message>
-        <source>Screen and sleep</source>
-        <translation>Tela e suspensão</translation>
-    </message>
-    <message>
-        <source>After this long without using the mouse or keyboard, the screen turns off</source>
-        <translation>Após esse tempo sem usar o mouse ou o teclado, a tela é desligada</translation>
     </message>
     <message>
         <source>Lock the screen when it turns off</source>
@@ -4418,14 +4470,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Alertas de aplicativos e do sistema, não perturbe, o número delas ao lado do relógio</translation>
     </message>
     <message>
-        <source>Power</source>
-        <translation>Energia</translation>
-    </message>
-    <message>
-        <source>Sleep, battery usage, energy saver</source>
-        <translation>Suspensão, uso da bateria, economia de energia</translation>
-    </message>
-    <message>
         <source>Screen and sleep, power mode</source>
         <translation>Tela e suspensão, modo de energia</translation>
     </message>
@@ -4456,6 +4500,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>The selected password manager is not installed. Install it or choose the other provider, then sign out and back in.</source>
         <translation>O gerenciador de senhas selecionado não está instalado. Instale-o ou escolha o outro provedor, depois saia e entre novamente.</translation>
+    </message>
+    <message>
+        <source>Screen, sleep and battery notifications</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>This password manager will be used after signing out and back in. The running session still uses the previous choice.</source>

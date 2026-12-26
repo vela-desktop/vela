@@ -322,6 +322,10 @@
         <translation>Cancelado</translation>
     </message>
     <message>
+        <source>Automatic suspend protection is unavailable.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>“%1” is a program, but it can&apos;t be run. In Properties, turn on “Allow executing as a program”.</source>
         <translation>“%1” é um programa, mas não pode ser executado. Em Propriedades, ative “Permitir execução como programa”.</translation>
     </message>

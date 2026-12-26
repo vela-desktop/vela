@@ -114,6 +114,38 @@ TEST(Helper, StartsByProbing)
     EXPECT_EQ(rig.open_while_waiting, 0);
 }
 
+TEST(Helper, SampleAcknowledgesAnUnchangedBaselineAndFollowsValue)
+{
+    Rig rig("value = 70\n");
+    rig.run(500);
+    rig.send("sample 22");
+    rig.run(500);
+    EXPECT_EQ(rig.lines.back(), "sampled 22");
+    rig.monitor.value = 50;
+    rig.send("sample 23");
+    rig.send("sample 24");
+    rig.run(500);
+    EXPECT_FALSE(rig.saw("sampled 23"));
+    ASSERT_GE(rig.lines.size(), 4u);
+    EXPECT_EQ(rig.lines[rig.lines.size() - 2], "value 0 50");
+    EXPECT_EQ(rig.lines.back(), "sampled 24");
+    EXPECT_EQ(rig.monitor.sets, 0);
+}
+
+TEST(Helper, CancelOnlyDiscardsTheMatchingUnsentWrite)
+{
+    Rig rig("value = 50\n");
+    rig.run(500);
+    rig.send("set 1 52");
+    rig.send("cancel 1");
+    rig.run(500);
+    EXPECT_EQ(rig.monitor.sets, 0);
+    rig.send("set 2 80");
+    rig.send("cancel 1");
+    rig.run(500);
+    EXPECT_EQ(rig.monitor.value, 80);
+}
+
 TEST(Helper, LgDragEndsOnTheLastValue)
 {
     Rig rig(lg);

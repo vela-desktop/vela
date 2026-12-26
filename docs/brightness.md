@@ -373,6 +373,8 @@ Compositor → helper:
 | `power on\|off` | the compositor turned the monitor off or on (idle, `test-power`); no traffic while off |
 | `session active\|inactive` | VT switch: no traffic while another session owns the screens |
 | `probe` | probe again (Settings is showing this output, §8) |
+| `sample <id>` | read a fresh baseline for a brightness key |
+| `cancel <seq>` | stop any remaining writes for this target and probe again |
 
 Helper → compositor:
 
@@ -381,6 +383,7 @@ Helper → compositor:
 | `state <state>` | `ready <raw> <max>`, `unsupported`, `no-answer`, `no-access`, `no-bus`, `not-responding` |
 | `value <seq> <raw>` | a confirmed value: for target `seq` after writes, or from a live read (the last `seq` it has seen) |
 | `refused <seq> <raw>` | the budget ran out: the monitor kept `<raw>` |
+| `sampled <id>` | successful read, following any new value or maximum, even if neither changed |
 | `busy` / `idle` | a transaction started or ended (for the watchdog, §6) |
 
 ## 6. The helper's life
@@ -542,6 +545,35 @@ New lines on the command socket (`command.h`):
 - The model reconnects every second when the compositor restarts, and
   sends `watch brightness` and `brightness-live` again.
 
+### Display keys
+
+The compositor handles `XF86MonBrightnessUp` and `XF86MonBrightnessDown` at
+volume-key priority. Each keyboard keeps the physical key, press number
+and instance of the output under the pointer at key-down. The relative
+request stays inside the compositor so neither a delayed shell command
+nor a connector name reused after hotplug can choose another monitor.
+A release ends repeats. Losing the keyboard, target or session, restarting
+the helper or preparing for sleep invalidates unfinished work.
+
+With no outstanding write, a tap starts a one-shot read. Its replies
+must reach the same output instance within 1.5 s. The compositor folds
+queued steps into one target, each two percentage points rounded to at
+least one device unit. Subsequent repeats advance the latest target
+through the slider's existing write path and helper safeguards. An
+absolute slider request supersedes a pending baseline.
+
+A built-in panel that has already moved by the requested step on that
+read keeps it. Firmware that uses a different step or reports it later
+cannot reliably be distinguished from an independent adjustment. Set
+`brightness-keys=firmware` in `vela.conf` for those machines. Keys then
+request a read only. The default `vela` drives the hardware.
+
+The optional `osd` object in `watch brightness` names the monitor and
+carries the most recent key serial, provisional or confirmed value and
+pending flag. Only a new serial opens the shared volume indicator. Later
+updates correct it in place. A null value means unavailable. A lock
+suppresses the indicator without stopping hardware adjustments.
+
 ## 10. Later
 
 - **HDR (renderer S7).** In HDR many external monitors lock their
@@ -552,8 +584,6 @@ New lines on the command socket (`command.h`):
 - **KMS backlight.** When the kernel's KMS backlight API lands, the built-in
   backlight can move into the compositor and change atomically with a frame
   (§4.2). The model and the clients don't change.
-- **Brightness keys and OSD**: the monitor under the pointer, on the same
-  model and commands.
 - **Power policy** (idle dimming, battery, ambient light): too early. When it
   comes, it is one more client that asks the compositor for temporary
   changes, and the user's value stays separate from them.

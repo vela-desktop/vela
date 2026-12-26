@@ -196,6 +196,8 @@ add_library(vela-compositor-objects OBJECT
     src/discovery.c
     src/layer.c
     src/lock.c
+    src/power.c
+    src/sleep.c
     src/main.c
     src/nested.c
     src/output.c
@@ -820,7 +822,30 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME compositor.process COMMAND vela-process-test)
     set_tests_properties(compositor.process PROPERTIES TIMEOUT 30)
 
+    add_executable(vela-power-test tests/power_test.c)
+    target_include_directories(vela-power-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-power-test PRIVATE WLR_USE_UNSTABLE)
+    target_link_libraries(vela-power-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
+    target_link_options(vela-power-test PRIVATE -Wl,--wrap=vela_now_ns -Wl,--wrap=vela_sleep_status
+        -Wl,--wrap=vela_sleep_cover -Wl,--wrap=vela_lock_screen -Wl,--wrap=vela_sleep_suspend)
+    add_test(NAME compositor.power COMMAND vela-power-test)
+
     if(VELA_COMPOSITOR_SYSTEMD_FOUND)
+        add_executable(vela-sleep-test tests/sleep_test.c)
+        target_include_directories(vela-sleep-test PRIVATE src ${VELA_GENERATED_DIR})
+        target_compile_definitions(vela-sleep-test PRIVATE WLR_USE_UNSTABLE VELA_HAVE_LOGIND=1)
+        target_link_libraries(vela-sleep-test PRIVATE vela-pure PkgConfig::WLROOTS
+            PkgConfig::WAYLAND_SERVER PkgConfig::VELA_COMPOSITOR_SYSTEMD)
+        add_test(NAME compositor.sleep COMMAND ${Python3_EXECUTABLE} -c
+            "import subprocess, sys
+from harness import PrivateBus, isolate_from_host
+isolate_from_host()
+with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True, timeout=20)"
+            $<TARGET_FILE:vela-sleep-test>
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/tests/functional)
+        set_tests_properties(compositor.sleep PROPERTIES TIMEOUT 30)
+
         add_executable(vela-screensaver-test tests/screensaver_test.c)
         target_include_directories(vela-screensaver-test PRIVATE src ${VELA_GENERATED_DIR})
         target_compile_definitions(vela-screensaver-test PRIVATE WLR_USE_UNSTABLE)

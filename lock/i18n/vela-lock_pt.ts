@@ -4,6 +4,10 @@
 <context>
     <name>Lock</name>
     <message>
+        <source>Waiting for resume…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Signing in…</source>
         <translation>Entrando…</translation>
     </message>

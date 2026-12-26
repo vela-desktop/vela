@@ -7,6 +7,8 @@
 #include "alloc/alloc.h"
 #include "lock_retry_policy.h"
 #include "lock_state.h"
+#include "sleep.h"
+#include "power.h"
 
 #include "listen.h"
 #include "a11y.h"
@@ -374,12 +376,19 @@ static void allow_launcher_exit(struct vela_lock *lock)
     struct exiting_launcher *launcher = VELA_NEW(struct exiting_launcher);
     launcher->pid = lock->launcher_pid;
     launcher->timer = wl_event_loop_add_timer(lock->server->loop, finish_launcher, launcher);
-    if (!launcher->timer || wl_event_source_timer_update(launcher->timer, 1000) < 0) {
+    if (!launcher->timer || wl_event_source_timer_update(launcher->timer, lock->retiring ? 1 : 1000) < 0) {
         if (launcher->timer) {
             wl_event_source_remove(launcher->timer);
         }
         free(launcher);
-        lock_stop_launcher(lock);
+        if (lock->retiring) {
+            signal_launcher(lock->launcher_pid);
+            waitpid(lock->launcher_pid, NULL, WNOHANG);
+            lock->launcher_pid = 0;
+            lock_fatal_shutdown(lock);
+        } else {
+            lock_stop_launcher(lock);
+        }
         return;
     }
     wl_list_insert(&lock->exiting_launchers, &launcher->link);
@@ -397,8 +406,8 @@ static void lock_start_launcher(struct vela_lock *lock, const char *command)
         return; // retry already scheduled
     }
     char wrapped[PATH_MAX + 128];
-    if (!vela_format(wrapped, sizeof(wrapped), "export WAYLAND_SOCKET=%d; unset QT_WAYLAND_RECONNECT; %s",
-            pair[1], command)) {
+    if (!vela_format(wrapped, sizeof(wrapped), "export WAYLAND_SOCKET=%d; unset QT_WAYLAND_RECONNECT; %s; %s", pair[1],
+            lock->recovery_message ? "export VELA_LOCK_RECOVERY=1" : "unset VELA_LOCK_RECOVERY", command)) {
         wlr_log(WLR_ERROR, "Lock: locker command too long");
         close(pair[0]);
         close(pair[1]);
@@ -566,7 +575,7 @@ static void handle_unlock(struct wl_listener *listener, void *data)
 {
     struct vela_lock *lock = wl_container_of(listener, lock, unlock);
     struct vela_server *server = lock->server;
-    if (lock->fatal_exit_pending) {
+    if (lock->fatal_exit_pending || lock->sleep_barrier) {
         return; // never show desktop after an unsafe lock transition
     }
     // Really unlocked: the desktop is back as it was.
@@ -588,6 +597,7 @@ static void handle_unlock(struct wl_listener *listener, void *data)
     clear_backdrop(lock);
     lock->hidden_waiting_count = 0;
     lock_publish(lock, false);
+    vela_sleep_lock_changed(server);
     wlr_seat_keyboard_clear_focus(server->seat);
     wlr_seat_pointer_clear_focus(server->seat);
     vela_focus_refocus(server);
@@ -601,7 +611,7 @@ static void handle_unlock(struct wl_listener *listener, void *data)
 static void handle_lock_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_lock *lock = wl_container_of(listener, lock, destroy);
-    if (lock->server->locked) {
+    if (lock->server->locked && !lock->retiring) {
         lock_stop_launcher(lock);
     } else {
         allow_launcher_exit(lock);
@@ -611,7 +621,7 @@ static void handle_lock_destroy(struct wl_listener *listener, void *data)
     lock->lock = NULL;
     // If it didn't unlock (crash), everything stays locked and black: a new
     // vela-lock can take its place.
-    if (lock->server->locked) {
+    if (lock->server->locked && !lock->retiring) {
         wlr_log(WLR_ERROR, "The locker went away without unlocking: staying locked");
         // It's relaunched in a second (at most 5 times a minute): otherwise
         // only the black screen would be left.
@@ -735,7 +745,7 @@ static bool inhibitor_is_active(const struct wlr_idle_inhibitor_v1 *inhibitor)
 
 static bool session_inhibited(const struct vela_lock *lock)
 {
-    return lock->caffeine || (lock->dbus_inhibited && !lock->server->locked);
+    return lock->caffeine || ((lock->dbus_inhibited || lock->portal_idle) && !lock->server->locked);
 }
 
 static bool idle_is_inhibited_except(const struct vela_lock *lock, const struct wlr_idle_inhibitor_v1 *ignore)
@@ -746,9 +756,9 @@ static bool idle_is_inhibited_except(const struct vela_lock *lock, const struct 
     if (!lock->idle_inhibit) {
         return false;
     }
-    struct wlr_idle_inhibitor_v1 *inhibitor;
-    wl_list_for_each(inhibitor, &lock->idle_inhibit->inhibitors, link)
-    {
+    const struct wl_list *head = &lock->idle_inhibit->inhibitors;
+    for (const struct wl_list *link = head->next; link && link != head; link = link->next) {
+        const struct wlr_idle_inhibitor_v1 *inhibitor = wl_container_of(link, inhibitor, link);
         if (inhibitor != ignore && inhibitor_is_active(inhibitor)) {
             return true;
         }
@@ -768,13 +778,16 @@ static void sync_idle_inhibit(struct vela_lock *lock, const struct wlr_idle_inhi
         wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, inhibited);
     }
     // Rearm the idle timer only on an active -> inactive transition (e.g. a
-    // video player closing or unmapping its window) while unlocked and screens
-    // are on; never on unmapped inhibitor churn.
-    if (rearm_timer && lock->was_inhibited && !inhibited && !lock->server->locked && !lock->locking
-        && !lock->screens_off && lock->idle_timer && lock->screen_off_ms > 0) {
+    // video player closing or unmapping its window). A manually locked
+    // screen still needs a deadline when the last inhibitor ends.
+    if (rearm_timer && lock->was_inhibited && !inhibited && !lock->locking && !lock->screens_off && lock->idle_timer
+        && lock->screen_off_ms > 0) {
+        lock->screen_origin_ns = vela_now_ns();
         wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
     }
+    const bool changed = lock->was_inhibited != inhibited;
     lock->was_inhibited = inhibited;
+    if (changed) vela_power_sleep_changed(lock->server);
 }
 
 void vela_lock_update_idle_inhibit(struct vela_lock *lock)
@@ -814,13 +827,13 @@ static int handle_idle_timer(void *data)
     // A timed caffeine that ran out while its timer was still queued.
     if (lock->caffeine && lock->caffeine_until_ns > 0 && vela_now_ns() >= lock->caffeine_until_ns) {
         vela_lock_set_caffeine(lock, false);
-        vela_a11y_announce(server->a11y);
+        if (server->a11y) vela_a11y_announce(server->a11y);
+        return 0; // the last release just armed a fresh interval
     }
     // An app is showing something (a video), or caffeine: try again later.
     bool inhibited = idle_is_inhibited(lock);
     vela_lock_update_idle_inhibit(lock);
-    if (inhibited) {
-        wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
+    if (inhibited && !lock->locking) {
         return 0;
     }
     if (lock->lock_on_idle && !server->locked && !lock->locking) {
@@ -836,6 +849,24 @@ static int handle_idle_timer(void *data)
         vela_output_set_powered(output, false);
     }
     return 0;
+}
+
+void vela_lock_screen_timeout(struct vela_lock *lock, int ms, bool restart)
+{
+    if (!lock->idle_timer) return;
+    const int64_t now = vela_now_ns();
+    if (restart || !lock->screen_origin_ns) lock->screen_origin_ns = now;
+    if (!restart && lock->screen_off_ms == ms) return;
+    lock->screen_off_ms = ms;
+    if (!ms) {
+        lock->locking = false;
+        wl_event_source_timer_update(lock->idle_timer, 0);
+        return;
+    }
+    if (lock->screens_off || lock->locking) return;
+    const int64_t previous = (now - lock->screen_origin_ns) / VELA_NS_PER_MS;
+    const int elapsed = previous < INT_MAX ? (int)previous : INT_MAX;
+    wl_event_source_timer_update(lock->idle_timer, vela_max(1, ms - elapsed));
 }
 
 void vela_lock_load_settings(struct vela_lock *lock)
@@ -858,23 +889,26 @@ void vela_lock_load_settings(struct vela_lock *lock)
         wlr_log(WLR_ERROR, "Invalid screen-off timeout: using 10 minutes");
     }
     const double wait = valid ? parsed : 10.0;
-    lock->screen_off_ms = wait > 0 ? vela_max(1, (int)ceil(wait * 60000.0)) : 0;
+    const int ms = wait > 0 ? vela_max(1, (int)ceil(wait * 60000.0)) : 0;
     const char *on_idle = getenv("VELA_LOCK_ON_IDLE");
     if (!on_idle || !*on_idle) {
         on_idle = vela_config_get(&settings, "lock-on-idle", "");
     }
-    lock->lock_on_idle = strcmp(on_idle, "0") != 0 && strcmp(on_idle, "no") != 0;
+    if (!vela_power_managed(lock->server) || getenv("VELA_LOCK_ON_IDLE")) {
+        lock->lock_on_idle = strcmp(on_idle, "0") != 0 && strcmp(on_idle, "no") != 0;
+    }
     vela_config_finish(&settings);
-    wlr_log(WLR_INFO, "Idle: screen off after %d seconds%s", lock->screen_off_ms / 1000,
-        lock->lock_on_idle ? ", with lock" : "");
-    // The wait starts again from now, with the new minutes.
-    lock->locking = false;
-    wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
+    if (!vela_power_managed(lock->server) || getenv("VELA_SCREEN_OFF")) {
+        vela_lock_screen_timeout(lock, ms, lock->screen_off_ms != ms);
+    }
 }
 
-void vela_lock_note_activity(struct vela_lock *lock)
+static void reset_idle(struct vela_lock *lock, bool physical)
 {
     struct vela_server *server = lock->server;
+    if (physical) vela_sleep_input(server);
+    vela_power_activity(server, physical);
+    lock->screen_origin_ns = vela_now_ns();
     if (lock->idle_notifier) {
         wlr_idle_notifier_v1_notify_activity(lock->idle_notifier, server->seat);
     }
@@ -899,6 +933,11 @@ void vela_lock_note_activity(struct vela_lock *lock)
     }
 }
 
+void vela_lock_note_activity(struct vela_lock *lock)
+{
+    reset_idle(lock, true);
+}
+
 void vela_lock_screensaver_update(struct vela_lock *lock, bool inhibited)
 {
     lock->dbus_inhibited = inhibited;
@@ -907,7 +946,7 @@ void vela_lock_screensaver_update(struct vela_lock *lock, bool inhibited)
     const bool note = !lock->server->locked && !lock->locking && !lock->screens_off;
     sync_idle_inhibit(lock, NULL, !note);
     if (note) {
-        vela_lock_note_activity(lock);
+        reset_idle(lock, false);
     }
 }
 
@@ -939,7 +978,7 @@ void vela_lock_set_caffeine(struct vela_lock *lock, bool on)
     }
     sync_idle_inhibit(lock, NULL, false);
     // Turning it on wakes the outputs; turning it off starts the wait from zero.
-    vela_lock_note_activity(lock);
+    reset_idle(lock, false);
     wlr_log(WLR_INFO, "Caffeine %s", on ? "on" : "off");
 }
 
@@ -966,7 +1005,7 @@ bool vela_lock_set_caffeine_for(struct vela_lock *lock, double minutes)
     lock->caffeine_duration_s = (int)ceil(minutes * 60.0);
     lock->caffeine = true;
     sync_idle_inhibit(lock, NULL, false);
-    vela_lock_note_activity(lock);
+    reset_idle(lock, false);
     wlr_log(WLR_INFO, "Caffeine on for %.2f minutes", minutes);
     return true;
 }
@@ -1172,6 +1211,7 @@ void vela_lock_engage(struct vela_lock *lock)
     vela_input_set_cursor_name(server, "default");
     vela_lock_update_layout(lock);
     lock_track_hidden(lock);
+    vela_sleep_lock_changed(server);
     vela_scene_changed(server->scene);
     wlr_log(WLR_INFO, "Screen locked");
     if (marker_failed) {
@@ -1180,9 +1220,39 @@ void vela_lock_engage(struct vela_lock *lock)
     }
 }
 
+void vela_lock_sleep_barrier(struct vela_lock *lock, bool active, bool message)
+{
+    lock->sleep_barrier = active;
+    lock->recovery_message = active && message;
+    vela_lock_engage(lock);
+    if (lock->fatal_exit_pending) {
+        return;
+    }
+    // Destroy the protocol object now, before another Wayland dispatch.
+    // This also revokes a lock acquired independently of our launcher.
+    // Kill and reap our own process group later, without waiting on PAM.
+    lock->retiring = true;
+    if (lock->lock) {
+        wlr_session_lock_v1_destroy(lock->lock);
+    } else {
+        allow_launcher_exit(lock);
+    }
+    lock->retiring = false;
+    if (lock->respawn && wl_event_source_timer_update(lock->respawn, 0) < 0) {
+        lock_fatal_shutdown(lock);
+        return;
+    }
+    vela_lock_retry_registered(&lock->retry);
+    wlr_seat_keyboard_clear_focus(lock->server->seat);
+    wlr_seat_pointer_clear_focus(lock->server->seat);
+    if (!active || message) {
+        lock_arm_retry(lock, 1);
+    }
+}
+
 void vela_lock_screen(struct vela_lock *lock)
 {
-    if (lock->fatal_exit_pending || lock->lock) {
+    if (lock->fatal_exit_pending || lock->lock || (lock->sleep_barrier && !lock->recovery_message)) {
         return;
     }
     // Black backdrop and revoked focus/captures precede any locker launch.
@@ -1198,7 +1268,7 @@ void vela_lock_screen(struct vela_lock *lock)
     // VELA_LOCK picks another program (such as swaylock). Otherwise vela-lock
     // next to the compositor (installed) or in the build directory.
     char command[PATH_MAX + 2] = "";
-    const char *custom = getenv("VELA_LOCK");
+    const char *custom = lock->recovery_message ? NULL : getenv("VELA_LOCK");
     if (custom && *custom) {
         snprintf(command, sizeof(command), "%s", custom);
     } else if (!vela_find_program("vela-lock", "lock", command, sizeof(command))) {

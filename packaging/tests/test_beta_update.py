@@ -182,6 +182,7 @@ class BetaUpdateTests(unittest.TestCase):
                     "TEST_INSTALLED": ""}
         # Keep updater state under this test's HOME even in parallel runs.
         self.env.pop("XDG_STATE_HOME", None)
+        self.env.pop("WAYLAND_DISPLAY", None)
 
     def run_update(self, *args):
         return subprocess.run(["sh", str(self.script), *args], env=self.env,

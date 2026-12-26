@@ -355,6 +355,40 @@ it reports that the terminal did not start the update (`terminal`), and
 the page shows it. From then on, an update started here and one started by
 hand look the same.
 
+Since 0.3 both channels in a Vela session use an unprivileged
+[supervisor](../packaging/vela-update-supervisor). After the recipe preview,
+it moves the script and a child subreaper into one transient user scope.
+It waits for the compositor to acknowledge a suspend-only request before
+the script can install dependencies, build or install. A committed sleep
+delays the start. A failure to acquire protection is reported in the
+terminal. Checks and the preview itself hold no request.
+
+The supervisor stays outside the scope and owns the only connection.
+The subreaper waits for the script and any orphaned descendants, including
+an elevated installer that changes cgroup. After the subreaper exits the
+supervisor also checks the scope for remaining processes. Watching only
+the terminal or the final install command would miss the build and its
+dependencies.
+
+The user manager can reject a scope while still returning an empty
+inventory. Before requesting permission to start, the subreaper takes a
+shared record lock on a per-display file in the user's runtime directory.
+It opens the file after forking the script and closes it after reaping
+the last child. The [shell](../shell/src/updatescope.cpp) checks both
+the session's scopes and the live locks before authorizing idle suspend,
+including after a restart. It watches for acquisition and the last
+writer closing the file, so even if the supervisor dies the final
+worker's exit restarts the full suspend interval. The empty file remains
+available for reuse. An unreadable inventory or lock prevents automatic
+suspend.
+
+The [offline tests](../packaging/tests/test_update_supervisor.py) simulate
+scope creation and the three package managers. They exercise cancellation,
+a surviving descendant and observer loss after scope rejection. The
+[shell test](../tests/updates/scope.cpp) covers a restart and overlapping
+workers with an empty inventory. Real elevation
+and cgroup membership still need verification on disposable systems.
+
 After a successful install the last check describes the update just
 installed: the daemon checks again once the run has ended, so the page
 does not offer it a second time. A new `install.json` is told apart by

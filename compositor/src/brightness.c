@@ -9,6 +9,8 @@
 #include "buffer.h"
 #include "command.h"
 #include "config.h"
+#include "input.h"
+#include "keyboard.h"
 #include "listen.h"
 #include "output.h"
 #include "process.h"
@@ -17,6 +19,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
@@ -32,6 +35,7 @@
 #include <wlr/backend.h>
 #include <wlr/backend/drm.h>
 #include <wlr/backend/session.h>
+#include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/log.h>
 
@@ -60,6 +64,16 @@ struct helper {
     bool power, session, live;
 };
 
+// Only while waiting for a one-shot read. Bound the queue even for
+// synthetic input faster than the keyboard's maximum repeat rate (100 Hz).
+#define SAMPLE_MS 1500
+#define MAX_STEPS 256
+
+struct key_step {
+    const struct vela_keyboard *keyboard;
+    int direction;
+};
+
 struct vela_brightness_output {
     struct wl_list link; // vela_brightness.outputs
     struct vela_brightness *brightness;
@@ -69,6 +83,14 @@ struct vela_brightness_output {
     char target[96]; // what the helper drives: the connector, or the backlight device
     struct vela_brightness_model model;
     struct helper *helper; // NULL: none running
+    uint64_t instance; // changes on replacement, session loss and sleep
+    uint64_t sample;
+    int64_t deadline_ns;
+    struct wl_event_source *timeout;
+    struct key_step steps[MAX_STEPS];
+    size_t count;
+    uint32_t baseline;
+    const struct vela_keyboard *writer; // only while a key's set is pending
     // Not started again (watchdog, crash loop) until the output is plugged in
     // again, wakes up, the session becomes active again, or Settings probes.
     bool held;
@@ -89,12 +111,40 @@ struct vela_brightness {
     struct wl_list helpers; // helper.link
     bool live;
     bool session_active;
+    bool firmware_keys;
+    uint64_t serial;
+    uint64_t osd_serial;
+    struct vela_brightness_output *osd;
     struct wl_listener session_active_changed;
     struct wl_event_source *sync;
     char *published; // the last JSON line sent to watchers
 };
 
 static void schedule_sync(struct vela_brightness *brightness);
+static void cancel_keys(struct vela_brightness_output *output);
+static void sampled(struct vela_brightness_output *output, const char *line);
+
+// Two percentage points, rounded to the nearest native step. The helper
+// still applies the panel minimum and OLED rules before a write.
+static uint32_t step(uint32_t value, uint32_t max, int direction)
+{
+    uint32_t delta = (uint32_t)(((uint64_t)max + 25) / 50);
+    if (!delta) {
+        delta = 1;
+    }
+    if (direction > 0) {
+        return max - value < delta ? max : value + delta;
+    }
+    return value < delta ? 0 : value - delta;
+}
+
+static uint32_t stepped(const struct vela_brightness_output *output, uint32_t value, size_t start)
+{
+    for (size_t i = start; i < output->count; ++i) {
+        value = step(value, output->model.max, output->steps[i].direction);
+    }
+    return value;
+}
 
 // --------------------------------------------------------------- publish --
 
@@ -114,7 +164,26 @@ void vela_brightness_json(struct vela_server *server, struct vela_buffer *json)
         vela_brightness_model_json(&entry->model, output->wlr->name, output->wlr->description, entry->mechanism, json);
         first = false;
     }
-    vela_buffer_append(json, "]}");
+    vela_buffer_append(json, "]");
+    const struct vela_brightness *brightness = server->brightness;
+    const struct vela_brightness_output *osd = brightness ? brightness->osd : NULL;
+    if (osd && brightness->enabled && !server->locked) {
+        const struct vela_brightness_model *model = &osd->model;
+        vela_buffer_append(json, ",\"osd\":{\"name\":");
+        vela_buffer_append_json(json, osd->output->wlr->name);
+        vela_buffer_appendf(json, ",\"serial\":%" PRIu64 ",\"value\":", brightness->osd_serial);
+        if (vela_brightness_model_ready(model)) {
+            uint32_t raw = model->target;
+            if (osd->sample && !brightness->firmware_keys) {
+                raw = stepped(osd, osd->baseline < model->max ? osd->baseline : model->max, 0);
+            }
+            vela_buffer_appendf(json, "%.9g", (double)raw / model->max);
+        } else {
+            vela_buffer_append(json, "null");
+        }
+        vela_buffer_appendf(json, ",\"pending\":%s}", osd->sample || model->pending ? "true" : "false");
+    }
+    vela_buffer_append(json, "}");
 }
 
 // Watchers get the whole state again when what they would see changed.
@@ -158,6 +227,7 @@ static void helper_free(struct helper *helper)
 static void fail(struct vela_brightness_output *output)
 {
     vela_brightness_model_fail(&output->model);
+    cancel_keys(output);
     publish(output->brightness);
 }
 
@@ -223,6 +293,10 @@ static void helper_line(struct helper *helper, const char *line)
     if (!output) {
         return;
     }
+    if (strncmp(line, "sampled ", 8) == 0) {
+        sampled(output, line);
+        return;
+    }
     const char *before = vela_brightness_model_state_name(&output->model);
     switch (vela_brightness_model_line(&output->model, line)) {
     case VELA_BRIGHTNESS_LINE_INVALID:
@@ -237,6 +311,12 @@ static void helper_line(struct helper *helper, const char *line)
     case VELA_BRIGHTNESS_LINE_UNCHANGED:
         break;
     case VELA_BRIGHTNESS_LINE_CHANGED:
+        if (!output->model.pending) {
+            output->writer = NULL;
+        }
+        if (!vela_brightness_model_ready(&output->model)) {
+            cancel_keys(output);
+        }
         log_state(output, before);
         publish(output->brightness);
         break;
@@ -303,6 +383,7 @@ static void helper_exited(struct vela_child *child, int status)
         return;
     }
     output->helper = NULL;
+    cancel_keys(output);
     char reason[64];
     if (WIFSIGNALED(status)) {
         snprintf(reason, sizeof(reason), "signal %s", strsignal(WTERMSIG(status)));
@@ -457,7 +538,9 @@ static void handle_commit(struct wl_listener *listener, void *data)
     struct vela_brightness_output *output = wl_container_of(listener, output, commit);
     const struct wlr_output_event_commit *event = data;
     if (event->state->committed & WLR_OUTPUT_STATE_ENABLED) {
-        if (event->state->enabled) {
+        if (!event->state->enabled) {
+            cancel_keys(output);
+        } else {
             // Back on (a wake-up, or Settings): worth another helper, even if
             // it was off for less than a turn of the loop.
             output->held = false;
@@ -479,6 +562,9 @@ static void handle_session_active(struct wl_listener *listener, void *data)
         }
     }
     brightness->session_active = active;
+    if (!active) {
+        vela_brightness_cancel_keys(brightness->server);
+    }
     schedule_sync(brightness);
 }
 
@@ -518,6 +604,7 @@ void vela_brightness_output_added(struct vela_output *output)
     }
     struct vela_brightness_output *entry = VELA_NEW(struct vela_brightness_output);
     entry->brightness = brightness;
+    entry->instance = ++brightness->serial;
     entry->output = output;
     entry->was_powered = output->powered;
     if (!drm || !drm_connector(wlr, entry->connector, sizeof(entry->connector))) {
@@ -548,6 +635,12 @@ void vela_brightness_output_removed(struct vela_output *output)
     if (!entry) {
         return;
     }
+    if (entry->brightness->osd == entry) {
+        entry->brightness->osd = NULL;
+    }
+    if (entry->timeout) {
+        wl_event_source_remove(entry->timeout);
+    }
     stop_helper(entry);
     wl_list_remove(&entry->commit.link);
     wl_list_remove(&entry->link);
@@ -563,17 +656,230 @@ static struct vela_brightness_output *find_output(struct vela_server *server, co
     return output ? output->brightness : NULL;
 }
 
+// ------------------------------------------------------- brightness keys --
+
+static void drop_sample(struct vela_brightness_output *output)
+{
+    output->sample = 0;
+    output->count = 0;
+    if (output->timeout) {
+        wl_event_source_timer_update(output->timeout, 0);
+    }
+}
+
+static int sample_timeout(void *data)
+{
+    struct vela_brightness_output *output = data;
+    drop_sample(output);
+    // Stop repeating too. A later tap must start from a fresh read.
+    output->instance = ++output->brightness->serial;
+    publish(output->brightness);
+    return 0;
+}
+
+static void cancel_write(struct vela_brightness_output *output)
+{
+    if (!output->writer) {
+        return;
+    }
+    output->writer = NULL;
+    if (output->model.pending) {
+        output->model.pending = false;
+        output->model.target = output->model.confirmed;
+        if (output->helper) {
+            char line[64];
+            snprintf(line, sizeof(line), "cancel %" PRIu64 "\n", output->model.seq);
+            send_line(output->helper, line);
+        }
+    }
+}
+
+static void cancel_keys(struct vela_brightness_output *output)
+{
+    output->instance = ++output->brightness->serial;
+    drop_sample(output);
+    cancel_write(output);
+}
+
+void vela_brightness_cancel_keys(struct vela_server *server)
+{
+    struct vela_brightness *brightness = server->brightness;
+    if (brightness) {
+        struct vela_brightness_output *output;
+        wl_list_for_each(output, &brightness->outputs, link)
+        {
+            cancel_keys(output);
+        }
+        brightness->osd = NULL;
+        publish(brightness);
+    }
+}
+
+void vela_brightness_keyboard_removed(struct vela_keyboard *keyboard)
+{
+    struct vela_brightness *brightness = keyboard->input->server->brightness;
+    if (!brightness) {
+        return;
+    }
+    bool changed = false;
+    struct vela_brightness_output *output;
+    wl_list_for_each(output, &brightness->outputs, link)
+    {
+        size_t kept = 0;
+        for (size_t i = 0; i < output->count; ++i) {
+            if (output->steps[i].keyboard != keyboard) {
+                output->steps[kept++] = output->steps[i];
+            }
+        }
+        if (kept != output->count) {
+            changed = true;
+            output->count = kept;
+            if (!kept) {
+                drop_sample(output);
+            }
+        }
+        if (output->writer == keyboard) {
+            changed = true;
+            cancel_write(output);
+        }
+    }
+    if (changed) {
+        publish(brightness);
+    }
+}
+
+// Both the wheel and the keys end here. An absolute slider request
+// supersedes any relative steps still awaiting their baseline.
+static bool set_target(struct vela_brightness_output *output, double value, const struct vela_keyboard *writer)
+{
+    char line[64];
+    if (!vela_brightness_model_set(&output->model, value, line, sizeof(line))) {
+        return false;
+    }
+    output->writer = writer;
+    if (output->helper) {
+        send_line(output->helper, line);
+    }
+    return true;
+}
+
+static bool can_step(const struct vela_brightness_output *output)
+{
+    return output->brightness->enabled && output->brightness->session_active && output->output->powered
+        && output->output->wlr->enabled && output->helper && output->helper->fd >= 0
+        && vela_brightness_model_ready(&output->model);
+}
+
+static void sampled(struct vela_brightness_output *output, const char *line)
+{
+    char expected[64];
+    snprintf(expected, sizeof(expected), "sampled %" PRIu64, output->sample);
+    if (!output->sample || strcmp(expected, line) != 0) {
+        return;
+    }
+    if (vela_now_ns() >= output->deadline_ns) {
+        sample_timeout(output);
+        return;
+    }
+    if (can_step(output) && !output->brightness->firmware_keys) {
+        const struct vela_brightness_model *model = &output->model;
+        // A built-in panel may already have applied this exact step in
+        // firmware. Other changes supply a new baseline, never a new press.
+        bool applied = strcmp(output->mechanism, "backlight") == 0 && output->baseline <= model->max
+            && step(output->baseline, model->max, output->steps[0].direction) == model->confirmed;
+        uint32_t raw = stepped(output, model->confirmed, applied ? 1 : 0);
+        const struct vela_keyboard *writer = output->steps[output->count - 1].keyboard;
+        drop_sample(output);
+        set_target(output, (double)raw / model->max, writer);
+    } else {
+        drop_sample(output);
+    }
+    publish(output->brightness);
+}
+
+// No round trip through the shell or lookup by connector name. The token
+// dies with the helper, display, seat or sleep epoch. An outstanding read
+// is owned by that same instance and gets discarded on every such change.
+static bool request_step(struct vela_keyboard *keyboard, bool repeat)
+{
+    struct vela_brightness *brightness = keyboard->input->server->brightness;
+    if (!brightness || !brightness->enabled || !brightness->session_active) {
+        return false;
+    }
+    struct vela_brightness_output *output;
+    wl_list_for_each(output, &brightness->outputs, link)
+    {
+        if (output->instance != keyboard->brightness_instance) {
+            continue;
+        }
+        brightness->osd = brightness->server->locked ? NULL : output;
+        brightness->osd_serial = ++brightness->serial;
+        if (!can_step(output)) {
+            publish(brightness);
+            return false;
+        }
+        int direction = keyboard->brightness_direction;
+        if (!output->sample && !brightness->firmware_keys && (repeat || output->model.pending)) {
+            uint32_t raw = step(output->model.target, output->model.max, direction);
+            set_target(output, (double)raw / output->model.max, keyboard);
+        } else {
+            if (!output->sample) {
+                if (!output->timeout) {
+                    output->timeout = wl_event_loop_add_timer(brightness->server->loop, sample_timeout, output);
+                }
+                if (!output->timeout || wl_event_source_timer_update(output->timeout, SAMPLE_MS) < 0) {
+                    publish(brightness);
+                    return false;
+                }
+                output->deadline_ns = vela_now_ns() + SAMPLE_MS * 1000000LL;
+                output->sample = keyboard->brightness_press;
+                output->baseline = output->model.confirmed;
+                char line[64];
+                snprintf(line, sizeof(line), "sample %" PRIu64 "\n", output->sample);
+                send_line(output->helper, line);
+            }
+            if (output->sample && output->count < MAX_STEPS) {
+                output->steps[output->count++] = (struct key_step) { keyboard, direction };
+            }
+        }
+        publish(brightness);
+        return true;
+    }
+    return false;
+}
+
+void vela_brightness_press(struct vela_keyboard *keyboard, int direction)
+{
+    struct vela_server *server = keyboard->input->server;
+    struct vela_output *target = vela_output_at(server, server->cursor->x, server->cursor->y);
+    // Even an unavailable target must consume repeats, never retarget them.
+    keyboard->brightness_press = server->brightness ? ++server->brightness->serial : 1;
+    keyboard->brightness_instance = target && target->brightness ? target->brightness->instance : 0;
+    keyboard->brightness_direction = direction;
+    if (!request_step(keyboard, false)) {
+        keyboard->brightness_instance = 0;
+    }
+}
+
+bool vela_brightness_repeat(struct vela_keyboard *keyboard)
+{
+    return request_step(keyboard, true);
+}
+
 // ------------------------------------------------------------- commands --
 
 bool vela_brightness_set(struct vela_server *server, const char *name, double value)
 {
     struct vela_brightness_output *output = server->brightness ? find_output(server, name) : NULL;
-    char line[64];
-    if (!output || !vela_brightness_model_set(&output->model, value, line, sizeof(line))) {
+    if (!output) {
         return false;
     }
-    if (output->helper) {
-        send_line(output->helper, line);
+    if (output->sample && value >= 0 && value <= 1) {
+        drop_sample(output);
+        publish(output->brightness);
+    }
+    if (!set_target(output, value, NULL)) {
+        return false;
     }
     publish(output->brightness);
     return true;
@@ -614,6 +920,15 @@ void vela_brightness_load_settings(struct vela_server *server)
         return;
     }
     bool was = brightness->enabled;
+    struct vela_config settings;
+    vela_config_read(&settings);
+    bool firmware = strcmp(vela_config_get(&settings, "brightness-keys", "vela"), "firmware") == 0;
+    bool on = vela_config_flag(&settings, "brightness", true);
+    vela_config_finish(&settings);
+    if (brightness->firmware_keys != firmware || !on) {
+        vela_brightness_cancel_keys(server);
+    }
+    brightness->firmware_keys = firmware;
     brightness->enabled = false;
     const char *fake = getenv("VELA_BRIGHTNESS_FAKE");
     brightness->fake = fake && *fake;
@@ -627,10 +942,6 @@ void vela_brightness_load_settings(struct vela_server *server)
             brightness->enabled = vela_format(brightness->command, sizeof(brightness->command), "%s", custom);
         }
     } else if (server->session || brightness->fake) {
-        struct vela_config settings;
-        vela_config_read(&settings);
-        bool on = vela_config_flag(&settings, "brightness", true);
-        vela_config_finish(&settings);
         if (!on) {
             wlr_log(WLR_INFO, "Brightness disabled in vela.conf");
         } else if (vela_find_program(
@@ -672,6 +983,9 @@ void vela_brightness_destroy(struct vela_server *server)
     // Without telling the watchers: the session is ending.
     struct vela_brightness_output *output, *next_output;
     wl_list_for_each_safe (output, next_output, &brightness->outputs, link) {
+        if (output->timeout) {
+            wl_event_source_remove(output->timeout);
+        }
         stop_helper(output);
         wl_list_remove(&output->commit.link);
         wl_list_remove(&output->link);

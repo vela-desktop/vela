@@ -10,6 +10,14 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- In **System → Power & battery**, set separate screen-off and suspend
+  times on battery and when plugged in. Automatic suspend stays off until
+  you choose a time or accept the laptop defaults. File transfers, updates
+  and applications can keep the computer awake.
+- The compositor protects the desktop across sleep and resume even when
+  the shell restarts. Display brightness keys show the level on the
+  selected monitor and keep that target while held.
+
 - Steam, SDL games and media players can keep the screen on and prevent
   automatic locking through `org.freedesktop.ScreenSaver`. Closing the app
   releases its requests. You can still lock the screen at any time.

@@ -100,6 +100,10 @@ static void expire_idle_timer(void)
 static void test_clients(sd_bus *steam, sd_bus *sdl)
 {
     struct vela_lock *lock = server.lock;
+    vela_lock_set_caffeine(lock, true);
+    lock->caffeine_until_ns = 1;
+    expire_idle_timer();
+    assert(!lock->caffeine && !lock->screens_off);
     call(steam, PATH, "SimulateUserActivity", NULL, "");
     uint32_t first = call(steam, PATH, "Inhibit", NULL, "ss", "Steam", "User/Controller Activity");
     uint32_t game = call(sdl, PATH, "Inhibit", NULL, "ss", "SDL Application", "Playing a game");
@@ -148,6 +152,17 @@ static void test_clients(sd_bus *steam, sd_bus *sdl)
     assert(!lock->screens_off);
 
     server.locked = true;
+    vela_lock_update_idle_inhibit(lock);
+    // The existing lock does not disable screen-off. Once a local hold
+    // expires, restart its timer even if it already fired while inhibited.
+    lock->caffeine = true;
+    vela_lock_update_idle_inhibit(lock);
+    expire_idle_timer();
+    assert(!lock->screens_off);
+    before = idle_resets;
+    lock->caffeine = false;
+    vela_lock_update_idle_inhibit(lock);
+    assert(idle_resets == before + 1);
     before = idle_resets;
     call(sdl, PATH, "SimulateUserActivity", NULL, "");
     assert(idle_resets == before);
@@ -155,6 +170,16 @@ static void test_clients(sd_bus *steam, sd_bus *sdl)
     assert(lock->screens_off);
     call(sdl, PATH, "SimulateUserActivity", NULL, "");
     assert(server.locked && lock->screens_off);
+    vela_lock_note_activity(lock);
+    const int duration = lock->screen_off_ms;
+    lock->locking = true;
+    assert(wl_event_source_timer_update(lock->idle_timer, 1) == 0);
+    vela_lock_screen_timeout(lock, 0, false);
+    vela_lock_note_activity(lock);
+    usleep(3000);
+    assert(wl_event_loop_dispatch(server.loop, 0) == 0);
+    assert(!lock->screens_off && !lock->locking);
+    vela_lock_screen_timeout(lock, duration, true);
     server.locked = false;
     vela_lock_note_activity(lock);
     call(sdl, PATH, "UnInhibit", NULL, "u", game);

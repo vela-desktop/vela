@@ -81,6 +81,7 @@ Requires:       git
 Requires:       curl
 Requires:       sudo
 Requires:       util-linux
+Requires:       systemd
 # Settings > Updates runs vela-update in the user's terminal (docs/updates.md
 # §6.3): xdg-terminal-exec picks it, Konsole when there is none.
 Requires:       xdg-terminal-exec
@@ -148,6 +149,7 @@ install -Dm755 packaging/vela-update %{buildroot}%{_bindir}/vela-update
 install -Dm755 packaging/vela-update-beta %{buildroot}%{_libexecdir}/vela/vela-update-beta
 install -Dm644 packaging/verify-attestation.py %{buildroot}%{_libexecdir}/vela/verify-attestation.py
 install -Dm755 packaging/vela-update-state %{buildroot}%{_libexecdir}/vela/vela-update-state
+install -Dm755 packaging/vela-update-supervisor %{buildroot}%{_libexecdir}/vela/vela-update-supervisor
 
 %files
 %license LICENSE
@@ -157,6 +159,8 @@ install -Dm755 packaging/vela-update-state %{buildroot}%{_libexecdir}/vela/vela-
 %{_datadir}/applications/vela-*.desktop
 %{_datadir}/wayland-sessions/vela.desktop
 %{_datadir}/xdg-desktop-portal/vela-portals.conf
+%{_datadir}/xdg-desktop-portal/portals/vela.portal
+%{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.service
 %{_datadir}/vela/
 %{_prefix}/lib/systemd/user/vela-session.target
 %{_prefix}/lib/systemd/user/vela-gnome-keyring-compat.service

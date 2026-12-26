@@ -4,6 +4,7 @@
 #include "screensaver.h"
 #include "alloc/alloc.h"
 #include "lock.h"
+#include "power.h"
 #include "server.h"
 #include "util.h"
 
@@ -133,7 +134,12 @@ static int name_reply(sd_bus_message *message, void *data, sd_bus_error *error)
     }
     r = sd_bus_add_object_vtable(service->bus, NULL, "/org/freedesktop/ScreenSaver", SERVICE, methods, service);
     if (r >= 0) r = sd_bus_add_object_vtable(service->bus, NULL, "/ScreenSaver", SERVICE, methods, service);
-    if (r < 0) service->startup_error = r;
+    if (r < 0) {
+        service->startup_error = r;
+    } else {
+        service->lock->screensaver_ready = true;
+        vela_power_sleep_changed(service->lock->server);
+    }
     return 1;
 }
 
@@ -150,6 +156,8 @@ static int match_installed(sd_bus_message *message, void *data, sd_bus_error *er
 
 static void disconnect_bus(struct vela_screensaver *service)
 {
+    service->lock->screensaver_ready = false;
+    vela_power_sleep_changed(service->lock->server);
     if (service->source) wl_event_source_remove(service->source);
     if (service->timer) wl_event_source_remove(service->timer);
     service->source = service->timer = NULL;

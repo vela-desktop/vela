@@ -740,6 +740,13 @@
     </message>
 </context>
 <context>
+    <name>PowerController</name>
+    <message>
+        <source>Automatic suspend failed. The session remains locked if protection started.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>Properties</name>
     <message>
         <source>%1 (%2 bytes)</source>
@@ -2611,6 +2618,10 @@
     </message>
     <message>
         <source>Microphone on</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Brightness unavailable</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

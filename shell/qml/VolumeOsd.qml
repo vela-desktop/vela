@@ -33,10 +33,17 @@ Window {
     // What it shows: "" the system volume, "microphone", or an app's key
     // (Audio.apps).
     property string target: ""
+    // Display keys share the non-focusable layer and the volume bar. Their
+    // monitor comes from the press, independent of subsequent focus changes.
+    property string brightnessOutput: ""
+    property real brightnessLevel: -1
+    property bool brightnessPending: false
+    readonly property bool brightness: brightnessOutput !== ""
+    readonly property bool unavailable: brightness && brightnessLevel < 0
     readonly property bool microphone: target === "microphone"
     readonly property var app: target !== "" && !microphone ? Audio.apps.find(a => a.key === target) || null : null
-    readonly property real volume: app ? app.volume : Audio.volume
-    readonly property bool muted: microphone ? Audio.inputMuted : app ? app.muted : Audio.muted
+    readonly property real volume: brightness ? brightnessLevel : app ? app.volume : Audio.volume
+    readonly property bool muted: brightness ? false : microphone ? Audio.inputMuted : app ? app.muted : Audio.muted
 
     Connections {
         target: Sound
@@ -45,8 +52,29 @@ Window {
             if (what === "" && Menus.quickSettingsOpen) {
                 return
             }
+            root.brightnessOutput = ""
             root.target = what
             root.show()
+        }
+    }
+    Connections {
+        target: Brightness
+        function onOsdRequested(name, value, pending, reveal) {
+            if (name === "") {
+                if (root.brightness && motion.opened) motion.close()
+                return
+            }
+            if (!reveal && (root.brightnessOutput !== name || !motion.opened)) return
+            // placeOnScreen has a fallback for menus. A removed monitor's
+            // brightness change should never appear on that fallback.
+            const screen = Application.screens.find(s => s.name === name)
+            if (!screen) return
+            root.target = ""
+            root.brightnessOutput = name
+            root.brightnessLevel = value
+            root.brightnessPending = pending
+            if (reveal) root.show(screen)
+            else hideTimer.restart()
         }
     }
     // The Caps Lock display (CapsLockOsd.qml) takes the place.
@@ -85,10 +113,10 @@ Window {
     }
 
     // Shown again while leaving, it turns back from where it is.
-    function show() {
+    function show(output) {
         // Resolve each request, even during the hold/exit animation: the
         // user may already have moved focus to a different monitor.
-        const screen = Menus.targetScreen()
+        const screen = output || Menus.targetScreen()
         const moves = screen && (!root.screen || root.screen.name !== screen.name)
         if (screen && (moves || (!motion.opened && !motion.closing))) {
             Shell.placeOnScreen(root, screen.name)
@@ -105,7 +133,7 @@ Window {
         id: hideTimer
         interval: 2000
         onTriggered: {
-            if (hover.hovered || barMouse.pressed) {
+            if (root.brightness ? root.brightnessPending : hover.hovered || barMouse.pressed) {
                 restart()
             } else {
                 motion.close()
@@ -158,6 +186,7 @@ Window {
             HoverHandler { id: hover }
             MouseArea {
                 anchors.fill: parent
+                enabled: !root.brightness
                 onWheel: wheel => root.wheel(wheel.angleDelta.y)
             }
 
@@ -180,7 +209,7 @@ Window {
                     anchors.centerIn: parent
                     size: 18
                     opacity: root.app && root.app.muted ? 0.45 : 1
-                    name: root.app ? root.app.icon
+                    name: root.brightness ? "brightness-high" : root.app ? root.app.icon
                         : root.microphone ? (Audio.inputMuted ? "microphone-sensitivity-muted" : "audio-input-microphone")
                         : Audio.iconName
                 }
@@ -192,6 +221,7 @@ Window {
                 }
                 MouseArea {
                     id: speakerMouse
+                    enabled: !root.brightness
                     anchors.fill: parent
                     hoverEnabled: true
                     onClicked: {
@@ -203,9 +233,9 @@ Window {
 
             // The microphone: on or off, no slider.
             Text {
-                visible: root.microphone
+                visible: root.microphone || root.unavailable
                 anchors { left: speaker.right; leftMargin: 10; right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
-                text: Audio.inputMuted ? qsTr("Microphone off") : qsTr("Microphone on")
+                text: root.unavailable ? qsTr("Brightness unavailable") : Audio.inputMuted ? qsTr("Microphone off") : qsTr("Microphone on")
                 color: Theme.text
                 font.pixelSize: Theme.fontBody
                 elide: Text.ElideRight
@@ -214,7 +244,7 @@ Window {
             Item {
                 id: bar
                 objectName: "volumeBar"
-                visible: !root.microphone
+                visible: !root.microphone && !root.unavailable
                 readonly property real shown: Math.max(0, Math.min(1, root.volume))
                 // Where the knob's middle travels: the whole width, or
                 // expressive between half a knob from each end.
@@ -260,6 +290,7 @@ Window {
                 }
                 MouseArea {
                     id: barMouse
+                    enabled: !root.brightness
                     anchors { fill: parent; margins: -8 }
                     function update(x) {
                         root.setVolume(Math.max(0, Math.min(1, (x - 8 - bar.inset) / (bar.width - 2 * bar.inset))))
@@ -273,7 +304,7 @@ Window {
 
             Text {
                 id: number
-                visible: !root.microphone
+                visible: !root.microphone && !root.unavailable
                 anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                 width: 28 // "100" without the bar moving
                 horizontalAlignment: Text.AlignRight

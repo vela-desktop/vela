@@ -1,0 +1,191 @@
+// SPDX-FileCopyrightText: 2026 Brando Giuffrida
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Production decision paths and wire format with a deterministic clock.
+// No system bus, output, PAM or actual suspension is involved.
+#include "../src/power.c"
+
+#undef NDEBUG
+#include <assert.h>
+#include <stdio.h>
+
+static struct vela_sleep_status status;
+static int64_t now;
+static int calls;
+static struct vela_server server;
+static struct vela_lock lock;
+static struct vela_power_peer shell, backend, files, updater;
+
+int64_t __wrap_vela_now_ns(void)
+{
+    return now;
+}
+
+struct vela_sleep_status __wrap_vela_sleep_status(struct vela_server *s)
+{
+    assert(s == &server);
+    return status;
+}
+
+void __wrap_vela_lock_screen(struct vela_lock *l)
+{
+    assert(l == &lock);
+    server.locked = true;
+    ++status.generation;
+}
+
+void __wrap_vela_sleep_cover(struct vela_server *s)
+{
+    status.covered = false;
+    vela_power_sleep_changed(s);
+}
+
+bool __wrap_vela_sleep_suspend(struct vela_server *s)
+{
+    assert(server.locked && status.covered && status.guard && status.eligible);
+    calls++;
+    status.pending = true;
+    ++status.transition;
+    vela_power_sleep_changed(s);
+    return true;
+}
+
+static void control(const char *line)
+{
+    assert(!vela_power_command(&server, &shell, true, line));
+}
+
+static void send_ticket(const char *verb, char *line)
+{
+    struct vela_power *p = server.power;
+    snprintf(line, 240, "power-%s %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64, verb, p->instance,
+        p->policy, p->generation, status.layout, status.generation);
+    control(line);
+}
+
+static void request(struct vela_power_peer *peer, const char *line, const char *answer)
+{
+    assert(!strcmp(vela_power_command(&server, peer, false, line), answer));
+}
+
+static void due(void)
+{
+    now += 900 * VELA_NS_PER_SEC;
+    deadline(server.power);
+    assert(server.power->phase == DUE);
+}
+
+int main(void)
+{
+    now = VELA_NS_PER_SEC;
+    server.loop = wl_event_loop_create();
+    wl_list_init(&server.outputs);
+    server.lock = &lock;
+    lock.server = &server;
+    lock.screensaver_ready = true;
+    server.power = vela_power_create(&server);
+    struct vela_power *p = server.power;
+    status.guard = status.eligible = true;
+    // An ordinary socket never gets the shell's control rights.
+    vela_power_command(&server, &files, false, "power-control 1");
+    assert(!p->control);
+    control("power-control 1");
+    control("power-policy 1 1 300000 900000 1 0 0 1");
+    assert(p->held);
+    request(&backend, "power-portal 0", "ok\n");
+    assert(!p->held);
+    control("power-policy 1 2 0 0 1 0 0 1");
+    control("power-policy 2 1 9999999999999999999999999 1 1 0 0 1");
+    control("power-policy 2 1 0 0 1 0 0 1 suffix");
+    assert(p->source == 1 && p->policy == 1);
+    // Source changes carry the elapsed time. Unrelated edits do not restart.
+    const int64_t origin = p->origin;
+    now += 450 * VELA_NS_PER_SEC;
+    status.dirty = true;
+    vela_power_sleep_changed(&server);
+    status.dirty = false;
+    vela_power_sleep_changed(&server);
+    assert(p->origin == origin);
+    control("power-policy 2 0 0 0 1 0 0 1");
+    now += 450 * VELA_NS_PER_SEC;
+    deadline(p);
+    assert(p->phase == IDLE && p->origin == origin);
+    control("power-policy 3 2 600000 900000 1 0 0 1");
+    deadline(p);
+    assert(p->phase == DUE);
+    char stale[240];
+    send_ticket("prepare", stale);
+    assert(p->phase == COVERING);
+    status.covered = true;
+    vela_power_sleep_changed(&server);
+    vela_power_activity(&server, true);
+    control(stale);
+    assert(calls == 0 && p->phase == IDLE && server.locked);
+
+    due();
+    send_ticket("prepare", stale);
+    status.covered = true;
+    vela_power_sleep_changed(&server);
+    request(&files, "power-job 1", "ok\n");
+    request(&updater, "power-job 1", "ok\n");
+    request(&updater, "power-job 1", "ok\n");
+    assert(p->jobs == 2 && p->held && !lock.was_inhibited);
+    vela_power_disconnect(&server, &files);
+    assert(p->jobs == 1 && p->held);
+    lock.screens_off = true;
+    now += 5 * VELA_NS_PER_SEC;
+    request(&updater, "power-job 0", "ok\n");
+    assert(p->origin == now && !p->held && lock.screens_off);
+    server.locked = false;
+    request(&backend, "power-portal 12", "ok\n");
+    assert(p->held && lock.was_inhibited);
+    server.locked = true;
+    vela_lock_update_idle_inhibit(&lock);
+    assert(!lock.was_inhibited && p->held);
+    request(&backend, "power-portal 8", "ok\n");
+    assert(!p->held);
+    request(&backend, "power-portal 9", "error\n");
+    request(&backend, "power-portal 0", "ok\n");
+    due();
+    send_ticket("prepare", stale);
+    send_ticket("authorize", stale); // no coverage
+    assert(calls == 0);
+    ++status.layout;
+    status.covered = true;
+    vela_power_sleep_changed(&server);
+    control(stale);
+    assert(calls == 0);
+    deadline(p);
+    send_ticket("prepare", stale);
+    status.covered = true;
+    vela_power_sleep_changed(&server);
+    send_ticket("authorize", stale);
+    control(stale);
+    vela_power_activity(&server, true);
+    request(&updater, "power-job 1", "busy\n");
+    assert(calls == 1 && p->phase == COMMITTED);
+    status.pending = false;
+    status.succeeded = true;
+    vela_power_sleep_changed(&server);
+    assert(p->phase == IDLE && !p->held);
+    control("power-retry");
+    vela_power_activity(&server, false);
+    assert(!p->retry);
+    vela_power_activity(&server, true);
+    vela_power_activity(&server, true);
+    assert(p->retry == 1);
+    due();
+    struct vela_power_peer replacement = { 0 };
+    vela_power_command(&server, &replacement, true, "power-control 1");
+    control("power-policy 4 2 600000 900000 1 0 0 1");
+    assert(!p->policy && p->control == &replacement && p->held);
+    vela_power_disconnect(&server, &shell);
+    assert(p->control == &replacement);
+    vela_power_disconnect(&server, &replacement);
+    assert(p->held && !p->policy && p->phase == IDLE);
+    control(stale);
+    assert(calls == 1);
+    vela_power_destroy(p);
+    wl_event_loop_destroy(server.loop);
+    return 0;
+}

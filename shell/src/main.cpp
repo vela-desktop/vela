@@ -44,6 +44,7 @@
 #include "notificationstack.h"
 #include "searchresults.h"
 #include "sleepguard.h"
+#include "powercontroller.h"
 #include "servicemenus.h"
 #include "shellcontroller.h"
 #include "shortcutrunner.h"
@@ -612,7 +613,6 @@ int main(int argc, char* argv[])
     shell.listen();
     // Sleep and hibernation, locked first (docs/start-menu.md §7.1).
     SleepGuard power(QDBusConnection::systemBus(), [&shell] { shell.lock(); });
-    power.start();
 
     ForeignToplevelManager windows;
     TaskbarModel tasks(&apps, &windows);
@@ -695,6 +695,12 @@ int main(int argc, char* argv[])
     QObject::connect(&config, &Config::batteryChanged, &batteries, batterySettings);
     batterySettings();
     batteries.start();
+    PowerController powerPolicy(&power, batteries.monitor(), QDBusConnection::systemBus());
+    QObject::connect(&powerPolicy, &PowerController::failure, &notifications, [&notifications](const QString& reason) {
+        notifications.Notify(QStringLiteral("Vela"), 0, QStringLiteral("system-suspend"),
+            QCoreApplication::translate("Shell", "Couldn't sleep"), reason, {}, {}, 8000);
+    });
+    power.start();
     TrayModel tray;
     tray.start();
     SystemActions system;
