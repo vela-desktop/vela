@@ -9,6 +9,9 @@ import Vela.Controls
 Item {
     id: view
     property var tab
+    property bool chooser: false
+    readonly property var operations: chooser ? null : Ops
+    readonly property var hostWindow: Window.window
     property var model: tab.model
     property string mode: "large" // large, medium, small
 
@@ -84,7 +87,7 @@ Item {
             tab: view.tab
             scroller: scrollBar
             scrollStep: 24
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            acceptedButtons: view.chooser ? Qt.LeftButton : Qt.LeftButton | Qt.RightButton
             rowsIn: (left, top, right, bottom) => {
                 const r0 = Math.max(0, Math.floor(top / view.cellHeight))
                 const r1 = Math.floor(bottom / view.cellHeight)
@@ -114,14 +117,29 @@ Item {
             required property string iconName
             required property bool hasThumbnail
             required property var modified
+            required property string modifiedText
+            required property string type
+            required property string sizeText
+            required property string location
             width: view.cellWidth
             height: view.cellHeight
             Accessible.role: Accessible.ListItem
             Accessible.name: cell.name
+            property bool pooled: false
+            Accessible.ignored: pooled
+            Accessible.description: [type, sizeText, modifiedText, view.model.search ? location : ""].filter(Boolean).join(", ")
+            Accessible.selectable: true
+            Accessible.selected: selected
+            Accessible.focusable: true
+            Accessible.focused: !pooled && !!view.tab.viewFocused && view.model.currentIndex === index
+            Accessible.onPressAction: {
+                if (!pooled && enabled && visible && index >= 0 && view.model.pathAt(index) === path
+                        && !view.hostWindow?.inputBlocked) view.tab.activate(index)
+            }
             readonly property bool small: view.mode === "small"
             // A recycled cell takes its new file's state at once.
-            GridView.onPooled: fill.animated = false
-            GridView.onReused: fill.animated = true
+            GridView.onPooled: { pooled = true; fill.animated = false }
+            GridView.onReused: { pooled = false; fill.animated = true }
 
             Fill {
                 id: fill
@@ -149,7 +167,7 @@ Item {
             }
             RoleText {
                 role: cell.small ? RoleText.Body : RoleText.Detail
-                visible: view.tab.renamingPath !== cell.path
+                visible: view.chooser || view.tab.renamingPath !== cell.path
                 x: cell.small ? 34 : 6
                 y: cell.small ? (parent.height - height) / 2 : icon.y + icon.height + 6
                 width: cell.small ? parent.width - 40 : parent.width - 12
@@ -162,7 +180,7 @@ Item {
                 elide: cell.small ? Text.ElideRight : Text.ElideMiddle
             }
             Loader {
-                active: view.tab.renamingPath === cell.path
+                active: !view.chooser && view.tab.renamingPath === cell.path
                 x: cell.small ? 30 : 4
                 y: cell.small ? 2 : icon.y + icon.height + 2
                 width: cell.small ? parent.width - 34 : parent.width - 8
@@ -184,7 +202,7 @@ Item {
                 Drag.dragType: Drag.Automatic
                 Drag.supportedActions: Qt.CopyAction | Qt.MoveAction | Qt.LinkAction
                 Drag.proposedAction: Qt.MoveAction
-                Drag.mimeData: ({ "text/uri-list": view.tab.dragUrls(cell.index).join("\r\n") })
+                Drag.mimeData: view.chooser ? ({}) : ({ "text/uri-list": view.tab.dragUrls(cell.index).join("\r\n") })
                 Drag.imageSource: Theme.fileIcons + encodeURIComponent(cell.iconName)
                 Drag.imageSourceSize: Qt.size(48, 48)
             }
@@ -192,8 +210,8 @@ Item {
                 id: cellMouse
                 anchors { fill: parent; margins: 2 }
                 hoverEnabled: true
-                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-                drag.target: proxy
+                acceptedButtons: view.chooser ? Qt.LeftButton : Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                drag.target: view.chooser ? null : proxy
                 drag.threshold: 8
                 onPressed: mouse => view.tab.pressItem(cell.index, mouse.button, mouse.modifiers)
                 onReleased: mouse => { proxy.x = 0; proxy.y = 0; view.tab.releaseItem(cell.index, mouse.button, mouse.modifiers) }
@@ -211,15 +229,15 @@ Item {
             DropArea {
                 id: cellDrop
                 anchors.fill: parent
-                enabled: cell.isDir
+                enabled: !view.chooser && cell.isDir
                 onEntered: drag => {
                     if (!drag.hasUrls || drag.urls.map(u => u.toString()).indexOf(cell.url) >= 0) drag.accepted = false
                 }
                 onDropped: drop => {
                     const urls = drop.urls.map(u => u.toString())
                     if (urls.indexOf(cell.url) >= 0) return
-                    const act = Ops.dropActionFromModifiers()
-                    Ops.drop(urls, cell.path, act)
+                    const act = view.operations.dropActionFromModifiers()
+                    view.operations.drop(urls, cell.path, act)
                     drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                 }
             }
@@ -246,11 +264,12 @@ Item {
     }
 
     DropArea {
+        enabled: !view.chooser
         anchors.fill: grid
         z: -2
         onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
         onDropped: drop => {
-            const act = Ops.dropActionFromModifiers()
+            const act = view.operations.dropActionFromModifiers()
             view.tab.dropHere(drop.urls.map(u => u.toString()), act)
             drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
         }

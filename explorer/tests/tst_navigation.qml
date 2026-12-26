@@ -153,6 +153,25 @@ Item {
             verify(!docs.pressed)
         }
 
+        function test_the_chooser_only_opens_a_drive_on_activation() {
+            pane.chooser = true
+            try {
+                const usb = place("")
+                verify(usb)
+                mouseClick(usb, 60, 16, Qt.MiddleButton)
+                mouseClick(usb, 60, 16, Qt.RightButton)
+                compare(volume.count, 0)
+                compare(volumeNewTab.count, 0)
+                compare(menu.count, 0)
+                mouseClick(usb, 60, 16)
+                compare(volume.count, 1)
+                compare(volume.signalArguments[0][0], "usb-1")
+                compare(navigated.count, 0)
+            } finally {
+                pane.chooser = false
+            }
+        }
+
         function test_an_unmounted_drive_is_mounted() {
             let usb = null
             for (let i = 0; i < pane.contentItem.children[0].children.length; ++i) {
@@ -272,6 +291,21 @@ Item {
             keyClick(Qt.Key_Escape)
             verify(!bar.editing)
             compare(tab.asked[3], "focusView")
+        }
+
+        function test_visiting_an_address_in_the_same_folder() {
+            const input = findChild(bar, "searchInput")
+            bar.focusSearch()
+            keyClick(Qt.Key_X)
+            keyClick(Qt.Key_Return)
+            compare(tab.asked, ["search x"])
+            bar.resetSearch()
+            compare(input.text, "")
+            keyClick(Qt.Key_Y)
+            bar.resetSearch()
+            wait(420)
+            compare(input.text, "")
+            compare(tab.asked, ["search x"])
         }
 
         function test_the_search_box() {

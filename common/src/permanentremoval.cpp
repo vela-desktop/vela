@@ -671,13 +671,23 @@ Identity trashRecord(const QString& path)
         file.absolutePath() + QStringLiteral("/../info/") + file.fileName() + QStringLiteral(".trashinfo")));
 }
 
-Identity identify(const QString& path, const Object& parent, Listing* listing)
+static Identity pathIdentity(const QString& path, const Object& parent, Listing* listing, bool allowMount)
 {
     if (path.contains(QChar::ReplacementCharacter) || path.contains(QChar::Null)) {
         return {};
     }
     const auto item = inspect(AT_FDCWD, QFile::encodeName(path), listing);
-    return item && !item->mount ? Identity { item->id, parent, item->change } : Identity {};
+    return item && (allowMount || !item->mount) ? Identity { item->id, parent, item->change } : Identity {};
+}
+
+Identity identifyForOpen(const QString& path, const Object& parent, Listing* listing)
+{
+    return pathIdentity(path, parent, listing, true);
+}
+
+Identity identify(const QString& path, const Object& parent, Listing* listing)
+{
+    return pathIdentity(path, parent, listing, false);
 }
 
 Identity identify(int fd, const Object& parent)

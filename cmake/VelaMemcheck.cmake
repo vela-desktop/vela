@@ -53,7 +53,7 @@ function(vela_memcheck_targets)
             # Keep the other cores busy during the long notification replay.
             elseif(target MATCHES "^vela-(fuzz-replay-(notifications|themefile)|(controls|customshortcuts|taskbar)-test)$")
                 set(lane notifications)
-            elseif(dir MATCHES "^(common|shell|settings|explorer|tests/bluetooth|tests/updates|polkit/prompt|toolkit/example|toolkit/gallery)$"
+            elseif(dir MATCHES "^(common|shell|settings|explorer|portals|tests/bluetooth|tests/updates|polkit/prompt|toolkit/example|toolkit/gallery)$"
                     OR (dir STREQUAL "lock" AND NOT target STREQUAL "vela-lock-security-tests")
                     OR target STREQUAL "vela-fuzz-replay-calculator")
                 set(lane qt)

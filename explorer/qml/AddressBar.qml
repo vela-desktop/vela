@@ -12,6 +12,31 @@ import Vela.Controls
 Item {
     id: bar
     property var tab
+    property bool chooser: false
+    readonly property var operations: chooser ? null : Ops
+    property var places: Places
+    readonly property var hostWindow: Window.window
+    property var pendingMenu: null
+
+    function folderMenu(base, names, opener, keyboard) {
+        const entries = names.slice(0, 60).map(n => ({
+            text: n.replace(/&/g, "&&"), icon: "folder",
+            action: () => bar.tab.navigate((base === "/" ? "" : base) + "/" + n)
+        }))
+        if (entries.length === 0) entries.push({ text: qsTr("No folders"), enabled: false })
+        trail.showMenu(entries, opener, "", keyboard)
+    }
+    Connections {
+        target: bar.chooser ? bar.tab.controller : null
+        function onSubfolders(base, names) {
+            const menu = bar.pendingMenu
+            bar.pendingMenu = null
+            if (menu && menu.base === base && menu.opener && menu.opener.visible && bar.visible
+                    && menu.where === bar.tab.location && !bar.editing && !bar.hostWindow?.inputBlocked)
+                bar.folderMenu(base, names, menu.opener, menu.keyboard)
+        }
+    }
+
     height: 48
 
     function focusAddress() {
@@ -19,6 +44,10 @@ Item {
         editing = true
         editor.forceActiveFocus()
         editor.selectAll()
+    }
+    function resetSearch() {
+        search.text = ""
+        searchDelay.stop()
     }
     function focusSearch() {
         search.forceActiveFocus()
@@ -31,14 +60,14 @@ Item {
         const loc = tab.location
         if (loc === "home:") return [{ label: qsTr("Home"), location: "home:", icon: "go-home" }]
         if (loc === "thispc:") return [{ label: qsTr("This PC"), location: "thispc:", icon: "computer" }]
-        if (loc === Places.trash) return [{ label: qsTr("Recycle Bin"), location: Places.trash, icon: "user-trash" }]
+        if (loc === bar.places.trash) return [{ label: qsTr("Recycle Bin"), location: bar.places.trash, icon: "user-trash" }]
         const out = []
         let rest
-        if (loc === Places.home || loc.startsWith(Places.home + "/")) {
-            out.push({ label: Places.userName, location: Places.home, icon: "user-home" })
-            rest = loc.slice(Places.home.length)
+        if (loc === bar.places.home || loc.startsWith(bar.places.home + "/")) {
+            out.push({ label: bar.places.userName, location: bar.places.home, icon: "user-home" })
+            rest = loc.slice(bar.places.home.length)
         } else {
-            out.push({ label: qsTr("This PC"), location: "thispc:", icon: "computer" })
+            if (!chooser) out.push({ label: qsTr("This PC"), location: "thispc:", icon: "computer" })
             out.push({ label: qsTr("Local Disk"), location: "/" })
             rest = loc
         }
@@ -87,32 +116,31 @@ Item {
             visible: !bar.editing
             anchors { fill: parent; leftMargin: 4; rightMargin: 4 }
             corner: Theme.nested(address.radius, 3, Theme.radius)
-            allowDrops: true
+            allowDrops: !bar.chooser
             overflowLabel: qsTr("Parent folders")
             items: bar.crumbs.map(c => ({
                 key: c.location, title: c.label, icon: c.icon,
-                menuTitle: c.location.startsWith("/") && c.location !== Places.trash
+                menuTitle: c.location.startsWith("/") && c.location !== bar.places.trash
                     ? qsTr("Subfolders of %1").arg(c.label) : ""
             }))
             onActivated: key => bar.tab.navigate(key)
-            onAlternate: key => bar.tab.openInNewTab(key)
+            onAlternate: key => { if (!bar.chooser) bar.tab.openInNewTab(key) }
             onDropped: (key, event) => {
-                if (!key.startsWith("/")) {
+                if (bar.chooser || !key.startsWith("/")) {
                     event.accepted = false
                     return
                 }
-                const act = Ops.dropActionFromModifiers()
-                Ops.drop(event.urls.map(u => u.toString()), key, act)
+                const act = bar.operations.dropActionFromModifiers()
+                bar.operations.drop(event.urls.map(u => u.toString()), key, act)
                 event.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
             }
             onBranches: (base, opener, keyboard) => {
-                const names = Ops.subfolders(base, bar.tab.showHidden)
-                const entries = names.slice(0, 60).map(n => ({
-                    text: n.replace(/&/g, "&&"), icon: "folder",
-                    action: () => bar.tab.navigate((base === "/" ? "" : base) + "/" + n)
-                }))
-                if (entries.length === 0) entries.push({ text: qsTr("No folders"), enabled: false })
-                showMenu(entries, opener, "", keyboard)
+                if (bar.chooser) {
+                    bar.pendingMenu = { base, opener, keyboard, where: bar.tab.location }
+                    bar.tab.controller.branches(base)
+                } else {
+                    bar.folderMenu(base, bar.operations.subfolders(base, bar.tab.showHidden), opener, keyboard)
+                }
             }
             onShowMenu: (entries, opener, initial, keyboard) => {
                 const p = opener.mapToItem(null, 0, opener.height)
@@ -123,6 +151,7 @@ Item {
         TextInput {
             id: editor
             objectName: "addressEditor"
+            Accessible.name: qsTr("Location")
             visible: bar.editing
             anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
             verticalAlignment: TextInput.AlignVCenter
@@ -132,9 +161,16 @@ Item {
             font.pixelSize: Theme.fontBody
             selectByMouse: true
             clip: true
+            Keys.onShortcutOverride: event => {
+                if (event.key === Qt.Key_Escape && activeFocus) event.accepted = true
+            }
             Keys.onEscapePressed: { bar.editing = false; bar.tab.focusView() }
             Keys.onReturnPressed: {
-                const path = Ops.resolve(text, bar.tab.location)
+                if (bar.chooser) {
+                    bar.tab.enterAddress(text)
+                    return
+                }
+                const path = bar.operations.resolve(text, bar.tab.location)
                 if (path !== "") {
                     bar.editing = false
                     bar.tab.navigate(path)
@@ -176,6 +212,7 @@ Item {
         TextInput {
             id: search
             objectName: "searchInput"
+            Accessible.name: qsTr("Search %1").arg(bar.tab.title)
             anchors { fill: parent; leftMargin: 10; rightMargin: 32 }
             verticalAlignment: TextInput.AlignVCenter
             enabled: bar.tab.isFolder
@@ -186,12 +223,15 @@ Item {
             selectByMouse: true
             clip: true
             onTextChanged: searchDelay.restart()
+            Keys.onShortcutOverride: event => {
+                if (event.key === Qt.Key_Escape && activeFocus) event.accepted = true
+            }
             Keys.onEscapePressed: { text = ""; bar.tab.focusView() }
             Keys.onReturnPressed: { searchDelay.stop(); bar.tab.search(text) }
             Timer { id: searchDelay; interval: 350; onTriggered: bar.tab.search(search.text) }
             Connections {
                 target: bar.tab
-                function onLocationChanged() { search.text = ""; searchDelay.stop() }
+                function onLocationChanged() { bar.resetSearch() }
             }
         }
         Icon {

@@ -129,33 +129,14 @@ PageLayout {
         }
     }
 
-    // --- mouse selection ---
-    property string pendingSingle: ""
-    function pressItem(row, button, modifiers) {
-        pendingSingle = ""
-        focusView()
-        if (button === Qt.RightButton || button === Qt.MiddleButton) {
-            if (!folder.isSelected(row)) folder.select(row)
-            return
-        }
-        if (modifiers & Qt.ShiftModifier) {
-            folder.extendSelection(row, (modifiers & Qt.ControlModifier) !== 0)
-        } else if (modifiers & Qt.ControlModifier) {
-            folder.toggle(row)
-        } else if (!folder.isSelected(row)) {
-            folder.select(row)
-        } else {
-            folder.currentIndex = row
-            pendingSingle = folder.pathAt(row) // among several selected: on release only it stays (if not dragging)
-        }
+    FolderSelection {
+        id: selection
+        folder: page.model
+        view: contentLoader.item
+        onFocusRequested: page.focusView()
     }
-    function releaseItem(row, button, modifiers) {
-        if (pendingSingle && pendingSingle === folder.pathAt(row) && folder.isSelected(row)
-                && button === Qt.LeftButton && !(modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
-            folder.select(row)
-        }
-        pendingSingle = ""
-    }
+    function pressItem(row, button, modifiers) { selection.pressItem(row, button, modifiers) }
+    function releaseItem(row, button, modifiers) { selection.releaseItem(row, button, modifiers) }
     function dragUrls(row) {
         folder.selectionVersion // reread when the selection changes
         return folder.isSelected(row) ? folder.selectedUrls() : [folder.urlAt(row)]
@@ -534,9 +515,6 @@ PageLayout {
     }
 
     // --- keyboard ---
-    property string typed: "" // the letters typed in a row: jump to the name
-    Timer { id: typedReset; interval: 900; onTriggered: page.typed = "" }
-
     Item {
         id: keys
         focus: true
@@ -544,7 +522,6 @@ PageLayout {
             const ctrl = event.modifiers & Qt.ControlModifier
             const shift = event.modifiers & Qt.ShiftModifier
             const alt = event.modifiers & Qt.AltModifier
-            const view = contentLoader.item
             event.accepted = true
             // Quick preview: Space or Esc closes it; the arrows go on moving the selection.
             if (peek?.visible && (event.key === Qt.Key_Space || event.key === Qt.Key_Escape)) peek.hide()
@@ -556,7 +533,7 @@ PageLayout {
             }
             // Back and Forward (Alt+arrows): Main.qml, for the whole window.
             else if (alt && event.key === Qt.Key_Up) page.up()
-            else if (event.key === Qt.Key_Backspace && !page.typed) page.back()
+            else if (event.key === Qt.Key_Backspace && !selection.typed) page.back()
             else if (event.key === Qt.Key_F5 || (ctrl && event.key === Qt.Key_R)) page.refresh()
             else if (alt && event.key === Qt.Key_P) win.togglePane(shift ? "details" : "preview")
             else if (!page.isFolder) event.accepted = false
@@ -585,23 +562,7 @@ PageLayout {
                 if (folder.selectionCount > 0) page.openMenu(page.itemEntries(folder.selectedPaths()), p.x, p.y, true)
                 else page.backgroundMenu(p.x, p.y, true)
             }
-            else if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
-                const row = event.key === Qt.Key_Home ? 0 : folder.count - 1
-                page.moveTo(row, shift, ctrl)
-            }
-            else if ([Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right, Qt.Key_PageUp, Qt.Key_PageDown].indexOf(event.key) >= 0) {
-                if (folder.count === 0) return
-                if (folder.currentIndex < 0) { page.moveTo(0, false, false); return }
-                if (view && view.step) page.moveTo(view.step(event.key), shift, ctrl)
-            }
-            else if (event.text.length === 1 && event.text.charCodeAt(0) > 32 && !ctrl && !alt) {
-                // Typing a name jumps to the matching item.
-                page.typed += event.text
-                typedReset.restart()
-                const row = folder.find(page.typed, page.typed.length === 1 ? folder.currentIndex : folder.currentIndex - 1)
-                if (row >= 0) page.moveTo(row, false, false)
-            }
-            else event.accepted = false
+            else selection.navigation(event)
         }
     }
     // The peek follows the selection while it is open.
@@ -615,13 +576,6 @@ PageLayout {
     }
     onLocationChanged: peek?.hide()
     onRenamingPathChanged: if (renamingPath !== "") peek?.hide()
-    function moveTo(row, shift, ctrl) {
-        if (row < 0 || row >= folder.count) return
-        if (shift) folder.extendSelection(row, ctrl, true)
-        else if (ctrl) folder.currentIndex = row
-        else folder.select(row)
-        if (contentLoader.item && contentLoader.item.ensureVisible) contentLoader.item.ensureVisible(row)
-    }
 
     // --- look ---
     header: AddressBar {

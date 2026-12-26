@@ -19,6 +19,7 @@
 #include "filethumbnails.h"
 #include "foldermodel.h"
 #include "places.h"
+#include "pickerprocess.h"
 #include "servicemenus.h"
 #include "systemactions.h"
 
@@ -86,6 +87,12 @@ int main(int argc, char* argv[])
     QGuiApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("system-file-manager")));
 
     QIcon::setFallbackThemeName(QStringLiteral("hicolor"));
+
+    // A portal has one private channel. Never interpret its switch as a
+    // file path, start transfers, or show an unrelated recovery dialog.
+    if (argc == 2 && QString::fromLocal8Bit(argv[1]) == QLatin1String("--portal")) {
+        return vela::files::runPicker(ui);
+    }
 
     // Where to open: the given folders or files (each file opens its parent folder selected).
     QVariantList startLocations;

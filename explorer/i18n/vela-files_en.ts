@@ -62,4 +62,21 @@
         </translation>
     </message>
 </context>
+<context>
+    <name>PickerWindow</name>
+    <message numerus="yes">
+        <source>%n items selected</source>
+        <translation>
+            <numerusform>%n item selected</numerusform>
+            <numerusform>%n items selected</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Save %n files here</source>
+        <translation>
+            <numerusform>Save %n file here</numerusform>
+            <numerusform>Save %n files here</numerusform>
+        </translation>
+    </message>
+</context>
 </TS>
