@@ -48,7 +48,7 @@ Example {
         width: page.available
         spacing: 16
         Repeater {
-            model: [Theme.iconSmall, Theme.iconNavigation, Theme.iconStatus, 32, 48]
+            model: [Theme.iconSmall, Theme.iconMedium, Theme.iconNavigation, Theme.iconStatus, 32, 48]
             Column {
                 required property int modelData
                 spacing: 5
@@ -56,7 +56,7 @@ Example {
                     anchors.horizontalCenter: parent.horizontalCenter
                     icon.name: "folder"
                     icon.width: parent.modelData
-                    implicitHeight: 60
+                    implicitHeight: Math.max(Theme.touchTarget, parent.modelData + 12)
                     tooltip: qsTr("Folder · %1").arg(icon.width)
                     onClicked: page.record(tooltip)
                 }

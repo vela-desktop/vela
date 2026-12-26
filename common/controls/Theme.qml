@@ -336,8 +336,11 @@ QtObject {
     readonly property int inset: 16
     readonly property int pageInset: 24
     readonly property int hairline: 1
-    readonly property int controlHeight: expressive ? 40 : 32
-    readonly property int rowHeight: expressive ? 56 : 40
+    // Previews can select the other built-in variant in this engine.
+    function controlHeightFor(isExpressive) { return isExpressive ? 40 : 32 }
+    function rowHeightFor(isExpressive) { return isExpressive ? 56 : 40 }
+    readonly property int controlHeight: controlHeightFor(expressive)
+    readonly property int rowHeight: rowHeightFor(expressive)
     readonly property int touchTarget: 48
     readonly property int iconSmall: 16
     readonly property int iconMedium: 20

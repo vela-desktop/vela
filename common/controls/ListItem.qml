@@ -26,7 +26,7 @@ T.ItemDelegate {
     readonly property bool selected: checked || highlighted
     readonly property real stateLayer: down ? Theme.statePressed : hovered ? Theme.stateHover : 0
 
-    implicitHeight: expressive ? 56 : 0 // Fluent: the caller's, as Qt's template
+    implicitHeight: expressive ? Theme.rowHeightFor(expressive) : 0 // Fluent: the caller's, as Qt's template
     leftPadding: expressive ? 16 : padding
     rightPadding: expressive ? 16 : padding
     font.weight: expressive && selected ? Font.Medium : Font.Normal

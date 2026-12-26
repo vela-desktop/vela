@@ -56,3 +56,8 @@ vela_add_qt_test(NAME toolkit-gallery-expressive COMMAND vela-gallery-test PRIVA
     ENVIRONMENT "VELA_TEST_THEME=expressive" "VELA_TEST_LANGUAGE=it")
 vela_add_qt_test(NAME toolkit-gallery-shell COMMAND vela-gallery-test PRIVATE_DBUS ISOLATE_XDG
     ENVIRONMENT "VELA_TEST_SHELL=yes" "VELA_TEST_ANIMATION_EFFECTS=no" "VELA_TEST_LANGUAGE=en")
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+vela_add_qt_test(NAME toolkit-gallery-roles
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/roles.py" $<TARGET_FILE:vela-gallery> --check
+    PRIVATE_DBUS ISOLATE_XDG)

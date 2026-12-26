@@ -18,7 +18,7 @@ C.TextField {
     property string styleVariant: Theme.controlsVariant
     readonly property bool expressive: styleVariant === "expressive"
     implicitWidth: 240
-    implicitHeight: expressive ? 40 : 32
+    implicitHeight: Theme.controlHeightFor(expressive)
     color: Theme.text
     placeholderTextColor: expressive ? Theme.surfaceVariantText : Theme.textTertiary
     // Expressive: the selection in primary (M3 publishes none; Vela's, as

@@ -95,7 +95,7 @@ Item {
     signal pinToggled() // the entries must be rebuilt (a file was pinned or unpinned)
 
     // --- sizes ---
-    readonly property int padding: 4
+    readonly property int padding: Theme.gapSmall
     readonly property int rowHeight: 32
     readonly property int separatorHeight: 9
     readonly property int headerHeight: 30
@@ -344,7 +344,7 @@ Item {
             anchors.fill: parent
             radius: Theme.radiusOverlay
             color: panel.fill
-            border.width: panel.expressive ? 0 : 1
+            border.width: panel.expressive ? 0 : Theme.hairline
             border.color: Theme.stroke
         }
 
@@ -418,7 +418,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         active: !!row.entry.iconRow
                         sourceComponent: Row {
-                            spacing: 4
+                            spacing: Theme.gapSmall
                             Repeater {
                                 model: (row.entry.iconRow || []).length
                                 delegate: Item {

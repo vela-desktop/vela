@@ -6,12 +6,17 @@
 #include "renderingpolicy.h"
 #include "testconfig.h"
 
+#include <QColor>
 #include <QCommandLineParser>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMetaProperty>
 #include <QGuiApplication>
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QScopeGuard>
+#include <QSettings>
 #include <QTextStream>
 #include <QtQml/QQmlExtensionPlugin>
 
@@ -53,7 +58,33 @@ bool prepare(const QTemporaryDir& home)
     }
     return QFile::setPermissions(
                home.filePath(QStringLiteral("run")), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)
-        && vela::test::writeConfig(home);
+        && vela::test::writeConfig(home, false);
+}
+
+// Ask the actual singleton for the current values, including bindings
+// to the process appearance, before creating any native window.
+int tokens(QQmlEngine& engine)
+{
+    auto* theme = engine.singletonInstance<QObject*>("Vela.Controls", "Theme");
+    if (!theme) {
+        qCritical("Cannot read the Vela.Controls theme");
+        return 1;
+    }
+    const auto* meta = theme->metaObject();
+    QJsonObject values;
+    for (int i = meta->propertyOffset(); i < meta->propertyCount(); ++i) {
+        const auto property = meta->property(i);
+        auto value = property.read(theme);
+        if (value.metaType() == QMetaType::fromType<QJSValue>()) {
+            value = value.value<QJSValue>().toVariant();
+        }
+        if (value.metaType() == QMetaType::fromType<QColor>()) {
+            value = value.value<QColor>().name(QColor::HexArgb);
+        }
+        values.insert(QLatin1String(property.name()), QJsonValue::fromVariant(value));
+    }
+    QTextStream(stdout) << QString::fromUtf8(QJsonDocument(values).toJson());
+    return values.isEmpty() ? 1 : 0;
 }
 
 } // namespace
@@ -97,12 +128,15 @@ int main(int argc, char** argv)
     parser.addOption({ QStringLiteral("case"), Fixtures::cases().join(QStringLiteral(", ")), QStringLiteral("name"),
         QStringLiteral("text") });
     parser.addOption({ QStringLiteral("shell"), QStringLiteral("Use the Shell appearance fixture") });
+    parser.addOption({ QStringLiteral("light"), QStringLiteral("Use the light palette for --tokens") });
+    parser.addOption({ QStringLiteral("tokens"), QStringLiteral("Print the resolved theme as JSON and exit") });
     parser.addOption({ QStringLiteral("compact"), QStringLiteral("Start in a narrow window") });
     // QCommandLineParser::process exits directly for help and parse
     // errors. Unwind the temporary home and private bus on every path.
     const bool parsed = parser.parse(app.arguments());
     const auto name = parser.value(QStringLiteral("case"));
-    if (!parsed || !Fixtures::cases().contains(name) || !parser.positionalArguments().isEmpty()) {
+    if (!parsed || (parser.isSet(QStringLiteral("light")) && !parser.isSet(QStringLiteral("tokens")))
+        || !Fixtures::cases().contains(name) || !parser.positionalArguments().isEmpty()) {
         QTextStream(stderr) << parser.errorText() << '\n' << parser.helpText();
         return 2;
     }
@@ -112,11 +146,20 @@ int main(int argc, char** argv)
     }
     const bool shell = parser.isSet(QStringLiteral("shell"));
     Fixtures::setShellMode(shell);
+    if (parser.isSet(QStringLiteral("light"))) {
+        QSettings settings(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+        settings.setValue(shell ? QStringLiteral("appearance/shellTheme") : QStringLiteral("appearance/appTheme"),
+            QStringLiteral("light"));
+        settings.sync();
+    }
     vela::rendering::selectVulkan();
     auto& ui = vela::controls::Application::start(
         QStringLiteral("vela-gallery"), shell ? Appearance::Mode::Shell : Appearance::Mode::Apps);
     QQmlApplicationEngine engine;
     auto* appearance = ui.attach(engine);
+    if (parser.isSet(QStringLiteral("tokens"))) {
+        return tokens(engine);
+    }
     engine.setInitialProperties({ { QStringLiteral("current"), name } });
     auto* window = ui.loadWindow(engine, QStringLiteral("Vela.Gallery"), QStringLiteral("GalleryWindow"));
     if (!window) {

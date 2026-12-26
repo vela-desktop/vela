@@ -34,16 +34,16 @@ T.Button {
     // Expressive: M3's small button (40 high, 16 on each side; an icon-only
     // one is the 40 small icon button). Its 20 px icon stays Vela's 16, the
     // icon theme's grid; disabled stays Vela's 0.45 opacity in both looks.
-    implicitWidth: Math.max(subtle && text === "" ? (expressive ? 40 : 32) : (expressive ? 88 : 96), implicitContentWidth + leftPadding + rightPadding)
-    implicitHeight: expressive ? 40 : 32
+    implicitWidth: Math.max(subtle && text === "" ? Theme.controlHeightFor(expressive) : (expressive ? 88 : 96), implicitContentWidth + leftPadding + rightPadding)
+    implicitHeight: Theme.controlHeightFor(expressive)
     leftPadding: expressive ? (text === "" ? 8 : 16) : 12
     rightPadding: expressive ? (text === "" ? 8 : 16) : 12
-    spacing: 8
+    spacing: Theme.gap
     focusPolicy: Qt.TabFocus
     hoverEnabled: true // not dependent on platform style hints (also works offscreen)
     opacity: enabled ? 1 : 0.45
-    icon.width: 16
-    icon.height: 16
+    icon.width: Theme.iconSmall
+    icon.height: Theme.iconSmall
     font.pixelSize: Theme.fontBody
     // M3's label large is Medium.
     font.weight: expressive ? Font.Medium : Font.Normal
@@ -88,7 +88,7 @@ T.Button {
             : (control.subtle ? (control.down ? Theme.subtlePressed : control.hovered || control.checked ? Theme.subtleHover : Theme.subtleRest)
                 : control.accent ? (control.hovered ? Theme.accentFillHover : Theme.accentFill)
                 : (control.down ? Theme.controlPressed : control.hovered ? Theme.controlHover : Theme.control))
-        border.width: control.expressive ? 0 : control.subtle ? 0 : 1
+        border.width: control.expressive ? 0 : control.subtle ? 0 : Theme.hairline
         border.color: control.accent ? Qt.rgba(0, 0, 0, 0.1) : Theme.controlStroke
         // The corners morph on M3's fast spatial curve (Spatial); the
         // default look's radius doesn't change, so nothing moves there.

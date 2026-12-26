@@ -10,7 +10,7 @@
 namespace vela::test {
 
 /** Write the private vela.conf (and the expressive theme, when asked) under `home`'s config/. */
-inline bool writeConfig(const QTemporaryDir& home)
+inline bool writeConfig(const QTemporaryDir& home, bool slowAnimations = true)
 {
     const QString vela = home.filePath(QStringLiteral("config/vela"));
     QDir().mkpath(vela);
@@ -18,7 +18,9 @@ inline bool writeConfig(const QTemporaryDir& home)
     if (!conf.open(QIODevice::WriteOnly)) {
         return false;
     }
-    conf.write("animation-duration=300\n");
+    if (slowAnimations) {
+        conf.write("animation-duration=300\n");
+    }
     const QByteArray language = qgetenv("VELA_TEST_LANGUAGE");
     if (language == "it" || language == "en") {
         conf.write("language=" + language + '\n');

@@ -343,7 +343,7 @@ Window {
                 x: 6
                 anchors.verticalCenter: parent.verticalCenter
                 name: "view-media-equalizer" // as Settings' Volume mixer page
-                size: 20
+                size: Theme.iconMedium
             }
             Chevron {
                 x: Styles.quickSettings.flatFooter ? 34 : (parent.width - width) / 2
@@ -764,7 +764,7 @@ Window {
                                     Icon {
                                         x: 12
                                         y: 16
-                                        size: 20
+                                        size: Theme.iconMedium
                                         name: net.modelData.signal > 75 ? "network-wireless-signal-excellent"
                                             : net.modelData.signal > 50 ? "network-wireless-signal-good"
                                             : net.modelData.signal > 25 ? "network-wireless-signal-ok" : "network-wireless-signal-weak"

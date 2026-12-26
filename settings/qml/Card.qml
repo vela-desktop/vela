@@ -119,7 +119,7 @@ Fill {
             id: iconImage
             visible: card.icon !== ""
             anchors.verticalCenter: parent.verticalCenter
-            size: 20
+            size: Theme.iconMedium
             source: card.icon !== "" ? (card.icon.indexOf("://") >= 0 ? card.icon : Theme.icons + encodeURIComponent(card.icon)) : ""
         }
         Column {
