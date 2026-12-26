@@ -1,0 +1,964 @@
+# Vela UI Toolkit for 0.3
+
+> **Status:** Proposed. **Checked:** 26 December 2026, `669e380f`.
+>
+> **Remaining:** Build the [application toolkit](#building-a-vela-application),
+> [migrate the desktop](#migration-across-vela) and verify the
+> [0.3 acceptance criteria](#what-completes-03) on the supported hardware.
+
+Consider the next application Vela ships. Give it a model, a few actions
+and some content. It should already know how to lay out a sidebar and a
+page, open a menu, move keyboard focus into a dialog and return it to
+the right row. Moving the window to a 125% display should keep its icons
+sharp. Changing the system font should rearrange the content without
+losing the selection. These are responsibilities of the toolkit.
+
+The [0.3 proposal](roadmap.md#03--input-ui-toolkit-and-experimental-hdr-indicative)
+brings the **full internal Qt Quick toolkit** forward from the redesign.
+It covers the visual language, interaction, application structure and
+platform integration used by Vela's own programs. Deliver it with both
+current looks. The [0.4 redesign and 0.5 application work](#later-decisions)
+can then build on a common interface.
+
+## What completes 0.3
+
+The menu move, developer gallery and Settings rows exercise parts of the
+design. This plan supersedes the earlier proposal to stop there.
+Review the work in three stages, keeping the desktop usable throughout.
+
+| Stage | What a contributor can do by the end | Evidence required |
+|---|---|---|
+| 1. Shared visual and input rules | Change a text role, icon metric or motion policy in one place. Inspect the standard controls in the [inventory](#component-inventory) with the same inputs. | [Role definitions](#visual-language) with fallbacks, a [gallery](#build-a-developer-gallery) of real components and interaction tests for both looks. Verify shared values on the C and Qt sides. |
+| 2. A complete application | Build a window, navigation, commands, editable content, menus and modal dialogs from the toolkit. | A [reference application](#the-reference-application) builds independently of the desktop and runs with two windows, including without compositor effects. It needs no shell sources or shell globals. |
+| 3. Adoption across Vela | Fix a shared interaction once and see the result in the shell and real applications. | The [migration table](#migration-across-vela) has working consumers and tests for each row. Account for every component and show the [measured cost](#measuring-the-change) of each step and the complete migration. |
+
+Record each stage against the commits that implement it. A component in
+the gallery alone leaves its migration open. Keep missing evidence visible
+against the affected stage, including untested consumers and unavailable
+hardware. Distinguish a deferred requirement from a successful check.
+
+## What changed since the first proposal
+
+The original plan called for extracting one menu implementation from two.
+[PR #465](https://github.com/vela-desktop/vela/pull/465) already did that.
+Use the current development branch as the baseline for the toolkit.
+The following work is in `main` for 0.3, ahead of the published 0.2 series.
+
+| Already in use | What the next change must preserve |
+|---|---|
+| [One menu stack](renderer.md#14-context-menus) in two hosts | Shared navigation, hover and dismissal. Removing the last pin closes the menu and releases input if no visible entries remain. |
+| [Files actions](../explorer/tests/tst_tabmenus.qml), [taskbar keys](../shell/qml/Taskbar.qml) and [tray requests](../shell/tests/tray_test.cpp) | Opening a file or choosing a tray action still reaches its original target after a selection change or row reorder. Stale replies cannot replace a newer tray menu. |
+| [Files startup](../explorer/src/main.cpp) | After the first swap, [watchAndReload()](../common/src/appearance.cpp) installs watches and reads the configuration again. A change to the theme or hidden menu entries during startup takes effect without a second edit. |
+| [Named card controls](../settings/tests/tst_card.qml) and [service requests](../shell/tests/requested_switches.cpp) | Nested controls can inherit a card title. A newer switch request supersedes the older one. Losing the service cancels the request. |
+| [Tooltip and popup placement](visual-coherence.md#614-what-shows-in-front-and-where-it-fits) | Apps share `HoverTip`. Settings keeps its own `Flyout`. Both respect the window edges. |
+
+[PR #484](https://github.com/vela-desktop/vela/pull/484) covers further
+menu, switch and accessibility cases. [PR #488](https://github.com/vela-desktop/vela/pull/488)
+sets the placement and focus rules. Keep the regression tests from these
+changes and count only the additional benefit of the work below.
+
+## Architecture and ownership
+
+Follow the [control rules](development.md#controls). Keep Qt 6, Qt Quick,
+QML, C++20 and the static [Vela.Controls module](../common/CMakeLists.txt).
+Keep its import, 1.0 registration and [installer](../common/src/controls.h).
+Use Qt Quick Templates for standard behavior and keep existing Qt Quick
+Controls uses where they supply editing, scrolling or popup behavior.
+Keep the C17 compositor independent of Qt. Build on the
+[existing division of responsibilities](visual-coherence.md#3-responsibilities).
+
+| Area | Owns | Dependency boundary |
+|---|---|---|
+| Foundation | Typed design tokens, theme resolution, text roles, motion values and capability descriptions | Value types and color math. No windows or application models. |
+| Platform | Appearance and icon providers, output scale, native input and window effects | Foundation and the required Qt or Wayland APIs. No QML controls. |
+| Visual primitives | Text, icons, fills, outlines, focus rings, corners, clips, shadows and transitions | Qt Quick and resolved roles. No service connections. |
+| Controls | Buttons, editable fields, toggles, selection, sliders, list items, menu panels and dialogs | Primitives and Qt control behavior. Own their focus and accessible actions. |
+| Layouts and interactions | Navigation, command bars, groups, menu stacks and overlays | Compose controls. Accept content, state and actions from the caller. |
+| Application support | Engine setup, window context, action routing, translation and navigation helpers | Install the selected providers. A client can take a dialog without a navigation stack. |
+
+These are responsibilities inside the tree. Start with the existing
+targets. Split a target when a client can drop a dependency or when it
+needs a separate lifetime or test environment. Keep the import and
+source compatibility of existing consumers through each move.
+
+- **Share an interaction when two programs use it.** Put focus, keyboard
+  behavior, accessible actions and cancellation alongside the visuals.
+  Keep a component local when a second page in one application uses it.
+  The gallery, sample application and test runners do not count as
+  additional programs.
+- **Let each host supply meaning.** A menu can lay out an entry and activate
+  it. Files knows which paths it refers to. A pairing question shared
+  by Settings and the shell stays in [Bluetooth UI](../common/bluetooth/CMakeLists.txt).
+  Keep file models, D-Bus requests, window policy and service errors with
+  their owners. Avoid flags such as `isShell` inside a shared component.
+- **Keep both looks usable.** Follow the existing [theme contract](theme-system.md)
+  for colors, shapes, text and motion. Preserve focus and selection through
+  live changes. With animation effects off, keep the short fades and
+  suppress spatial motion. Keep blur and visual quality on battery.
+
+## Component inventory
+
+Use this table as the minimum coverage for 0.3. Start with the
+[existing module](../common/controls/)
+and the [local controls](development.md#controls). During stage 1, list
+each type or pattern under its family, its owner, the Qt type or Vela
+source it uses, the programs that need it and the test for each behavior.
+Link the gallery case or host fixture. Add new entries as migrations
+uncover local implementations.
+
+| Family | What a developer uses | Where to prove it |
+|---|---|---|
+| Text, icons and surfaces | Shared roles, `Icon`, `Fill`, corners, shadows, focus rings and motion | Shell panels and Settings cards. Check accent contrast, clipping, focus and interrupted motion. |
+| Buttons, toolbars and shortcuts | Shared `Button` and command layout. Files keeps its [tool button](../explorer/qml/ToolButton.qml) on Qt Templates. | Files and Start. Move a command into overflow and activate it once. |
+| Switches, sliders and choices | Shared `Switch` and `Slider`. The shell owns `CheckBox`. Settings owns `RadioButton` and the Qt combo box adaptation in `Choice`. | Quick Settings and Settings. Check disabled states, radio exclusivity, refusal, continuous drag and release. |
+| Editing, search and validation | Shared `TextBox` and Qt text editing. Hosts supply validation, search results and protected prompts. | Start, Settings, Files rename and the mock polkit prompt. Try composition, invalid input and cancellation. |
+| Lists, grids and multiple selection | Qt views, shared `ListItem` and `WheelScroll`. Hosts own selection models and custom delegates. | Shell lists and Files [icons](../explorer/qml/IconView.qml) and [details](../explorer/qml/DetailsView.qml). Recycle rows, reorder and switch views with several items selected. |
+| Tables and trees | Use Qt's `TableView` and `TreeView` with the same delegate rules and [shared scrolling](#scrolling-in-tables-and-trees). Keep Files' column and sort behavior local. | Use synthetic models to sort a column and collapse a branch containing the current row. Verify selection by key and a visible focus destination. |
+| Tabs, sidebars and breadcrumbs | Files owns tabs. Share navigation rows, history controls, page slots and adaptive layout. | Files and Settings. Resize across the collapse point, go Back and close a tab without changing another tab's history. |
+| Menus, flyouts, tooltips and dialogs | Shared menu stack, `HoverTip` and `Dialog`. Settings owns `Flyout`. The shell owns layer positioning. | Files, Settings and shell. Check edge placement, mixed input, focus return and dismissal. |
+| Progress, transient messages and page states | Reuse feedback and loading, empty, error and retry layouts. Keep job lifetimes, undo and notification policy with their owners. | Files [transfers](../explorer/qml/ProgressPanel.qml), Settings [undo](../settings/qml/UndoBar.qml) and shell [notifications](../shell/qml/NotificationToast.qml). Cancel a job and expire a message while another is active. |
+| Windows, overlays and focus | Shared per-window context, overlay host, effects fallback and input routing | Files, Settings and the reference application. Open a modal in one window and continue working in another. |
+
+For each entry record **shared**, **provided by Qt**, **local** or
+**deferred**, with the reason for an exception. At stage 3, link the
+production callers and passing tests for shared behavior. Use the gallery
+to verify table and tree support before a Vela window needs it. Apply
+the two-program rule before adding a Vela wrapper. Keep deferred work
+explicit in the release review.
+
+## Visual language
+
+### Tokens and theme resolution
+
+Make the roles in [Theme.qml](../common/controls/Theme.qml) the vocabulary
+of application code. A page chooses the purpose of an element, such as a
+heading or a destructive action. Its component chooses how that purpose
+looks when the element is disabled, focused, selected or pressed.
+
+Publish a reference for each role with its type, unit, range, default,
+fallback, permitted overrides and real examples. Distinguish toolkit
+metrics from keys a theme author can set. Preserve the existing
+[theme precedence](theme-system.md#layer-resolution), schema, inheritance,
+variant allowlist and diagnostics. Where a role permits zero or a
+transparent color, distinguish that value from an absent key.
+Keep packages declarative and let accessibility policy take precedence.
+
+| Family | What to provide in 0.3 | A test that must pass |
+|---|---|---|
+| Color and material | Text, secondary text, focus, selection, accent, warning, destructive action, surface, overlay and inactive window roles. Resolve content and background together. | Check contrast in each state and change the accent under an open dialog. Keep shell and app light modes independent. |
+| Spacing and shape | Named insets, gaps, hit areas, row heights, strokes, nested radii, elevation and space for shadows. Use logical units for layout. | Resize a grouped list while hiding the middle or end row. Keep the exposed corners, focus outline and pointer targets correct. |
+| Typography | Caption, body, large body, subtitle, title and label weights. Define line height, wrapping, elision and growth for each use. | Change the font family and text size with a text field focused. Keep its selection and preedit, and keep the dialog buttons reachable. |
+| Iconography | Sizes and alignment for inline, command, navigation and status icons. Define symbolic, on-accent, full-color and missing-icon treatment. | Switch icon themes while scrolling and move the window across scale factors. Keep the label, optical alignment and accessible name. |
+| Motion and effects | State changes, spatial transitions, durations, curves, reduced motion, shadow, opacity and blur fallback. | Reverse a panel mid-entry, toggle effects and remove blur support. Check completion count, focus, hit regions and final pixels. |
+
+Record the foreground, resolved background and required contrast for
+each tested state. Keep at least 3:1 for [accent text on its fill](../common/tests/tst_readable.qml)
+and 4.5:1 for [content on its tonal role](../common/tests/tst_expressive.qml),
+including theme overrides. Test translucent surfaces over light and
+dark content and repeat with the opaque fallback.
+
+Expand the [generated token registry](../common/CMakeLists.txt) only for
+new theme inputs. Check the [surface keys](../common/controls/surface-tokens.txt)
+against [Styles.qml](../shell/qml/Styles.qml) in both directions. Keep
+control, motion and shell variants independently selectable. A live
+change must reach open menus and recycled delegates, including a delegate
+first shown after the change. Gallery previews leave the session untouched.
+
+### Live theme changes in 0.3
+
+Give each process a consistent set of resolved roles. Have
+[Appearance](../common/src/appearance.cpp) validate a candidate using
+the current inheritance, diagnostics and per-key fallback rules. Publish
+the complete set as one immutable generation to its QML engines. On a
+failed load keep the last usable generation, or use built-in defaults
+on first launch. A delayed icon or preview update from an older
+generation must never replace a newer result.
+
+With a menu and dialog open, switch themes twice, edit the inherited
+style and use Undo in Settings. Delay the first icon refresh and inject
+a rejected candidate. Verify that each process shows coherent values,
+that the shell, decorations and apps converge on the latest valid look
+in their respective modes and that focus and edits survive. Retry after
+correcting the file without restarting the session.
+
+The 0.3 proposal keeps one-click selection and Undo. The
+[longer-term plan](theme-system.md#runtime-architecture-planned-final-form)
+covers a common generation across processes, coordinated rollback and
+a timed desktop preview that can revert even if Settings stops responding.
+Track their integration and failure tests separately from the toolkit.
+
+### Text, icons and final pixels
+
+Start with the headings and descriptive text in [shell dialogs](../shell/qml/FileDialogs.qml),
+[Settings](../settings/qml/Main.qml) and [Files details](../explorer/qml/DetailsView.qml).
+Replace repeated size and weight choices with roles. Distinguish an
+avatar initial or a sort indicator from body text. Preserve the [text rendering
+policy](../common/src/renderingpolicy.cpp), font fallback and stable glyph
+metrics during motion. Exercise long Italian labels, fallback scripts,
+right-to-left layout and narrow windows.
+
+Use [Icon](../common/controls/Icon.qml) and the [icon provider](../common/src/iconprovider.h)
+for theme lookup and live revision changes. Keep scalable artwork in SVG.
+Retain explicit sources for files, thumbnails and tray images. An icon-only
+command needs a translated name even when its icon is missing.
+Keep layout in logical coordinates. Align the image once at its final
+position using [PixelAlignedItem](../common/src/pixelaligneditem.cpp).
+Inspect hairlines, text and icons after scrolling and changing outputs.
+Avoid an extra layer that rescales the finished control.
+
+### Motion, materials and compositor decorations
+
+Use the existing [motion scale](visual-coherence.md#64-one-duration-scale-written-twice-and-checked-d10)
+for state changes and entrances. A slider follows the hand directly.
+A [panel](../common/controls/PanelMotion.qml) can reverse an interrupted
+transition. Report the region swept during entry, including overshoot,
+then the resting region. Avoid a new blur request every animation frame.
+Test reduced motion, an interrupted exit and a close during teardown.
+Deliver each accepted command and completion once.
+
+The [shell](../shell/src/main.cpp) currently resolves the title bar's
+background alongside the QML window rules. Give both paths the same
+tested resolution of app mode, theme overrides, tonal surface and active
+and inactive Mica. Preserve the intended difference between a translucent
+window and its opaque title bar. The shell still sends resolved `theme`,
+`mica` and scoped `blur-look` values. Keep title text, hit testing, window
+animation and presentation in the compositor.
+
+The [compositor](../compositor/src/decoration.c) selects title and button
+glyph colors by app mode and activation. With `dark.background=#ffffff`,
+an active window can get white text on white. Record a minimum contrast
+for each mode and activation state using the lower measured contrast
+of the two built-in looks as the baseline. Before sending `mica`, have
+the shell check each bar color against its foreground and use
+[standard Mica](../common/src/mica.h) if contrast falls short.
+Leave the app's background override intact. Test both activation states
+with that theme and with `light.background=#000000`. Repeat with
+`surfaceBase` overrides in Expressive. Check the title and
+button glyphs at rest and over their hover fills, including Close.
+Verify that a readable override survives and keep the
+[test that changing Mica alone leaves glyphs unchanged](../tests/functional/test_decorations.py).
+
+Keep [shared-value checks](../scripts/check-shared-values.py) for the
+duration scale, curve, title button hover and prompt fade. For each new
+value shared with C, specify units and fallback. Generate C constants
+and Qt data from a common input where that removes duplication. Compare
+both consumers before retiring an equality check. The compositor must
+never load QML or parse theme packages.
+
+## Build a developer gallery
+
+Give contributors a way to reproduce a control state without starting
+a desktop session. Build a development tool with a directly selectable
+example per case. Instantiate the production components with deterministic
+models. A Qt Quick test and a person inspecting the example should start
+from the same data and be able to reset it. Catalogue all shared controls
+and patterns. For each, include the supported states, a keyboard path
+and an accessible action. Start with the following examples.
+
+| Example | What to try | Expected result |
+|---|---|---|
+| Text, icons and focus | Change font size, accent, direction and scale while navigating. | Text wraps or elides as specified. Icons stay aligned. Focus remains visible. |
+| Control states | Exercise buttons, fields, switches, sliders and list items by pointer and keyboard. | Show rest, hover, pressed, disabled, checked and focused states where applicable. Activate discrete commands once. Preserve continuous slider updates and a single final commit for callers that save on release. |
+| Navigation and commands | Narrow a page until its commands overflow, then go Back. | The focused command stays reachable. Selection and history survive the layout change. |
+| Table and tree | [Scroll on both axes](#scrolling-in-tables-and-trees), sort and collapse a branch. | Wheel travel is consistent. The view preserves selection by key and keeps focus visible. |
+| Long, nested menu | Cross rows diagonally, switch to the keyboard, filter a list with duplicate labels, hide a parent, unpin the last visible item. | The child stays reachable. Selection follows the target. Invalid levels close. The next click after dismissal reaches the underlying view. |
+| Dialog over a scrolling view | Increase text size, switch language and tab through the controls. | Focus stays visible and returns to a surviving opener on dismissal. |
+| Settings row with a fake service | Toggle twice, refuse a request, then remove the service. | Only the relevant request affects feedback. The view reflects the client state after cancellation. |
+
+Reuse the [Qt Quick test setup](../common/tests/quicktest.h) for isolated
+configuration and theme fixtures. Show the QML example, focus order and
+last action. Support light and dark colors, default and Expressive controls,
+independent motion variants, effects off, narrow windows and right-to-left
+layout. Run Shell and Apps appearance fixtures in separate processes.
+Keep Settings examples in a Settings-owned fixture so the common module
+never imports Settings.
+
+**Done when** each example can run on its own and in the test runner.
+Use a private D-Bus session, isolated XDG directories and fake providers.
+No example may write desktop settings, use real audio or authentication,
+or adjust a physical display. Keep the gallery out of application startup
+and the installed desktop session.
+
+## Building a Vela application
+
+### Build and dependency boundary
+
+Today the [root build](../CMakeLists.txt) puts `common/` behind
+`VELA_BUILD_SHELL`, together with the desktop executables. The
+[common build](../common/CMakeLists.txt) also configures audio, Bluetooth
+and updates. Even a small application needs to know the static plugin,
+the QML import path and how to initialize the providers.
+
+Provide a documented CMake entry point that configures the toolkit and
+its dependencies on their own. Keep the normal desktop build and
+packaging defaults. Offer a target such as `Vela::Controls` that carries
+the module, resources and static plugin linkage. Document the import
+path, any required plugin registration and translation steps in the
+working example. List the minimum Qt version and required Qt, Linguist
+and Wayland tools, protocol files and headers. Resolve source paths
+from the toolkit even when the example is the top-level CMake project.
+
+Two steps currently run only when the shell is enabled. Share them
+between the desktop and toolkit builds.
+
+- [Appearance](../common/src/appearance.cpp) includes
+  [language.h](../common/src/language.h), which needs the generated
+  `vela_languages.h`. Generate it from the enabled applications'
+  [catalogs](../cmake/VelaTranslations.cmake) and propagate its include
+  path. Keep the example's languages out of the desktop language picker.
+- Apply the [QML bytecode policy](qt-private-api.md#2-qml-compilation-and-performance)
+  to every module, including the example and gallery. Keep sources
+  embedded. Run the [private Qt import check](qt-private-api.md#4-build-ci-and-release-gates)
+  on the linked executables in Debug and Release.
+
+Keep [translations](development.md#translations) in each application's
+catalogs. Settings and Files already include `vela-controls` in
+`SOURCE_TARGETS`. Add it for the shell and prompt when they use shared
+strings. Check extraction on copies of each affected catalog and verify
+the embedded translations with Italian and a partially translated
+locale. Provide English plural forms in every consumer that needs them.
+
+Check the compiled dependency graph, generated resources, QML imports
+and runtime context properties in a clean build. Require zero edges
+from the toolkit into `shell/src`, `shell/qml`, Settings or Files. Check
+that a missing application context object cannot prevent a standard
+control from loading. Supply application-specific policy such as menu
+visibility as data, with a default for a fresh consumer.
+
+The [Bluetooth](../common/bluetooth/CMakeLists.txt) and
+[updates](../common/updates/CMakeLists.txt) clients export `shell/src`
+for [Requested](../shell/src/requested.h). Move this helper into
+`common/` with only Qt Core as a dependency and update all its users
+in the same change. Keep the clients independent of Qt Quick.
+Track app catalogues, file operations and other
+[domain libraries](../shell/CMakeLists.txt) separately. Existing applications
+can still use them without making them toolkit dependencies.
+
+### Application, engine and window lifetimes
+
+Provide optional setup helpers for [Settings](../settings/src/main.cpp)
+and [Files](../explorer/src/main.cpp). Share the lifecycle of the icon
+providers and appearance updates. A caller supplies icon paths and
+subsequent changes without exposing its application catalogue to controls.
+Keep thumbnail generation, the launch policy and model ownership local.
+
+| Lifetime | Contract |
+|---|---|
+| Process | Call [configureApplication()](../common/src/renderingpolicy.h) before constructing `QGuiApplication`. Then install the application's translators and language watcher once. Keep one default locale and one appearance provider per process. Use Shell mode for the shell and prompt, Apps for Settings and Files. |
+| QML engine | Before loading content, register each image provider once and subscribe to language changes. Retranslate each live engine once per change. Disconnect callbacks on teardown. Fail cleanly if the root cannot load. |
+| Window | Track activation, output scale, native role, modal scope and focus return independently. Replace writes to the singleton `Theme.windowActive` in migrated windows with a context per window. Test two windows in one engine. |
+| View and delegate | Keep selection in the model or view. Clear hover, transient animation and pending work on reuse. A queued action must validate the surviving owner and target. |
+
+Change language with two windows open. Destroy the engine, change
+language again and recreate both windows in a new engine. Verify they
+start in the new language and follow the next change. The old engine
+must receive no callback and the process must keep one language watcher.
+
+Preserve startup order. Files starts its application scan and calls
+`watchAndReload()` after the first swap. Settings starts the appearance
+watch early and defers separate external watchers to the first swap or
+the 100 ms fallback. Change the theme and hidden entries during startup.
+Verify that each program observes the change once settled. Test closure
+before the first frame and a normal exit. Keep synchronous I/O and process
+launches out of input and animation paths.
+
+### Effects belong to the window
+
+[BackgroundEffects](../common/src/backgroundeffects.h) reports a process
+capability. A particular window can still lose its surface match.
+Expose readiness for the current showing of each window. Keep
+[Files opaque](../explorer/qml/Main.qml) and let [Settings](../settings/qml/Main.qml)
+request glass when its theme calls for it.
+
+1. Register the window before showing it. Start opaque inside the panels
+   and keep the space outside transparent. Compute the desired region
+   from the requested material and geometry independently of the fallback
+   color, so recovery can still request blur.
+2. Track windows sharing a [discovery key](../protocols/vela-surface-discovery-v1.xml)
+   on each connection. All `xdg_toplevel` roles share one key. Layers use their
+   scope and requested output. A watch for B can arrive before B's role
+   and [return A's surface](../compositor/src/discovery.c). Require one
+   local owner and a fresh, unique match for its current showing. If
+   ownership is uncertain, stay opaque. Keep at most one
+   [effect per surface](../compositor/src/scene/effects.c).
+   Bind the effect to the [borrowed surface](../common/src/surfacewatch.h)
+   only during `ready` dispatch. Apply the latest region, including an
+   explicit clear. Enable translucency when the effect is ready for that
+   commit.
+3. On ambiguity, loss, hide or removal of blur support, revoke effect
+   readiness and release the effect. A change in blur support alone leaves
+   the shared surface watch active. On loss of the association, invalidate
+   the match for every consumer and discard stale replies even if the
+   window stayed visible. Renew the surviving owner's watch after loss.
+   Replay the latest region once the match and blur support are available.
+
+Exercise the other consumers with blur disabled. When a match is valid,
+[notification activation](../shell/src/notificationactivation.cpp) must
+still request a token synchronously during the click. Dismiss the popup
+immediately and verify that the application comes forward. With discovery
+pending, retain the original click's seat and serial. Deliver a late
+match, then repeat with the popup hidden or the seat changed before
+delivery. Never use a later click or a replacement surface for that request.
+
+Lose the match for one of two taskbars, move a button and restore the
+match. Verify that [minimize targets](../shell/src/foreigntoplevels.cpp) use the latest
+rectangle on that output and remain correct on the other.
+
+With an early watch and a unique match, verify that
+[blur precedes the first buffer](../tests/functional/test_shell.py).
+Delay discovery until after the first frame and check that the window
+starts opaque and recovers. While A animates, start B's watch before
+creating its `xdg_toplevel`. Exercise two watches with only A's role
+live, then close B before its first frame. Repeat with both roles live
+and in reverse order, creating B's role before its watch. Extend the
+[discovery tests](../compositor/tests/discovery_test.c) and check a real
+client trace for duplicate effects and regions sent to the wrong
+surface. Both windows must fall back while ambiguous and a uniquely
+matched layer must retain blur. An [unmapped but live role](qt-private-api.md#association-and-ordering)
+still counts. Destroy B's role and verify recovery without reopening A.
+Repeat after clearing A's region while unmatched and after showing A
+on another output. The cleared region must stay empty.
+
+### Layout, actions and input
+
+Compose a window from a navigation pane, page header, command area,
+scrollable body and overlay host. Let an app omit any optional slot.
+At narrow widths collapse secondary commands into an accessible overflow
+menu. Use the same command identity and enabled state in both placements.
+Restore focus to a surviving control when resizing changes its placement.
+Keep loading, empty and error states inside the page, with an explicit
+retry action when the model offers one.
+
+Expose typed properties, signals and named content slots. A page may
+provide a custom delegate with the same keyboard and accessibility
+contract. Callers must never have to reach into child objects to find
+the current row, activate a command or style a control. Document defaults,
+ownership, cancellation and focus behavior with each component.
+
+| Shared behavior | Host supplies | Check |
+|---|---|---|
+| Navigation rows and breadcrumbs | Stable destination keys, history and optional trailing content | Preserve the selected destination through filtering. Test keyboard traversal, elision, Back and Forward. |
+| Command bars and shortcuts | Label, icon, enabled state, target and action lifetime | One shortcut registration per scope. The editor keeps text commands while it owns focus. A hidden tab cannot claim them. |
+| Dialogs and flyouts | Content, available bounds, default action, cancel and opener | Keep Tab inside a modal dialog. Keep actions reachable with a scrolling body. Restore focus after Escape, completion or loss of the opener. |
+| Lists and fields | Model identity, selection, validation and edit policy | A reused row drops old work. Preserve keyboard selection, clipboard behavior, preedit and the caret when the input area shrinks. |
+
+Use the existing [navigation shortcuts](../common/controls/NavigationShortcuts.qml).
+The [mouse filter](../common/src/navigationbuttons.cpp) currently consumes
+side buttons across the process. Let new windows opt in. Apply the same
+modal and activation rules to keys and mouse buttons. Test activation
+by the press, destruction before queued delivery and an unregistered
+window. Keep legacy behavior for existing callers until each migrates.
+
+#### Scrolling in tables and trees
+
+The [scroll check](../scripts/check-qml-scroll.py) currently rejects
+`TableView` and `TreeView`. For 0.3, add [`WheelScroll`](../common/controls/WheelScroll.qml)
+support for both and prove it with [large model tests](../common/tests/tst_wheelscroll.qml).
+On each axis, compare a burst of wheel notches with the same count
+spaced apart. Verify equal travel away from the edges, immediate reversal,
+touchpad flicks and propagation to the enclosing view at a boundary.
+
+Once both views pass, update the static check to require `WheelScroll`
+in each before adopting them in applications. Include the gallery and
+reference application directories. Test that CI rejects either view
+without `WheelScroll` in both directories.
+
+#### Who receives an input event
+
+Track the window that received the press and its topmost input scope.
+If the press activates that window, wait for activation before dispatch.
+Within that scope, let a composing input method handle its keys first,
+then the focused editor's text commands. Route remaining commands once
+to the active view and then, if unhandled, to the window. An open menu
+or modal blocks shortcuts and navigation behind it. Escape dismisses
+one level. A press that dismisses an overlay ends there.
+
+Recheck the window, scope, command owner, enabled state and target on
+queued delivery. Cancel pending navigation if its tab or scope has
+changed. A menu action accepted before dismissal keeps its captured
+target under the [command rules](#commands-whose-targets-can-change).
+With [Files shortcuts](../explorer/qml/Main.qml), try mouse Back,
+Alt+Left, Ctrl+Tab and Ctrl+W during a modal and its exit animation.
+The [dialog](../common/controls/Dialog.qml) can emit `chosen` before
+it finishes closing. Block input to the underlying view until the last
+modal finishes closing. If the opener disappeared, return focus to the
+nearest surviving owner unless a newer overlay already holds it.
+
+Queue two [Files transfers](../explorer/src/fileops.cpp) with one file
+conflict each, using fake operations. Have `resolveConflict` emit the
+second conflict synchronously inside [`chosen`](../explorer/qml/Main.qml).
+Reopening the same dialog makes [PanelMotion](../common/controls/PanelMotion.qml)
+reverse the exit without emitting `closed`. Hold Enter on **Replace**. Verify
+one replacement. The second prompt must show the next file's name and
+hold focus. Key repeats and release must leave it unanswered. Cancel with
+a fresh press of Escape and verify that focus and navigation return once
+the dialog closes. Repeat with an assistive action. Each activation
+must answer only the prompt that received it.
+
+Share overflow layout and command identity across two focus models.
+In Files, [tool buttons](../explorer/qml/ToolButton.qml) take Tab focus.
+In [Start](start-menu.md#8-keyboard-and-accessibility), the search field
+keeps focus and the footer tracks and announces a logical selection.
+Move the selected shortcut into overflow and back. Check its announced
+name and position, keep typing directed to search and let the input
+method consume arrows and Enter while composing. Verify that neither
+the shortcut nor Power activates during composition.
+
+#### Accessible controls and protected fields
+
+Expose the name, role, state, actions and applicable value to screen
+readers. Verify that a menu reports its selected entry and expanded
+submenus and that a jump list pin is reachable without hovering. Test
+both the accessible action and the keyboard path for a single activation.
+
+For a protected [text field](../common/controls/TextBox.qml), expose
+the prompt and protected state. Keep the secret out of accessible
+values, copy and cut operations, predictions, logs and gallery feedback.
+In the [mock polkit dialog](polkit-agent.md#62-the-dialog), use synthetic
+input, render external messages as plain text and deliver one response
+per accepted prompt. Clear both the text and any uncommitted composition
+on retry, identity or echo-mode change, cancellation and completion.
+Verify that a new plain-text prompt cannot reveal the previous answer.
+
+#### Touch, pen and the on-screen keyboard
+
+Use the [touch and pen plan](https://github.com/vela-desktop/vela/pull/94)
+for device handling and gestures. In the native Qt path, a long press
+opens the same menu as a right click. Try Files, Start, the taskbar
+and a desktop icon. Lifting the finger must leave the menu open without
+activating a row. A flick scrolls and cancels the press. Suppress hover
+tips on touch, allow a tap to reveal grouped taskbar previews and test
+switching from pen or touch to keyboard. In tablet mode, verify larger
+panel and taskbar targets and spacing through rotation. Cancelling an
+active sequence must leave no pressed control or pending command.
+
+Follow the [on-screen keyboard plan](https://github.com/vela-desktop/vela/pull/95).
+Report the field purpose, input hints and updated caret rectangle after
+scrolling, scaling or changing focus. The keyboard overlays the window.
+The compositor moves the window to expose the caret. Avoid compensating
+twice. Test docked and floating layouts. A physical key hides a keyboard
+opened automatically after a touch or pen press. A keyboard opened by
+hand stays open. Check a protected prompt with no key previews or history.
+Use fakes for these contracts until the corresponding input work lands
+and report real-device integration separately.
+
+### The reference application
+
+Ship a buildable example in the source tree, separate from the gallery.
+Use a deterministic in-memory collection with a list, detail page and
+editable title. The example supplies data, translated labels and application
+actions. The toolkit supplies the window, layout, controls, navigation,
+menu, confirmation and feedback. Document its complete CMake, C++ startup
+and QML sources alongside the internal API. The example is a test
+consumer and adds no installed desktop application.
+
+Build it in a clean directory without configuring the shell, Settings,
+Files, compositor executable or audio backend. In a private test session,
+open two windows. Edit an item in the first and cancel a discard
+confirmation. The edit and focus must survive. Confirm on the next try
+and observe exactly one discard. The selection and Back history in the
+second window must be unchanged. Repeat with a translated interface,
+an unavailable blur protocol and a theme change while the dialog is open.
+
+Use a controllable asynchronous model so the same example can exercise
+failure and recovery without network or disk access.
+
+| Scenario | Required outcome |
+|---|---|
+| Load an empty collection. Start a refresh, supersede it with another, fail the newer request and retry. Deliver the older result last. | Distinct loading, empty and error states. Retry is keyboard accessible and only the latest result appears. |
+| Load 10,000 rows, scroll beyond the first delegates, filter, reorder and resize until commands overflow. | Reused delegates show the right items. Selection follows the item key. A disabled command stays disabled in the bar, menu and keyboard path. |
+| Edit a title, submit twice while saving, fail the save and retry. | One request while busy. Keep the draft and focus after failure. One successful write updates both windows. |
+| Edit the same record in both windows and commit one revision. | Detect the stale revision in the other window, preserve its draft and offer recovery without overwriting the first edit. |
+| Close a view with a request pending, then deliver success or failure after reopening. | The model owns any accepted write. Stale callbacks cannot focus a replacement view, show an unrelated error or repeat a write. |
+
+Keep revisions and conflict resolution in the example's model. Use the
+toolkit's documented QML properties, signals and slots for all feedback,
+navigation and command state. Run these scenarios in CI for both looks.
+
+## Migration across Vela
+
+Start with the [menus](#move-the-shared-menus) and
+[preference rows](#try-preference-rows-in-settings). Then exercise the same
+building blocks in these production paths. For each migration list the
+old implementation removed, the common source that replaces it, any
+local exception and the test that would catch a regression. Rebuild all
+consumers at every change to `Vela.Controls`.
+
+| Consumers | Work for 0.3 | What must remain local |
+|---|---|---|
+| [Settings navigation](../settings/qml/NavigationEntry.qml) and [Files places](../explorer/qml/NavPane.qml) | Adopt a shared navigation row with an icon, selected state, focus ring and trailing slot. Verify focus and selection through a model reorder. | Settings page routing, Files volumes, middle click, context actions and drop targets. |
+| [Page header](../settings/qml/PageHeader.qml) and [address bar](../explorer/qml/AddressBar.qml) | Share breadcrumb layout, accessible activation and overflow. Test a deep path in a narrow window. | Page ancestry, editable paths, tab history and subfolder menus. |
+| [Files command bar](../explorer/qml/CommandBar.qml) and [Start shortcuts](../shell/qml/StartMenu.qml) | Share command sizing, identity and overflow. Exercise [both focus models](#who-receives-an-input-event) through a resize and activate the same command once. | Files Tab focus, selection and Recycle Bin actions. Start search focus, logical selection, shortcut order, launch policy and Power. |
+| [Quick Settings](../shell/qml/QuickSettings.qml) and [Accessibility](../settings/qml/pages/AccessibilityPage.qml) | Share one accessible toggle interaction for Magnifier, Color filters and Sticky keys. Exercise compact and card layouts with one activation per gesture. | Which area is clickable, secondary descriptions and the clients that apply each change. |
+| [Start](../shell/qml/StartMenu.qml), [notification center](../shell/qml/NotificationCenter.qml) and [taskbar](../shell/qml/Taskbar.qml) | Apply the shared text, icon, focus, motion and overlay rules. Change a style while a panel is open and verify keyboard ownership and placement. | Layer windows, output selection, search, task grouping, notification policy and compositor requests. |
+| [Files](../explorer/qml/Main.qml) and [Settings](../settings/qml/Main.qml) | Migrate both to the window context and shared setup. Exercise Back, command routing, a scrolling dialog and live appearance changes. | Files tabs and operations, Settings catalogue, persistence and watcher timing. |
+| [Bluetooth UI](../common/bluetooth/qml/BluetoothQuestion.qml) and [polkit prompt](../polkit/prompt/qml/Dialog.qml) | Apply shared field, button, typography and accessibility contracts. Test cancellation, long labels and missing effects with fakes. | Service questions, prompt lifetime, authentication and exclusive input. The [lock screen](../lock/CMakeLists.txt) keeps its independent rendering path. |
+
+Apply the same rules to the remaining Qt Quick surfaces. Keep the
+[standalone reporter](reporting.md#3-architecture-and-entry-points)
+in Qt Widgets. It must start on other desktops without a Vela session
+or a shell integration dependency. Record local controls and patterns
+in the [inventory](#component-inventory). Remove redundant implementations
+as their callers move. If two hosts need different behavior, share only
+the part with the same contract. Check that the old and new consumers
+can run together before removing compatibility code.
+
+### Move the shared menus
+
+Move [MenuStack.qml](../shell/qml/MenuStack.qml),
+[MenuPanel.qml](../shell/qml/MenuPanel.qml) and
+[menufilter.js](../shell/qml/menufilter.js) to `common/controls/` together.
+The shell and Files already import `Vela.Controls`. Expose the stack to
+them and keep the panel and filter internal. Preserve the existing
+`open(entries, x, y, options)` call, opening and closing signals, fill and
+panel areas. The coordinates and blur regions are local to the host item.
+
+| Owner | Responsibility |
+|---|---|
+| Shared stack | Filter entries, lay out the levels, scroll, handle pointer and keyboard navigation, dismiss and queue the accepted action once. Keep the 400 ms hover delay so the pointer can cross other rows diagonally. Open immediately on click or Right. |
+| [Shell](../shell/qml/ContextMenu.qml) | Choose the output, manage the transparent layer surface, activation, `Menus.isOpen` and blur. Keep jump list rebuilding and `Menus.windowChosen` in the shell so Task View and Snap Assist release the keyboard. |
+| [Files](../explorer/qml/Main.qml) | Embed the stack in the window, supply `Theme.flyout` and return focus to the current view. An outside wheel event over the open overlay must never scroll the view behind it. |
+| Command owner | Capture paths, task keys or the tray item when opening. Resolve the intended target before dispatch and cancel if it is gone. A visibility key, label or row number alone cannot identify it. |
+
+During the source move, preserve the live `Style.hiddenMenuEntries`
+binding from the [appearance provider](../common/src/appearance.h).
+Then expose the filter as an input to the stack. Bind it once per host
+and default to an empty exclusion list in the reference application.
+A filter change must discard stale hover work and invalid descendants.
+Replacing a menu with another nonempty menu skips the outgoing owner's
+close callback. The shell can recreate its surface on a different output.
+An empty root releases input and clears the blur regions.
+An action may open another menu after dismissal.
+
+#### One buildable change
+
+1. Register all three files in `CONTROLS_QML_FILES`. Mark `MenuPanel.qml`
+   with `QT_QML_INTERNAL_TYPE`. Keep the resource aliases together so
+   both relative JavaScript imports resolve. Remove the three entries
+   from [Files](../explorer/CMakeLists.txt) and the
+   [shell](../shell/CMakeLists.txt) in the same commit. Build both hosts
+   against the compiled module without local copies.
+2. Move the [stack](../shell/tests/tst_menustack.qml),
+   [panel](../shell/tests/tst_menupanel.qml) and
+   [filter](../shell/tests/tst_menufilter.qml) tests and the menu cases
+   from the [Expressive suite](../shell/tests/expressive/tst_controls.qml)
+   into the shared tests. Exercise panels through `MenuStack` and load
+   the filter from the module's resources. Remove shell source imports.
+   Verify that an external QML file importing `Vela.Controls` can create
+   a stack and cannot instantiate `MenuPanel` directly. Keep each host's
+   window, targeting and focus tests in that host.
+3. Check motion, scrolling, menu keys, private imports and translation
+   extraction. Keep the action strings with their owners. If any strings
+   move, preserve their translation contexts and verify every consuming
+   catalog. Update the [renderer guide](renderer.md#14-context-menus),
+   the [module description in the polkit guide](polkit-agent.md#8-velacontrols)
+   and the source links here with the move.
+
+**Done when** Files has zero `shell/qml` source paths, both hosts use one
+stack, the shared tests run without the shell process and the real hosts
+pass the [interaction and cost checks](#verification). Revert the move
+as a unit if either host breaks.
+
+#### Keep behavior changes separate
+
+Give each actionable entry a stable identity within its parent, separate
+from the visibility key and translated label. [MenuPanel](../shell/qml/MenuPanel.qml)
+currently restores the first match by text and key. Pin `A/report.pdf`
+and `B/report.pdf` in one [jump list](../shell/qml/Taskbar.qml). Both
+display `report.pdf` and use `taskbar.pinned`. Select B and hide an
+unrelated entry. The current lookup selects A. Require Enter to open B
+once, including after reordering the two entries. Remove B or make its
+identity ambiguous and verify that selection clears and Enter does nothing.
+
+Change language while a submenu is open. Rebuild labels, mnemonics and
+accessible names in every open level using the original targets. Check
+the new text and access keys without reopening the menu. Change the
+underlying view's selection and activate the original target once.
+
+Today [icon rows](../shell/qml/menufilter.js) expand only when a menu
+opens from the keyboard. Open a file's menu with the mouse, hover over
+**Open with** and use the arrow keys to reach Copy before the hover timer
+fires. Wait past 400 ms and verify that the submenu stays closed and
+focus stays on Copy. Activate it once. Repeat the keyboard path after
+opening by touch.
+
+#### Commands whose targets can change
+
+The shared stack delivers a command to its owner. The owner checks
+the captured target again where it applies the command. Test changes
+both while the menu is open and after the click, during queued delivery.
+
+| Action | Change during the test | Required outcome |
+|---|---|---|
+| Close, rename or reorder a desktop in [Task View](../shell/qml/TaskView.qml), or move a window from [Alt+Space](../shell/qml/Menus.qml) | Target B in A, B, C. Remove A or reorder the desktops, including two with the same name. | Act on B or cancel. [Workspace commands](../shell/src/workspaces.cpp) currently send an index. Validate a stable ID or list revision at the compositor before acting. Never use B's old index to act on C. |
+| Undo in the [Files menu](../explorer/qml/TabPage.qml) | Open on operation A. Let transfer B complete, even with the same label, or change the pending trash queue. | Bind the command to the offered undo step. If it is no longer the next step, cancel without popping either one. A fresh Ctrl+Z in the file view still follows the current [undo order](../explorer/src/fileops.cpp). |
+| Duplicate, move or close a [Files tab](../explorer/qml/Main.qml) | Rebuild the tab delegates, reorder the tabs or close the target. | Resolve the original tab by identity or cancel. A replacement delegate at the same index cannot receive the action. For Close other tabs, preserve the original tab or cancel if it is gone. |
+
+Capture the destination directory when opening New, Paste or Paste
+shortcut. [TabPage](../explorer/qml/TabPage.qml) currently reads the
+location when the action runs. Extend the [Files menu tests](../explorer/tests/tst_tabmenus.qml)
+with fake operations. Open in folder A, then navigate to B or switch
+tabs. Test this both before activation and between dismissal and queued
+delivery. An accepted command must run once in A if the owner and
+destination remain valid. Destroy the tab or remove A and verify
+cancellation. Require zero operations in B.
+
+Open the **same directory in two tabs** with different selections.
+The [created signal](../explorer/src/fileops.h) currently carries a path
+and a rename flag. Both tabs can react. Refresh the directory in both,
+but route selection, inline rename and focus by the originating view and
+request. Complete a paste or creation after switching tabs, navigating
+away or closing and reopening the original tab. Preserve the other
+tab's selection and editor. With the original view still active, select
+the new item once and start renaming only when requested.
+
+#### Confirming a permanent deletion
+
+Keep the identity of each item from the original selection through
+[confirmation](../explorer/qml/TabPage.qml) and into the
+[Files worker](../explorer/src/fileops.cpp). A matching path at the
+time of the click cannot establish what the worker will remove. Files
+owns this check. Revalidate each item at confirmation and again in the
+worker at removal. Reject a changed or uncertain target and report the
+outcome per item, including partial completion and cancellation.
+
+First use fake operations to replace an item before confirmation and
+verify that Files queues no deletion for the replacement.
+Then extend the [Files operation tests](../explorer/tests/transfers.cpp)
+in a private temporary directory. Pause the worker after confirmation
+and again between two items of a batch. Replace the next item at the
+same path, resume and verify the replacement and its contents survive.
+Repeat with an unchanged item to verify a single deletion, then cancel
+mid-batch and check that remaining items stay untouched. Keep this
+behavior change separate from the QML move.
+
+#### Copy from the active view
+
+Use Copy in Files to verify the command model. The toolbar follows the
+active selection while the menu keeps its opening target. Share metadata
+where it agrees and route shortcuts once per active view. Extend the
+[button test](../explorer/tests/tst_toolbutton.qml) to count model calls.
+Require one for click, Space, Return, keypad Enter and Ctrl+C in the
+file view. Require zero file copies on Home, This PC and during text
+editing with a retained folder selection. The button currently calls
+`clicked()` directly for both Enter keys. When using a Qt action, check
+that these keys reach it and a click cannot dispatch twice.
+
+### Try preference rows in Settings
+
+At the checked commit, 133 of 138 tracked QML files under `shell/qml`,
+`settings/qml` and `explorer/qml` import `Vela.Controls`. Settings has 45
+`trailing: Switch {` sites and 44 `trailing: Choice {` sites. These counts
+identify candidates. A mass conversion would make it hard to see which
+rows actually benefit.
+
+```sh
+git ls-files 'shell/qml/*.qml' 'settings/qml/*.qml' 'explorer/qml/*.qml' | wc -l
+git grep -l '^import Vela\.Controls' -- 'shell/qml/*.qml' 'settings/qml/*.qml' 'explorer/qml/*.qml' | wc -l
+git grep -h 'trailing: Switch {' -- 'settings/qml/*.qml' | wc -l
+git grep -h 'trailing: Choice {' -- 'settings/qml/*.qml' | wc -l
+```
+
+Compose local `SwitchRow` and `ChoiceRow` types from [Card](../settings/qml/Card.qml)
+and the existing controls. Preserve the group's spacing and corners,
+the original click area and one keyboard stop per toggle. Keep an
+explicit accessible name when supplied. Disabling only the control
+must leave the label legible. Keep ordinary cards for custom content.
+
+1. Try [Animation effects](../settings/qml/pages/AccessibilityPage.qml)
+   and [Bluetooth power](../settings/qml/pages/BluetoothPage.qml) with
+   the same switch row. Bind the displayed value to the preference or
+   client. Emit one request per user action and none on a binding update.
+   Closing the page disconnects the view while the client owns the request.
+2. Try `ChoiceRow` with the fixed [taskbar positions](../settings/qml/pages/TaskbarPage.qml)
+   and the changing Bluetooth adapter list. Both use [Choice](../settings/qml/Choice.qml).
+   The picker uses an index into the live list. Capture the adapter address
+   on press or keyboard selection and validate it on activation.
+   Reorder and remove adapters between those events. Select the original
+   address once or cancel. For an index-only model, cancel on a revision change.
+
+Preserve [Bluetooth's refusal handling](../common/bluetooth/bluetooth.cpp).
+[Requested](../shell/src/requested.h) distinguishes a pending request from
+a refusal that can still explain what happened. After timeout the switch
+shows the actual value. A late refusal of that last request can still
+explain why it went back. Suppress errors from superseded requests,
+requests confirmed while pending and previous service owners. This
+supersedes the original proposal to ignore every reply after timeout.
+
+Scope power feedback to the adapter in use. In the fake service, hold
+`SetPowered` for A, then select B or unplug A without restarting the
+service. Show B's reported value immediately, even when both adapters
+started in the same state. A late reply for A must leave B's value,
+pending request and error unchanged. Repeat after switching back to A.
+Keep the [platform unblock case](bluetooth.md#63-operations) working
+when the first adapter appears after a request made with none present.
+
+**Done when** the [card](../settings/tests/tst_card.qml) and
+[choice](../settings/tests/tst_choice.qml) tests cover focus, names,
+visibility, disabled controls and changing models. Extend the
+[Bluetooth client tests](../tests/bluetooth/client.cpp) with a fake
+service to cover timeout alongside refusal, rapid reversals and restart.
+Keep a row type if it passes the behavior and performance checks and
+reduces repeated wiring after counting the code for the row itself.
+For Quick Settings, share the toggle's interaction and accessible
+semantics with Settings. Keep the card layout and choice wrapper local
+until another program uses them.
+
+## Verification
+
+In CI, configure the [reference application](#the-reference-application)
+in an empty build directory with only the documented dependencies.
+Exercise the [dependency boundary](#build-and-dependency-boundary)
+by building and running it without a desktop build tree or installed
+Vela modules. Also run the gallery fixtures in CI.
+
+Separately, use a [clean desktop build](development.md#build) with
+tools, compositor, shell, updater and polkit enabled and
+`dbus-run-session` available. Rebuild all consumers of `Vela.Controls`,
+including the prompt. Run the [Qt checks](ci-lanes.md) and
+[static checks](static-checks.md). For the focused runs below, compare
+the registered tests with the expected suites and report missing and
+skipped cases separately. Check the tray, taskbar model, Bluetooth and
+update clients in particular, since their registration is conditional.
+
+```sh
+cmake --build build --target all_qmllint
+views='^(controls|shell-controls|shell-taskbar|settings-controls|files-views)(-|$)'
+menus='^(shell-taskbarmodel|shell-tray|shell-appearance-effects|shell-notification-activation|context-menu-keys|qml-motion|shared-values)$'
+files='^(files-copies|files-foldermodel)$'
+clients='^(bluetooth-client|updates-client|shell-requested-switches|settings-preferences)$'
+platform='^(compositor[.]discovery|navigation-buttons|wheelscroller|dates|shell-themefile|shell-icon-provider|text-rendering-rhi)$'
+suites="$views|$menus|$files|$clients|$platform|-qt-imports$"
+ctest --test-dir build -N -R "$suites"
+ctest --test-dir build --no-tests=error --output-on-failure -R "$suites"
+```
+
+Use the [headless harness](testing.md#headless-functional-harness) with
+a private bus and isolated configuration, cache, data and state. Verify
+the test Wayland display on each invocation. Use the mock polkit harness.
+Extend `functional-apps` for real menus and navigation. Exercise
+`functional-shell` and `functional-shell-taskbar` for input ownership.
+Run [`functional-shell-notification-activation`](../tests/functional/test_shell_notification_activation.py)
+for activation from popups and the notification center with Wayland
+and X11 clients. Repeat after changing outputs and with blur unavailable.
+Check the [shell look](../tests/functional/test_shell_look.py),
+[decoration](../tests/functional/test_decorations.py), [layer](../tests/functional/test_layers.py)
+and [animation](../tests/functional/test_animation.py) suites for the
+final result. The [RHI text test](testing.md#qt-quick-text-rendering)
+requires Qt 6.6 or newer. Report an unavailable OpenGL context (exit 77)
+as a skip in CTest. A pass under Xvfb with Mesa software OpenGL cannot
+establish Vulkan display behavior.
+
+- Open from Start, the taskbar, the desktop, a window and two Files tabs.
+  Try mouse, keyboard, touch and mixed input. Check edge placement, scroll,
+  a pending hover during replacement, last-pin removal and dismissal while
+  the owner goes away. Verify one action after close or none on cancellation.
+- Test English plurals, Italian, long labels and a right-to-left layout.
+  Preserve community translations. Change language with a menu open.
+  Keep the selected item or clear selection if its identity is ambiguous.
+  Inspect roles, names, states and actions with a screen reader. Record
+  gaps already present before the move separately from regressions.
+- Compare icons, text, edges and blur at 100%, 125% and 150%, including
+  moves between outputs. Cover 60 Hz and available rates through 360 Hz,
+  mixed refresh and VRR. Report CPU, GPU and manual results separately,
+  including skipped checks and unavailable hardware.
+
+## Measuring the change
+
+Pin the `main` commit before the first implementation change as the
+baseline for the series. It already includes the shared menu stack.
+Compare each change with its immediate base, then compare the complete
+migration with the pinned baseline. Apply the limits below to both
+comparisons so small regressions cannot accumulate unnoticed. Record
+both commits for each pair and isolate unrelated changes on `main`
+before attributing a difference to the toolkit.
+
+Follow the [performance methodology](performance.md). Count production
+lines once per file across old and new paths, including wrappers and adapters.
+Show QML, JavaScript and C++ separately. Report build files, tests, gallery
+and documentation separately. Moving the menu can remove a dependency
+even if it saves zero lines. Report how many production consumers use
+each pattern, which dependencies disappeared and which local exceptions
+remain. A new import alone says little about reuse.
+
+Use identical Release flags, compiler, CPU target, Qt, hardware, driver,
+backend, theme, scale, refresh rate and power source. For each host and
+configuration, alternate at least five paired runs with a fresh process
+per run. Repeat under the same competing load. Keep entries and input
+timing fixed.
+
+Measure from input to the first presented frame showing the requested
+content. Correlate presentation timestamps with a visible change in the
+target region. A mapped layer can still be
+[fully transparent](qt-private-api.md#local-measurements-1718-december-2026).
+Record client swaps separately. Mark a sample incomplete if the harness
+cannot identify the frame. Time the root menu and submenu separately.
+Use click or key activation to exclude the intentional hover delay.
+
+| Per run, in order | Compare across runs |
+|---|---|
+| First opening in each host | Median latency |
+| 50 reopens, 1 s after each close | Median of the per-run p95 latencies |
+| Five reopens, 15 s after each close | Median of the per-run medians |
+
+The [shell keeps graphics for 10 s](../shell/src/main.cpp). Verify
+retention on warm opens and `sceneGraphInvalidated` followed by a new
+surface on delayed opens. A missed release fails the check. Files keeps
+its window open for all three cases. For Settings, use the same schedule
+for visits to each trial page. Return to the same neutral page between
+visits and keep the models and inputs fixed.
+
+Also scroll a large folder in [Details view](../explorer/qml/DetailsView.qml)
+with delegate reuse, resize Files through the command bar's overflow
+threshold, drag a Settings slider backed by a fake provider and reverse
+Start during entry. Keep the model, window sizes, gesture distance,
+duration and reversal point identical. Compare the median of per-run p95 input
+latencies and frame intervals during motion. Record CPU time per sequence,
+GPU time where available and any redraws after settling.
+
+Use these proposed limits per host and configuration. Keep stricter
+limits from the relevant subsystem.
+
+- For Settings and Files, measure process start to first visible content.
+  Run separately with an empty private XDG cache and with one primed by
+  the same build. Keep each median within one refresh period of baseline.
+  Inspect the first frame for unstyled content, missing icons and
+  incorrect opacity.
+- Preserve the [Start budgets](start-menu.md#91-budgets). Super to the
+  first visible frame must be no slower than baseline. At 180 Hz, show
+  search results on the next frame after each key with no missed refresh.
+- Allow at most one extra refresh period per other latency metric at a
+  fixed rate. Require zero lost or double actions, no repeatable increase
+  in missed refreshes or p95 frame intervals during motion and no new
+  recurring redraws at idle. Report VRR separately.
+- Sample process PSS at settled idle, 1 s after the last warm close and
+  15 s after the last close. Compare both median absolute values and
+  changes from idle. Allow at most 1 MiB above the corresponding baseline
+  and no continued growth when repeating the batches in one process.
+  After the 15 s sample, open and close once outside the timed series
+  to prepare the next warm batch.
+- Check [resident VRAM and GTT](shell-graphics-memory.md) where available.
+  Require no repeatable increase after graphics release. After deferred
+  deletion, a closed stack has no child panels, pending hover work or
+  active input grabs.
+
+Keep raw samples, failed openings, valid counts and variation between
+runs. Repeat noisy comparisons and report inconclusive results. No
+toolkit performance results are claimed here.
+
+## Later decisions
+
+The 0.4 redesign chooses a coordinated default look using the 0.3
+components. Review typography, icons and materials across app windows,
+shell panels and compositor decorations before rolling out the design.
+The toolkit can support a new font or icon family without committing to
+one now.
+
+For 0.5, extend the application patterns with new first-party users and
+define versioning and migration policy for QML and CMake consumers.
+Evaluate a public SDK and a separate repository at that point or later.
+Before offering an external package, build and run a minimal consumer
+against an install prefix without the Vela tree, desktop processes or
+private Qt headers. Verify translation and asset lookup,
+plugin discovery and capability fallbacks, and identify who will maintain
+the supported combinations.
