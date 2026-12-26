@@ -156,6 +156,7 @@ add_library(vela-pure STATIC
     src/supervisor_child.c
     src/supervisor_monitor.c
     src/sync.c
+    src/touch_gesture.c
     src/touch_policy.c
     src/touch_sequence.c
     src/util.c
@@ -218,6 +219,7 @@ add_library(vela-compositor-objects OBJECT
     src/test_input.c
     src/text.c
     src/touch.c
+    src/touch_feedback.c
     src/updates.c
     src/view.c
     src/workspace.c
@@ -799,6 +801,14 @@ if(VELA_BUILD_TOOLS)
     target_link_options(vela-command-socket-test PRIVATE -Wl,--wrap=fopen -Wl,--wrap=accept4)
     add_test(NAME compositor.command-socket COMMAND vela-command-socket-test)
     set_tests_properties(compositor.command-socket PROPERTIES TIMEOUT 30)
+
+    add_executable(vela-swipe-test tests/swipe_test.c)
+    target_include_directories(vela-swipe-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-swipe-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-swipe-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(vela-swipe-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
+    add_test(NAME compositor.swipe COMMAND vela-swipe-test)
 
     # The dedicated cursor allocator on the real GPU: Vulkan-drawable cursor
     # buffers on the render node, or the fallback where Vulkan can't draw into

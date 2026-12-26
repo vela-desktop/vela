@@ -4,12 +4,15 @@
 #include "layer.h"
 
 #include "alloc/alloc.h"
+#include "capture_watch.h"
 #include "focus.h"
+#include "input.h"
 #include "listen.h"
 #include "output.h"
 #include "popup.h"
 #include "scene/scene.h"
 #include "server.h"
+#include "touch.h"
 #include "util.h"
 
 #include <limits.h>
@@ -200,6 +203,21 @@ static void handle_destroy(struct wl_listener *listener, void *data)
     free(layer);
 }
 
+static void identify_shell(struct vela_layer_surface *layer)
+{
+    struct wl_client *client = wl_resource_get_client(layer->wlr->surface->resource);
+    layer->shell = vela_capture_watch_is_shell(layer->server->capture_watch, client);
+}
+
+void vela_layers_identify_shell(struct vela_server *server)
+{
+    struct vela_layer_surface *layer;
+    wl_list_for_each(layer, &server->layer_surfaces, link)
+    {
+        identify_shell(layer);
+    }
+}
+
 static void handle_new_surface(struct wl_listener *listener, void *data)
 {
     struct vela_server *server = wl_container_of(listener, server, new_layer_surface);
@@ -218,6 +236,9 @@ static void handle_new_surface(struct wl_listener *listener, void *data)
     layer->owner.kind = VELA_OWNER_LAYER;
     layer->server = server;
     layer->wlr = wlr;
+    if (server->input && vela_touch_has_touchscreen(server->input->touch)) {
+        identify_shell(layer);
+    }
     vela_discovery_add(&server->discovery, &layer->discovery, wlr->surface->resource, wlr->namespace, requested);
     layer->layer = wlr->pending.layer;
     layer->tree = vela_tree_create(layer_tree(server, wlr->pending.layer));

@@ -64,7 +64,7 @@ def add_screen(vela, *logs):
         wait_touch_ready(vela, log, count + 1)
 
 
-class Touch(unittest.TestCase):
+class TouchSession(unittest.TestCase):
     def setUp(self):
         self.vela = Session(lock_hold_ms=8000)
         self.vela.start()
@@ -111,6 +111,8 @@ class Touch(unittest.TestCase):
     def sleep(self, seconds):
         time.sleep(seconds * TIME_SCALE)
 
+
+class Touch(TouchSession):
     # ------------------------------------------------------- native touch --
 
     def test_native_touch_reaches_a_touch_client(self):

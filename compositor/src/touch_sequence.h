@@ -4,7 +4,7 @@
 #ifndef VELA_TOUCH_SEQUENCE_H
 #define VELA_TOUCH_SEQUENCE_H
 
-// A touchscreen's sequences and the pen as a mouse (docs/touch.md §5.3–§5.6),
+// A touchscreen's sequences and the pen as a mouse (docs/touch.md §5.3–§5.7),
 // without wlroots: which finger drives the emulated pointer, when two
 // fingers make a tap or a scroll, which fingers reach nobody, the tap's
 // release after its gap, and what Vela takes back (invariant 4). What
@@ -13,7 +13,7 @@
 // with a recorder; every call happens at the point of the decision, in
 // order.
 
-#include "touch_policy.h"
+#include "touch_gesture.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -26,6 +26,7 @@ struct vela_touch_finger {
     int32_t id; // the device's
     int32_t seat_id; // unique on the seat: two devices may use the same ids
     double lx, ly; // where it is, in the layout
+    double swipe_x, swipe_y; // position when all fingers were down
     // On wl_touch (§5.3). touch.c keeps there its surface's origin in the
     // layout and its density, updated for later motion.
     bool native;
@@ -50,6 +51,10 @@ struct vela_touch_sequence {
     bool pair; // two fingers before the button went down (§5.6)
     struct vela_pair pair_state;
     int32_t pair_ids[2];
+    struct vela_held_edge edge;
+    bool swipe_eligible; // every point is on Vela or an emulated client
+    bool pair_moved; // no tap if a waiting pair moved while trying a swipe
+    struct vela_swipe swipe;
 };
 
 // The pen as a mouse (§5.4): the buttons of it that reached the pointer.
@@ -58,13 +63,24 @@ struct vela_touch_pen {
     uint32_t buttons[2]; // barrel buttons, as pointer codes (0: up)
 };
 
+struct vela_touch_pick {
+    enum vela_touch_route route;
+    bool constrained;
+    bool shell; // the native client is Vela's shell
+};
+
+enum vela_touch_swipe_phase {
+    VELA_TOUCH_SWIPE_UPDATE,
+    VELA_TOUCH_SWIPE_FINISH,
+    VELA_TOUCH_SWIPE_CANCEL,
+};
+
 // What the decisions do to the world. `data` is vela_touch_ops.data.
 struct vela_touch_ops {
     void *data;
     // What is under a finger at touch down (§5.3). `constrained`: the surface
     // there holds a pointer constraint (a game, §5.6).
-    enum vela_touch_route (*route_at)(
-        void *data, struct vela_touch_sequence *sequence, double lx, double ly, bool *constrained);
+    struct vela_touch_pick (*route_at)(void *data, struct vela_touch_sequence *sequence, double lx, double ly);
     // The target may have disappeared or been covered since touch down.
     // Scrolling also requires the pointer to still focus that target.
     bool (*same_target)(void *data, const struct vela_touch_sequence *sequence, double lx, double ly, bool scroll);
@@ -80,6 +96,12 @@ struct vela_touch_ops {
     // wl_touch.cancel for the finger's client: every finger of that client,
     // on any device, is ignored from now on.
     void (*native_cancel)(void *data, struct vela_touch_finger *finger);
+    void (*native_frame)(void *data);
+    // The device's displayed edges and the current focus policy (§5.7).
+    enum vela_touch_edge (*edge_at)(void *data, struct vela_touch_sequence *sequence, double lx, double ly);
+    void (*edge_swipe)(void *data, struct vela_touch_sequence *sequence);
+    bool (*allow_swipe)(void *data, const struct vela_touch_sequence *sequence);
+    void (*swipe)(void *data, struct vela_touch_sequence *sequence, enum vela_touch_swipe_phase phase);
     // The emulated pointer, through the mouse's code; the owner allowed it.
     void (*pointer_motion)(void *data, enum vela_pointer_source source, double lx, double ly, uint32_t time_msec);
     void (*pointer_button)(
@@ -109,6 +131,7 @@ struct vela_touch_core {
     const struct vela_touch_pen *pointer_pen;
     // The sequence whose two fingers are scrolling where the pointer is.
     struct vela_touch_sequence *scroll_sequence;
+    struct vela_touch_sequence *swipe_sequence; // only one app switcher on the seat
     int32_t next_seat_id;
     bool release_pending;
     uint32_t release_button;
@@ -134,6 +157,10 @@ void vela_touch_sequence_tick(struct vela_touch_core *core, struct vela_touch_se
 // going away (invariant 4). Nothing more of it reaches anybody; the fingers
 // are still tracked until they lift.
 void vela_touch_sequence_take_back(
+    struct vela_touch_core *core, struct vela_touch_sequence *sequence, uint32_t time_msec);
+// A modal prompt interrupts pending and active system gestures. Native
+// contacts which Vela has not claimed keep their original delivery.
+void vela_touch_sequence_interrupt_gesture(
     struct vela_touch_core *core, struct vela_touch_sequence *sequence, uint32_t time_msec);
 // An app moves or resizes its window with `finger`'s touch serial (§5.3):
 // once its client's touches are cancelled, the finger becomes the emulated

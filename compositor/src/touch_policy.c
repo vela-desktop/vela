@@ -20,6 +20,31 @@ void vela_touch_settings_default(struct vela_touch_settings *settings)
     settings->hold_ms = VELA_TOUCH_HOLD_MS;
     settings->double_tap_ms = VELA_TOUCH_DOUBLE_TAP_MS;
     settings->tolerance = VELA_TOUCH_TOLERANCE;
+    settings->edges[VELA_EDGE_RIGHT] = VELA_EDGE_NOTIFICATIONS;
+    settings->edges[VELA_EDGE_LEFT] = VELA_EDGE_TASK_VIEW;
+    settings->edges[VELA_EDGE_BOTTOM] = VELA_EDGE_START;
+    settings->fullscreen = VELA_FULLSCREEN_TAB;
+    settings->three_fingers = VELA_SWIPE_APP;
+    settings->four_fingers = VELA_SWIPE_DESKTOP;
+}
+
+static enum vela_edge_action edge_action(const char *name, enum vela_edge_action fallback)
+{
+    static const char *const names[] = {
+        [VELA_EDGE_OFF] = "no",
+        [VELA_EDGE_NOTIFICATIONS] = "notifications",
+        [VELA_EDGE_QUICK_SETTINGS] = "quick-settings",
+        [VELA_EDGE_TASK_VIEW] = "task-view",
+        [VELA_EDGE_START] = "start",
+        [VELA_EDGE_DESKTOP] = "desktop",
+        [VELA_EDGE_KEYBOARD] = "keyboard",
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        if (strcmp(name, names[i]) == 0) {
+            return (enum vela_edge_action)i;
+        }
+    }
+    return fallback;
 }
 
 // A whole number brought into [min, max]; `fallback` if it isn't one.
@@ -51,6 +76,26 @@ void vela_touch_settings_read(struct vela_touch_settings *settings, const struct
         VELA_TOUCH_DOUBLE_TAP_MS_MIN, VELA_TOUCH_DOUBLE_TAP_MS_MAX);
     settings->tolerance =
         number(config, "touch-tolerance", VELA_TOUCH_TOLERANCE, VELA_TOUCH_TOLERANCE_MIN, VELA_TOUCH_TOLERANCE_MAX);
+    settings->indicator = vela_config_flag(config, "touch-indicator", false);
+    static const char *const keys[VELA_EDGE_COUNT] = {
+        [VELA_EDGE_RIGHT] = "touchscreen-edge-right",
+        [VELA_EDGE_LEFT] = "touchscreen-edge-left",
+        [VELA_EDGE_BOTTOM] = "touchscreen-edge-bottom",
+        [VELA_EDGE_TOP] = "touchscreen-edge-top",
+    };
+    for (int i = 0; i < VELA_EDGE_COUNT; ++i) {
+        settings->edges[i] = edge_action(vela_config_get(config, keys[i], ""), settings->edges[i]);
+    }
+    const char *fullscreen = vela_config_get(config, "touchscreen-edge-fullscreen", "");
+    if (strcmp(fullscreen, "yes") == 0) {
+        settings->fullscreen = VELA_FULLSCREEN_DIRECT;
+    } else if (strcmp(fullscreen, "no") == 0) {
+        settings->fullscreen = VELA_FULLSCREEN_OFF;
+    }
+    settings->three_fingers =
+        vela_swipe_parse(vela_config_get(config, "touchscreen-three-fingers", ""), settings->three_fingers);
+    settings->four_fingers =
+        vela_swipe_parse(vela_config_get(config, "touchscreen-four-fingers", ""), settings->four_fingers);
 }
 
 // ------------------------------------------------------- output mapping --

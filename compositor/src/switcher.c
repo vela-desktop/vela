@@ -36,7 +36,7 @@ bool vela_switcher_active(const struct vela_server *server)
 
 // "switcher-show N id1 id2..." or "switcher-select N": the shell finds the
 // windows by identifier (ext-foreign-toplevel-list).
-static void announce(struct vela_server *server, const char *command)
+static void announce(struct vela_server *server, const struct vela_output *output, const char *command)
 {
     struct vela_switcher *switcher = server->switcher;
     struct vela_buffer line = { 0 };
@@ -46,16 +46,21 @@ static void announce(struct vela_server *server, const char *command)
             vela_buffer_appendf(&line, " %s", switcher->views[i]->ext_handle->identifier);
         }
     }
-    vela_shell_send(server, vela_buffer_text(&line));
+    vela_shell_send_to(server, output, vela_buffer_text(&line));
     vela_buffer_finish(&line);
 }
 
-void vela_switcher_step(struct vela_server *server, int direction)
+static void step(struct vela_server *server, int direction, const struct vela_output *output, bool gesture)
 {
     struct vela_switcher *switcher = server->switcher;
     if (switcher->active) {
+        if (switcher->gesture && !gesture) {
+            // An explicit Alt+Tab takes over from the finger.
+            switcher->gesture = false;
+            ++switcher->generation;
+        }
         switcher->selected = (switcher->selected + switcher->count + direction) % switcher->count;
-        announce(server, "select");
+        announce(server, output, "select");
         return;
     }
     // All windows, most recent first; minimized ones are already at the end of
@@ -74,6 +79,8 @@ void vela_switcher_step(struct vela_server *server, int direction)
         return;
     }
     switcher->active = true;
+    switcher->gesture = gesture;
+    ++switcher->generation;
     // Start from the window used before the active one (or the most recent, if
     // none is active).
     bool front_active = vela_views_focused(server) == switcher->views[0];
@@ -82,7 +89,17 @@ void vela_switcher_step(struct vela_server *server, int direction)
     } else {
         switcher->selected = switcher->count - 1;
     }
-    announce(server, "show");
+    announce(server, output, "show");
+}
+
+void vela_switcher_step(struct vela_server *server, int direction)
+{
+    step(server, direction, NULL, false);
+}
+
+void vela_switcher_swipe(struct vela_server *server, int direction, const struct vela_output *output)
+{
+    step(server, direction, output, true);
 }
 
 void vela_switcher_finish(struct vela_server *server, bool activate)

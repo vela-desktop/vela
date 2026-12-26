@@ -4,11 +4,11 @@
 #ifndef VELA_TOUCH_H
 #define VELA_TOUCH_H
 
-// Touchscreens and pens (docs/touch.md, step 1): each device mapped to one
+// Touchscreens and pens (docs/touch.md): each device mapped to one
 // output (§5.2); a touch sequence going to an app over wl_touch, to an app
 // over an emulated pointer, or to Vela's title bar (§5.3); the pen as a mouse
 // (§5.4); press and hold, the two-finger tap and two-finger scrolling (§5.6);
-// and the pointer's one owner shared with the mouse (invariant 3). The
+// gestures (§5.7) and the pointer's one owner shared with the mouse (invariant 3). The
 // decisions are touch_policy.c's and touch_sequence.c's; this applies them
 // with wlroots.
 //
@@ -46,6 +46,10 @@ void vela_touch_reload(struct vela_touch *touch, const struct vela_config *confi
 void vela_touch_cancel_all(struct vela_touch *touch);
 // End the current two-finger scroll before changing pointer focus.
 void vela_touch_end_scroll(struct vela_touch *touch, uint32_t time_msec);
+bool vela_touch_swiping(const struct vela_touch *touch);
+void vela_touch_cancel_gestures(struct vela_touch *touch);
+// After restacking, a fullscreen edge tab may no longer be relevant.
+void vela_touch_check_tabs(struct vela_touch *touch);
 
 // The pointer's owner (invariant 3), for the mouse and the touchpad: false
 // if their button or motion must be ignored because a finger or the pen
