@@ -297,6 +297,36 @@ private slots:
         QCOMPARE(model.find(QStringLiteral("zz"), 0), -1);
     }
 
+    void listingKeepsLinkAndTargetMetadataSeparate()
+    {
+        QTemporaryDir directory;
+        const auto file = directory.filePath(QStringLiteral("image.png"));
+        const auto link = directory.filePath(QStringLiteral("another.png"));
+        const auto folder = directory.filePath(QStringLiteral("docs"));
+        const auto folderLink = directory.filePath(QStringLiteral("manuals"));
+        writeFile(file, "image bytes");
+        QVERIFY(QDir().mkdir(folder));
+        QVERIFY(QFile::link(file, link));
+        QVERIFY(QFile::link(folder, folderLink));
+        FolderModel model;
+        model.setPath(directory.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 4);
+        for (const auto& path : { file, link, folder, folderLink }) {
+            const auto idx = model.index(model.indexOf(path));
+            const QFileInfo original(path);
+            QCOMPARE(model.data(idx, FolderModel::IsLinkRole).toBool(), original.isSymLink());
+            QCOMPARE(model.data(idx, FolderModel::IsDirRole).toBool(), original.isDir());
+            if (!original.isDir()) {
+                QCOMPARE(model.data(idx, FolderModel::SizeRole).toLongLong(), original.size());
+                QVERIFY(model.data(idx, FolderModel::ThumbnailRole).toBool());
+            }
+            QCOMPARE(model.data(idx, FolderModel::ModifiedRole).toDateTime(), original.lastModified());
+            const auto plan = model.deletionPlan({ path }).value<vela::files::removal::Plan>();
+            QCOMPARE(plan.targets.size(), 1);
+            QVERIFY(plan.targets.first().identity == vela::files::removal::identify(path));
+        }
+    }
+
     void cutRoleReadOnConstruction()
     {
         QTemporaryDir folder;

@@ -111,7 +111,7 @@ struct Info {
     }
 };
 
-std::optional<Info> inspect(int parent, const QByteArray& name)
+std::optional<Info> inspect(int parent, const QByteArray& name, Listing* listing = nullptr)
 {
     struct statx st { };
     constexpr unsigned required =
@@ -120,6 +120,10 @@ std::optional<Info> inspect(int parent, const QByteArray& name)
     if (::statx(parent, name.constData(), flags, required | STATX_BTIME, &st) != 0
         || (st.stx_mask & required) != required || st.stx_ino == 0) {
         return std::nullopt;
+    }
+    if (listing) {
+        *listing = { st.stx_mtime.tv_sec * 1000 + st.stx_mtime.tv_nsec / 1000000, qint64(st.stx_size),
+            S_ISDIR(st.stx_mode), S_ISLNK(st.stx_mode) };
     }
     const quint64 device = (quint64(st.stx_dev_major) << 32) | st.stx_dev_minor;
     const quint64 birth = st.stx_mask & STATX_BTIME ? timeKey(st.stx_btime) : 0;
@@ -482,13 +486,21 @@ std::optional<Candidate> validate(const Target& target, const QString& trashBase
     if (parent == files) {
         // Only a direct child has a .trashinfo of its own.
         const QByteArray recordName = name + ".trashinfo";
-        const auto record = inspect(AT_FDCWD, QFile::encodeName(trashBase + QStringLiteral("/info/")) + recordName);
+        if (!target.record) {
+            return std::nullopt;
+        }
+        const auto recordDir = directory(trashBase + QStringLiteral("/info"));
+        if (!recordDir) {
+            return errno == ENOENT && !target.record->valid() ? std::optional(result) : std::nullopt;
+        }
+        const auto record = inspect(recordDir.get(), recordName);
         if (record) {
-            if (!S_ISREG(record->mode) || record->mount) {
+            if (!S_ISREG(record->mode) || record->mount
+                || Identity { record->id, directoryObject(recordDir.get()), record->change } != *target.record) {
                 return std::nullopt;
             }
             result.record = Node { recordName, *record, {} };
-        } else if (errno != ENOENT && errno != ENAMETOOLONG) {
+        } else if (target.record->valid() || (errno != ENOENT && errno != ENAMETOOLONG)) {
             return std::nullopt;
         }
     }
@@ -604,16 +616,36 @@ bool hasSurvivors(const QString& path)
 Object directoryObject(const QString& path)
 {
     const Fd dir = directory(path);
-    const auto info = dir ? inspect(dir.get(), {}) : std::nullopt;
-    return info ? info->id : Object {};
+    return directoryObject(dir.get());
 }
 
-Identity identify(const QString& path, const Object& parent)
+Object directoryObject(int fd)
+{
+    const auto info = fd >= 0 ? inspect(fd, {}) : std::nullopt;
+    return info && info->isDir() ? info->id : Object {};
+}
+
+QString directoryKey(const Object& id)
+{
+    if (!id.inode) {
+        return {};
+    }
+    return QString::number(id.device) + u':' + QString::number(id.inode) + u':' + QString::number(id.birth);
+}
+
+Identity trashRecord(const QString& path)
+{
+    const QFileInfo file(path);
+    return identify(QDir::cleanPath(
+        file.absolutePath() + QStringLiteral("/../info/") + file.fileName() + QStringLiteral(".trashinfo")));
+}
+
+Identity identify(const QString& path, const Object& parent, Listing* listing)
 {
     if (path.contains(QChar::ReplacementCharacter) || path.contains(QChar::Null)) {
         return {};
     }
-    const auto item = inspect(AT_FDCWD, QFile::encodeName(path));
+    const auto item = inspect(AT_FDCWD, QFile::encodeName(path), listing);
     return item && !item->mount ? Identity { item->id, parent, item->change } : Identity {};
 }
 
@@ -633,7 +665,7 @@ Plan trashContents(const QString& trashBase)
     plan.targets.reserve(entries.size());
     for (const auto& entry : entries) {
         const auto path = entry.absoluteFilePath();
-        plan.targets.append({ path, identify(path, parent) });
+        plan.targets.append({ path, identify(path, parent), false, trashRecord(path) });
     }
     // Orphaned records from interrupted operations are eligible only if
     // they are still orphans after the claim. An arriving file keeps its
@@ -688,7 +720,8 @@ Confirmed confirm(const Plan& plan, const std::atomic_bool& stop)
                 root = selected.value(parent);
             }
         }
-        if (!item.identity.valid() || item.identity != identify(item.path)) {
+        if (!item.identity.valid() || item.identity != identify(item.path)
+            || (item.record && *item.record != trashRecord(item.path))) {
             refused.insert(root);
         }
         confirmed.accepted.append({ item, i, root });

@@ -435,7 +435,12 @@ class Transfers : public QObject {
     {
         vela::files::removal::Plan plan;
         for (const QString& path : paths) {
-            plan.targets.append({ path, vela::files::removal::identify(path) });
+            using namespace vela::files::removal;
+            Target item { path, identify(path) };
+            if (QFileInfo(path).absolutePath() == QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/Trash/files") {
+                item.record = trashRecord(path);
+            }
+            plan.targets.append(item);
         }
         return QVariant::fromValue(plan);
     }
@@ -3145,6 +3150,24 @@ private slots:
         const auto folder = row.value("recovery").toString();
         QVERIFY(vela::files::removal::recoveryFolders().contains(folder));
         QCOMPARE(read(folder + "/info/name.trashinfo"), QByteArray("record"));
+    }
+
+    void changedTrashRecord()
+    {
+        using namespace vela::files::removal;
+        const auto trash = path("fake-trash");
+        const auto record = trash + "/info/a.trashinfo";
+        write(trash + "/files/a", "data");
+        write(record, "old");
+        std::atomic_bool stop { false };
+        auto confirmed = confirm(trashContents(trash), stop);
+        QCOMPARE(confirmed.accepted.size(), 1);
+        QVERIFY(QFile::rename(record, path("old")));
+        write(record, "new");
+        const auto results = execute(std::move(confirmed), trash, stop, [](qsizetype, const QString&) {});
+        QCOMPARE(results.first().status, Status::Changed);
+        QCOMPARE(read(trash + "/files/a"), QByteArray("data"));
+        QCOMPARE(read(record), QByteArray("new"));
     }
 
     void emptyTrashOnlyRemovesConfirmedItems()

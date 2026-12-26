@@ -56,40 +56,67 @@ QString folderIcon(const QString& path)
     return icons.value(path, QStringLiteral("folder"));
 }
 
-FolderModel::Entry describe(const QFileInfo& info, bool inTrash, const vela::files::removal::Object& parent)
-{
-    const QMimeDatabase mimes;
-    FolderModel::Entry e;
-    e.name = info.fileName();
-    e.path = info.absoluteFilePath();
-    e.identity = vela::files::removal::identify(e.path, parent);
-    if (inTrash) {
-        const QString original = trashOriginalLocation(e.path);
-        if (!original.isEmpty()) {
-            e.originalLocation = QFileInfo(original).absolutePath();
+// MIME descriptions and icons are identical for many entries. Keep the
+// cache local to this listing so language changes need no invalidation.
+struct FileType {
+    QString description;
+    QString icon;
+    bool thumbnail;
+};
+
+class Listing {
+public:
+    FolderModel::Entry describe(const QFileInfo& info, bool inTrash, const vela::files::removal::Object& parent)
+    {
+        FolderModel::Entry e;
+        e.name = info.fileName();
+        e.path = info.absoluteFilePath();
+        vela::files::removal::Listing metadata;
+        e.identity = vela::files::removal::identify(e.path, parent, &metadata);
+        if (inTrash) {
+            const QString original = trashOriginalLocation(e.path);
+            e.trash = std::make_shared<FolderModel::TrashInfo>(
+                FolderModel::TrashInfo { original.isEmpty() ? QString() : QFileInfo(original).absolutePath(),
+                    vela::files::removal::trashRecord(e.path) });
         }
-    }
-    e.isLink = info.isSymLink();
-    e.isDir = info.isDir();
-    e.hidden = e.name.startsWith(u'.');
-    e.modified = info.lastModified();
-    if (e.isDir) {
-        e.type = QCoreApplication::translate("Files", "File folder");
-        e.icon = folderIcon(e.path);
+        e.hidden = e.name.startsWith(u'.');
+        // Use the no-follow stat already made for the entry. Only links
+        // need separate metadata for what they point to.
+        e.isLink = e.identity.valid() ? metadata.symlink : info.isSymLink();
+        if (e.identity.valid() && !e.isLink) {
+            e.isDir = metadata.directory;
+            e.modified = QDateTime::fromMSecsSinceEpoch(metadata.modifiedMs);
+            e.size = e.isDir ? 0 : metadata.size;
+        } else {
+            e.isDir = info.isDir();
+            e.modified = info.lastModified();
+            e.size = e.isDir ? 0 : info.size();
+        }
+        if (e.isDir) {
+            e.type = QCoreApplication::translate("Files", "File folder");
+            e.icon = folderIcon(e.path);
+            return e;
+        }
+        // Match every name, including compound suffixes and extensionless files.
+        const auto mime = m_mimes.mimeTypeForFile(e.name, QMimeDatabase::MatchExtension);
+        const auto name = mime.name();
+        auto found = m_types.constFind(name);
+        if (found == m_types.cend()) {
+            found = m_types.insert(name,
+                { mime.comment(), mime.iconName() + u'|' + mime.genericIconName(),
+                    name.startsWith(QLatin1String("image/")) || name.startsWith(QLatin1String("video/"))
+                        || name == QLatin1String("application/pdf") });
+        }
+        e.type = found->description;
+        e.icon = found->icon;
+        e.thumbnail = found->thumbnail;
         return e;
     }
-    e.size = info.size();
-    // From the name only: opening every file to find its type would be slow.
-    const QMimeType mime = mimes.mimeTypeForFile(info, QMimeDatabase::MatchExtension);
-    e.type = mime.comment();
-    // The theme is consulted in the main thread (QIcon must not be used here):
-    // the specific icon and, after "|", the generic fallback.
-    e.icon = mime.iconName() + u'|' + mime.genericIconName();
-    const QString name = mime.name();
-    e.thumbnail = name.startsWith(QLatin1String("image/")) || name.startsWith(QLatin1String("video/"))
-        || name == QLatin1String("application/pdf");
-    return e;
-}
+
+private:
+    QMimeDatabase m_mimes;
+    QHash<QString, FileType> m_types;
+};
 
 } // namespace
 
@@ -209,21 +236,13 @@ QVariant FolderModel::data(const QModelIndex& index, int role) const
     case ThumbnailRole: return e.thumbnail;
     case SelectedRole: return m_selected.contains(index.row());
     case LocationRole: return QFileInfo(e.path).absolutePath();
-    case OriginalLocationRole: return e.originalLocation;
+    case OriginalLocationRole: return e.trash ? e.trash->originalLocation : QString();
     case CutRole: return m_cut.contains(e.path);
     }
     return {};
 }
 
 // -------------------------------------------------------------- folder --
-
-static QString directoryIdentity(const vela::files::removal::Object& id)
-{
-    if (!id.inode) {
-        return {};
-    }
-    return QString::number(id.device) + u':' + QString::number(id.inode) + u':' + QString::number(id.birth);
-}
 
 void FolderModel::watchDirectory(const QString& id)
 {
@@ -240,7 +259,7 @@ void FolderModel::watchDirectory(const QString& id)
 
 bool FolderModel::matchesDirectory(const QString& path, const QString& id) const
 {
-    return !id.isEmpty() && directoryIdentity(vela::files::removal::directoryObject(path)) == id;
+    return !id.isEmpty() && vela::files::removal::directoryKey(vela::files::removal::directoryObject(path)) == id;
 }
 
 void FolderModel::setPath(const QString& path)
@@ -257,7 +276,7 @@ void FolderModel::setPath(const QString& path)
     m_path = clean;
     const bool hadSearch = !m_search.isEmpty();
     m_search.clear();
-    watchDirectory(directoryIdentity(vela::files::removal::directoryObject(m_path)));
+    watchDirectory(vela::files::removal::directoryKey(vela::files::removal::directoryObject(m_path)));
     if (hadSearch) {
         emit searchChanged();
     }
@@ -313,8 +332,9 @@ void FolderModel::start(bool refresh)
     auto counter = m_generation;
     QPointer<FolderModel> self(this);
     QThreadPool::globalInstance()->start([=] {
+        Listing listing;
         const auto directory = vela::files::removal::directoryObject(path);
-        const auto directoryId = directoryIdentity(directory);
+        const auto directoryId = vela::files::removal::directoryKey(directory);
         QList<Entry> batch;
         QElapsedTimer sinceFlush;
         sinceFlush.start();
@@ -340,10 +360,12 @@ void FolderModel::start(bool refresh)
                     return;
                 }
                 it.next();
-                batch.append(describe(it.fileInfo(), inTrash, directory));
+                batch.append(listing.describe(it.fileInfo(), inTrash, directory));
                 // A normal folder arrives in one batch; a huge one shows up at
                 // once in pieces.
-                if (sinceFlush.elapsed() > (first ? 60 : 150)) {
+                // Also bound the first sort on fast local storage. A time
+                // limit alone can leave tens of thousands of rows for it.
+                if ((first && batch.size() >= 4096) || sinceFlush.elapsed() > (first ? 60 : 150)) {
                     flush(false);
                 }
             }
@@ -370,7 +392,7 @@ void FolderModel::start(bool refresh)
                     }
                 }
                 if (wildcard ? pattern.match(name).hasMatch() : name.contains(search, Qt::CaseInsensitive)) {
-                    batch.append(describe(
+                    batch.append(listing.describe(
                         it.fileInfo(), inTrash, vela::files::removal::directoryObject(it.fileInfo().absolutePath())));
                     ++found;
                 }
@@ -435,13 +457,14 @@ bool FolderModel::lessThan(const Entry& a, const Entry& b) const
 
 void FolderModel::insertBatch(QList<Entry> entries)
 {
-    QList<Entry> shown;
-    for (Entry& e : entries) {
-        if (e.hidden && !m_showHidden) {
-            m_filtered.append(std::move(e));
-        } else {
-            shown.append(std::move(e));
-        }
+    QList<Entry> shown = std::move(entries);
+    if (!m_showHidden) {
+        shown.removeIf([this](const Entry& entry) {
+            if (entry.hidden) {
+                m_filtered.append(entry);
+            }
+            return entry.hidden;
+        });
     }
     if (shown.isEmpty()) {
         return;
@@ -638,8 +661,9 @@ void FolderModel::merge(QList<Entry> fresh)
             removeAt(row);
             continue;
         }
-        const bool changed = it->identity != old.identity || it->size != old.size || it->modified != old.modified
-            || it->type != old.type || it->isDir != old.isDir;
+        const bool trashChanged = bool(it->trash) != bool(old.trash) || (it->trash && *it->trash != *old.trash);
+        const bool changed = trashChanged || it->identity != old.identity || it->size != old.size
+            || it->modified != old.modified || it->type != old.type || it->isDir != old.isDir;
         if (changed) {
             // With sorting by date or size it may need to move.
             if (m_sortColumn != 0 || it->isDir != old.isDir) {
@@ -889,22 +913,25 @@ QVariant FolderModel::deletionPlan(const QStringList& paths) const
 {
     // Capture what was listed, never what happens to be there at click time.
     // Unknown paths stay in the report but cannot pass confirmation.
-    QHash<QString, vela::files::removal::Identity> wanted;
+    QHash<QString, vela::files::removal::Target> wanted;
     wanted.reserve(paths.size());
     for (const auto& path : paths) {
-        wanted.insert(path, {});
+        wanted.insert(path, { path, {} });
     }
     for (const auto& item : m_items) {
         auto it = wanted.find(item.path);
         if (it != wanted.end()) {
-            *it = item.identity;
+            it->identity = item.identity;
+            if (item.trash) {
+                it->record = item.trash->record;
+            }
         }
     }
     vela::files::removal::Plan plan;
     plan.targets.reserve(wanted.size());
     for (const auto& path : paths) {
         if (wanted.contains(path)) {
-            plan.targets.append({ path, wanted.take(path) });
+            plan.targets.append(wanted.take(path));
         }
     }
     return QVariant::fromValue(plan);

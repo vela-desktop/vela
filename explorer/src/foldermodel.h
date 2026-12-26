@@ -60,10 +60,16 @@ public:
         CutRole, // cut (on the clipboard): shown faded
     };
 
+    struct TrashInfo {
+        QString originalLocation;
+        vela::files::removal::Identity record;
+        bool operator==(const TrashInfo&) const = default;
+    };
+
     struct Entry {
         QString name;
         QString path;
-        QString originalLocation;
+        std::shared_ptr<const TrashInfo> trash;
         vela::files::removal::Identity identity;
         bool isDir = false;
         bool isLink = false;

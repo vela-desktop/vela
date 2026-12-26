@@ -13,6 +13,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace vela::files::removal {
 
@@ -42,6 +43,9 @@ struct Target {
     QString path;
     Identity identity;
     bool orphan = false;
+    // Direct Recycle Bin children capture either the record or its
+    // absence. A missing capture is never approval for a later record.
+    std::optional<Identity> record = std::nullopt;
 };
 
 struct Plan {
@@ -70,8 +74,18 @@ struct Result {
 };
 
 // Enumeration, confirmation checks and removal run outside the GUI thread.
+struct Listing {
+    qint64 modifiedMs = 0;
+    qint64 size = 0;
+    bool directory = false;
+    bool symlink = false;
+};
+
 Object directoryObject(const QString& path);
-Identity identify(const QString& path, const Object& parent);
+Object directoryObject(int fd);
+QString directoryKey(const Object& id);
+Identity trashRecord(const QString& path);
+Identity identify(const QString& path, const Object& parent, Listing* listing = nullptr);
 Identity identify(const QString& path);
 
 struct Confirmed {
@@ -95,4 +109,5 @@ QStringList recoveryFolders();
 
 } // namespace vela::files::removal
 
+Q_DECLARE_METATYPE(vela::files::removal::Identity)
 Q_DECLARE_METATYPE(vela::files::removal::Plan)
