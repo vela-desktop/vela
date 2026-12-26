@@ -337,13 +337,22 @@ ctest --test-dir build -R '^reporting' --output-on-failure
 Functional session tests, one ctest entry per module of `tests/functional`
 (`test_shell.py` is `functional-shell`; the real shell's other modules,
 `test_shell_notifications.py`, `test_shell_outputs.py`, `test_shell_taskbar.py`,
-`test_shell_look.py`, `test_shell_notification_activation.py` and
+`test_shell_look.py`, `test_shell_notification_activation.py`, `test_shell_touch.py` and
 `test_shell_open_with.py`, are `functional-shell-notifications` and so on):
 
 ```sh
 ctest --test-dir build -L '^functional$' --output-on-failure
 ctest --test-dir build -R '^functional-shell$' --output-on-failure
+ctest --test-dir build -R '^functional-(touch|touch-gestures|shell-touch|shell-taskbar|shell-notification-activation|settings-touch|apps)$' --output-on-failure
 ```
+
+The [touch tests](touch.md#10-tests) cover routing, gesture cancellation
+and replay, panels on the touched display, notification actions, settings
+hotplug, Qt reconnecting to a new compositor and mixed keyboard and finger
+selection in Files. The last case uses `wl-paste` on the test display to
+check the selected URLs. For the Qt controls,
+`shell-controls`, `settings-controls` and the Files view tests also exercise
+touch offscreen. Timing and comfort on a physical panel remain manual checks.
 
 Package and updater contracts (also runnable without building Vela):
 

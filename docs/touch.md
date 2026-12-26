@@ -1,23 +1,22 @@
 # Touch and pen
 
-How Vela takes input from touchscreens and pens: what reaches the apps, what
-Vela keeps for itself, and how the desktop works without a mouse. This document
-comes before the code. It lists where Vela is today, the decisions already
-taken, the invariants the code must keep, and the changes in the order they are
-made, with how each is verified.
+How Vela takes input from touchscreens and pens, what reaches the apps and
+how the desktop works without a mouse. [§11](#11-steps) tracks the work
+from basic touch input to pen pressure and tablet mode.
 
-> **Status:** Step 1 is in PR #94 for Vela 0.3.0.
-> **Checked:** 26 December 2026 against `main` at `669e380f`.
+> **Status** for Vela 0.3.0, checked on 26 December 2026. Step 1 is in
+> [#94](https://github.com/vela-desktop/vela/pull/94), based on `669e380f`.
+> Step 2 builds on `2d5e65c9` from that branch. It adds gestures, shell and
+> Files interactions and the two Settings pages.
 >
-> **Remaining:** step 1's checks on real hardware (the Android tablet and the
-> 2-in-1 of §10), physical latency measurements, and steps 2 and 3
-> ([§11](#11-steps)). The open questions are in [§12](#12-open-questions).
+> **Remaining work** includes checking both steps on physical devices (§10),
+> measuring latency and tuning the thresholds. Step 3 is still planned.
+> See [§12](#12-open-questions) for open questions.
 
-There is no reference machine with a touchscreen. Every behavior that can be
-simulated is covered by automated tests that run without hardware (§10). What
-only hardware can tell is checked in three ways: an Android tablet used as an
-external touchscreen, a Vela user with a 2-in-1 laptop, and `libinput record`
-files of real devices replayed with `libinput replay`.
+There is no reference machine with a touchscreen. Automated tests use
+virtual devices (§10). The planned hardware checks use an Android tablet
+as an external touchscreen, a 2-in-1 laptop and recordings of real devices
+made with `libinput record` and replayed with `libinput replay`.
 
 ## 1. Goals
 
@@ -147,8 +146,9 @@ Every change in §5–§7 follows from these.
    reaches nobody, not even the lock.
 5. **Nothing in Vela is hover-only.** Every hover action in the compositor, the
    shell and Vela's apps has a touch path.
-6. **No touchscreen, no cost.** Without touch or tablet devices there are no
-   listeners, timers or scene nodes for them.
+6. **No touchscreen, no per-device work.** Without touch or tablet devices
+   the compositor has no listeners, timers or scene nodes for them. The shell
+   and Settings watch seat capabilities for hotplug without polling.
 7. **Test input stays in test sessions.** Touch and pen devices for tests are
    created by commands on the command socket (§10), refused like `test-output`
    unless the compositor runs on the headless backend with
@@ -234,7 +234,7 @@ from its first finger down until its last finger up or cancel. Only the first
 finger drives the pointer: the cursor moves to the point, the left button goes
 down, motion follows the finger, the button is released when that finger lifts
 or is cancelled. Other fingers do not reach the app. Vela uses them for
-two-finger taps and scrolling (§5.6) and, in step 2, multi-finger gestures
+two-finger taps and scrolling (§5.6) and multi-finger gestures
 (§5.7), but only while the left button has not gone down yet (invariant 1).
 Once it has, they are only tracked: each is forgotten at its own up or cancel,
 none of them ever takes over the pointer, and if one is still down when the
@@ -413,7 +413,7 @@ software delivery. Measuring panel and digitizer latency still needs hardware.
 
 ### 5.7 Gestures
 
-**Edge swipes.** Each edge's action is a setting (§5.10); the defaults:
+**Edge swipes.** Each edge has a configurable action (§5.10).
 
 | From the edge | Opens by default |
 |---|---|
@@ -425,31 +425,57 @@ software delivery. Measuring panel and digitizer latency still needs hardware.
 Besides opening a panel, an edge can open and close the on-screen keyboard
 (§8), once it exists.
 
-The edges are the output's as displayed, after rotation. Edge swipes work only
-on mapped touchscreens and never while locked. A touch that starts in the edge
-zone is held back, not sent: if it moves inward past the threshold it is
-Vela's; if it moves along the edge, stays, or is released, it is replayed to
-the app at once, with the original timestamps: apps compute a flick's speed
-from them, and events squeezed into the same millisecond would look infinitely
-fast. Apps never need to be cancelled for an edge swipe.
+The edges belong to the mapped display after rotation, including an edge
+shared with another display. A panel opens on the display where the gesture
+began, even when the pointer or the active window is elsewhere. The same
+gesture on another display moves the panel there. On the same display it
+toggles the panel.
 
-Over a fullscreen app the first swipe only shows a small tab at the edge, and a
-second swipe on the tab opens the panel, so a game or a video is not
-interrupted by a hand resting near the edge. This too is a setting: the tab,
-the panel at once, or no edge swipes over fullscreen apps.
+Within 16 logical pixels of the nearest enabled edge, the compositor holds
+back the first contact for up to 200 ms. Moving 32 pixels inward claims it.
+Moving along the edge, lifting, adding a second finger, filling the 64-sample
+buffer or reaching the deadline returns the sequence to the original target.
+Native apps receive the original event times and a frame after each replayed
+sample so a flick keeps its speed. A short emulated tap keeps its 16 ms
+button gap. A disabled edge adds no delay.
+
+Cancellation, locking, remapping and loss of the original target discard
+the buffered events. A system prompt, a modal panel or an ongoing grab can
+also prevent a gesture. An app inhibiting keyboard shortcuts still leaves
+the edges available.
+
+Over a fullscreen app the first swipe shows a small tab at the edge. A
+second swipe starting on that tab within two seconds opens the panel.
+The tab is tied to the same fullscreen window, device and edge. A game or
+video can stay in front after an accidental swipe. In Settings you can
+also let the first swipe open the panel or give fullscreen apps the edges.
 
 **Three and four fingers** on the screen do what they do on the touchpad: up
 for Task View, down for the desktop, sideways for app or desktop switching.
 They have their own settings, with the touchpad's choices and defaults, so the
 touchscreen and the touchpad can differ.
 
-They work only where Vela owns the touch: Vela's desktop and shell, and apps
-on the emulated pointer. An app on native `wl_touch` keeps every finger (§1):
-a drawing app, a map or a browser can use three or four fingers itself. A
-gesture is recognized only if every finger started on such a surface. Then
-the shell's fingers are cancelled, and an emulated app has seen nothing yet
-(invariant 1). Edge swipes work over every app, and they are the way to the
-system from any of them.
+Every finger must start on the shell, a window decoration or an app using
+the emulated pointer. Once Vela recognizes the gesture it cancels the
+shell's contacts. An emulated app has seen nothing yet (invariant 1).
+An app on native `wl_touch` keeps every finger (§1), so a drawing app, a
+map or a browser can use three or four fingers itself. Edge swipes still
+work over those apps.
+
+The compositor identifies its shell by the client process. A layer name
+alone never makes a client eligible. A swipe can take over a waiting
+two-finger pair until scrolling starts. A fourth finger arriving before the
+gesture is claimed sets a new starting point. The fingers must travel
+together, at least 8 logical pixels each in the dominant direction and
+32 on average. Lifting the first finger finishes the gesture. As on the
+touchpad, switching apps advances one step per 140 units and the vertical
+and desktop actions need more than 90. For a touchscreen these are logical
+pixels. A shortcut inhibitor prevents these multi-finger gestures.
+
+`wl_touch.cancel` applies to a whole client. Taking over the shell's
+contacts therefore ends its contacts on a second screen too. Native touches
+in other clients continue. Vela uses separate state for the touchpad and
+each touchscreen and permits one system swipe at a time.
 
 **The cursor** (step 1) is hidden as soon as the screen or the pen tip is
 touched, since it would sit where the finger already is, and shown again at
@@ -461,20 +487,33 @@ does.
 
 ### 5.8 The shell and Vela's apps without hover
 
-Qt reports the device behind every event, so the shell can tell a finger from a
-mouse locally, without a protocol. The work is an audit of everything that uses
-hover (`hoverEnabled`, `containsMouse`, `HoverHandler`, `onEntered`), with these
-rules:
+Qt tells the shell which device generated an event. `TouchPress` observes
+touch passively, leaving the button or list free to handle a click or take
+over a flick. It measures the hold from the original down to the release,
+including any time spent waiting at an edge. A hold opens the menu on
+release so it cannot also choose an item.
 
-- **Context menus:** press and hold opens what the right button opens, on the
-  taskbar, the desktop icons, Start and the Files views.
-- **Taskbar:** a tap on a group with more than one window shows the previews
-  that the mouse shows on hover. Tooltips don't appear for touch.
-- **Notifications:** a swipe to the right dismisses a popup; a touch pauses its
-  timeout the way hover does.
-- **Lists and panels** scroll by flicking: Start, Quick Settings, Notification
-  Center, clipboard history, Settings and Files.
-- **Snap layouts** respond to a tap on each zone.
+- **Context menus.** Hold a taskbar button, recent file, desktop icon, Start
+  item, Quick Settings tile, Task View card or file for its right-button menu.
+  Holding a selected file preserves a multiple selection.
+- **Taskbar.** Tap a group to show its previews, even when another app has
+  focus. Tap again to hide them. Touch previews have a visible Close button.
+  Touching the taskbar does not show tooltips.
+- **Notifications.** A finger on the popup stack pauses expiry. Swipe a
+  popup right by at least 30% of its width to dismiss it. A short drag or
+  cancellation returns it to its place. Hold a card in Notification Center
+  to dismiss it. A tap can open the notifying app without moving the mouse
+  or first giving the popup the keyboard ([window activation](configuration.md#window-activation)).
+- **Lists and panels.** Flick to scroll Start, Quick Settings, Notification
+  Center, clipboard history, Settings and Files. In Files, tap to select,
+  use Ctrl or Shift to extend a selection, and double tap to open. Tapping
+  during a flick stops it. Two taps must be consecutive and on the same
+  item, also on the desktop. Activating an app breaks a pair of taps on a
+  desktop icon, even on a seat without keyboard focus events.
+  Dragging with a finger scrolls the lists in Files and Start. Use a
+  mouse to drag files out or pin apps by dragging.
+- **Snap layouts.** Hold the title bar's maximize button, then tap a zone.
+  A tap outside closes the layouts.
 
 Target sizes stay as they are until tablet mode (§7), which brings larger
 targets and spacing.
@@ -489,14 +528,23 @@ hold on the lock (§5.6).
 
 ### 5.10 Settings
 
-Everything is in `vela.conf`, read like the other input settings and reloaded
-with them. Step 1 reads `touchscreen`, `touchscreen-output`, `touch-hold`,
-`touch-hold-time`, `touch-double-tap-time` and `touch-tolerance`.
-`touch-indicator` and the edge keys belong to step 2, with what they control:
-until then, setting them has no effect. Step 2 shows them in two places in
-Settings. The pages appear only when a touchscreen is detected, like the
-Touchpad page's "No touchpad". A touchscreen turned off with `touchscreen=no`
-is still detected, so its page stays and it can be turned back on.
+Settings writes these keys in `vela.conf` and reloads them like other input
+settings. The compositor, Settings and the Qt controls share the ranges
+and defaults in `touch_config.h`.
+
+The links and search results in Settings and Start follow the seat's touch
+capability. Both apps use Qt's Wayland registry so the observer follows the
+new seat when Qt reconnects after a compositor restart. A touchscreen turned
+off with `touchscreen=no` is still detected, so it can be turned back on
+with a mouse or keyboard. Disconnecting the last touchscreen hides the
+links and leaves an open page showing “No touchscreen” until the device
+returns. Direct links still work. A pen on its own does not reveal these
+pages. Its settings remain available in `vela.conf`.
+
+The output selector stores a connector name. If the chosen display is off
+or disconnected the choice stays visible and takes effect again when it
+returns. Leaving it unset on a multi-display system leaves external
+touchscreens and pens unmapped.
 
 **Accessibility › Touch**: how the touch is read, for people who need more
 time or have less steady hands.
@@ -506,7 +554,7 @@ time or have less steady hands.
 | Press and hold for a right click | `touch-hold=yes` | on |
 | Press and hold time | `touch-hold-time=500` | 500 ms (300–2000) |
 | Double tap time | `touch-double-tap-time=500` | 500 ms (200–1500) |
-| How far a finger may move and still tap or hold | `touch-tolerance=8` | 8 logical px (4–32). Two title-bar taps can be up to twice that distance apart. |
+| How far a finger may move and still tap or hold | `touch-tolerance=8` | 8 logical px (4–32). Two taps on a title bar, a file or a desktop icon can be up to twice that distance apart. |
 | Show where the screen is touched | `touch-indicator=no` | off |
 
 The tolerance also sets how far a drag must go before it starts (§5.5). The
@@ -608,15 +656,29 @@ the keyboard comes second, with its tests.
 **Unit tests (GoogleTest).** The decisions are pure functions without
 wlroots, so they run on CPU-only CI: the routing table of §5.3, the
 pointer-owner table, the emulated press's states (§5.6), the device-to-output
-rules of §5.2, and the ranges and defaults of the step 1 settings in §5.10.
-Tests for edge recognition, multi-finger gestures and every edge action
-are planned for step 2. A device's whole
-sequence is pure too (`touch_sequence.c`): which finger drives the pointer,
+rules of §5.2, the ranges and defaults of §5.10, edge recognition and
+multi-finger gestures. A device's whole sequence is pure too
+(`touch_sequence.c`): which finger drives the pointer,
 pairs and ignored fingers, the tap's release after its gap, taking back,
 adopting a finger from an app's own title bar, the pen's buttons. It reaches
 wlroots only through a table of calls, which the unit tests replace with a
 recorder, so each sequence of events is checked against what the seat would
 receive, in order.
+
+Qt tests cover taps and holds in the shell, tap selection and scrolling
+in Files, both settings searches, hotplug of the selected output and
+rollback on a rejected write. Tests with the compositor check edge replay
+against the client's event times, the four panel shortcuts across two
+displays, notification activation and every snap zone at 100%, 125% and
+150%. The internal display edge is also tested in all four rotations.
+The tests unplug a display with a panel open, cancel a drag in Task View
+and restart a supervised compositor with the Touchscreen page open.
+
+On the machine in §5.6, a headless output at 1920×1080 passed the same
+native touch, pointer emulation, pen, edge and multi-finger checks at
+100%, 125% and 150% with each of 60, 90, 120, 144, 165, 180, 240 and
+360 Hz. These are simulated refresh rates. Physical scanout, latency
+and VRR still need hardware checks.
 
 **Functional tests.** Two test commands on the command socket, `test-touch`
 and `test-pen`, refused outside headless test sessions (invariant 7), create
@@ -710,7 +772,7 @@ only then, since the capability reaches the app on its own socket.
   pointer without a click or drop. Press and hold is off while locked.
   A finger or pen held across unlock leaves the desktop pointer free;
 - with no touch device, compare an idle headless session with one still
-  480×360 client on `main` and the candidate. Five alternating three-second
+  480×360 client on `main`, step 1 and step 2. Five alternating three-second
   samples per build at 1920×1080, 60 Hz with RelWithDebInfo on the hardware
   in §5.6 recorded zero additional main-thread scheduling slices and zero
   process CPU ticks in every sample;
@@ -761,7 +823,7 @@ Each step is one pull request with its tests, one commit per group.
 
 | Step | Content | Sections |
 |---|---|---|
-| **1** (this pull request, with this document) | The test commands and `vela-pattern --log-touch`. Touch and tablet devices with their per-device state, seat capability, mapping to outputs, native `wl_touch`, cursor hiding, `touchscreen=` and `touchscreen-output=`. The pointer's owner, on its own, apart from the title bar. The emulated pointer (also X11), the pen as a mouse, title bar and borders by touch, drag and drop, the lock. Press and hold with the ring, the two-finger tap, two-finger scrolling, the `touch-*` keys; the timings measured on real apps. | §5.1–§5.6, §5.7 (cursor), §5.9 |
+| **1** (#94) | The test commands and `vela-pattern --log-touch`. Touch and tablet devices, seat capability, mapping, native `wl_touch`, cursor hiding, pointer ownership and emulation (also X11), pen as a mouse, title bars, resizing, drag and drop and locking. Press and hold, two-finger taps and scrolling, input settings and measurements on real apps. | §5.1–§5.6, §5.7 (cursor), §5.9 |
 | **2** | Edge swipes, multi-finger gestures where Vela owns the touch, the touch indicator, the shell and Vela's apps without hover, the Accessibility › Touch and Touchscreen pages | §5.7–§5.10 |
 | **3** | `tablet-v2` (Xwayland included, with the XInput test), the pressure curve and range, the Pen page; then tablet mode (built-in keyboard and touchpad left to libinput) and automatic rotation | §6, §7 |
 
