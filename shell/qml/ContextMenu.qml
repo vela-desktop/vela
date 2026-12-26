@@ -34,6 +34,7 @@ Window {
 
     MenuStack {
         id: stack
+        fill: Theme.panel(root, Theme.popup)
         anchors.fill: parent
         onOpening: options => {
             // The requested output, or the main one (the output stays the last

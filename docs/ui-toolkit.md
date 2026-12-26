@@ -336,17 +336,23 @@ can still use them without making them toolkit dependencies.
 
 ### Application, engine and window lifetimes
 
-Provide optional setup helpers for [Settings](../settings/src/main.cpp)
-and [Files](../explorer/src/main.cpp). Share the lifecycle of the icon
-providers and appearance updates. A caller supplies icon paths and
-subsequent changes without exposing its application catalogue to controls.
-Keep thumbnail generation, the launch policy and model ownership local.
+[Application](../common/src/controls.h) provides setup shared by
+[Settings](../settings/src/main.cpp) and [Files](../explorer/src/main.cpp).
+Call `Application::start(catalog)` after creating the GUI application.
+Call `attach(engine, iconPaths)` before loading QML and connect icon path
+changes to the returned appearance provider. The catalogue, thumbnail
+generation, launch policy and model ownership stay with the program.
+`loadWindow(engine, uri, type)` expects a hidden
+[AppWindow](../common/controls/AppWindow.qml) and returns null on failure.
+It installs the Vulkan check and registers discovery before the host
+calls `show()`. [Engine and window tests](../common/tests/windows_test.cpp)
+exercise repeated installation, language changes and independent lifetimes.
 
 | Lifetime | Contract |
 |---|---|
 | Process | Call [configureApplication()](../common/src/renderingpolicy.h) before constructing `QGuiApplication`. Then install the application's translators and language watcher once. Keep one default locale and one appearance provider per process. Use Shell mode for the shell and prompt, Apps for Settings and Files. |
 | QML engine | Before loading content, register each image provider once and subscribe to language changes. Retranslate each live engine once per change. Disconnect callbacks on teardown. Fail cleanly if the root cannot load. |
-| Window | Track activation, output scale, native role, modal scope and focus return independently. Replace writes to the singleton `Theme.windowActive` in migrated windows with a context per window. Test two windows in one engine. |
+| Window | Track activation, output scale, native role, modal scope and focus return independently. Each AppWindow selects its own active or inactive background, even in a shared engine. |
 | View and delegate | Keep selection in the model or view. Clear hover, transient animation and pending work on reuse. A queued action must validate the surviving owner and target. |
 
 Change language with two windows open. Destroy the engine, change
@@ -366,7 +372,7 @@ launches out of input and animation paths.
 
 [BackgroundEffects](../common/src/backgroundeffects.h) reports a process
 capability. A particular window can still lose its surface match.
-Expose readiness for the current showing of each window. Keep
+`Effects.forWindow(window).ready` reports readiness for the current showing. Keep
 [Files opaque](../explorer/qml/Main.qml) and let [Settings](../settings/qml/Main.qml)
 request glass when its theme calls for it.
 

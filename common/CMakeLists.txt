@@ -160,6 +160,7 @@ qt_add_library(vela-controls STATIC)
 
 set(CONTROLS_QML_FILES
     controls/Theme.qml
+    controls/AppWindow.qml
     controls/TonalSurface.qml
     controls/Fill.qml
     controls/Eased.qml
@@ -292,6 +293,11 @@ if(VELA_BUILD_TOOLS)
     endforeach()
 
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+    qt_add_executable(vela-windows-test tests/windows_test.cpp)
+    target_compile_options(vela-windows-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-windows-test PRIVATE Vela::Controls Qt6::Test)
+    vela_add_qt_test(NAME controls-windows COMMAND vela-windows-test engines badRoot ISOLATE_XDG)
+
     # The mouse's side buttons as Back and Forward requests (navigationbuttons.cpp).
     qt_add_executable(vela-navigation-buttons-test tests/navigation_buttons_test.cpp
         src/navigationbuttons.cpp src/navigationbuttons.h)

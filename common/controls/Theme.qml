@@ -43,8 +43,18 @@ QtObject {
 
     // --- the window: Mica, the same as Vela's title bar; expressive, the
     // opaque surface (the title bar too: main.cpp's sendLook) ---
-    property bool windowActive: true // the app's Main.qml updates it
-    readonly property color background: themed("background", expressive ? surfaceTone : windowActive ? Style.mica : Style.micaInactive)
+    readonly property color background: themed("background", expressive ? surfaceTone : Style.mica)
+    readonly property color backgroundInactive: themed("background", expressive ? surfaceTone : Style.micaInactive)
+
+    function opaque(tint: color): color {
+        return Qt.rgba(tint.r, tint.g, tint.b, 1)
+    }
+
+    // Only the inside of a panel falls back. Its shadow and the rest of
+    // the layer window keep their alpha, including while discovery runs.
+    function panel(window: Window, tint: color): color {
+        return tint.a === 1 || (window && Effects.forWindow(window).ready) ? tint : opaque(tint)
+    }
 
     // --- controls and surfaces ---
     // Expressive: controls on surface container high, with state layers of
@@ -85,7 +95,9 @@ QtObject {
     readonly property color smoke: Qt.rgba(0, 0, 0, 0.3) // behind a window's dialogs
     // The veil over the screen behind a system dialog (UAC): dark in light
     // mode too, like Windows.
-    readonly property color veil: Effects.blurAvailable ? Qt.rgba(0, 0, 0, light ? 0.35 : 0.45) : Qt.rgba(0, 0, 0, 0.6)
+    function veilFor(window: Window): color {
+        return Qt.rgba(0, 0, 0, window && Effects.forWindow(window).ready ? (light ? 0.35 : 0.45) : 0.6)
+    }
     // Expressive: a filled field on surface container highest; the ring in
     // outline, 3:1 with the surfaces.
     readonly property color field: themed("field", expressive ? surfaceContainerHighest : light ? "#ffffff" : "#1e1e1e") // a text field while typing

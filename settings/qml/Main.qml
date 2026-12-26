@@ -7,7 +7,7 @@ import Vela.Controls
 
 // The Settings window, like Windows 11: account, search and sections on the
 // left; the page on the right, with its path in the title.
-Window {
+AppWindow {
     id: root
     width: 1100
     height: 760
@@ -15,17 +15,10 @@ Window {
     minimumHeight: 500
     visible: false // main.cpp registers the toplevel before showing it
     title: qsTr("Settings")
-    color: Effects.blurAvailable ? Theme.background : Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 1)
-
-    // A theme's see-through background (Window Glass) is glass: the
-    // compositor blurs what is behind the window. Vela's own is opaque and
-    // asks for nothing.
-    readonly property var glass: Theme.background.a < 1 ? [Qt.rect(0, 0, width, height)] : []
-    onGlassChanged: Effects.setBlur(root, glass)
+    allowGlass: true
 
     property bool seenInactive: false
     onActiveChanged: {
-        Theme.windowActive = active
         if (!active) {
             seenInactive = true
         } else if (seenInactive) {
@@ -172,9 +165,6 @@ Window {
     }
 
     Component.onCompleted: {
-        if (glass.length) {
-            Effects.setBlur(root, glass)
-        }
         if (Router.initialPage === "credential-setup" && Prefs.secretBackendChoiceNeeded) {
             credentialSetupDialog.open()
         }

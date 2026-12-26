@@ -102,7 +102,7 @@ Window {
     Rectangle {
         id: backdrop
         anchors.fill: parent
-        color: Theme.backdrop
+        color: Theme.panel(root, Theme.backdrop)
         opacity: motion.opacity
         MouseArea {
             anchors.fill: parent

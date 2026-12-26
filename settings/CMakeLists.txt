@@ -192,8 +192,7 @@ target_link_libraries(vela-settings PRIVATE
     Qt6::Quick
     Qt6::QuickControls2
     Qt6::Svg
-    vela-controls # Theme, Button, TextBox, Style (common/)
-    vela-controlsplugin
+    Vela::Controls
     vela-audio # the sound (common/audio, docs/audio.md)
     vela-bluetooth-client # Bluetooth (common/bluetooth, docs/bluetooth.md)
     vela-bluetooth-uiplugin

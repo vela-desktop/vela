@@ -245,8 +245,13 @@ choosing the output under the cursor. An output name works across multiple
 bindings of the same output. The shell reads the effective LayerShellQt
 screen on every show, including its fallback to the window's screen.
 Taskbars and prompt veils specify an output. The prompt dialog leaves
-the choice to the compositor. Settings has a single main window. Multiple
-independently blurred toplevels would need a stronger association.
+the choice to the compositor. In 0.3 a key needs both one live role and
+one owner. Showing another window with the same key revokes the first
+local watch immediately, even before the second role exists. Closing
+either window renews the surviving watch after Qt finishes hiding it.
+The server also answers null to duplicate subscriptions on a connection.
+A live unmapped role still counts. Multiple independently blurred toplevels
+would need a stronger association.
 
 The original two broadcast events could leave a stale role announcement
 in the queue at a rapid reopen. Instead, [SurfaceWatch](../common/src/surfacewatch.cpp)
@@ -260,8 +265,9 @@ Each watch gets a nullable `surface` event on creation, change and
 recover. For an existing watch, role creation triggers the event before
 initial configure. Late registration cannot guarantee first-buffer blur.
 Zero or multiple matches revoke the association. A proxy destroyed before
-dispatch can also arrive as null. The GUI thread uses the borrowed object
-only during event dispatch. Qt retains ownership. No synchronous round
+dispatch can also arrive as null. The GUI thread creates effects only during
+ready dispatch. A notification click can still refer to the current
+match synchronously. Hide or role loss invalidates it for all clients. Qt retains ownership. No synchronous round
 trip is needed.
 
 ### Consumers and evidence
@@ -273,7 +279,13 @@ trip is needed.
   before the first visible region needs it. The compositor's existing
   [commit handling](../compositor/src/scene/effects.c) still applies.
   Without discovery, panels and Settings use opaque backgrounds. Window
-  Glass loses blur on other compositors. Files registers no windows.
+  Glass loses blur on other compositors. Files uses the same window
+  registration and always keeps its background opaque. Losing the blur
+  capability only drops the effect. Activation and minimize targets still
+  use the shared watch. The [window test](../common/tests/windows_test.cpp)
+  checks recovery on both windows, including an explicit clear during
+  ambiguity. [Wayland traces](../tests/functional/test_apps.py) check for
+  duplicate effects.
 - [ForeignToplevel](../shell/src/foreigntoplevels.cpp) keeps dirty button
   rectangles per panel and sends standard `set_rectangle` requests on
   discovery. Later changes share an asynchronous refresh per taskbar.

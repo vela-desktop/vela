@@ -741,7 +741,7 @@ Window {
 
             anchors.fill: parent
             radius: root.style.radius
-            color: root.style.surface
+            color: Theme.panel(root, root.style.surface)
             border.width: root.expressive ? 0 : 1 // M3's surfaces have no outline
             border.color: Theme.stroke
 

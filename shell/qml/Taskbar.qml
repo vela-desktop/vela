@@ -562,7 +562,7 @@ Window {
 
     Rectangle {
         anchors.fill: parent
-        color: root.floating ? "transparent" : Theme.taskbar
+        color: root.floating ? "transparent" : Theme.panel(root, Theme.taskbar)
 
         // A floating style's pill (the apps', with fit or edge).
         Rectangle {
@@ -584,7 +584,7 @@ Window {
             topRightRadius: flush && root.atTop ? 0 : root.split ? root.style.splitRadius : radius
             bottomRightRadius: flush && !root.atTop ? 0 : root.split ? root.style.splitRadius : radius
             bottomLeftRadius: flush && !root.atTop ? 0 : radius
-            color: Theme.taskbar
+            color: Theme.panel(root, Theme.taskbar)
             border.width: 1
             border.color: root.style.stroke
             onXChanged: root.updateBlur()
@@ -604,7 +604,7 @@ Window {
             radius: root.style.radius
             topLeftRadius: root.edge ? radius : root.style.splitRadius
             bottomLeftRadius: topLeftRadius
-            color: Theme.taskbar
+            color: Theme.panel(root, Theme.taskbar)
             border.width: 1
             border.color: root.style.stroke
         }
@@ -1315,7 +1315,7 @@ Window {
             radius: 3.5
             color: "#e81123"
             border.width: 1
-            border.color: Theme.taskbar
+            border.color: Theme.panel(root, Theme.taskbar)
             x: sharingIcon.x + sharingIcon.width - 5
             y: sharingIcon.y + sharingIcon.height - 6
         }

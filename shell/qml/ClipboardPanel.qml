@@ -97,7 +97,7 @@ Window {
             width: parent.width
             height: content.height + 32
             radius: Theme.radiusOverlay
-            color: Theme.surface
+            color: Theme.panel(root, Theme.surface)
             border.width: 1
             border.color: Theme.stroke
             focus: true

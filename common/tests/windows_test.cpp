@@ -1,0 +1,206 @@
+// SPDX-FileCopyrightText: 2026 Brando Giuffrida
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "controls.h"
+#include "language.h"
+#include "renderingpolicy.h"
+
+#include <QFileSystemWatcher>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQuickWindow>
+#include <QSaveFile>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTranslator>
+#include <QtQml/QQmlExtensionPlugin>
+
+Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
+
+using vela::controls::Application;
+
+namespace {
+
+bool writeFile(const QString& path, const QByteArray& data)
+{
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
+}
+
+bool configure(const QByteArray& language)
+{
+    return writeFile(vela::language::configPath(), "theme=two-windows\nlanguage=" + language + "\n");
+}
+
+// Count each translation lookup. A duplicated signal connection could
+// otherwise go undetected when both evaluations yield the same text.
+class Probe final : public QTranslator {
+public:
+    bool isEmpty() const override { return false; }
+    QString translate(const char* context, const char* text, const char*, int) const override
+    {
+        if (QByteArrayView(context) == "WindowTest" && QByteArrayView(text) == "Title") {
+            ++calls;
+            return QLocale().language() == QLocale::Italian ? QStringLiteral("Titolo") : QStringLiteral("Title");
+        }
+        return {};
+    }
+    mutable int calls = 0;
+};
+
+QQuickWindow* createWindow(QQmlApplicationEngine& engine)
+{
+    auto& ui = Application::start(QStringLiteral("vela-window-test"));
+    engine.setInitialProperties({ { QStringLiteral("width"), 360 }, { QStringLiteral("height"), 260 },
+        { QStringLiteral("allowGlass"), true } });
+    return ui.loadWindow(engine, QStringLiteral("Vela.Controls"), QStringLiteral("AppWindow"));
+}
+
+} // namespace
+
+class WindowTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase()
+    {
+        const QString dir = QFileInfo(vela::language::configPath()).absolutePath();
+        QVERIFY(QDir().mkpath(dir + QStringLiteral("/themes")));
+        QVERIFY(
+            writeFile(dir + QStringLiteral("/themes/two-windows.conf"), "schema-version=1\nbackground=#99334455\n"));
+        QVERIFY(configure("en"));
+    }
+
+    void engines()
+    {
+        auto& ui = Application::start(QStringLiteral("vela-window-test"));
+        QSignalSpy changes(&ui, &Application::languageChanged);
+        Probe probe;
+        QVERIFY(QCoreApplication::installTranslator(&probe));
+        for (int generation = 0; generation < 2; ++generation) {
+            if (generation) {
+                // Both windows and the engine are gone. Only the process
+                // watcher can see this change.
+                probe.calls = 0;
+                changes.clear();
+                QVERIFY(configure("en"));
+                QTRY_COMPARE(changes.size(), 1);
+                QCOMPARE(probe.calls, 0);
+            }
+            QQmlApplicationEngine engine;
+            auto* style = ui.attach(engine);
+            auto* icon = engine.imageProvider(QStringLiteral("icon"));
+            auto* fileIcon = engine.imageProvider(QStringLiteral("fileicon"));
+            QVERIFY(icon);
+            QVERIFY(fileIcon);
+            QCOMPARE(ui.attach(engine), style);
+            QCOMPARE(engine.imageProvider(QStringLiteral("icon")), icon);
+            QCOMPARE(engine.imageProvider(QStringLiteral("fileicon")), fileIcon);
+            QCOMPARE(qApp->findChildren<QFileSystemWatcher*>(QString(), Qt::FindDirectChildrenOnly).size(), 1);
+            QCOMPARE(QLocale().language(), QLocale::English);
+            for (int i = 0; i < 2; ++i) {
+                engine.loadData(R"(
+                    import Vela.Controls
+                    AppWindow {
+                        allowGlass: true
+                        title: qsTranslate("WindowTest", "Title")
+                    }
+                )");
+                auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().value(i));
+                QVERIFY(win);
+                QCOMPARE(win->title(), QStringLiteral("Title"));
+                QCOMPARE(win->color().alpha(), 255);
+                QVERIFY(win->property("wantsBlur").toBool());
+                QVERIFY(!EffectsForeign::instance->forWindow(win)->ready());
+            }
+            probe.calls = 0;
+            changes.clear();
+            QVERIFY(configure("it"));
+            QTRY_COMPARE(changes.size(), 1);
+            QCOMPARE(probe.calls, 2);
+            for (QObject* root : engine.rootObjects()) {
+                QCOMPARE(root->property("title").toString(), QStringLiteral("Titolo"));
+            }
+        }
+    }
+
+    void badRoot()
+    {
+        QQmlApplicationEngine engine;
+        auto& ui = Application::start(QStringLiteral("vela-window-test"));
+        QVERIFY(createWindow(engine));
+        QVERIFY(!ui.loadWindow(engine, QStringLiteral("Vela.Controls"), QStringLiteral("NoSuchType")));
+        QCOMPARE(engine.rootObjects().size(), 1);
+    }
+
+    void discovery()
+    {
+        // This case runs under Vela through test_apps. Other cases only
+        // need the isolated offscreen process and never show a window.
+        QVERIFY(QGuiApplication::platformName() == QLatin1String("wayland"));
+        QQmlApplicationEngine engine;
+        auto* a = createWindow(engine);
+        auto* b = createWindow(engine);
+        QVERIFY(a && b);
+        auto* effects = EffectsForeign::instance;
+        auto* first = effects->forWindow(a);
+        auto* second = effects->forWindow(b);
+        QVERIFY(first != second);
+        QVERIFY(!first->ready() && !second->ready());
+        a->show();
+        QTRY_VERIFY(first->ready());
+        QTRY_COMPARE(a->color().alpha(), 153);
+        auto* wa = SurfaceWatch::get(a);
+        auto* wb = SurfaceWatch::get(b);
+        QVERIFY(wa->surface());
+        QShowEvent start;
+        QHideEvent end;
+        wa->refresh(); // an old reply is in flight when B wants the same key
+        QCoreApplication::sendEvent(b, &start);
+        QVERIFY(!first->ready() && !second->ready());
+        QVERIFY(!wa->surface() && !wb->surface());
+        QCOMPARE(a->color().alpha(), 255);
+        a->resize(413, 267);
+        QCoreApplication::sendEvent(b, &end);
+        QTRY_VERIFY(first->ready());
+        QVERIFY(!second->ready());
+        b->show();
+        QTRY_VERIFY(b->isExposed());
+        QVERIFY(!first->ready() && !second->ready());
+        QCOMPARE(a->color().alpha(), 255);
+        QCOMPARE(b->color().alpha(), 255);
+        // Clear A while ambiguous. Recovery must replay the clear.
+        QVERIFY(a->setProperty("allowGlass", false));
+        b->hide();
+        QTRY_VERIFY(first->ready());
+        QCOMPARE(a->color().alpha(), 255);
+        QVERIFY(a->setProperty("allowGlass", true));
+        QTRY_COMPARE(a->color().alpha(), 153);
+        b->show();
+        QTRY_VERIFY(b->isExposed());
+        a->hide();
+        QTRY_VERIFY(second->ready());
+        QVERIFY(!first->ready() && !wa->surface());
+        QTRY_COMPARE(b->color().alpha(), 153);
+        b->hide();
+        QVERIFY(!second->ready() && !wb->surface());
+    }
+};
+
+int main(int argc, char** argv)
+{
+    QTemporaryDir root;
+    if (!root.isValid()) {
+        return 1;
+    }
+    qputenv("XDG_CONFIG_HOME", root.path().toUtf8());
+    vela::rendering::configureApplication();
+    QGuiApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+    vela::rendering::selectVulkan();
+    WindowTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "windows_test.moc"

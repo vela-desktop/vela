@@ -4,6 +4,8 @@
 #include "controls.h"
 
 #include "iconprovider.h"
+#include "language.h"
+#include "renderingpolicy.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -12,6 +14,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -148,14 +151,67 @@ Appearance* install(QQmlEngine& engine, Appearance::Mode mode)
     // Ensure the application-wide side-button filter is installed even if QML
     // never accesses the Navigation singleton.
     vela::navigation::Buttons::instance();
-    engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
+    if (!engine.imageProvider(QStringLiteral("icon"))) {
+        engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
+    }
     const QString dump = qEnvironmentVariable("VELA_ROUNDED_DUMP");
-    if (!dump.isEmpty() && qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
-        auto* timer = new QTimer(QCoreApplication::instance());
+    static QPointer<QTimer> timer;
+    if (!dump.isEmpty() && !timer && qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
+        timer = new QTimer(QCoreApplication::instance());
         QObject::connect(timer, &QTimer::timeout, timer, [dump] { dumpRounded(dump); });
         timer->start(500);
     }
     return StyleForeign::instance;
+}
+
+Application& Application::start(const QString& catalog, Appearance::Mode mode)
+{
+    static QPointer<Application> process;
+    if (!process) {
+        process = new Application(catalog, mode);
+    } else if (process->m_catalog != catalog || process->m_mode != mode) {
+        qFatal("Vela.Controls requires a single application catalog and appearance mode");
+    }
+    return *process;
+}
+
+Application::Application(const QString& catalog, Appearance::Mode mode)
+    : QObject(QCoreApplication::instance())
+    , m_catalog(catalog)
+    , m_mode(mode)
+{
+    language::install(catalog, [this] {
+        dates::Dates::instance()->refresh();
+        emit languageChanged();
+    });
+}
+
+Appearance* Application::attach(QQmlEngine& engine, const QStringList& iconPaths)
+{
+    Appearance* style = install(engine, m_mode);
+    if (!engine.imageProvider(QStringLiteral("fileicon"))) {
+        engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
+        if (!iconPaths.isEmpty()) {
+            style->setApplicationIconPaths(iconPaths);
+        }
+    }
+    connect(this, &Application::languageChanged, &engine, &QQmlEngine::retranslate, Qt::UniqueConnection);
+    return style;
+}
+
+QQuickWindow* Application::loadWindow(QQmlApplicationEngine& engine, const QString& uri, const QString& component)
+{
+    attach(engine);
+    const auto index = engine.rootObjects().size();
+    engine.loadFromModule(uri, component);
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(index));
+    if (!window || window->isVisible()) {
+        qWarning() << "Expected a hidden root window for" << uri << component;
+        return nullptr;
+    }
+    rendering::requireVulkan(window);
+    EffectsForeign::instance->registerWindow(window);
+    return window;
 }
 
 } // namespace vela::controls

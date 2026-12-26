@@ -533,7 +533,7 @@ Window {
             id: panel
             anchors.fill: parent
             radius: Styles.quickSettings.radius
-            color: Styles.quickSettings.surface
+            color: Theme.panel(root, Styles.quickSettings.surface)
             focus: true
             clip: true
             Keys.onEscapePressed: {

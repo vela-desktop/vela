@@ -25,18 +25,43 @@ struct EffectCallbacks {
     {
         auto* self = static_cast<BackgroundEffects*>(data);
         if (!strcmp(interface, wl_compositor_interface.name)) {
+            self->m_compositorName = name;
             self->m_compositor = static_cast<wl_compositor*>(
                 wl_registry_bind(registry, name, &wl_compositor_interface, std::min(version, 4u)));
+            self->updateAvailability();
         } else if (!strcmp(interface, vela_surface_discovery_v1_interface.name)) {
             self->m_discoveryName = name;
             self->bindDiscovery();
         } else if (!strcmp(interface, ext_background_effect_manager_v1_interface.name)) {
+            self->m_managerName = name;
             self->m_manager = static_cast<ext_background_effect_manager_v1*>(
                 wl_registry_bind(registry, name, &ext_background_effect_manager_v1_interface, 1));
             ext_background_effect_manager_v1_add_listener(self->m_manager, &managerListener, self);
         }
     }
-    static void globalRemove(void*, wl_registry*, uint32_t) { }
+    static void globalRemove(void* data, wl_registry*, uint32_t name)
+    {
+        auto* self = static_cast<BackgroundEffects*>(data);
+        if (name == self->m_discoveryName) {
+            self->m_discoveryName = 0;
+            for (auto* entry : self->m_entries.values()) {
+                if (entry->watch) {
+                    entry->watch->setConnection(nullptr);
+                }
+            }
+            if (self->m_connection.manager) {
+                vela_surface_discovery_v1_destroy(std::exchange(self->m_connection.manager, nullptr));
+            }
+        } else if (name == self->m_managerName) {
+            self->m_managerName = 0;
+            self->m_hasBlur = false;
+            ext_background_effect_manager_v1_destroy(std::exchange(self->m_manager, nullptr));
+        } else if (name == self->m_compositorName) {
+            self->m_compositorName = 0;
+            wl_compositor_destroy(std::exchange(self->m_compositor, nullptr));
+        }
+        self->updateAvailability();
+    }
     static constexpr wl_registry_listener registryListener { global, globalRemove };
 
     static void capabilities(void* data, ext_background_effect_manager_v1*, uint32_t flags)
@@ -73,39 +98,35 @@ void BackgroundEffects::shutdown()
     if (!m_registry) {
         return;
     }
-    for (auto& entry : m_entries) {
-        if (entry.watch) {
-            entry.watch->setManager(nullptr);
+    m_hasBlur = false;
+    updateAvailability();
+    for (auto* entry : m_entries.values()) {
+        if (entry->watch) {
+            entry->watch->setConnection(nullptr);
         }
-        drop(entry);
     }
-    if (m_discovery) {
-        vela_surface_discovery_v1_destroy(m_discovery);
-        m_discovery = nullptr;
+    if (m_connection.manager) {
+        vela_surface_discovery_v1_destroy(std::exchange(m_connection.manager, nullptr));
     }
     if (m_manager) {
-        ext_background_effect_manager_v1_destroy(m_manager);
-        m_manager = nullptr;
+        ext_background_effect_manager_v1_destroy(std::exchange(m_manager, nullptr));
     }
     if (m_compositor) {
-        wl_compositor_destroy(m_compositor);
-        m_compositor = nullptr;
+        wl_compositor_destroy(std::exchange(m_compositor, nullptr));
     }
-    wl_registry_destroy(m_registry);
-    m_registry = nullptr;
+    wl_registry_destroy(std::exchange(m_registry, nullptr));
 }
 
 void BackgroundEffects::bindDiscovery()
 {
-    // Files installs the shared controls but registers no windows.
-    if (!m_discoveryName || m_discovery || m_entries.isEmpty()) {
+    if (!m_discoveryName || m_connection.manager || m_entries.isEmpty() || !m_registry) {
         return;
     }
-    m_discovery = static_cast<vela_surface_discovery_v1*>(
+    m_connection.manager = static_cast<vela_surface_discovery_v1*>(
         wl_registry_bind(m_registry, m_discoveryName, &vela_surface_discovery_v1_interface, 1));
-    for (auto& entry : m_entries) {
-        if (entry.watch) {
-            entry.watch->setManager(m_discovery);
+    for (auto* entry : m_entries.values()) {
+        if (entry->watch) {
+            entry->watch->setConnection(&m_connection);
         }
     }
     updateAvailability();
@@ -113,24 +134,30 @@ void BackgroundEffects::bindDiscovery()
 
 void BackgroundEffects::updateAvailability()
 {
-    const bool blur = m_hasBlur && m_discovery;
+    const bool blur = m_hasBlur && m_connection.manager && m_compositor;
     if (blur != m_blurAvailable) {
         m_blurAvailable = blur;
-        for (auto& entry : m_entries) {
-            apply(entry);
+        for (auto* entry : m_entries.values()) {
+            apply(*entry);
         }
         emit blurAvailableChanged();
     }
 }
 
-BackgroundEffects::Entry& BackgroundEffects::entryFor(QWindow* window)
+WindowEffect* BackgroundEffects::forWindow(QWindow* window)
 {
-    auto& entry = m_entries[window];
-    if (!entry.window) {
-        entry.window = window;
+    if (!window) {
+        return nullptr;
+    }
+    auto*& entry = m_entries[window];
+    if (!entry) {
+        entry = new WindowEffect(this);
+        entry->window = window;
         connect(window, &QObject::destroyed, this, [this, window] {
-            auto entry = m_entries.take(window);
-            drop(entry);
+            auto* old = m_entries.take(window);
+            old->watch = nullptr;
+            drop(*old);
+            old->deleteLater();
         });
     }
     return entry;
@@ -138,26 +165,20 @@ BackgroundEffects::Entry& BackgroundEffects::entryFor(QWindow* window)
 
 void BackgroundEffects::registerWindow(QWindow* window, const QString& scope, std::function<QString()> requestedOutput)
 {
-    auto& entry = entryFor(window);
-    if (entry.watch) {
+    auto* entry = forWindow(window);
+    if (!entry || entry->watch) {
         return;
     }
-    entry.watch = SurfaceWatch::get(window);
-    entry.watch->setRole(scope, std::move(requestedOutput));
-    connect(entry.watch, &SurfaceWatch::lost, this, [this, window] {
-        auto it = m_entries.find(window);
-        if (it != m_entries.end()) {
-            drop(*it);
+    entry->watch = SurfaceWatch::get(window);
+    entry->watch->setRole(scope, std::move(requestedOutput));
+    connect(entry->watch, &SurfaceWatch::lost, entry, [this, entry] { drop(*entry); });
+    connect(entry->watch, &SurfaceWatch::ready, entry, [this, entry](wl_surface* surface) {
+        if (!entry->effect) {
+            apply(*entry, surface);
         }
     });
-    connect(entry.watch, &SurfaceWatch::ready, this, [this, window](wl_surface* surface) {
-        auto& current = m_entries[window];
-        if (!current.effect) {
-            apply(current, surface);
-        }
-    });
-    if (m_discovery) {
-        entry.watch->setManager(m_discovery);
+    if (m_connection.manager) {
+        entry->watch->setConnection(&m_connection);
     } else {
         bindDiscovery();
     }
@@ -189,7 +210,7 @@ void BackgroundEffects::setBlur(QWindow* window, const QVariantList& rects, qrea
     for (const QVariant& value : rects) {
         region += roundedRegion(value.toRectF().toAlignedRect(), radius > 0 ? qRound(radius) : 0);
     }
-    Entry& entry = entryFor(window);
+    auto& entry = *forWindow(window);
     // QML can set the region during construction, before C++ registers
     // the layer. The first announcement will use the latest region.
     if (entry.region != region) {
@@ -198,20 +219,23 @@ void BackgroundEffects::setBlur(QWindow* window, const QVariantList& rects, qrea
     }
 }
 
-void BackgroundEffects::drop(Entry& entry)
+void BackgroundEffects::drop(WindowEffect& entry)
 {
     if (entry.effect) {
         ext_background_effect_surface_v1_destroy(entry.effect);
         entry.effect = nullptr;
+        emit entry.readyChanged();
     }
 }
 
-void BackgroundEffects::apply(Entry& entry, wl_surface* surface)
+void BackgroundEffects::apply(WindowEffect& entry, wl_surface* surface)
 {
-    if (!m_manager || !m_compositor || !entry.window || !entry.watch) {
+    if (!m_blurAvailable || !entry.window || !entry.watch) {
+        drop(entry);
         return;
     }
-    if (!entry.effect) {
+    const bool creating = !entry.effect;
+    if (creating) {
         // The panel may still be outside its window at discovery. Bind
         // now so its first visible region needs no further round trip.
         if (!surface) {
@@ -219,9 +243,6 @@ void BackgroundEffects::apply(Entry& entry, wl_surface* surface)
             return;
         }
         entry.effect = ext_background_effect_manager_v1_get_background_effect(m_manager, surface);
-    }
-    if (!m_blurAvailable) {
-        return;
     }
     if (entry.region.isEmpty()) {
         ext_background_effect_surface_v1_set_blur_region(entry.effect, nullptr);
@@ -236,4 +257,7 @@ void BackgroundEffects::apply(Entry& entry, wl_surface* surface)
     // Double-buffered state: applies from the next commit, which we ask for at
     // once.
     entry.window->requestUpdate();
+    if (creating) {
+        emit entry.readyChanged();
+    }
 }

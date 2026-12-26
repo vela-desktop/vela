@@ -102,8 +102,7 @@ qt_add_qml_module(vela-files
 target_compile_options(vela-files PRIVATE -Wall -Wextra)
 target_link_libraries(vela-files PRIVATE vela-alloc
     vela-files-core
-    vela-controls # Theme, Style (common/)
-    vela-controlsplugin)
+    Vela::Controls)
 
 # The tests (ctest): copies and moves without a UI, with the cases that must
 # never lose data (replace, disk full, type change).

@@ -4,6 +4,7 @@
 """Settings and Files on a live Wayland session."""
 
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ from harness import BUILD, TIME_SCALE, PrivateBus, Session
 FILES = os.path.join(BUILD, "explorer", "vela-files")
 SETTINGS = os.path.join(BUILD, "settings", "vela-settings")
 RECORDER = os.path.join(BUILD, "settings", "vela-customshortcuts-test")
+WINDOWS = os.path.join(BUILD, "common", "vela-windows-test")
 
 
 @unittest.skipUnless(os.path.exists(SETTINGS) and os.path.exists(FILES), "Desktop apps not built")
@@ -32,6 +34,38 @@ class Logout(unittest.TestCase):
                 # Qt may report a failed connection with a nonzero exit code.
                 self.assertGreaterEqual(client.wait(timeout=10 * TIME_SCALE), 0, client.args)
             self.assertEqual(vela.process.wait(timeout=15 * TIME_SCALE), 0)
+
+
+@unittest.skipUnless(os.path.exists(WINDOWS), "Toolkit window tests not built")
+class WindowEffects(unittest.TestCase):
+    def test_multiple_toplevels_revoke_and_restore_blur(self):
+        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", WAYLAND_DEBUG="client")
+            result = subprocess.run([WINDOWS, "discovery"], env=env, timeout=40 * TIME_SCALE,
+                                    capture_output=True, encoding="utf-8", errors="replace")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr[-3500:])
+            # Each association belongs to the same native role until
+            # destroyed. Numeric proxy IDs can be reused after deletion.
+            active = {}
+            bound = 0
+            cleared = False
+            for line in result.stderr.splitlines():
+                create = re.search(r'get_background_effect\(new id ext_background_effect_surface_v1'
+                                   r'([@#]\d+), wl_surface([@#]\d+)\)', line)
+                if create:
+                    self.assertNotIn(create[2], active.values(), line)
+                    active[create[1]] = create[2]
+                    bound += 1
+                request = re.search(r'ext_background_effect_surface_v1([@#]\d+)\.(\w+)\((.*)\)', line)
+                if request:
+                    self.assertIn(request[1], active, line)
+                    if request[2] == "destroy":
+                        del active[request[1]]
+                    if request[2] == "set_blur_region" and "nil" in request[3]:
+                        cleared = True
+            self.assertGreaterEqual(bound, 4)
+            self.assertTrue(cleared)
+            self.assertFalse(active)
 
 
 @unittest.skipUnless(os.path.exists(RECORDER), "Settings tests not built (VELA_BUILD_SHELL=OFF)")

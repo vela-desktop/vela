@@ -15,12 +15,9 @@
 #include "appmodel.h"
 #include "../../common/filetransferrequest.h"
 #include "controls.h"
-#include "dates.h"
 #include "fileops.h"
-#include "language.h"
 #include "filethumbnails.h"
 #include "foldermodel.h"
-#include "iconprovider.h"
 #include "places.h"
 #include "servicemenus.h"
 #include "systemactions.h"
@@ -78,15 +75,12 @@ int main(int argc, char* argv[])
     QGuiApplication app(argc, argv);
     vela::rendering::selectVulkan();
     QGuiApplication::setApplicationName(QStringLiteral("vela-files"));
-    QQmlApplicationEngine* qmlEngine = nullptr;
-    vela::language::install(QStringLiteral("vela-files"), [&qmlEngine] {
+    auto& ui = vela::controls::Application::start(QStringLiteral("vela-files"));
+    const auto translateName = [] {
         QGuiApplication::setApplicationDisplayName(QCoreApplication::translate("Files", "File Explorer"));
-        vela::dates::Dates::instance()->refresh();
-        if (qmlEngine) {
-            qmlEngine->retranslate();
-        }
-    });
-    QGuiApplication::setApplicationDisplayName(QCoreApplication::translate("Files", "File Explorer"));
+    };
+    translateName();
+    QObject::connect(&ui, &vela::controls::Application::languageChanged, &app, translateName);
     QGuiApplication::setOrganizationName(QStringLiteral("Vela"));
     QGuiApplication::setDesktopFileName(QStringLiteral("vela-files"));
     QGuiApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("system-file-manager")));
@@ -157,12 +151,8 @@ int main(int argc, char* argv[])
     ServiceMenus serviceMenus;
 
     QQmlApplicationEngine engine;
-    qmlEngine = &engine;
-    // Theme and Style (the apps' mode, the accent and Mica from the shell;
-    // icons from the matching theme, breeze or breeze-dark): Vela.Controls.
-    Appearance* style = vela::controls::install(engine, Appearance::Mode::Apps);
+    Appearance* style = ui.attach(engine, apps.applicationIconPaths());
     QObject::connect(&apps, &AppModel::applicationIconPathsChanged, style, &Appearance::setApplicationIconPaths);
-    engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
     engine.addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
     QQmlContext* context = engine.rootContext();
     context->setContextProperty(QStringLiteral("Apps"), &apps);
@@ -175,9 +165,7 @@ int main(int argc, char* argv[])
         QStringLiteral("StartLocation"), startLocations.first().toMap().value(QStringLiteral("location")));
     context->setContextProperty(
         QStringLiteral("StartSelection"), startLocations.first().toMap().value(QStringLiteral("select")));
-    engine.loadFromModule("Vela.Files", "Main");
-    auto* window =
-        engine.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    auto* window = ui.loadWindow(engine, QStringLiteral("Vela.Files"), QStringLiteral("Main"));
     if (!window) {
         if (transferMode) {
             vela::files::notifyTransferStartupFailure(
@@ -208,16 +196,15 @@ int main(int argc, char* argv[])
         });
     }
 
-    vela::rendering::requireVulkan(window);
     QObject::connect(
-        window, &QQuickWindow::frameSwapped, &app,
+        window, &QQuickWindow::frameSwapped, window,
         [&, timing] {
             if (timing) {
                 std::fprintf(stderr, "vela-files: first frame %.0f ms after main, %.0f ms after process start\n",
                     double(sinceMain.nsecsElapsed()) / 1e6, sinceProcessStart());
             }
             // What the first frame doesn't need.
-            QTimer::singleShot(0, &app, [&apps, style] {
+            QTimer::singleShot(0, window, [&apps, style] {
                 apps.reload();
                 style->watchAndReload();
             });

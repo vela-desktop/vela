@@ -15,6 +15,9 @@
 
 #include <QQmlEngine>
 
+class QQmlApplicationEngine;
+class QQuickWindow;
+
 namespace vela::controls {
 
 // Mode::Shell for system UI (the shell, the polkit dialog), Mode::Apps for
@@ -23,6 +26,27 @@ namespace vela::controls {
 // Rendering is configured explicitly by each Vela UI app, not by linking
 // the controls library.
 Appearance* install(QQmlEngine& engine, Appearance::Mode mode);
+
+// Process ownership is separate from the engines, which may be replaced
+// without interrupting the language watcher or the application's models.
+class Application final : public QObject {
+    Q_OBJECT
+
+public:
+    static Application& start(const QString& catalog, Appearance::Mode mode = Appearance::Mode::Apps);
+    Appearance* attach(QQmlEngine& engine, const QStringList& iconPaths = {});
+    // Load one hidden root and install its Vulkan check and effect watch.
+    // The owner connects any startup work, then calls show().
+    QQuickWindow* loadWindow(QQmlApplicationEngine& engine, const QString& uri, const QString& component);
+
+signals:
+    void languageChanged();
+
+private:
+    Application(const QString& catalog, Appearance::Mode mode);
+    QString m_catalog;
+    Appearance::Mode m_mode;
+};
 
 } // namespace vela::controls
 

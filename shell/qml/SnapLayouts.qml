@@ -143,7 +143,7 @@ Window {
             id: panel
             anchors.fill: parent
             radius: Theme.radiusOverlay
-            color: Theme.popup
+            color: Theme.panel(root, Theme.popup)
             border.width: 1
             border.color: Theme.stroke
 

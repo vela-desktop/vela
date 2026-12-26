@@ -20,11 +20,9 @@
 #include "brightness.h"
 #include "controls.h"
 #include "customshortcuts.h"
-#include "dates.h"
 #include "datetime.h"
 #include "defaultapps.h"
 #include "displays.h"
-#include "iconprovider.h"
 #include "keyboardlayouts.h"
 #include "keyboardpreview.h"
 #include "language.h"
@@ -51,7 +49,6 @@
 #include <QTimer>
 #include <QtQml/QQmlExtensionPlugin>
 
-#include <memory>
 
 Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
 Q_IMPORT_QML_PLUGIN(Vela_Bluetooth_UiPlugin)
@@ -132,19 +129,12 @@ int main(int argc, char* argv[])
     QGuiApplication app(argc, argv);
     vela::rendering::selectVulkan();
     QGuiApplication::setApplicationName(QStringLiteral("vela-settings"));
-    QQmlApplicationEngine* qmlEngine = nullptr;
-    KeyboardLayouts* keyboardLayouts = nullptr;
-    vela::language::install(QStringLiteral("vela-settings"), [&qmlEngine, &keyboardLayouts] {
+    auto& ui = vela::controls::Application::start(QStringLiteral("vela-settings"));
+    const auto translateName = [] {
         QGuiApplication::setApplicationDisplayName(QCoreApplication::translate("Settings", "Settings"));
-        if (keyboardLayouts) {
-            keyboardLayouts->setLanguage(vela::language::effective());
-        }
-        vela::dates::Dates::instance()->refresh();
-        if (qmlEngine) {
-            qmlEngine->retranslate();
-        }
-    });
-    QGuiApplication::setApplicationDisplayName(QCoreApplication::translate("Settings", "Settings"));
+    };
+    translateName();
+    QObject::connect(&ui, &vela::controls::Application::languageChanged, &app, translateName);
     QGuiApplication::setOrganizationName(QStringLiteral("Vela"));
     QGuiApplication::setDesktopFileName(QStringLiteral("vela-settings"));
     QGuiApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("preferences-system")));
@@ -222,7 +212,8 @@ int main(int argc, char* argv[])
     // Apps installed or removed: their names and icons.
     QObject::connect(&apps, &AppModel::catalogRevisionChanged, &shortcuts, &CustomShortcuts::refreshItems);
     layouts.setLanguage(vela::language::effective());
-    keyboardLayouts = &layouts;
+    QObject::connect(&ui, &vela::controls::Application::languageChanged, &layouts,
+        [&layouts] { layouts.setLanguage(vela::language::effective()); });
     KeyboardPreview preview; // Keyboard > Layouts: a layout tried before it is added
     SystemStatus status(&bluetooth);
     Brightness brightness;
@@ -231,17 +222,13 @@ int main(int argc, char* argv[])
     SettingsPages catalog; // the pages and the search index, shared with Start
 
     QQmlApplicationEngine engine;
-    qmlEngine = &engine;
-    // Theme, Button, TextBox and Style (the apps' mode, accent, Mica, icons):
-    // Vela.Controls.
-    Appearance* style = vela::controls::install(engine, Appearance::Mode::Apps);
+    Appearance* style = ui.attach(engine, apps.applicationIconPaths());
     QObject::connect(&apps, &AppModel::applicationIconPathsChanged, style, &Appearance::setApplicationIconPaths);
     style->watch();
     // The distribution's logo may be in the icon theme only: look again now
     // that it is set, and when it changes with the mode.
     preferences.refreshStartIcon();
     QObject::connect(style, &Appearance::changed, &preferences, &Preferences::refreshStartIcon);
-    engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
     QQmlContext* context = engine.rootContext();
     context->setContextProperty(QStringLiteral("Router"), &router);
     context->setContextProperty(QStringLiteral("Catalog"), &catalog);
@@ -264,25 +251,14 @@ int main(int argc, char* argv[])
     context->setContextProperty(QStringLiteral("Preview"), &preview);
     context->setContextProperty(QStringLiteral("Status"), &status);
     context->setContextProperty(QStringLiteral("Brightness"), &brightness);
-    engine.loadFromModule("Vela.Settings", "Main");
-    if (engine.rootObjects().isEmpty()) {
+    auto* window = ui.loadWindow(engine, QStringLiteral("Vela.Settings"), QStringLiteral("Main"));
+    if (!window) {
         return 1;
     }
-    // Attach external theme/KDE directory watchers after the first frame is
-    // presented so they never delay startup.
-    if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst())) {
-        vela::rendering::requireVulkan(window);
-        EffectsForeign::instance->registerWindow(window);
-        auto connection = std::make_shared<QMetaObject::Connection>();
-        *connection = QObject::connect(
-            window, &QQuickWindow::frameSwapped, &preferences,
-            [&preferences, connection] {
-                QObject::disconnect(*connection);
-                preferences.startWatching();
-            },
-            Qt::QueuedConnection);
-        window->show();
-    }
+    // External directory watchers must not delay the first frame.
+    QObject::connect(window, &QQuickWindow::frameSwapped, &preferences, &Preferences::startWatching,
+        Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+    window->show();
     QTimer::singleShot(100, &preferences, &Preferences::startWatching);
     return app.exec();
 }

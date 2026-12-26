@@ -3,22 +3,46 @@
 
 #pragma once
 
+#include "surfacewatch.h"
+
 #include <QHash>
 #include <QObject>
 #include <QPointer>
+#include <QQmlEngine>
 #include <QRegion>
 #include <QVariantList>
 #include <QWindow>
 
 #include <functional>
 
-class SurfaceWatch;
-struct vela_surface_discovery_v1;
 struct wl_surface;
 struct wl_registry;
 struct wl_compositor;
 struct ext_background_effect_manager_v1;
 struct ext_background_effect_surface_v1;
+
+// The state of one showing. A binding follows this object across loss,
+// reshow and recovery without waking windows whose state did not change.
+class WindowEffect : public QObject {
+    Q_OBJECT
+    QML_ANONYMOUS
+    Q_PROPERTY(bool ready READ ready NOTIFY readyChanged)
+
+public:
+    using QObject::QObject;
+    bool ready() const { return effect != nullptr; }
+
+signals:
+    void readyChanged();
+
+private:
+    friend class BackgroundEffects;
+    friend struct EffectCallbacks;
+    QPointer<QWindow> window;
+    QRegion region;
+    ext_background_effect_surface_v1* effect = nullptr;
+    SurfaceWatch* watch = nullptr;
+};
 
 // The blur behind the shell's panels (taskbar, Start menu, menus,
 // notifications, Alt+Tab), asked of the compositor with the standard
@@ -27,8 +51,8 @@ struct ext_background_effect_surface_v1;
 // corners stay rounded.
 //
 // From QML: Effects.setBlur(window, [Qt.rect(...), ...]) whenever the area
-// changes; Effects.blurAvailable tells whether the compositor can do it (if
-// not, panels go back to opaque).
+// changes. Effects.blurAvailable describes the compositor. Use the window's
+// own Effects.forWindow(window).ready before drawing translucent panels.
 class BackgroundEffects : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool blurAvailable READ blurAvailable NOTIFY blurAvailableChanged)
@@ -40,6 +64,7 @@ public:
     // Register before showing. A layer reads its requested output on each
     // show. An empty scope selects the app's single xdg_toplevel.
     void registerWindow(QWindow* window, const QString& scope = {}, std::function<QString()> requestedOutput = {});
+    Q_INVOKABLE WindowEffect* forWindow(QWindow* window);
     bool blurAvailable() const { return m_blurAvailable; }
     // Rectangles in window coordinates; empty list: no blur. radius: their
     // corners are rounded (a floating taskbar's pills): the pixels the curve
@@ -52,25 +77,20 @@ signals:
 
 private:
     friend struct EffectCallbacks;
-    struct Entry {
-        QPointer<QWindow> window;
-        QRegion region;
-        ext_background_effect_surface_v1* effect = nullptr;
-        SurfaceWatch* watch = nullptr;
-    };
-    Entry& entryFor(QWindow* window);
     void bindDiscovery();
     void updateAvailability();
-    void apply(Entry& entry, wl_surface* surface = nullptr);
-    void drop(Entry& entry);
+    void apply(WindowEffect& entry, wl_surface* surface = nullptr);
+    void drop(WindowEffect& entry);
     void shutdown();
 
     uint32_t m_discoveryName = 0;
-    vela_surface_discovery_v1* m_discovery = nullptr;
+    SurfaceWatch::Connection m_connection;
+    uint32_t m_managerName = 0;
+    uint32_t m_compositorName = 0;
     bool m_hasBlur = false;
     wl_registry* m_registry = nullptr;
     wl_compositor* m_compositor = nullptr;
     ext_background_effect_manager_v1* m_manager = nullptr;
     bool m_blurAvailable = false;
-    QHash<QWindow*, Entry> m_entries;
+    QHash<QWindow*, WindowEffect*> m_entries;
 };

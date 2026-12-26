@@ -9,20 +9,18 @@ import Vela.Controls
 
 // Explorer's window: tabs at the top (Ctrl+T, Ctrl+W, middle click on a
 // folder), the open tab below. Menus, dialogs and copy progress live here too.
-Window {
+AppWindow {
     id: root
     width: 1180
     height: 720
     minimumWidth: 640
     minimumHeight: 420
     visible: false // main.cpp installs the scene graph check before showing the window
-    // Opaque even with a see-through theme (Window Glass): as in Lowell137's
-    // fork, and Qt draws the half-transparent toolbar (disabled buttons,
-    // dividers) washed out over a see-through window.
-    color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 1)
+    // Keep the translucent toolbar over an opaque background even with
+    // Window Glass. Its fine dividers otherwise lose contrast.
+    allowGlass: false
     title: current ? current.title + qsTr(" - File Explorer") : qsTr("File Explorer")
 
-    onActiveChanged: Theme.windowActive = active
     onClosing: close => {
         if (Ops.activeJobCount > 0) {
             close.accepted = false
