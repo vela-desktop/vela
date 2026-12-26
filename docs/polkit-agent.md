@@ -238,9 +238,11 @@ is on screen.
     lid, or a monitor that disconnects when it turns off), the same dialog shows again on an output that is left, or on
     the first one to come back. The request stays open and what was typed
     stays in the field.
-    Until it is back the keyboard goes to the window that had it before the
-    dialog: a few keys typed in that instant, or all of them while there is no
-    output, end up there.
+    Until it is back the keyboard goes to nobody and the shortcuts stay off
+    (`vela_focus_modal_hold`): the keys of a password must not reach the window
+    underneath. What is typed meanwhile is lost. The keyboard returns to the
+    windows if the prompt ends, or if it has had an output for 2 seconds and
+    didn't show the dialog. While there is no output there is no limit.
 - **Animation.** The veils fade in, and the dialog fades in and grows
   slightly, using the shell's curves and durations. Both fade out on `done`,
   `cancel` or "No", and the process exits only once the fade is over.
@@ -435,8 +437,8 @@ None of them uses polkitd or PAM.
   Alt+Tab) and back on afterwards, a keyboard Move ended by the dialog and
   refused under it, dialog under the pointer and veils on the other outputs,
   the dialog's output unplugged or disabled with another one left, or unplugged
-  with none, Vulkan whatever Qt's default is, and a clean exit without an answer
-  when the compositor crashes.
+  with none, and no window getting keys until it is back, Vulkan whatever Qt's
+  default is, and a clean exit without an answer when the compositor crashes.
 - **Whole agent (functional, `test_polkit.py`).** The compositor starts the
   real `vela-polkit-agent` (`VELA_POLKIT_AGENT`), which registers with
   `fake_polkitd.py` on a private bus given as `DBUS_SYSTEM_BUS_ADDRESS`.

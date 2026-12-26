@@ -133,6 +133,7 @@ static void handle_layout_change(struct wl_listener *listener, void *data)
     vela_output_manager_update(server);
     vela_lock_update_layout(server->lock);
     vela_views_check_outputs_later(server);
+    vela_focus_modal_outputs_changed(server);
     if (server->lid_closed) {
         vela_output_manager_schedule_lid_update(server);
     }
@@ -532,6 +533,7 @@ void vela_server_destroy(struct vela_server *server)
         wl_event_source_remove(server->start_preview_timer);
         server->start_preview_timer = NULL;
     }
+    vela_focus_modal_finish(server);
     vela_bluetooth_finish();
     // We are shutting down: the shell and the agent going away must not be
     // relaunched.
