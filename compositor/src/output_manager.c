@@ -1161,6 +1161,10 @@ void vela_test_output_command(struct vela_server *server, const char *arguments)
         const int width = add.width;
         const int height = add.height;
         const double hz = add.hz;
+        if (add.name[0] && vela_output_named(server, add.name)) {
+            wlr_log(WLR_ERROR, "test-output: name already in use: %s", add.name);
+            return;
+        }
         snprintf(server->test_output_name, sizeof(server->test_output_name), "%s", add.name);
         struct wlr_output *wlr = wlr_headless_add_output(headless, (unsigned)width, (unsigned)height);
         server->test_output_name[0] = '\0';

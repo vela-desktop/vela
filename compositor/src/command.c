@@ -98,7 +98,7 @@ struct vela_commands {
     char path[108];
     struct wl_list clients;
     int client_count;
-    // test-output, test-power, test-shell and test-title-line-box: only in a
+    // Output, power, shell, title, touch and pen fixtures: only in a
     // headless session
     // started with VELA_TEST_COMMANDS=1 (the functional tests).
     bool test_commands;

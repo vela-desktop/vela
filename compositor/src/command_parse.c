@@ -494,7 +494,9 @@ bool vela_command_parse_test_output_add(const char *arguments, struct vela_test_
     }
     char extra[2];
     int fields = sscanf(rest, " %63s %1s", out->name, extra);
-    return fields <= 1; // EOF (-1), nothing, or a name alone
+    // Reserve the backend's generated names for unnamed outputs, including
+    // ones plugged in later in the same session.
+    return fields <= 1 && strncmp(out->name, "HEADLESS-", 9) != 0;
 }
 
 static bool test_input_number(const char *text, double min, double max, double *out)

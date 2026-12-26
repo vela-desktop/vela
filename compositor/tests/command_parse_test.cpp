@@ -197,7 +197,7 @@ TEST(CommandParse, TestOutputAdd)
     EXPECT_STREQ(add.name, "eDP-1");
     for (const char *bad : { "add 0x720", "add 1280x-1", "add 1280", "remove 1280x720", "add 1280x720@",
              "add 1280x720@0", "add 1280x720@nan", "add 1280x720@5000", "add 1280x720@60Hz", "add 1280x720x3",
-             "add 1280x720 eDP-1 extra" }) {
+             "add 1280x720 eDP-1 extra", "add 1280x720 HEADLESS-3" }) {
         EXPECT_FALSE(vela_command_parse_test_output_add(bad, &add)) << bad;
     }
     EXPECT_FALSE(vela_command_parse_test_output_add(nullptr, &add));

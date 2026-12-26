@@ -851,6 +851,14 @@ class Touch(unittest.TestCase):
         self.assertEqual((state.window(window)["x"], state.window(window)["y"]), (x, y))
         self.assert_app_saw_no_more_of_the_finger(log)
 
+    def test_named_test_output_must_be_unique(self):
+        self.vela.command("test-output add 1280x720 eDP-1")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a named panel")
+        self.vela.command("test-output add 640x480 eDP-1")
+        self.vela.command("test-output add 800x600")
+        state = self.vela.wait_for(lambda s: any(o["w"] == 800 for o in s["outputs"]), what="an unnamed output")
+        self.assertEqual([o["name"] for o in state["outputs"]].count("eDP-1"), 1)
+
     def test_builtin_device_goes_to_the_builtin_panel(self):
         window, log = self.pattern("--log-pointer")
         self.vela.command("test-output add 1280x720 eDP-1")
