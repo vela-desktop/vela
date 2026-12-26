@@ -10,6 +10,7 @@
 #include "accessibleprobe.h"
 #include "controls.h"
 #include "iconprovider.h"
+#include "inputmethod.h"
 #include "look.h"
 #include "quicktest.h"
 #include "sheet.h"
@@ -38,6 +39,7 @@ int main(int argc, char** argv)
 {
     qmlRegisterType<vela::test::Look>("Vela.Test", 1, 0, "TestLook");
     qmlRegisterType<vela::test::Sheet>("Vela.Test", 1, 0, "TestSheet");
+    qmlRegisterType<vela::test::InputMethod>("Vela.Test", 1, 0, "TestInputMethod");
     vela::test::AccessibleProbe::install();
     Setup setup;
     return vela::test::quickTestMain(argc, argv, "controls", QUICK_TEST_SOURCE_DIR, &setup);

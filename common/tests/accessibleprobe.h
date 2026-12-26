@@ -14,6 +14,7 @@
 #include <QAccessible>
 #include <QCoreApplication>
 #include <QInputMethodEvent>
+#include <QInputMethodQueryEvent>
 #include <QObject>
 #include <QQmlEngine>
 #include <QVariantMap>
@@ -84,6 +85,27 @@ public:
         }
         action->doAction(QAccessibleActionInterface::toggleAction());
         return true;
+    }
+
+    Q_INVOKABLE bool privateInput(QObject* editor) const
+    {
+        if (!editor) {
+            return false;
+        }
+        QInputMethodQueryEvent event(
+            Qt::ImQueryInput | Qt::ImHints | Qt::ImAbsolutePosition | Qt::ImTextBeforeCursor | Qt::ImTextAfterCursor);
+        QCoreApplication::sendEvent(editor, &event);
+        for (const auto query :
+            { Qt::ImTextBeforeCursor, Qt::ImTextAfterCursor, Qt::ImSurroundingText, Qt::ImCurrentSelection }) {
+            if (!event.value(query).toString().isEmpty()) {
+                return false;
+            }
+        }
+        const int hints = event.value(Qt::ImHints).toInt();
+        const int required = int(Qt::ImhHiddenText | Qt::ImhNoPredictiveText | Qt::ImhSensitiveData);
+        return (hints & required) == required && !event.value(Qt::ImCursorPosition).toInt()
+            && !event.value(Qt::ImAnchorPosition).toInt() && !event.value(Qt::ImAbsolutePosition).toInt()
+            && event.value(Qt::ImCursorRectangle).toRectF().height() > 0;
     }
 
     /** Deliver synthetic composition without an input method service. */

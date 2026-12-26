@@ -62,6 +62,7 @@ Item {
         function test_switchNetwork() {
             verify(AccessibleProbe.state(a.item).protectedText)
             verify(AccessibleProbe.conceals(a.item, "x"))
+            verify(AccessibleProbe.privateInput(a.item))
             verify(a.item.inputMethodHints & Qt.ImhNoPredictiveText)
             compare(a.item.passwordMaskDelay, 0)
             AccessibleProbe.compose(a.item, "test")

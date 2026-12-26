@@ -36,6 +36,7 @@ C.TextField {
     // this field owns it. For a fresh edit history, retire the field
     // afterwards (ReplyField), even if it is already empty.
     passwordMaskDelay: 0
+    InputPrivacy.concealed: password
     function discardInput() {
         if (activeFocus && inputMethodComposing)
             Qt.inputMethod.reset()

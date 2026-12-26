@@ -54,6 +54,7 @@ Item {
             compare(state.description, Request.promptText)
             verify(state.protectedText)
             verify(AccessibleProbe.conceals(field, "sample"))
+            verify(AccessibleProbe.privateInput(field))
             const hints = Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
             compare(field.inputMethodHints & hints, hints)
             clipboard.text = "marker"

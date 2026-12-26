@@ -3,6 +3,7 @@
 
 pragma ComponentBehavior: Bound
 import QtQuick
+import Vela.Controls
 
 Loader {
     id: key
@@ -21,6 +22,7 @@ Loader {
         verticalAlignment: TextInput.AlignVCenter
         echoMode: TextInput.Password
         passwordMaskDelay: 0
+        InputPrivacy.concealed: true
         inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
         Accessible.name: key.prompt
         Accessible.description: key.prompt

@@ -580,6 +580,15 @@ per accepted prompt. Clear both the text and any uncommitted composition
 on retry, identity or echo-mode change, cancellation and completion.
 Verify that a new plain-text prompt cannot reveal the previous answer.
 
+[TextBox](../common/controls/TextBox.qml) and the Wi-Fi editor use
+[InputPrivacy](../common/src/inputprivacy.cpp) on concealed fields.
+For a batched input-method event, keep the geometry and editor state,
+report a hidden, sensitive, non-predictive purpose and give positions
+relative to an empty editing context. The input method still delivers
+composition and commits. Never rely on the QML hints property alone.
+[Qt Quick 6.12.1](https://github.com/qt/qtdeclarative/blob/v6.12.1/src/quick/items/qquicktextinput.cpp#L1118-L1127)
+adjusts the hints it supplies for the password echo mode.
+
 Use [ReplyField](../common/controls/ReplyField.qml) for successive
 questions. Call `reset(concealed)` even when the previous input looks
 empty. The [prompt tests](../polkit/tests/prompt/tst_prompt.qml)
@@ -611,8 +620,12 @@ The compositor moves the window to expose the caret. Avoid compensating
 twice. Test docked and floating layouts. A physical key hides a keyboard
 opened automatically after a touch or pen press. A keyboard opened by
 hand stays open. Check a protected prompt with no key previews or history.
-Use fakes for these contracts until the corresponding input work lands
-and report real-device integration separately.
+The [input-method tests](../common/tests/tst_inputmethod.qml) use
+a mock docked and floating keyboard and real Qt queries. They move
+the offscreen window, scroll, transfer focus, scale the form to 125%
+and 150% and exercise touch and pen events followed by a physical key.
+The keyboard policy is simulated. Real-device integration, compositor
+placement and key previews need verification with the input work.
 
 ### The reference application
 
