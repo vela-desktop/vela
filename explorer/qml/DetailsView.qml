@@ -343,7 +343,7 @@ Item {
                     required property int index
                     x: view.columnX(index + 1) + 8
                     width: view.columnWidth(modelData.key) - 16
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenter: row.verticalCenter
                     text: modelData.key === 1 ? row.modifiedText : modelData.key === 2 ? row.type
                         : modelData.key === 3 ? row.sizeText
                         : view.tab.isTrash ? row.originalLocation : row.location

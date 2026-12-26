@@ -200,7 +200,7 @@ Item {
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     visible: peek.kind === "folder" && !!peek.result
-                    text: peek.result
+                    text: peek.kind === "folder" && peek.result && Number.isInteger(peek.result.items)
                         ? (peek.result.sizeText
                             ? qsTr("%n item(s), %1", "", peek.result.items).arg(peek.result.sizeText)
                             : qsTr("%n item(s)", "", peek.result.items))
