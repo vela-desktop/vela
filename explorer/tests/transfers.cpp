@@ -10,6 +10,7 @@
 #include "appmodel.h"
 #include "../../common/filetransferrequest.h"
 #include "fileops.h"
+#include "permanentremoval.h"
 #include "systemactions.h"
 #include "../src/transferlocks.h"
 
@@ -80,6 +81,8 @@ struct TransferFault {
     std::shared_ptr<const std::atomic_bool> scanStop;
     std::unique_ptr<SyncGate> gate;
     std::unique_ptr<SyncGate> cleanup;
+    std::function<void(const char*)> beforeClaim;
+    std::function<bool(const char*)> beforeUnlink;
     std::function<void(const char*, const char*, unsigned)> afterRename;
     std::function<bool()> onSync;
     std::function<int(int)> beforeDataSync;
@@ -193,7 +196,7 @@ extern "C" int __real_statx(int fd, const char* path, int flags, unsigned mask, 
 extern "C" int __wrap_statx(int fd, const char* path, int flags, unsigned mask, struct statx* info)
 {
     const int result = __real_statx(fd, path, flags, mask, info);
-    if (result == 0 && transferFault().bindMount == path) {
+    if (result == 0 && !transferFault().bindMount.isEmpty() && transferFault().bindMount == path) {
         info->stx_attributes |= STATX_ATTR_MOUNT_ROOT;
         info->stx_attributes_mask |= STATX_ATTR_MOUNT_ROOT;
     }
@@ -228,6 +231,10 @@ extern "C" int __wrap_lstat64(const char* path, struct stat64* st)
 extern "C" int __wrap_unlinkat(int fd, const char* name, int flags)
 {
     auto& fault = transferFault();
+    if (fault.beforeUnlink && !fault.beforeUnlink(name)) {
+        errno = EACCES;
+        return -1;
+    }
     const int result = __real_unlinkat(fd, name, flags);
     if (result == 0 && fault.cleanup && ++fault.cleanup->arrivals == 1) {
         fault.cleanup->waiting.release();
@@ -297,6 +304,9 @@ extern "C" int __wrap_syncfs(int fd)
 extern "C" int __wrap_renameat2(int oldfd, const char* from, int newfd, const char* to, unsigned int flags)
 {
     auto& state = transferFault();
+    if (state.beforeClaim && oldfd != AT_FDCWD && newfd != AT_FDCWD && flags == RENAME_NOREPLACE) {
+        state.beforeClaim(from);
+    }
     if (state.crossMountTemp && !state.inserted && newfd != AT_FDCWD && flags == RENAME_NOREPLACE) {
         state.firstTemp = QByteArray(from);
         state.inserted = true;
@@ -419,6 +429,15 @@ class Transfers : public QObject {
             }
         }
         return {};
+    }
+
+    static QVariant planFor(const QStringList& paths)
+    {
+        vela::files::removal::Plan plan;
+        for (const QString& path : paths) {
+            plan.targets.append({ path, vela::files::removal::identify(path) });
+        }
+        return QVariant::fromValue(plan);
     }
 
 private slots:
@@ -2790,6 +2809,285 @@ private slots:
         QCOMPARE(read(path("a/photo - Copy.jpg")), QByteArray("x"));
     }
 
+    void changedBeforeConfirmation()
+    {
+        const auto target = path("report");
+        write(target, "listed");
+        const auto plan = planFor({ target });
+        QVERIFY(QFile::rename(target, path("saved")));
+        write(target, "keep");
+        m_ops->deletePermanently(plan);
+        m_ops->deletePermanently(plan); // repeated confirmation
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        const auto jobs = m_ops->jobs();
+        QCOMPARE(jobs.size(), 1);
+        const auto results = m_ops->deletionResults(jobs.first().toMap().value("id").toInt());
+        QCOMPARE(results.size(), 1);
+        QCOMPARE(results.first().toMap().value("status").toString(), QStringLiteral("changed"));
+        QCOMPARE(read(target), QByteArray("keep"));
+        QCOMPARE(read(path("saved")), QByteArray("listed"));
+    }
+
+    void confirmationWhileTransfersBusy()
+    {
+        const auto gate = std::make_shared<SyncGate>();
+        const int workers = m_ops->m_transferPool.maxThreadCount();
+        for (int i = 0; i < workers; ++i) {
+            m_ops->m_transferPool.start([gate] {
+                gate->waiting.release();
+                if (!gate->resume.tryAcquire(1, 15000)) {
+                    gate->timedOut = true;
+                }
+            });
+        }
+        const auto resume = qScopeGuard([&] { gate->resume.release(workers); });
+        QVERIFY(gate->waiting.tryAcquire(workers, 5000));
+        const auto first = path("stale");
+        const auto second = path("valid");
+        write(first, "one");
+        write(second, "two");
+        const auto stale = planFor({ first });
+        const auto valid = planFor({ second });
+        QVERIFY(QFile::rename(first, path("original")));
+        write(first, "replaced");
+        m_ops->deletePermanently(stale);
+        m_ops->deletePermanently(valid);
+        QVERIFY(m_ops->m_metadataPool.waitForDone(5000));
+        const auto jobs = m_ops->jobs();
+        QCOMPARE(jobs.size(), 2);
+        const int staleId = jobs.first().toMap().value("id").toInt();
+        QTRY_COMPARE(m_ops->deletionResults(staleId).size(), 1);
+        QCOMPARE(m_ops->deletionResults(staleId).first().toMap().value("status").toString(), "changed");
+        QCOMPARE(m_ops->activeJobCount(), 1);
+        QVERIFY(QFile::rename(second, path("original2")));
+        write(second, "different");
+        gate->resume.release(workers);
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(!gate->timedOut);
+        QCOMPARE(read(first), QByteArray("replaced"));
+        QCOMPARE(read(second), QByteArray("different"));
+        const int validId = jobs.last().toMap().value("id").toInt();
+        QCOMPARE(m_ops->deletionResults(validId).first().toMap().value("status").toString(), "changed");
+    }
+
+    void permanentDeletionRace_data()
+    {
+        QTest::addColumn<QString>("phase");
+        for (const char* phase : { "before-claim", "between-items", "cancel", "rollback-collision", "unchanged" }) {
+            QTest::newRow(phase) << QString::fromLatin1(phase);
+        }
+    }
+
+    void permanentDeletionRace()
+    {
+        QFETCH(QString, phase);
+        const auto first = path("first");
+        const auto second = path("second");
+        write(first, "one");
+        write(second, "two");
+        const bool between = phase == "between-items" || phase == "cancel";
+        (between ? fault.cleanup : fault.gate) = std::make_unique<SyncGate>();
+        if (!between) {
+            fault.beforeClaim = [this](const char* name) {
+                if (QByteArrayView(name) == "first" && ++fault.gate->arrivals == 1) {
+                    fault.gate->waiting.release();
+                    if (!fault.gate->resume.tryAcquire(1, 10000)) {
+                        fault.gate->timedOut = true;
+                    }
+                }
+            };
+        }
+        if (phase == "rollback-collision") {
+            fault.afterRename = [this, first](const char* from, const char*, unsigned) {
+                if (QByteArrayView(from) == "first" && !fault.inserted) {
+                    fault.inserted = createConcurrentFile(QFile::encodeName(first));
+                }
+            };
+        }
+        SyncGate& pause = *(between ? fault.cleanup : fault.gate);
+        const auto unblock = qScopeGuard([&] { pause.resume.release(); });
+        m_ops->deletePermanently(planFor({ first, second }));
+        const auto id = m_ops->jobs().last().toMap().value("id").toInt();
+        QTRY_VERIFY(pause.waiting.available() > 0);
+        if (phase == "cancel") {
+            m_ops->cancelJob(id);
+        } else if (phase != "unchanged") {
+            const QString target = between ? second : first;
+            QVERIFY(QFile::rename(target, path("old")));
+            write(target, "replaced");
+        }
+        pause.resume.release();
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(!pause.timedOut);
+        const auto results = m_ops->deletionResults(id);
+        QCOMPARE(results.size(), 2);
+        const auto status = [&](int i) { return results.at(i).toMap().value("status").toString(); };
+        if (between) {
+            QVERIFY(!QFileInfo::exists(first));
+            QCOMPARE(status(0), QStringLiteral("deleted"));
+            if (phase == "cancel") {
+                QCOMPARE(read(second), QByteArray("two"));
+                QCOMPARE(status(1), QStringLiteral("cancelled"));
+            } else {
+                QCOMPARE(read(second), QByteArray("replaced"));
+                QCOMPARE(status(1), QStringLiteral("changed"));
+            }
+        } else {
+            QVERIFY(!QFileInfo::exists(second));
+            QCOMPARE(status(1), QStringLiteral("deleted"));
+            if (phase == "rollback-collision") {
+                QCOMPARE(read(first), QByteArray("concurrent"));
+                QCOMPARE(status(0), QStringLiteral("kept"));
+                const auto folder = results.first().toMap().value("recovery").toString();
+                QVERIFY(vela::files::removal::recoveryFolders().contains(folder));
+                QCOMPARE(read(folder + "/files/first"), QByteArray("replaced"));
+            } else if (phase == "unchanged") {
+                QVERIFY(!QFileInfo::exists(first));
+                QCOMPARE(status(0), QStringLiteral("deleted"));
+                QCOMPARE(pause.arrivals.load(), 1);
+            } else {
+                QCOMPARE(read(first), QByteArray("replaced"));
+                QCOMPARE(status(0), QStringLiteral("changed"));
+            }
+        }
+    }
+
+    void permanentDeletionHandlesLinksAndNestedSelection()
+    {
+        write(path("outside/keep"), "outside");
+        write(path("folder/one"), "data");
+        QVERIFY(QFile::link(path("outside"), path("folder/link")));
+        QVERIFY(QFile::link(path("not-there"), path("dangling")));
+        QCOMPARE(
+            ::link(QFile::encodeName(path("folder/one")).constData(), QFile::encodeName(path("hardlink")).constData()),
+            0);
+        m_ops->deletePermanently(planFor({ path("folder/one"), path("folder"), path("hardlink"), path("dangling") }));
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        const auto job = m_ops->jobs().last().toMap();
+        const auto results = m_ops->deletionResults(job.value("id").toInt());
+        QCOMPARE(results.size(), 4);
+        for (const auto& result : results) {
+            QCOMPARE(result.toMap().value("status").toString(), QStringLiteral("deleted"));
+        }
+        QVERIFY(!QFileInfo::exists(path("folder")));
+        QVERIFY(!QFileInfo::exists(path("hardlink")));
+        QVERIFY(!QFileInfo(path("dangling")).isSymLink());
+        QCOMPARE(read(path("outside/keep")), QByteArray("outside"));
+    }
+
+    void replacedNestedSelection()
+    {
+        using namespace vela::files::removal;
+        const QString root = path("Z-match");
+        const QString inner = root + "/sub/A-match";
+        write(inner + "/original", "original");
+        const auto plan = planFor({ inner, root }).value<Plan>();
+        std::atomic_bool stop { false };
+        bool replaced = false;
+        const auto results = execute(confirm(plan, stop), {}, stop, [&](qsizetype, const QString& name) {
+            if (!replaced && name == "Z-match") {
+                QVERIFY(QDir().rename(inner, path("elsewhere")));
+                write(inner + "/new", "replacement");
+                replaced = true;
+            }
+        });
+        QVERIFY(replaced);
+        QCOMPARE(read(inner + "/new"), QByteArray("replacement"));
+        QCOMPARE(results.at(0).status, Status::Changed);
+        QCOMPARE(results.at(1).status, Status::Changed);
+    }
+
+    void permanentDeletionChecksParent()
+    {
+        write(path("a/file"), "keep");
+        QVERIFY(QDir().mkpath(path("b")));
+        QCOMPARE(
+            ::link(QFile::encodeName(path("a/file")).constData(), QFile::encodeName(path("b/file")).constData()), 0);
+        QVERIFY(QFile::link(path("a"), path("current")));
+        const auto plan = planFor({ path("current/file") });
+        QVERIFY(QFile::remove(path("current")));
+        QVERIFY(QFile::link(path("b"), path("current")));
+        m_ops->deletePermanently(plan);
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QCOMPARE(read(path("a/file")), QByteArray("keep"));
+        QCOMPARE(read(path("b/file")), QByteArray("keep"));
+    }
+
+    void permanentDeletionConcurrentSave()
+    {
+        write(path("folder/file"), "original");
+        write(path("new"), "keep");
+        // Like a process whose current directory remains inside the staged folder.
+        const int folder = ::open(QFile::encodeName(path("folder")).constData(), O_DIRECTORY | O_PATH | O_CLOEXEC);
+        QVERIFY(folder >= 0);
+        const auto cleanup = qScopeGuard([&] { ::close(folder); });
+        auto save = [this, folder](const char* name) {
+            if (!fault.inserted && QByteArrayView(name) == "file") {
+                fault.inserted =
+                    __real_renameat2(AT_FDCWD, QFile::encodeName(path("new")).constData(), folder, name, 0) == 0;
+            }
+        };
+        fault.beforeClaim = save;
+        fault.beforeUnlink = [save](const char* name) {
+            save(name);
+            return true;
+        };
+        m_ops->deletePermanently(planFor({ path("folder"), path("folder/file") }));
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(fault.inserted);
+        QCOMPARE(read(path("folder/file")), QByteArray("keep"));
+    }
+
+    void permanentDeletionRefusesNestedMount()
+    {
+        write(path("folder/bound/keep"), "keep");
+        fault.bindMount = "bound";
+        m_ops->deletePermanently(planFor({ path("folder") }));
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QCOMPARE(read(path("folder/bound/keep")), QByteArray("keep"));
+        QVERIFY(!m_ops->jobs().last().toMap().value("error").toString().isEmpty());
+    }
+
+    void permanentDeletionCancelInsideTree()
+    {
+        write(path("folder/one"), "one");
+        write(path("folder/two"), "two");
+        fault.cleanup = std::make_unique<SyncGate>();
+        const auto resume = qScopeGuard([&] { fault.cleanup->resume.release(); });
+        m_ops->deletePermanently(planFor({ path("folder"), path("folder/one"), path("folder/two") }));
+        const auto id = m_ops->jobs().last().toMap().value("id").toInt();
+        QTRY_VERIFY(fault.cleanup->waiting.available() > 0);
+        m_ops->cancelJob(id);
+        fault.cleanup->resume.release();
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QCOMPARE(QDir(path("folder")).entryList(QDir::Files).size(), 1);
+        const auto results = m_ops->deletionResults(id);
+        QCOMPARE(results.size(), 3);
+        QCOMPARE(results.first().toMap().value("status").toString(), QStringLiteral("partial"));
+        for (const auto& entry : results.mid(1)) {
+            const auto row = entry.toMap();
+            const auto expected = QFileInfo::exists(row.value("path").toString()) ? "cancelled" : "deleted";
+            QCOMPARE(row.value("status").toString(), QString::fromLatin1(expected));
+        }
+    }
+
+    void interruptedRemovalCanBeFound()
+    {
+        write(path("interrupted"), "intact");
+        QProcess child;
+        child.start(QCoreApplication::applicationFilePath(), { "--interrupt-removal", path("interrupted") });
+        QVERIFY(child.waitForFinished(10000));
+        QCOMPARE(child.exitCode(), 71);
+        const auto folders = vela::files::removal::recoveryFolders();
+        const auto found = std::find_if(folders.cbegin(), folders.cend(),
+            [this](const QString& name) { return QFileInfo(name).absolutePath() == m_dir->path(); });
+        QVERIFY(found != folders.cend());
+        QCOMPARE(read(*found + "/files/interrupted"), QByteArray("intact"));
+        QVERIFY(!QFileInfo::exists(path("interrupted")));
+        QVERIFY(QFile::rename(*found + "/files/interrupted", path("recovered")));
+        QVERIFY(!vela::files::removal::recoveryFolders().contains(*found));
+    }
+
     void nestedTrashFileHasNoTopLevelRecord()
     {
         const auto previous = qgetenv("XDG_DATA_HOME");
@@ -2810,15 +3108,43 @@ private slots:
         write(record, metadata);
         QCOMPARE(m_ops->originalLocation(top), QStringLiteral("/original/report.txt"));
         const QString nestedLocation = m_ops->originalLocation(nested);
-        m_ops->deletePermanently({ nested });
+        m_ops->deletePermanently(planFor({ nested }));
         QTRY_VERIFY(!QFileInfo::exists(nested) && m_ops->activeJobCount() == 0);
         QCOMPARE(read(top), QByteArray("keep"));
         QCOMPARE(read(record), metadata);
         QVERIFY(nestedLocation.isEmpty());
 
-        m_ops->deletePermanently({ top });
+        m_ops->deletePermanently(planFor({ top }));
         QTRY_VERIFY(!QFileInfo::exists(top) && m_ops->activeJobCount() == 0);
         QVERIFY(!QFileInfo::exists(record));
+    }
+
+    void deletionWithRemainingRecord()
+    {
+        const auto previous = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] {
+            if (previous.isNull()) {
+                qunsetenv("XDG_DATA_HOME");
+            } else {
+                qputenv("XDG_DATA_HOME", previous);
+            }
+        });
+        qputenv("XDG_DATA_HOME", m_dir->path().toUtf8());
+        const QString file = path("Trash/files/name");
+        write(file, "data");
+        write(path("Trash/info/name.trashinfo"), "record");
+        fault.beforeUnlink = [](const char* name) { return QByteArrayView(name) != "name.trashinfo"; };
+        m_ops->deletePermanently(planFor({ file }));
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(!QFileInfo::exists(file));
+        const auto job = m_ops->jobs().last().toMap();
+        const auto row = m_ops->deletionResults(job.value("id").toInt()).first().toMap();
+        QCOMPARE(row.value("status").toString(), QStringLiteral("record"));
+        QCOMPARE(job.value("done").toInt(), 1);
+        QVERIFY(!job.value("error").toString().isEmpty());
+        const auto folder = row.value("recovery").toString();
+        QVERIFY(vela::files::removal::recoveryFolders().contains(folder));
+        QCOMPARE(read(folder + "/info/name.trashinfo"), QByteArray("record"));
     }
 
     void emptyTrashRemovesFilesAndMetadata()
@@ -3341,7 +3667,7 @@ private slots:
         QTRY_VERIFY(QFileInfo::exists(createdFile) && !QFileInfo::exists(trashedPath));
 
         // Async deletePermanently.
-        m_ops->deletePermanently({ createdFile });
+        m_ops->deletePermanently(planFor({ createdFile }));
         QTRY_VERIFY(!QFileInfo::exists(createdFile) && m_ops->activeJobCount() == 0);
 
         if (prevData.isEmpty()) {
@@ -3404,6 +3730,20 @@ int main(int argc, char* argv[])
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
+    if (argc == 3 && QByteArray(argv[1]) == "--interrupt-removal") {
+        using namespace vela::files::removal;
+        const QString path = QString::fromLocal8Bit(argv[2]);
+        Plan plan;
+        plan.targets.append({ path, identify(path) });
+        transferFault().afterRename = [](const char* from, const char*, unsigned) {
+            if (QByteArrayView(from) == "interrupted") {
+                ::_exit(71);
+            }
+        };
+        std::atomic_bool stop { false };
+        execute(confirm(plan, stop), QString(), stop, [](qsizetype, const QString&) {});
+        return 2;
+    }
     if (argc == 3 && QByteArray(argv[1]) == "--transfer-lock-child") {
         vela::files::DeviceLocks lock;
         if (!lock.acquire({ QString::fromLocal8Bit(argv[2]) }, vela::files::DeviceLocks::Mode::Shared)) {

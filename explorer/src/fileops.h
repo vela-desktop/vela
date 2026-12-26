@@ -80,7 +80,9 @@ public:
     Q_INVOKABLE QString rename(const QString& path, const QString& newName);
 
     Q_INVOKABLE void trash(const QStringList& paths);
-    Q_INVOKABLE void deletePermanently(const QStringList& paths);
+    Q_INVOKABLE void deletePermanently(const QVariant& plan);
+    Q_INVOKABLE QVariantList deletionResults(int id) const;
+    void checkInterruptedDeletions();
     Q_INVOKABLE void emptyTrash();
     Q_INVOKABLE void restoreFromTrash(const QStringList& paths); // files in …/Trash/files
     Q_INVOKABLE QString originalLocation(const QString& trashedPath) const;
@@ -150,6 +152,7 @@ signals:
     // select or rename the result of its most recent request.
     void created(const QString& path, bool rename, const QString& request);
     void failed(const QString& message);
+    void interruptedDeletions(const QStringList& folders);
 
 private:
     friend class Transfers;

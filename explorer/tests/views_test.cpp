@@ -17,6 +17,7 @@
 #include <QCoreApplication>
 #include <QQuickWindow>
 #include <QTest>
+#include <QSaveFile>
 #include <QTranslator>
 #include <QDir>
 #include <QEvent>
@@ -173,7 +174,32 @@ public:
     Q_INVOKABLE bool isLink(const QString&) const { return false; }
     Q_INVOKABLE bool isArchive(const QString&) const { return false; }
     Q_INVOKABLE void open(const QStringList& paths) { emit asked(QStringLiteral("open"), paths); }
-    Q_INVOKABLE void deletePermanently(const QStringList& paths) { emit asked(QStringLiteral("delete"), paths); }
+    Q_INVOKABLE bool replaceFixture()
+    {
+        QSaveFile replacement(folder + QStringLiteral("/file-007.txt"));
+        return replacement.open(QIODevice::WriteOnly) && replacement.commit();
+    }
+    Q_INVOKABLE QVariantList deletionResults(int) const
+    {
+        const auto recovery = folder + QStringLiteral("/../disposable");
+        return { QVariantMap { { QStringLiteral("status"), QStringLiteral("deleted") },
+                     { QStringLiteral("path"), QStringLiteral("<b>plain text</b>") } },
+            QVariantMap { { QStringLiteral("status"), QStringLiteral("kept") },
+                { QStringLiteral("path"), QStringLiteral("second") }, { QStringLiteral("recovery"), recovery } } };
+    }
+    Q_INVOKABLE void deletePermanently(const QVariant& value)
+    {
+        const auto plan = value.value<vela::files::removal::Plan>();
+        QStringList paths;
+        std::atomic_bool stop { false };
+        const auto confirmed = vela::files::removal::confirm(plan, stop);
+        for (const auto& entry : confirmed.accepted) {
+            paths.append(entry.target.path);
+        }
+        if (!paths.isEmpty()) {
+            emit asked(QStringLiteral("delete"), paths);
+        }
+    }
     int lastCancelled() const { return m_lastCancelled; }
     int previewRequests() const { return m_previewRequests; }
     Q_INVOKABLE void resetPreviewRequests()
@@ -234,6 +260,7 @@ signals:
     void resolved(const QString& answer);
     void undoChanged();
     void failed(const QString& message);
+    void interruptedDeletions(const QStringList& folders);
     void asked(const QString& operation, const QStringList& paths);
     void clipboardChanged();
     void created(const QString& path, bool rename, const QString& request); // a test makes a file

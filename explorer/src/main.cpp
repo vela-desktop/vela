@@ -211,7 +211,8 @@ int main(int argc, char* argv[])
                     double(sinceMain.nsecsElapsed()) / 1e6, sinceProcessStart());
             }
             // What the first frame doesn't need.
-            QTimer::singleShot(0, window, [&apps, style] {
+            QTimer::singleShot(0, window, [&apps, style, &ops] {
+                ops.checkInterruptedDeletions();
                 apps.reload();
                 style->watchAndReload();
             });

@@ -56,12 +56,13 @@ QString folderIcon(const QString& path)
     return icons.value(path, QStringLiteral("folder"));
 }
 
-FolderModel::Entry describe(const QFileInfo& info, bool inTrash)
+FolderModel::Entry describe(const QFileInfo& info, bool inTrash, const vela::files::removal::Object& parent)
 {
     const QMimeDatabase mimes;
     FolderModel::Entry e;
     e.name = info.fileName();
     e.path = info.absoluteFilePath();
+    e.identity = vela::files::removal::identify(e.path, parent);
     if (inTrash) {
         const QString original = trashOriginalLocation(e.path);
         if (!original.isEmpty()) {
@@ -327,13 +328,14 @@ void FolderModel::start(bool refresh)
         };
         const QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System | QDir::Hidden;
         if (search.isEmpty()) {
+            const auto directory = vela::files::removal::directoryObject(path);
             QDirIterator it(path, filters);
             while (it.hasNext()) {
                 if (counter->load() != generation) {
                     return;
                 }
                 it.next();
-                batch.append(describe(it.fileInfo(), inTrash));
+                batch.append(describe(it.fileInfo(), inTrash, directory));
                 // A normal folder arrives in one batch; a huge one shows up at
                 // once in pieces.
                 if (sinceFlush.elapsed() > (first ? 60 : 150)) {
@@ -363,7 +365,8 @@ void FolderModel::start(bool refresh)
                     }
                 }
                 if (wildcard ? pattern.match(name).hasMatch() : name.contains(search, Qt::CaseInsensitive)) {
-                    batch.append(describe(it.fileInfo(), inTrash));
+                    batch.append(describe(
+                        it.fileInfo(), inTrash, vela::files::removal::directoryObject(it.fileInfo().absolutePath())));
                     ++found;
                 }
                 if (!batch.isEmpty() && sinceFlush.elapsed() > 150) {
@@ -616,8 +619,14 @@ void FolderModel::merge(QList<Entry> fresh)
             removeAt(row);
             continue;
         }
-        const bool changed = it->size != old.size || it->modified != old.modified || it->type != old.type
-            || it->isDir != old.isDir;
+        // Never transfer a selection (or an inline rename) to a new
+        // directory entry with the old name, even at the same size/mtime.
+        if (!it->identity.sameEntry(old.identity) && m_selected.contains(row)) {
+            removeAt(row);
+            continue;
+        }
+        const bool changed = it->identity != old.identity || it->size != old.size || it->modified != old.modified
+            || it->type != old.type || it->isDir != old.isDir;
         if (changed) {
             // With sorting by date or size it may need to move.
             if (m_sortColumn != 0 || it->isDir != old.isDir) {
@@ -861,6 +870,31 @@ void FolderModel::invertSelection()
         all.insert(row);
     }
     emitSelection(all);
+}
+
+QVariant FolderModel::deletionPlan(const QStringList& paths) const
+{
+    // Capture what was listed, never what happens to be there at click time.
+    // Unknown paths stay in the report but cannot pass confirmation.
+    QHash<QString, vela::files::removal::Identity> wanted;
+    wanted.reserve(paths.size());
+    for (const auto& path : paths) {
+        wanted.insert(path, {});
+    }
+    for (const auto& item : m_items) {
+        auto it = wanted.find(item.path);
+        if (it != wanted.end()) {
+            *it = item.identity;
+        }
+    }
+    vela::files::removal::Plan plan;
+    plan.targets.reserve(wanted.size());
+    for (const auto& path : paths) {
+        if (wanted.contains(path)) {
+            plan.targets.append({ path, wanted.take(path) });
+        }
+    }
+    return QVariant::fromValue(plan);
 }
 
 // Requests may finish out of order or after a tab has been replaced.

@@ -1,0 +1,83 @@
+// SPDX-FileCopyrightText: 2026 Brando Giuffrida
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <QList>
+#include <QMetaType>
+#include <QString>
+#include <QStringList>
+
+#include <atomic>
+#include <functional>
+#include <memory>
+
+namespace vela::files::removal {
+
+// Keep the directory entry, including a symlink itself. A JavaScript number
+// cannot represent the full inode or the nanosecond timestamps exactly.
+struct Object {
+    quint64 device = 0;
+    quint64 inode = 0;
+    quint64 birth = 0;
+    bool operator==(const Object&) const = default;
+};
+
+struct Identity {
+    Object item;
+    Object parent;
+    quint64 change = 0;
+
+    bool valid() const { return item.inode != 0 && parent.inode != 0; }
+    bool operator==(const Identity&) const = default;
+    bool sameEntry(const Identity& other) const
+    {
+        return *this == other || (valid() && item.birth && item == other.item && parent == other.parent);
+    }
+};
+
+struct Target {
+    QString path;
+    Identity identity;
+};
+
+struct Plan {
+    QList<Target> targets;
+    std::shared_ptr<std::atomic_bool> claimed = std::make_shared<std::atomic_bool>(false);
+};
+
+enum class Status { Deleted, Changed, Failed, Partial, Cancelled, Kept, RecordKept };
+
+struct Result {
+    QString path;
+    Status status;
+    QString recovery;
+};
+
+// Enumeration, confirmation checks and removal run outside the GUI thread.
+Object directoryObject(const QString& path);
+Identity identify(const QString& path, const Object& parent);
+Identity identify(const QString& path);
+
+struct Confirmed {
+    struct Entry {
+        Target target;
+        qsizetype row;
+        qsizetype root;
+    };
+    QList<Entry> accepted;
+    QList<Result> results;
+};
+
+Confirmed confirm(const Plan& plan, const std::atomic_bool& stop);
+using Progress = std::function<void(qsizetype, const QString&)>;
+QList<Result> execute(
+    Confirmed confirmed, const QString& trashBase, const std::atomic_bool& stop, const Progress& progress);
+
+// An interrupted job never authorizes another deletion. Offer the user the
+// surviving folder and its original contents on the next launch.
+QStringList recoveryFolders();
+
+} // namespace vela::files::removal
+
+Q_DECLARE_METATYPE(vela::files::removal::Plan)

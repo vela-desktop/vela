@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- File Explorer checks the selected items again before permanently deleting
+  them. It reports each outcome and offers to review files left behind by
+  interrupted deletions.
+
 - Deleting a file inside a folder in the Recycle Bin now preserves the
   restore information of a separate item with the same name.
 

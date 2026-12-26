@@ -28,6 +28,8 @@ add_library(vela-files-core OBJECT
     src/fileops.h
     src/foldermodel.cpp
     src/foldermodel.h
+    src/permanentremoval.cpp
+    src/permanentremoval.h
     src/peek.cpp
     src/peek.h
     src/places.cpp
@@ -78,6 +80,7 @@ set(FILES_QML_FILES
     qml/ThisPcPage.qml
     qml/StatusBar.qml
     qml/ProgressPanel.qml
+    qml/DeletionReport.qml
     qml/ToolButton.qml
     qml/FileIcon.qml
     qml/RenameField.qml

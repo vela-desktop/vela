@@ -3,6 +3,7 @@
 
 #include "processlaunch.h"
 #include "fileops.h"
+#include "permanentremoval.h"
 #include "../../common/executablefile.h"
 
 #include "appmodel.h"
@@ -738,6 +739,7 @@ struct FileOps::Job {
     int id = 0;
     QString title;
     QString doneTitle; // when the transfer is over
+    QVariantList deletionResults;
     qint64 done = 0;
     qint64 total = 0;
     QString current;
@@ -886,6 +888,7 @@ QVariantMap FileOps::jobAsMap(const Job& job) const
         { QStringLiteral("total"), double(job.total) },
         { QStringLiteral("current"), job.current },
         { QStringLiteral("finished"), job.finished },
+        { QStringLiteral("hasResults"), !job.deletionResults.isEmpty() },
         { QStringLiteral("error"), job.error },
     };
 }
@@ -2551,73 +2554,145 @@ void FileOps::trash(const QStringList& paths)
     emit undoChanged();
 }
 
-void FileOps::deletePermanently(const QStringList& paths)
+void FileOps::checkInterruptedDeletions()
 {
-    if (paths.isEmpty()) {
+    QPointer<FileOps> self(this);
+    m_metadataPool.start([self] {
+        const auto folders = vela::files::removal::recoveryFolders();
+        if (!folders.isEmpty()) {
+            QMetaObject::invokeMethod(qApp, [self, folders] {
+                if (self) {
+                    emit self->interruptedDeletions(folders);
+                }
+            });
+        }
+    });
+}
+
+QVariantList FileOps::deletionResults(int id) const
+{
+    for (const auto& job : m_jobs) {
+        if (job->id == id) {
+            return job->deletionResults;
+        }
+    }
+    return {};
+}
+
+namespace {
+
+struct DeletionReport {
+    QVariantList rows;
+    qsizetype completed;
+    QString error;
+};
+
+DeletionReport deletionReport(const QList<vela::files::removal::Result>& results, bool cancelled)
+{
+    using vela::files::removal::Status;
+    const auto count = results.size();
+    QVariantList rows;
+    rows.reserve(results.size());
+    qsizetype completed = 0;
+    bool warning = false;
+    for (const auto& item : results) {
+        const char* status = "failed";
+        switch (item.status) {
+        case Status::RecordKept:
+            status = "record";
+            warning = true;
+            ++completed;
+            break;
+        case Status::Deleted:
+            status = "deleted";
+            ++completed;
+            break;
+        case Status::Changed: status = "changed"; break;
+        case Status::Partial: status = "partial"; break;
+        case Status::Cancelled:
+            status = "cancelled";
+            cancelled = true;
+            break;
+        case Status::Kept: status = "kept"; break;
+        case Status::Failed: break;
+        }
+        rows.append(QVariantMap { { QStringLiteral("path"), item.path },
+            { QStringLiteral("status"), QString::fromLatin1(status) }, { QStringLiteral("recovery"), item.recovery } });
+    }
+    QString error;
+    if (completed != count || warning) {
+        error = (cancelled ? QCoreApplication::translate("Files", "Deletion cancelled. Deleted %1 of %2.")
+                           : QCoreApplication::translate("Files", "Deleted %1 of %2. Check the results."))
+                    .arg(completed)
+                    .arg(count);
+    }
+    return { std::move(rows), completed, std::move(error) };
+}
+
+} // namespace
+
+void FileOps::deletePermanently(const QVariant& value)
+{
+    using namespace vela::files::removal;
+    const auto plan = value.value<Plan>();
+    if (plan.targets.isEmpty() || !plan.claimed || plan.claimed->exchange(true)) {
         return;
     }
-    const int count = int(paths.size());
+    QStringList paths;
+    paths.reserve(plan.targets.size());
+    for (const Target& target : plan.targets) {
+        paths.append(target.path);
+    }
+    const auto count = paths.size();
     const QString items = count == 1 ? QCoreApplication::translate("Files", "1 item")
                                      : QCoreApplication::translate("Files", "%1 items").arg(count);
     auto job = createJob(QCoreApplication::translate("Files", "Deleting %1").arg(items),
         QCoreApplication::translate("Files", "Deleted %1").arg(items), paths);
-    const QString trashBase = trashDir();
     QPointer<FileOps> self(this);
-    auto post = [self, id = job->id](qint64 done, qint64 total, QString current, bool finished, QString error) {
-        QMetaObject::invokeMethod(
-            qApp,
-            [=] {
-                if (self) {
-                    self->updateJob(id, done, total, current, finished, error);
-                }
-            },
-            Qt::QueuedConnection);
-    };
-    m_transferPool.start([self, job, paths, trashBase, post] {
-        const qint64 total = paths.size();
-        qint64 done = 0;
-        QStringList failures;
-        for (const QString& path : paths) {
-            if (job->cancelled) {
-                break;
-            }
-            const QFileInfo info(path);
-            post(done, total, info.fileName(), false, QString());
-            const bool ok = info.isDir() && !info.isSymLink() ? QDir(path).removeRecursively() : QFile::remove(path);
-            if (!ok) {
-                failures.append(info.fileName());
-            } else if (info.absolutePath() == trashBase + QStringLiteral("/files") && !entryExists(path)) {
-                // From the Recycle Bin: its info record goes too.
-                QFile::remove(trashBase + QStringLiteral("/info/") + info.fileName() + QStringLiteral(".trashinfo"));
-            }
-            ++done;
-        }
-        const bool cancelled = job->cancelled;
-        QString error;
-        if (!failures.isEmpty()) {
-            error = failures.size() == 1
-                ? QCoreApplication::translate("Files", "Couldn't delete \"%1\".").arg(failures.first())
-                : QCoreApplication::translate("Files", "Couldn't delete %1 items.").arg(failures.size());
-        } else if (cancelled) {
-            error = QCoreApplication::translate("Files", "Canceled");
-        }
-        const bool ok = error.isEmpty();
-        post(ok ? total : done, total, QString(), true, error);
-        QMetaObject::invokeMethod(
-            qApp,
-            [self, id = job->id, ok] {
+    // Confirmation runs independently of transfers. Refused targets get
+    // a report row but are never submitted for removal, even on a busy disk.
+    m_metadataPool.start([self, job, plan, count, trashBase = trashDir()] {
+        auto check = confirm(plan, job->cancelled);
+        const bool canDelete = !check.accepted.isEmpty();
+        auto finish = [self, job, count, trashBase, check = std::move(check)]() mutable {
+            QElapsedTimer posted;
+            const auto results =
+                execute(std::move(check), trashBase, job->cancelled, [&](qsizetype done, const QString& current) {
+                    if (posted.isValid() && posted.elapsed() < 80) {
+                        return;
+                    }
+                    posted.start();
+                    QMetaObject::invokeMethod(qApp, [self, id = job->id, done, count, current] {
+                        if (self) {
+                            self->updateJob(id, done, count, current, false, {});
+                        }
+                    });
+                });
+            const auto report = deletionReport(results, job->cancelled);
+            QMetaObject::invokeMethod(qApp, [self, job, report, count] {
                 if (!self) {
                     return;
                 }
-                if (ok) {
-                    QTimer::singleShot(1500, self, [self, id] {
+                job->deletionResults = report.rows;
+                self->updateJob(job->id, report.completed, count, {}, true, report.error);
+                if (report.error.isEmpty()) {
+                    QTimer::singleShot(5000, self, [self, id = job->id] {
                         if (self) {
                             self->dismissJob(id);
                         }
                     });
                 }
-            },
-            Qt::QueuedConnection);
+            });
+        };
+        if (!canDelete) {
+            finish();
+            return;
+        }
+        QMetaObject::invokeMethod(qApp, [self, finish = std::move(finish)]() mutable {
+            if (self) {
+                self->m_transferPool.start(std::move(finish));
+            }
+        });
     });
 }
 

@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "permanentremoval.h"
+
 #include <QAbstractListModel>
 #include <QDateTime>
 #include <QCollator>
@@ -61,6 +63,7 @@ public:
         QString name;
         QString path;
         QString originalLocation;
+        vela::files::removal::Identity identity;
         bool isDir = false;
         bool isLink = false;
         bool hidden = false;
@@ -94,6 +97,7 @@ public:
     Q_INVOKABLE void reload();
     QString directoryId() const { return m_directoryId; }
     Q_INVOKABLE bool matchesDirectory(const QString& path, const QString& id) const;
+    Q_INVOKABLE QVariant deletionPlan(const QStringList& paths) const;
     Q_INVOKABLE QString expectArrival();
     Q_INVOKABLE void cancelArrival();
     Q_INVOKABLE void receiveArrival(const QString& path, bool rename, const QString& request, bool active);

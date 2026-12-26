@@ -358,9 +358,42 @@ AppWindow {
     ProgressPanel {
         anchors { right: parent.right; bottom: parent.bottom; margins: 16; bottomMargin: 40 }
         z: 50
+        onShowDeletionResults: id => {
+            report.entries = Ops.deletionResults(id)
+            report.open()
+        }
     }
 
     // --- dialogs ---
+    DeletionReport {
+        id: report
+        fallbackFocus: root.current ? root.current.focusTarget : null
+        onShowFolder: folder => root.newTab(folder, "")
+    }
+
+    property var recovered: []
+    function offerRecovery() {
+        if (!inputBlocked && recovered.length > 0)
+            recovery.open()
+    }
+    onInputBlockedChanged: if (!inputBlocked) Qt.callLater(offerRecovery)
+
+    Dialog {
+        id: recovery
+        objectName: "interruptedDeletion"
+        fallbackFocus: root.current ? root.current.focusTarget : null
+        title: qsTr("An earlier deletion was interrupted")
+        text: qsTr("Review the remaining items before moving or deleting them.")
+        buttons: [{ text: qsTr("Review"), accent: true, value: "review" },
+                  { text: qsTr("Later"), value: "cancel" }]
+        onChosen: value => {
+            const folders = root.recovered
+            root.recovered = []
+            if (value === "review")
+                folders.forEach(folder => root.newTab(folder, ""))
+        }
+    }
+
     Dialog {
         fallbackFocus: root.current ? root.current.focusTarget : null
         id: activeTransfersDialog
@@ -384,6 +417,10 @@ AppWindow {
     Connections {
         target: Ops
         function onFailed(message) { root.showError(message) }
+        function onInterruptedDeletions(folders) {
+            root.recovered = folders
+            root.offerRecovery()
+        }
         function onConflict(count, firstName, directory) {
             conflictDialog.title = qsTr("Replace or skip files")
             conflictDialog.text = count === 1

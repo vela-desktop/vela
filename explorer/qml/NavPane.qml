@@ -14,6 +14,7 @@ Flickable {
     property string current // the open location, to highlight it
     signal navigate(string location)
     signal openInNewTab(string location)
+    signal emptyTrashRequested()
     signal openVolume(string volume) // an unmounted drive: mounted and opened
     signal openVolumeInNewTab(string volume)
     signal contextMenu(var entries, real x, real y)
@@ -136,7 +137,7 @@ Flickable {
         }
         if (loc === Places.trash) {
             entries.push({ separator: true })
-            entries.push({ get text() { return qsTr("&Empty Recycle Bin") }, icon: "trash-empty", action: () => Ops.emptyTrash() })
+            entries.push({ get text() { return qsTr("&Empty Recycle Bin") }, icon: "trash-empty", action: () => pane.emptyTrashRequested() })
         }
         return entries
     }

@@ -263,13 +263,18 @@ Item {
         focusView()
     }
     function deleteSelection(permanent) { deleteItems(folder.selectedPaths(), permanent) }
-    function deleteItems(paths, permanent) {
+    function deleteItems(paths, permanent, captured) {
         if (paths.length === 0 || (!writable && !isTrash)) return
         if (permanent || isTrash) {
             const title = paths.length === 1
                 ? qsTr("Permanently delete \"%1\"?").arg(Places.displayName(paths[0]))
                 : qsTr("Permanently delete these %n item(s)?", "", paths.length)
-            win.confirm(title, qsTr("This can't be undone."), qsTr("Delete"), () => Ops.deletePermanently(paths))
+            const plan = captured || folder.deletionPlan(paths)
+            const owner = page
+            win.confirm(title, qsTr("This can't be undone."), qsTr("Delete"), () => {
+                if (owner && owner.win && (!owner.win.tabs || owner.win.tabs.includes(owner)))
+                    Ops.deletePermanently(plan)
+            })
         } else {
             Ops.trash(paths)
         }
@@ -363,11 +368,12 @@ Item {
     }
     function itemEntries(paths) {
         if (isTrash) {
+            const removal = folder.deletionPlan(paths)
             return [
                 { get text() { return qsTr("&Restore") }, icon: "edit-undo", action: () => Ops.restoreFromTrash(paths) },
                 { separator: true },
                 { get text() { return qsTr("Cu&t") }, icon: "edit-cut", enabled: false },
-                { get text() { return qsTr("&Delete permanently") }, icon: "edit-delete", get shortcut() { return qsTr("Del") }, action: () => page.deleteItems(paths, true) },
+                { get text() { return qsTr("&Delete permanently") }, icon: "edit-delete", get shortcut() { return qsTr("Del") }, action: () => page.deleteItems(paths, true, removal) },
                 { separator: true },
                 { key: "file.properties", get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties(paths) }
             ]
@@ -584,6 +590,7 @@ Item {
             current: page.location
             onNavigate: location => page.navigate(location)
             onOpenInNewTab: location => page.openInNewTab(location)
+            onEmptyTrashRequested: page.askEmptyTrash()
             onOpenVolume: volume => page.openVolume(volume)
             onOpenVolumeInNewTab: volume => page.openVolumeInNewTab(volume)
             onContextMenu: (entries, x, y) => page.openMenu(entries, x, y)

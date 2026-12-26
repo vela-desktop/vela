@@ -497,6 +497,14 @@
         <source>File transfer did not start</source>
         <translation>Impossibile avviare il trasferimento</translation>
     </message>
+    <message>
+        <source>Deleted %1 of %2. Check the results.</source>
+        <translation>Eliminati %1 elementi su %2. Controlla i risultati.</translation>
+    </message>
+    <message>
+        <source>Deletion cancelled. Deleted %1 of %2.</source>
+        <translation>Eliminazione annullata. Eliminati %1 elementi su %2.</translation>
+    </message>
 </context>
 <context>
     <name>HomePage</name>
@@ -649,6 +657,22 @@
     <message>
         <source>Keep both</source>
         <translation>Mantieni entrambi</translation>
+    </message>
+    <message>
+        <source>An earlier deletion was interrupted</source>
+        <translation>Una precedente eliminazione è stata interrotta</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Più tardi</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>Controlla</translation>
+    </message>
+    <message>
+        <source>Review the remaining items before moving or deleting them.</source>
+        <translation>Controlla gli elementi rimasti prima di spostarli o eliminarli.</translation>
     </message>
 </context>
 <context>
@@ -816,6 +840,10 @@
     <message>
         <source>%1% complete</source>
         <translation>%1% completato</translation>
+    </message>
+    <message>
+        <source>Deletion results</source>
+        <translation>Risultati dell’eliminazione</translation>
     </message>
 </context>
 <context>
@@ -1283,6 +1311,49 @@
     <message>
         <source>P&amp;roperties</source>
         <translation>P&amp;roprietà</translation>
+    </message>
+</context>
+<context>
+    <name>DeletionReport</name>
+    <message>
+        <source>Cancelled</source>
+        <translation>Annullato</translation>
+    </message>
+    <message>
+        <source>Changed or could not be verified</source>
+        <translation>Modificato o impossibile da verificare</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Chiudi</translation>
+    </message>
+    <message>
+        <source>Could not delete</source>
+        <translation>Impossibile eliminare</translation>
+    </message>
+    <message>
+        <source>Deleted</source>
+        <translation>Eliminato</translation>
+    </message>
+    <message>
+        <source>Deletion results</source>
+        <translation>Risultati dell’eliminazione</translation>
+    </message>
+    <message>
+        <source>Partly deleted</source>
+        <translation>Eliminato in parte</translation>
+    </message>
+    <message>
+        <source>Remaining items kept in %1</source>
+        <translation>Elementi rimanenti conservati in %1</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>Controlla</translation>
+    </message>
+    <message>
+        <source>Deleted. Recycle Bin record kept in %1</source>
+        <translation>Eliminato. Informazioni sul cestino conservate in %1</translation>
     </message>
 </context>
 </TS>

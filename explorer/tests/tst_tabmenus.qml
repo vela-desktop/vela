@@ -149,6 +149,31 @@ Item {
             compare(asked.signalArguments[0][1], [first])
         }
 
+        function test_replaced_before_confirmation_data() {
+            return [{ tag: "menu" }, { tag: "confirmation" }]
+        }
+
+        function test_replaced_before_confirmation(data) {
+            Places.trash = TestFolder
+            const path = TestFolder + "/file-007.txt"
+            page.model.reload()
+            tryVerify(() => !page.model.loading)
+            page.model.select(page.model.indexOf(path))
+            const item = entry("&Delete permanently")
+            if (data.tag === "menu") {
+                verify(Ops.replaceFixture())
+                page.model.reload()
+                tryVerify(() => !page.model.loading)
+                compare(page.model.selectionCount, 0)
+            }
+            item.action()
+            if (data.tag === "confirmation")
+                verify(Ops.replaceFixture())
+            verify(win.confirmed)
+            win.confirmed()
+            compare(asked.count, 0)
+        }
+
         function test_delete_permanently_keeps_its_file() {
             Places.trash = TestFolder
             verify(page.isTrash)

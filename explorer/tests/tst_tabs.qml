@@ -37,6 +37,8 @@ Item {
             waitForPolish(win.contentItem)
         }
 
+        function cleanup() { Ops.jobs = [] }
+
         function openOnB() {
             const button = findChild(win.contentItem, "fileTab:1")
             verify(button)
@@ -200,6 +202,38 @@ Item {
             c.model.select(c.model.indexOf(second))
             Ops.created(result, false, request)
             compare(c.model.selectedPaths(), [second])
+        }
+
+        function test_interrupted_deletions_wait_for_the_active_overlay() {
+            const menu = openOnB()
+            const recovery = findChild(win, "interruptedDeletion")
+            Ops.interruptedDeletions([TestFolder])
+            verify(!recovery.visible)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => recovery.visible)
+            verify(win.inputBlocked)
+            keyClick(Qt.Key_Return)
+            tryCompare(win, "currentIndex", 3)
+            compare(win.current.location, TestFolder)
+            tryVerify(() => !win.inputBlocked)
+            compare(win.recovered.length, 0)
+        }
+
+        function test_deletion_report() {
+            Ops.jobs = [{ id: 725, title: "Deleting", doneTitle: "Deleted", done: 1, total: 2,
+                           finished: true, error: "Partial", hasResults: true }]
+            tryVerify(() => !!findChild(win.contentItem, "deletionResults:725"))
+            mouseClick(findChild(win.contentItem, "deletionResults:725"))
+            const report = findChild(win, "deletionReport")
+            tryVerify(() => report.visible)
+            const list = findChild(report, "deletionItems")
+            compare(list.count, 2)
+            tryVerify(() => list.height > 0 && !!list.itemAtIndex(0))
+            compare(list.itemAtIndex(0).Accessible.name, "<b>plain text</b>, Deleted")
+            verify(win.inputBlocked)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !win.inputBlocked)
+            Ops.jobs = []
         }
 
         function test_drag_resolves_both_tabs() {
