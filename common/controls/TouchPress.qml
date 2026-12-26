@@ -19,6 +19,7 @@ PointHandler {
     property double began: 0
     property int delay: 0
     property real tolerance: 0
+    property var previousTap: null
 
     function held() {
         return touching && !moved && delay > 0 && Date.now() - began >= delay
@@ -30,6 +31,19 @@ PointHandler {
             menu()
         else
             click()
+    }
+    // Files and desktop icons open on the second release. A mouse double
+    // click would open on the second press, before it could become a hold.
+    function doubleTap(key) {
+        const last = previousTap
+        previousTap = null
+        if (!touching || moved || held())
+            return false
+        if (last && last.key === key && began >= last.time && began - last.time <= Style.touchDoubleTapTime
+                && Math.hypot(origin.x - last.x, origin.y - last.y) <= 2 * tolerance)
+            return true
+        previousTap = { key: key, time: began, x: origin.x, y: origin.y }
+        return false
     }
     function clear() {
         if (!active)
@@ -52,7 +66,10 @@ PointHandler {
     }
     onPointChanged: {
         if (active && !moved && Math.hypot(point.scenePosition.x - origin.x,
-                                          point.scenePosition.y - origin.y) > tolerance)
+                                          point.scenePosition.y - origin.y) > tolerance) {
             moved = true
+            previousTap = null
+        }
     }
+    onCanceled: previousTap = null
 }

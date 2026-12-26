@@ -410,6 +410,7 @@ Window {
         // box, right button for the desktop menu.
         MouseArea {
             id: background
+            TouchPress { id: backgroundTouch }
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             property point origin
@@ -447,7 +448,7 @@ Window {
                 traceSelection("press", mouse)
             }
             onPositionChanged: mouse => {
-                if (!banding) {
+                if (!banding || (backgroundTouch.touching && !backgroundTouch.moved)) {
                     return
                 }
                 band.x = Math.min(origin.x, mouse.x)
@@ -469,8 +470,9 @@ Window {
                 traceSelection("release", mouse)
                 banding = false
             }
+            onCanceled: banding = false
             onClicked: mouse => {
-                if (mouse.button === Qt.RightButton) {
+                if (mouse.button === Qt.RightButton || backgroundTouch.held()) {
                     root.openMenu(root.desktopEntries(), mouse.x, mouse.y)
                 }
             }
@@ -689,6 +691,7 @@ Window {
 
                 MouseArea {
                     id: iconMouse
+                    TouchPress { id: iconTouch }
                     anchors.fill: parent
                     enabled: !icon.renaming
                     hoverEnabled: true
@@ -708,18 +711,25 @@ Window {
                         }
                     }
                     onReleased: mouse => {
-                        if (mouse.button === Qt.LeftButton && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
+                        if (mouse.button === Qt.LeftButton && !iconTouch.held() && !(iconTouch.touching && iconTouch.moved)
+                                && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
                             icons.selectOnly(icon.path)
                         }
-                    }
-                    onClicked: mouse => {
-                        if (mouse.button === Qt.RightButton) {
-                            const p = mapToItem(icons, mouse.x, mouse.y)
-                            root.openMenu(root.fileEntries(icons.selectedPaths()), p.x, p.y)
+                        if (!contains(Qt.point(mouse.x, mouse.y)))
+                            return
+                        if (iconTouch.doubleTap(icon.path)) {
+                            Desktop.openOnScreen([icon.path], root.screen ? root.screen.name : Shell.primaryScreen)
+                        } else if (iconTouch.held()) {
+                            menu(mouse)
                         }
                     }
+                    function menu(mouse) {
+                        const p = mapToItem(icons, mouse.x, mouse.y)
+                        root.openMenu(root.fileEntries(icons.selectedPaths()), p.x, p.y)
+                    }
+                    onClicked: mouse => { if (mouse.button === Qt.RightButton) menu(mouse) }
                     onDoubleClicked: mouse => {
-                        if (mouse.button === Qt.LeftButton) {
+                        if (!iconTouch.touching && mouse.button === Qt.LeftButton) {
                             Desktop.openOnScreen([icon.path], root.screen ? root.screen.name : Shell.primaryScreen)
                         }
                     }
@@ -730,6 +740,7 @@ Window {
                     // move).
                     DragHandler {
                         id: iconDrag
+                        dragThreshold: iconTouch.touching ? iconTouch.tolerance : Qt.styleHints.startDragDistance
                         target: null
                         acceptedButtons: Qt.LeftButton
                         enabled: !icon.renaming

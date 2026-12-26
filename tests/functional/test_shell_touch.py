@@ -8,7 +8,7 @@ import time
 
 from harness import TIME_SCALE
 import test_shell
-from test_touch import device_point
+from test_touch import BUTTON, device_point
 
 
 class TouchShell(test_shell.RealShell):
@@ -22,6 +22,129 @@ class TouchShell(test_shell.RealShell):
         self.vela.touch("screen", "down", 0, *device_point(x, y, transform))
         self.vela.touch("screen", "move", 0, *device_point(0.5, 0.5, transform))
         self.vela.touch("screen", "up", 0)
+
+    def touch_at(self, x, y, hold=0):
+        output = self.vela.state().output
+        self.vela.touch("screen", "down", 0, x / output["w"], y / output["h"])
+        if hold:
+            time.sleep(hold)
+        self.vela.touch("screen", "up", 0)
+
+    def test_hold_desktop_and_icon_and_reload_preferences(self):
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        menu = "vela-context-menu"
+        with self.input_session() as send:
+            send("move", 1800, 900)
+            for x, y in ((600, 400), (48, 40)):  # background, Recycle Bin
+                self.vela.touch("screen", "down", 0, x / 1920, y / 1080)
+                time.sleep(0.65)
+                self.assertFalse(self.mapped(self.vela.state(), menu))
+                self.vela.touch("screen", "up", 0)
+                self.vela.wait_for(lambda s: self.mapped(s, menu), what=f"menu at {x},{y}")
+                time.sleep(0.2)
+                self.assertTrue(self.mapped(self.vela.state(), menu))
+                send("key", "Escape")
+                self.vela.wait_for(lambda s: not self.mapped(s, menu), what="menu dismissed")
+
+            self.config("touch-hold=no")
+            time.sleep(0.45)
+            self.touch_at(600, 400, hold=0.7)
+            time.sleep(0.25)
+            self.assertFalse(self.mapped(self.vela.state(), menu))
+            self.config("touch-hold=yes", "touch-hold-time=950", "touch-tolerance=24")
+            time.sleep(0.45)
+            self.touch_at(600, 400, hold=0.7)
+            time.sleep(0.25)
+            self.assertFalse(self.mapped(self.vela.state(), menu))
+            self.vela.touch("screen", "down", 0, 0.45, 0.4)
+            time.sleep(0.3)
+            self.vela.touch("screen", "move", 0, 0.46, 0.4)  # 19 logical pixels
+            time.sleep(0.8)
+            self.vela.touch("screen", "up", 0)
+            self.vela.wait_for(lambda s: self.mapped(s, menu), what="longer hold with more tolerance")
+        self.check_desktop()
+
+    def test_double_tap_opens_a_desktop_shortcut_on_the_second_release(self):
+        marker = os.path.join(self.vela.directory, "opened")
+        shortcut = os.path.join(self.vela.directory, "Desktop", "touch.desktop")
+        with open(shortcut, "w", encoding="utf-8") as file:
+            file.write(f"[Desktop Entry]\nType=Application\nName=Touch\nExec=touch {marker}\n")
+        os.chmod(shortcut, 0o700)
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        time.sleep(0.5 * TIME_SCALE)
+        # Second icon in the first column, below the Recycle Bin.
+        self.touch_at(48, 134)
+        time.sleep(0.07)
+        self.vela.touch("screen", "down", 0, 48 / 1920, 134 / 1080)
+        time.sleep(0.2)
+        self.assertFalse(os.path.exists(marker))
+        self.vela.touch("screen", "up", 0)
+        self.vela.wait_for(lambda _: os.path.exists(marker), read_state=False, what="desktop shortcut opened")
+        self.check_desktop()
+
+    def test_cancelling_a_desktop_drag_leaves_no_selection_box(self):
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        time.sleep(0.4)
+        before = self.vela.pixels().at(440, 350)
+        self.vela.touch("screen", "down", 0, 0.18, 0.24)
+        self.vela.touch("screen", "move", 0, 0.35, 0.4)
+        self.vela.wait_for(lambda _: self.vela.pixels().at(440, 350) != before, read_state=False,
+                           what="a selection box")
+        self.vela.touch("screen", "cancel")
+        self.vela.wait_for(lambda _: self.vela.pixels().at(440, 350) == before, read_state=False,
+                           what="no selection box after cancellation")
+        self.assertFalse(self.mapped(self.vela.state(), "vela-context-menu"))
+        self.check_desktop()
+
+    def test_tap_each_snap_zone_with_the_pointer_elsewhere(self):
+        self.config("touch-hold-time=300")
+        window = self.vela.open_window(460, 310, decorated=True)
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        self.vela.input("move", 120, 110)
+        panel = "vela-snap-layouts"
+        # SnapLayouts.qml, in twelfths of the usable area.
+        layouts = [
+            [[0, 0, 6, 12], [6, 0, 12, 12]],
+            [[0, 0, 8, 12], [8, 0, 12, 12]],
+            [[0, 0, 4, 12], [4, 0, 8, 12], [8, 0, 12, 12]],
+            [[0, 0, 6, 12], [6, 0, 12, 6], [6, 6, 12, 12]],
+            [[0, 0, 6, 6], [6, 0, 12, 6], [0, 6, 6, 12], [6, 6, 12, 12]],
+            [[0, 0, 3, 12], [3, 0, 9, 12], [9, 0, 12, 12]],
+        ]
+
+        def open_layouts():
+            self.vela.wait_still(window)
+            w = self.vela.state().window(window)
+            x, y = w["x"] + w["w"] - BUTTON * 1.5, w["y"]
+            self.touch_at(x, y + 16, hold=0.4)
+            self.vela.wait_for(lambda s: self.mapped(s, panel), what="snap layouts opened by a hold")
+            return x, y + 32
+
+        for scale in (1, 1.25, 1.5):
+            self.vela.randr("--output", "HEADLESS-1", "--scale", scale)
+            time.sleep(0.3)
+            open_layouts()
+            time.sleep(0.75 * TIME_SCALE)  # past the 450 ms mouse leave timer
+            self.assertTrue(self.mapped(self.vela.state(), panel))
+            self.touch_at(120, 140)
+            self.vela.wait_for(lambda s: not self.mapped(s, panel), what="a tap outside dismisses the layouts")
+            for index, layout in enumerate(layouts):
+                for zone in layout:
+                    x, y = open_layouts()
+                    time.sleep(0.24 * TIME_SCALE)
+                    # The 336-wide panel centers on the maximize button.
+                    left = max(8, min(1920 / scale - 344, x - 168))
+                    self.touch_at(left + 16 + index % 3 * 108 + (zone[0] + zone[2]) * 88 / 24,
+                                  y + 20 + index // 3 * 72 + (zone[1] + zone[3]) * 52 / 24)
+                    self.vela.wait_for(lambda s: s.window(window)["snap"] == zone and not self.mapped(s, panel),
+                                       what=f"tap on layout {index}, zone {zone} at scale {scale}")
+                    self.vela.command(f"window {window} restore")
+                    self.vela.wait_for(lambda s: not s.window(window)["snap"], what="the restored window")
+        self.check_desktop()
 
     def panel_on(self, name, output):
         self.vela.wait_for(lambda s: self.layer(s, name) and self.layer(s, name)["output"] == output
