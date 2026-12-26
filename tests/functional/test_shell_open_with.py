@@ -17,6 +17,41 @@ import test_shell
 APPS = 60
 
 
+class NewShortcut(test_shell.RealShell):
+    def wizard(self, replace):
+        folder = os.path.join(self.vela.directory, "chosen")
+        os.mkdir(folder)
+        target = os.path.join(self.vela.directory, "document")
+        with open(target, "w") as file:
+            file.write("original")
+        with self.vela.input_session() as send:
+            # Even a legacy caller with no key captures the destination
+            # when the dialog opens.
+            self.shell_command(f"new-shortcut {json.dumps([folder])}")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-file-dialogs"), what="the shortcut wizard")
+            send("sleep", 400, "type", target, "key", "Return", "sleep", 150)
+            if replace:
+                os.rename(folder, folder + ".old")
+                os.mkdir(folder)
+            send("type", "link", "key", "Return")
+            if replace:
+                send("sleep", 400)
+                self.assertTrue(self.mapped(self.vela.state(), "vela-file-dialogs"))
+                self.assertEqual(os.listdir(folder), [])
+                self.assertEqual(os.listdir(folder + ".old"), [])
+                send("key", "Escape")
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-file-dialogs"), what="the wizard closed")
+            if not replace:
+                self.assertEqual(os.readlink(os.path.join(folder, "link")), target)
+        self.check_desktop()
+
+    def test_create(self):
+        self.wizard(False)
+
+    def test_replaced_directory(self):
+        self.wizard(True)
+
+
 class ChooseAnotherApp(test_shell.RealShell):
     def prepare_shell(self):
         applications = os.path.join(self.vela.env["XDG_DATA_HOME"], "applications")
