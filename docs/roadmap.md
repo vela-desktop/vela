@@ -11,8 +11,9 @@ Experimental channel. The targets for 0.3–0.6 are provisional. See
 so far.
 
 <a id="03--touch-pen-input-methods-and-on-screen-keyboard-indicative"></a>
+<a id="03--input-and-experimental-hdr-indicative"></a>
 
-## 0.3 — Input and experimental HDR (indicative)
+## 0.3 — Input, UI toolkit and experimental HDR (indicative)
 
 Everything merged into `main` ships in the next Beta (0.3); until then it is on
 the Experimental channel.
@@ -41,6 +42,12 @@ the Experimental channel.
   aligned Arch, Fedora and Ubuntu packaging around a single branch-specific
   version defined in `packaging/versions.conf`
   ([#373](https://github.com/vela-desktop/vela/pull/373)).
+- The shell and Files now share the same [context menu stack](renderer.md#14-context-menus).
+  Settings cards give their controls accessible names
+  ([#465](https://github.com/vela-desktop/vela/pull/465),
+  [#484](https://github.com/vela-desktop/vela/pull/484)).
+  App tooltips use the shared `HoverTip` to stay inside the window
+  ([#488](https://github.com/vela-desktop/vela/pull/488)).
 - **Benchmarks (`vela-bench`):** isolated TTY session qualification (P0,
   [#353](https://github.com/vela-desktop/vela/pull/353)), campaign core
   planner, resumable instrument checks and offline reports (P1,
@@ -87,6 +94,14 @@ rotation/scaling and gestures, touch-only unlock and password entry,
 IME/Xwayland interoperability; no regressions for existing desktop
 input, compositor or GPU behavior.
 
+The **[Vela UI Toolkit](ui-toolkit.md)** proposal for 0.3 builds on
+the current Qt Quick controls and preserves both looks. Move the shared
+menu code into `Vela.Controls` so Files can stop compiling shell sources
+for it. Build a developer gallery for interactive examples and tests.
+Try `SwitchRow` and `ChoiceRow` locally in Settings and measure how much
+wiring they remove while preserving focus, accessibility and feedback
+from services. These changes can ship independently of the visual redesign.
+
 **Experimental HDR** is a parallel candidate for 0.3. The initial scope of
 [renderer stage S7](renderer.md#11-stages) is 10-bit HDR output on compatible
 DRM/KMS displays, with Wayland `color-management-v1` support for parametric
@@ -107,17 +122,12 @@ taskbar layouts such as uncombined buttons, system sounds, font and regional
 settings, and printing/scanning integration. Which of these belongs in 0.4
 is provisional.
 
-**[Vela UI Toolkit](ui-toolkit.md):** consolidate the existing shared `Vela.Controls`, theme
-and motion infrastructure into a reusable Qt Quick/QML toolkit for the
-redesign. Define common design tokens, typography, iconography, controls,
-layouts, dialogs, menus, effects and animation policies, with keyboard and
-screen-reader accessibility, touch input and fractional scaling built in.
-Migrate the shell, Settings, Files and other first-party Qt interfaces
-incrementally, and remove dependencies from shared UI code back into the
-shell. Keep compositor-owned chrome visually aligned through shared design
-tokens without introducing a Qt dependency into the compositor. Reuse Qt
-rather than replacing it; a separate toolkit repository is an option once
-its boundaries and build interfaces are established.
+Use the [shared controls and gallery](ui-toolkit.md) from the 0.3 plan to
+develop the new typography, icons, layouts, effects and motion. Migrate
+the shell, Settings, Files and other Qt interfaces incrementally. Verify
+keyboard and screen-reader access, touch input and fractional scaling as
+each surface adopts the design. Keep compositor decorations aligned through
+shared design tokens while the compositor stays independent of Qt.
 
 **Design development is intentionally independent of release integration.**
 A dedicated long-lived branch may be used for gradual exploration and
@@ -177,7 +187,7 @@ own design, cost/maintenance analysis and definition of done.
 | **Touch, pen and tablet mode** | [#94](https://github.com/vela-desktop/vela/pull/94) | #94 (design) | design open, code pending | 0.3 proposed |
 | **On-screen keyboard** | [#95](https://github.com/vela-desktop/vela/pull/95) | #95 (design) | design open, code pending | 0.3 proposed |
 | **Experimental HDR** (renderer S7) | [renderer §11](renderer.md#11-stages) | — | not implemented | 0.3 candidate |
-| **Vela UI Toolkit** | [Toolkit proposal](ui-toolkit.md) | — | design proposed, shared controls already in use | 0.4 candidate, maturation in 0.5 (indicative) |
+| **Vela UI Toolkit** | [Toolkit proposal](ui-toolkit.md) | [#440](https://github.com/vela-desktop/vela/pull/440) | shared menu stack merged. Module move, gallery and Settings trial proposed | 0.3 proposed |
 | **Benchmark suite** | in PR | [#109](https://github.com/vela-desktop/vela/pull/109) | P0–P2 merged ([#353](https://github.com/vela-desktop/vela/pull/353), [#355](https://github.com/vela-desktop/vela/pull/355), [#358](https://github.com/vela-desktop/vela/pull/358)); further stages ongoing | 0.3 / unassigned |
 
 ## Next — Not yet assigned to a release

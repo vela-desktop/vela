@@ -40,7 +40,7 @@ Each design document opens with a status header (see [below](#status-headers)).
   - [Host allocation policy](memory-allocation-policy.md): how C code obtains memory and fails when it cannot.
   - [Compositor security model](security-model.md): trust boundaries, privileged protocols and the lock across crashes.
 - **Shell and appearance**
-  - [Vela UI Toolkit](ui-toolkit.md) proposes shared Qt Quick components and application patterns, starting with the shell and Files menus.
+  - [Vela UI Toolkit](ui-toolkit.md) proposes moving menus into `Vela.Controls`, building a developer gallery and testing reusable Settings rows in 0.3.
   - [Removing private Qt imports](qt-private-api.md) covers shortcut recording, surface discovery, QML compilation and upgrade tests.
   - [Visual coherence](visual-coherence.md): one look and one motion across the compositor, the shell and Vela's apps.
   - [Theme system](theme-system.md): themes, styles and their contract.
