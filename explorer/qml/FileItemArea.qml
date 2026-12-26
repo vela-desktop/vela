@@ -41,10 +41,10 @@ OpenArea {
             tab.releaseItem(entry.index, mouse.button, mouse.modifiers)
     }
     onCanceled: { proxy.x = 0; proxy.y = 0 }
-    onTapped: button => {
-        tab.pressItem(entry.index, button, 0)
+    onTapped: (button, modifiers) => {
+        tab.pressItem(entry.index, button, modifiers)
         if (button === Qt.LeftButton)
-            tab.releaseItem(entry.index, button, 0)
+            tab.releaseItem(entry.index, button, modifiers)
     }
     onActivated: tab.activate(entry.index)
     onContextRequested: p => tab.itemMenu(entry.index, p.x, p.y)

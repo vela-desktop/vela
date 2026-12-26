@@ -12,7 +12,7 @@ MouseArea {
     property TouchPress touch: TouchPress { parent: area }
     property bool stopping: false
     property string pressedKey
-    signal tapped(int button)
+    signal tapped(int button, int modifiers)
     signal activated()
     signal middleClicked()
     signal contextRequested(point position)
@@ -29,7 +29,7 @@ MouseArea {
         if (!touch.touching || stopping || touch.moved || pressedKey !== itemKey || !contains(Qt.point(mouse.x, mouse.y)))
             return
         const held = touch.held()
-        tapped(held ? Qt.RightButton : Qt.LeftButton)
+        tapped(held ? Qt.RightButton : Qt.LeftButton, mouse.modifiers)
         if (touch.doubleTap(itemKey))
             activated()
         else if (held && (acceptedButtons & Qt.RightButton))
