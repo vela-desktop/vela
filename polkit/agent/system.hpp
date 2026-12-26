@@ -27,8 +27,7 @@ struct AppInfo {
 // app using that executable, otherwise the program's name.
 AppInfo describeCaller(const Details& details);
 
-// Vela's language (vela.conf, language=) for polkitd's messages: "it", "en"
-// or empty (like the system).
-std::string configuredLanguage();
+// The locale for polkitd's messages, or empty to keep the system locale.
+std::string configuredLocale();
 
 } // namespace vela::polkit

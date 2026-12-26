@@ -10,6 +10,22 @@
 #include <strings.h>
 #include <xkbcommon/xkbcommon.h>
 
+size_t vela_filter_keys(
+    const uint32_t *keys, size_t count, const uint32_t *handled, size_t handled_count, uint32_t *out)
+{
+    size_t kept = 0;
+    for (size_t i = 0; i < count; ++i) {
+        size_t j = 0;
+        while (j < handled_count && keys[i] != handled[j]) {
+            ++j;
+        }
+        if (j == handled_count) {
+            out[kept++] = keys[i];
+        }
+    }
+    return kept;
+}
+
 struct xkb_keymap *vela_shortcuts_us_keymap(void)
 {
     static struct xkb_keymap *keymap;

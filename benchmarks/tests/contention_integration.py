@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -126,6 +127,57 @@ def main(vela_sync_test=False):
                 shutil.copytree(directory,destination)
                 atomic_json(destination/'development-scope.json',{'physical_acceptance':False,'kernel_uinput':False,
                     'scope':'private-headless-production-P2; virtual-input; CPU-affinity-limited-to-two-cores','profile':profile})
+
+def motion_only(env,target,directory,tools):
+    """Cross-compositor load + real foreground motion; no input timing claim."""
+    from concurrent.futures import ThreadPoolExecutor
+    from vela_bench.calibration import Lines,stop_process
+    from vela_bench.contention import ready,metrics
+    result={}
+    cpus=','.join(map(str,sorted(os.sched_getaffinity(0))[:2]))
+    def animate(label):
+        raw=subprocess.run([str(tools/'vela-bench-probe'),'--frames','630','--timeout','55'],
+            env=env,capture_output=True,text=True,timeout=60)
+        assert raw.returncode==0,raw.stderr
+        (directory/(target+'-'+label+'.jsonl')).write_text(raw.stdout)
+        rows=[json.loads(line) for line in raw.stdout.splitlines()]
+        return measurements.motion_metrics(raw.stdout,rows,{'mode':{'refresh_mhz':60000}},physical_output_required=False)
+    for kind in ('cpu','gpu'):
+        control=animate(kind+'-control')
+        command=([str(tools/'vela-bench-cpuload'),'--json','--until-stdin-eof'] if kind=='cpu' else
+                 [str(tools/'vela-slowgpu'),'--contention','--json','--until-stdin-eof'])
+        if kind=='cpu':
+            command=['taskset','-c',cpus,*command]
+        with (directory/(target+'-'+kind+'.stderr')).open('wb') as errors,ThreadPoolExecutor(max_workers=1) as pool:
+            process=subprocess.Popen(command,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=errors,bufsize=0,start_new_session=True)
+            lines=Lines(process)
+            try:
+                while not lines.records or not ready(lines.records,kind,os.getuid()):
+                    lines.next(time.monotonic()+15)
+                def drain():
+                    while lines.next(time.monotonic()+5).get('event')!=kind+'-load-summary':
+                        pass
+                future=pool.submit(drain)
+                loaded=animate(kind)
+                process.stdin.close()
+                process.stdin=None
+                future.result(timeout=6)
+                assert process.wait(timeout=3)==0
+                load=metrics(lines.records,kind,loaded['window_monotonic_ns'],os.getuid())
+                result[kind]={'control':control,'motion':loaded,'contention':load,'input_measured':False}
+                # Reopen the exact stream rather than trusting the live summary.
+                file=directory/(target+'-'+kind+'-load.jsonl')
+                file.write_text(''.join(json.dumps(row)+'\n' for row in lines.records))
+                assert metrics([json.loads(line) for line in file.read_text().splitlines()],kind,loaded['window_monotonic_ns'],os.getuid())==load
+            finally:
+                stop_process(process)
+                try:
+                    os.killpg(process.pid,signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+    atomic_json(directory/(target+'-contention-motion.json'),result)
+    return {'conditions':list(result),'scope':'private-compositor; real CPU/GPU work and foreground motion; no kernel input or physical timing qualification',
+            'measured_frames_per_condition':600,'raw_audit':True}
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)

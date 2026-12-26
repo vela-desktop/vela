@@ -63,7 +63,8 @@ changes as the desktop evolves. For the complete key reference see
 - **Alt+Tab** with live previews, including minimized windows. A quick Alt+Tab just
   switches without showing the panel.
 - **Window animations**: windows fade and rise as they open, shrink away as they close,
-  and fly into their taskbar button when minimized.
+  fly into their taskbar button when minimized, and grow into their new place when
+  maximized or snapped. Notifications slide out when they go.
 - **Rounded corners and soft shadows**, drawn by the compositor and sharp at every
   scale. They turn off when a window is maximized, snapped or fullscreen.
 - **Vela's own title bar** for apps that accept server-side decorations (Qt, KDE, X11),

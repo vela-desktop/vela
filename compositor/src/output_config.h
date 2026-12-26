@@ -52,6 +52,7 @@ struct vela_output_config_entry {
     float scale;
     int transform;
     int x, y;
+    const char *stale_key; // optional disambiguated section to remove when no longer duplicate
 };
 // False when the configuration cannot be written and atomically replaced.
 bool vela_output_config_save(const struct vela_output_config_entry *entries, int count);

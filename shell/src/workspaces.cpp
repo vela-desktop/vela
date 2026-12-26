@@ -97,3 +97,5 @@ void Workspaces::setAppSticky(const QString& window, bool on)
 {
     ShellController::sendToCompositor("window " + window.toLatin1() + (on ? " app-sticky" : " app-unsticky"));
 }
+
+#include "moc_workspaces.cpp"

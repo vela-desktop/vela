@@ -362,6 +362,13 @@ Window {
         }
     }
 
+    // Follow screen changes while open, including output removal.
+    Binding {
+        target: Menus
+        property: "startOutput"
+        value: root.screen ? root.screen.name : ""
+    }
+
     function open() {
         // A second Super can reopen the menu while it is still closing: it
         // turns back from where it is, as it was.
@@ -855,6 +862,7 @@ Window {
                 model: root.searching ? null : Apps
                 visible: !root.searching
                 boundsBehavior: Flickable.StopAtBounds
+                WheelScroll { area: alphabet }
                 highlightFollowsCurrentItem: false
                 // A pin dragged here goes back where it was (§6): nothing to
                 // take.
@@ -1086,11 +1094,6 @@ Window {
                 clickAgain: root.letterClickAgain
                 wheelSteps: root.letterByWheel
                 onChosen: letter => root.chooseLetter(letter)
-                onScrollRequested: delta => {
-                    const top = grid.originY
-                    const bottom = Math.max(top, grid.originY + grid.contentHeight - grid.height)
-                    grid.contentY = Math.max(top, Math.min(bottom, grid.contentY - delta))
-                }
             }
 
             // --- search results ---
@@ -1107,6 +1110,7 @@ Window {
                 clip: true
                 model: Results
                 boundsBehavior: Flickable.StopAtBounds
+                WheelScroll {}
                 highlightFollowsCurrentItem: false
                 section.property: "group"
                 section.criteria: ViewSection.FullString

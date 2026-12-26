@@ -85,6 +85,13 @@ class FedoraUpdates(FedoraFixture):
         self.assertEqual(self.calls("rpmbuild"), [])
         self.assertEqual(self.calls("sudo"), [])
 
+    def test_default_jobs_follow_cpus_and_available_memory(self):
+        # rpmbuild used every CPU, whatever the available memory.
+        self.env["TEST_NPROC"] = "16"
+        self.set_available_memory(7 * 1024 * 1024)
+        self.run_update("--build")
+        self.assertEqual(self.calls("rpmbuild")[0]["jobs"], "5")
+
     def test_local_build_uses_exact_branch_revision(self):
         self.run_update("--branch", "fix/nvidia", "--build", "--jobs", "2")
         built = self.calls("rpmbuild")

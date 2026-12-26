@@ -28,6 +28,18 @@ def cls(name, *lines):
     ) + "</lines></class>"
 
 
+class GpuCoverageBuildTests(unittest.TestCase):
+    def test_instrumented_builds_include_unexecuted_sources(self):
+        """gcovr needs the .gcno files even for targets the GPU suite never runs."""
+        workflows = source.parents[1] / ".github/workflows"
+        for gpu in ("amd", "intel", "nvidia"):
+            with self.subTest(gpu=gpu):
+                workflow = (workflows / f"gpu-{gpu}.yml").read_text(encoding="utf-8")
+                step = workflow.split("name: Build exact checked-out revision", 1)[1].split("\n      - ", 1)[0]
+                self.assertIn("BUILD_TARGET: ${{ inputs.collect_coverage && 'all' || 'vela-gpu-tests' }}", step)
+                self.assertRegex(step, r'cmake --build .* --target "\$BUILD_TARGET"')
+
+
 class CoverageSummaryTests(unittest.TestCase):
     def test_unique_lines_across_duplicate_instantiations(self):
         """Repeated compilation of one source line is counted once."""

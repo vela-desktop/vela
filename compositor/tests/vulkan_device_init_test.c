@@ -12,6 +12,7 @@ static VkResult device_creation_result;
 static int device_creations, instance_destroys;
 static VkResult format_result;
 static VkExternalMemoryFeatureFlags external_features;
+static VkExternalFenceFeatureFlags fence_features;
 static VkApplicationInfo captured_app_info;
 static char captured_app_name[64];
 static char captured_engine_name[64];
@@ -102,6 +103,40 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFeatures2(VkPhysicalDevice physica
     v14->pushDescriptor = VK_TRUE;
 }
 
+VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceExternalSemaphoreProperties(
+    VkPhysicalDevice physical, const VkPhysicalDeviceExternalSemaphoreInfo *info, VkExternalSemaphoreProperties *props)
+{
+    assert(info->handleType == VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT);
+    props->externalSemaphoreFeatures =
+        VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT | VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceExternalFenceProperties(
+    VkPhysicalDevice physical, const VkPhysicalDeviceExternalFenceInfo *info, VkExternalFenceProperties *props)
+{
+    assert(info->handleType == VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT);
+    props->externalFenceFeatures = fence_features;
+}
+
+static void release_fence_selection(void)
+{
+    struct vela_vulkan vk = { .venus = true, .sync_file = true };
+    const VkExtensionProperties ext = { .extensionName = VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME };
+    fence_features = VK_EXTERNAL_FENCE_FEATURE_IMPORTABLE_BIT;
+    assert(!supports_release_fences(&vk, &ext, 1));
+    fence_features = VK_EXTERNAL_FENCE_FEATURE_EXPORTABLE_BIT;
+    assert(supports_release_fences(&vk, &ext, 1));
+    assert(!supports_release_fences(&vk, NULL, 0));
+    vk.sync_file = false;
+    assert(!supports_release_fences(&vk, &ext, 1));
+    vk.sync_file = true;
+    vk.venus = false;
+    vk.amd_native_context = true;
+    assert(!supports_release_fences(&vk, &ext, 1));
+    vk.amd_native_context = false;
+    assert(!supports_release_fences(&vk, &ext, 1));
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physical,
     const VkDeviceCreateInfo *info, const VkAllocationCallbacks *allocator, VkDevice *device)
 {
@@ -136,24 +171,39 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceImageFormatProperties2(VkPhysi
 
 static void allocator_selection(void)
 {
-    const VkDriverId drivers[] = { VK_DRIVER_ID_MESA_VENUS, VK_DRIVER_ID_MESA_RADV,
-        VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA, VK_DRIVER_ID_NVIDIA_PROPRIETARY };
-    for (size_t i = 0; i < sizeof(drivers) / sizeof(drivers[0]); ++i) {
-        VkPhysicalDeviceDriverProperties driver = { .driverID = drivers[i] };
-        struct vela_vulkan vk = { 0 };
+    const struct {
+        VkDriverId driver_id;
+        const char *kernel_driver;
+        bool expected_venus;
+        bool expected_amd_native;
+    } cases[] = {
+        { VK_DRIVER_ID_MESA_VENUS, "virtio_gpu", true, false },
+        { VK_DRIVER_ID_MESA_VENUS, NULL, true, false },
+        { VK_DRIVER_ID_MESA_RADV, "virtio_gpu", false, true },
+        { VK_DRIVER_ID_MESA_RADV, "amdgpu", false, false },
+        { VK_DRIVER_ID_MESA_RADV, NULL, false, false },
+        { VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA, "virtio_gpu", false, false },
+        { VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA, "i915", false, false },
+        { VK_DRIVER_ID_NVIDIA_PROPRIETARY, "nvidia-drm", false, false },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        VkPhysicalDeviceDriverProperties driver = { .driverID = cases[i].driver_id };
+        const bool expected_export = cases[i].expected_venus || cases[i].expected_amd_native;
+        struct vela_vulkan vk = { .render_fd = -1 };
         unsetenv("VELA_ALLOCATOR");
-        assert(select_buffer_allocator(&vk, &driver));
-        assert(vk.export_buffers == (drivers[i] == VK_DRIVER_ID_MESA_VENUS));
-        assert(vk.venus == (drivers[i] == VK_DRIVER_ID_MESA_VENUS));
+        assert(select_buffer_allocator(&vk, &driver, cases[i].kernel_driver));
+        assert(vk.export_buffers == expected_export);
+        assert(vk.venus == cases[i].expected_venus);
+        assert(vk.amd_native_context == cases[i].expected_amd_native);
         setenv("VELA_ALLOCATOR", "auto", 1);
-        assert(select_buffer_allocator(&vk, &driver));
-        assert(vk.export_buffers == (drivers[i] == VK_DRIVER_ID_MESA_VENUS));
+        assert(select_buffer_allocator(&vk, &driver, cases[i].kernel_driver));
+        assert(vk.export_buffers == expected_export);
         setenv("VELA_ALLOCATOR", "vulkan", 1);
-        assert(select_buffer_allocator(&vk, &driver) && vk.export_buffers);
+        assert(select_buffer_allocator(&vk, &driver, cases[i].kernel_driver) && vk.export_buffers);
         setenv("VELA_ALLOCATOR", "gbm", 1);
-        assert(select_buffer_allocator(&vk, &driver) && !vk.export_buffers);
+        assert(select_buffer_allocator(&vk, &driver, cases[i].kernel_driver) && !vk.export_buffers);
         setenv("VELA_ALLOCATOR", "typo", 1);
-        assert(!select_buffer_allocator(&vk, &driver));
+        assert(!select_buffer_allocator(&vk, &driver, cases[i].kernel_driver));
     }
     unsetenv("VELA_ALLOCATOR");
 }
@@ -167,7 +217,7 @@ static bool env_is(const char *name, const char *value)
 
 static void client_environment(void)
 {
-    struct vela_vulkan vk = { 0 };
+    struct vela_vulkan vk = { .render_fd = -1 };
     unsetenv("MESA_LOADER_DRIVER_OVERRIDE");
     assert(vela_vulkan_configure_clients(&vk));
     assert(getenv("MESA_LOADER_DRIVER_OVERRIDE") == NULL);
@@ -177,6 +227,18 @@ static void client_environment(void)
     setenv("MESA_LOADER_DRIVER_OVERRIDE", "virgl", 1);
     assert(vela_vulkan_configure_clients(&vk));
     assert(env_is("MESA_LOADER_DRIVER_OVERRIDE", "virgl"));
+    setenv("MESA_LOADER_DRIVER_OVERRIDE", "", 1);
+    assert(vela_vulkan_configure_clients(&vk));
+    assert(env_is("MESA_LOADER_DRIVER_OVERRIDE", ""));
+    unsetenv("MESA_LOADER_DRIVER_OVERRIDE");
+
+    vk.venus = false;
+    vk.amd_native_context = true;
+    assert(vela_vulkan_configure_clients(&vk));
+    assert(env_is("MESA_LOADER_DRIVER_OVERRIDE", "zink"));
+    setenv("MESA_LOADER_DRIVER_OVERRIDE", "radeonsi", 1);
+    assert(vela_vulkan_configure_clients(&vk));
+    assert(env_is("MESA_LOADER_DRIVER_OVERRIDE", "radeonsi"));
     setenv("MESA_LOADER_DRIVER_OVERRIDE", "", 1);
     assert(vela_vulkan_configure_clients(&vk));
     assert(env_is("MESA_LOADER_DRIVER_OVERRIDE", ""));
@@ -222,6 +284,7 @@ int main(void)
     failed_device_creation(VK_ERROR_OUT_OF_HOST_MEMORY, false);
     failed_device_creation(VK_ERROR_OUT_OF_DEVICE_MEMORY, false);
     failed_device_creation(VK_ERROR_INITIALIZATION_FAILED, false);
+    release_fence_selection();
     allocator_selection();
     export_capabilities();
     client_environment();

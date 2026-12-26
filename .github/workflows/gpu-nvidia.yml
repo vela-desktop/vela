@@ -349,13 +349,15 @@ jobs:
       - name: Build exact checked-out revision
         shell: bash
         env:
+          # Keep unexecuted sources in the coverage report via their .gcno files.
+          BUILD_TARGET: ${{ inputs.collect_coverage && 'all' || 'vela-gpu-tests' }}
           VAST_CPU_CORES: ${{ needs.start-runner.outputs.cpu_cores }}
         run: |
           set -euo pipefail
           # Respect container CPU quota, affinity and available memory rather
           # than treating nproc as a guarantee of CPU or RAM resources.
           jobs="$(python3 scripts/ci-nvidia-build-jobs.py)"
-          cmake --build "$RUNNER_TEMP/vela-gpu-build" --parallel "$jobs"
+          cmake --build "$RUNNER_TEMP/vela-gpu-build" --target "$BUILD_TARGET" --parallel "$jobs"
 
       - name: Real GPU functional and sharpness suites
         shell: bash

@@ -235,6 +235,8 @@ class Desktop:
         """The demo user's identity and locations, never the real ones."""
         return {"HOME": str(home), "USER": "alex", "LOGNAME": "alex",
                 "XDG_RUNTIME_DIR": str(runtime),
+                "FLATPAK_USER_DIR": str(home / ".local" / "share" / "flatpak"),
+                "FLATPAK_SYSTEM_DIR": str(home / "flatpak"),
                 "XDG_STATE_HOME": str(home / ".local" / "state")}
 
     @staticmethod

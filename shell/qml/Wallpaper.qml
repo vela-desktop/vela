@@ -570,14 +570,12 @@ Window {
                     Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: Desktop.iconPixels
-                        height: Desktop.iconPixels
+                        height: width
 
-                        Image {
-                            anchors.fill: parent
+                        Icon {
+                            size: Desktop.iconPixels
                             visible: preview.status !== Image.Ready
                             source: Theme.fileIcons + encodeURIComponent(icon.iconName)
-                            sourceSize: Qt.size(Desktop.iconPixels, Desktop.iconPixels)
-                            smooth: true
                             mipmap: true
                         }
                         Image {

@@ -659,7 +659,9 @@ A client library, like `common/audio` for sound:
   process registers with its own instance. It has `available`, `devices`,
   `paired`, `found`, `question` and the actions;
 - the `requested.h` behaviour for switches: shown at once, and returned to
-  BlueZ's state if BlueZ refuses or never does it;
+  BlueZ's state if BlueZ refuses or never does it. Only the last request's
+  refusal is shown (on, off, on again: the first one's comes late), and a
+  daemon that leaves takes the request with it;
 - the QML module `Vela.Bluetooth.Ui`, what Settings and the shell draw
   alike: `DeviceState` (a device's state, battery and icon in words) and
   `BluetoothQuestion` (a question of the agent, §9.3).

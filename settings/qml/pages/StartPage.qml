@@ -10,6 +10,7 @@ import Vela.Controls
 // style (startmenu-style= in vela.conf, over the theme), whose gallery shows
 // at once.
 Page {
+    Component.onCompleted: Apps.ensureLoaded()
     CardGroup {
         title: qsTr("Start")
         StartIconCard {}

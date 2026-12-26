@@ -258,7 +258,7 @@ Window {
 
     function openPreviews(task, latched, cycling, spring) {
         Menus.preview = { button: task, center: root.centerOnScreen(task), screen: root.screenName, latched: latched,
-                          cycling: !!cycling, startingWindow: cycling ? task.activeWindowId : "", spring: !!spring }
+                          cycling: !!cycling, startingWindow: cycling ? task.cycleWindow : "", spring: !!spring }
     }
 
     function activateButton(task) {
@@ -272,6 +272,7 @@ Window {
         } else {
             Menus.preview = null
             root.taskModel.activate(task.index)
+            Menus.windowChosen()
         }
     }
 
@@ -286,25 +287,36 @@ Window {
             if (root.screenName !== target) return
             const task = taskRepeater.itemAt(index)
             if (!task) return
-            previewDelay.stop()
-            appStrip.reveal(task)
-            if (action === "new") {
-                Menus.preview = null
-                root.taskModel.launchNew(index)
-            } else if (action === "jump") {
-                Menus.preview = null
-                root.openAbove(root.jumpList(task), task, true, { keyboard: true, minWidth: 256, rebuild: () => root.jumpList(task) })
-            } else if (Menus.preview && Menus.preview.cycling && Menus.preview.button === task) {
-                Menus.advancePreview()
-            } else if (task.windowActive && task.windowCount > 1 && !task.attention &&
-                       Config.taskbarClickActive !== "next") {
-                root.openPreviews(task, true, true)
-            } else {
-                // As a click: in front with one window, it minimizes, so a
-                // second press hides what the first brought.
-                Menus.preview = null
-                root.taskModel.activate(index)
-            }
+            root.handleTaskbarApp(index, action, task)
+        }
+    }
+
+    function handleTaskbarApp(index, action, task) {
+        previewDelay.stop()
+        appStrip.reveal(task)
+        if (action === "new") {
+            Menus.preview = null
+            root.taskModel.launchNew(index)
+            Menus.windowChosen()
+        } else if (action === "jump") {
+            Menus.preview = null
+            const targetKey = root.taskModel.keyAt(index)
+            root.openAbove(root.jumpList(task), task, true, {
+                keyboard: true,
+                minWidth: 256,
+                rebuild: () => root.rebuildJumpList(targetKey)
+            })
+        } else if (Menus.preview && Menus.preview.cycling && Menus.preview.button === task) {
+            Menus.advancePreview()
+        } else if ((task.windowActive || task.pendingCycleWindow !== "") && task.windowCount > 1 && !task.attention &&
+                   Config.taskbarClickActive !== "next") {
+            root.openPreviews(task, true, true)
+        } else {
+            // As a click: in front with one window, it minimizes, so a
+            // second press hides what the first brought.
+            Menus.preview = null
+            root.taskModel.activate(index)
+            Menus.windowChosen()
         }
     }
 
@@ -371,20 +383,52 @@ Window {
     onScreenNameChanged: Menus.setTrayAnchors(root.screenName, trayAnchors)
     Component.onDestruction: Menus.setTrayAnchors(root.screenName, null)
 
+    function rebuildJumpList(targetKey) {
+        const row = root.taskModel.rowForKey(targetKey)
+        const live = row >= 0 ? taskRepeater.itemAt(row) : null
+        return live ? jumpList(live) : []
+    }
+    function endTaskByKey(targetKey) {
+        const row = root.taskModel.rowForKey(targetKey)
+        if (row >= 0) root.taskModel.endTask(row)
+    }
+    function closeWindowsByKey(targetKey) {
+        const row = root.taskModel.rowForKey(targetKey)
+        if (row >= 0) root.taskModel.closeWindows(row)
+    }
+    function windowActionByKey(targetKey, action) {
+        const row = root.taskModel.rowForKey(targetKey)
+        if (row < 0) return
+        // The others leave the window where it is.
+        const forward = action === "move" || action === "resize"
+            || (action === "restore" && root.taskModel.windowState(row).minimized)
+        root.taskModel.windowAction(row, action)
+        if (forward) Menus.windowChosen()
+    }
+
     // A button's jump list: pinned and recent files, the app's tasks, then the
     // app, pin/unpin, close.
     function jumpList(task) {
+        const targetKey = task.key
         const id = task.desktopId
+        const label = task.name
+        const iconName = task.iconName
+        const hasWindows = task.hasWindows
+        const windowCount = task.windowCount
         const entries = []
+        const opens = launch => () => {
+            launch()
+            Menus.windowChosen()
+        }
         if (id !== "") {
             const fileEntry = (file, pinned) => ({
                 key: pinned ? "taskbar.pinned" : "taskbar.recent",
                 text: file.name.replace(/&/g, "&&"),
                 icon: file.icon,
-                action: () => Apps.launchWithFile(id, file.url),
+                action: opens(() => Apps.launchWithFile(id, file.url)),
                 pin: { pinned: pinned, toggle: () => Jumps.setPinned(id, file.url, !pinned) },
                 context: [
-                    { text: qsTr("&Open"), icon: task.iconName, action: () => Apps.launchWithFile(id, file.url) },
+                    { text: qsTr("&Open"), icon: iconName, action: opens(() => Apps.launchWithFile(id, file.url)) },
                     pinned
                         ? { text: qsTr("&Remove from this list"), icon: "window-unpin", action: () => Jumps.setPinned(id, file.url, false) }
                         : { text: qsTr("&Pin to this list"), icon: "window-pin", action: () => Jumps.setPinned(id, file.url, true) },
@@ -404,25 +448,25 @@ Window {
             const actions = Apps.actions(id)
             if (actions.length > 0) {
                 entries.push({ key: "taskbar.tasks", header: qsTr("Tasks") })
-                actions.forEach(a => entries.push({ key: "taskbar.tasks", text: a.name.replace(/&/g, "&&"), icon: a.icon, action: () => Apps.launchAction(id, a.id) }))
+                actions.forEach(a => entries.push({ key: "taskbar.tasks", text: a.name.replace(/&/g, "&&"), icon: a.icon, action: opens(() => Apps.launchAction(id, a.id)) }))
             }
             if (entries.length > 0) {
                 entries.push({ separator: true })
             }
-            entries.push({ key: "taskbar.launch", text: task.name.replace(/&/g, "&&"), icon: task.iconName, action: () => Apps.launchId(id) })
+            entries.push({ key: "taskbar.launch", text: label.replace(/&/g, "&&"), icon: iconName, action: opens(() => Apps.launchId(id)) })
             entries.push(Tasks.isPinned(id)
                 ? { key: "taskbar.pin", text: qsTr("Unpin from taskbar"), icon: "window-unpin", action: () => Tasks.unpin(id) }
                 : { key: "taskbar.pin", text: qsTr("Pin to taskbar"), icon: "window-pin", action: () => Tasks.pin(id) })
         }
-        if (task.hasWindows && Config.endTask) {
-            entries.push({ text: qsTr("End task"), icon: "process-stop", action: () => root.taskModel.endTask(task.index) })
+        if (hasWindows && Config.endTask) {
+            entries.push({ text: qsTr("End task"), icon: "process-stop", action: () => root.endTaskByKey(targetKey) })
         }
-        if (task.windowCount > 0) {
+        if (windowCount > 0) {
             entries.push({
                 key: "taskbar.close",
-                text: task.windowCount > 1 ? qsTr("Close all windows") : qsTr("Close window"),
+                text: windowCount > 1 ? qsTr("Close all windows") : qsTr("Close window"),
                 icon: "window-close",
-                action: () => root.taskModel.closeWindows(task.index)
+                action: () => root.closeWindowsByKey(targetKey)
             })
         }
         return entries
@@ -486,9 +530,9 @@ Window {
     Connections {
         target: Tray
         enabled: root.primary
-        function onMenuReady(row, anchorX, entries) {
+        function onMenuReady(id, anchorX, entries) {
             const fromOverflow = !!Menus.trayOverflow
-            const icon = Tray.entries.find(item => item.row === row)
+            const icon = Tray.entries.find(entry => entry.item === id)
             const convert = list => list.map(e => e.separator ? { separator: true } : {
                 text: e.label,
                 icon: e.icon,
@@ -498,13 +542,13 @@ Window {
                 children: e.children.length > 0 ? convert(e.children) : undefined,
                 action: () => {
                     Menus.trayOverflow = null
-                    Tray.activateMenuEntry(row, e.id)
+                    Tray.activateMenuEntry(id, e.id)
                 }
             })
             const all = convert(entries)
             // The shell's own entry, after the app's (docs/taskbar.md §8.2).
             if (icon && icon.key !== "") {
-                const shown = root.trayIcons.shown.some(item => item.row === row)
+                const shown = root.trayIcons.shown.some(entry => entry.item === id)
                 if (all.length > 0) all.push({ separator: true })
                 all.push(shown
                     ? { key: "tray.drawer", text: qsTr("&Hide in the drawer"), icon: "go-up", action: () => { Menus.trayOverflow = null; root.placeTrayIcon(icon.key, false) } }
@@ -659,7 +703,7 @@ Window {
             TaskbarButton {
                 id: startButton
                 objectName: "startButton"
-                active: Shell.startMenuOpen
+                active: Shell.startMenuOpen && Menus.startOutput === root.screenName
                 onClicked: { root.fromHere(); Shell.toggleStartMenu() }
                 onRightClicked: root.openWinX(false)
                 // Vela's sail, the distribution's logo or a picture (Settings > Start).
@@ -739,6 +783,28 @@ Window {
                         required property var windowIds
                         required property bool attention
                         required property string activeWindowId
+                        // The next Super+N can arrive over the command socket
+                        // before Wayland reports the window just chosen.
+                        property string pendingCycleWindow: ""
+                        readonly property string cycleWindow: pendingCycleWindow || activeWindowId
+                        function recordCycleChoice(windowId, sent) {
+                            pendingCycleWindow = sent && windowId !== activeWindowId ? windowId : ""
+                            if (pendingCycleWindow) cycleExpiry.restart()
+                        }
+                        onPendingCycleWindowChanged: if (!pendingCycleWindow) cycleExpiry.stop()
+                        // Delivery does not guarantee focus (e.g. X11 BELOW).
+                        // Bound the optimistic choice to one compositor IPC timeout.
+                        Timer {
+                            id: cycleExpiry
+                            interval: 300
+                            onTriggered: task.pendingCycleWindow = ""
+                        }
+                        onActiveWindowIdChanged: {
+                            if (activeWindowId === pendingCycleWindow) pendingCycleWindow = ""
+                        }
+                        onWindowIdsChanged: {
+                            if (pendingCycleWindow && !windowIds.includes(pendingCycleWindow)) pendingCycleWindow = ""
+                        }
                         required property bool pinned
                         required property bool hasWindows
                         dropHighlighted: appDrop.containsDrag && appDrop.hoveredButton === task && !appDrop.pinning
@@ -758,7 +824,10 @@ Window {
                         running: windowCount > 0
                         active: windowActive
                         onClicked: root.activateButton(task)
-                        onMiddleClicked: root.taskModel.launchNew(index)
+                        onMiddleClicked: {
+                            root.taskModel.launchNew(index)
+                            Menus.windowChosen()
+                        }
                         // The wheel: the volume of this app only, if it's playing
                         // sound, with the indicator. A step every notch (120),
                         // touchpads add up their small ones.
@@ -797,12 +866,16 @@ Window {
                         }
                         onRightClicked: shift => {
                             Menus.preview = null
+                            const targetKey = key
                             if ((shift || Shell.shiftHeld()) && windowCount > 0) {
                                 const state = root.taskModel.windowState(index)
                                 root.openAbove(Menus.windowEntries(state.maximized, state.minimized, true,
-                                    action => root.taskModel.windowAction(task.index, action)), task, true)
+                                    action => root.windowActionByKey(targetKey, action)), task, true)
                             } else {
-                                root.openAbove(root.jumpList(task), task, true, { minWidth: 256, rebuild: () => root.jumpList(task) })
+                                root.openAbove(root.jumpList(task), task, true, {
+                                    minWidth: 256,
+                                    rebuild: () => root.rebuildJumpList(targetKey)
+                                })
                             }
                         }
 
@@ -837,11 +910,9 @@ Window {
                             function onYChanged() { task.reportGeometry() }
                         }
 
-                        Image {
+                        Icon {
                             anchors.fill: parent
                             source: Theme.icons + encodeURIComponent(task.iconName)
-                            sourceSize: Qt.size(width, height)
-                            smooth: true
                             mipmap: true
                         }
                     }
@@ -936,7 +1007,6 @@ Window {
             x: root.vertical ? Math.round((parent.width - width) / 2) : 7
             y: root.vertical ? 6 : Math.round((parent.height - height) / 2)
             name: "document-save"
-            size: 16
         }
         Text {
             x: root.vertical ? Math.round((parent.width - width) / 2) : parent.width - width - 6
@@ -1048,8 +1118,10 @@ Window {
             onTriggered: {
                 const task = appDrop.hoveredButton
                 if (!task || !appDrop.containsDrag) return
-                if (task.windowCount === 1) root.taskModel.raiseWindow(task.index)
-                else if (task.windowCount > 1) {
+                if (task.windowCount === 1) {
+                    root.taskModel.raiseWindow(task.index)
+                    Menus.windowChosen()
+                } else if (task.windowCount > 1) {
                     Menus.previewButtonHovered = true
                     root.openPreviews(task, false, false, true)
                 }
@@ -1184,9 +1256,11 @@ Window {
             }
         }
         function show(user) {
-            if (!(user.desktopId && Tasks.showApp(user.desktopId)) && user.window) {
+            if (!(user.desktopId && Tasks.showApp(user.desktopId))) {
+                if (!user.window) return
                 Shell.windowAction(user.window, "activate")
             }
+            Menus.windowChosen()
         }
         function openMenu() {
             const entries = [{ header: qsTr("Screen sharing") }]
@@ -1396,12 +1470,9 @@ Window {
             opacity: caffeineMouse.containsMouse ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         }
-        Image {
+        Icon {
             anchors.centerIn: parent
-            width: 16
-            height: 16
-            source: Theme.icons + "kteatime-symbolic"
-            sourceSize: Qt.size(width, height)
+            name: "kteatime-symbolic"
             opacity: Access.caffeine ? 1 : 0.45
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         }
@@ -1616,7 +1687,7 @@ Window {
                 objectName: "taskbarDate"
                 x: root.vertical ? Math.round((clockColumn.width - width) / 2) : clockColumn.width - width
                 visible: Config.clockDate
-                text: Qt.formatDate(clock.now, root.vertical ? "dd/MM" : "dd/MM/yyyy")
+                text: Qt.formatDate(clock.now, root.vertical ? Dates.numericDayMonth : Dates.numeric)
                 color: Theme.text
                 font.pixelSize: Theme.fontCaption
             }

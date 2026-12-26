@@ -20,6 +20,7 @@
 #include "brightness.h"
 #include "controls.h"
 #include "customshortcuts.h"
+#include "dates.h"
 #include "datetime.h"
 #include "defaultapps.h"
 #include "displays.h"
@@ -47,7 +48,10 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QtQml/QQmlExtensionPlugin>
+
+#include <memory>
 
 Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
 Q_IMPORT_QML_PLUGIN(Vela_Bluetooth_UiPlugin)
@@ -134,6 +138,7 @@ int main(int argc, char* argv[])
         if (keyboardLayouts) {
             keyboardLayouts->setLanguage(vela::language::effective());
         }
+        vela::dates::Dates::instance()->refresh();
         if (qmlEngine) {
             qmlEngine->retranslate();
         }
@@ -163,15 +168,17 @@ int main(int argc, char* argv[])
     }
 
     QIcon::setFallbackThemeName(QStringLiteral("hicolor"));
+    // KDE's platform theme has just selected its own style, whose Kirigami
+    // plugin would replace the text renderer of the whole process. Qt's file
+    // dialogs (QtQuick.Dialogs) load whichever style is selected here.
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     PageRouter router(page);
     router.listen();
 
     AppModel apps;
-    apps.reload();
     SystemActions system;
-    Preferences preferences;
+    Preferences preferences(nullptr, Preferences::WatchMode::Deferred);
     Displays displays;
     // Bluetooth (docs/bluetooth.md §9.1): Settings is Vela's UI, and draws
     // the questions of its own Adds.
@@ -179,6 +186,8 @@ int main(int argc, char* argv[])
     // The sound (docs/audio.md): the same library as the shell's.
     vela::audio::Audio audio;
     audio.setAppResolver(audioAppResolver(apps));
+    QObject::connect(&apps, &AppModel::catalogRevisionChanged, &audio,
+        [&audio, &apps] { audio.setAppResolver(audioAppResolver(apps)); });
     audio.setBluetooth(&bluetooth); // headsets' batteries
     // Updates (docs/updates.md §9.1).
     vela::updates::Updates updates;
@@ -191,6 +200,7 @@ int main(int argc, char* argv[])
     // modes say which of Vela's combinations are taken.
     CustomShortcuts shortcuts(
         [&apps] {
+            apps.ensureLoaded();
             QVariantList out;
             for (const AppModel::Entry& entry : apps.all()) {
                 out.append(QVariantMap { { QStringLiteral("id"), entry.id }, { QStringLiteral("name"), entry.name },
@@ -207,7 +217,7 @@ int main(int argc, char* argv[])
             return CustomShortcuts::Modes { preferences.colorFilterShortcut(), preferences.superNumberKeys(),
                 qEnvironmentVariable("VELA_NESTED") == QLatin1String("1") };
         },
-        [] { sendToCompositor("reload-config"); });
+        [] { sendToCompositor("reload-config"); }, nullptr, false);
     // Apps installed or removed: their names and icons.
     QObject::connect(&apps, &AppModel::catalogRevisionChanged, &shortcuts, &CustomShortcuts::refreshItems);
     layouts.setLanguage(vela::language::effective());
@@ -216,13 +226,15 @@ int main(int argc, char* argv[])
     SystemStatus status(&bluetooth);
     Brightness brightness;
     ServiceMenus serviceMenus; // read when Personalization > Context menu opens
-    TrayIcons trayIcons; // Personalization > Taskbar > Notification area
+    TrayIcons trayIcons(nullptr, false); // Personalization > Taskbar > Notification area
+    SettingsPages catalog; // the pages and the search index, shared with Start
 
     QQmlApplicationEngine engine;
     qmlEngine = &engine;
     // Theme, Button, TextBox and Style (the apps' mode, accent, Mica, icons):
     // Vela.Controls.
     Appearance* style = vela::controls::install(engine, Appearance::Mode::Apps);
+    QObject::connect(&apps, &AppModel::applicationIconPathsChanged, style, &Appearance::setApplicationIconPaths);
     style->watch();
     // The distribution's logo may be in the icon theme only: look again now
     // that it is set, and when it changes with the mode.
@@ -231,7 +243,6 @@ int main(int argc, char* argv[])
     engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
     QQmlContext* context = engine.rootContext();
     context->setContextProperty(QStringLiteral("Router"), &router);
-    SettingsPages catalog; // the pages and the search index, shared with Start
     context->setContextProperty(QStringLiteral("Catalog"), &catalog);
     context->setContextProperty(QStringLiteral("Apps"), &apps);
     context->setContextProperty(QStringLiteral("System"), &system);
@@ -256,6 +267,21 @@ int main(int argc, char* argv[])
     if (engine.rootObjects().isEmpty()) {
         return 1;
     }
+    // Attach external theme/KDE directory watchers after the first frame is
+    // presented so they never delay startup.
+    if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst())) {
+        EffectsForeign::instance->registerWindow(window);
+        auto connection = std::make_shared<QMetaObject::Connection>();
+        *connection = QObject::connect(
+            window, &QQuickWindow::frameSwapped, &preferences,
+            [&preferences, connection] {
+                QObject::disconnect(*connection);
+                preferences.startWatching();
+            },
+            Qt::QueuedConnection);
+        window->show();
+    }
+    QTimer::singleShot(100, &preferences, &Preferences::startWatching);
     return app.exec();
 }
 

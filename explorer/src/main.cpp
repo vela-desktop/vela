@@ -15,6 +15,7 @@
 #include "appmodel.h"
 #include "../../common/filetransferrequest.h"
 #include "controls.h"
+#include "dates.h"
 #include "fileops.h"
 #include "language.h"
 #include "filethumbnails.h"
@@ -79,6 +80,7 @@ int main(int argc, char* argv[])
     QQmlApplicationEngine* qmlEngine = nullptr;
     vela::language::install(QStringLiteral("vela-files"), [&qmlEngine] {
         QGuiApplication::setApplicationDisplayName(QCoreApplication::translate("Files", "File Explorer"));
+        vela::dates::Dates::instance()->refresh();
         if (qmlEngine) {
             qmlEngine->retranslate();
         }
@@ -158,6 +160,7 @@ int main(int argc, char* argv[])
     // Theme and Style (the apps' mode, the accent and Mica from the shell;
     // icons from the matching theme, breeze or breeze-dark): Vela.Controls.
     Appearance* style = vela::controls::install(engine, Appearance::Mode::Apps);
+    QObject::connect(&apps, &AppModel::applicationIconPathsChanged, style, &Appearance::setApplicationIconPaths);
     engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
     engine.addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
     QQmlContext* context = engine.rootContext();
@@ -217,7 +220,7 @@ int main(int argc, char* argv[])
             // What the first frame doesn't need.
             QTimer::singleShot(0, &app, [&apps, style] {
                 apps.reload();
-                style->watch();
+                style->watchAndReload();
             });
         }, Qt::QueuedConnection);
     }

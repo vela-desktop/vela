@@ -240,3 +240,5 @@ void Brightness::expire()
         emit changed();
     }
 }
+
+#include "moc_brightness.cpp"

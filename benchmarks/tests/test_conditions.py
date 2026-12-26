@@ -397,6 +397,64 @@ class ControlledConditions(unittest.TestCase):
         self.assertEqual(result["outputs_after"], saved)
         self.assertEqual(sum("--outputs" in call.args[0] for call in host.run.call_args_list), 2)
 
+    def test_restore_corrects_mode_that_changes_after_a_matching_first_query(self):
+        from unittest.mock import Mock
+        saved, fresh, drifted, corrected = (plasma() for _ in range(4))
+        saved[1]["modes"][0]["refresh_mhz"] = 74973
+        for rows, mode_id in ((fresh, "159"), (drifted, "162"), (corrected, "96")):
+            rows[1]["modes"].append(dict(saved[1]["modes"][0], id=mode_id))
+            rows[1]["current_mode_id"] = mode_id
+        drifted[1]["current_mode_id"] = "preferred"
+        identities = {"DP-1": "original", "HDMI-A-1": "original-hdmi"}
+        snapshot = {"outputs": saved, "output_identities": identities,
+                    "brightness": {"value": 25}, "power_profile": "balanced"}
+        greeter = {"uid": 957, "gid": 957, "vt": 1, "environment": {}}
+
+        for case in ("corrected", "still wrong", "missing mode", "replaced monitor", "personal session", "rejected"):
+            with self.subTest(case=case):
+                read_back = copy.deepcopy(drifted)
+                if case == "missing mode":
+                    read_back[1]["modes"].pop()
+                final = drifted if case == "still wrong" else corrected
+                reads = iter(map(encoded, (fresh, read_back, final)))
+                seen_identities = [identities, identities, identities]
+                if case == "replaced monitor":
+                    seen_identities[1] = identities | {"HDMI-A-1": "replacement"}
+
+                def run(argv, **kwargs):
+                    if argv == ["fgconsole"]:
+                        return SimpleNamespace(stdout="1\n")
+                    if "--apply" in argv and case == "rejected":
+                        marker = {"schema": 1, "event": "output-configuration-failed", "stage": "kscreen-set-config"}
+                        raise HostOperationError(argv, 1, json.dumps(marker), "driver rejected")
+                    if argv[0] == "chvt" or "--apply" in argv:
+                        return SimpleNamespace(stdout="")
+                    return SimpleNamespace(stdout=next(reads))
+
+                host = SimpleNamespace(run=Mock(side_effect=run))
+                late_sessions = [{"Type": "wayland", "Class": "user"}] if case == "personal session" else []
+                sessions = Mock(side_effect=[[], [], late_sessions])
+                with patch("vela_bench.conditions.greeter_environment", return_value=greeter), \
+                        patch("vela_bench.conditions.output_identities", side_effect=seen_identities), \
+                        patch("vela_bench.conditions.set_brightness"), patch("vela_bench.conditions.set_power"):
+                    result = restore_conditions(host, Layout(), snapshot, sessions)
+                self.assertEqual(result["status"], "passed" if case == "corrected" else "failed")
+                self.assertFalse(result.get("output_restart_eligible"))
+                if case == "still wrong":
+                    self.assertIn("HDMI-A-1: expected 1920x1080 at 74973 mHz, observed 1920x1080 at 60000 mHz",
+                                  result["errors"][0])
+                applies = [call.args[0] for call in host.run.call_args_list if "--apply" in call.args[0]]
+                if case in ("corrected", "still wrong", "rejected"):
+                    self.assertEqual(len(applies), 1)
+                    requested = json.loads(applies[0][-1])[1]
+                    self.assertEqual(requested["current_mode_id"], "162")
+                    self.assertEqual(requested["modes"], [drifted[1]["modes"][1]])
+                    self.assertEqual(result["outputs_before_correction"], drifted)
+                else:
+                    self.assertEqual(applies, [])
+                if case == "corrected":
+                    self.assertEqual(result["outputs_after"], corrected)
+
     def test_only_exhausted_output_announcement_permits_query_restart(self):
         for error, eligible in ((OutputsUnavailable('announcement deadline'), True),
                                 (BenchError('invalid socket or inventory'), False)):

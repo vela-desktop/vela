@@ -71,6 +71,28 @@ Item {
             verify(panel.rowY(19) + panel.rowHeight <= scroller.contentY + scroller.height + panel.padding)
         }
 
+        // The rows pass under a still pointer, near an edge too.
+        function test_the_wheel_over_the_rows_data() {
+            return [{ tag: "top", at: 0.05 }, { tag: "middle", at: 0.5 }, { tag: "bottom", at: 0.97 }]
+        }
+        function test_the_wheel_over_the_rows(row) {
+            const panel = make({ entries: Array.from({ length: 60 }, (_, i) => ({ text: "Entry " + i })) })
+            const scroller = findChild(panel, "menuRows")
+            const y = scroller.height * row.at
+            mouseMove(scroller, 40, y - 3)
+            mouseMove(scroller, 40, y)
+            tryVerify(() => panel.currentIndex >= 0)
+            const from = scroller.contentY
+            for (let i = 0; i < 10; ++i) {
+                mouseWheel(scroller, 40, y, 0, -120)
+                wait(10)
+            }
+            tryCompare(scroller, "moving", false)
+            compare(scroller.contentY, from + 720)
+            tryCompare(panel, "currentIndex", Math.floor((from + 720 + y - panel.padding) / panel.rowHeight))
+            mouseMove(root, 590, 290)
+        }
+
         function test_a_short_menu_does_not_scroll() {
             const panel = make({ entries: [{ text: "A" }, { text: "B" }] })
             compare(panel.height, panel.contentHeight)

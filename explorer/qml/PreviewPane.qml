@@ -56,7 +56,7 @@ Item {
 
     clip: true
 
-    function dateText(d) { return d ? Qt.formatDateTime(d, Qt.locale().dateTimeFormat(Locale.ShortFormat)) : "" }
+    function dateText(d) { return d ? Qt.formatDateTime(d, Dates.numericTime) : "" }
 
     // -------------------------------------------------------- preview --
     Item {
@@ -93,6 +93,7 @@ Item {
             contentHeight: textView.height
             clip: true
             boundsBehavior: Flickable.StopAtBounds
+            WheelScroll {}
             Text {
                 id: textView
                 width: parent.width
@@ -123,13 +124,11 @@ Item {
                     asynchronous: true
                     cache: false
                 }
-                Image {
+                Icon {
                     anchors.centerIn: parent
                     visible: thumb.status !== Image.Ready
-                    width: 96
-                    height: 96
+                    size: 96
                     source: pane.file ? Theme.fileIcons + encodeURIComponent(pane.info.icon) : ""
-                    sourceSize: Qt.size(width, height)
                 }
             }
             Text {
@@ -151,6 +150,7 @@ Item {
         contentHeight: details.height
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+        WheelScroll {}
 
         Column {
             id: details
@@ -188,13 +188,11 @@ Item {
                     asynchronous: true
                     cache: false
                 }
-                Image {
+                Icon {
                     anchors.centerIn: parent
                     visible: detailsThumb.status !== Image.Ready
-                    width: 96
-                    height: 96
+                    size: 96
                     source: pane.info ? Theme.fileIcons + encodeURIComponent(pane.info.icon) : ""
-                    sourceSize: Qt.size(width, height)
                 }
             }
             Text {

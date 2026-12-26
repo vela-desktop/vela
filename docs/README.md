@@ -15,6 +15,7 @@ Every document in this directory, grouped by what it is for. The
 - [Keyboard shortcuts](shortcuts.md).
 - [Configuration](configuration.md): the files and environment variables behind Settings, and debug overrides.
 - [Hardware coverage and known limitations](hardware.md): CPU and GPU baseline, tested hardware, manual smoke tests.
+- [NixOS](nixos.md): the experimental flake, supported channels and limits.
 - [Virtual machines](virtual-machines.md): QEMU/KVM with virtio-gpu and Venus.
 - [Fedora 44 VM with Venus](vm-fedora44-venus.md): a step-by-step setup, from host packages to a Vela login.
 - [Vela Report](reporting.md): the diagnostic report users can share, and its privacy boundaries.
@@ -39,6 +40,7 @@ Each design document opens with a status header (see [below](#status-headers)).
   - [Host allocation policy](memory-allocation-policy.md): how C code obtains memory and fails when it cannot.
   - [Compositor security model](security-model.md): trust boundaries, privileged protocols and the lock across crashes.
 - **Shell and appearance**
+  - [Removing private Qt imports](qt-private-api.md) covers shortcut recording, surface discovery, QML compilation and upgrade tests.
   - [Visual coherence](visual-coherence.md): one look and one motion across the compositor, the shell and Vela's apps.
   - [Theme system](theme-system.md): themes, styles and their contract.
   - [System appearance](system-appearance.md): the system font, icon theme and cursor theme shared with KDE and Qt apps, without KDE.

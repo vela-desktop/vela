@@ -388,6 +388,7 @@ class HostIsolation(unittest.TestCase):
     HOST = {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
             "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/run/dbus/system_bus_socket", "XDG_RUNTIME_DIR": "/run/user/1000",
             "XDG_CONFIG_DIRS": "/home/user/.config/kdedefaults:/etc/xdg", "XDG_DATA_DIRS": "/var/lib/flatpak/exports/share:/usr/share",
+            "FLATPAK_SYSTEM_DIR": "/host/system/flatpak", "FLATPAK_USER_DIR": "/host/user/flatpak",
             "XDG_CURRENT_DESKTOP": "Vela:KDE", "QT_QPA_PLATFORMTHEME": "kde", "QT_SCALE_FACTOR": "2",
             "QT_LOGGING_RULES": "*.warning=false", "LANG": "it_IT.UTF-8", "LC_TIME": "it_IT.UTF-8", "TZ": "Europe/Rome",
             "XKB_DEFAULT_LAYOUT": "it", "XCURSOR_THEME": "Adwaita", "PIPEWIRE_REMOTE": "pipewire-0",
@@ -427,6 +428,8 @@ class HostIsolation(unittest.TestCase):
             self.assertFalse(os.path.exists(path), path)
         for view in env["XDG_DATA_DIRS"].split(":"):
             self.assertEqual(os.path.commonpath([directory, view]), directory)
+        self.assertEqual(env["FLATPAK_SYSTEM_DIR"], os.path.join(directory, "flatpak"))
+        self.assertNotIn("FLATPAK_USER_DIR", env)
 
     def test_system_data_hides_the_hosts_applications_and_vela(self):
         from harness import _system_data_view

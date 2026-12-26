@@ -72,3 +72,5 @@ void UpdateNotices::onNotificationClosed(uint id, uint)
         m_relogin = 0;
     }
 }
+
+#include "moc_updatenotices.cpp"

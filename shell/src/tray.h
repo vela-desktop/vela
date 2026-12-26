@@ -88,8 +88,9 @@ public:
     // With `always`, menuReady comes even when the app has no menu (empty):
     // a right click shows the shell's own entries.
     Q_INVOKABLE void requestMenu(int row, int anchorX, bool always = false);
-    // An entry of the shown menu was chosen.
-    Q_INVOKABLE void activateMenuEntry(int row, int entryId);
+    // An entry of the shown menu was chosen. `item` is menuReady's: nothing
+    // happens if that icon is gone.
+    Q_INVOKABLE void activateMenuEntry(int item, int entryId);
 
     QImage pixmap(const QString& key) const;
 
@@ -97,7 +98,9 @@ Q_SIGNALS:
     void entriesChanged();
     // entries: [{ id, label, enabled, separator, checkable, checked, radio,
     // icon, children }]
-    void menuReady(int row, int anchorX, const QVariantList& entries);
+    // item: the icon's `item` in entries(). Rows move while a menu loads or is
+    // open, and another icon may take this one's.
+    void menuReady(int item, int anchorX, const QVariantList& entries);
 
 private:
     struct Item;
@@ -106,10 +109,13 @@ private:
     void refresh(Item* item);
     int rowOf(const Item* item) const;
     Item* itemAt(int row) const;
+    Item* itemById(int id) const;
 
     std::vector<std::unique_ptr<Item>> m_items;
     StatusNotifierWatcher* m_watcher = nullptr; // if the registry is ours
+    int m_menuRequest = 0;
     uint m_serial = 0;
+    int m_lastItem = 0; // ids are never reused
 
 private Q_SLOTS:
     // From another's registry (Plasma), over D-Bus.

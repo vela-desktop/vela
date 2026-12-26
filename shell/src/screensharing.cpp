@@ -249,3 +249,5 @@ QString ScreenSharing::summarize(const QVariantList& users)
     }
     return lines.join(u'\n');
 }
+
+#include "moc_screensharing.cpp"

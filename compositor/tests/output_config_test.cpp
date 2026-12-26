@@ -48,7 +48,7 @@ protected:
 
 vela_output_config_entry entry(const char* key, bool enabled, int x, int y)
 {
-    return { key, enabled, 2560, 1440, 179960, 1.25f, 1, x, y };
+    return { key, enabled, 2560, 1440, 179960, 1.25f, 1, x, y, nullptr };
 }
 
 } // namespace
@@ -117,6 +117,24 @@ TEST_F(OutputConfig, MissingKeysHaveDefaults)
     EXPECT_EQ(saved.scale, 0.0f);
     EXPECT_EQ(saved.transform, 0); // unknown name: normal
     EXPECT_FALSE(saved.has_position);
+}
+
+TEST_F(OutputConfig, RemovesStaleDisambiguatedSection)
+{
+    const vela_output_config_entry dual[] = {
+        entry("Acme Model (DP-1)", true, 0, 0),
+        entry("Acme Model (DP-2)", false, 1920, 0),
+    };
+    ASSERT_TRUE(vela_output_config_save(dual, 2));
+    vela_output_config_entry single = entry("Acme Model", true, 0, 0);
+    single.stale_key = "Acme Model (DP-1)";
+    ASSERT_TRUE(vela_output_config_save(&single, 1));
+    vela_saved_output saved {};
+    EXPECT_FALSE(vela_output_config_load("Acme Model (DP-1)", &saved));
+    ASSERT_TRUE(vela_output_config_load("Acme Model", &saved));
+    EXPECT_TRUE(saved.enabled);
+    ASSERT_TRUE(vela_output_config_load("Acme Model (DP-2)", &saved));
+    EXPECT_FALSE(saved.enabled);
 }
 
 // Before October 2026: schermi.conf, in Italian. It's read, and becomes

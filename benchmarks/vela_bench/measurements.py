@@ -134,6 +134,23 @@ def motion_metrics(raw, rows, profile, *, physical_output_required=True, method=
             'p99_available': False, 'desktop_motion': False, 'physical_output_verified': physical}
 
 
+def verify_producer_calibration(row):
+    """Verify the bounded 150 ms cooperative job recorded by vela-slowgpu."""
+    # Native gpu_calibrate freezes at least one iteration per 3 ms dispatch.
+    # The CPU wall observation is diagnostic only. It cannot replace GPU time.
+    target = SPEC['producer_delay_ms']
+    dispatches = round(target / 3)
+    if (row.get('event') != 'calibrated' or row.get('clock') != 'gpu-timestamps'
+            or type(row.get('dispatches')) is not int or row['dispatches'] != dispatches
+            or type(row.get('iterations')) is not int or not dispatches <= row['iterations'] <= 1 << 30
+            or type(row.get('samples')) is not int or not 3 <= row['samples'] <= 64
+            or type(row.get('gpu_duration_ms')) not in (int, float)
+            or not .9 * target <= row['gpu_duration_ms'] <= 1.1 * target
+            or type(row.get('wall_duration_ms')) not in (int, float)
+            or not 0 < row['wall_duration_ms'] <= PRODUCER_TIMEOUT * 1000):
+        raise BenchError('GPU producer calibration differs from the fixed timestamp and dispatch policy')
+
+
 def producer_metrics(rows, mode, window, *, physical_output_required=True, uid=None, method=VERSION):
     if not rows or rows[0].get('event') != 'producer' or rows[-1].get('event') != 'producer-summary':
         raise BenchError('GPU producer stream is incomplete')
@@ -166,6 +183,8 @@ def producer_metrics(rows, mode, window, *, physical_output_required=True, uid=N
     if method == VERSION and (meta.get('acquire_evidence') != PRODUCER_ACQUIRE_EVIDENCE
             or rows.index(next(r for r in rows if r.get('event') == 'calibrated')) >= rows.index(commits[0])):
         raise BenchError('GPU producer requires calibration before commits and verified acquire evidence at client flush')
+    if method == VERSION:
+        verify_producer_calibration(rows[1])
     for index, (commit, completed) in enumerate(zip(commits, done), 1):
         if (type(commit.get('frame')) is not int or commit['frame'] != index
                 or type(completed.get('frame')) is not int or completed['frame'] != index
@@ -473,6 +492,20 @@ def aggregate(blocks):
         group['independent_blocks'] = len(group['blocks'])
         group['aggregation'] = 'median-and-range-of-independent-block-statistics; no pooled quantiles or significance claim'
         group['block_statistics'] = {}
+        for metric,unit in (('cpu_percent_one_logical_cpu','% of one logical CPU'),
+                            ('cpu_seconds','s'),('pss_mib_median','MiB'),('session_pss_mib_median','MiB')):
+            values=[b['resources'][metric] for b in group['blocks'] if 'resources' in b]
+            if values:
+                group['block_statistics']['resources/'+metric]={'median':statistics.median(values),'min':min(values),'max':max(values),'unit':unit}
+        values=[b['metrics']['different_pixels'] for b in group['blocks'] if 'metrics' in b and 'different_pixels' in b['metrics']]
+        if values:
+            group['block_statistics']['pattern/different_pixels']={'median':statistics.median(values),'min':min(values),'max':max(values),'unit':'pixels'}
+        values=[b['metrics']['offscreen_pixels'] for b in group['blocks'] if 'metrics' in b and 'offscreen_pixels' in b['metrics']]
+        if values:
+            group['block_statistics'][('corpus' if group['scenario'].startswith('corpus-') else 'pattern')+'/offscreen_pixels']={'median':statistics.median(values),'min':min(values),'max':max(values),'unit':'pixels'}
+        values=[b['metrics']['span_error_pixels'] for b in group['blocks'] if 'metrics' in b and 'span_error_pixels' in b['metrics']]
+        if values:
+            group['block_statistics']['corpus/span_error_pixels']={'median':statistics.median(values),'min':min(values),'max':max(values),'unit':'physical pixels'}
         for metric in ('cpu_seconds','mean_worker_cpu_fraction','gpu_timestamp_seconds','timestamp_span_fraction','mean_job_ms'):
             values=[b['contention'][metric] for b in group['blocks'] if metric in b.get('contention',{})]
             if values:

@@ -9,6 +9,7 @@
 
 #include "util.h"
 #include "path_security.h"
+#include "../../common/steamgame.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -110,12 +111,26 @@ static void icon_names_free(struct icon_names *names)
     free(names->items);
 }
 
+// Parsed index.theme directories for one (theme, base dir) root, cached for
+// the lifetime of `vela_icons` so misses never re-open or re-parse index.theme.
+struct cached_theme_root {
+    int theme_index;
+    char *root;
+    struct vela_icon_theme_dir *dirs;
+    int dir_count;
+};
+
 struct vela_icons {
     struct strings theme_chain; // the theme, those it inherits, hicolor
     struct strings icon_dirs; // .../icons
     bool desktop_loaded;
+    bool theme_dirs_loaded;
+    struct cached_theme_root *theme_roots;
+    int theme_root_count;
+    int theme_root_capacity;
     struct icon_names by_id; // .desktop id (without extension) -> Icon
     struct icon_names by_class; // StartupWMClass -> Icon
+    struct icon_names by_steam; // a Steam game's app_id (steamgame.h) -> Icon
     // The icons already drawn (or looked up without success), per app and
     // size: at most VELA_ICON_CACHE_BUDGET entries, the least recently used
     // evicted first (icon_cache.h).
@@ -186,12 +201,69 @@ void vela_icons_destroy(struct vela_icons *icons)
     if (!icons) {
         return;
     }
+    for (int i = 0; i < icons->theme_root_count; ++i) {
+        free(icons->theme_roots[i].root);
+        free(icons->theme_roots[i].dirs);
+    }
+    free(icons->theme_roots);
     strings_free(&icons->theme_chain);
     strings_free(&icons->icon_dirs);
     icon_names_free(&icons->by_id);
     icon_names_free(&icons->by_class);
+    icon_names_free(&icons->by_steam);
     vela_icon_cache_destroy(icons->cache);
     free(icons);
+}
+
+// Read Icon, StartupWMClass, and any Steam app id from [Desktop Entry].
+// Reading line by line avoids truncating long Exec= lines before the app id.
+static bool read_desktop_entry(
+    const char *path, char icon[256], char wm_class[256], char steam_app[VELA_STEAM_APP_ID_SIZE])
+{
+    icon[0] = '\0';
+    wm_class[0] = '\0';
+    steam_app[0] = '\0';
+    bool missing = false;
+    FILE *file = vela_config_open(path, &missing);
+    if (!file) {
+        return false;
+    }
+    bool inside = false;
+    char *line = NULL;
+    size_t capacity = 0;
+    ssize_t n = 0;
+    int status;
+    while ((status = vela_read_line(file, &line, &capacity, &n)) > 0) {
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
+            line[--n] = '\0';
+        }
+        if (line[0] == '[') {
+            inside = strcmp(line, "[Desktop Entry]") == 0;
+            continue;
+        }
+        char *eq = inside ? strchr(line, '=') : NULL;
+        if (!eq) {
+            continue;
+        }
+        *eq = '\0';
+        if (strcmp(line, "Icon") == 0) {
+            snprintf(icon, 256, "%s", eq + 1);
+        } else if (strcmp(line, "StartupWMClass") == 0) {
+            snprintf(wm_class, 256, "%s", eq + 1);
+        } else if (strcmp(line, "Exec") == 0) {
+            steam_app[0] = '\0';
+            vela_steam_app_id(eq + 1, steam_app);
+        }
+    }
+    free(line);
+    fclose(file);
+    if (status < 0) {
+        icon[0] = '\0';
+        wm_class[0] = '\0';
+        steam_app[0] = '\0';
+        return false;
+    }
+    return true;
 }
 
 // The .desktop files under `dir` (relative: the part of the id after `apps`),
@@ -226,10 +298,10 @@ static void scan_applications(struct vela_icons *icons, const char *apps, const 
             || strcmp(child + length - 8, ".desktop") != 0) {
             continue;
         }
-        static const char *const keys[] = { "Icon", "StartupWMClass" };
-        char values[2][256];
-        vela_ini_read(path, "Desktop Entry", keys, values, 2);
-        if (!values[0][0]) {
+        char icon[256];
+        char wm_class[256];
+        char steam_app[VELA_STEAM_APP_ID_SIZE];
+        if (!read_desktop_entry(path, icon, wm_class, steam_app) || !icon[0]) {
             continue;
         }
         // The id with subdirectories joined by '-' (Desktop Entry spec).
@@ -240,10 +312,13 @@ static void scan_applications(struct vela_icons *icons, const char *apps, const 
             }
         }
         lowercase(child);
-        icon_names_add(&icons->by_id, child, values[0]);
-        if (values[1][0]) {
-            lowercase(values[1]);
-            icon_names_add(&icons->by_class, values[1], values[0]);
+        icon_names_add(&icons->by_id, child, icon);
+        if (wm_class[0]) {
+            lowercase(wm_class);
+            icon_names_add(&icons->by_class, wm_class, icon);
+        }
+        if (steam_app[0]) {
+            icon_names_add(&icons->by_steam, steam_app, icon);
         }
     }
     closedir(dir);
@@ -263,9 +338,9 @@ static void load_desktop_entries(struct vela_icons *icons)
 }
 
 // The app's icon name. From the safest rule: the .desktop name is the app_id,
-// then the X11 class, then the last part of a reverse-domain id (the first in
-// alphabetical order); finally the app_id itself, because the theme often has
-// an icon named after the app.
+// then the X11 class, then the Steam game its shortcut starts, then the last
+// part of a reverse-domain id (the first in alphabetical order); finally the
+// app_id itself, because the theme often has an icon named after the app.
 //
 // The app_id comes from the client, which chooses it freely: it is only ever
 // an icon name, one file name component, never a path. An absolute path is
@@ -287,6 +362,9 @@ static const char *icon_name(struct vela_icons *icons, const char *app_id)
     if (!icon) {
         icon = icon_names_find(&icons->by_class, id);
     }
+    if (!icon) {
+        icon = icon_names_find(&icons->by_steam, id);
+    }
     if (icon) {
         return icon;
     }
@@ -300,6 +378,99 @@ static const char *icon_name(struct vela_icons *icons, const char *app_id)
         }
     }
     return icon ? icon : app_id;
+}
+
+static void load_theme_dirs(struct vela_icons *icons)
+{
+    icons->theme_dirs_loaded = true;
+    char root[PATH_MAX];
+    char path[PATH_MAX];
+    for (int t = 0; t < icons->theme_chain.count; ++t) {
+        const char *theme = icons->theme_chain.items[t];
+        // Per the Icon Theme Specification, a theme's index.theme need only
+        // exist in one base directory (e.g. /usr/share/icons/hicolor); merge
+        // index.theme definitions across every base directory so a narrow user
+        // index.theme (e.g. ~/.icons/hicolor with only scalable) cannot hide
+        // system-defined size directories from another base dir without an
+        // index.theme of its own (such as Steam's icons under
+        // ~/.local/share/icons/hicolor).
+        struct vela_icon_theme_dir *shared_dirs = NULL;
+        int shared_count = 0;
+        int shared_capacity = 0;
+        for (int b = 0; b < icons->icon_dirs.count; ++b) {
+            if (!vela_format(path, sizeof(path), "%s/%s/index.theme", icons->icon_dirs.items[b], theme)
+                || !exists(path)) {
+                continue;
+            }
+            struct vela_icon_theme_dir *part = NULL;
+            int part_count = vela_icon_theme_dirs_read(path, &part);
+            for (int d = 0; d < part_count; ++d) {
+                bool duplicate = false;
+                for (int s = 0; s < shared_count; ++s) {
+                    if (strcmp(shared_dirs[s].name, part[d].name) == 0) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) {
+                    shared_dirs = vela_grow(shared_dirs, &shared_capacity, shared_count + 1, sizeof(*shared_dirs));
+                    shared_dirs[shared_count++] = part[d];
+                }
+            }
+            free(part);
+        }
+        if (shared_count == 0) {
+            free(shared_dirs);
+            continue;
+        }
+        for (int b = 0; b < icons->icon_dirs.count; ++b) {
+            struct stat info;
+            if (!vela_format(root, sizeof(root), "%s/%s", icons->icon_dirs.items[b], theme) || stat(root, &info) != 0
+                || !S_ISDIR(info.st_mode)) {
+                continue;
+            }
+            const struct vela_icon_theme_dir *source = shared_dirs;
+            int count = shared_count;
+            struct vela_icon_theme_dir *local_dirs = NULL;
+            if (vela_format(path, sizeof(path), "%s/index.theme", root) && exists(path)) {
+                int local_count = vela_icon_theme_dirs_read(path, &local_dirs);
+                if (local_count > 0) {
+                    source = local_dirs;
+                    count = local_count;
+                } else {
+                    free(local_dirs);
+                    local_dirs = NULL;
+                }
+            }
+            struct vela_icon_theme_dir *kept_dirs = NULL;
+            int kept = 0;
+            int kept_capacity = 0;
+            for (int d = 0; d < count; ++d) {
+                // Keep only safe, existing subdirectories so misses avoid
+                // redundant access() checks on absent theme directories.
+                if (!vela_relative_path_safe(source[d].name)
+                    || !vela_format(path, sizeof(path), "%s/%s", root, source[d].name) || !exists(path)) {
+                    continue;
+                }
+                kept_dirs = vela_grow(kept_dirs, &kept_capacity, kept + 1, sizeof(*kept_dirs));
+                kept_dirs[kept++] = source[d];
+            }
+            free(local_dirs);
+            if (kept == 0) {
+                free(kept_dirs);
+                continue;
+            }
+            icons->theme_roots = vela_grow(icons->theme_roots, &icons->theme_root_capacity, icons->theme_root_count + 1,
+                sizeof(*icons->theme_roots));
+            icons->theme_roots[icons->theme_root_count++] = (struct cached_theme_root) {
+                .theme_index = t,
+                .root = vela_strdup(root),
+                .dirs = kept_dirs,
+                .dir_count = kept,
+            };
+        }
+        free(shared_dirs);
+    }
 }
 
 // The file of icon `name` for `size` pixels, in `out`; false if there is none.
@@ -318,32 +489,24 @@ static bool find_file(struct vela_icons *icons, const char *name, int size, char
     if (!vela_relative_path_safe(name)) {
         return false;
     }
+    if (!icons->theme_dirs_loaded) {
+        load_theme_dirs(icons);
+    }
     char path[PATH_MAX];
+    int r = 0;
     for (int t = 0; t < icons->theme_chain.count; ++t) {
-        const char *theme = icons->theme_chain.items[t];
         bool found = false;
         int best_score = INT_MAX;
-        for (int b = 0; b < icons->icon_dirs.count; ++b) {
-            char root[PATH_MAX];
-            if (!vela_format(root, sizeof(root), "%s/%s", icons->icon_dirs.items[b], theme)
-                || !vela_format(path, sizeof(path), "%s/index.theme", root) || !exists(path)) {
-                continue;
-            }
-            struct vela_icon_theme_dir *dirs = NULL;
-            int count = vela_icon_theme_dirs_read(path, &dirs);
-            for (int d = 0; d < count; ++d) {
-                // Theme subdirectories such as "48x48/apps" are valid;
-                // "." and ".." components are not.
-                if (!vela_relative_path_safe(dirs[d].name)) {
-                    continue;
-                }
+        while (r < icons->theme_root_count && icons->theme_roots[r].theme_index == t) {
+            const struct cached_theme_root *tr = &icons->theme_roots[r++];
+            for (int d = 0; d < tr->dir_count; ++d) {
                 static const char *const extensions[] = { ".svg", ".png" };
                 for (int e = 0; e < 2; ++e) {
-                    if (!vela_format(path, sizeof(path), "%s/%s/%s%s", root, dirs[d].name, name, extensions[e])
+                    if (!vela_format(path, sizeof(path), "%s/%s/%s%s", tr->root, tr->dirs[d].name, name, extensions[e])
                         || !exists(path)) {
                         continue;
                     }
-                    const int score = vela_icon_dir_score(&dirs[d], size, e == 0);
+                    const int score = vela_icon_dir_score(&tr->dirs[d], size, e == 0);
                     if (score < best_score) {
                         best_score = score;
                         snprintf(out, out_size, "%s", path);
@@ -351,7 +514,6 @@ static bool find_file(struct vela_icons *icons, const char *name, int size, char
                     }
                 }
             }
-            free(dirs);
         }
         if (found) {
             return true;

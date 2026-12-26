@@ -59,7 +59,7 @@ static const uint32_t shaderCode[] = {
 static const uint32_t contentionShaderCode[] = {
 #include "contention.comp.spv.inc"
 };
-static int contention;
+static int contention, desktopLoad;
 static uint64_t loadGpuNs, loadSequence, loadLastSample;
 static struct wl_compositor* compositor;
 static struct xdg_wm_base* wmBase;
@@ -110,6 +110,7 @@ static VkDescriptorSet descriptorSet;
 static VkFence fence;
 static VkSemaphore semaphore;
 static PFN_vkGetSemaphoreFdKHR getSemaphoreFd;
+static PFN_vkGetFenceFdKHR getFenceFd;
 static uint32_t iterations = 1 << 14;
 static int jsonOutput, untilEof;
 static unsigned timeoutSeconds = 110;
@@ -314,8 +315,13 @@ static void setupVulkan(void)
         die("no required compute/graphics queue");
     }
     timestampBits = family[chosen].timestampValidBits;
-    VkPhysicalDeviceProperties identity;
-    vkGetPhysicalDeviceProperties(physical, &identity);
+    VkPhysicalDeviceDriverProperties driver = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+    VkPhysicalDeviceProperties2 properties = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+        .pNext = &driver,
+    };
+    vkGetPhysicalDeviceProperties2(physical, &properties);
+    const VkPhysicalDeviceProperties identity = properties.properties;
     timestampPeriod = identity.limits.timestampPeriod;
     if (contention
         && (identity.limits.maxComputeWorkGroupCount[0] < 256 || identity.limits.maxComputeWorkGroupInvocations < 64))
@@ -331,12 +337,26 @@ static void setupVulkan(void)
         .queueCount = 1,
         .pQueuePriorities = &priority,
     };
-    const char* extensions[] = { VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME };
+    // On Venus, exporting the semaphore can wait for the entire compute job.
+    // The submission fence exports the same completion point asynchronously.
+    const bool exportSubmission = !contention && driver.driverID == VK_DRIVER_ID_MESA_VENUS;
+    if (exportSubmission) {
+        const VkPhysicalDeviceExternalFenceInfo query = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_FENCE_INFO,
+            .handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,
+        };
+        VkExternalFenceProperties caps = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_FENCE_PROPERTIES };
+        vkGetPhysicalDeviceExternalFenceProperties(physical, &query, &caps);
+        if (!(caps.externalFenceFeatures & VK_EXTERNAL_FENCE_FEATURE_EXPORTABLE_BIT))
+            die("Venus lacks exportable SYNC_FD submission fences");
+    }
+    const char *extensions[] = { exportSubmission ? VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME
+                                                  : VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME };
     const VkDeviceCreateInfo deviceInfo = {
         .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
         .queueCreateInfoCount = 1,
         .pQueueCreateInfos = &queueInfo,
-        .enabledExtensionCount = 1,
+        .enabledExtensionCount = contention ? 0 : 1,
         .ppEnabledExtensionNames = extensions,
     };
     check(vkCreateDevice(physical, &deviceInfo, NULL, &device), "vkCreateDevice");
@@ -351,27 +371,34 @@ static void setupVulkan(void)
                 "{\"event\":\"gpu-load\",\"schema\":1,\"method\":\"graphics-compute-contention-v1\",\"clock\":\"CLOCK_"
                 "MONOTONIC\","
                 "\"uid\":%u,\"pid\":%d,\"vendor_id\":%u,\"device_id\":%u,\"drm_major\":%u,\"drm_minor\":%u,"
+                "\"driver_id\":%u,\"driver_version\":%u,\"api_version\":%u,"
                 "\"queue_family\":%d,\"graphics_queue\":true,\"workgroups\":256,\"local_size\":64,\"target_job_ms\":5,"
                 "\"timestamp_valid_bits\":%u,\"timestamp_period_ns\":%.9g,\"sample_period_ns\":500000000}\n",
                 getuid(), getpid(), identity.vendorID, identity.deviceID, major(node.st_rdev), minor(node.st_rdev),
-                chosen, timestampBits, timestampPeriod);
+                (uint32_t)driver.driverID, identity.driverVersion, identity.apiVersion, chosen, timestampBits,
+                timestampPeriod);
         } else
-            printf(
-                "{\"event\":\"producer\",\"schema\":1,\"method\":\"delayed-gpu-acquire-v1\","
-                "\"uid\":%u,\"pid\":%d,\"desktop_static\":false,\"acquire_evidence\":\"pending-after-client-flush-v1\","
-                "\"sync\":\"%s\",\"requested_delay_ms\":%.3f,\"vendor_"
-                "id\":%u,\"device_id\":%u,"
-                "\"drm_major\":%u,\"drm_minor\":%u,\"queue_family\":%d,\"compute_only_queue\":%s,"
-                "\"contention_excluded\":false,\"timestamp_valid_bits\":%u,\"timestamp_period_ns\":%.9g,\"buffer_"
-                "width\":%d,\"buffer_height\":%d}\n",
-                getuid(), getpid(), implicitSync ? "implicit" : "explicit", requestedDelay, identity.vendorID,
-                identity.deviceID, major(node.st_rdev), minor(node.st_rdev), chosen,
-                family[chosen].queueFlags & VK_QUEUE_GRAPHICS_BIT ? "false" : "true", timestampBits, timestampPeriod,
-                WIDTH, HEIGHT);
+            printf("{\"event\":\"producer\",\"schema\":1,\"method\":\"delayed-gpu-acquire-v1\","
+                   "\"uid\":%u,\"pid\":%d,\"desktop_static\":%s,\"acquire_evidence\":\"pending-after-client-flush-v1\","
+                   "\"sync\":\"%s\",\"requested_delay_ms\":%.3f,\"vendor_"
+                   "id\":%u,\"device_id\":%u,"
+                   "\"driver_id\":%u,\"driver_version\":%u,\"api_version\":%u,\"sync_fd_source\":\"%s\","
+                   "\"drm_major\":%u,\"drm_minor\":%u,\"queue_family\":%d,\"compute_only_queue\":%s,"
+                   "\"contention_excluded\":false,\"timestamp_valid_bits\":%u,\"timestamp_period_ns\":%.9g,\"buffer_"
+                   "width\":%d,\"buffer_height\":%d}\n",
+                getuid(), getpid(), desktopLoad ? "true" : "false", implicitSync ? "implicit" : "explicit",
+                requestedDelay, identity.vendorID, identity.deviceID, (uint32_t)driver.driverID, identity.driverVersion,
+                identity.apiVersion, exportSubmission ? "submission-fence" : "semaphore", major(node.st_rdev),
+                minor(node.st_rdev), chosen, family[chosen].queueFlags & VK_QUEUE_GRAPHICS_BIT ? "false" : "true",
+                timestampBits, timestampPeriod, WIDTH, HEIGHT);
     }
-    getSemaphoreFd = (PFN_vkGetSemaphoreFdKHR)vkGetDeviceProcAddr(device, "vkGetSemaphoreFdKHR");
-    if (!getSemaphoreFd) {
-        die("VK_KHR_external_semaphore_fd is enabled but vkGetSemaphoreFdKHR is unavailable");
+    if (exportSubmission) {
+        getFenceFd = (PFN_vkGetFenceFdKHR)vkGetDeviceProcAddr(device, "vkGetFenceFdKHR");
+        if (!getFenceFd) die("vkGetFenceFdKHR is unavailable");
+        progress("Venus: exporting the submission fence as a sync_file");
+    } else if (!contention) {
+        getSemaphoreFd = (PFN_vkGetSemaphoreFdKHR)vkGetDeviceProcAddr(device, "vkGetSemaphoreFdKHR");
+        if (!getSemaphoreFd) die("vkGetSemaphoreFdKHR is unavailable");
     }
 
     // Per-invocation results keep the computation observable to the compiler.
@@ -480,11 +507,17 @@ static void setupVulkan(void)
         .commandBufferCount = 1,
     };
     check(vkAllocateCommandBuffers(device, &commandInfo, &commandBuffer), "vkAllocateCommandBuffers");
+    const VkExportFenceCreateInfo exportInfoFence = {
+        .sType = VK_STRUCTURE_TYPE_EXPORT_FENCE_CREATE_INFO,
+        .handleTypes = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,
+    };
     const VkFenceCreateInfo fenceInfo = {
         .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+        .pNext = getFenceFd ? &exportInfoFence : NULL,
         .flags = VK_FENCE_CREATE_SIGNALED_BIT,
     };
     check(vkCreateFence(device, &fenceInfo, NULL, &fence), "vkCreateFence");
+    if (getFenceFd || contention) return;
 
     // A semaphore exportable as a sync_file: the "rendering" fence.
     const VkExportSemaphoreCreateInfo exportInfo = {
@@ -508,7 +541,12 @@ static double gpuDurationMs(void)
 
 static void finishJob(void)
 {
-    check(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "wait GPU fence");
+    // Exporting SYNC_FD resets the fence. Wait for the previous submission
+    // before reusing its command buffer and reading its timestamps.
+    if (getFenceFd)
+        check(vkQueueWaitIdle(queue), "wait for exported GPU job");
+    else
+        check(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "wait GPU fence");
     if (jsonOutput && pendingFrame) {
         const double duration = gpuDurationMs();
         if (contention)
@@ -565,7 +603,7 @@ static int runJob(bool exportFence, bool measured)
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .commandBufferCount = 1,
         .pCommandBuffers = &commandBuffer,
-        .signalSemaphoreCount = exportFence ? 1 : 0,
+        .signalSemaphoreCount = exportFence && !getFenceFd ? 1 : 0,
         .pSignalSemaphores = &semaphore,
     };
     const uint64_t submitted = measured ? nowNs() : 0;
@@ -578,12 +616,21 @@ static int runJob(bool exportFence, bool measured)
         check(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "wait calibration fence");
         return -1;
     }
+    int fd = -1;
+    if (getFenceFd) {
+        const VkFenceGetFdInfoKHR info = {
+            .sType = VK_STRUCTURE_TYPE_FENCE_GET_FD_INFO_KHR,
+            .fence = fence,
+            .handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,
+        };
+        check(getFenceFd(device, &info, &fd), "vkGetFenceFdKHR");
+        return fd;
+    }
     const VkSemaphoreGetFdInfoKHR getFd = {
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
         .semaphore = semaphore,
         .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
     };
-    int fd = -1;
     check(getSemaphoreFd(device, &getFd, &fd), "vkGetSemaphoreFdKHR");
     return fd;
 }
@@ -760,7 +807,7 @@ static void draw(struct wl_display *display)
     static const uint32_t colors[] = { 0xffd04040, 0xff40b040, 0xff4060d0, 0xffd0b040 };
     static unsigned frame;
     struct Buffer* b = freeBuffer(frame);
-    fill(b, colors[frame % 4]);
+    fill(b, colors[desktopLoad ? 0 : frame % 4]);
     ++frame;
 
     const int syncFile = runJob(true, jsonOutput);
@@ -891,12 +938,14 @@ int main(int argc, char* argv[])
             unsigned long value = strtoul(argv[i], &end, 10);
             if (errno || !*argv[i] || *end || value < 1 || value > 240) return 2;
             timeoutSeconds = (unsigned)value;
+        } else if (!strcmp(argv[i], "--desktop-load")) {
+            desktopLoad = 1;
         } else if (!strcmp(argv[i], "--help")) {
             puts("Usage: vela-slowgpu [MS] [--implicit] [--fullscreen] [--monolithic] [--json --until-stdin-eof "
-                 "[--timeout 1..240]] [--contention]\n"
+                 "[--timeout 1..240]] [--contention] [--desktop-load]\n"
                  "JSON mode: bounded startup/runtime, GPU timestamps and fixed synchronization evidence.\n"
                  "Calibration: gpu-timestamp-calibration-v1 (bounded convergence before measurement).\n"
-                 "Acquire evidence: pending-after-client-flush-v1.");
+                 "Acquire evidence: pending-after-client-flush-v1. Device metadata: vulkan-driver-identity-v1.");
             return 0;
         } else {
             char *end = NULL;
@@ -911,6 +960,7 @@ int main(int argc, char* argv[])
         }
     }
     if (!isfinite(targetMs) || targetMs < 1 || targetMs > 1000 || jsonOutput != untilEof) return 2;
+    if (desktopLoad && (!jsonOutput || contention || wantFullscreen || monolithic)) return 2;
     if (contention) {
         if (!jsonOutput || implicitSync || wantFullscreen || monolithic || targetMs != 150.) return 2;
         targetMs = 5.;
@@ -955,13 +1005,15 @@ int main(int argc, char* argv[])
     if (drmFd < 0) {
         die("opening the render node");
     }
-    gbm = gbm_create_device(drmFd);
-    if (!gbm) {
-        die("gbm_create_device");
-    }
-
     progress("initializing Vulkan");
     setupVulkan();
+    // A VirGL buffer can abort Venus on import. Match Vela's client default
+    // even when a test runner launches this process outside the desktop.
+    if (getFenceFd && setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 0) != 0) die("setting the Venus GBM driver");
+    if (!contention) {
+        gbm = gbm_create_device(drmFd);
+        if (!gbm) die("gbm_create_device");
+    }
     // Leave <= 20 ms jobs as-is (resource and scanout suites); only slow
     // producer tests need a cooperative schedule. The calibration measures
     // the actual multi-dispatch workload, including barriers and overhead.

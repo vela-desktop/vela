@@ -9,6 +9,10 @@
 
 // How the supervisor starts each compositor (supervisor.c).
 
+// Check both before restarting and on receipt from a possibly older
+// supervisor. A crash during logout can leave the listener shut down.
+bool vela_supervisor_can_accept(int socket_fd);
+
 // The compositor's argv: `self`, the supervisor's arguments without
 // --supervise, then --lock-state-fd=<lock_state_fd>, written into the
 // caller's `option` buffer. NULL-terminated; free() the array (not the

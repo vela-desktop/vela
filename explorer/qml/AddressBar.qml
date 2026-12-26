@@ -82,6 +82,7 @@ Item {
         }
 
         // Breadcrumbs, right-aligned when the path is wider than the bar.
+        // scroll: it only shows the path's end
         Flickable {
             visible: !bar.editing
             anchors { fill: parent; leftMargin: 4; rightMargin: 4 }
@@ -111,13 +112,11 @@ Item {
                                 id: crumbContent
                                 anchors.centerIn: parent
                                 spacing: 6
-                                Image {
+                                Icon {
                                     visible: !!crumb.modelData.icon
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: 16
-                                    height: 16
+                                    size: 16
                                     source: crumb.modelData.icon ? Theme.fileIcons + crumb.modelData.icon : ""
-                                    sourceSize: Qt.size(width, height)
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter

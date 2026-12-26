@@ -17,6 +17,7 @@ Flickable {
     contentHeight: column.height + 96
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+    WheelScroll {}
     C.ScrollBar.vertical: C.ScrollBar {
         policy: page.contentHeight > page.height ? C.ScrollBar.AsNeeded : C.ScrollBar.AlwaysOff
     }

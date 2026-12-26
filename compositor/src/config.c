@@ -183,8 +183,8 @@ static bool read_lines(const char *path, struct lines *lines, bool *changed)
     ssize_t n = 0;
     int status;
     while ((status = vela_read_line(file, &line, &capacity, &n)) > 0) {
-        if (n > 0 && line[n - 1] == '\n') {
-            line[n - 1] = '\0';
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
+            line[--n] = '\0';
         }
         char *modern = modernize(line);
         if (modern && changed) {
@@ -198,12 +198,22 @@ static bool read_lines(const char *path, struct lines *lines, bool *changed)
 }
 
 // A new file in place of the old one: readers never see half a file.
+// If `path` is a symlink (e.g. dotfile managers), replace its resolved target
+// so the link is preserved.
 static bool write_lines(const char *path, const struct lines *lines)
 {
+    char resolved[PATH_MAX];
+    const char *target = path;
+    struct stat link_info;
+    if (lstat(path, &link_info) == 0 && S_ISLNK(link_info.st_mode)) {
+        if (realpath(path, resolved)) {
+            target = resolved;
+        }
+    }
     // mkstemp uses 0600 regardless of umask, and prevents a predictable
     // .tmp symlink from redirecting configuration writes.
     char temporary[PATH_MAX + 8];
-    int n = snprintf(temporary, sizeof(temporary), "%s.XXXXXX", path);
+    int n = snprintf(temporary, sizeof(temporary), "%s.XXXXXX", target);
     if (n < 0 || (size_t)n >= sizeof(temporary)) {
         return false;
     }
@@ -222,7 +232,7 @@ static bool write_lines(const char *path, const struct lines *lines)
         ok = fprintf(file, "%s\n", lines->items[i]) >= 0 && ok;
     }
     ok = fclose(file) == 0 && ok;
-    if (!ok || rename(temporary, path) != 0) {
+    if (!ok || rename(temporary, target) != 0) {
         unlink(temporary);
         return false;
     }

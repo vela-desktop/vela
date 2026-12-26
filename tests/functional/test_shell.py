@@ -7,8 +7,8 @@ the clipboard, keyboard displays and shortcuts, isolation from the host.
 Fake shell sockets and vela-panel cannot exercise Qt's layer-surface lifecycle.
 Run the real shell on a private session bus and isolated configuration.
 RealShell sets it up for this module and for test_shell_notifications.py,
-test_shell_outputs.py, test_shell_taskbar.py and test_shell_look.py, split so
-that each stays well within its CTest timeout.
+test_shell_outputs.py, test_shell_taskbar.py, test_shell_look.py and
+test_shell_open_with.py, split so that each stays well within its CTest timeout.
 """
 
 import json
@@ -180,6 +180,20 @@ class RealShell(unittest.TestCase):
         match = re.search(r"\buint32\s+(\d+)", result.stdout)
         self.assertIsNotNone(match, f"Notify did not return an ID: {result.stdout!r}")
         return int(match.group(1))
+
+    def open_notification_center(self, send):
+        """Open the center with the session's keyboard; return its layer and panel origin.
+
+        NotificationCenter.qml: the window is room + 360 + 12 wide, and while
+        it is not cut by the output's height the panels start room units from
+        its top and left edges."""
+        send("key", "super+n", "sleep", 900)
+        state = self.vela.wait_for(lambda s: self.layer(s, "vela-notification-center"),
+                                   timeout=8, what="notification center open")
+        center = self.layer(state, "vela-notification-center")
+        room = center["w"] - 372
+        self.assertGreaterEqual(room, 0)
+        return center, center["x"] + room, center["y"] + room
 
     def use_checkout_themes(self):
         """This checkout's themes and styles in the session's own
@@ -370,6 +384,35 @@ class CustomShortcuts(RealShell):
 
 
 class QtShell(RealShell):
+    def test_snap_assist_closes_when_origin_closes(self):
+        self.vela.open_window(401, 301)
+        origin = self.vela.open_window(640, 360)
+        self.vela.keys("super+Left")
+        self.vela.wait_for(lambda s: self.mapped(s, "vela-snap-assist"), what="Snap Assist")
+        # A client exits while the exclusive shell layer has keyboard focus.
+        self.vela.command(f"window {origin} close")
+        self.vela.wait_for(lambda s: not self.mapped(s, "vela-snap-assist"), what="Snap Assist dismissed")
+        window = self.vela.open_window(640, 360)
+        self.vela.keys("super+Right")
+        self.vela.wait_for(lambda s: s.window(window)["snap"] == [6, 0, 12, 12],
+                           what="next window receives the snap shortcut")
+        self.check_desktop()
+
+    def test_panels_outlive_the_only_keyboard(self):
+        """A panel stays open when the only keyboard is unplugged, and the
+        first key of the next one reaches it."""
+        self.vela.open_window()
+        for shortcut, panel in (("super+Tab", "vela-task-view"), ("super+a", "vela-quick-settings")):
+            with self.subTest(panel=panel):
+                with self.vela.input_session() as send:
+                    send("key", shortcut)
+                    self.vela.wait_for(lambda s, panel=panel: self.mapped(s, panel), what=panel)
+                    time.sleep(0.5 * TIME_SCALE) # opened, and with the keyboard
+                time.sleep(0.5 * TIME_SCALE)
+                self.assertTrue(self.mapped(self.vela.state(), panel), "closed with the keyboard")
+                self.vela.input("key", "Escape")
+                self.vela.wait_for(lambda s, panel=panel: not self.mapped(s, panel), what=f"{panel} closed")
+
     def test_a_qt_app_animates_with_its_own_images(self):
         """Settings (Qt, drawn on the GPU) through Vela's title bar and its taskbar
         button: every animation starts, and its snapshots hold the app's images."""
@@ -405,6 +448,34 @@ class QtShell(RealShell):
         act("restore", "move", int(x), int(y), "sleep", 300, "down", "sleep", 30, "up") # its taskbar button
         self.assertFalse(self.vela.state().window(window)["minimized"])
         act("close", "move", *button("close"), "sleep", 300, "down", "sleep", 30, "up")
+
+    def test_settings_glass_uses_its_own_toplevel(self):
+        self.use_checkout_themes()
+        with open(self.vela.config_path(), "w") as conf:
+            conf.write("theme=window-glass\n")
+        env = dict(self.vela.client_env, WAYLAND_DEBUG="client")
+        env.pop("QT_WAYLAND_RECONNECT", None)
+        path = os.path.join(self.vela.directory, "settings.log")
+        with open(path, "w") as log:
+            settings = subprocess.Popen([os.path.join(BUILD, "settings", "vela-settings")], env=env,
+                                        stdout=subprocess.DEVNULL, stderr=log)
+        self.vela.clients.append(settings)
+        self.vela.wait_for(lambda s: any(w["app"] == "vela-settings" for w in s.windows), timeout=15,
+                           what="Settings with Window Glass")
+        with open(path) as log:
+            trace = log.read()
+        role = re.search(r'get_xdg_surface\(new id xdg_surface[@#]\d+, wl_surface([@#]\d+)\)', trace)
+        self.assertIsNotNone(role)
+        surface = re.escape(role[1])
+        self.assertIn(".watch_toplevel(", trace)
+        effect = re.search(r'get_background_effect\(new id ext_background_effect_surface_v1'
+                           rf'([@#]\d+), wl_surface{surface}\)', trace)
+        self.assertIsNotNone(effect)
+        blur = re.search(rf'ext_background_effect_surface_v1{re.escape(effect[1])}\.set_blur_region\(wl_region', trace)
+        attach = re.search(rf'wl_surface{surface}\.attach\(wl_buffer', trace)
+        self.assertIsNotNone(blur)
+        self.assertIsNotNone(attach)
+        self.assertLess(blur.start(), attach.start())
 
     def test_settings_bar_continues_its_content(self):
         """docs/visual-coherence.md §6.6, D8: the shell sends the bars' Mica
@@ -587,6 +658,18 @@ class QtShell(RealShell):
                              rf'wl_surface([@#]\d+).*?"{namespace}"', log)
         self.assertIsNotNone(creation, f"{namespace} layer surface missing from protocol trace")
         role, surface = map(re.escape, creation.groups())
+        log = log[creation.end():]
+        # Check the object lifetime too. libwayland may reuse numeric IDs.
+        self.assertNotRegex(log, rf'wl_surface{surface}\.destroy\(\)')
+        discovered = re.search(rf'vela_surface_watch_v1[@#]\d+\.surface\(wl_surface{surface}\)', log)
+        self.assertIsNotNone(discovered)
+        effects = list(re.finditer(r'get_background_effect\(new id ext_background_effect_surface_v1'
+                                   rf'([@#]\d+), wl_surface{surface}\)', log))
+        self.assertEqual(len(effects), 1)
+        effect = rf'ext_background_effect_surface_v1{re.escape(effects[0][1])}'
+        blur = re.search(rf'{effect}\.set_blur_region\(wl_region', log)
+        self.assertIsNotNone(blur)
+        self.assertRegex(log[blur.end():], rf'{effect}\.destroy\(\)')
         # A new role on every opening: configure and ACK precede its buffer.
         configure = re.search(rf'zwlr_layer_surface_v1{role}\.configure\(', log)
         ack = re.search(rf'zwlr_layer_surface_v1{role}\.ack_configure\(', log)
@@ -594,6 +677,8 @@ class QtShell(RealShell):
         self.assertIsNotNone(configure)
         self.assertIsNotNone(ack)
         self.assertIsNotNone(attach)
+        self.assertLess(discovered.start(), configure.start())
+        self.assertLess(blur.start(), attach.start())
         self.assertLess(configure.start(), ack.start())
         self.assertLess(ack.start(), attach.start())
         # Hidden, it unmaps without its role (docs/shell-graphics-memory.md).
@@ -610,15 +695,6 @@ class QtShell(RealShell):
             self.check_desktop()
             log = self.vela.log_text()[offset:]
             surfaces.append(self.reopen_trace(log, "vela-start-menu"))
-            surface = re.escape(surfaces[-1])
-            self.assertNotRegex(log, rf'wl_surface{surface}\.destroy\(\)',
-                                "hidden Start gave its surface back within 10 s")
-            if len(surfaces) == 1:
-                effect = re.search(r'get_background_effect\(new id ext_background_effect_surface_v1'
-                                   rf'([@#]\d+), wl_surface{surface}\)', log)
-                self.assertIsNotNone(effect, "the menu has no compositor blur")
-            self.assertRegex(log, rf'ext_background_effect_surface_v1{re.escape(effect[1])}'
-                                 r'\.set_blur_region\(wl_region', "reopened menu lost compositor blur")
         self.assertEqual(len(set(surfaces)), 1, "Start reopened on another surface within 10 s")
 
     def test_other_panels_reopen_on_their_kept_surface(self):
@@ -745,7 +821,7 @@ class QtShell(RealShell):
 
     def test_dialogs_leave_animated_menus_and_task_view_at_once(self):
         """docs/visual-coherence.md D16 and K5: dialogs and panels leave with
-        an animation (`normal`, 600 ms at 300%), menus and Task View vanish
+        an animation (`normal`, 450 ms at 300%), menus and Task View vanish
         at once."""
         self.slow_animations()
         # A panel opened from the keyboard first: a new virtual keyboard's
@@ -772,7 +848,7 @@ class QtShell(RealShell):
         for name, _, _, animated in cases:
             with self.subTest(panel=name):
                 if animated:
-                    self.assertGreater(took[name], 0.45, f"{name} vanished at once: {took}")
+                    self.assertGreater(took[name], 0.35, f"{name} vanished at once: {took}")
                 else:
                     self.assertLess(took[name], 0.3, f"{name} left with an animation: {took}")
 
@@ -925,7 +1001,7 @@ class QtShell(RealShell):
                     if previous and previous[0] == name:
                         self.assertEqual(surface, previous[1], f"{namespace} gave its surface back within 10 s")
                     elif previous:
-                        self.assertNotEqual(surface, previous[1], f"{namespace} kept its surface on {name}")
+                        self.assertRegex(log, rf'create_surface\(new id wl_surface{re.escape(surface)}\)')
                         self.assertRegex(log, rf'wl_surface{re.escape(previous[1])}\.destroy\(\)',
                                          f"{namespace} kept its surface for {previous[0]}")
                     previous = (name, surface)

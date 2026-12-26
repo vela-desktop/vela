@@ -40,7 +40,8 @@ def gpu_rows(mode='explicit', frames=10):
     rows = [{'event':'producer', 'schema':1, 'method':'delayed-gpu-acquire-v1', 'sync':mode, 'uid':1001,
              'requested_delay_ms':150, 'acquire_evidence':'pending-after-client-flush-v1', 'contention_excluded':False, 'vendor_id':4098, 'device_id':1,
              'drm_major':226, 'drm_minor':128, 'queue_family':0, 'timestamp_valid_bits':64, 'timestamp_period_ns':1, 'buffer_width':1024, 'buffer_height':640},
-            {'event':'calibrated', 'iterations':1000, 'wall_duration_ms':150}]
+            {'event':'calibrated', 'iterations':1000, 'wall_duration_ms':150, 'dispatches':50,
+             'clock':'gpu-timestamps', 'gpu_duration_ms':150, 'samples':5}]
     for frame in range(1,frames+1):
         stamp=frame*150_000_000
         rows.extend([{'event':'producer-commit', 'frame':frame, 'monotonic_ns':stamp, 'fence_pending':True},
@@ -151,6 +152,28 @@ class Metrics(unittest.TestCase):
                 rows[-1]['complete']=False
             with self.subTest(case=case),self.assertRaises(BenchError):
                 producer_metrics(rows,'explicit',window)
+
+    def test_client_and_observed_producers_validate_the_full_calibration_receipt(self):
+        from vela_bench.desktop import observed_load_metrics
+        from vela_bench.measurements import SPEC_V3
+        window = [400_000_000, 1_300_000_000]
+        for key, bad in (('clock', 'wall'), ('iterations', 49), ('iterations', 2**30 + 1),
+                         ('samples', 65), ('samples', 2), ('samples', 5.0), ('dispatches', 1),
+                         ('dispatches', 50.0), ('wall_duration_ms', 0), ('wall_duration_ms', True),
+                         ('gpu_duration_ms', 134.99), ('gpu_duration_ms', 165.01),
+                         ('gpu_duration_ms', float('nan'))):
+            rows = gpu_rows()
+            rows[0]['desktop_static'] = True
+            rows[1][key] = bad
+            with self.subTest(field=key, bad=bad):
+                with self.assertRaisesRegex(BenchError, 'producer calibration'):
+                    producer_metrics(rows, 'explicit', window, uid=1001)
+                with self.assertRaisesRegex(BenchError, 'producer calibration'):
+                    observed_load_metrics(rows, 'explicit', window, 1001, capture=True)
+        rows = gpu_rows()
+        del rows[1]['clock']
+        self.assertTrue(producer_metrics(rows, 'explicit', window, uid=1001,
+                                         method=SPEC_V3['version'])['measurement_window_covered'])
 
     def test_current_producer_requires_startup_calibration_and_flushed_acquire(self):
         from vela_bench.measurements import SPEC_V3

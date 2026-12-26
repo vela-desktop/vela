@@ -8,15 +8,19 @@
 #include "buffer.h"
 #include "config.h"
 #include "desktop_conf.h"
+#include "interact.h"
 #include "motion.h"
 #include "output.h"
 #include "scene/scene.h"
 #include "server.h"
 #include "shell.h"
 #include "snap.h"
+#include "snapshot.h"
+#include "switcher.h"
 #include "util.h"
 #include "view.h"
 
+#include <inttypes.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -47,12 +51,29 @@ static void free_strings(char **items, int count)
 static void add_desktop(void *data, const char *name)
 {
     struct vela_workspaces *ws = data;
-    push_string(&ws->names, &ws->count, &ws->capacity, name);
+    ws->desktops = vela_grow(ws->desktops, &ws->capacity, ws->count + 1, sizeof(*ws->desktops));
+    ws->desktops[ws->count++] = (struct vela_workspace) { .name = vela_strdup(name), .id = ++ws->last_id };
+}
+
+static bool valid_sticky_app_id(const char *app_id)
+{
+    if (!app_id || !*app_id) {
+        return false;
+    }
+    for (const unsigned char *c = (const unsigned char *)app_id; *c; ++c) {
+        if (*c < 0x20 || *c == 0x7F) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static void add_sticky_app(void *data, const char *app_id)
 {
     struct vela_workspaces *ws = data;
+    if (!valid_sticky_app_id(app_id)) {
+        return;
+    }
     push_string(&ws->sticky_apps, &ws->sticky_count, &ws->sticky_capacity, app_id);
 }
 
@@ -70,7 +91,7 @@ struct vela_workspaces *vela_workspaces_create(struct vela_server *server)
         wlr_log(WLR_ERROR, "desktop.conf could not be read; desktop changes will not be saved this session");
     }
     if (ws->count == 0) {
-        push_string(&ws->names, &ws->count, &ws->capacity, "");
+        add_desktop(ws, "");
     }
     return ws;
 }
@@ -80,7 +101,10 @@ void vela_workspaces_destroy(struct vela_workspaces *ws)
     if (!ws) {
         return;
     }
-    free_strings(ws->names, ws->count);
+    for (int i = 0; i < ws->count; ++i) {
+        free(ws->desktops[i].name);
+    }
+    free(ws->desktops);
     free_strings(ws->sticky_apps, ws->sticky_count);
     free(ws->outgoing);
     free(ws);
@@ -111,7 +135,7 @@ static void save(const struct vela_workspaces *ws)
     }
     bool ok = fputs("# Vela's virtual desktops, in order (empty: \"Desktop N\")\n", out) >= 0;
     for (int i = 0; i < ws->count; ++i) {
-        ok = fprintf(out, "desktop=%s\n", ws->names[i]) >= 0 && ok;
+        ok = fprintf(out, "desktop=%s\n", ws->desktops[i].name) >= 0 && ok;
     }
     for (int i = 0; i < ws->sticky_count; ++i) {
         ok = fprintf(out, "sticky-app=%s\n", ws->sticky_apps[i]) >= 0 && ok;
@@ -127,10 +151,10 @@ static void workspace_name(const struct vela_workspaces *ws, int index, char *ou
 {
     if (index < 0 || index >= ws->count) {
         snprintf(out, size, "%s", "");
-    } else if (!ws->names[index][0]) {
+    } else if (!ws->desktops[index].name[0]) {
         snprintf(out, size, "Desktop %d", index + 1);
     } else {
-        snprintf(out, size, "%s", ws->names[index]);
+        snprintf(out, size, "%s", ws->desktops[index].name);
     }
 }
 
@@ -148,7 +172,7 @@ static const char *view_id(const struct vela_view *view)
 
 void vela_workspaces_json(struct vela_server *server, struct vela_buffer *out)
 {
-    // {"current":0,"names":["Desktop 1"],"windows":{"<ext id>":0 (-1:
+    // {"current":0,"names":["Desktop 1"],"ids":[1],"windows":{"<ext id>":0 (-1:
     // all)},"stickyApps":[...]}
     const struct vela_workspaces *ws = server->workspaces;
     vela_buffer_appendf(out, "{\"current\":%d,\"names\":[", ws->current);
@@ -157,6 +181,10 @@ void vela_workspaces_json(struct vela_server *server, struct vela_buffer *out)
         workspace_name(ws, i, name, sizeof(name));
         vela_buffer_append(out, i ? "," : "");
         vela_buffer_append_json(out, name);
+    }
+    vela_buffer_append(out, "],\"ids\":[");
+    for (int i = 0; i < ws->count; ++i) {
+        vela_buffer_appendf(out, "%s%" PRIu64, i ? "," : "", ws->desktops[i].id);
     }
     vela_buffer_append(out, "],\"windows\":{");
     bool first = true;
@@ -296,6 +324,14 @@ void vela_workspaces_forget(struct vela_server *server, struct vela_view *view)
         }
     }
     ws->outgoing_count = kept;
+    // An unmapped window can reuse its tree on a later map. Once it
+    // leaves outgoing, finish_switch() can no longer bring it back.
+    if (view->tree->node.parent == server->layers.windows_out) {
+        if (!view->mapped) {
+            vela_node_set_enabled(&view->tree->node, false);
+        }
+        vela_node_reparent(&view->tree->node, server->layers.windows);
+    }
 }
 
 static bool is_outgoing(const struct vela_workspaces *ws, const struct vela_view *view)
@@ -320,6 +356,12 @@ void vela_workspaces_switch(struct vela_server *server, int index, bool refocus_
     int previous = ws->current;
     ws->current = index;
     ws->direction = index > previous ? 1 : -1;
+    // The previews belong to the previous desktop. Releasing Alt after
+    // switching must not select a window there and switch right back.
+    vela_switcher_finish(server, false);
+    // Snapshots are siblings of the window. Reparenting the window alone
+    // would leave its snapshot here and a restore would turn the window on.
+    vela_snapshots_cancel_hidden(server);
 
     // The outgoing ones, bottom to top: into layers.windows_out, in the same
     // order.
@@ -341,15 +383,12 @@ void vela_workspaces_switch(struct vela_server *server, int index, bool refocus_
     // are in another layer and change without sliding.
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
+        if (view->mapped && !view->sticky && view->workspace == previous) {
+            vela_interact_hide_view(view);
+        }
         if (view->mapped && !view->minimized && !is_outgoing(ws, view)) {
             vela_node_set_enabled(&view->tree->node, vela_view_on_current_workspace(view));
         }
-    }
-    if (server->cursor_mode != VELA_CURSOR_PASSTHROUGH && server->grabbed
-        && !vela_view_on_current_workspace(server->grabbed)) {
-        vela_snap_end_zone(server, false);
-        server->grabbed = NULL;
-        server->cursor_mode = VELA_CURSOR_PASSTHROUGH;
     }
 
     vela_tween_start(&ws->tween, "desktop", vela_motion_ms(VELA_WORKSPACE_SWITCH_MS), NULL);
@@ -445,7 +484,7 @@ static void finish_switch(struct vela_server *server)
 int vela_workspaces_add(struct vela_server *server)
 {
     struct vela_workspaces *ws = server->workspaces;
-    push_string(&ws->names, &ws->count, &ws->capacity, "");
+    add_desktop(ws, "");
     save(ws);
     vela_workspaces_announce(server);
     return ws->count - 1;
@@ -466,8 +505,8 @@ void vela_workspaces_remove(struct vela_server *server, int index)
         vela_workspaces_switch(server, index > 0 ? index - 1 : 1, false);
         finish_switch(server);
     }
-    free(ws->names[index]);
-    memmove(&ws->names[index], &ws->names[index + 1], (size_t)(ws->count - index - 1) * sizeof(*ws->names));
+    free(ws->desktops[index].name);
+    memmove(&ws->desktops[index], &ws->desktops[index + 1], (size_t)(ws->count - index - 1) * sizeof(*ws->desktops));
     --ws->count;
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
@@ -479,6 +518,9 @@ void vela_workspaces_remove(struct vela_server *server, int index)
     }
     if (ws->current > index) {
         --ws->current;
+    }
+    if (ws->current >= ws->count) {
+        ws->current = ws->count - 1;
     }
     // The windows that arrived on the current desktop turn on.
     wl_list_for_each (view, &server->views, link) {
@@ -513,8 +555,8 @@ void vela_workspaces_rename(struct vela_server *server, int index, const char *n
     if (strcmp(clean, fallback) == 0) {
         clean[0] = '\0';
     }
-    free(ws->names[index]);
-    ws->names[index] = clean;
+    free(ws->desktops[index].name);
+    ws->desktops[index].name = clean;
     save(ws);
     vela_workspaces_announce(server);
 }
@@ -542,13 +584,13 @@ void vela_workspaces_move(struct vela_server *server, int from, int to)
     }
     finish_switch(server);
     // Default names follow the position; chosen ones follow the desktop.
-    char *name = ws->names[from];
+    struct vela_workspace desktop = ws->desktops[from];
     if (from < to) {
-        memmove(&ws->names[from], &ws->names[from + 1], (size_t)(to - from) * sizeof(*ws->names));
+        memmove(&ws->desktops[from], &ws->desktops[from + 1], (size_t)(to - from) * sizeof(*ws->desktops));
     } else {
-        memmove(&ws->names[to + 1], &ws->names[to], (size_t)(from - to) * sizeof(*ws->names));
+        memmove(&ws->desktops[to + 1], &ws->desktops[to], (size_t)(from - to) * sizeof(*ws->desktops));
     }
-    ws->names[to] = name;
+    ws->desktops[to] = desktop;
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
         view->workspace = moved_index(view->workspace, from, to);
@@ -558,18 +600,38 @@ void vela_workspaces_move(struct vela_server *server, int from, int to)
     vela_workspaces_announce(server);
 }
 
+// Task View can bring back a window while its desktop is still sliding
+// away. Make it part of the interactive layer before it can take focus.
+static void show_here(struct vela_view *view)
+{
+    struct vela_server *server = view->server;
+    if (view->tree->node.parent == server->layers.windows_out) {
+        vela_workspaces_forget(server, view);
+    }
+    if (view->mapped && !view->minimized) {
+        vela_node_set_enabled(&view->tree->node, true);
+    }
+}
+
 void vela_workspaces_move_view(struct vela_server *server, struct vela_view *view, int index)
 {
     struct vela_workspaces *ws = server->workspaces;
     if (!view || index < 0 || index >= ws->count) {
         return;
     }
+    if (view->mapped && vela_view_on_current_workspace(view) && index != ws->current) {
+        vela_interact_hide_view(view);
+        vela_switcher_forget(server, view);
+        vela_snapshot_cancel(server, view);
+    }
     view->sticky = false;
     view->workspace = index;
     vela_view_leave_snap_group(view); // the group stays on the other desktop
     bool was_focused = vela_views_focused(server) == view;
-    if (view->mapped && !view->minimized) {
-        vela_node_set_enabled(&view->tree->node, vela_view_on_current_workspace(view));
+    if (vela_view_on_current_workspace(view)) {
+        show_here(view);
+    } else if (view->mapped && !view->minimized) {
+        vela_node_set_enabled(&view->tree->node, false);
     }
     if (was_focused && !vela_view_on_current_workspace(view)) {
         vela_view_set_activated(view, false);
@@ -586,9 +648,13 @@ void vela_workspaces_set_sticky(struct vela_server *server, struct vela_view *vi
     if (!view || view->sticky == on) {
         return;
     }
+    bool was_here = vela_view_on_current_workspace(view);
     view->sticky = on;
     // Taken off "all desktops", it stays on the current one.
     view->workspace = server->workspaces->current;
+    if (!was_here) {
+        show_here(view);
+    }
     vela_fullscreen_restack(server);
     vela_workspaces_announce(server);
 }
@@ -596,7 +662,7 @@ void vela_workspaces_set_sticky(struct vela_server *server, struct vela_view *vi
 void vela_workspaces_set_app_sticky(struct vela_server *server, const char *app_id, bool on)
 {
     struct vela_workspaces *ws = server->workspaces;
-    if (!app_id || !*app_id) {
+    if (!valid_sticky_app_id(app_id)) {
         return;
     }
     int kept = 0;
@@ -616,11 +682,10 @@ void vela_workspaces_set_app_sticky(struct vela_server *server, const char *app_
         if (strcmp(vela_view_app_id(view), app_id) == 0) {
             view->sticky = on;
             view->workspace = ws->current;
-            if (view->mapped && !view->minimized) {
-                vela_node_set_enabled(&view->tree->node, true);
-            }
+            show_here(view);
         }
     }
+    vela_fullscreen_restack(server);
     save(ws);
     vela_workspaces_announce(server);
 }

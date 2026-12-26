@@ -320,6 +320,24 @@ private slots:
         apps.startOpened();
         QCOMPARE(column(apps, AppModel::NewRole), (QStringList { "false", "false", "false" }));
     }
+
+    // "Choose another app": the strongest match first, no guesses, and apps
+    // hidden from Start too.
+    void searchFindsAppsByName()
+    {
+        QVERIFY(install("files.desktop", "Files", "Keywords=folder;\n"));
+        QVERIFY(install("fire.desktop", "Firefox", "GenericName=Web Browser\n"));
+        QVERIFY(install("camp.desktop", "Campfire"));
+        QVERIFY(install("eclair.desktop", "\u00c9clair"));
+        AppModel apps;
+        apps.reload();
+        QCOMPARE(apps.search(QStringLiteral("  ")).size(), 4);
+        QCOMPARE(apps.search(QStringLiteral("fire")), (QStringList { "fire.desktop", "camp.desktop" }));
+        QCOMPARE(apps.search(QStringLiteral("ECL")), QStringList { "eclair.desktop" });
+        QCOMPARE(apps.search(QStringLiteral("browser")), QStringList { "fire.desktop" });
+        QCOMPARE(apps.search(QStringLiteral("firefix")), QStringList()); // Start would guess
+        QCOMPARE(apps.search(QStringLiteral("zzz")), QStringList());
+    }
 };
 
 int main(int argc, char* argv[])
@@ -330,6 +348,8 @@ int main(int argc, char* argv[])
     }
     qputenv("XDG_DATA_HOME", QFile::encodeName(sandbox.filePath(QStringLiteral("user"))));
     qputenv("XDG_DATA_DIRS", QFile::encodeName(sandbox.filePath(QStringLiteral("system"))));
+    qputenv("FLATPAK_SYSTEM_DIR", QFile::encodeName(sandbox.filePath(QStringLiteral("flatpak"))));
+    qunsetenv("FLATPAK_USER_DIR");
     QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
     QCoreApplication app(argc, argv);
     AppModelStartTest test;

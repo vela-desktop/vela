@@ -5,6 +5,7 @@
 
 #include "alloc/alloc.h"
 #include "listen.h"
+#include "region_wlr.h"
 #include "scene/scene.h"
 
 #include <stdlib.h>
@@ -14,18 +15,70 @@
 
 #include "ext-background-effect-v1-protocol.h"
 
-// A surface's effect: pending region (from the client) and current one
-// (applied on commit). Found from the surface through an addon. Lives as long
-// as the client's resource; if the surface dies first, it stays inert.
+struct blur_state {
+    struct vela_region region;
+    bool dirty;
+};
+
+// A surface's effect: pending region (from the client), cached states while
+// commits are held (scene/ready.c), and current one, synchronized via
+// wlr_surface_synced. Lives as long as the client's resource; if the surface
+// dies first, it stays inert.
 struct effect {
     struct wl_resource *resource;
     struct wlr_surface *surface; // NULL once the surface is gone
     struct vela_scene *scene;
-    pixman_region32_t pending;
-    pixman_region32_t current;
-    bool dirty;
+    struct blur_state pending;
+    struct blur_state current;
+    uint64_t serial;
+    struct wlr_surface_synced synced;
     struct wlr_addon addon;
-    struct wl_listener commit;
+};
+
+static void blur_state_init(void *state)
+{
+    struct blur_state *s = state;
+    vela_region_init(&s->region);
+    s->dirty = false;
+}
+
+static void blur_state_finish(void *state)
+{
+    struct blur_state *s = state;
+    vela_region_fini(&s->region);
+}
+
+static void blur_state_move(void *dst_ptr, void *src_ptr)
+{
+    struct blur_state *dst = dst_ptr;
+    struct blur_state *src = src_ptr;
+    if (!src->dirty) {
+        return;
+    }
+    struct vela_region old = dst->region;
+    dst->region = src->region;
+    src->region = old;
+    vela_region_clear(&src->region);
+    dst->dirty = true;
+    src->dirty = false;
+}
+
+static void blur_state_commit(struct wlr_surface_synced *synced)
+{
+    struct effect *effect = wl_container_of(synced, effect, synced);
+    if (effect->current.dirty) {
+        effect->current.dirty = false;
+        ++effect->serial;
+        vela_scene_changed(effect->scene);
+    }
+}
+
+static const struct wlr_surface_synced_impl blur_synced_impl = {
+    .state_size = sizeof(struct blur_state),
+    .init_state = blur_state_init,
+    .finish_state = blur_state_finish,
+    .move_state = blur_state_move,
+    .commit = blur_state_commit,
 };
 
 static void detach_surface(struct effect *effect)
@@ -33,7 +86,7 @@ static void detach_surface(struct effect *effect)
     if (!effect->surface) {
         return;
     }
-    wl_list_remove(&effect->commit.link);
+    wlr_surface_synced_finish(&effect->synced);
     wlr_addon_finish(&effect->addon);
     effect->surface = NULL;
 }
@@ -50,17 +103,6 @@ static const struct wlr_addon_interface effect_addon = {
     .destroy = handle_surface_gone,
 };
 
-// Double-buffered state: the new region applies from the commit.
-static void handle_commit(struct wl_listener *listener, void *data)
-{
-    struct effect *effect = wl_container_of(listener, effect, commit);
-    if (effect->dirty) {
-        pixman_region32_copy(&effect->current, &effect->pending);
-        effect->dirty = false;
-        vela_scene_changed(effect->scene);
-    }
-}
-
 static void handle_destroy(struct wl_client *client, struct wl_resource *resource)
 {
     wl_resource_destroy(resource);
@@ -75,11 +117,15 @@ static void handle_set_blur_region(struct wl_client *client, struct wl_resource 
         return;
     }
     if (region) {
-        pixman_region32_copy(&effect->pending, wlr_region_from_resource(region));
+        if (!vela_region_from_wlr(&effect->pending.region, wlr_region_from_resource(region))) {
+            effect->pending.dirty = false;
+            wl_resource_post_no_memory(resource);
+            return;
+        }
     } else {
-        pixman_region32_clear(&effect->pending);
+        vela_region_clear(&effect->pending.region);
     }
-    effect->dirty = true;
+    effect->pending.dirty = true;
 }
 
 static const struct ext_background_effect_surface_v1_interface surface_impl = {
@@ -90,11 +136,9 @@ static const struct ext_background_effect_surface_v1_interface surface_impl = {
 static void handle_resource_destroy(struct wl_resource *resource)
 {
     struct effect *effect = wl_resource_get_user_data(resource);
-    bool shown = effect->surface && pixman_region32_not_empty(&effect->current);
+    bool shown = effect->surface && vela_region_not_empty(&effect->current.region);
     struct vela_scene *scene = effect->scene;
     detach_surface(effect);
-    pixman_region32_fini(&effect->pending);
-    pixman_region32_fini(&effect->current);
     free(effect);
     if (shown) {
         vela_scene_changed(scene);
@@ -116,10 +160,13 @@ static void handle_get_effect(struct wl_client *client, struct wl_resource *mana
     effect->resource = resource;
     effect->surface = surface;
     effect->scene = wl_resource_get_user_data(manager);
-    pixman_region32_init(&effect->pending);
-    pixman_region32_init(&effect->current);
+    if (!wlr_surface_synced_init(&effect->synced, surface, &blur_synced_impl, &effect->pending, &effect->current)) {
+        free(effect);
+        wl_resource_destroy(resource);
+        wl_client_post_no_memory(client);
+        return;
+    }
     wlr_addon_init(&effect->addon, &surface->addons, NULL, &effect_addon);
-    vela_listen(&surface->events.commit, &effect->commit, handle_commit);
     wl_resource_set_implementation(resource, &surface_impl, effect, handle_resource_destroy);
 }
 
@@ -146,12 +193,22 @@ void vela_background_effects_init(struct wl_display *display, struct vela_scene 
     VELA_MUST(wl_global_create(display, &ext_background_effect_manager_v1_interface, 1, scene, bind_manager));
 }
 
-const pixman_region32_t *vela_blur_region(struct wlr_surface *surface)
+const struct vela_region *vela_blur_region(struct wlr_surface *surface)
 {
     struct wlr_addon *addon = wlr_addon_find(&surface->addons, NULL, &effect_addon);
     if (!addon) {
         return NULL;
     }
     struct effect *effect = wl_container_of(addon, effect, addon);
-    return pixman_region32_not_empty(&effect->current) ? &effect->current : NULL;
+    return vela_region_not_empty(&effect->current.region) ? &effect->current.region : NULL;
+}
+
+uint64_t vela_blur_serial(struct wlr_surface *surface)
+{
+    struct wlr_addon *addon = wlr_addon_find(&surface->addons, NULL, &effect_addon);
+    if (!addon) {
+        return 0;
+    }
+    struct effect *effect = wl_container_of(addon, effect, addon);
+    return effect->serial;
 }

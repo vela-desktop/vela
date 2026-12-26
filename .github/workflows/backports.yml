@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Backports
+
+on:
+  push:
+    branches: [main, 'release/**']
+  # Pick up late labels (including fork PRs) and merges on branches that
+  # predate this workflow. No PR event runs with a write token.
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  sync:
+    name: Sync draft backports
+    if: >-
+      github.repository == 'vela-desktop/vela' &&
+      (github.ref == 'refs/heads/main' ||
+       (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')))
+    # Only eligible jobs join the queue. Each one reconciles the whole series.
+    concurrency:
+      group: vela-backports
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # Push backport branches.
+      pull-requests: write # Create and update drafts.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      # Without an App, GitHub asks a maintainer to start CI on the drafts.
+      - name: Create a token for this repository
+        if: vars.BACKPORT_APP_ID != ''
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.BACKPORT_APP_ID }}
+          private-key: ${{ secrets.BACKPORT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Prepare draft backports
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          BOT_SLUG: ${{ steps.app.outputs.app-slug || 'github-actions' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh auth setup-git --hostname github.com
+          bot="${BOT_SLUG}[bot]"
+          id=$(gh api "/users/$bot" --jq .id)
+          git config user.name "$bot"
+          git config user.email "${id}+${bot}@users.noreply.github.com"
+          python3 scripts/release.py backports --sync | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"

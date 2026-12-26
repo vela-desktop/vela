@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "foldermodel.h"
+#include "dates.h"
 #include "fileops.h"
 
 #include <QClipboard>
@@ -126,6 +127,11 @@ FolderModel::FolderModel(QObject* parent)
         }
     });
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &FolderModel::readClipboard);
+    connect(vela::dates::Dates::instance(), &vela::dates::Dates::changed, this, [this] {
+        if (!m_items.isEmpty()) {
+            emit dataChanged(index(0), index(int(m_items.size()) - 1), { ModifiedTextRole });
+        }
+    });
     readClipboard();
 }
 
@@ -178,7 +184,7 @@ QVariant FolderModel::data(const QModelIndex& index, int role) const
     case SizeRole: return e.size;
     case SizeTextRole: return e.isDir ? QString() : formatSize(e.size);
     case ModifiedRole: return e.modified;
-    case ModifiedTextRole: return QLocale().toString(e.modified, QLocale::ShortFormat);
+    case ModifiedTextRole: return QLocale().toString(e.modified, vela::dates::Dates::instance()->numericTime());
     case TypeRole: return e.type;
     case IconRole: {
         // "image-png|image-x-generic": the first one the theme has

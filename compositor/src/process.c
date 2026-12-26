@@ -113,6 +113,7 @@ void vela_exec_shell(const char *command)
     sigset_t set;
     sigemptyset(&set);
     sigprocmask(SIG_SETMASK, &set, NULL);
+    signal(SIGPIPE, SIG_DFL);
     execl("/bin/sh", "/bin/sh", "-c", command, (char *)NULL);
     _exit(127);
 }

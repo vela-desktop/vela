@@ -90,6 +90,12 @@ public:
             return;
         }
     }
+    // What a file's menu asks (TabPage.qml), and what it ran.
+    Q_INVOKABLE QVariantList appsFor(const QString&) const { return {}; }
+    Q_INVOKABLE bool isLink(const QString&) const { return false; }
+    Q_INVOKABLE bool isArchive(const QString&) const { return false; }
+    Q_INVOKABLE void open(const QStringList& paths) { emit asked(QStringLiteral("open"), paths); }
+    Q_INVOKABLE void deletePermanently(const QStringList& paths) { emit asked(QStringLiteral("delete"), paths); }
     int lastCancelled() const { return m_lastCancelled; }
     int previewRequests() const { return m_previewRequests; }
     Q_INVOKABLE void resetPreviewRequests()
@@ -146,6 +152,8 @@ public:
         }
     }
 signals:
+    void asked(const QString& operation, const QStringList& paths);
+    void created(const QString& path, bool rename); // a test makes a file
     void jobsChanged();
     void cancelledChanged();
     void previewRequestsChanged();
@@ -157,6 +165,13 @@ private:
     QStandardItemModel m_model;
     int m_lastCancelled = -1;
     int m_previewRequests = 0;
+};
+
+// No app adds entries to a file's menu.
+class TestServiceMenus : public QObject {
+    Q_OBJECT
+public:
+    Q_INVOKABLE QVariantList actionsFor(const QStringList&) const { return {}; }
 };
 
 class Setup : public QObject {
@@ -171,6 +186,7 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("TestImage"), image);
         engine->rootContext()->setContextProperty(QStringLiteral("TestPdf"), pdf);
         engine->rootContext()->setContextProperty(QStringLiteral("Ops"), &m_ops);
+        engine->rootContext()->setContextProperty(QStringLiteral("ServiceMenus"), &m_serviceMenus);
         // The places the navigation pane and the address bar show.
         QQmlComponent places(engine, QUrl::fromLocalFile(QStringLiteral(QUICK_TEST_SOURCE_DIR "/FakePlaces.qml")));
         QObject* fake = places.create();
@@ -190,6 +206,7 @@ public slots:
 
 private:
     TestTransferOps m_ops;
+    TestServiceMenus m_serviceMenus;
 };
 
 /** Run view regressions over private fixtures with the application's rendering policy. */

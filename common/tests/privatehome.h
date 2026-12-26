@@ -68,6 +68,8 @@ inline bool isolate()
     }
     QFile::setPermissions(home().filePath(QStringLiteral("runtime")),
         QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    qputenv("FLATPAK_SYSTEM_DIR", home().filePath(QStringLiteral("flatpak")).toUtf8());
+    qunsetenv("FLATPAK_USER_DIR");
     qputenv("WAYLAND_DISPLAY", "vela-private-test");
     qputenv("VELA_OS_RELEASE", home().filePath(QStringLiteral("os-release")).toUtf8());
     qunsetenv("VELA_WALLPAPER");

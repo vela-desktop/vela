@@ -18,6 +18,14 @@
 
 enum { VELA_GROW_INITIAL = 8 };
 
+void *vela_try_realloc(void *ptr, size_t count, size_t size)
+{
+    if (!count || !size || count > SIZE_MAX / size) {
+        return NULL;
+    }
+    return realloc(ptr, count * size);
+}
+
 // ---- The allocation-free writer -------------------------------------------
 //
 // Everything below runs when the heap may be exhausted or corrupt: a fixed

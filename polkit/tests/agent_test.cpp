@@ -6,16 +6,45 @@
 // session. No polkit, no PAM.
 
 #include "../agent/agent.hpp"
+#include "../agent/locale.hpp"
 #include "../protocol.hpp"
 
 #include <gtest/gtest.h>
 
 #include <map>
 #include <optional>
+#include <sstream>
 
 using namespace vela::polkit;
 
 namespace {
+
+TEST(Registration, ConfiguredLocale)
+{
+    const auto locale = [](const std::string& config) {
+        std::istringstream file(config);
+        return readLocale(file);
+    };
+    EXPECT_EQ(locale("language=en"), "en_US.UTF-8");
+    EXPECT_EQ(locale("language=it\n"), "it_IT.UTF-8");
+    EXPECT_EQ(locale("language=it\n  lingua= pt \r\n"), "pt_BR.UTF-8");
+    EXPECT_EQ(locale("lingua=en\nlanguage=de"), "de_DE.UTF-8");
+    EXPECT_TRUE(locale("").empty());
+    EXPECT_TRUE(locale("language=en\nlanguage=").empty());
+    EXPECT_TRUE(locale("language=it\nlanguage=../../de").empty());
+    EXPECT_TRUE(locale("language=it_IT.UTF-8").empty());
+#ifdef VELA_POLKIT_LOCALES
+    EXPECT_EQ(locale("language=fr"), "fr_FR.UTF-8");
+    EXPECT_EQ(locale("language=fr_CA"), "fr_CA.UTF-8");
+    EXPECT_EQ(locale("language=es_150"), "es_ES.UTF-8");
+    EXPECT_EQ(locale("language=es-150"), "es_ES.UTF-8");
+    EXPECT_EQ(locale("language=es-MX"), "es_MX.UTF-8");
+    EXPECT_EQ(locale("language=zh_Hant"), "zh_TW.UTF-8");
+    EXPECT_EQ(locale("language=sr_Latn"), "sr_RS.UTF-8@latin");
+    EXPECT_TRUE(locale("language=qaa").empty());
+#endif
+    EXPECT_TRUE(locale("language=fr_FR").empty());
+}
 
 // Sessions' and prompts' state stays with the test even after the agent has
 // destroyed them: the agent gets only a handle.

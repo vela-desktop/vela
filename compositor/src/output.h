@@ -62,6 +62,7 @@ struct vela_output {
     struct wlr_box usable; // area free of panels (global coordinates)
     bool powered;
     bool drm_connector, internal_panel;
+    bool initial_failed; // initial modeset failed: do not persist enabled=no
     // The configured state of a panel temporarily removed by the lid policy.
     struct wlr_output_head_v1_state lid_saved;
     // Where it was in the layout before being turned off (Settings,
@@ -92,6 +93,8 @@ struct vela_output {
     bool frame_requested; // something changed
     bool animation_requested; // the animations need their next vblank
     struct wl_event_source *idle_frame; // "frame" right away, if the output was idle
+    struct wl_event_source *retry_timer; // bounded delayed retry after failed commit
+    int commit_retries;
     int latch_fd;
     struct wl_event_source *latch_source;
     bool latch_armed;
@@ -131,6 +134,13 @@ struct vela_output {
 // A new wlr_output from the backend: configures it (mode, scale, position
 // saved or chosen by Vela) and puts it in the layout.
 void vela_output_create(struct vela_server *server, struct wlr_output *wlr);
+
+// Unique key for `outputs.conf`: disambiguates identical monitors without
+// serial numbers by appending the connector name when duplicates are connected.
+void vela_output_unique_key(struct vela_server *server, const struct wlr_output *output, char *out, size_t size);
+// Re-enables a disabled output as a fallback when no other output is enabled
+// (without persisting to outputs.conf).
+bool vela_output_enable_fallback(struct vela_output *output);
 
 // Position and size in the global layout.
 struct wlr_box vela_output_box(const struct vela_output *output);

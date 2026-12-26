@@ -87,6 +87,7 @@ void vela_session_run_hook(const char *action, const struct vela_cursor_config *
         sigset_t none;
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, NULL);
+        signal(SIGPIPE, SIG_DFL);
         execve(hook, arguments, environment);
         _exit(127);
     }

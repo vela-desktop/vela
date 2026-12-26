@@ -38,6 +38,12 @@ endif()
 
 include(GNUInstallDirs)
 
+# PAM and xdg-desktop-portal-wlr read /etc whatever the prefix is, so this
+# isn't CMAKE_INSTALL_SYSCONFDIR (/usr/local/etc by default). For packages
+# that can only write below their own prefix, whose system then links the
+# files into /etc. Not a PATH: CMake would make "etc" absolute.
+set(VELA_INSTALL_SYSCONFDIR "/etc" CACHE STRING "Where to install Vela's files for /etc")
+
 # Resolve dynamic symbols before starting an executable and make the complete
 # relocation table read-only. Distribution toolchains often add these flags,
 # but release artifacts built directly with CMake need the same protection.
@@ -50,7 +56,9 @@ endif()
 option(VELA_BUILD_CAPTURE_TOOLS "Build the lightweight screen-dump CLI separately from the GPU test tools" OFF)
 option(VELA_BUILD_GPU_TEST_TOOLS "Build GPU-intensive test clients (only relevant when VELA_BUILD_TOOLS=ON)" ON)
 
+option(VELA_BUILD_TREE_PATHS "Allow daemons run from the build tree to use local commands and clients" ON)
 option(VELA_BUILD_COMPOSITOR "Build the compositor (needs wlroots)" ON)
+option(VELA_BUILD_UPDATER "Build Vela's updater; OFF where only the system's package manager updates Vela" ON)
 option(VELA_BUILD_FUZZERS "Build libFuzzer fuzz targets (needs Clang)" OFF)
 option(VELA_BUILD_SHELL "Build the shell, Files and Settings (needs Qt 6 and LayerShellQt)" ON)
 option(VELA_BUILD_TOOLS "Build the test tools (vela-screen-dump, vela-windows, vela-input...) and the tests (ctest)" ON)
@@ -59,14 +67,18 @@ if(VELA_BUILD_FUZZERS AND NOT VELA_BUILD_COMPOSITOR AND NOT VELA_BUILD_SHELL)
 endif()
 if(VELA_BUILD_TOOLS)
     enable_testing()
+    include(cmake/VelaQtTest.cmake)
     find_package(Python3 3.13 REQUIRED COMPONENTS Interpreter)
     add_test(NAME benchmark-core COMMAND ${Python3_EXECUTABLE} -m unittest discover
         -s ${PROJECT_SOURCE_DIR}/benchmarks/tests -v)
+    # Archive and campaign fixtures sync files and directories under parallel CI load.
     set_tests_properties(benchmark-core PROPERTIES
-        ENVIRONMENT "PYTHONPATH=${PROJECT_SOURCE_DIR}/benchmarks" TIMEOUT 30)
-    add_test(NAME packaging-update COMMAND ${Python3_EXECUTABLE} -m unittest discover
-        -s ${PROJECT_SOURCE_DIR}/packaging/tests -v)
-    set_tests_properties(packaging-update PROPERTIES TIMEOUT 120 LABELS distro-packaging)
+        ENVIRONMENT "PYTHONPATH=${PROJECT_SOURCE_DIR}/benchmarks" TIMEOUT 120)
+    # Use the same class-level parallelism as Build. On hosted runners the
+    # suite took 153 seconds even before contention with sanitizer tests.
+    add_test(NAME packaging-update COMMAND ${Python3_EXECUTABLE}
+        "${PROJECT_SOURCE_DIR}/scripts/ci/packaging-tests.py")
+    set_tests_properties(packaging-update PROPERTIES TIMEOUT 600 PROCESSORS 4 LABELS distro-packaging)
     add_test(NAME script-tests COMMAND ${Python3_EXECUTABLE} -m unittest discover
         -s ${PROJECT_SOURCE_DIR}/scripts/tests -v)
     # The script suite runs Git and release-signing subprocesses under parallel CI load.
@@ -96,7 +108,7 @@ endif()
 # and every C++ program installs their new handler (alloc/new_handler.h).
 add_subdirectory(common/alloc)
 # The shortcut table and matcher (needs xkbcommon), for the compositor, the
-# shell and Settings only: a reporter-only build must not need xkbcommon.
+# shell, Settings and the lock screen only: a reporter-only build must not need xkbcommon.
 if(VELA_BUILD_COMPOSITOR OR VELA_BUILD_SHELL)
     add_subdirectory(common/shortcuts)
     # The terminal lookup and vela-terminal (Win+Enter, the updater, Settings).
@@ -107,7 +119,9 @@ if(VELA_BUILD_COMPOSITOR)
     add_subdirectory(compositor)
     add_subdirectory(brightness)
     add_subdirectory(bluetooth)
-    add_subdirectory(updates)
+    if(VELA_BUILD_UPDATER)
+        add_subdirectory(updates)
+    endif()
     add_subdirectory(session)
 endif()
 option(VELA_BUILD_POLKIT "Build the polkit agent (needs polkit-agent-1; the prompt also needs the shell's Qt)" ON)
@@ -115,11 +129,25 @@ if(VELA_BUILD_SHELL OR VELA_BUILD_CAPTURE_TOOLS OR VELA_BUILD_TOOLS)
     add_subdirectory(capture)
 endif()
 if(VELA_BUILD_SHELL)
-    # Qt's private Gui module, for vela-wayland-window (common/) alone. Found
-    # here so that its imported dependencies (XKB::XKB) are visible to every
-    # directory whose targets link it through vela-controls.
-    set(QT_NO_PRIVATE_MODULE_WARNING ON)
-    find_package(Qt6 6.5 REQUIRED COMPONENTS Gui GuiPrivate)
+    if(VELA_BUILD_TOOLS)
+        configure_file(cmake/CheckQtImports.cmake.in CheckQtImports.cmake @ONLY)
+        function(vela_add_qt_import_test name target)
+            add_test(NAME ${name} COMMAND ${CMAKE_COMMAND}
+                -P "${PROJECT_BINARY_DIR}/CheckQtImports.cmake" -- "$<TARGET_FILE:${target}>")
+        endfunction()
+    endif()
+    find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
+    include(cmake/VelaTranslations.cmake)
+    include_directories("${PROJECT_BINARY_DIR}/i18n")
+
+    # A model and its meta-object have the same dependencies in the app
+    # and in its tests. Keep test-only definitions on the executables.
+    function(vela_add_model target source)
+        add_library(${target} STATIC src/${source}.cpp src/${source}.h)
+        target_compile_options(${target} PRIVATE -Wall -Wextra)
+        target_link_libraries(${target} PUBLIC ${ARGN})
+    endfunction()
+
     add_subdirectory(common)
     add_subdirectory(shell)
     add_subdirectory(settings)
@@ -137,14 +165,94 @@ endif()
 if(VELA_BUILD_POLKIT)
     add_subdirectory(polkit)
 endif()
+if(VELA_BUILD_SHELL)
+    vela_write_languages()
+    # Keep embedded sources and bytecode, but avoid qmlcachegen's native
+    # bindings to private Qt Declarative helpers (docs/qt-private-api.md).
+    set(vela_qml_apps vela-shell vela-settings vela-files)
+    if(VELA_BUILD_POLKIT)
+        list(APPEND vela_qml_apps vela-polkit-prompt)
+    endif()
+    set(vela_qml_modules vela-controls vela-bluetooth-ui ${vela_qml_apps})
+    if(VELA_BUILD_TOOLS)
+        # This test embeds the production taskbar and notification center.
+        list(APPEND vela_qml_modules vela-taskbar-test)
+    endif()
+    set(vela_cachegen_args --only-bytecode)
+    # Qt 6.12 emits an AOT validator even with no native bindings. In
+    # unoptimized builds it still imports a private Qt QML symbol.
+    get_directory_property(vela_qt_version DIRECTORY common DEFINITION Qt6_VERSION)
+    if(vela_qt_version VERSION_GREATER_EQUAL 6.12)
+        list(APPEND vela_cachegen_args --no-aot-validation)
+    endif()
+    # Only batch the C++ arrays generated by qmlcachegen. Group mode keeps
+    # hand-written files independent for incremental builds and analysers.
+    # Older Qt layouts without matching sources keep the normal build.
+    function(vela_group_qml_cache target)
+        get_target_property(sources ${target} SOURCES)
+        set(index 0)
+        foreach(source IN LISTS sources)
+            if(source MATCHES "/qmlcache/.*_(qml|js|mjs)[.]cpp$")
+                math(EXPR group "${index} / 8")
+                set_source_files_properties("${source}" TARGET_DIRECTORY ${target}
+                    PROPERTIES UNITY_GROUP "qml_cache_${group}")
+                math(EXPR index "${index} + 1")
+            endif()
+        endforeach()
+        if(index GREATER 1)
+            set_target_properties(${target} PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
+        endif()
+    endfunction()
+
+    foreach(target IN LISTS vela_qml_modules)
+        set_property(TARGET ${target} PROPERTY QT_QMLCACHEGEN_ARGUMENTS ${vela_cachegen_args})
+        if(NOT DEFINED CMAKE_UNITY_BUILD)
+            vela_group_qml_cache(${target})
+        endif()
+    endforeach()
+    if(VELA_BUILD_TOOLS)
+        foreach(app IN LISTS vela_qml_apps)
+            vela_add_qt_import_test(${app}-qt-imports ${app})
+        endforeach()
+    endif()
+endif()
 if(VELA_BUILD_TOOLS OR VELA_BUILD_CAPTURE_TOOLS)
     add_subdirectory(tools)
 endif()
+
+# Build the desktop from a development tree without first building every
+# test executable. Keep optional components in sync with install(TARGETS).
+add_custom_target(vela-desktop)
+foreach(program IN ITEMS vela-compositor vela-brightness vela-bluetooth vela-update-daemon
+        vela-login-watch vela-terminal vela-shell vela-settings vela-files vela-lock
+        vela-polkit-agent vela-polkit-prompt vela-report-gui)
+    if(TARGET ${program})
+        add_dependencies(vela-desktop ${program})
+    endif()
+endforeach()
+
 if(VELA_BUILD_TOOLS)
     # The functional and sharpness tests, in sessions without a display
     # (tests/functional): they need the compositor and a GPU; without a GPU
     # they are reported as skipped (code 77).
     if(VELA_BUILD_COMPOSITOR)
+        # Python launches these helpers and loads the fault-injection
+        # modules by path, so CMake cannot infer the dependencies.
+        add_custom_target(vela-gpu-tests)
+        add_dependencies(vela-gpu-tests vela-desktop vela-cursor-allocator-test
+            vela-compositor-alloc-count vela-compositor-region-fail
+            vela-getline-fail-preload vela-libc-fail-preload)
+        if(VELA_BUILD_SHELL)
+            add_dependencies(vela-gpu-tests vela-displays-test vela-customshortcuts-test)
+        endif()
+        get_property(clients DIRECTORY tools PROPERTY BUILDSYSTEM_TARGETS)
+        foreach(client IN LISTS clients)
+            get_target_property(kind ${client} TYPE)
+            if(kind STREQUAL "EXECUTABLE")
+                add_dependencies(vela-gpu-tests ${client})
+            endif()
+        endforeach()
+
         if(Python3_FOUND)
             # One entry per module (test_shell.py becomes functional-shell),
             # so each stays well within its timeout however the suite grows.
@@ -182,6 +290,8 @@ if(VELA_BUILD_TOOLS)
         add_subdirectory(tests/updates)
     endif()
 
+    include(cmake/VelaMemcheck.cmake)
+
     # Memcheck runs a test tens of times slower: its workflow multiplies every
     # declared TIMEOUT (docs/ci-lanes.md, "Stage 3").
     set(VELA_TEST_TIMEOUT_SCALE 1 CACHE STRING "Multiply every declared test TIMEOUT by this")
@@ -192,6 +302,14 @@ if(VELA_BUILD_TOOLS)
         function(vela_scale_test_timeouts directory)
             get_property(tests DIRECTORY ${directory} PROPERTY TESTS)
             foreach(test IN LISTS tests)
+                # Start the longest Memcheck cases before the short tests.
+                if(test MATCHES "^(fuzz-replay[.]notifications|compositor[.]text)$")
+                    set_tests_properties(${test} DIRECTORY ${directory} PROPERTIES COST 3)
+                elseif(test MATCHES "^settings-(controls(-no-effects)?|customshortcuts)$")
+                    set_tests_properties(${test} DIRECTORY ${directory} PROPERTIES COST 2)
+                elseif(test MATCHES "^shell-(controls|taskbar)(-no-effects)?$")
+                    set_tests_properties(${test} DIRECTORY ${directory} PROPERTIES COST 1)
+                endif()
                 get_test_property(${test} TIMEOUT DIRECTORY ${directory} timeout)
                 if(timeout)
                     math(EXPR timeout "${timeout} * ${VELA_TEST_TIMEOUT_SCALE}")
@@ -254,8 +372,9 @@ if(VELA_PACKAGE_DEB)
     # even when not linked as ELF libraries (shlibdeps handles the rest).
     # Vela uses Breeze by default; Qt needs the SVG icon engine to render it.
     # ScreenCast and Screenshot use wlr; this is required even without Recommends.
+    # Compress and Extract All invoke bsdtar from libarchive-tools.
     set(CPACK_DEBIAN_PACKAGE_DEPENDS
-        "git, curl, apt, dpkg, sudo, util-linux, xdg-utils, xdg-terminal-exec, xdg-desktop-portal-wlr, breeze-icon-theme, qt6-svg-plugins, qt6-wayland, layer-shell-qt, xwayland, pipewire, wireplumber, polkitd, dbus-user-session, python3 (>= 3.13), qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript")
+        "git, curl, apt, dpkg, sudo, util-linux, libarchive-tools, xdg-utils, xdg-terminal-exec, xdg-desktop-portal-wlr, breeze-icon-theme, qt6-svg-plugins, qt6-wayland, layer-shell-qt, xwayland, pipewire, wireplumber, polkitd, dbus-user-session, python3 (>= 3.13), qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript")
     # Beta updates require cosign to verify signed release provenance, matching
     # Arch's PKGBUILD.beta (Ubuntu 26.10 ships cosign in universe).
     if(VELA_PACKAGE_CHANNEL STREQUAL "beta")
@@ -271,14 +390,16 @@ if(VELA_PACKAGE_DEB)
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS
         "bluez, konsole | x-terminal-emulator, qml6-module-qtmultimedia, xdg-desktop-portal, xdg-desktop-portal-gtk")
     # Unlike the native Arch/Fedora specs, CPack installs these explicitly.
-    install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update"
-        DESTINATION "${CMAKE_INSTALL_BINDIR}")
-    install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-beta"
-        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
-    install(FILES "${PROJECT_SOURCE_DIR}/packaging/verify-attestation.py"
-        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
-    install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-state"
-        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+    if(VELA_BUILD_UPDATER)
+        install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update"
+            DESTINATION "${CMAKE_INSTALL_BINDIR}")
+        install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-beta"
+            DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+        install(FILES "${PROJECT_SOURCE_DIR}/packaging/verify-attestation.py"
+            DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+        install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-state"
+            DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+    endif()
     set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
     include(CPack)
 endif()

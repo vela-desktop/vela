@@ -5,11 +5,9 @@
 #define VELA_SUPER_NUMBERS_H
 
 // Super with a number key (docs/taskbar.md §7): which taskbar app or virtual
-// desktop it is for, and the number keys the compositor keeps from the apps.
-// Pure logic, keyboard.c and input.c apply it.
+// desktop it is for.
 
 #include <stdbool.h>
-#include <stddef.h>
 #include <stdint.h>
 
 enum vela_super_numbers {
@@ -45,9 +43,5 @@ enum vela_super_number_action vela_super_number_action(enum vela_super_numbers m
 // The shell's word for an app action ("activate", "new", "jump"); NULL for
 // the others.
 const char *vela_super_number_verb(enum vela_super_number_action action);
-
-// `keycodes` without the number keys in `handled` (bit i: index i), into
-// `out` (room for `count`). Returns how many are left.
-size_t vela_super_numbers_filter(const uint32_t *keycodes, size_t count, uint16_t handled, uint32_t *out);
 
 #endif

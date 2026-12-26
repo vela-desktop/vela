@@ -89,21 +89,11 @@ is fixed by the damage fallback ("Design for (4)").
    session instead of ever allowing a restart without a marker") holds only
    as long as nothing crashes before the exit.
 
-4. **A failed damage computation leaves stale pixels.** No pixman region
-   operation's result is checked anywhere in the compositor: there are 33
-   operations that can allocate (`union`, `union_rect`, `intersect`,
-   `intersect_rect`, `subtract`, `copy`), 24 of them in `scene/frame.c`,
-   including `union_box`, which also implements
-   `vela_output_frame_damage_whole`. On `ENOMEM`, pixman turns the region
-   into an empty "broken" region, and every later operation that takes a
-   broken region as input produces a broken region too. The accumulated
-   `scene_damage` of that frame is lost as a whole, the frame redraws
-   nothing, and the region is only reset by the `pixman_region32_clear` at
-   the end of the frame. Later frames redraw only their own damage, so the
-   lost area stays stale until something else damages it. After the lock
-   engages, that can leave desktop pixels on screen while the compositor
-   believes it is showing the lock. This is unlikely, because these
-   allocations are tiny, but it fails open.
+4. **A failed damage computation leaves stale pixels.** The original
+   implementation treated a failed region as empty. That lost a whole
+   frame's damage. Later frames updated only their own damage, potentially
+   leaving desktop pixels on screen after locking. The recovery below
+   supersedes that behavior and also covers Vela's native regions in 0.3.0.
 
 ### Design options for (1)–(3)
 
@@ -190,7 +180,7 @@ the next frame redraws them whole") is the model; *to verify* that this
 path allocates nothing. Aborting would restart the session for a few bytes,
 and ignoring the failure fails open; a full redraw is correct and cheap.
 Every damage helper (`union_box` and the other region operations in
-`scene/frame.c`) checks the `pixman_bool_t` result.
+`scene/frame.c`) checks the boolean result.
 
 A flag alone is not enough, because the frame that hit the failure may
 already be committed with stale content, and the lock trusts rendered
@@ -211,18 +201,19 @@ path counts `fatal_waiting` the same way. Therefore:
   reported a frame that was rendered whole or with valid damage after the
   lock engaged.
 
-**As implemented.** `vela_region_failures` (`util.h`) counts failed region
-operations; every allocating operation in `scene/frame.c` and in the pass's
-clipping (`render/pass.c` `add_draw`) goes through `vela_region_ok`. The
-regions wlroots computes (`wlr_region_transform`, the damage ring) are
-checked with `pixman_region32_selfcheck`, which a broken region fails.
+**As implemented.** `vela_region_failures` (`util.h`) counts failures
+through `vela_region_ok`. Native regions have a broken state distinct from
+empty. The adapter checks wlroots regions as they enter Vela. A failed
+export produces a whole-buffer rectangle, including a failed copy into
+the backend state. If either the output or software cursor clip is lost
+before drawing, both are replaced to keep them consistent.
 `vela_output_frame_render` checks at three points, each covering only the
 failures since the previous one:
 
 1. **Before drawing:** a failure since the last frame (including damage
    reported between frames), a broken scene damage or ring, or a previous
    frame that was not drawn whole resets the ring and makes the scene damage
-   the whole output. A one-rectangle region (`pixman_region32_init_rect`)
+   the whole output. A one-rectangle region (`vela_region_init_rect`)
    needs no allocation, so the recovery cannot fail in turn. This happens in
    the same frame: the failure does not reach the screen at all.
 2. **After the damage ring:** a failure there makes the frame and buffer
@@ -237,29 +228,23 @@ breaks the "covered" region and dropped elements that were visible, which no
 full redraw brings back. A culling failure now keeps the elements (drawing
 too much is correct; dropping one is not).
 
-Tests (`test_session.py` `DamageFailure`): an `LD_PRELOAD` shim
-(`compositor/tests/pixman_fail_preload.c`) makes `malloc` fail inside a
-chosen pixman operation, so pixman takes its real failure path. Every
-operation (`union`, `union_rect`, `intersect`, `subtract`, `copy`) is made to
-fail at several points of a one-step window move (keyboard Move, with and
-without decorations), which reaches culling, the damage diff, the ring and
-the drawing. Each time the recovery frame must come by itself, before any
-screen capture, and three captures (each after a frame that reuses another
-swapchain buffer) must match a full redraw (`SIGUSR1`). A failure while
-locking must show only the lock. Removing the counter, the culling rule or
-the check before drawing makes these tests fail.
+The functional `DamageFailure` tests link the compositor objects with
+`tests/region_fail.c`. A test-only build of the region module lowers the
+inline threshold to one rectangle without changing the layout. The linker
+wrappers fail a growth request during union, rectangle addition, intersection,
+subtraction or import from wlroots. A moving window with a protruding popup
+exercises multiple bands with and without decorations. Each operation must
+fail at least once. After automatic recovery, three captures from reused
+buffers must match a full redraw. The single black lock rectangle needs no
+allocation. The test injects an invalid result after rotating the damage
+ring and a late failure after submission in separate sessions. It checks
+that recovery precedes lock acknowledgement and that no unsafe frame
+is reported to the lock.
 
-The three checks are also separate functions (`check_damage_before_drawing`,
-`check_damage_after_ring`, `check_damage_after_drawing`), and
-`compositor.damage-fallback` runs them and the culling rule on the CPU,
-with pixman failing for real (the test's own `malloc`): removing any part
-of any check, or the culling rule, fails it. The headless functional tests
-could not tell two of them apart, because headless ignores the frame
-damage the ring check protects (DRM uses it as `FB_DAMAGE_CLIPS`) and the
-drawing failures reachable there clip shadow pieces that end up covered.
-One part has no test that fails without it: the lock's wait for a safe
-frame (`output.c`), since a lock frame's damage is the whole output, a
-single rectangle, so its drawing never allocates.
+`compositor.damage-fallback` tests the three checks and the culling rule
+separately. It verifies the native and wlroots failure paths with allocation
+failures, including the final copy of damage to the backend. Headless output
+cannot verify the DRM driver's use of `FB_DAMAGE_CLIPS`.
 
 ## Existing defects recorded during the audit
 
@@ -670,7 +655,7 @@ in a table kept next to `common/alloc/alloc.h`:
 - **OOM-only:** wrapped in `VELA_MUST`.
 - **Can fail for other reasons:** handled as a real error at the call site.
   Many `wlr_*_create` constructors (backends, renderers, GBM) belong here.
-- **Has a safer fallback:** uses the fallback. Pixman damage is the case
+- **Has a safer fallback:** uses the fallback. Region damage is the case
   covered in "The premise".
 
 Under this rule, `wl_client_post_no_memory` disappears: the resource either
@@ -967,11 +952,17 @@ only freed at destroy; the counter saw none of them grow in steady state.
   (`vulkan-device-loss.md`: the device is not rebuilt in place), and the
   teardown frees the list.
 
-Allocations made by libraries in the same path are outside this goal and
-are listed so the goal is stated honestly: the pixman region operations in
-`scene/frame.c` (now checked through `vela_region_ok`; their failure is
-handled by the damage fallback, "The premise", item 4), and wlroots'
-internal allocations during commit.
+**Recoverable region storage (0.3.0).** The first eight rectangles fit
+inside the region. Larger or fragmented regions can allocate, even in a
+steady scene. The allocation counter includes these calls. The sole
+exception to the aborting helper contract is `vela_try_realloc`, restricted
+by `scripts/check-allocations.py` to `region.c` and `region_wlr.c`.
+Zero sizes, overflow and exhaustion return NULL and preserve the original
+allocation. The contents of new storage are unspecified. These cases are
+covered by `alloc.helpers`. The output can always be redrawn whole without
+allocating region storage. A failed upload union copies the whole buffer.
+A failed client blur request reports a protocol allocation error.
+Allocations inside wlroots and its libraries remain outside this counter.
 
 **Allocations that belong to a client's request.** The counter also found,
 in the frame path of a real session, allocations that are made once per
@@ -1123,8 +1114,8 @@ change, so it only shrinks, down to empty. `--write-baseline` rewrites it.
   compositor exit with `VELA_EXIT_LOCK_UNSAFE` before its first frame, and
   the supervisor ends the session without a restart. Without
   `--lock-state-fd`, the marker-only behaviour is unchanged.
-- **Damage failure:** a region operation forced to fail (`LD_PRELOAD` shim
-  on pixman) during the lock transition. The test records every frame
+- **Damage failure:** a broken damage ring result injected during the lock
+  transition. For full hardware verification, record every frame
   presented from the forced failure on, not only the next one:
   - the full redraw is presented without any other scene change;
   - no presented frame after the lock engaged shows desktop pixels, with

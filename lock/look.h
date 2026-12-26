@@ -40,6 +40,7 @@ struct Look {
     // The dark scheme's roles (the lock draws light on a dimmed wallpaper
     // in both modes, Vela's choice), set when expressive.
     QColor primary;
+    QColor onPrimary;
     QColor primaryContainer;
     QColor onPrimaryContainer;
     QColor surfaceContainerHighest;
@@ -74,6 +75,7 @@ inline Look lookFrom(const QVariantMap& theme, bool light, vela::accent::Source 
         }
         const vela::color::Roles roles = vela::color::tonalSpot(schemeSource.rgb(), true);
         look.primary = fromArgb(roles.primary);
+        look.onPrimary = fromArgb(roles.onPrimary);
         look.primaryContainer = fromArgb(roles.primaryContainer);
         look.onPrimaryContainer = fromArgb(roles.onPrimaryContainer);
         look.surfaceContainerHighest = fromArgb(roles.surfaceContainerHighest);
@@ -109,6 +111,13 @@ inline double contrast(const QColor& a, const QColor& b)
     const double la = luminance(a);
     const double lb = luminance(b);
     return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+// Text over a color: white if it reads there (3:1), else black, as
+// Theme.readableOn() (common/controls/Theme.qml).
+inline QColor readableOn(const QColor& background)
+{
+    return contrast(background, Qt::white) >= 3.0 ? QColor(Qt::white) : QColor(Qt::black);
 }
 
 // The lightest color of `behind` in `box` (physical pixels) as the clock

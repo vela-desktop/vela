@@ -87,19 +87,6 @@ const QMimeDatabase& mimeDatabase()
     return database;
 }
 
-// The type and those it descends from (an app for text/plain also opens
-// text/x-python), with aliases.
-QStringList withAncestors(const QString& mime)
-{
-    QStringList out { mime };
-    const QMimeType type = mimeDatabase().mimeTypeForName(mime);
-    if (type.isValid()) {
-        out << type.name() << type.aliases() << type.allAncestors();
-    }
-    out.removeDuplicates();
-    return out;
-}
-
 // A type's description and extensions, to show it.
 QVariantMap describe(const QString& mime)
 {
@@ -149,7 +136,8 @@ DefaultApps::DefaultApps(AppModel* apps, QObject* parent)
 
 QVariantMap DefaultApps::appInfo(const QString& appId) const
 {
-    const AppModel::Entry* entry = m_apps->find(appId);
+    m_apps->ensureLoaded();
+    const AppModel::Entry* entry = m_apps->findOpener(appId);
     if (!entry) {
         return {};
     }
@@ -161,38 +149,49 @@ QVariantMap DefaultApps::appInfo(const QString& appId) const
 // hand; the current one first, the others by name.
 QVariantList DefaultApps::candidatesFor(const QStringList& mimes, const QString& current) const
 {
+    m_apps->ensureLoaded();
     QSet<QString> accepted;
     for (const QString& mime : mimes) {
-        for (const QString& m : withAncestors(mime)) {
+        for (const QString& m : MimeApps::accepted(mime)) {
             accepted.insert(m);
         }
     }
-    QVariantList out;
+    QVariantList menuOut;
+    QVariantList hiddenOut;
     QSet<QString> seen;
     QSet<QString> names;
-    for (const AppModel::Entry& e : m_apps->all()) {
+    const QVariantMap currentInfo = appInfo(current);
+    if (!currentInfo.isEmpty()) {
+        seen.insert(current);
+        names.insert(currentInfo.value(QStringLiteral("name")).toString());
+    }
+    const QList<const AppModel::Entry*> all = m_apps->openers();
+    for (const AppModel::Entry* e : all) {
         const bool opens = std::any_of(
-            e.mimeTypes.cbegin(), e.mimeTypes.cend(), [&](const QString& m) { return accepted.contains(m); });
-        if (!opens || e.id == current || names.contains(e.name)) {
+            e->mimeTypes.cbegin(), e->mimeTypes.cend(), [&](const QString& m) { return accepted.contains(m); });
+        if (!opens || seen.contains(e->id) || names.contains(e->name)) {
             continue;
         }
-        seen.insert(e.id);
-        names.insert(e.name);
-        out.append(appInfo(e.id));
+        seen.insert(e->id);
+        names.insert(e->name);
+        (e->noDisplay ? hiddenOut : menuOut).append(appInfo(e->id));
     }
     for (const QString& mime : mimes) {
         for (const QString& id : MimeApps::addedFor(mime)) {
             const QVariantMap info = appInfo(id);
-            if (!info.isEmpty() && id != current && !seen.contains(id) && !names.contains(info.value(QStringLiteral("name")).toString())) {
+            if (!info.isEmpty() && !seen.contains(id)
+                && !names.contains(info.value(QStringLiteral("name")).toString())) {
                 seen.insert(id);
                 names.insert(info.value(QStringLiteral("name")).toString());
-                out.append(info);
+                const AppModel::Entry* entry = m_apps->findOpener(id);
+                (entry && entry->noDisplay ? hiddenOut : menuOut).append(info);
             }
         }
     }
-    out = sortedByName(out);
-    if (const QVariantMap info = appInfo(current); !info.isEmpty()) {
-        out.prepend(info);
+    QVariantList out = sortedByName(menuOut);
+    out.append(sortedByName(hiddenOut));
+    if (!currentInfo.isEmpty()) {
+        out.prepend(currentInfo);
     }
     return out;
 }
@@ -264,6 +263,7 @@ void DefaultApps::setDefaultForType(const QString& mime, const QString& appId)
 
 QVariantList DefaultApps::apps(const QString& filter) const
 {
+    m_apps->ensureLoaded();
     QVariantList out;
     QSet<QString> names;
     for (const AppModel::Entry& e : m_apps->all()) {
@@ -281,6 +281,7 @@ QVariantList DefaultApps::apps(const QString& filter) const
 
 QVariantList DefaultApps::typesOf(const QString& appId) const
 {
+    m_apps->ensureLoaded();
     const AppModel::Entry* entry = m_apps->find(appId);
     if (!entry) {
         return {};
@@ -304,6 +305,7 @@ QVariantList DefaultApps::typesOf(const QString& appId) const
 
 void DefaultApps::setDefaultForAll(const QString& appId)
 {
+    m_apps->ensureLoaded();
     if (const AppModel::Entry* entry = m_apps->find(appId)) {
         MimeApps::setDefault(entry->mimeTypes, appId);
         emit changed();
@@ -320,12 +322,20 @@ void DefaultApps::setSelectedApp(const QString& appId)
 
 QString DefaultApps::selectedName() const
 {
+    if (m_selected.isEmpty()) {
+        return {};
+    }
+    m_apps->ensureLoaded();
     const AppModel::Entry* entry = m_apps->find(m_selected);
     return entry ? entry->name : QString();
 }
 
 QString DefaultApps::selectedIcon() const
 {
+    if (m_selected.isEmpty()) {
+        return {};
+    }
+    m_apps->ensureLoaded();
     const AppModel::Entry* entry = m_apps->find(m_selected);
     return entry ? entry->icon : QString();
 }
@@ -388,6 +398,7 @@ QVariantMap DefaultApps::terminal()
     if (m_terminalKnown) {
         return m_terminal;
     }
+    m_apps->ensureLoaded();
     QVariantList candidates;
     for (const auto& entry : m_apps->all()) {
         if (entry.terminalEmulator) {

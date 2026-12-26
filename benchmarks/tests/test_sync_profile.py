@@ -30,10 +30,11 @@ class SyncProfile(unittest.TestCase):
                 self.assertEqual(standard[key], sync[key])
             self.assertEqual(sync['vela_runtime_environment'], vela_environment(True))
         self.assertEqual(inventory, original)
-        selection = campaign.execution_selection(inventory, ['vela', 'plasma'], case='calibrate',
-            fast=False, seed=0, phases=['motion'], exercise=False, vela_sync_test=True)
-        self.assertTrue(selection['vela_sync_test'])
-        self.assertEqual(len(selection['blocks']), 6)
+        for case in ('calibrate', 'observe'):
+            selection = campaign.execution_selection(inventory, ['vela','plasma'], case=case,
+                fast=False, seed=0, phases=['motion'], exercise=False, vela_sync_test=True)
+            self.assertTrue(selection['vela_sync_test'])
+            self.assertEqual(len(selection['blocks']), 6)
 
     def test_invalid_selection_and_nonboolean_modes_refuse(self):
         with self.assertRaisesRegex(BenchError, 'requires the Vela target'):

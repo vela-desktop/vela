@@ -32,6 +32,8 @@ void vela_window_capture_destroy(struct vela_window_capture *capture);
 
 // The source, with sizes and formats kept up to date with the window.
 struct wlr_ext_image_capture_source_v1 *vela_window_capture_source(struct vela_window_capture *capture);
+// Notifies a waiting window capture that the window content or decoration changed.
+void vela_window_capture_mark_dirty(struct vela_window_capture *capture);
 // Whether `source` is this window's (no update, unlike the above).
 bool vela_window_capture_has_source(const struct vela_window_capture *capture,
     const struct wlr_ext_image_capture_source_v1 *source);

@@ -218,6 +218,47 @@ class Accessibility(unittest.TestCase):
         self.vela.keys("super")
         self.shell.wait_for("toggle-start")
 
+    def test_sticky_ctrl_released_during_move(self):
+        self.start(["sticky-keys=yes"])
+        log = self.vela.next_client_log()
+        window = self.vela.open_focused(command=[tool("vela-pattern"), "--log-keys", "400", "300"])
+        x, y, w, h = self.vela.wait_still(window)
+        with self.vela.input_session() as send:
+            send("keydown", "ctrl")
+            self.vela.keyboard_interaction("move")
+            # Keep Right down until after the next step. Its release
+            # would clear an incorrectly latched Ctrl and mask the bug.
+            send("keydown", "Right", "keyup", "ctrl", "key", "Down", "keyup", "Right", "key", "Return")
+            send("key", "a")
+            self.vela.wait_for_client_log(log, lambda text: "vela-pattern: key 30 0" in text, "A after Move")
+        self.assertEqual(self.vela.wait_still(window), (x + 1, y + 10, w, h))
+        # The client owned Ctrl before Move and must get its release.
+        with open(log, encoding="utf-8") as file:
+            keys = [line.split()[2:] for line in file if line.startswith("vela-pattern: key ")]
+        self.assertEqual(keys, [["29", "1"], ["29", "0"], ["30", "1"], ["30", "0"]])
+
+    def test_sticky_ctrl_released_while_choosing_resize_edge(self):
+        self.start(["sticky-keys=yes"])
+        window = self.vela.open_focused()
+        x, y, w, h = self.vela.wait_still(window)
+        with self.vela.input_session() as send:
+            send("keydown", "ctrl")
+            self.vela.keyboard_interaction("resize")
+            # Right chooses the edge. Left moves it after Ctrl is up.
+            send("keydown", "Right", "keyup", "ctrl", "key", "Left", "keyup", "Right", "key", "Return")
+        self.assertIsNone(self.vela.state()["keyboardInteraction"])
+        self.assertEqual(self.vela.wait_still(window), (x, y, w - 10, h))
+
+    def test_sticky_ctrl_tapped_during_move_applies_to_one_step(self):
+        self.start(["sticky-keys=yes"])
+        window = self.vela.open_focused()
+        x, y, w, h = self.vela.wait_still(window)
+        with self.vela.input_session() as send:
+            self.vela.keyboard_interaction("move")
+            send("key", "ctrl", "key", "Right", "key", "Down", "key", "Return")
+        self.assertIsNone(self.vela.state()["keyboardInteraction"])
+        self.assertEqual(self.vela.wait_still(window), (x + 1, y + 10, w, h))
+
     def test_super_alone_opens_start(self):
         self.start()
         self.vela.keys("super")

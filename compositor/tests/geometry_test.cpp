@@ -11,6 +11,7 @@ extern "C" {
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 
@@ -170,17 +171,48 @@ TEST(Geometry, MaximizedAt150PercentSpillsOnePixelOffScreen)
     EXPECT_EQ(closed.size, 1706);
 }
 
+TEST(Geometry, SnapDividerFitsBothBuffersOrKeepsTheMidpoint)
+{
+    EXPECT_EQ(vela_snap_edge(1920, 6, 1.75), 961); // 549 + 548 logical units
+    EXPECT_EQ(vela_snap_edge(2560, 6, 1.75), 1281);
+    EXPECT_EQ(vela_snap_edge(188, 6, 2.25), 94); // 95 fits, 93 does not
+    EXPECT_EQ(vela_snap_edge(12, 6, 1.75), 6); // keep the next grid cell
+
+    // Enumerate the sizes a client can actually draw, independently of
+    // placement. Include odd widths and usable areas shortened by a panel.
+    constexpr int limit = 4096;
+    for (double scale : { 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0 }) {
+        std::array<bool, limit + 1> drawable {};
+        for (int logical = 1; std::lround(logical * scale) <= limit; ++logical) {
+            drawable[std::lround(logical * scale)] = true;
+        }
+        for (int pixels = 24; pixels <= limit; ++pixels) {
+            const int half = (pixels + 1) / 2;
+            const int split = vela_snap_edge(pixels, 6, scale);
+            const auto fits = [&](int edge) { return drawable[edge] && drawable[pixels - edge]; };
+            if (fits(half) || !fits(half + 1)) {
+                ASSERT_EQ(split, half) << scale << " " << pixels;
+            } else {
+                ASSERT_EQ(split, half + 1) << scale << " " << pixels;
+            }
+            for (int line : { 0, 3, 4, 5, 7, 8, 9, 12 }) {
+                ASSERT_EQ(vela_snap_edge(pixels, line, scale), (pixels * line + 6) / 12);
+            }
+        }
+    }
+}
+
 TEST(Geometry, SnappedHalvesNeverGapOrOverlap)
 {
-    for (double scale : { 1.0, 1.25, 1.5, 1.75, 2.0, 2.25 }) {
-        for (int screen : { 1366, 1920, 2560, 3440, 3840 }) {
-            const int middle = screen / 2;
+    for (double scale : { 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0 }) {
+        for (int screen : { 1366, 1919, 1920, 2560, 3440, 3840 }) {
+            const int middle = vela_snap_edge(screen, 6, scale);
             const vela_axis left = vela_place_axis(0, middle, screen, scale, true, true);
             const vela_axis right = vela_place_axis(middle, screen - middle, screen, scale, true, true);
             const int64_t leftEnd = int64_t(std::lround(left.offset * scale)) + vela_buffer_pixels(left.size, scale);
             const int64_t rightStart = int64_t(std::lround(right.offset * scale));
-            EXPECT_LE(leftEnd, rightStart + 1) << scale << " " << screen; // no visible overlap
-            EXPECT_GE(leftEnd, rightStart - 1) << scale << " " << screen; // no visible gap
+            EXPECT_EQ(leftEnd, middle) << scale << " " << screen;
+            EXPECT_EQ(rightStart, middle) << scale << " " << screen;
         }
     }
 }

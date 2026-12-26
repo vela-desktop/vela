@@ -21,6 +21,7 @@ Flickable {
     contentHeight: column.height + 16
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+    WheelScroll {}
 
     // Expressive: M3's navigation drawer item at Vela's 32 rows: the place
     // in use a full pill of secondary container with its text in Medium, no
@@ -54,13 +55,11 @@ Flickable {
             radius: 1.5
             color: Theme.accentFill
         }
-        Image {
+        Icon {
             x: 12 + entry.indent
             anchors.verticalCenter: parent.verticalCenter
-            width: 16
-            height: 16
+            size: 16
             source: Theme.fileIcons + encodeURIComponent(entry.icon)
-            sourceSize: Qt.size(width, height)
         }
         Text {
             objectName: "label"

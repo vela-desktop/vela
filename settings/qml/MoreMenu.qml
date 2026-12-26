@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import QtQuick.Controls.Basic as C
 import Vela.Controls
 
 // A card's "..." button and its menu, like Windows 11's: `entries` is
@@ -19,12 +18,11 @@ Button {
     checked: menu.visible
     onClicked: menu.open()
 
-    C.Popup {
+    Flyout {
         id: menu
         objectName: "menu"
-        y: button.height + 2
         x: button.width - width
-        padding: 4
+        expressive: button.expressive
         focus: true
         onOpened: { if (entriesRepeater.count > 0) entriesRepeater.itemAt(0).forceActiveFocus() }
 
@@ -59,12 +57,5 @@ Button {
                 }
             }
         }
-        background: Rectangle {
-            color: Theme.flyout
-            radius: Theme.radiusOverlay
-            border.width: button.expressive ? 0 : 1
-            border.color: Qt.rgba(0, 0, 0, 0.4)
-        }
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.fast } }
     }
 }

@@ -162,6 +162,15 @@ class UbuntuUpdates(UbuntuFixture):
         self.run_update("--check", status=1)
         self.assertEqual(len(self.package_install_calls()), 1)
 
+    def test_default_jobs_follow_cpus_and_available_memory(self):
+        # Ubuntu used to build with two jobs regardless of the machine.
+        self.env["TEST_NPROC"] = "8"
+        self.set_available_memory(5 * 1024 * 1024)
+        result = self.run_update("--build")
+        build = next(c for c in self.calls("cmake") if c["args"][:1] == ["--build"])
+        self.assertEqual(build["args"][-2:], ["--parallel", "3"])
+        self.assertIn(":: Building the ubuntu package (3 parallel compile jobs)", result.stdout)
+
     def test_check_reports_pending_changes_without_building(self):
         self.set_installed(self.base)
         result = self.run_update("--check")

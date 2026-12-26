@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import QtQuick.Controls.Basic as C
 import Vela.Controls
 
 // The cursor size: a field to type it and − and + beside it, always on one
@@ -90,22 +89,13 @@ Row {
                 .arg(field.sizes.join(", "))
         onClicked: why.visible ? why.close() : why.open()
 
-        // A flyout under the mark, as Choice's list: closed by a click
-        // elsewhere or Esc.
-        C.Popup {
+        Flyout {
             id: why
             objectName: "whyPopup"
-            // Below the mark, or above it when the window has no room
-            // below: never over the field it explains.
-            y: {
-                const overlay = C.Overlay.overlay
-                const bottom = overlay ? help.mapToItem(overlay, 0, help.height).y : 0
-                return overlay && bottom + 4 + height + margins > overlay.height ? -height - 4 : help.height + 4
-            }
+            gap: 4
             x: help.width - width
             width: 380
             padding: 16
-            margins: 8
             focus: true
             contentItem: Column {
                 spacing: 8
@@ -128,13 +118,6 @@ Row {
                     textFormat: Text.PlainText
                 }
             }
-            background: Rectangle {
-                color: Theme.flyout
-                radius: Theme.radiusOverlay
-                border.width: Theme.controlsVariant === "expressive" ? 0 : 1
-                border.color: Qt.rgba(0, 0, 0, 0.4)
-            }
-            enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.fast } }
         }
     }
 }

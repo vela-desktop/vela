@@ -289,6 +289,7 @@
     <name>Calculator</name>
     <message>
         <source>in|to</source>
+        <extracomment>The words that may join two units in Start&apos;s search (&quot;5 km in mi&quot;), separated by |. English&apos;s &quot;in&quot; and &quot;to&quot; always work too.</extracomment>
         <translation>in|zu|nach</translation>
     </message>
 </context>
@@ -557,6 +558,14 @@
     <message>
         <source>Select an app to open this file</source>
         <translation>Wähle eine App zum Öffnen dieser Datei aus</translation>
+    </message>
+    <message>
+        <source>Search apps</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No apps match your search.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Suggested apps</source>
@@ -1620,6 +1629,14 @@
     <message>
         <source>clock 24-hour 12-hour am pm time format hours</source>
         <translation>uhr 24-stunden 12-stunden am pm zeitformat stunden</translation>
+    </message>
+    <message>
+        <source>Date format</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>calendar day month year order american european iso region</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Language</source>

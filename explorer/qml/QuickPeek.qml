@@ -155,6 +155,7 @@ Item {
                 contentHeight: textView.height
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
+                WheelScroll {}
                 Text {
                     id: textView
                     width: parent.width - 14 // room for the scroll bar
@@ -191,12 +192,10 @@ Item {
                     || (peek.kind === "pdf" && pdf.status === Loader.Error)
                     || (peek.kind === "media" && mediaLoader.status === Loader.Error)
                 spacing: 12
-                Image {
+                Icon {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 128
-                    height: 128
+                    size: 128
                     source: peek.result ? Theme.fileIcons + encodeURIComponent(peek.result.icon) : ""
-                    sourceSize: Qt.size(width, height)
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -234,7 +233,7 @@ Item {
                 const parts = [r.type]
                 if (r.kind !== "folder" && r.sizeText) parts.push(r.sizeText)
                 if (r.width) parts.push(qsTr("%1 × %2").arg(r.width).arg(r.height))
-                if (r.modified) parts.push(Qt.formatDateTime(r.modified, Qt.locale().dateTimeFormat(Locale.ShortFormat)))
+                if (r.modified) parts.push(Qt.formatDateTime(r.modified, Dates.numericTime))
                 if (r.truncated) parts.push(qsTr("first 64 KB"))
                 return parts.join("  ·  ")
             }

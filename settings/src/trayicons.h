@@ -16,9 +16,10 @@ class TrayIcons : public QObject {
     Q_PROPERTY(QVariantList items READ items NOTIFY itemsChanged)
 
 public:
-    explicit TrayIcons(QObject* parent = nullptr);
+    explicit TrayIcons(QObject* parent = nullptr, bool startNow = true);
 
     QVariantList items() const { return m_items; }
+    Q_INVOKABLE void ensureStarted();
     Q_INVOKABLE void refresh();
 
 signals:
@@ -30,4 +31,5 @@ private slots:
 private:
     QVariantList m_items;
     int m_generation = 0;
+    bool m_started = false;
 };

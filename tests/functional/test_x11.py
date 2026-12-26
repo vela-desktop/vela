@@ -8,6 +8,7 @@ window is tools/vela-x11, which draws only on Expose; Xwayland starts with
 it, so its window is created while the X window manager is being set up."""
 
 import os
+import re
 import select
 import signal
 import subprocess
@@ -28,6 +29,8 @@ class X11(unittest.TestCase):
             # Half-second frames make the final animation step large rather
             # than a subpixel correction, as on an overloaded remote host.
             self.vela = Session(size="1920x1080@2", env={"VELA_DEBUG_ANIMATION": "1"})
+        elif self._testMethodName.endswith("_during_desktop_slide"):
+            self.vela = Session(env={"VELA_DEBUG_ANIMATION": "1"})
         else:
             self.vela = Session()
         self.vela.start()
@@ -209,6 +212,26 @@ class X11(unittest.TestCase):
         self.vela.keys("super+Down")
         self.vela.wait_for(lambda state: not state.window(view_id)["maximized"], what="restored X11 window")
         self.assert_x11_geometry_matches(view_id, xid)
+
+    def test_move_and_resize_end_after_the_first_button_is_already_up(self):
+        for mode, field in (("move", "x"), ("resize", "w")):
+            with self.subTest(mode=mode):
+                clicks = os.path.join(self.vela.directory, f"{mode}-clicks")
+                view, xid = self.open_x11_xid(f"drag-{mode}", "--clicks", clicks, 500, 400)
+                frame = self.vela.state().window(view)
+                x, y = frame["x"] + frame["w"] // 2, frame["y"] + frame["h"] // 2
+                with self.vela.input_session() as send:
+                    # The seat still names middle as the first button when
+                    # the client's asynchronous request reaches the XWM.
+                    send("move", x, y, "down", "middle", "down", "left", "up", "middle")
+                    self.x11_control(f"--drag-{mode}", xid, x, y)
+                    send("sleep", 100, "rel", 30, 0)
+                    self.vela.wait_for(lambda s: s.window(view)[field] == frame[field] + 30, what="the drag started")
+                    send("up", "left", "rel", 60, 0)
+                self.vela.wait_for_client_log(clicks, lambda text: len(text.splitlines()) == 4,
+                                              "both X11 presses and both releases")
+                x, _, width, _ = self.vela.wait_still(view)
+                self.assertEqual(x if field == "x" else width, frame[field] + 30)
 
     def assert_fullscreen_remains(self, view_id, expected):
         # A single immediate state read can predate the asynchronous XWM
@@ -580,6 +603,49 @@ class X11(unittest.TestCase):
                 self.vela.command(f"window {view_id} close")
                 self.vela.wait_for(lambda s: not s.has(view_id), what="closed")
 
+    def start_desktop_slide(self):
+        path = self.vela.config_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as config:
+            config.write("animation-duration=300\n")
+        self.vela.command("reload-config")
+        self.vela.command("workspace new switch")
+        self.vela.wait_for(lambda s: s["workspace"] == 1, what="the next desktop")
+
+    def finish_desktop_slide(self):
+        retired = re.compile(r"animation: desktop #\d+ retired")
+        self.assertNotRegex(self.vela.log_text(), retired)
+        self.vela.wait_for(lambda _: retired.search(self.vela.log_text()), read_state=False,
+                           what="the outgoing desktop retired")
+
+    def test_late_fullscreen_during_desktop_slide(self):
+        clicks = os.path.join(self.vela.directory, "outgoing-clicks")
+        window, xid = self.open_x11_xid("slide", "--clicks", clicks, 600, 400)
+        self.start_desktop_slide()
+        self.x11_control("--fullscreen", xid, "on")
+        self.vela.wait_for(lambda s: s.window(window)["fullscreen"], what="the late fullscreen request")
+        self.vela.input("move", 960, 540, "click")
+        self.finish_desktop_slide()
+        self.assertEqual(os.path.getsize(clicks), 0)
+        self.assertEqual(self.vela.state()["workspace"], 1)
+
+    def test_remap_during_desktop_slide(self):
+        window, xid = self.open_x11_xid("slide", 600, 400)
+        self.start_desktop_slide()
+        self.x11_control("--map", xid, "off")
+        self.vela.wait_for(lambda s: not s.has(window), what="withdrawn during the slide")
+        self.finish_desktop_slide()
+        self.x11_control("--map", xid, "on")
+        window = self.vela.wait_for(lambda s: s.windows, what="the remapped X11 window").windows[0]["id"]
+        x, y, _, _ = self.vela.wait_still(window)
+        other = self.vela.open_window(100, 100)
+        self.vela.wait_for(lambda s: s["focused"] == other, what="focus on the smaller window")
+        point = x + 90, y + 110
+        self.vela.wait_for(lambda _: self.vela.pixels().at(*point) == ORANGE, read_state=False,
+                           what="the remapped window visible outside the smaller one")
+        self.vela.input("move", *point, "click")
+        self.vela.wait_for(lambda s: s["focused"] == window, what="a click reaches the remapped window")
+
     def test_remapped_window_is_not_iconic(self):
         # wlroots keeps the minimized flag across an unmap: a window
         # minimized, withdrawn and shown again must not stay Iconic while
@@ -594,6 +660,23 @@ class X11(unittest.TestCase):
         self.vela.wait_for(lambda s: any(w["title"] == "vela-x11" and not w["minimized"] for w in s.windows),
                            what="shown again")
         self.wait_wm_state(xid, "normal", "Normal once shown again")
+
+    def test_remapped_fullscreen_game_resets_native_position(self):
+        # A withdrawn client can move its X window before mapping it again.
+        # The last configure sent while mapped no longer describes it.
+        view_id, xid = self.open_x11_xid("remap-move", "--start-fullscreen", 640, 480)
+        self.vela.wait_for(lambda s: s.window(view_id)["fullscreen"], what="the fullscreen game")
+        self.assertEqual(self.x11_geometry(xid), (0, 0, 1920, 1080))
+        self.x11_control("--map", xid, "off")
+        self.vela.wait_for(lambda s: not s.has(view_id), what="withdrawn")
+        self.x11_control("--move", xid, 100, 50)
+        self.vela.wait_for(lambda _: self.x11_geometry(xid)[:2] == (100, 50), read_state=False,
+                           what="X11 move while withdrawn")
+        self.x11_control("--initial-fullscreen", xid)
+        self.x11_control("--map", xid, "on")
+        self.vela.wait_for(lambda s: any(w["fullscreen"] for w in s.windows), what="fullscreen again")
+        self.vela.wait_for(lambda _: self.x11_geometry(xid) == (0, 0, 1920, 1080), read_state=False,
+                           what="the remapped game at the output origin")
 
     def test_remap_after_minimize_keeps_initial_fullscreen(self):
         # Clearing the stale minimized flag while withdrawn rewrites
@@ -713,6 +796,59 @@ class X11(unittest.TestCase):
         self.x11_control("--iconify", xid)
         state = self.vela.wait_for(lambda s: s.window(launcher)["minimized"], what="the launcher minimized")
         self.assertEqual([w["id"] for w in state.windows], [game, older, launcher])
+
+    def test_withdrawn_window_leaves_no_ghost_titlebar(self):
+        baseline = self.vela.pixels()
+        view_id, xid = self.open_x11_xid("ghost", 400, 300)
+        self.assertIsNotNone(self.vela.pixels().changed_bounds(baseline))
+        self.x11_control("--map", xid, "off")
+        self.vela.wait_for(lambda s: not s.has(view_id), what="withdrawn")
+        self.vela.wait_for(lambda _: self.vela.pixels().changed_bounds(baseline) is None, read_state=False,
+                           what="screen clear after X11 withdraw")
+
+    def test_long_title_does_not_disconnect_window_list(self):
+        view_id = self.open_x11("--title-len", "5000", "300", "200")
+        state = self.vela.wait_for(lambda s: s.has(view_id), what="long-titled X11 window")
+        self.assertLessEqual(len(state.window(view_id)["title"].encode("utf-8")), 1024)
+        listing = subprocess.run([tool("vela-windows"), "list"], env=self.vela.client_env,
+                                 capture_output=True, text=True, timeout=10)
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        self.assertIn("vela.x11", listing.stdout)
+        self.assertNotIn("too big", self.vela.log_text())
+
+    def test_destroying_parent_with_transients_is_clean(self):
+        before = {w["id"] for w in self.vela.state().windows}
+        proc = subprocess.Popen([tool("vela-x11"), "--transient-children", "2", "300", "200"], env=self.env)
+        self.vela.clients.append(proc)
+        self.vela.wait_for(lambda s: len({w["id"] for w in s.windows} - before) >= 3,
+                           timeout=15, what="parent and two transient children")
+        proc.terminate()
+        proc.wait(timeout=5)
+        self.vela.wait_for(lambda s: len({w["id"] for w in s.windows} - before) == 0,
+                           what="parent and transients gone")
+
+    def test_override_redirect_cannot_steal_keyboard_from_lock(self):
+        with Session(lock_hold_ms=4000, env={"VELA_TESTLOCK_LOG_KEYBOARD": "1"}) as locked_vela, \
+                locked_vela.input_session() as send:
+            if "Xwayland not available" in locked_vela.log_text():
+                self.skipTest("Xwayland not available")
+            display = locked_vela.wait_for_log("Xwayland on DISPLAY=",
+                                               lambda line: line.split("DISPLAY=")[1].split()[0])
+            locked_vela.command("lock")
+            locked_vela.wait_for_log("vela-testlock: locked")
+            locked_vela.wait_for_log("vela-testlock: keyboard-enter")
+            x11_log = os.path.join(locked_vela.directory, "or-keys.log")
+            with open(x11_log, "wb") as sink:
+                locked_vela.clients.append(subprocess.Popen(
+                    [tool("vela-x11"), "--override-redirect-only", "--log-keys", "160", "100"],
+                    env=dict(locked_vela.client_env, DISPLAY=display), stderr=sink))
+            locked_vela.wait_for_client_log(x11_log, lambda text: "vela-x11: mapped" in text,
+                                            "X11 override-redirect window mapped")
+            send("type", "pass", "sleep", "120")
+            locked_vela.wait_for(lambda _: "keyboard-key 31 1" in locked_vela.log_text(), read_state=False,
+                                 what="locker received keys despite X11 OR window")
+            with open(x11_log, encoding="utf-8", errors="replace") as log_file:
+                self.assertNotIn("vela-x11: key", log_file.read())
 
 
 if __name__ == "__main__":

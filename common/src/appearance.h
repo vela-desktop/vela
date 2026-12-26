@@ -79,6 +79,8 @@ public:
     bool animationEffects() const { return m_animationEffects; }
     qreal animationDuration() const { return m_animationDuration; }
     int iconRevision() const { return m_iconRevision; }
+    // Called when the exported icon directories or their contents change.
+    void setApplicationIconPaths(const QStringList& paths);
     QString iconMode() const { return m_iconMode; }
     QStringList hiddenMenuEntries() const { return m_hiddenMenuEntries; }
     QVariantMap theme() const { return m_theme; }
@@ -96,8 +98,11 @@ public:
     Q_INVOKABLE QVariantMap taskbarLayout(
         const QVariantMap& tokens, bool light, const QString& alignment = QString()) const;
 
-    // Starts watching the files (after the first frame: startup stays fast).
+    // Starts watching the files.
     void watch();
+    // The same after the first frame, so that startup stays fast: what
+    // changed since the constructor read them is read now.
+    void watchAndReload();
 
 signals:
     void changed();
@@ -131,6 +136,7 @@ private:
     qreal m_animationDuration = 1.0;
     QString m_iconMode = QStringLiteral("d/");
     QString m_iconTheme;
+    QStringList m_addedIconPaths;
     int m_iconRevision = 0;
     QString m_systemFont; // kdeglobals' [General] font, as last applied ("": none)
     QString m_textFamily; // the family the open windows' texts are in

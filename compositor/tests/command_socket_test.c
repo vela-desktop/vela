@@ -23,6 +23,7 @@
 
 static unsigned table_reads;
 static bool fail_table_open;
+static bool tables_in_etc; // as on NixOS, without /usr/share/zoneinfo
 static struct sockaddr_un address = { .sun_family = AF_UNIX };
 
 FILE *__real_fopen(const char *path, const char *mode);
@@ -30,14 +31,18 @@ FILE *__wrap_fopen(const char *path, const char *mode)
 {
     static char primary[] = "# zone fixture\nIT +4154+01229 Europe/Rome\n";
     static char fallback[] = "AU -3352+15113 Australia/Sydney\n";
-    char *table;
-    if (strcmp(path, "/usr/share/zoneinfo/zone1970.tab") == 0) {
-        table = primary;
-    } else if (strcmp(path, "/usr/share/zoneinfo/zone.tab") == 0) {
-        table = fallback;
-    } else {
+    const bool usr = strncmp(path, "/usr/share/zoneinfo/", 20) == 0;
+    const bool etc = strncmp(path, "/etc/zoneinfo/", 14) == 0;
+    if (!usr && !etc) {
         return __real_fopen(path, mode);
     }
+    if (etc != tables_in_etc) {
+        errno = ENOENT;
+        return NULL;
+    }
+    const char *file = strrchr(path, '/') + 1;
+    assert(strcmp(file, "zone1970.tab") == 0 || strcmp(file, "zone.tab") == 0);
+    char *table = strcmp(file, "zone1970.tab") == 0 ? primary : fallback;
     ++table_reads;
     if (fail_table_open) {
         errno = EMFILE;
@@ -105,11 +110,11 @@ static void pipelined_replies(struct vela_server *server)
     char name[201];
     memset(name, 'w', sizeof(name) - 1);
     name[sizeof(name) - 1] = '\0';
-    char *names[96];
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
-        names[i] = name;
+    struct vela_workspace desktops[96];
+    for (size_t i = 0; i < sizeof(desktops) / sizeof(desktops[0]); ++i) {
+        desktops[i] = (struct vela_workspace) { .name = name, .id = i + 1 };
     }
-    struct vela_workspaces ws = { .names = names, .count = 96 };
+    struct vela_workspaces ws = { .desktops = desktops, .count = 96 };
     server->workspaces = &ws;
     vela_buffer_append(&commands, "workspaces\n");
     vela_workspaces_json(server, &expected);
@@ -140,6 +145,33 @@ static void pipelined_replies(struct vela_server *server)
     vela_buffer_finish(&replies);
     vela_buffer_finish(&expected);
     vela_buffer_finish(&commands);
+    server->workspaces = NULL;
+}
+
+static void check_workspaces(struct vela_server *server, const char *commands, const char *expected)
+{
+    int fd = connect_client(server->loop);
+    request(fd, commands, strlen(commands));
+    request(fd, "workspaces\n", strlen("workspaces\n"));
+    struct vela_buffer reply = { 0 };
+    receive(server->loop, fd, &reply);
+    assert(strstr(reply.data, expected));
+    vela_buffer_finish(&reply);
+}
+
+static void workspace_identity(struct vela_server *server)
+{
+    server->workspaces = vela_workspaces_create(server);
+    server->workspaces->unreadable = true; // Keep fixture changes in memory.
+    check_workspaces(server, "workspace new\nworkspace new\n", "\"ids\":[1,2,3]");
+    check_workspaces(
+        server, "workspace rename 1 Work\n", "\"names\":[\"Desktop 1\",\"Work\",\"Desktop 3\"],\"ids\":[1,2,3]");
+    check_workspaces(server, "workspace move 1 0\n",
+        "\"current\":1,\"names\":[\"Work\",\"Desktop 2\",\"Desktop 3\"],\"ids\":[2,1,3]");
+    check_workspaces(server, "workspace move 0 2\n",
+        "\"current\":0,\"names\":[\"Desktop 1\",\"Desktop 2\",\"Work\"],\"ids\":[1,3,2]");
+    check_workspaces(server, "workspace close 1\nworkspace new\n", "\"ids\":[1,2,4]");
+    vela_workspaces_destroy(server->workspaces);
     server->workspaces = NULL;
 }
 
@@ -202,6 +234,12 @@ static void timezone_changes(struct vela_server *server)
     fail_table_open = false;
     refresh_on_timer(server);
     assert(a11y->has_coordinates && table_reads == before + 9);
+
+    tables_in_etc = true;
+    assert(setenv("TZ", "Australia/Sydney", 1) == 0);
+    refresh_on_timer(server);
+    assert(a11y->has_coordinates && a11y->latitude < 0 && table_reads == before + 11);
+    tables_in_etc = false;
 }
 
 int main(void)
@@ -233,6 +271,7 @@ int main(void)
     vela_commands_listen(&server);
     snprintf(address.sun_path, sizeof(address.sun_path), "%s/vela-test.sock", directory);
     pipelined_replies(&server);
+    workspace_identity(&server);
     timezone_changes(&server);
     caffeine_expiry(&server);
 

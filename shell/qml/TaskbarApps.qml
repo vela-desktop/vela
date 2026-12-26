@@ -95,6 +95,7 @@ Item {
         Accessible.name: root.previousLabel
         onClicked: root.scroll(-1)
     }
+    // scroll: the wheel over an app is its volume
     Flickable {
         id: viewport
         objectName: "appViewport"

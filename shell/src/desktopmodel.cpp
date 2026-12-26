@@ -8,6 +8,7 @@
 #include "../../common/filetransferrequest.h"
 #include "../../common/executablefile.h"
 #include "systemactions.h"
+#include "../../common/shellquote.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -609,9 +610,13 @@ void DesktopModel::openOnScreen(const QStringList& paths, const QString& screen)
                     continue;
                 }
                 const QString app = defaultAppFor(QMimeDatabase().mimeTypeForFile(info).name());
-                if (app.isEmpty() || !m_apps->launchWithFile(app, QUrl::fromLocalFile(path).toString()))
-                    if (screen.isEmpty()) emit chooseAppRequested(path);
-                    else emit chooseAppOnScreenRequested(path, screen);
+                if (app.isEmpty() || !m_apps->launchWithFile(app, QUrl::fromLocalFile(path).toString())) {
+                    if (screen.isEmpty()) {
+                        emit chooseAppRequested(path);
+                    } else {
+                        emit chooseAppOnScreenRequested(path, screen);
+                    }
+                }
             } else {
                 qWarning("vela-shell: no handler for %s", qPrintable(path));
             }
@@ -926,13 +931,9 @@ void DesktopModel::paste()
 
 void DesktopModel::copyAsPath(const QStringList& paths)
 {
-    QStringList quoted;
-    for (const QString& path : paths) {
-        if (path != trashPath) {
-            quoted.append(u'"' + path + u'"');
-        }
-    }
-    QGuiApplication::clipboard()->setText(quoted.join(u'\n'));
+    QStringList files = paths;
+    files.removeAll(trashPath);
+    QGuiApplication::clipboard()->setText(vela::shellArguments(files));
 }
 
 void DesktopModel::compress(const QStringList& paths, const QString& format)
@@ -1021,3 +1022,5 @@ void DesktopModel::drop(const QStringList& urls, const QString& target, qreal x,
         }
     }
 }
+
+#include "moc_desktopmodel.cpp"

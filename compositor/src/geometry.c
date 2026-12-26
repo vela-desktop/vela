@@ -36,13 +36,23 @@ bool vela_is_internal_panel(const char *name)
     return starts_with(name, "eDP") || starts_with(name, "LVDS") || starts_with(name, "DSI");
 }
 
+static float parse_scale(const char *text)
+{
+    char *end = NULL;
+    float scale = strtof(text, &end);
+    if (end == text || !isfinite(scale) || scale < 0.25f || scale > 16.0f) {
+        return 0.0f;
+    }
+    return scale;
+}
+
 float vela_requested_scale(const char *value, const char *name)
 {
     if (!value || !*value) {
         return 0.0f;
     }
     if (!strchr(value, '=')) {
-        return strtof(value, NULL);
+        return parse_scale(value);
     }
     size_t name_length = strlen(name);
     for (const char *item = value; *item;) {
@@ -52,7 +62,7 @@ float vela_requested_scale(const char *value, const char *name)
         }
         const char *eq = memchr(item, '=', (size_t)(end - item));
         if (eq && (size_t)(eq - item) == name_length && memcmp(item, name, name_length) == 0) {
-            return strtof(eq + 1, NULL);
+            return parse_scale(eq + 1);
         }
         item = *end ? end + 1 : end;
     }
@@ -98,6 +108,32 @@ struct vela_axis vela_place_axis(int start, int size, int screen, double scale, 
         return (struct vela_axis) { from / scale, above };
     }
     return (struct vela_axis) { start / scale, below };
+}
+
+static bool fits_exactly(int pixels, double scale)
+{
+    struct vela_axis axis = vela_place_axis(0, pixels, pixels, scale, false, false);
+    return vela_buffer_pixels(axis.size, scale) == pixels;
+}
+
+int vela_snap_edge(int pixels, int twelfth, double scale)
+{
+    int edge = (int)lround(pixels * (double)twelfth / 12.0);
+    if (twelfth != 6 || edge + 1 >= lround(pixels * 7.0 / 12.0)) {
+        return edge; // Keep the other grid lines and never collapse the next cell.
+    }
+
+    // At 175%, 960 + 960 needs two 961-pixel buffers, but 961 + 959
+    // fits exactly. Prefer the normal midpoint, then try one pixel more
+    // on the first side. Moving the other way only swaps the two sizes
+    // (the original pair for odd widths, the adjusted pair for even ones).
+    if (fits_exactly(edge, scale) && fits_exactly(pixels - edge, scale)) {
+        return edge;
+    }
+    if (fits_exactly(edge + 1, scale) && fits_exactly(pixels - edge - 1, scale)) {
+        return edge + 1;
+    }
+    return edge;
 }
 
 int vela_physical_edge(int logical, int full_start, int full_end, int pixels, double scale)

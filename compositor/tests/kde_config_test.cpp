@@ -147,6 +147,22 @@ TEST_F(KdeConfig, TheLastLineOfAKeyWins)
     EXPECT_EQ(read("Mouse", "cursorTheme"), "second");
 }
 
+TEST_F(KdeConfig, LongSuffixesPreserveFlagsAndStillRejectLocales)
+{
+    // Include both sides of the old 15-character flag limit.
+    for (int length : { 14, 15, 256 }) {
+        file(0, "[Icons]\nTheme[$" + std::string(length, 'x') + "][$i]=first\nTheme=later\n");
+        EXPECT_EQ(read("Icons", "Theme"), "first") << length;
+    }
+    const std::string prefix(256, 'x');
+    file(0, "[Icons][$" + prefix + "i]\nTheme=locked\nTheme=later\n");
+    EXPECT_EQ(read("Icons", "Theme"), "locked");
+    file(0, "[Icons]\nTheme=original\nTheme[$" + prefix + "][$d]\n");
+    EXPECT_EQ(read("Icons", "Theme"), "");
+    file(0, "[Icons]\nTheme=original\nTheme[$i][$" + prefix + "][it]=localized\n");
+    EXPECT_EQ(read("Icons", "Theme"), "original");
+}
+
 // Each spelling on its own: KConfig writes "key[$d]", with no '='.
 TEST_F(KdeConfig, ADeletedKeyHidesTheOnesBelow)
 {

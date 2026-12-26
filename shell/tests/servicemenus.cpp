@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
 
 /** Write a fixture under the private service-menu data tree. */
 static bool writeFile(const QString& path, const QByteArray& contents)
@@ -127,6 +128,33 @@ private slots:
         const QJsonObject result = QJsonDocument::fromJson(payload()).object();
         QCOMPARE(result.value(QStringLiteral("paths")).toArray(), QJsonArray { selected });
         QCOMPARE(result.value(QStringLiteral("directory")).toString(), QFileInfo(selected).absolutePath());
+    }
+
+    /** Exercise the /bin/sh fallback with literal file, URL, icon and name arguments. */
+    void shellCommandKeepsArguments()
+    {
+        const QString probe = qEnvironmentVariable("VELA_SERVICE_MENU_PROBE");
+        if (QFile::exists(probe)) {
+            QVERIFY(QFile::remove(probe));
+        }
+        const QString path = qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/kio/servicemenus/shell.desktop");
+        const QByteArray desktop = "[Desktop Entry]\nType=Service\nMimeType=all/all;\nActions=shell;\n"
+                                   "[Desktop Action shell]\nName=It's $HOME\nIcon=folder's icon\nExec=\""
+            + QCoreApplication::applicationFilePath().toUtf8() + "\" --record %F %U %i %c > /dev/null\n";
+        QVERIFY(writeFile(path, desktop));
+        ServiceMenus menus;
+        const QString name = QStringLiteral("It's $HOME");
+        const int id = actionId(menus, name);
+        QVERIFY(QFile::remove(path));
+        QVERIFY(id >= 0);
+        const QString other = selected + QStringLiteral("'s $HOME");
+        menus.run(id, { selected, other });
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(probe).size() > 0, 5000);
+        QFile output(probe);
+        QVERIFY(output.open(QIODevice::ReadOnly));
+        const QJsonArray expected { selected, other, QUrl::fromLocalFile(selected).toString(),
+            QUrl::fromLocalFile(other).toString(), QStringLiteral("--icon"), QStringLiteral("folder's icon"), name };
+        QCOMPARE(QJsonDocument::fromJson(output.readAll()).object().value(QStringLiteral("paths")).toArray(), expected);
     }
 };
 

@@ -5,6 +5,7 @@
 
 #include "defaults.h"
 #include "iconprovider.h"
+#include "dates.h"
 #include "language.h"
 #include "mica.h"
 #include "scheme.h"
@@ -17,6 +18,7 @@
 #include <QFileInfo>
 #include <QFont>
 #include <QGuiApplication>
+#include <QPixmapCache>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSet>
@@ -82,11 +84,30 @@ Appearance::Appearance(QObject* parent, Mode mode)
 {
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(100);
-    connect(&m_debounce, &QTimer::timeout, this, [this] {
-        watch();
-        reload();
-    });
+    connect(&m_debounce, &QTimer::timeout, this, &Appearance::watchAndReload);
     reload();
+}
+
+void Appearance::setApplicationIconPaths(const QStringList& paths)
+{
+    QStringList search = QIcon::themeSearchPaths();
+    for (const QString& path : std::as_const(m_addedIconPaths)) {
+        search.removeAll(path);
+    }
+    m_addedIconPaths.clear();
+    for (const QString& path : paths) {
+        if (!search.contains(path)) {
+            search.append(path);
+            m_addedIconPaths.append(path);
+        }
+    }
+    // A replacement icon can have the same path, size and timestamp (Flatpak
+    // normalizes mtimes). Qt can reuse its pixmap even after reindexing the
+    // theme. Drop it before Qt and QML retry their lookups.
+    QPixmapCache::clear();
+    QIcon::setThemeSearchPaths(search);
+    ++m_iconRevision;
+    emit iconRevisionChanged();
 }
 
 void Appearance::watch()
@@ -126,6 +147,13 @@ void Appearance::watch()
         connect(&m_watcher, &QFileSystemWatcher::fileChanged, &m_debounce, qOverload<>(&QTimer::start));
         connect(&m_watcher, &QFileSystemWatcher::directoryChanged, &m_debounce, qOverload<>(&QTimer::start));
     }
+}
+
+void Appearance::watchAndReload()
+{
+    // In this order: a change between the two is read or announced.
+    watch();
+    reload();
 }
 
 QStringList Appearance::chosenStyles() const
@@ -218,6 +246,8 @@ void Appearance::reload()
     applySystemFont();
     QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
     shell.sync();
+    // Dates follow the same file and the language, in vela.conf.
+    vela::dates::Dates::instance()->refresh(shell);
     // Apart from the look: it changes nothing else.
     QStringList hidden = shell.value(QStringLiteral("menus/hidden")).toStringList();
     hidden.removeAll(QString());

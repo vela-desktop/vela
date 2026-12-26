@@ -164,13 +164,38 @@ void KeyboardLayouts::load()
     translate();
 }
 
+namespace {
+QStringList catalogLocales(QString code)
+{
+    if (code == QLatin1String("en")) {
+        return {};
+    }
+    // Vela's "pt" is Brazilian. The gettext directory "pt" is European.
+    if (code == QLatin1String("pt")) {
+        return { QStringLiteral("pt_BR") };
+    }
+    code.replace(u'-', u'_');
+    QStringList locales { code };
+    // Gettext may use a territory (zh_CN for zh, zh_TW for zh_Hant) or just
+    // the language (es for es_150). Neither fallback should change script.
+    const QLocale locale(code);
+    const QString regional = locale.name();
+    if (regional != code && locale.language() != QLocale::C && QLocale(regional).script() == locale.script()) {
+        locales << regional;
+    }
+    const QString language = code.section(u'_', 0, 0);
+    if (language != code && regional != QLatin1String("pt_BR") && QLocale(language).script() == locale.script()) {
+        locales << language;
+    }
+    return locales;
+}
+} // namespace
+
 void KeyboardLayouts::translate()
 {
     QHash<QString, QString> catalog;
-    if (m_language != QLatin1String("en")) {
-        // Map Vela's "pt" explicitly to pt_BR so European Portuguese ("pt") is
-        // never loaded; if pt_BR is unavailable, fall back to English names.
-        const QString catalogLocale = m_language == QLatin1String("pt") ? QStringLiteral("pt_BR") : m_language;
+    const QStringList locales = catalogLocales(m_language);
+    for (const QString& catalogLocale : locales) {
         // xkeyboard-config 2.45 renamed its domain; the old name stays as a
         // link on some systems, and is all there is on older ones.
         for (const char* domain : { "xkeyboard-config-2", "xkeyboard-config" }) {
@@ -182,6 +207,9 @@ void KeyboardLayouts::translate()
                     break;
                 }
             }
+        }
+        if (!catalog.isEmpty()) {
+            break;
         }
     }
     // Languages and countries by code, in English and in their own language.
@@ -236,11 +264,7 @@ void KeyboardLayouts::translate()
         }
         entry.search = fold(parts.join(u' '));
     }
-    const QLocale collatorLocale = m_language == QLatin1String("it") ? QLocale(QLocale::Italian)
-        : m_language == QLatin1String("pt")                          ? QLocale(QLocale::Portuguese, QLocale::Brazil)
-        : m_language == QLatin1String("de")                          ? QLocale(QLocale::German)
-                                                                     : QLocale(QLocale::English);
-    QCollator collator(collatorLocale);
+    QCollator collator { QLocale(m_language) };
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     std::sort(m_groups.begin(), m_groups.end(), [&](const Group& a, const Group& b) {
         return collator.compare(m_entries.at(a.layout).name, m_entries.at(b.layout).name) < 0;
@@ -359,3 +383,5 @@ QVariantMap KeyboardLayouts::source() const
     }
     return sourceFrom(qEnvironmentVariable("XKB_DEFAULT_LAYOUT"), qEnvironmentVariable("XKB_DEFAULT_VARIANT"), localed);
 }
+
+#include "moc_keyboardlayouts.cpp"

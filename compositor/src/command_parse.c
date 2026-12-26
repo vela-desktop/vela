@@ -401,6 +401,8 @@ bool vela_command_parse_window_action(const char *action, struct vela_window_act
         out->kind = VELA_WINDOW_ACTION_APP_STICKY;
     } else if (strcmp(action, "app-unsticky") == 0) {
         out->kind = VELA_WINDOW_ACTION_APP_UNSTICKY;
+    } else if (strcmp(action, "end-task") == 0) {
+        out->kind = VELA_WINDOW_ACTION_END_TASK;
     } else {
         return false;
     }
@@ -471,6 +473,9 @@ enum vela_command_kind vela_command_parse_line(const char *line, struct vela_com
     } else if (starts_with(line, "caffeine-set ")) {
         out->kind = VELA_CMD_CAFFEINE_SET;
         out->valid = vela_command_parse_caffeine(line + 13, &out->data.caffeine);
+    } else if (starts_with(line, "allow-activation ")) {
+        out->kind = VELA_CMD_ALLOW_ACTIVATION;
+        out->valid = vela_command_parse_int(line + 17, &out->data.pid) && out->data.pid > 1;
     } else if (strcmp(line, "logout") == 0) {
         out->kind = VELA_CMD_LOGOUT;
         out->valid = true;

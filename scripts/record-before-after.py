@@ -114,7 +114,7 @@ class Maximize(Scene):
     def act(self, desktop, windows):
         for window in windows:
             desktop.vela.command(f"window {window} maximize")
-        time.sleep(0.35) # the morph is `slow`, 250 ms
+        time.sleep(0.35) # the morph is `slow`, 200 ms
 
 
 class TitleBar(Scene):

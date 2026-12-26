@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // vela_updates_start (updates.c): VELA_UPDATE_DAEMON's command or "0", and
-// without it the installed daemon, only in the real session.
+// without it the installed daemon, only in the real session and only when
+// Vela is built with its updater (VELA_HAVE_UPDATER).
 #include "server.h"
 #include "updates.h"
 
@@ -14,11 +15,13 @@
 
 static bool installed = true;
 static int starts;
+static int lookups;
 static char started[256];
 
 bool vela_find_program(const char *name, const char *build_dir, char *command, size_t size)
 {
     assert(strcmp(build_dir, "updates") == 0);
+    ++lookups;
     snprintf(command, size, "/usr/lib/vela/%s", name);
     return installed;
 }
@@ -51,10 +54,16 @@ int main(void)
 
     // The real session: the installed one, if there is one.
     server.session = (struct wlr_session *)&server;
+    // Without the updater it isn't even looked for: a missing one is logged
+    // as an error.
     setenv("VELA_UPDATE_DAEMON", "", 1);
-    start(&server, "/usr/lib/vela/vela-update-daemon");
+    start(&server, VELA_HAVE_UPDATER ? "/usr/lib/vela/vela-update-daemon" : NULL);
     installed = false;
     start(&server, NULL);
+    assert(lookups == (VELA_HAVE_UPDATER ? 2 : 0));
+    // Asked for: started either way.
+    setenv("VELA_UPDATE_DAEMON", "/opt/vela/daemon", 1);
+    start(&server, "/opt/vela/daemon");
     setenv("VELA_UPDATE_DAEMON", "0", 1);
     installed = true;
     start(&server, NULL);

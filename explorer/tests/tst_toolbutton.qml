@@ -20,6 +20,8 @@ Item {
     ToolButton { id: sort; x: 80; y: 20; icon.name: "view-sort"; text: "Sort"; menu: true }
     ToolButton { id: pane; x: 200; y: 20; icon.name: "help-about"; text: "Details"; checked: true }
     ToolButton { id: paste; x: 20; y: 80; icon.name: "edit-paste"; usable: false }
+    QtObject { id: files; property int count: 3; property int selectionCount: 0; property bool loading: false }
+    StatusBar { id: status; anchors { left: parent.left; right: parent.right; bottom: parent.bottom } model: files }
     SignalSpy { id: clicks; target: copy; signalName: "clicked" }
 
     TestCase {
@@ -93,6 +95,18 @@ Item {
             tryVerify(() => tip.visible, 2000, "after a moment")
             mouseClick(copy)
             verify(!tip.visible, "a click hides it")
+        }
+
+        // At the bottom of the window, where there is no room below.
+        function test_tooltip_of_the_status_bar() {
+            const button = status.children[1].children[0]
+            compare(button.tooltip, "Details")
+            const tip = findChild(button, "tooltip")
+            mouseMove(button, 5, 5)
+            tryVerify(() => tip.visible, 2000)
+            const host = root.Window.window.contentItem
+            const p = tip.mapToItem(host, 0, 0)
+            verify(p.y >= 0 && p.y + tip.height <= host.height, "inside the window: " + p.y)
         }
 
         Component { id: spyComponent; SignalSpy {} }

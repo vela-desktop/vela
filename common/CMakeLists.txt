@@ -1,15 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# The single bridge to Qt's private QWaylandWindow native interface (a
-# window's wl_surface and its lifecycle, waylandwindow.cpp): the only
-# production target that links Qt6::GuiPrivate, found in the top-level
-# CMakeLists.txt. After a Qt update the apps must be rebuilt.
-add_library(vela-wayland-window STATIC src/waylandwindow.cpp src/waylandwindow.h)
-target_include_directories(vela-wayland-window PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_compile_options(vela-wayland-window PRIVATE -Wall -Wextra)
-target_link_libraries(vela-wayland-window PUBLIC Qt6::Gui PRIVATE Qt6::GuiPrivate)
-
 # Vela.Controls (docs/polkit-agent.md §8): theme, controls and blur shared by
 # Vela's Qt Quick interfaces (the shell, Settings, Files, the polkit dialog).
 #
@@ -41,6 +32,9 @@ add_library(vela-settings-catalog STATIC src/settingscatalog.cpp src/settingscat
 target_include_directories(vela-settings-catalog PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(vela-settings-catalog PRIVATE -Wall -Wextra)
 target_link_libraries(vela-settings-catalog PUBLIC Qt6::Core)
+if(NOT VELA_BUILD_UPDATER)
+    target_compile_definitions(vela-settings-catalog PRIVATE VELA_UPDATES_MANAGED_BY_SYSTEM)
+endif()
 
 # Explicit Qt Quick text policy, independent from the Vela.Controls module.
 add_library(vela-rendering STATIC src/renderingpolicy.cpp)
@@ -71,6 +65,15 @@ pkg_get_variable(CONTROLS_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
 
 qt_standard_project_setup(REQUIRES 6.5)
+
+# How every program writes dates (dates.h), Qt Core only: the lock screen
+# has no QML.
+add_library(vela-dates STATIC src/dates.cpp src/dates.h)
+target_include_directories(vela-dates PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(vela-dates PRIVATE -Wall -Wextra)
+target_link_libraries(vela-dates PUBLIC Qt6::Core)
+# Vela.Controls registers its class for QML: without this qmllint can't see it.
+qt_extract_metatypes(vela-dates)
 
 # The tokens a theme file may set (common/src/themefile.h), with their type:
 # every `readonly property <color|int|real|bool|string> <name>: ... themed("<token>"`
@@ -153,6 +156,19 @@ add_custom_command(
     DEPENDS ${xml}
     COMMENT "Generating the ext-background-effect-v1 client")
 
+set(discovery_xml ${PROJECT_SOURCE_DIR}/protocols/vela-surface-discovery-v1.xml)
+set(discovery_protocol ${CONTROLS_GENERATED_DIR}/vela-surface-discovery-v1)
+add_custom_command(
+    OUTPUT ${discovery_protocol}-client-protocol.h ${discovery_protocol}-protocol.c
+    COMMAND ${WAYLAND_SCANNER} client-header ${discovery_xml} ${discovery_protocol}-client-protocol.h
+    COMMAND ${WAYLAND_SCANNER} private-code ${discovery_xml} ${discovery_protocol}-protocol.c
+    DEPENDS ${discovery_xml})
+add_library(vela-surface-discovery STATIC src/surfacewatch.cpp src/surfacewatch.h
+    ${discovery_protocol}-client-protocol.h ${discovery_protocol}-protocol.c)
+target_compile_options(vela-surface-discovery PRIVATE -Wall -Wextra)
+target_include_directories(vela-surface-discovery PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR})
+target_link_libraries(vela-surface-discovery PUBLIC Qt6::Gui PRIVATE PkgConfig::CONTROLS_WAYLAND_CLIENT)
+
 qt_add_library(vela-controls STATIC)
 
 set(CONTROLS_QML_FILES
@@ -174,8 +190,10 @@ set(CONTROLS_QML_FILES
     controls/Shadow.qml
     controls/PanelMotion.qml
     controls/Dialog.qml
+    controls/HoverTip.qml
     controls/StartIcon.qml
-    controls/NavigationShortcuts.qml)
+    controls/NavigationShortcuts.qml
+    controls/WheelScroll.qml)
 foreach(file IN LISTS CONTROLS_QML_FILES)
     get_filename_component(name ${file} NAME)
     set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS ${name})
@@ -195,15 +213,20 @@ qt_add_qml_module(vela-controls
         src/appearance.h
         src/backgroundeffects.cpp
         src/backgroundeffects.h
+        src/breezeicons.h
         src/defaults.h
         src/iconprovider.h
         src/language.h
         src/mica.h
         src/navigationbuttons.cpp
         src/navigationbuttons.h
+        src/pixelaligneditem.cpp
+        src/pixelaligneditem.h
         src/systemfont.h
         src/themefile.h
         src/velaconf.h
+        src/wheelscroller.cpp
+        src/wheelscroller.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c)
 
@@ -211,6 +234,7 @@ target_include_directories(vela-controls PUBLIC src PRIVATE ${CONTROLS_GENERATED
 target_compile_options(vela-controls PRIVATE -Wall -Wextra)
 target_link_libraries(vela-controls PUBLIC
     vela-color # Style.tonal (appearance.cpp)
+    vela-dates # Dates (controls.h)
     vela-rendering
     vela-process
     vela-kdeconfig # KDE's icon theme (appearance.cpp, iconprovider.h)
@@ -222,7 +246,7 @@ target_link_libraries(vela-controls PUBLIC
     Qt6::QuickControls2
     Qt6::Svg
     PRIVATE
-    vela-wayland-window # the windows' wl_surface (backgroundeffects.cpp)
+    vela-surface-discovery
     PkgConfig::CONTROLS_WAYLAND_CLIENT)
 
 # The shared pieces under Qt Quick Test (tests/tst_*.qml): their states,
@@ -234,24 +258,24 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-controls-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-controls-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)
     target_link_libraries(vela-controls-test PRIVATE vela-controls vela-controlsplugin Qt6::QuickTest)
-    add_test(NAME controls COMMAND vela-controls-test)
-    add_test(NAME controls-no-effects COMMAND vela-controls-test)
-    set_tests_properties(controls-no-effects PROPERTIES ENVIRONMENT "VELA_TEST_ANIMATION_EFFECTS=no")
-    set_tests_properties(controls controls-no-effects PROPERTIES TIMEOUT 120)
+    vela_add_qt_test(NAME controls COMMAND vela-controls-test TIMEOUT 120)
+    vela_add_qt_test(NAME controls-no-effects COMMAND vela-controls-test TIMEOUT 120
+        ENVIRONMENT "VELA_TEST_ANIMATION_EFFECTS=no")
     # The same runner with a theme of expressive controls and motion
     # (quicktest.h, VELA_TEST_THEME), on the tests in tests/expressive/ only:
     # the others assert the default look, and those skip themselves there.
-    add_test(NAME controls-expressive COMMAND vela-controls-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive)
-    add_test(NAME controls-expressive-no-effects COMMAND vela-controls-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive)
-    set_tests_properties(controls-expressive PROPERTIES ENVIRONMENT "VELA_TEST_THEME=expressive")
-    set_tests_properties(controls-expressive-no-effects PROPERTIES
-        ENVIRONMENT "VELA_TEST_THEME=expressive;VELA_TEST_ANIMATION_EFFECTS=no")
-    set_tests_properties(controls-expressive controls-expressive-no-effects PROPERTIES TIMEOUT 120)
+    vela_add_qt_test(NAME controls-expressive
+        COMMAND vela-controls-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive
+        TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=expressive")
+    vela_add_qt_test(NAME controls-expressive-no-effects
+        COMMAND vela-controls-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive
+        TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=expressive" "VELA_TEST_ANIMATION_EFFECTS=no")
     # Each expressive piece alone inside the default theme (VELA_TEST_THEME=
     # controls, motion, color): the mixed combinations.
     foreach(piece controls motion color)
-        add_test(NAME controls-expressive-${piece} COMMAND vela-controls-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive)
-        set_tests_properties(controls-expressive-${piece} PROPERTIES TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=${piece}")
+        vela_add_qt_test(NAME controls-expressive-${piece}
+            COMMAND vela-controls-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive
+            TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=${piece}")
     endforeach()
 
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
@@ -261,22 +285,19 @@ if(VELA_BUILD_TOOLS)
     target_include_directories(vela-navigation-buttons-test PRIVATE src)
     target_compile_options(vela-navigation-buttons-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-navigation-buttons-test PRIVATE Qt6::Gui Qt6::Test)
-    add_test(NAME navigation-buttons COMMAND vela-navigation-buttons-test)
-    set_tests_properties(navigation-buttons PROPERTIES TIMEOUT 30)
+    vela_add_qt_test(NAME navigation-buttons COMMAND vela-navigation-buttons-test TIMEOUT 30)
 
-    # The wl_surface bridge off Wayland (waylandwindow.cpp).
-    qt_add_executable(vela-wayland-window-test tests/wayland_window_test.cpp)
-    target_compile_options(vela-wayland-window-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-wayland-window-test PRIVATE vela-wayland-window Qt6::Test)
-    add_test(NAME wayland-window COMMAND vela-wayland-window-test)
-    set_tests_properties(wayland-window PROPERTIES TIMEOUT 30)
+    # The wheel as Qt sends it on Wayland (wheelscroller.cpp).
+    qt_add_executable(vela-wheelscroller-test tests/wheelscroller_test.cpp)
+    target_compile_options(vela-wheelscroller-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-wheelscroller-test PRIVATE vela-controls vela-controlsplugin Qt6::Test)
+    vela_add_qt_test(NAME wheelscroller COMMAND vela-wheelscroller-test TIMEOUT 30)
 
     # vela-color against Material Color Utilities' own results.
     qt_add_executable(vela-color-test tests/color_test.cpp)
     target_compile_options(vela-color-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-color-test PRIVATE vela-color Qt6::Test)
-    add_test(NAME color COMMAND vela-color-test)
-    set_tests_properties(color PROPERTIES TIMEOUT 60)
+    vela_add_qt_test(NAME color COMMAND vela-color-test TIMEOUT 60)
 
     # Settings' pages shared with Start's search, against Settings' files.
     qt_add_executable(vela-settingscatalog-test tests/settingscatalog.cpp)
@@ -284,8 +305,14 @@ if(VELA_BUILD_TOOLS)
     target_compile_definitions(vela-settingscatalog-test PRIVATE
         SETTINGS_PAGES_DIR="${PROJECT_SOURCE_DIR}/settings/qml/pages")
     target_link_libraries(vela-settingscatalog-test PRIVATE vela-settings-catalog Qt6::Test)
-    add_test(NAME settingscatalog COMMAND vela-settingscatalog-test)
-    set_tests_properties(settingscatalog PROPERTIES TIMEOUT 30)
+    vela_add_qt_test(NAME settingscatalog COMMAND vela-settingscatalog-test TIMEOUT 30)
+
+    # The date formats, for every locale Qt knows.
+    qt_add_executable(vela-dates-test tests/dates_test.cpp)
+    target_compile_options(vela-dates-test PRIVATE -Wall -Wextra)
+    target_compile_definitions(vela-dates-test PRIVATE SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+    target_link_libraries(vela-dates-test PRIVATE vela-dates Qt6::Test)
+    vela_add_qt_test(NAME dates COMMAND vela-dates-test ISOLATE_XDG TIMEOUT 30)
 
     # KDE's configuration files without KDE; the D-Bus messages on a bus of
     # its own.
@@ -294,40 +321,15 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-kdeconfig-test PRIVATE vela-kdeconfig Qt6::DBus Qt6::Test)
     # Without dbus-run-session: no bus at all (the desktop's would hear KDE's
     # reload signals), and the D-Bus test skipped.
-    find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
-    if(DBUS_RUN_SESSION_EXECUTABLE)
-        add_test(NAME kdeconfig COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-kdeconfig-test>)
-        set_tests_properties(kdeconfig PROPERTIES ENVIRONMENT "VELA_TEST_PRIVATE_BUS=1")
-    else()
-        add_test(NAME kdeconfig COMMAND vela-kdeconfig-test)
-        set_tests_properties(kdeconfig PROPERTIES ENVIRONMENT "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent")
-    endif()
-    set_tests_properties(kdeconfig PROPERTIES TIMEOUT 60)
+    vela_add_qt_test(NAME kdeconfig COMMAND vela-kdeconfig-test PRIVATE_DBUS TIMEOUT 60)
 
     # Real-process environment tests need no GPU, display, or Qt 6.6 APIs.
     qt_add_executable(vela-process-launch-test tests/process_launch.cpp)
     target_compile_options(vela-process-launch-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-process-launch-test PRIVATE vela-process)
-    add_test(NAME process-launch-environment COMMAND vela-process-launch-test)
-    set_tests_properties(process-launch-environment PROPERTIES TIMEOUT 30)
+    vela_add_qt_test(NAME process-launch-environment COMMAND vela-process-launch-test TIMEOUT 30)
 
-    # Qt Quick glyph shader coverage uses OpenGL RHI (Mesa software under
-    # Xvfb in hosted CI), not the compositor's real Vulkan GPU. Keep this
-    # separate from real-GPU tests; never fall back to the software painter.
-    if(Qt6_VERSION VERSION_GREATER_EQUAL 6.6)
-        qt_add_executable(vela-text-rendering-test tests/text_rendering.cpp)
-        target_compile_definitions(vela-text-rendering-test PRIVATE
-            TEXT_SCENE="${CMAKE_CURRENT_SOURCE_DIR}/tests/TextRenderingScene.qml")
-        target_compile_options(vela-text-rendering-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-text-rendering-test PRIVATE
-            vela-controls vela-controlsplugin Qt6::GuiPrivate)
-        add_test(NAME text-rendering-rhi COMMAND vela-text-rendering-test)
-        set_tests_properties(text-rendering-rhi PROPERTIES
-            TIMEOUT 60 SKIP_RETURN_CODE 77 LABELS "rhi"
-            ENVIRONMENT "QT_QPA_PLATFORMTHEME=generic")
-    else()
-        message(STATUS "Qt ${Qt6_VERSION}: RHI glyph test requires Qt >= 6.6")
-    endif()
+    include(tests/text_rendering.cmake)
 endif()
 
 # vela-audio: the audio backend of the shell and Settings (docs/audio.md).

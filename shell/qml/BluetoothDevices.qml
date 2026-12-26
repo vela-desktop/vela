@@ -23,6 +23,7 @@ Flickable {
     contentHeight: devices.height
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+    WheelScroll {}
 
     Column {
         id: devices

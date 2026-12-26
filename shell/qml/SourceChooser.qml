@@ -214,6 +214,7 @@ Window {
                 cellWidth: Math.floor(width / 3)
                 cellHeight: 186
                 boundsBehavior: Flickable.StopAtBounds
+                WheelScroll {}
 
                 delegate: Item {
                     id: card

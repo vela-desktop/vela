@@ -4,16 +4,17 @@
 #include "backgroundeffects.h"
 
 #include <QGuiApplication>
-#include <QPlatformSurfaceEvent>
 #include <QRectF>
 #include <QtDebug>
 #include <QtGui/qguiapplication_platform.h>
 
-#include "waylandwindow.h"
+#include "surfacewatch.h"
+#include "vela-surface-discovery-v1-client-protocol.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 #include <wayland-client.h>
 
@@ -26,6 +27,9 @@ struct EffectCallbacks {
         if (!strcmp(interface, wl_compositor_interface.name)) {
             self->m_compositor = static_cast<wl_compositor*>(
                 wl_registry_bind(registry, name, &wl_compositor_interface, std::min(version, 4u)));
+        } else if (!strcmp(interface, vela_surface_discovery_v1_interface.name)) {
+            self->m_discoveryName = name;
+            self->bindDiscovery();
         } else if (!strcmp(interface, ext_background_effect_manager_v1_interface.name)) {
             self->m_manager = static_cast<ext_background_effect_manager_v1*>(
                 wl_registry_bind(registry, name, &ext_background_effect_manager_v1_interface, 1));
@@ -38,16 +42,8 @@ struct EffectCallbacks {
     static void capabilities(void* data, ext_background_effect_manager_v1*, uint32_t flags)
     {
         auto* self = static_cast<BackgroundEffects*>(data);
-        const bool blur = flags & EXT_BACKGROUND_EFFECT_MANAGER_V1_CAPABILITY_BLUR;
-        qInfo("vela-shell: compositor blur %s", blur ? "available" : "missing");
-        if (blur != self->m_blurAvailable) {
-            self->m_blurAvailable = blur;
-            // The regions asked for before the capability arrived.
-            for (auto& entry : self->m_entries) {
-                self->apply(entry);
-            }
-            emit self->blurAvailableChanged();
-        }
+        self->m_hasBlur = flags & EXT_BACKGROUND_EFFECT_MANAGER_V1_CAPABILITY_BLUR;
+        self->updateAvailability();
     }
     static constexpr ext_background_effect_manager_v1_listener managerListener { capabilities };
 };
@@ -64,12 +60,106 @@ BackgroundEffects::BackgroundEffects(QObject* parent)
     // Global and capability arrive with Qt's events: regions asked for earlier
     // are applied then (see capabilities).
     wl_display_flush(wayland->display());
+    connect(qGuiApp, &QCoreApplication::aboutToQuit, this, &BackgroundEffects::shutdown);
 }
 
 BackgroundEffects::~BackgroundEffects()
 {
+    shutdown();
+}
+
+void BackgroundEffects::shutdown()
+{
+    if (!m_registry) {
+        return;
+    }
     for (auto& entry : m_entries) {
+        if (entry.watch) {
+            entry.watch->setManager(nullptr);
+        }
         drop(entry);
+    }
+    if (m_discovery) {
+        vela_surface_discovery_v1_destroy(m_discovery);
+        m_discovery = nullptr;
+    }
+    if (m_manager) {
+        ext_background_effect_manager_v1_destroy(m_manager);
+        m_manager = nullptr;
+    }
+    if (m_compositor) {
+        wl_compositor_destroy(m_compositor);
+        m_compositor = nullptr;
+    }
+    wl_registry_destroy(m_registry);
+    m_registry = nullptr;
+}
+
+void BackgroundEffects::bindDiscovery()
+{
+    // Files installs the shared controls but registers no windows.
+    if (!m_discoveryName || m_discovery || m_entries.isEmpty()) {
+        return;
+    }
+    m_discovery = static_cast<vela_surface_discovery_v1*>(
+        wl_registry_bind(m_registry, m_discoveryName, &vela_surface_discovery_v1_interface, 1));
+    for (auto& entry : m_entries) {
+        if (entry.watch) {
+            entry.watch->setManager(m_discovery);
+        }
+    }
+    updateAvailability();
+}
+
+void BackgroundEffects::updateAvailability()
+{
+    const bool blur = m_hasBlur && m_discovery;
+    if (blur != m_blurAvailable) {
+        m_blurAvailable = blur;
+        for (auto& entry : m_entries) {
+            apply(entry);
+        }
+        emit blurAvailableChanged();
+    }
+}
+
+BackgroundEffects::Entry& BackgroundEffects::entryFor(QWindow* window)
+{
+    auto& entry = m_entries[window];
+    if (!entry.window) {
+        entry.window = window;
+        connect(window, &QObject::destroyed, this, [this, window] {
+            auto entry = m_entries.take(window);
+            drop(entry);
+        });
+    }
+    return entry;
+}
+
+void BackgroundEffects::registerWindow(QWindow* window, const QString& scope, std::function<QString()> requestedOutput)
+{
+    auto& entry = entryFor(window);
+    if (entry.watch) {
+        return;
+    }
+    entry.watch = SurfaceWatch::get(window);
+    entry.watch->setRole(scope, std::move(requestedOutput));
+    connect(entry.watch, &SurfaceWatch::lost, this, [this, window] {
+        auto it = m_entries.find(window);
+        if (it != m_entries.end()) {
+            drop(*it);
+        }
+    });
+    connect(entry.watch, &SurfaceWatch::ready, this, [this, window](wl_surface* surface) {
+        auto& current = m_entries[window];
+        if (!current.effect) {
+            apply(current, surface);
+        }
+    });
+    if (m_discovery) {
+        entry.watch->setManager(m_discovery);
+    } else {
+        bindDiscovery();
     }
 }
 
@@ -99,83 +189,12 @@ void BackgroundEffects::setBlur(QWindow* window, const QVariantList& rects, qrea
     for (const QVariant& value : rects) {
         region += roundedRegion(value.toRectF().toAlignedRect(), radius > 0 ? qRound(radius) : 0);
     }
-    Entry& entry = m_entries[window];
-    entry.window = window;
-    if (entry.region == region && entry.effect) {
-        return;
-    }
-    entry.region = region;
-    if (!entry.connected) {
-        entry.connected = true;
-        connect(window, &QObject::destroyed, this, [this, window] { m_entries.remove(window); });
-        // The native interface exists only once the window really exists.
-        connect(window, &QWindow::visibleChanged, this, [this, window](bool visible) {
-            if (visible && m_entries.contains(window)) {
-                follow(m_entries[window]);
-                apply(m_entries[window]);
-            }
-        });
-        // Asked for while the native window didn't exist yet (a panel just
-        // made visible): it's followed from its birth. Without this, the first
-        // opening had no blur.
-        window->installEventFilter(this);
-    }
-    follow(entry);
-    apply(entry);
-}
-
-bool BackgroundEffects::eventFilter(QObject* watched, QEvent* event)
-{
-    if (event->type() == QEvent::PlatformSurface
-        && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType()
-            == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
-        auto* window = qobject_cast<QWindow*>(watched);
-        auto entry = m_entries.find(window);
-        if (entry != m_entries.end()) {
-            drop(*entry);
-            // Native window destruction also disconnects its signals. The
-            // next platform window needs its own surface lifetime hooks.
-            entry->following = false;
-        }
-    }
-    if (event->type() == QEvent::PlatformSurface
-        && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceCreated) {
-        // Right after the event: the native window has just been born.
-        QMetaObject::invokeMethod(
-            this,
-            [this, window = QPointer<QWindow>(qobject_cast<QWindow*>(watched))] {
-                if (window && m_entries.contains(window)) {
-                    follow(m_entries[window]);
-                    apply(m_entries[window]);
-                }
-            },
-            Qt::QueuedConnection);
-    }
-    return QObject::eventFilter(watched, event);
-}
-
-void BackgroundEffects::follow(Entry& entry)
-{
-    // The wl_surface changes when the window hides and comes back: it's
-    // followed.
-    if (entry.following || !entry.window) {
-        return;
-    }
-    QWindow* window = entry.window;
-    const bool ok = vela::wayland::followSurface(
-        window, this,
-        [this, window] {
-            if (m_entries.contains(window)) {
-                apply(m_entries[window]);
-            }
-        },
-        [this, window] {
-            if (m_entries.contains(window)) {
-                drop(m_entries[window]);
-            }
-        });
-    if (ok) {
-        entry.following = true;
+    Entry& entry = entryFor(window);
+    // QML can set the region during construction, before C++ registers
+    // the layer. The first announcement will use the latest region.
+    if (entry.region != region) {
+        entry.region = region;
+        apply(entry);
     }
 }
 
@@ -187,17 +206,22 @@ void BackgroundEffects::drop(Entry& entry)
     }
 }
 
-void BackgroundEffects::apply(Entry& entry)
+void BackgroundEffects::apply(Entry& entry, wl_surface* surface)
 {
-    if (!m_manager || !m_compositor || !m_blurAvailable || !entry.window) {
+    if (!m_manager || !m_compositor || !entry.window || !entry.watch) {
         return;
     }
-    wl_surface* surface = vela::wayland::surface(entry.window);
-    if (!surface) {
-        return; // the window isn't visible yet: applied at surfaceCreated
-    }
     if (!entry.effect) {
+        // The panel may still be outside its window at discovery. Bind
+        // now so its first visible region needs no further round trip.
+        if (!surface) {
+            entry.watch->refresh();
+            return;
+        }
         entry.effect = ext_background_effect_manager_v1_get_background_effect(m_manager, surface);
+    }
+    if (!m_blurAvailable) {
+        return;
     }
     if (entry.region.isEmpty()) {
         ext_background_effect_surface_v1_set_blur_region(entry.effect, nullptr);

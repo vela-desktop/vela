@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Venus cannot necessarily import resources created by virgl's GBM backend.
-// Allocate on our Vulkan device and export a DMA-BUF instead. The renderer
-// imports that same resource through its normal target cache: no CPU copies,
-// no second rendering device, and unchanged output synchronization.
+// Venus cannot necessarily import resources created by virgl's GBM backend,
+// and Mesa <= 26.3.x radeonsi disables modifiers on virtio_gpu (Mesa issue
+// 16922). Allocate on our Vulkan device and export a DMA-BUF instead. The
+// renderer imports that same resource through its normal target cache: no CPU
+// copies, no second rendering device, and unchanged output synchronization.
 #include "render/render.h"
 #include "util.h"
 #include "alloc/alloc.h"
@@ -83,11 +84,16 @@ static struct wlr_buffer *export_buffer(struct vulkan_allocator *alloc, int widt
 {
     struct vela_vulkan *vk = alloc->vk;
     VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    struct vela_extent max = { 0 };
     // Match the importing renderer's usage, including its optional blur read.
-    if (vela_vulkan_can_export_dmabuf(vk, format->srgb, modifier, usage | VK_IMAGE_USAGE_SAMPLED_BIT)) {
+    if (vela_vulkan_can_export_dmabuf_extent(vk, format->srgb, modifier, usage | VK_IMAGE_USAGE_SAMPLED_BIT, &max)) {
         usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    } else if (!vela_vulkan_can_export_dmabuf_extent(vk, format->srgb, modifier, usage, &max)) {
+        return NULL;
     }
-    if (!vela_vulkan_can_export_dmabuf(vk, format->srgb, modifier, usage)) return NULL;
+    if (width <= 0 || height <= 0 || (uint32_t)width > max.width || (uint32_t)height > max.height) {
+        return NULL;
+    }
     uint32_t planes = modifier_planes(vk, format->srgb, modifier);
     if (planes < 1 || planes > WLR_DMABUF_MAX_PLANES) return NULL;
 

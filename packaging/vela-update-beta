@@ -17,8 +17,7 @@ REPO=vela-desktop/vela
 BASE=https://github.com/$REPO
 API=https://api.github.com/repos/$REPO/releases
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/vela-update"
-# Verified packages stay here for rollback, as Experimental's do (its own
-# vela-git files share the folder; the globs below never match them).
+# Both channels share this cache. Only prune the Beta packages below.
 PACKAGES="$CACHE/packages"
 KEEP=3
 check=0
@@ -392,7 +391,14 @@ showBetaRecipe() {
 showBetaRecipe
 
 # Installation requires signed provenance. Fail before transferring the binary.
-if ! command -v cosign >/dev/null 2>&1; then
+verifier=""
+for candidate in "$(dirname "$0")/verify-attestation.py" \
+    /usr/lib/vela/verify-attestation.py /usr/libexec/vela/verify-attestation.py; do
+    if [ -f "$candidate" ]; then verifier="$candidate"; break; fi
+done
+[ -n "$verifier" ] || fail missing-tool "missing Sigstore verifier"
+verifier="$(CDPATH='' cd -P -- "$(dirname "$verifier")" && pwd)/$(basename "$verifier")"
+if ! python3 -I "$verifier" --check-cosign; then
     fail missing-tool "cosign is required to install signed Beta packages"
 fi
 
@@ -424,20 +430,12 @@ printf '%s  %s\n' "$digest" "$package" > "$work/SHA256SUMS"
 if ! (cd "$work" && sha256sum -c --status SHA256SUMS); then
     fail verification-failed "the package doesn't match its checksum"
 fi
-verifier=""
-for candidate in "$(dirname "$0")/verify-attestation.py" \
-    /usr/lib/vela/verify-attestation.py /usr/libexec/vela/verify-attestation.py; do
-    if [ -f "$candidate" ]; then verifier="$candidate"; break; fi
-done
-[ -n "$verifier" ] || fail missing-tool "missing Sigstore verifier"
-verifier="$(CDPATH='' cd -P -- "$(dirname "$verifier")" && pwd)/$(basename "$verifier")"
-if ! (cd "$work" && python3 -I "$verifier" --repository "$REPO" --commit "$latestFull" \
+if ! verified=$(cd "$work" && python3 -I "$verifier" --repository "$REPO" --commit "$latestFull" \
     --kind release --release-tag "$tag" "./$package"); then
     fail verification-failed "the package's signed provenance was rejected"
 fi
 echo ":: Verified official Beta package $package"
-# Only a verified package is kept: for rollback, and to retry an install
-# that failed without downloading it again.
+# Only admit verified downloads. The cache remains writable by the user.
 mkdir -p "$PACKAGES"
 mv -f -- "$work/$package" "$PACKAGES/$package"
 cached="$PACKAGES/$package"
@@ -452,26 +450,50 @@ prune() {
         rm -f -- "$old"
     done
 }
-install_failed() {
-    echo "   To install it: $1 $cached" >&2
-    fail install-failed "$2"
+installVerified() {
+    set -- --commit "$latestFull" --kind release --release-tag "$tag" \
+        --sha256 "${verified%:*}" --size "${verified#*:}" "${cached##*/}" --install "$@"
+    # A checkout is trusted at bootstrap, but a writable Python pathname
+    # must never be reopened by root. Pin the exact source passed to -c.
+    case "$verifier" in
+        /usr/lib/vela/verify-attestation.py|/usr/libexec/vela/verify-attestation.py)
+            set -- "$verifier" "$@" ;;
+        *)
+            code=$(cat "$verifier") || return 1
+            checksum=$(printf '%s\n' "$code" | /usr/bin/sha256sum) || return 1
+            if [ "${checksum%% *}" != "87b49f129155724eaa9b8b26bffd30552d34258290fa132b8cc56edeb40733fa" ]; then
+                echo "vela-update: bootstrap verifier does not match this updater" >&2
+                return 1
+            fi
+            set -- -c "$code" "$@" ;;
+    esac
+    (cd "$PACKAGES" && sudo /usr/bin/python3 -I -S "$@")
 }
 phase installing
 case "$backend" in
 arch)
     if pacman -Q vela-git >/dev/null 2>&1; then
-        # In the explicit channel transition, accept only pacman's conflict
-        # removal prompt within the SAME installation transaction. Plain
-        # --noconfirm answers no to the vela-git / vela conflict.
-        sudo pacman --noconfirm --ask=4 -U "$cached" ||
-            install_failed "sudo pacman -U" "pacman did not install the package"
+        # Accept the conflict removal in the same transaction.
+        set -- pacman --noconfirm --ask=4 -U
     else
-        sudo pacman -U "$cached" || install_failed "sudo pacman -U" "pacman did not install the package"
+        set -- pacman -U
     fi ;;
-fedora) sudo dnf install -y --allowerasing "$cached" ||
-        install_failed "sudo dnf install --allowerasing" "dnf did not install the package" ;;
-ubuntu) sudo apt-get install -y --allow-downgrades "$cached" ||
-        install_failed "sudo apt-get install --allow-downgrades" "apt did not install the package" ;;
+fedora)
+    # DNF can only reinstall the identical RPM release. A distro upgrade
+    # or a different packaging revision still needs an install transaction.
+    if [ "$force" = 1 ] && [ "$package" = "vela-$installed.x86_64.rpm" ]; then
+        set -- dnf reinstall -y
+    else
+        set -- dnf install -y --allowerasing
+    fi ;;
+ubuntu)
+    set -- apt-get install -y --allow-downgrades
+    if [ "$force" = 1 ] && [ "$current" = 1 ]; then
+        set -- "$@" --reinstall
+    fi ;;
 esac
+if ! installVerified "$@"; then
+    fail install-failed "installation failed. Retry with vela-update --channel beta --tag=$tag --force"
+fi
 prune
 echo ":: Vela Beta $tag installed. Sign out and back in to start the new version."

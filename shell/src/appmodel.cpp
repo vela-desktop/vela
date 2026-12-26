@@ -3,12 +3,14 @@
 
 #include "processlaunch.h"
 #include "appmodel.h"
+#include "applicationpaths.h"
 #include "appusage.h"
 #include "desktopexec.h"
 #include "knownapps.h"
 #include "listdiff.h"
 #include "mimeapps.h"
 #include "velatool.h"
+#include "../../common/steamgame.h"
 
 #include <QBuffer>
 #include <QCollator>
@@ -29,13 +31,27 @@
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QUrl>
+#include <QtAlgorithms>
 #include <QtDebug>
 
 #include <algorithm>
+#include <cerrno>
 #include <functional>
+#include <sys/stat.h>
 #include <utility>
 
 namespace {
+
+bool anyDirectoryExists(const QStringList& paths)
+{
+    return std::any_of(paths.cbegin(), paths.cend(), [](const QString& path) { return QFileInfo(path).isDir(); });
+}
+
+bool isExportedIconDirectory(const QString& path)
+{
+    return path.endsWith(QLatin1String("/exports/share/icons/hicolor"))
+        || path.contains(QLatin1String("/exports/share/icons/hicolor/"));
+}
 
 // The escapes the Desktop Entry spec provides for string values.
 QString unescape(const QString& value)
@@ -83,8 +99,8 @@ bool listContains(const QString& list, const QString& item)
     });
 }
 
-bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& localeKeys, AppModel::Entry& entry,
-    bool taskbarOnly = false)
+// A NoDisplay entry is read too: whoever asks decides what it is good for.
+bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& localeKeys, AppModel::Entry& entry)
 {
     // Each group ([Desktop Entry], [Desktop Action new-window], ...) with its
     // keys.
@@ -114,7 +130,7 @@ bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& 
     const auto isTrue = [&](const char* key) {
         return values.value(QLatin1String(key)).compare(QLatin1String("true"), Qt::CaseInsensitive) == 0;
     };
-    if ((!taskbarOnly && isTrue("NoDisplay")) || isTrue("Hidden")) {
+    if (isTrue("Hidden")) {
         return false;
     }
     const QString onlyShowIn = values.value(QStringLiteral("OnlyShowIn"));
@@ -175,8 +191,13 @@ bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& 
         }
     }
     entry.wmClass = values.value(QStringLiteral("StartupWMClass"));
+    char steamApp[VELA_STEAM_APP_ID_SIZE];
+    if (vela_steam_app_id(entry.rawExec.toUtf8().constData(), steamApp)) {
+        entry.steamApp = QString::fromLatin1(steamApp);
+    }
     entry.mimeTypes = values.value(QStringLiteral("MimeType")).split(u';', Qt::SkipEmptyParts);
     entry.terminal = isTrue("Terminal");
+    entry.noDisplay = isTrue("NoDisplay");
     entry.terminalEmulator =
         listContains(values.value(QStringLiteral("Categories")), QStringLiteral("TerminalEmulator"));
     return !entry.name.isEmpty() && !entry.exec.isEmpty();
@@ -185,7 +206,8 @@ bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& 
 bool parseDesktopFile(const QString& path, const QStringList& localeKeys, AppModel::Entry& entry)
 {
     QFile file(path);
-    return file.open(QIODevice::ReadOnly | QIODevice::Text) && parseDesktopEntry(file, path, localeKeys, entry);
+    return file.open(QIODevice::ReadOnly | QIODevice::Text) && parseDesktopEntry(file, path, localeKeys, entry)
+        && !entry.noDisplay;
 }
 
 QString taskbarLauncherDirectory()
@@ -196,8 +218,7 @@ QString taskbarLauncherDirectory()
 bool parseTaskbarLauncher(QIODevice& file, const QString& path, AppModel::Entry& entry)
 {
     const QString locale = QLocale().name();
-    return parseDesktopEntry(file, path, { locale, locale.section(u'_', 0, 0) }, entry, true)
-        && !entry.program.isEmpty();
+    return parseDesktopEntry(file, path, { locale, locale.section(u'_', 0, 0) }, entry) && !entry.program.isEmpty();
 }
 
 } // namespace
@@ -211,34 +232,74 @@ AppModel::AppModel(QObject* parent)
     m_watchRetryTimer.setSingleShot(true);
     m_watchRetryTimer.setInterval(10000);
     connect(&m_watchRetryTimer, &QTimer::timeout, this, &AppModel::reload);
-    // Watch the .desktop files themselves too: changing Name= or Hidden=
-    // in place need not generate a directoryChanged event on Linux.
-    const auto changed = [this] { m_reloadTimer.start(); };
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, changed);
-    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, changed);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString& path) {
+        // /var/lib and XDG_DATA_HOME can be busy on machines without Flatpak.
+        // Ignore unrelated writes until the next directory appears or the
+        // watched ancestor itself goes away.
+        const auto children = m_missingChildren.constFind(path);
+        if (children != m_missingChildren.cend() && m_watcher.directories().contains(path)
+            && !anyDirectoryExists(*children)) {
+            return;
+        }
+        if (isExportedIconDirectory(path)) {
+            m_iconThemeChanged = true;
+        }
+        m_reloadTimer.start();
+    });
+    // Changing Name= or Hidden= in place need not generate directoryChanged.
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_reloadTimer.start(); });
 }
 
-void AppModel::updateWatchPaths(const QStringList& directories, const QSet<QString>& desktopFiles)
+void AppModel::addDirectoryWatch(const QString& path)
 {
-    QSet<QString> wanted;
-    QHash<QString, QString> symlinkTargets;
-    QSet<QString> reattachRoots;
-    for (const QString& directory : directories) {
+    // Sample before attaching. If the directory is swapped during the
+    // first scan, updateWatchPaths must compare against the original inode.
+    struct stat st { };
+    if (::stat(QFile::encodeName(path).constData(), &st) == 0 && S_ISDIR(st.st_mode) && m_watcher.addPath(path)) {
+        m_watchIds.insert(path, { st.st_dev, st.st_ino });
+    } else {
+        // Even if addPaths succeeds later, the scan could have missed a
+        // change in the meantime. Use the slow retry for persistent errors.
+        m_watchRetryTimer.start();
+    }
+}
+
+void AppModel::updateWatchPaths(const QStringList& directories, WatchPaths wanted, const QStringList& iconThemes)
+{
+    QSet<QString> watchDirs;
+    m_missingChildren.clear();
+    const QStringList active = m_watcher.directories();
+    const QSet<QString> activeDirs(active.cbegin(), active.cend());
+    const auto watchBeforeListing = [&](const QString& path) {
+        if (!activeDirs.contains(path)) {
+            addDirectoryWatch(path);
+        }
+    };
+    // Keep observing the parent of each exported subtree. A rename of
+    // exports/share need not touch the old applications or hicolor inodes.
+    // Attach before checking those inodes so a later swap cannot go unseen.
+    for (const QString& theme : iconThemes) {
+        QString parent = theme;
+        for (int i = 0; i < 3; ++i) { // icons, share, exports
+            parent = QFileInfo(parent).absolutePath();
+            if (QFileInfo(parent).isDir()) {
+                watchDirs.insert(parent);
+                watchBeforeListing(parent);
+            }
+        }
+    }
+    const QStringList roots = directories + iconThemes;
+    for (const QString& directory : roots) {
         const QString root = QDir::cleanPath(directory);
         const QFileInfo rootInfo(root);
         if (rootInfo.isSymLink()) {
             // Linux inotify follows symlinks. The lexical path can remain
             // unchanged while the watched inode switches to a new target.
             // Watch the link's parent to receive the replacement event.
-            wanted.insert(rootInfo.absolutePath());
-            const QString target = rootInfo.canonicalFilePath();
-            symlinkTargets.insert(root, target);
-            const auto previous = m_symlinkTargets.constFind(root);
-            if (previous != m_symlinkTargets.cend() && *previous != target) {
-                reattachRoots.insert(root);
-            }
+            watchDirs.insert(rootInfo.absolutePath());
         }
         QString existing = root;
+        QString child;
         // Some XDG application directories don't exist until the first app
         // is installed (notably per-user apps and Flatpak exports). Watching
         // the closest existing ancestor detects their creation.
@@ -247,13 +308,31 @@ void AppModel::updateWatchPaths(const QStringList& directories, const QSet<QStri
             if (parent == existing) {
                 break;
             }
+            child = existing;
             existing = parent;
         }
         if (!QFileInfo(existing).isDir()) {
             continue;
         }
-        wanted.insert(existing);
         if (existing != root) {
+            m_missingChildren[existing].append(child);
+            continue;
+        }
+        watchDirs.insert(root);
+        if (iconThemes.contains(root)) {
+            // Only hicolor/<size>/apps (including scalable). Watch the size
+            // too so that an apps directory created later is discovered.
+            watchBeforeListing(root);
+            QDirIterator sizes(root, QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+            while (sizes.hasNext()) {
+                const QString size = sizes.next();
+                watchDirs.insert(size);
+                watchBeforeListing(size);
+                const QString apps = size + QStringLiteral("/apps");
+                if (QFileInfo(apps).isDir()) {
+                    watchDirs.insert(apps);
+                }
+            }
             continue;
         }
         // QFileSystemWatcher isn't recursive. Watch every subdirectory so
@@ -261,68 +340,98 @@ void AppModel::updateWatchPaths(const QStringList& directories, const QSet<QStri
         QDirIterator subdirs(root, QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks,
             QDirIterator::Subdirectories);
         while (subdirs.hasNext()) {
-            wanted.insert(subdirs.next());
+            watchDirs.insert(subdirs.next());
         }
     }
-    m_symlinkTargets = std::move(symlinkTargets);
-
-    // Directory watches cover creations, removals and atomic replacements;
-    // per-file watches cover edits that don't change directory metadata.
-    wanted.unite(desktopFiles);
-
-    // Reattach every watcher below a replaced symlink root. The paths of
-    // nested directories and files are also unchanged, yet Qt may still be
-    // watching inodes in the old target tree.
-    const auto needsReattach = [&reattachRoots](const QString& path) {
-        for (const QString& root : reattachRoots) {
-            if (path == root || path.startsWith(root + u'/')) {
-                return true;
+    // A directory that also holds launchers or a symlink must always notify.
+    m_missingChildren.removeIf([&watchDirs](auto it) { return watchDirs.contains(it.key()); });
+    for (auto it = m_missingChildren.cbegin(); it != m_missingChildren.cend(); ++it) {
+        watchDirs.insert(it.key());
+    }
+    QSet<QString> failedPaths;
+    for (const QString& dir : std::as_const(watchDirs)) {
+        struct stat st { };
+        if (::stat(QFile::encodeName(dir).constData(), &st) != 0) {
+            if (errno == ENOENT || errno == ENOTDIR) {
+                m_reloadTimer.start(); // Removed while walking the directories.
+            } else {
+                // A parent may be readable but lack search permission.
+                // Retry persistent errors at the same rate as failed watches.
+                failedPaths.insert(dir);
             }
+        } else if (S_ISDIR(st.st_mode)) {
+            wanted.insert(dir, { st.st_dev, st.st_ino });
         }
-        return false;
-    };
+    }
+
+    // A watcher stays on its original inode, even if a link or any of its
+    // parents now points elsewhere. Only replace the affected watches.
     const QStringList watchedPaths = m_watcher.directories() + m_watcher.files();
     QSet<QString> watched;
-    for (const QString& path : watchedPaths) {
-        watched.insert(path);
-    }
     QStringList remove;
     for (const QString& path : watchedPaths) {
-        if (!wanted.contains(path) || needsReattach(path)) {
+        const auto next = wanted.constFind(path);
+        const auto previous = m_watchIds.constFind(path);
+        const bool replaced = next != wanted.cend() && (previous == m_watchIds.cend() || *previous != *next);
+        if (next == wanted.cend() || replaced) {
             remove.append(path);
+            if (replaced) {
+                // Changes after enumeration still went to the old inode's
+                // watch. Verify once with all replacement watches attached.
+                m_reloadTimer.start();
+            }
+            if (isExportedIconDirectory(path)) {
+                m_iconThemeChanged = true;
+            }
+        } else {
+            watched.insert(path);
         }
     }
     if (!remove.isEmpty()) {
         m_watcher.removePaths(remove);
     }
     QStringList add;
-    for (const QString& path : std::as_const(wanted)) {
-        if (!watched.contains(path) || needsReattach(path)) {
+    for (auto it = wanted.cbegin(); it != wanted.cend(); ++it) {
+        const QString& path = it.key();
+        if (!watched.contains(path)) {
             add.append(path);
         }
     }
+    m_watchIds = std::move(wanted);
     // addPaths() reports rejected paths rather than throwing. A retry reload
     // also discovers installs that occurred while a required watch was absent.
     const QStringList failed = add.isEmpty() ? QStringList() : m_watcher.addPaths(add);
-    QSet<QString> failedPaths;
+    // An installer can advance one more step between the ancestor check
+    // and addPaths(). Follow it even if the watch missed the creation.
+    if (!add.isEmpty() && std::any_of(m_missingChildren.cbegin(), m_missingChildren.cend(), anyDirectoryExists)) {
+        m_reloadTimer.start();
+    }
     for (const QString& path : failed) {
         failedPaths.insert(path);
     }
     if (failedPaths != m_failedWatchPaths) {
-        if (!failed.isEmpty()) {
-            qWarning().noquote() << "vela-shell: cannot watch application paths:" << failed.join(", ");
+        if (!failedPaths.isEmpty()) {
+            const QString paths = qJoin(failedPaths.cbegin(), failedPaths.cend(), QString(), QStringLiteral(", "));
+            qWarning().noquote() << "vela-shell: cannot watch application paths:" << paths;
         }
         m_failedWatchPaths = std::move(failedPaths);
     }
-    if (m_failedWatchPaths.isEmpty()) {
-        m_watchRetryTimer.stop();
-    } else {
+    if (!m_failedWatchPaths.isEmpty()) {
         m_watchRetryTimer.start();
+    }
+}
+
+void AppModel::ensureLoaded()
+{
+    if (!m_loaded) {
+        reload();
     }
 }
 
 void AppModel::reload()
 {
+    m_watchRetryTimer.stop();
+    m_loaded = true;
     QElapsedTimer timer;
     timer.start();
 
@@ -335,31 +444,78 @@ void AppModel::reload()
     // The directories are in priority order: the first occurrence of an id
     // wins (such as ~/.local/share/applications overriding /usr/share/...).
     QList<Entry> entries;
+    QList<Entry> noDisplayOpeners;
     QSet<QString> seen;
-    QSet<QString> desktopFiles;
-    const QStringList dirs = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
-    for (const QString& dir : dirs) {
+    WatchPaths desktopFiles;
+    QStringList dirs;
+    QStringList iconThemes;
+    QStringList missingExports;
+    const QStringList locations = vela::applicationDataLocations();
+    for (const QString& data : locations) {
+        const QString dir = QDir(data).filePath(QStringLiteral("applications"));
+        dirs.append(dir);
+        if (data.endsWith(QLatin1String("/exports/share"))) {
+            iconThemes.append(data + QStringLiteral("/icons/hicolor"));
+            if (!QFileInfo(dir).isDir()) {
+                missingExports.append(dir);
+                continue;
+            }
+            // An installer may still be filling this new directory. Attach
+            // before listing it. updateWatchPaths retries a failed watch.
+            if (!m_watcher.directories().contains(dir)) {
+                addDirectoryWatch(dir);
+            }
+        }
         QDirIterator it(dir, { QStringLiteral("*.desktop") }, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             const QString path = it.next();
-            desktopFiles.insert(path);
             // The id includes the subdirectories joined by '-' (Desktop Entry
             // spec).
-            QString id = QDir(dir).relativeFilePath(path);
+            QString id = path.sliced(dir.size() + 1);
             id.replace(u'/', u'-');
             if (seen.contains(id)) {
                 continue;
             }
             seen.insert(id); // even if hidden: a local copy can hide the system one
+            // Use the file we parse. Resolving every component of every
+            // deployment link a second time is expensive on large catalogues.
+            QFile file(path);
+            const bool opened = file.open(QIODevice::ReadOnly | QIODevice::Text);
+            struct stat st { };
+            if (opened && ::fstat(file.handle(), &st) == 0) {
+                desktopFiles.insert(path, { st.st_dev, st.st_ino });
+            } else {
+                // Keep watching for permission and other metadata changes.
+                desktopFiles.insert(path, {});
+            }
             Entry entry;
-            if (parseDesktopFile(path, localeKeys, entry)) {
+            if (opened && parseDesktopEntry(file, path, localeKeys, entry)) {
                 entry.id = id;
-                entries.append(std::move(entry));
+                if (!entry.noDisplay) {
+                    entries.append(std::move(entry));
+                } else if (!entry.mimeTypes.isEmpty()) {
+                    noDisplayOpeners.append(std::move(entry));
+                }
             }
         }
     }
 
-    updateWatchPaths(dirs, desktopFiles);
+    updateWatchPaths(dirs, std::move(desktopFiles), iconThemes);
+    if (anyDirectoryExists(missingExports)) {
+        m_reloadTimer.start(); // Created during the scan, before the watch.
+    }
+    QStringList iconPaths;
+    for (const QString& theme : std::as_const(iconThemes)) {
+        const QFileInfo info(theme);
+        if (info.isDir()) {
+            iconPaths.append(info.absolutePath());
+        }
+    }
+    if (m_iconThemeChanged || iconPaths != m_applicationIconPaths) {
+        m_iconThemeChanged = false;
+        m_applicationIconPaths = std::move(iconPaths);
+        emit applicationIconPathsChanged(m_applicationIconPaths);
+    }
 
     QCollator collator;
     collator.setCaseSensitivity(Qt::CaseInsensitive);
@@ -370,7 +526,7 @@ void AppModel::reload()
     const auto rank = [](const QString& letter) {
         return letter == QLatin1String("#") ? 0 : letter == QStringLiteral("…") ? 2 : 1;
     };
-    std::sort(entries.begin(), entries.end(), [&](const Entry& a, const Entry& b) {
+    const auto byName = [&](const Entry& a, const Entry& b) {
         if (a.letter != b.letter) {
             const int ra = rank(a.letter);
             const int rb = rank(b.letter);
@@ -382,11 +538,14 @@ void AppModel::reload()
             }
         }
         return collator.compare(a.name, b.name) < 0;
-    });
+    };
+    std::sort(entries.begin(), entries.end(), byName);
+    std::sort(noDisplayOpeners.begin(), noDisplayOpeners.end(), byName);
 
     const int previousCount = count();
     beginResetModel();
     m_all = std::move(entries);
+    m_noDisplayOpeners = std::move(noDisplayOpeners);
     loadTaskbarLaunchers();
     updateRanks();
     updateSecondLines();
@@ -878,9 +1037,8 @@ QString AppModel::findDesktopId(const QString& appId) const
     const std::function<bool(const Entry&)> rules[] = {
         [&](const Entry& e) { return baseId(e).compare(appId, Qt::CaseInsensitive) == 0; },
         [&](const Entry& e) { return e.wmClass.compare(appId, Qt::CaseInsensitive) == 0; },
-        [&](const Entry& e) {
-            return baseId(e).section(u'.', -1).compare(appId, Qt::CaseInsensitive) == 0;
-        },
+        [&](const Entry& e) { return e.steamApp.compare(appId, Qt::CaseInsensitive) == 0; },
+        [&](const Entry& e) { return baseId(e).section(u'.', -1).compare(appId, Qt::CaseInsensitive) == 0; },
         [&](const Entry& e) { return program(e).compare(appId, Qt::CaseInsensitive) == 0; },
     };
     // Rule by rule over both sets: an imported launcher's exact rule wins over
@@ -918,6 +1076,28 @@ const AppModel::Entry* AppModel::find(const QString& id) const
     return launcher == m_taskbarLaunchers.cend() ? nullptr : &launcher.value();
 }
 
+const AppModel::Entry* AppModel::findOpener(const QString& id) const
+{
+    if (const Entry* e = find(id)) {
+        return e;
+    }
+    const auto it = std::find_if(
+        m_noDisplayOpeners.cbegin(), m_noDisplayOpeners.cend(), [&id](const Entry& e) { return e.id == id; });
+    return it == m_noDisplayOpeners.cend() ? nullptr : &*it;
+}
+
+QList<const AppModel::Entry*> AppModel::openers() const
+{
+    QList<const Entry*> out;
+    out.reserve(m_all.size() + m_noDisplayOpeners.size());
+    for (const QList<Entry>* list : { &m_all, &m_noDisplayOpeners }) {
+        for (const Entry& e : *list) {
+            out.append(&e);
+        }
+    }
+    return out;
+}
+
 QVariantList AppModel::actions(const QString& id) const
 {
     QVariantList out;
@@ -952,7 +1132,7 @@ bool AppModel::launchAction(const QString& id, const QString& actionId)
 
 bool AppModel::launchWithFile(const QString& id, const QString& url)
 {
-    const Entry* e = find(id);
+    const Entry* e = findOpener(id);
     if (!e) {
         return false;
     }
@@ -981,31 +1161,56 @@ QVariantList AppModel::allApps() const
     return out;
 }
 
+QStringList AppModel::search(const QString& text) const
+{
+    const AppSearch::Query query(text);
+    QList<std::pair<int, QString>> found;
+    const QList<const Entry*> all = openers();
+    for (const Entry* entry : all) {
+        const int tier = query.isEmpty() ? AppSearch::ExactName : AppSearch::tier(entry->search, query);
+        if (tier != AppSearch::NoMatch && tier <= AppSearch::TagPrefix) {
+            found.append({ tier, entry->id });
+        }
+    }
+    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    QStringList out;
+    for (const auto& [tier, id] : std::as_const(found)) {
+        out.append(id);
+    }
+    return out;
+}
+
 QVariantList AppModel::appsForFile(const QString& path) const
 {
     static const QMimeDatabase mimes;
-    const QMimeType type = mimes.mimeTypeForFile(path);
-    QStringList accepted { type.name() };
-    accepted << type.allAncestors();
-    accepted << type.aliases();
-    const QString preferred = defaultAppFor(type.name());
+    const QString type = mimes.mimeTypeForFile(path).name();
+    const QStringList accepted = MimeApps::accepted(type);
+    const QString preferred = defaultAppFor(type);
 
     QVariantList out;
     QSet<QString> names;
-    for (const Entry& e : m_all) {
-        const bool opens = std::any_of(e.mimeTypes.cbegin(), e.mimeTypes.cend(),
-            [&](const QString& m) { return accepted.contains(m); });
-        if (!opens || names.contains(e.name)) {
+    const QList<const Entry*> all = openers();
+    auto opensFile = [&](const Entry* e) {
+        return std::any_of(
+            e->mimeTypes.cbegin(), e->mimeTypes.cend(), [&](const QString& m) { return accepted.contains(m); });
+    };
+    if (!preferred.isEmpty()) {
+        for (const Entry* e : all) {
+            if (e->id == preferred && opensFile(e)) {
+                names.insert(e->name);
+                out.append(QVariantMap { { QStringLiteral("id"), e->id }, { QStringLiteral("name"), e->name },
+                    { QStringLiteral("icon"), e->icon }, { QStringLiteral("isDefault"), true } });
+                break;
+            }
+        }
+    }
+    for (const Entry* e : all) {
+        if (e->id == preferred || !opensFile(e) || names.contains(e->name)) {
             continue;
         }
-        names.insert(e.name);
-        const QVariantMap app { { QStringLiteral("id"), e.id }, { QStringLiteral("name"), e.name },
-            { QStringLiteral("icon"), e.icon }, { QStringLiteral("isDefault"), e.id == preferred } };
-        if (e.id == preferred) {
-            out.prepend(app);
-        } else {
-            out.append(app);
-        }
+        names.insert(e->name);
+        out.append(QVariantMap { { QStringLiteral("id"), e->id }, { QStringLiteral("name"), e->name },
+            { QStringLiteral("icon"), e->icon }, { QStringLiteral("isDefault"), false } });
     }
     return out;
 }

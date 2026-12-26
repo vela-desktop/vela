@@ -69,8 +69,8 @@ struct Displays::Client {
         if (!mode || !std::isfinite(scale) || scale <= 0) return {};
         const float width = static_cast<float>(transform & 1 ? mode->height : mode->width) / static_cast<float>(scale);
         const float height = static_cast<float>(transform & 1 ? mode->width : mode->height) / static_cast<float>(scale);
-        if (width < 1 || height < 1 || width >= std::numeric_limits<int>::max()
-            || height >= std::numeric_limits<int>::max()) return {};
+        constexpr double maxDimension = std::numeric_limits<int>::max();
+        if (width < 1 || height < 1 || width >= maxDimension || height >= maxDimension) return {};
         return { static_cast<int>(width), static_cast<int>(height) };
     }
 
@@ -516,3 +516,5 @@ void Displays::revert()
         m_client->flush();
     }
 }
+
+#include "moc_displays.cpp"

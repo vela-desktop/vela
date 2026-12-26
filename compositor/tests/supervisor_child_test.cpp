@@ -10,8 +10,37 @@ extern "C" {
 #include <cstring>
 #include <string>
 #include <fcntl.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+TEST(SupervisorChild, QueuedReconnectSurvivesButShutdownAffectsBothDescriptors)
+{
+    int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    ASSERT_GE(listener, 0);
+    EXPECT_FALSE(vela_supervisor_can_accept(listener));
+    // Let Linux assign a private abstract address, independent of the desktop.
+    sockaddr_un address {};
+    address.sun_family = AF_UNIX;
+    auto *name = reinterpret_cast<sockaddr *>(&address);
+    ASSERT_EQ(bind(listener, name, sizeof(sa_family_t)), 0);
+    socklen_t size = sizeof(address);
+    ASSERT_EQ(getsockname(listener, name, &size), 0);
+    ASSERT_EQ(listen(listener, 1), 0);
+    int child = dup(listener);
+    ASSERT_GE(child, 0);
+    int client = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    ASSERT_GE(client, 0);
+    ASSERT_EQ(connect(client, name, size), 0);
+    EXPECT_TRUE(vela_supervisor_can_accept(listener));
+    ASSERT_EQ(shutdown(child, SHUT_RDWR), 0);
+    EXPECT_FALSE(vela_supervisor_can_accept(child));
+    close(child);
+    EXPECT_FALSE(vela_supervisor_can_accept(listener));
+    close(client);
+    close(listener);
+}
 
 TEST(SupervisorChild, ArgumentsDropSuperviseAndAddTheLockState)
 {

@@ -10,6 +10,11 @@
 #include <QVariantList>
 #include <QWindow>
 
+#include <functional>
+
+class SurfaceWatch;
+struct vela_surface_discovery_v1;
+struct wl_surface;
 struct wl_registry;
 struct wl_compositor;
 struct ext_background_effect_manager_v1;
@@ -32,6 +37,9 @@ public:
     explicit BackgroundEffects(QObject* parent = nullptr);
     ~BackgroundEffects() override;
 
+    // Register before showing. A layer reads its requested output on each
+    // show. An empty scope selects the app's single xdg_toplevel.
+    void registerWindow(QWindow* window, const QString& scope = {}, std::function<QString()> requestedOutput = {});
     bool blurAvailable() const { return m_blurAvailable; }
     // Rectangles in window coordinates; empty list: no blur. radius: their
     // corners are rounded (a floating taskbar's pills): the pixels the curve
@@ -42,22 +50,24 @@ public:
 signals:
     void blurAvailableChanged();
 
-protected:
-    bool eventFilter(QObject* watched, QEvent* event) override;
-
 private:
     friend struct EffectCallbacks;
     struct Entry {
         QPointer<QWindow> window;
         QRegion region;
         ext_background_effect_surface_v1* effect = nullptr;
-        bool connected = false;
-        bool following = false; // connected to the wl_surface signals
+        SurfaceWatch* watch = nullptr;
     };
-    void follow(Entry& entry);
-    void apply(Entry& entry);
+    Entry& entryFor(QWindow* window);
+    void bindDiscovery();
+    void updateAvailability();
+    void apply(Entry& entry, wl_surface* surface = nullptr);
     void drop(Entry& entry);
+    void shutdown();
 
+    uint32_t m_discoveryName = 0;
+    vela_surface_discovery_v1* m_discovery = nullptr;
+    bool m_hasBlur = false;
     wl_registry* m_registry = nullptr;
     wl_compositor* m_compositor = nullptr;
     ext_background_effect_manager_v1* m_manager = nullptr;

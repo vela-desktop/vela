@@ -8,7 +8,9 @@ import Vela.Controls
 // A notification's tile (NotificationPopups.qml): the app's icon and name,
 // the summary, the body (links open), the app's actions, Close with the
 // mouse over it. A click invokes the default action, or dismisses one
-// without; a right click dismisses. It comes in from the right.
+// without; a right click dismisses. It comes in from the right and, once
+// `leaving`, goes back there: from then on it takes no input, and gone() says
+// it is out.
 // Expressive: on surface container high (Theme.popup) with large corners
 // and no outline, a critical one outlined in error, the summary in the
 // emphasis weight; it slides in on the default spatial curve.
@@ -30,6 +32,23 @@ Rectangle {
     signal dismissed()
     signal linkActivated(string link)
 
+    property bool leaving: false
+    signal gone()
+
+    // A press can come before it leaves and its release after.
+    function invoke(key) {
+        if (!leaving)
+            invoked(key)
+    }
+    function dismiss() {
+        if (!leaving)
+            dismissed()
+    }
+    function activateLink(link) {
+        if (!leaving)
+            linkActivated(link)
+    }
+
     readonly property bool expressive: Theme.expressive
     objectName: "toast"
     height: content.implicitHeight + 28
@@ -47,13 +66,28 @@ Rectangle {
         Spatial { target: slide; property: "x"; to: 0; speed: "default"; rest: Theme.slow }
         Eased { target: toast; property: "opacity"; to: 1 }
     }
+    onLeavingChanged: {
+        if (leaving) {
+            appear.stop()
+            leave.start()
+        }
+    }
+    ParallelAnimation {
+        id: leave
+        Eased { target: slide; property: "x"; to: 60 * Theme.motion }
+        // Linear: on the curve it would be gone after a third of the time
+        // (docs/visual-coherence.md §6.4).
+        NumberAnimation { target: toast; property: "opacity"; to: 0; duration: Theme.normal }
+        onFinished: toast.gone()
+    }
 
     // A passive right-button handler on the entire tile also works
     // over nested action buttons and links, without stealing their
     // existing left clicks or hover handling.
     TapHandler {
         acceptedButtons: Qt.RightButton
-        onTapped: toast.dismissed()
+        enabled: !toast.leaving
+        onTapped: toast.dismiss()
     }
 
     MouseArea {
@@ -62,7 +96,7 @@ Rectangle {
         hoverEnabled: true
         // Left click: invoke the app's default action, if any;
         // otherwise dismiss as before.
-        onClicked: toast.hasDefaultAction ? toast.invoked("default") : toast.dismissed()
+        onClicked: toast.hasDefaultAction ? toast.invoke("default") : toast.dismiss()
     }
 
     Column {
@@ -75,13 +109,10 @@ Rectangle {
         // App: icon and name, small, as a header.
         Row {
             spacing: 8
-            Image {
-                width: 16
-                height: 16
+            Icon {
+                size: 16
                 anchors.verticalCenter: parent.verticalCenter
                 source: Theme.versionedIcon(toast.icon)
-                sourceSize: Qt.size(width, height)
-                smooth: true
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
@@ -114,7 +145,7 @@ Rectangle {
             maximumLineCount: 4
             elide: Text.ElideRight
             linkColor: Theme.accentFill
-            onLinkActivated: link => toast.linkActivated(link)
+            onLinkActivated: link => toast.activateLink(link)
         }
 
         // The app's actions ("Reply", "Mark as read"...).
@@ -130,7 +161,7 @@ Rectangle {
                     implicitHeight: 30
                     text: modelData.label
                     font.pixelSize: Theme.fontCaption
-                    onClicked: toast.invoked(modelData.key)
+                    onClicked: toast.invoke(modelData.key)
                 }
             }
         }
@@ -147,7 +178,7 @@ Rectangle {
         opacity: toastMouse.containsMouse || hovered ? 1 : 0
         Behavior on opacity { Eased { duration: Theme.fast } }
         Accessible.name: qsTr("Close")
-        onClicked: toast.dismissed()
+        onClicked: toast.dismiss()
         contentItem: Item {
             Shape {
                 anchors.centerIn: parent
@@ -165,5 +196,14 @@ Rectangle {
                 }
             }
         }
+    }
+
+    // Above everything: a click on its way out reaches nothing.
+    MouseArea {
+        anchors.fill: parent
+        visible: toast.leaving
+        hoverEnabled: true
+        acceptedButtons: Qt.AllButtons
+        onWheel: {}
     }
 }

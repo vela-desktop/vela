@@ -24,6 +24,7 @@ ListView {
     // segmented list, as Settings' card groups).
     spacing: style.expressive ? 2 : 6
     boundsBehavior: Flickable.StopAtBounds
+    WheelScroll {}
     section.property: "appName"
     section.delegate: Text {
         required property string section
@@ -91,11 +92,9 @@ ListView {
             y: 10
             width: parent.width - 24
             spacing: 12
-            Image {
-                width: 28
-                height: 28
+            Icon {
+                size: 28
                 source: Theme.versionedIcon(item.icon)
-                sourceSize: Qt.size(width, height)
                 fillMode: Image.PreserveAspectFit
             }
             Column {

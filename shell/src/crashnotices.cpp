@@ -277,3 +277,5 @@ void CrashNotices::onNotificationClosed(uint id, uint)
         m_notification = 0;
     }
 }
+
+#include "moc_crashnotices.cpp"

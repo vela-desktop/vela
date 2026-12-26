@@ -303,6 +303,27 @@ Rules:
 The changes apply at once through `reload-config`, to every keyboard, and
 the drawing and try field of §5.4 use them too.
 
+**On the lock screen** the password field is `vela-lock`'s own
+(`lock/password_field.h`), not a Qt control. It has no cursor.
+
+- A held Backspace repeats at Settings' delay and rate, which `vela-lock`
+  takes from `wl_keyboard.repeat_info`. It stops when the key is released,
+  another key is pressed, the password is empty, or the keyboard or its focus
+  goes away. Only Backspace repeats: a letter held too long would add
+  characters that the dots make hard to notice.
+- Ctrl+A selects the whole password, found as the shortcuts are (§9.2), so
+  with Caps Lock on and in Russian or Greek too. Backspace deletes the
+  selection and typing replaces it. Enter still sends the whole password.
+- Any other key with Ctrl types nothing, digits and punctuation included. The
+  exception is a layout that itself puts a character on Ctrl with a key (xkb
+  then counts Ctrl as consumed): the character is typed, on Ctrl+A too. No
+  layout in xkeyboard-config does; its option `nbsp:level4nl` does on Space,
+  and a custom layout may.
+- The keyboard goes to the lock surface under the mouse when it appears, then
+  to the one clicked. When its display is unplugged, the compositor gives it
+  to one that is left (`compositor/src/lock.c`), so typing goes on without a
+  click.
+
 ## 7. Num Lock at startup
 
 `numlock=off|on|last` in `vela.conf`, Settings > Keyboard > Typing,
@@ -412,7 +433,7 @@ duration).
   the password, 48 from the bottom (no taskbar there): it takes the first
   `wl_keyboard.modifiers` as where Caps Lock starts and shows each change
   after it, whole for 1.5 seconds, then fading in the shell's exit
-  duration (200 ms), both times `animation-duration`; without animation
+  duration (150 ms), both times `animation-duration`; without animation
   effects it disappears at once after 1.5 seconds.
 - A switch, *Show Caps Lock on screen* in Keyboard > Typing
   (`caps-lock-osd=yes`), turns it off. The compositor reads it with the
@@ -442,7 +463,10 @@ link or file) and *Edit* and *Remove*. *Add a shortcut* opens a dialog:
    A combination without Win asks to confirm (§9.3).
 
 The page is `settings/qml/pages/KeyboardShortcutsPage.qml`, its model
-`settings/src/customshortcuts.h`.
+`settings/src/customshortcuts.h`. The recorder requests inhibition on the
+surface supplied by `wl_keyboard.enter` while the requested window has
+focus. Leaving that surface releases the inhibitor even if another
+Settings window takes focus. See [the Qt migration](qt-private-api.md#1-shortcut-recording).
 
 ### 9.2 Matching a key
 
@@ -472,6 +496,25 @@ the compositor will run:
 - **Several layouts.** Matching uses the layout active when the key is
   pressed; the Latin fallback makes a letter combination reachable from
   any of them.
+
+**Focus changes during a shortcut.** On 0.3 the compositor tracks the
+presses it consumes per keyboard, including Move and Size commands.
+The previous digit-only filter let a desktop-switch arrow appear in
+`wl_keyboard.enter` on the new desktop. Vela marks the key before
+dispatch because the binding can change focus immediately. It removes
+the mark if the client gets the press and otherwise consumes the
+matching release. A key held by the client before Move or Size still
+gets its release. The [interaction tests](../tests/functional/test_interaction.py)
+check the events received by a Wayland client.
+
+**Sticky Keys during Move and Size.** On 0.3 every press updates Sticky
+Keys before Move or Size can consume it. The first arrow in Size chooses
+an edge. When moving a window or an edge, holding Ctrl reduces the step
+from ten units to one. Releasing Ctrl before the arrow restores the
+normal step immediately. Tapping Ctrl on its own latches it until the
+next non-modifier key is released. The
+[accessibility tests](../tests/functional/test_accessibility.py)
+check both key orders and the Ctrl release delivered to the client.
 
 The file (§9.4) stores letters as their lowercase keysym name and the
 other keys by their XKB key name (`AE01` for the 1 key, `FK05`, `RTRN`),
@@ -687,6 +730,9 @@ Proposed for 0.3 in the [roadmap](roadmap.md):
 - The Caps Lock display on each toggle, not with Caps Lock as Ctrl, not
   with `caps-lock-osd=no`.
 - Win alone with `super-opens-start=no`.
+- The lock screen's held Backspace, Ctrl+A with and without Caps Lock, Ctrl
+  with other keys, and unplugging the display that has the keyboard
+  (`functional-lock-screen`). It never sends Enter, so nothing reaches PAM.
 - Win+Enter with a fake terminal desktop file and with a user choice.
 
 **Real session** (by the maintainer)

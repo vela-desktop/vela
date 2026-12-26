@@ -10,17 +10,83 @@ each stays well within its CTest timeout.
 
 import os
 import re
+import shutil
 import subprocess
 import time
 import sys
 import unittest
 
-from harness import TIME_SCALE, tool
+from harness import Image, TIME_SCALE, tool
 
 import test_shell
 from test_shell import SHELL
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class TaskbarIconPixels(test_shell.RealShell):
+    """The actual Qt icon provider, taskbar layout and compositor (#370)."""
+
+    def prepare_shell(self):
+        # Each square covers whole pixels at all tested scales. A second
+        # filtering pass mixes red and green at the joins on either axis.
+        theme = os.path.join(self.vela.env["XDG_DATA_HOME"], "icons", "stripes")
+        os.makedirs(os.path.join(theme, "scalable"))
+        with open(os.path.join(theme, "index.theme"), "w") as index:
+            index.write("[Icon Theme]\nName=stripes\nInherits=breeze-dark\nDirectories=scalable\n"
+                        "[scalable]\nSize=16\nType=Scalable\nMinSize=16\nMaxSize=32\n")
+        with open(os.path.join(theme, "scalable", "network-offline.svg"), "w") as icon:
+            icon.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'
+                       '<rect width="16" height="16" fill="#f00"/>'
+                       '<path fill="#0f0" d="M4 0h4v4H4zM12 0h4v4h-4zM0 4h4v4H0zM8 4h4v4H8z'
+                       'M4 8h4v4H4zM12 8h4v4h-4zM0 12h4v4H0zM8 12h4v4H8z"/></svg>')
+        shutil.copyfile(icon.name, os.path.join(theme, "scalable", "search.svg"))
+        with open(os.path.join(self.vela.env["XDG_CONFIG_HOME"], "kdeglobals"), "w") as config:
+            config.write("[Icons]\nTheme=stripes\n")
+
+    def test_icon_pixels_survive_scale_changes(self):
+        for scale in (1, 1.25, 1.5, 1.75, 2, 1):
+            with self.subTest(scale=scale):
+                self.vela.randr("--output", "HEADLESS-1", "--scale", scale)
+                side = round(16 * scale)
+                # The shell must finish relaying out the bar before opening
+                # a popup anchored to it. During the change the compositor
+                # can still be showing the previous buffer stretched.
+                self.wait_for_icon("network", side, (1520, 1000, 400, 80))
+                with self.input_session() as send:
+                    send("key", "super+x")
+                    self.vela.wait_for(lambda s: self.mapped(s, "vela-context-menu"), what="Win+X menu")
+                    try:
+                        self.wait_for_icon("search", side, (0, 680, 1480, 300))
+                    finally:
+                        send("key", "Escape")
+                        self.vela.wait_for(lambda s: not self.mapped(s, "vela-context-menu"), what="menu dismissed")
+
+    def wait_for_icon(self, name, side, region):
+        path = os.path.join(self.vela.directory, name + ".png")
+
+        def ready(_):
+            self.vela.screenshot(path, region=region)
+            image = Image.read(path)
+            # Locate the first red square independent of font and menu height.
+            for top, row in enumerate(image.rows[:image.height - side + 1]):
+                start = row.find(b"\xff\x00\x00" * 4)
+                if start >= 0 and start // 3 + side <= image.width:
+                    return self.checkerboard(image, start // 3, top, side)
+            return False
+
+        self.vela.wait_for(ready, read_state=False, what=f"unfiltered {side}px {name} icon")
+
+    @staticmethod
+    def checkerboard(image, left, top, side):
+        cell = side // 4
+        for y in range(side):
+            for x in range(side):
+                red, green, _ = image.at(left + x, top + y)
+                light = (x // cell + y // cell) % 2
+                if (green - red if light else red - green) < 248:
+                    return False
+        return True
 
 
 @unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
@@ -44,6 +110,37 @@ class TaskbarShortcuts(test_shell.RealShell):
             send("key", "1", "keyup", "super")
             self.vela.wait_for(lambda s: s["focused"] == first and not self.mapped(s, "vela-taskbar-preview"),
                                what="the next taskbar result")
+
+    def test_taskbar_number_reopens_immediately_after_super_release(self):
+        first = self.vela.open_window(app_id="taskbar-reopen")
+        second = self.vela.open_window(app_id="taskbar-reopen")
+        preview = "vela-taskbar-preview"
+        with self.input_session() as send:
+            send("keydown", "super", "key", "1")
+            self.vela.wait_for(lambda s: s["focusedLayer"] == preview, what="the initial chooser")
+            for chosen in (first, second, first):
+                # No round trip between choosing a window and reopening.
+                # The stacking order distinguishes the new chooser from
+                # the previous one, which can still be mapped.
+                send("keyup", "super", "keydown", "super", "key", "1")
+                self.vela.wait_for(lambda s: s["focusedLayer"] == preview and s.windows[0]["id"] == chosen,
+                                   what=f"the chooser reopened over {chosen}")
+            send("keyup", "super")
+            self.vela.wait_for(lambda s: s["focused"] == second and not self.mapped(s, preview),
+                               what="the last choice activated and the chooser closed")
+
+    def test_taskbar_chooser_closes_when_the_app_immediately_regains_focus(self):
+        self.vela.open_window(app_id="taskbar-refocus")
+        second = self.vela.open_window(app_id="taskbar-refocus")
+        preview = "vela-taskbar-preview"
+        with self.input_session() as send:
+            send("keydown", "super", "key", "1")
+            self.vela.wait_for(lambda s: s["focusedLayer"] == preview, interval=0.001,
+                               what="the chooser took keyboard focus")
+            self.vela.command(f"window {second} activate")
+            self.vela.wait_for(lambda s: s["focused"] == second and not self.mapped(s, preview),
+                               what="the chooser closed on a real focus loss")
+            send("keyup", "super")
 
     def test_taskbar_cycling_keeps_the_chosen_window_when_another_closes(self):
         first = self.vela.open_window(app_id="taskbar-cycle-close")
@@ -137,6 +234,131 @@ class TaskbarAllDesktops(test_shell.RealShell):
         self.vela.wait_for(lambda s: s["focused"] == first and s["workspace"] == 0,
                            what="the window on the other desktop activated")
 
+def text_pixels(image, region, least=200):
+    """The near-white pixels in (x0, y0, x1, y1): the dark theme's text."""
+    x0, y0, x1, y1 = region
+    return {(x, y) for y in range(y0, y1) for x in range(x0, x1) if min(image.at(x, y)) > least}
+
+
+@unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
+class TaskbarTooltip(test_shell.RealShell):
+    def test_it_shows_above_an_open_panel(self):
+        # Quick settings, 12 from the bar, reaches where the tooltip of the
+        # show-desktop strip is, 8 from it, and has the keyboard.
+        region = (1920 - 120, 1080 - 48 - 32, 1920, 1080 - 48 - 8)
+
+        def tooltip(send, least):
+            send("move", 1900, 500, "sleep", 200, "move", 1916, 1060, "sleep", 100, "move", 1917, 1060)
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-taskbar-tooltip"), what="the tooltip")
+            time.sleep(0.5 * TIME_SCALE) # faded in
+            return text_pixels(self.vela.pixels(), region, least)
+
+        with self.input_session() as send:
+            alone = tooltip(send, 230)
+            self.assertTrue(alone, "no text in the tooltip")
+            send("move", 960, 500)
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-taskbar-tooltip"), what="the tooltip gone")
+            self.open_panel(send, "super+a", "vela-quick-settings")
+            # The tooltip is slightly see-through: the same text, give or take
+            # what is behind it.
+            self.assertLessEqual(alone, tooltip(send, 200))
+            self.assertTrue(self.mapped(self.vela.state(), "vela-quick-settings"))
+
+    def test_it_shows_above_a_notification(self):
+        # On the "overlay" layer too, in the same corner. Without the keyboard
+        # neither has any other reason to be in front than showing last.
+        region = (1920 - 120, 1080 - 48 - 32, 1920, 1080 - 48 - 8)
+        with self.input_session() as send:
+            send("move", 960, 500)
+            self.send_notification("Above")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-notifications"), what="the notification")
+            time.sleep(0.5 * TIME_SCALE)
+            before = text_pixels(self.vela.pixels(), region)
+            send("move", 1916, 1060, "sleep", 100, "move", 1917, 1060)
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-taskbar-tooltip"), what="the tooltip")
+            self.vela.wait_for(lambda _: text_pixels(self.vela.pixels(), region) - before, read_state=False,
+                               what="the tooltip's text over the notification")
+            self.assertTrue(self.mapped(self.vela.state(), "vela-notifications"))
+
+
+@unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
+class TaskbarPreview(test_shell.RealShell):
+    def test_it_shows_above_start(self):
+        # Start has the keyboard, the previews of a hovered button don't.
+        self.vela.open_window(app_id="taskbar-preview-front")
+        preview = "vela-taskbar-preview"
+
+        def picture(send):
+            state = self.vela.state()
+            bar = self.layer(state, "vela-taskbar")
+            # Start, Task View, then the app: the middle of the three + 48.
+            send("move", 1000, 300, "sleep", 50, "move", 1008, bar["y"] + 24, "sleep", 50, "move", 1009, bar["y"] + 24)
+            state = self.vela.wait_for(lambda s: self.mapped(s, preview), what="the previews")
+            box = self.layer(state, preview)
+            # The window's picture: vela-pattern's reds and greens, not blurred.
+            region = (box["x"] + box["w"] // 2 - 60, box["y"] + box["h"] - 80, 120, 40)
+
+            def vivid(_):
+                image = self.vela.pixels()
+                x0, y0, w, h = region
+                return sum(max(image.at(x, y)) > 150 for x in range(x0, x0 + w, 4) for y in range(y0, y0 + h, 4)) >= 100
+            self.vela.wait_for(vivid, read_state=False, what="the picture of the window in front")
+        with self.input_session() as send:
+            picture(send)
+            send("move", 960, 300)
+            self.vela.wait_for(lambda s: not self.mapped(s, preview), what="the previews gone")
+            self.open_panel(send, "super", "vela-start-menu")
+            picture(send)
+            self.assertTrue(self.mapped(self.vela.state(), "vela-start-menu"))
+
+
+@unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
+class TaskbarOverExclusivePanels(test_shell.RealShell):
+    """Task View and Snap Assist keep the keyboard until they close, and leave
+    the taskbar in reach."""
+    shell_settings = "[taskbar]\npinned=\n"
+
+    def chooses(self, panel, key, how):
+        """`panel`, opened by `key`, gives way to a window, not the one last
+        used, chosen on the taskbar: its app's button, its picture above the
+        button, or Super+1."""
+        window = self.vela.open_window(app_id="taskbar-over-panels")
+        self.vela.open_window(app_id="zz-last-used")
+        with self.input_session() as send:
+            self.open_panel(send, key, panel)
+            self.vela.wait_for(lambda s: s["focusedLayer"] == panel, what=f"{panel} with the keyboard")
+            if how == "number":
+                send("key", "super+1")
+            else:
+                # In the middle of the bar, 48 each: Start, Task View, the app.
+                x, y = 984, self.layer(self.vela.state(), "vela-taskbar")["y"] + 24
+                send("move", 960, 20, "sleep", 50, "move", x, y, "sleep", 50, "move", x + 1, y)
+                if how == "preview":
+                    state = self.vela.wait_for(lambda s: self.mapped(s, "vela-taskbar-preview"), what="the previews")
+                    self.assertEqual(state["focusedLayer"], panel)
+                    time.sleep(0.5 * TIME_SCALE) # its entrance
+                    box = self.layer(self.vela.state(), "vela-taskbar-preview")
+                    send("move", box["x"] + box["w"] // 2, box["y"] + box["h"] - 60, "sleep", 100)
+                send("down", "up")
+            self.vela.wait_for(lambda s: not self.mapped(s, panel) and s["focused"] == window,
+                               what=f"the window in place of {panel}")
+
+    def test_a_button_over_task_view(self):
+        self.chooses("vela-task-view", "super+Tab", "button")
+
+    def test_a_preview_over_task_view(self):
+        self.chooses("vela-task-view", "super+Tab", "preview")
+
+    def test_a_number_over_task_view(self):
+        self.chooses("vela-task-view", "super+Tab", "number")
+
+    def test_a_button_over_snap_assist(self):
+        self.chooses("vela-snap-assist", "super+Left", "button")
+
+    def test_a_preview_over_snap_assist(self):
+        self.chooses("vela-snap-assist", "super+Left", "preview")
+
+
 @unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
 class TrayDrawer(test_shell.RealShell):
     shell_settings = "[taskbar]\npinned=\ntrayShown=vela-fake\n"
@@ -208,6 +430,33 @@ class TrayDrawer(test_shell.RealShell):
             self.vela.wait_for(lambda s: self.shown_keys() == ["vela-fake"], what="the icon saved on the taskbar")
             self.wait_magenta(self.bar_region, "the icon back on the taskbar")
 
+    # Where the tooltip of an icon in the drawer goes: from 8 past its panel,
+    # which with one icon is 172x48 and 12 from the bar.
+    past_drawer = (0, 1080 - 48 - 12 - 48 - 8 - 40, 1920, 1080 - 48 - 12 - 48 - 8)
+
+    def test_the_tooltip_of_an_icon_in_the_drawer(self):
+        # It rests past the drawer: not behind it, nor over its icons.
+        self.fake_item()
+        x, y = self.wait_magenta(self.bar_region, "the chosen icon on the taskbar")
+        with self.input_session() as send:
+            ax, ay = self.away
+            send("move", x, y, "sleep", "100", "down", "move", x + ax // 6, y + ay // 6, "sleep", "50",
+                 "move", x + ax, y + ay, "sleep", "100", "up")
+            self.vela.wait_for(lambda s: self.magenta(self.bar_region) is None, what="the icon off the taskbar")
+            send("move", x, y, "sleep", "100", "click")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-tray-overflow"), what="the drawer")
+            dx, dy = self.wait_magenta(self.drawer_region, "the icon in the drawer")
+            self.assertEqual(text_pixels(self.vela.pixels(), self.past_drawer), set())
+            send("move", dx, dy, "sleep", "100", "move", dx + 1, dy)
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-taskbar-tooltip"), what="the tooltip")
+            self.vela.wait_for(lambda _: text_pixels(self.vela.pixels(), self.past_drawer), read_state=False,
+                               what="the tooltip's text past the drawer")
+            self.assertTrue(self.mapped(self.vela.state(), "vela-tray-overflow"))
+            # The icon still shows, under no more than the tooltip's shadow.
+            time.sleep(0.5 * TIME_SCALE)
+            red, green, blue = self.vela.pixels().at(dx, dy)
+            self.assertTrue(min(red, blue) > 200 and green < 40, f"the icon is covered: {(red, green, blue)}")
+
 
 @unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
 class TrayDrawerOnTheLeft(TrayDrawer):
@@ -218,6 +467,7 @@ class TrayDrawerOnTheLeft(TrayDrawer):
     drawer_region = (56, 0, 400, 1080)
     away = (120, 0)
     into_bar = (-20, 0)
+    past_drawer = (56 + 12 + 172 + 8, 0, 56 + 12 + 172 + 8 + 200, 1080)
 
     def test_the_bar_reserves_its_edge(self):
         window = self.vela.open_window(app_id="taskbar-left")

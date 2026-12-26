@@ -172,6 +172,10 @@ sh vela/packaging/vela-update --channel beta
 Beta downloads the release's DEB, verifies its checksum and signed
 provenance, and installs it with APT.
 
+The Experimental DEB and Beta packages starting with `v0.2.1` require
+`libarchive-tools`. It provides `bsdtar` for Compress and Extract All
+even when APT skips recommendations.
+
 Both the Beta `v0.2.0` and Experimental DEBs require `xdg-desktop-portal-wlr`
 and recommend `xdg-desktop-portal` and `xdg-desktop-portal-gtk`, so file
 choosers in sandboxed apps, screenshots and screen sharing work after a
@@ -198,18 +202,10 @@ provenance used by Arch/Fedora and Beta; do not install them as trusted
 packages. `--build` explicitly opts into the
 same local build path.
 
-The last three locally built DEBs remain in
-`~/.cache/vela-update/packages/` for manual rollback. Build dependencies come
-from the selected revision's `packaging/ubuntu/build-depends`, and `apt-get`
-runs only when one of them is missing. Select **one exact**
-cached filename; never install every cached package with a wildcard:
-
-```sh
-sudo apt-get install -y --allow-downgrades --reinstall \
-  "$HOME/.cache/vela-update/packages/vela-git_VERSION_amd64.deb"
-```
-
-Replace `vela-git_VERSION_amd64.deb` with the actual filename. If a
+Build dependencies come from the selected revision's
+`packaging/ubuntu/build-depends`. The updater runs `apt-get` for dependencies
+only when one is missing. To return to an earlier revision, use
+`vela-update --channel experimental --commit SHA --force`. If a
 previous package transaction left dpkg incomplete, first run
 `sudo dpkg --configure -a`, then retry the update.
 
@@ -278,7 +274,7 @@ vela-update                 # update if something new is available
 vela-update --check         # only check, and list the changes
 vela-update --download      # download a verified CI package if available, or build
 vela-update --build         # always build locally
-vela-update --jobs 2        # fewer parallel compile jobs
+vela-update --jobs 2        # build locally with at most 2 parallel compile jobs
 vela-update --branch YOUR_TEST_BRANCH --download  # replace with an existing branch
 vela-update --commit abc1234 --download    # test an exact commit
 ```
@@ -307,15 +303,48 @@ otherwise `vela-update` builds locally. Signed packages that need no GitHub
 account are the Beta channel's.
 The tester needs a version of `vela-update` that already supports these options.
 
-The last three packages of each channel stay in `~/.cache/vela-update/packages/`
-for rollback (`vela-git` for Experimental, `vela` for Beta; on Arch, with their
-signatures and `-debug` packages when makepkg builds them).
-Restore a known-good Arch package with `sudo pacman -U /path/to/vela-git-*.pkg.tar.zst`,
-or on Fedora with `sudo dnf install /path/to/vela-git-*.x86_64.rpm`
-(select **one exact file**, never install every cached package at once).
-For Fedora, `dnf reinstall` handles a same-version forced reinstall.
+### Integrity of downloaded packages
+
+Both verification steps look for Cosign in `/usr/bin` and then `/usr/local/bin`.
+The executable and its parent directories must be owned by root and must
+not allow group or other users to write to them.
+
+For official downloads the updater checks signed provenance before caching
+a package. After authorization, a helper reads the cache with the invoking
+user's permissions, leaving standard input available for package manager
+prompts. The installer copies the input to a new
+private directory under `/var/cache`, checks its length and SHA-256 against the
+first verification and repeats the Cosign check on that copy. The native
+package manager installs the same file. Allow disk space for one extra copy
+and network access to the attestation service during installation. A failure
+at this stage stops the installation.
+
+The installed updater uses the system verifier. For a first installation,
+start from a trusted checkout. Both updater scripts pin the SHA-256 of
+`packaging/verify-attestation.py` for this case. When changing the verifier,
+update both pins with the output of `sha256sum packaging/verify-attestation.py`.
+
+Local builds trust the selected source and build environment. They have no
+GitHub attestation. For third-party repositories Experimental skips binary
+lookups during both checks and updates and builds locally.
+
+The last three packages per channel stay in `~/.cache/vela-update/packages/`.
+Other programs running as your user can change these files. For retries and
+rollback, use the updater instead of installing directly from the cache.
+Use `vela-update --channel beta --tag=v0.x.y --force` with the exact published
+tag, or `vela-update --channel experimental --commit SHA --force` with the
+desired revision.
+
+On Fedora, a forced Beta update uses `dnf reinstall` for the exact installed
+RPM and `dnf install` when the package release changes, including after a
+Fedora upgrade. On Ubuntu, forcing the current Beta adds `--reinstall` to
+the APT transaction. Both paths use the same verified private copy as a
+first installation.
 
 ## Other distributions
+
+On NixOS, the experimental flake runs Vela in a window or installs it as a
+session ([NixOS](nixos.md)).
 
 Manual source installations do **not** resolve runtime package dependencies.
 Install `xdg-desktop-portal` and `xdg-desktop-portal-wlr` before launching

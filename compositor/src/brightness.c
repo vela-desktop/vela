@@ -376,6 +376,7 @@ static void start_helper(struct vela_brightness_output *output)
     }
     if (!ok) {
         // Not started, or started and not watched: without our end it exits.
+        vela_child_stop(&helper->child);
         helper_free(helper);
         output->held = true;
         fail(output);

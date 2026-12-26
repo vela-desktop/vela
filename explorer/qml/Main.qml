@@ -181,17 +181,7 @@ Window {
             interactive: contentWidth > width
             boundsBehavior: Flickable.StopAtBounds
 
-            WheelHandler {
-                target: null
-                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                onWheel: event => {
-                    if (tabFlick.contentWidth <= tabFlick.width) return
-                    const delta = event.pixelDelta.x !== 0 ? -event.pixelDelta.x
-                        : event.pixelDelta.y !== 0 ? -event.pixelDelta.y
-                        : -(event.angleDelta.x !== 0 ? event.angleDelta.x : event.angleDelta.y) / 2
-                    tabFlick.contentX = Math.max(0, Math.min(tabFlick.contentWidth - tabFlick.width, tabFlick.contentX + delta))
-                }
-            }
+            WheelScroll { strip: true }
 
             Row {
                 id: tabRow
@@ -220,13 +210,11 @@ Window {
                         transform: Translate { x: tabButton.dragOffset }
                         Accessible.role: Accessible.PageTab
                         Accessible.name: tabButton.modelData.title
-                        Image {
+                        Icon {
                             x: 12
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 16
-                            height: 16
+                            size: 16
                             source: Theme.fileIcons + encodeURIComponent(tabButton.modelData.icon)
-                            sourceSize: Qt.size(width, height)
                         }
                         Text {
                             x: 36
@@ -393,9 +381,11 @@ Window {
         onChosen: value => Ops.resolveConflict(value)
     }
 
-    MenuLayer {
+    // The right-click menus: the shell's, inside this window.
+    MenuStack {
         id: menuLayer
         anchors.fill: parent
+        fill: Theme.flyout
         z: 100
         onVisibleChanged: if (!visible && root.current) root.current.focusView()
     }

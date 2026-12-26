@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 extern "C" {
+#include "shortcuts.h"
 #include "super_numbers.h"
 }
 #include <gtest/gtest.h>
@@ -81,18 +82,18 @@ TEST(SuperNumbers, VerbsAreTheShellsWords)
     EXPECT_EQ(vela_super_number_verb(VELA_SUPER_NUMBER_MOVE), nullptr);
 }
 
-TEST(SuperNumbers, FilterDropsOnlyTheHandledNumbers)
+TEST(SuperNumbers, FilterDropsOnlyHandledKeys)
 {
-    const uint32_t keys[] = { KEY_LEFTMETA, KEY_1, KEY_A, KEY_0, KEY_3 };
-    uint32_t out[5] = {};
-    // Super+1 and Super+0 were the compositor's; 3 was pressed for the app.
-    const uint16_t handled = (1u << 0) | (1u << 9);
-    ASSERT_EQ(vela_super_numbers_filter(keys, 5, handled, out), 3u);
+    const uint32_t keys[] = { KEY_LEFTMETA, KEY_1, KEY_A, KEY_0, KEY_3, KEY_RIGHT };
+    uint32_t out[6] = {};
+    // Two numbers and the arrow were the compositor's. 3 was pressed for the app.
+    const uint32_t handled[] = { KEY_1, KEY_0, KEY_RIGHT };
+    ASSERT_EQ(vela_filter_keys(keys, 6, handled, 3, out), 3u);
     EXPECT_EQ(out[0], uint32_t(KEY_LEFTMETA));
     EXPECT_EQ(out[1], uint32_t(KEY_A));
     EXPECT_EQ(out[2], uint32_t(KEY_3));
 
-    EXPECT_EQ(vela_super_numbers_filter(keys, 5, 0, out), 5u);
+    EXPECT_EQ(vela_filter_keys(keys, 6, nullptr, 0, out), 6u);
     EXPECT_EQ(out[1], uint32_t(KEY_1));
-    EXPECT_EQ(vela_super_numbers_filter(keys, 0, 0xffff, out), 0u);
+    EXPECT_EQ(vela_filter_keys(keys, 0, handled, 3, out), 0u);
 }

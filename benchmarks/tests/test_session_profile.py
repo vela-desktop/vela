@@ -61,8 +61,8 @@ class SessionProfile(unittest.TestCase):
         self.assertEqual(self.prepare('vela')['secret_backend'], 'kwallet')
         selector = Path(__file__).resolve().parents[2] / 'session/credential-compat/select-backend'
         selected = subprocess.run(
-            ['/bin/sh', '-c', '. "$1"; printf "%s %s\\n" "$VELA_SECRET_BACKEND" "$VELA_SECRET_CONFIGURED"',
-             'test', str(selector)], env={'XDG_CONFIG_HOME': str(config)},
+            ['/bin/sh', '-c', '. "$1"; . "$2"; printf "%s %s\\n" "$VELA_SECRET_BACKEND" "$VELA_SECRET_CONFIGURED"',
+             'test', str(selector.with_name('ensure-backend')), str(selector)], env={'XDG_CONFIG_HOME': str(config)},
             capture_output=True, text=True, check=True, timeout=5,
         )
         self.assertEqual(selected.stdout, 'kwallet 1\n')

@@ -421,3 +421,5 @@ void SearchResults::rebuild()
         emit countChanged();
     }
 }
+
+#include "moc_searchresults.cpp"

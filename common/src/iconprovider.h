@@ -17,6 +17,7 @@
 
 #include <algorithm>
 
+#include "breezeicons.h"
 #include "kdeconfig.h"
 
 namespace vela::icons {
@@ -46,17 +47,21 @@ inline QString platformTheme()
 
 // The icon theme chosen for Vela and KDE apps: [Icons] Theme in kdeglobals
 // (Settings writes it, hicolor too when that is the choice; a Global
-// Theme's or the system's counts), else the platform's, else VELA_ICON_THEME
-// or Breeze Dark. Read again at every call: a choice made in Settings
-// applies without a restart.
+// Theme's or the system's counts), else that of the platform theme asked for
+// with QT_QPA_PLATFORMTHEME, else VELA_ICON_THEME or Breeze Dark. Read again
+// at every call: a choice made in Settings applies without a restart.
 namespace vela::icons {
 
 // With no theme in kdeglobals: the platform's, else VELA_ICON_THEME or
-// Breeze Dark.
+// Breeze Dark. Without QT_QPA_PLATFORMTHEME, Qt picks the platform theme from
+// XDG_CURRENT_DESKTOP, which in a Vela session only says which password
+// manager is used: Vela:GNOME would give GNOME's Adwaita, without many of the
+// icons Vela names (issue #431).
 inline QString fallbackTheme()
 {
     const QString platform = platformTheme();
-    if (platform.isEmpty() || platform == QLatin1String("hicolor")) {
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORMTHEME") || platform.isEmpty()
+        || platform == QLatin1String("hicolor")) {
         return qEnvironmentVariable("VELA_ICON_THEME", QStringLiteral("breeze-dark"));
     }
     return platform;
@@ -98,13 +103,9 @@ inline void applyIconTheme(bool light)
     // Qt's generic platform theme can advertise only :/icons (for example
     // on a standalone Wayland desktop without the KDE platform plugin).
     // Preserve platform/custom paths and also discover installed XDG themes.
-    // Also ~/.icons, the legacy place Settings offers themes from.
     QStringList paths = QIcon::themeSearchPaths();
-    QStringList wanted { QDir::homePath() + QStringLiteral("/.icons") };
-    for (const QString& data : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation)) {
-        wanted.append(data + QStringLiteral("/icons"));
-    }
-    for (const QString& icons : std::as_const(wanted)) {
+    const QStringList wanted = vela::icons::themeDirectories();
+    for (const QString& icons : wanted) {
         if (!paths.contains(icons)) {
             paths.append(icons);
         }
@@ -180,9 +181,10 @@ inline QString firstThemeIcon(const QString& names)
 //   Image { source: "image://icon/" + encodeURIComponent("org.kde.dolphin")
 //           sourceSize: Qt.size(width, height) }
 // Accepts theme icon names, lists of them ("a|b|c", firstThemeIcon()) and
-// absolute paths. The sourceSize is the logical size it's shown at: Qt
-// multiplies it by the output scale and here it's drawn at exactly those
-// pixels.
+// absolute paths. What the theme lacks comes from Breeze (breezeicons.h), else
+// it's the theme's generic application-x-executable. The sourceSize is the
+// logical size it's shown at: Qt multiplies it by the output scale and here it's
+// drawn at exactly those pixels.
 //
 // Two modes: "icon" uses the theme's drawing for that size (command icons,
 // monochrome and crisp when small); "fileicon" always uses the colored
@@ -230,10 +232,20 @@ public:
             }
         }
 
+        const QStringList names = name.startsWith(u'/') ? QStringList() : name.split(u'|', Qt::SkipEmptyParts);
         if (!name.startsWith(u'/') && name.contains(u'|')) {
             name = firstThemeIcon(name);
         }
         QIcon icon = name.startsWith(u'/') ? QIcon(name) : QIcon::fromTheme(name);
+        if (icon.isNull() && !names.isEmpty()) {
+            // The mode from the address, not from a variable of the GUI's
+            // thread. A tinted icon has one color in both variants.
+            const QString breeze = vela::icons::breezeIcon(
+                names, std::max(extent, m_designSize), key.startsWith(QLatin1String("l/")), m_designSize > 0);
+            if (!breeze.isEmpty()) {
+                icon = QIcon(breeze);
+            }
+        }
         if (icon.isNull()) {
             icon = QIcon::fromTheme(QStringLiteral("application-x-executable"));
         }

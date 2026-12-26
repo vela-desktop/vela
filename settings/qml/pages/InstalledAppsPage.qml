@@ -7,7 +7,9 @@ import Vela.Controls
 // Apps > Installed apps: search and uninstall, like Windows 11.
 Page {
     id: page
-    Component.onDestruction: Apps.query = ""
+    readonly property var apps: Apps
+    Component.onCompleted: page.apps.ensureLoaded()
+    Component.onDestruction: page.apps.query = ""
 
     Item {
         width: parent.width
@@ -17,18 +19,18 @@ Page {
             anchors.verticalCenter: parent.verticalCenter
             width: Math.min(360, parent.width)
             placeholderText: qsTr("Search apps")
-            onTextChanged: Apps.query = text
+            onTextChanged: page.apps.query = text
         }
         Text {
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            text: Apps.count + (Apps.count === 1 ? qsTr(" app found") : qsTr(" apps found"))
+            text: page.apps.count + (page.apps.count === 1 ? qsTr(" app found") : qsTr(" apps found"))
             color: Theme.textSecondary
             font.pixelSize: Theme.fontBody
         }
     }
 
     Repeater {
-        model: Apps
+        model: page.apps
         delegate: Card {
             id: app
             required property string appId
@@ -41,7 +43,7 @@ Page {
             trailing: Button {
                 subtle: true
                 text: qsTr("Uninstall")
-                usable: System.canUninstall(Apps.desktopFile(app.appId))
+                usable: System.canUninstall(page.apps.desktopFile(app.appId))
                 onClicked: {
                     uninstallDialog.appId = app.appId
                     uninstallDialog.appName = app.name
@@ -58,7 +60,7 @@ Page {
         property string appName
         title: qsTr("Uninstall ") + appName
         buttons: [{ text: qsTr("Uninstall"), accent: true, value: "ok" }, { text: qsTr("Cancel"), value: "cancel" }]
-        onChosen: value => { if (value === "ok") System.uninstall(Apps.desktopFile(appId)) }
+        onChosen: value => { if (value === "ok") System.uninstall(page.apps.desktopFile(appId)) }
         Text {
             width: parent.width
             text: qsTr("This app and its related info will be uninstalled. You may be asked for your password.")

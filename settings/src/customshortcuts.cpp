@@ -20,8 +20,6 @@ extern "C" {
 #include <QSaveFile>
 #include <QWindow>
 
-#include "waylandwindow.h"
-
 #include <linux/input-event-codes.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -191,14 +189,16 @@ const wl_registry_listener registryListener {
 } // namespace
 
 CustomShortcuts::CustomShortcuts(
-    AppsSource apps, LayoutsSource layouts, ModesSource modes, Written written, QObject* parent)
+    AppsSource apps, LayoutsSource layouts, ModesSource modes, Written written, QObject* parent, bool loadNow)
     : QObject(parent)
     , m_apps(std::move(apps))
     , m_layouts(std::move(layouts))
     , m_modes(std::move(modes))
     , m_written(std::move(written))
 {
-    reload();
+    if (loadNow) {
+        reload();
+    }
 }
 
 CustomShortcuts::~CustomShortcuts()
@@ -218,8 +218,27 @@ QString CustomShortcuts::path()
     return vela_custom_path(out, sizeof(out)) ? QString::fromUtf8(out) : QString();
 }
 
+void CustomShortcuts::ensureLoaded() const
+{
+    if (!m_loaded) {
+        const_cast<CustomShortcuts*>(this)->loadFromDisk(false);
+    }
+}
+
+QVariantList CustomShortcuts::items() const
+{
+    ensureLoaded();
+    return m_items;
+}
+
 void CustomShortcuts::reload()
 {
+    loadFromDisk(true);
+}
+
+void CustomShortcuts::loadFromDisk(bool notify)
+{
+    m_loaded = true;
     m_lines.clear();
     m_snapshot = readShortcuts(path());
     if (m_snapshot) {
@@ -242,13 +261,25 @@ void CustomShortcuts::reload()
             m_lines.append(line);
         }
     }
-    refreshItems();
+    rebuildItems(notify);
 }
 
 void CustomShortcuts::refreshItems()
 {
-    const QVariantList layouts = m_layouts ? m_layouts() : QVariantList();
-    const QVariantList installed = m_apps ? m_apps() : QVariantList();
+    if (!m_loaded) {
+        return;
+    }
+    rebuildItems(true);
+}
+
+void CustomShortcuts::rebuildItems(bool notify)
+{
+    const bool hasCombos =
+        std::any_of(m_lines.cbegin(), m_lines.cend(), [](const Line& l) { return !l.combo.isEmpty(); });
+    const bool hasAppShortcuts = std::any_of(m_lines.cbegin(), m_lines.cend(),
+        [](const Line& l) { return !l.combo.isEmpty() && l.kind == QLatin1String("app"); });
+    const QVariantList layouts = hasCombos && m_layouts ? m_layouts() : QVariantList();
+    const QVariantList installed = hasAppShortcuts && m_apps ? m_apps() : QVariantList();
     m_items.clear();
     for (const Line& line : std::as_const(m_lines)) {
         if (line.combo.isEmpty()) {
@@ -276,7 +307,9 @@ void CustomShortcuts::refreshItems()
         }
         m_items.append(item);
     }
-    emit changed();
+    if (notify) {
+        emit changed();
+    }
 }
 
 QString CustomShortcuts::labelFor(const QString& combo, const QVariantList& layouts)
@@ -359,6 +392,7 @@ QVariantMap CustomShortcuts::press(int scanCode, int modifiers) const
 
 QVariantMap CustomShortcuts::pressWithState(int scanCode, xkb_state* state) const
 {
+    ensureLoaded();
     if (!state || scanCode < 8 || isModifier(xkb_state_key_get_one_sym(state, scanCode))) {
         return { { QStringLiteral("state"), QStringLiteral("modifier") } };
     }
@@ -489,6 +523,7 @@ bool CustomShortcuts::write(const QList<Line>& lines)
 
 bool CustomShortcuts::save(int index, const QString& combo, const QString& kind, const QString& target)
 {
+    ensureLoaded();
     vela_combo parsed {};
     char normalized[128];
     if (!vela_combo_parse(combo.toUtf8().constData(), &parsed)
@@ -526,6 +561,7 @@ bool CustomShortcuts::save(int index, const QString& combo, const QString& kind,
 
 bool CustomShortcuts::full() const
 {
+    ensureLoaded();
     return m_items.size() >= VELA_CUSTOM_MAX;
 }
 
@@ -549,6 +585,7 @@ qsizetype CustomShortcuts::lineOf(int index) const
 
 bool CustomShortcuts::remove(int index)
 {
+    ensureLoaded();
     const qsizetype removed = lineOf(index);
     if (removed < 0) {
         return false;
@@ -579,18 +616,24 @@ void CustomShortcuts::bindManager()
 
 void CustomShortcuts::startRecording(QWindow* window)
 {
+    QPointer<QWindow> target(window);
     stopRecording();
+    if (!target || target != QGuiApplication::focusWindow()) {
+        return;
+    }
     bindManager();
+    if (!target || target != QGuiApplication::focusWindow() || m_keyboard) {
+        return; // the registry roundtrip can dispatch a focus change or another recording
+    }
     auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-    wl_surface* surface = vela::wayland::surface(window);
     wl_seat* seat = wayland ? wayland->seat() : nullptr;
     if (seat && wayland->keyboard()) {
         // Qt exposes scan codes, but the active group and custom keymap come from the seat.
         static const wl_keyboard_listener listener {
             [](void* data, wl_keyboard*, uint32_t format, int fd, uint32_t size) {
-                auto** state = static_cast<xkb_state**>(data);
-                xkb_state_unref(*state);
-                *state = nullptr;
+                auto*& state = static_cast<CustomShortcuts*>(data)->m_state;
+                xkb_state_unref(state);
+                state = nullptr;
                 if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && size > 0) {
                     void* map = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
                     if (map != MAP_FAILED) {
@@ -598,7 +641,7 @@ void CustomShortcuts::startRecording(QWindow* window)
                         auto* keymap = context ? xkb_keymap_new_from_buffer(context, static_cast<const char*>(map),
                                                      size - 1, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS)
                                                : nullptr;
-                        *state = keymap ? xkb_state_new(keymap) : nullptr;
+                        state = keymap ? xkb_state_new(keymap) : nullptr;
                         xkb_keymap_unref(keymap);
                         xkb_context_unref(context);
                         munmap(map, size);
@@ -606,26 +649,35 @@ void CustomShortcuts::startRecording(QWindow* window)
                 }
                 close(fd);
             },
-            [](void*, wl_keyboard*, uint32_t, wl_surface*, wl_array*) {},
-            [](void*, wl_keyboard*, uint32_t, wl_surface*) {},
+            [](void* data, wl_keyboard*, uint32_t, wl_surface* surface, wl_array*) {
+                auto* self = static_cast<CustomShortcuts*>(data);
+                // Borrow the focused surface only during enter. Qt owns its lifetime.
+                if (surface && self->m_manager && !self->m_inhibitor && self->m_window
+                    && self->m_window == QGuiApplication::focusWindow()) {
+                    self->m_inhibitor = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(
+                        self->m_manager, surface, self->m_seat);
+                    emit self->recordingChanged();
+                }
+            },
+            [](void* data, wl_keyboard*, uint32_t, wl_surface*) {
+                // A later enter could be for another window of this client.
+                static_cast<CustomShortcuts*>(data)->stopRecording();
+            },
             [](void*, wl_keyboard*, uint32_t, uint32_t, uint32_t, uint32_t) {},
             [](void* data, wl_keyboard*, uint32_t, uint32_t depressed, uint32_t latched, uint32_t locked,
                 uint32_t group) {
-                if (auto* state = *static_cast<xkb_state**>(data)) {
+                if (auto* state = static_cast<CustomShortcuts*>(data)->m_state) {
                     xkb_state_update_mask(state, depressed, latched, locked, 0, 0, group);
                 }
             },
             [](void*, wl_keyboard*, int32_t, int32_t) {},
         };
+        m_window = target;
+        m_seat = seat;
         m_keyboard = wl_seat_get_keyboard(seat);
-        wl_keyboard_add_listener(m_keyboard, &listener, &m_state);
+        wl_keyboard_add_listener(m_keyboard, &listener, this);
         wl_display_roundtrip(wayland->display());
     }
-    if (!m_manager || !surface || !seat) {
-        return; // Win still acts while recording: the other keys are recorded
-    }
-    m_inhibitor = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(m_manager, surface, seat);
-    emit recordingChanged();
 }
 
 void CustomShortcuts::stopRecording()
@@ -633,6 +685,8 @@ void CustomShortcuts::stopRecording()
     if (m_keyboard) {
         wl_keyboard_release(m_keyboard);
         m_keyboard = nullptr;
+        m_seat = nullptr;
+        m_window.clear();
         xkb_state_unref(m_state);
         m_state = nullptr;
     }
@@ -646,3 +700,5 @@ void CustomShortcuts::stopRecording()
     }
     emit recordingChanged();
 }
+
+#include "moc_customshortcuts.cpp"

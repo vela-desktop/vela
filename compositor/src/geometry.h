@@ -44,6 +44,10 @@ struct vela_axis {
 // inside.
 struct vela_axis vela_place_axis(int start, int size, int screen, double scale, bool open_before, bool open_after);
 
+// Physical offset of a snap grid line within the usable axis. The midpoint
+// can move one pixel to fit both halves exactly, including their outer edges.
+int vela_snap_edge(int pixels, int twelfth, double scale);
+
 // An edge of the area left free by panels, in output pixels: those touching
 // the output edges stay exactly on its pixels.
 int vela_physical_edge(int logical, int full_start, int full_end, int pixels, double scale);

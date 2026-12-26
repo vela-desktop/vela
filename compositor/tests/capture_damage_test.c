@@ -24,7 +24,7 @@ struct wlr_renderer *vela_renderer_wlr(struct vela_renderer *renderer) { abort()
 
 struct observer {
     struct wl_listener frame;
-    pixman_region32_t damage;
+    struct vela_region damage;
     int frames;
 };
 
@@ -33,7 +33,7 @@ static void observe_frame(struct wl_listener *listener, void *data)
     struct observer *observer = wl_container_of(listener, observer, frame);
     struct vela_output_capture_source_frame_event *event = data;
     ++observer->frames;
-    pixman_region32_copy(&observer->damage, event->base.damage);
+    assert(vela_region_from_wlr(&observer->damage, event->base.damage));
 }
 
 static void commit(struct vela_output_capture_source *source, int x, int y, int width, int height)
@@ -41,10 +41,15 @@ static void commit(struct vela_output_capture_source *source, int x, int y, int 
     struct wlr_buffer buffer = { .width = 128, .height = 96 };
     struct wlr_output_state state = { .committed = WLR_OUTPUT_STATE_BUFFER | WLR_OUTPUT_STATE_DAMAGE,
         .buffer = &buffer };
-    pixman_region32_init_rect(&state.damage, x, y, width, height);
+    struct vela_region delta;
+    vela_region_init_rect(&delta, x, y, width, height);
+    struct vela_wlr_damage damage;
+    assert(vela_wlr_damage_init(&damage, &delta, buffer.width, buffer.height));
+    state.damage = damage.region;
     struct wlr_output_event_commit event = { .state = &state };
     source_handle_output_commit(&source->output_commit, &event);
-    pixman_region32_fini(&state.damage);
+    vela_wlr_damage_finish(&damage);
+    vela_region_fini(&delta);
 }
 
 static void terminate_frame(struct vela_output_capture_source *source)
@@ -65,8 +70,8 @@ int main(void)
     struct observer observer = { .frame.notify = observe_frame };
     wl_signal_init(&source.base.events.frame);
     wl_signal_add(&source.base.events.frame, &observer.frame);
-    pixman_region32_init(&source.damage);
-    pixman_region32_init(&observer.damage);
+    vela_region_init(&source.damage);
+    vela_region_init(&observer.damage);
 
     // An idle persistent session does not wake presentation. A new session's
     // initial full damage can still request its first buffer.
@@ -76,9 +81,9 @@ int main(void)
     assert(scheduled == 1);
     commit(&source, 2, 3, 4, 5);
     assert(observer.frames == 1);
-    pixman_region32_t expected;
-    pixman_region32_init_rect(&expected, 2, 3, 4, 5);
-    assert(pixman_region32_equal(&observer.damage, &expected));
+    struct vela_region expected;
+    vela_region_init_rect(&expected, 2, 3, 4, 5);
+    assert(vela_region_equal(&observer.damage, &expected));
 
     // These changes must not reach wlroots' session damage before both old
     // ready() callbacks have cleared that session damage.
@@ -95,11 +100,11 @@ int main(void)
     // The next output image need not itself have new scene damage: the last
     // change already happened while the old capture was in flight.
     commit(&source, 0, 0, 0, 0);
-    pixman_region32_clear(&expected);
-    pixman_region32_union_rect(&expected, &expected, 10, 11, 12, 13);
-    pixman_region32_union_rect(&expected, &expected, 20, 21, 22, 23);
-    assert(observer.frames == 2 && pixman_region32_equal(&observer.damage, &expected));
-    assert(!pixman_region32_not_empty(&source.damage));
+    vela_region_clear(&expected);
+    vela_region_union_rect(&expected, &expected, 10, 11, 12, 13);
+    vela_region_union_rect(&expected, &expected, 20, 21, 22, 23);
+    assert(observer.frames == 2 && vela_region_equal(&observer.damage, &expected));
+    assert(!vela_region_not_empty(&source.damage));
     output_source_request_frame(&source.base, false);
     assert(scheduled == 2);
 
@@ -112,17 +117,17 @@ int main(void)
     output_source_request_frame(&source.base, false);
     assert(scheduled == 3);
     commit(&source, 0, 0, 0, 0);
-    pixman_region32_clear(&expected);
-    pixman_region32_union_rect(&expected, &expected, 1, 2, 3, 4);
-    assert(observer.frames == 3 && pixman_region32_equal(&observer.damage, &expected));
+    vela_region_clear(&expected);
+    vela_region_union_rect(&expected, &expected, 1, 2, 3, 4);
+    assert(observer.frames == 3 && vela_region_equal(&observer.damage, &expected));
 
     source.pending = 1;
     source.frame_requested = source.finishing = true;
     terminate_frame(&source);
     assert(source.pending == 0 && scheduled == 3);
     wl_list_remove(&observer.frame.link);
-    pixman_region32_fini(&expected);
-    pixman_region32_fini(&observer.damage);
-    pixman_region32_fini(&source.damage);
+    vela_region_fini(&expected);
+    vela_region_fini(&observer.damage);
+    vela_region_fini(&source.damage);
     return 0;
 }

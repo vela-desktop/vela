@@ -51,11 +51,12 @@ struct vela_extent {
     uint32_t width, height;
 };
 
-// The limit of a dmabuf texture of this format and modifier.
+// The limit (and required plane count) of a dmabuf of this format and modifier.
 struct vela_dmabuf_extent {
     uint32_t format;
     uint64_t modifier;
     struct vela_extent max;
+    uint32_t planes;
 };
 
 struct vela_vulkan {
@@ -81,17 +82,22 @@ struct vela_vulkan {
     // The largest image each of them can be uploaded to (optimal tiling, the
     // texture's uses), in the same order.
     struct vela_extent shm_max_extent[VELA_MAX_SHM_FORMATS];
-    // The same for every (format, modifier) of texture_formats.
+    // The same for every (format, modifier) of texture_formats and render_formats.
     struct vela_dmabuf_extent *texture_extents;
     int texture_extent_count, texture_extent_capacity;
+    struct vela_dmabuf_extent *render_extents;
+    int render_extent_count, render_extent_capacity;
     // The GPU can export and import semaphores as sync_files (implicit sync
     // with the kernel, §7.3).
     bool sync_file;
-    bool export_buffers; // Venus: allocate with Vulkan, then export to the output
+    // Venus or AMD DRM native context: allocate with Vulkan, then export to the output.
+    bool export_buffers;
     bool venus;
+    bool amd_native_context;
 
     PFN_vkGetMemoryFdPropertiesKHR get_memory_fd_properties;
     PFN_vkGetSemaphoreFdKHR get_semaphore_fd;
+    PFN_vkGetFenceFdKHR get_fence_fd; // optional on Venus, for release sync_files only
     PFN_vkImportSemaphoreFdKHR import_semaphore_fd;
 
     // GPU timestamps (§4.3: what a frame costs): ns per tick; 0 if the queue
@@ -137,6 +143,8 @@ bool vela_vulkan_supports_dmabuf(const struct vela_vulkan *vk, VkFormat format, 
     VkImageUsageFlags usage);
 bool vela_vulkan_can_export_dmabuf(const struct vela_vulkan *vk, VkFormat format, uint64_t modifier,
     VkImageUsageFlags usage);
+bool vela_vulkan_can_export_dmabuf_extent(
+    const struct vela_vulkan *vk, VkFormat format, uint64_t modifier, VkImageUsageFlags usage, struct vela_extent *max);
 // A dmabuf as a VkImage, without copies (all planes in the same dmabuf).
 bool vela_vulkan_import_dmabuf(struct vela_vulkan *vk, const struct wlr_dmabuf_attributes *dmabuf,
     VkFormat format, VkImageUsageFlags usage, VkImage *image, VkDeviceMemory *memory);
@@ -265,7 +273,7 @@ struct vela_texture {
     struct vela_upload {
         struct wl_list link; // renderer->uploads, oldest first
         struct wlr_buffer *source; // the client's buffer, locked until the last piece
-        pixman_box32_t rects[VELA_UPLOAD_MAX_RECTS]; // what to copy, in buffer pixels
+        struct vela_rect rects[VELA_UPLOAD_MAX_RECTS]; // what to copy, in buffer pixels
         int rect_count;
         int rect; // the rectangle being copied
         int32_t row; // its next row
@@ -285,8 +293,10 @@ struct vela_texture {
 
 struct vela_texture *vela_texture_from_wlr_texture(struct wlr_texture *texture);
 struct wlr_texture *vela_texture_create(struct vela_renderer *renderer, struct wlr_buffer *buffer);
-// When the renderer closes: frees the Vulkan resources at once.
-void vela_texture_release(struct vela_texture *texture);
+// The caller has detached the texture from the renderer's list. Release
+// may synchronously destroy it. Unknown GPU completion leaves the Vulkan
+// resources to process exit.
+void vela_texture_release(struct vela_texture *texture, bool gpu_done);
 
 // A CPU-visible block of memory for uploads and readbacks.
 struct vela_staging {
@@ -317,14 +327,26 @@ struct retired_image {
     VkImage image;
     VkImageView view;
     VkDeviceMemory memory;
+    struct wlr_buffer *buffer; // ownership until the import has been freed
 };
 
-// A semaphore used by a submission: free again when the timeline reaches
-// `point`. release: exportable as a sync_file (end of work).
+enum semaphore_retirement {
+    RECYCLE_WAIT,
+    RECYCLE_RELEASE,
+    DISCARD_RELEASE, // failed sync_file export, still signaled
+};
+
 struct used_semaphore {
     uint64_t point;
     VkSemaphore semaphore;
-    bool release;
+    enum semaphore_retirement action;
+    VkFence fence; // instead of point for batches without a timeline signal
+};
+
+struct release_fence {
+    VkFence handle;
+    uint64_t point; // timeline point covered by pending_fd
+    int pending_fd; // private duplicate of the last exported sync_file, or zero when idle
 };
 
 struct staging_chunk {
@@ -375,6 +397,10 @@ struct vela_renderer {
     uint64_t completed;
     uint64_t readback_point; // later draws must follow submitted readback reads, even after cancellation
 
+    // Bound the number of descriptors held even if a queue stops making progress.
+    struct release_fence release_fences[8];
+    bool release_fences_disabled;
+
     VkSemaphore *free_waits;
     int free_wait_count, free_wait_capacity;
     VkSemaphore *free_releases;
@@ -382,6 +408,21 @@ struct vela_renderer {
     struct used_semaphore *used_semaphores;
     int used_semaphore_count, used_semaphore_capacity;
     struct retired_image *retired;
+    // Imported dmabufs keep their buffer lock until their import is freed;
+    // their release must not wait for another output frame. retire_watch
+    // waits for a sync_file of the GPU reaching retire_watch_point;
+    // retire_timer polls without sync_files, after a sync_file fallback, and
+    // while a retirement fence (struct used_semaphore) has not signaled.
+    struct wl_event_source *retire_watch, *retire_timer;
+    int retire_watch_fd;
+    uint64_t retire_watch_point;
+    uint64_t retire_poll_point; // timer-polling target after watch/sync_file fallback
+    bool retire_timer_armed, destroying;
+    // A copy of the latest sync_file a submission exported for its end
+    // (completion_point, 0: none): a retirement up to that point waits on it
+    // without another submission.
+    int completion_fd;
+    uint64_t completion_point;
     int retired_count, retired_capacity;
     struct staging_chunk *staging;
     int staging_count, staging_capacity;
@@ -416,6 +457,7 @@ struct vela_renderer {
     uint64_t calibration_ticks;
     int64_t calibration_ns;
     int64_t calibrated_at;
+    int64_t calibration_tried_at;
 
     struct wl_list targets; // vela_target.link
     struct wl_list textures; // vela_texture.link
@@ -450,8 +492,8 @@ bool vela_renderer_stage_rows(struct vela_renderer *renderer, size_t row_bytes, 
 // Whether every row of these rectangles fits in the upload budget now, with
 // the chunks it needs allocated: then vela_renderer_stage_rows can't fail
 // for them until the next submission. Nothing is staged.
-bool vela_renderer_reserve_upload(struct vela_renderer *renderer, const pixman_box32_t *rects, int count,
-    uint32_t bytes_per_pixel);
+bool vela_renderer_reserve_upload(
+    struct vela_renderer *renderer, const struct vela_rect *rects, int count, uint32_t bytes_per_pixel);
 // The same for copies the CPU reads back (captures): cached memory, where
 // reading is many times faster than from the uncached memory uploads use.
 bool vela_renderer_stage_readback(struct vela_renderer *renderer, VkDeviceSize size, struct vela_staging *out);
@@ -477,6 +519,9 @@ void vela_renderer_collect(struct vela_renderer *renderer);
 // and the work being recorded. view and memory can be VK_NULL_HANDLE.
 void vela_renderer_retire_image(struct vela_renderer *renderer, VkImage image, VkImageView view,
     VkDeviceMemory memory);
+// Takes the texture's buffer lock; releases it only after freeing its import.
+void vela_renderer_retire_buffer(
+    struct vela_renderer *renderer, VkImage image, VkImageView view, VkDeviceMemory memory, struct wlr_buffer *buffer);
 // Signals the next point of the syncobj timeline with `sync_file` (not closed;
 // -1: the work is already done). Returns the point, 0 without a timeline.
 uint64_t vela_renderer_signal_sync_point(struct vela_renderer *renderer, int sync_file);

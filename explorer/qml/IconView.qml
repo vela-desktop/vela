@@ -44,6 +44,10 @@ Item {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         interactive: false // dragging selects
+        WheelScroll {
+            area: view
+            zooms: true
+        }
         reuseItems: true
         cacheBuffer: 400
         currentIndex: view.model.currentIndex
@@ -302,16 +306,12 @@ Item {
         flickable: grid
         anchors { right: grid.right; top: grid.top; bottom: grid.bottom; margins: 2 }
     }
+    // Ctrl + wheel.
     WheelHandler {
         target: null
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        onWheel: event => {
-            if (event.modifiers & Qt.ControlModifier) {
-                view.tab.zoom(event.angleDelta.y > 0 ? 1 : -1)
-                return
-            }
-            scrollBar.scrollBy(event.pixelDelta.y !== 0 ? -event.pixelDelta.y : -event.angleDelta.y / 120 * view.cellHeight)
-        }
+        acceptedModifiers: Qt.ControlModifier
+        onWheel: event => view.tab.zoom(event.angleDelta.y > 0 ? 1 : -1)
     }
 
     DropArea {

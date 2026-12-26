@@ -8,8 +8,9 @@
 // line each on $XDG_RUNTIME_DIR/vela-<WAYLAND_DISPLAY>.sock: "logout", "lock",
 // "night-light toggle", "window <id> maximize"... Some lines are questions
 // answered on the same connection: "modifiers", "workspaces", "accessibility",
-// "window-rects", "brightness" and "state" (all the visible state, for the
-// functional tests). "watch <topic>" keeps the connection open for changes.
+// "window-rects", "brightness", "allow-activation <pid>" (activation.h) and
+// "state" (all the visible state, for the functional tests). "watch <topic>"
+// keeps the connection open for changes.
 
 #include <stdbool.h>
 

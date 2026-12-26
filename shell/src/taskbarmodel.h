@@ -93,6 +93,9 @@ public:
     Q_INVOKABLE QStringList appIds(int row) const;
     // The button's position in the taskbar window.
     Q_INVOKABLE void setButtonGeometry(int row, QWindow* panel, const QRectF& rect);
+    // Stable key/row lookups for menus whose delegate may move or close while open.
+    Q_INVOKABLE QString keyAt(int row) const { return row >= 0 && row < m_items.size() ? m_items[row].key : QString(); }
+    Q_INVOKABLE int rowForKey(const QString& key) const;
 
 signals:
     void pinnedIdsChanged();
@@ -115,7 +118,6 @@ private:
     void rebuild();
     QList<Item> buildItems();
     QList<Item> filteredItems() const;
-    int rowForKey(const QString& key) const;
     ForeignToplevel* attentionWindow(const Item& item) const;
     ForeignToplevel* recentWindow(int row) const;
     void sendButtonRects();

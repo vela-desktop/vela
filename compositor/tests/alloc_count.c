@@ -17,6 +17,8 @@
 #include <string.h>
 #include <unistd.h>
 
+void *__real_vela_try_realloc(void *ptr, size_t count, size_t size);
+void *__wrap_vela_try_realloc(void *ptr, size_t count, size_t size);
 void *__real_vela_alloc_at(size_t count, size_t size, const char *file, int line);
 void *__real_vela_grow_size_at(void *items, size_t *capacity, size_t needed, size_t size, const char *file,
     int line);
@@ -81,6 +83,12 @@ static void note(const char *kind, const char *file, int line, size_t count, siz
         ssize_t written = write(log_fd, text, (size_t)length < sizeof(text) ? (size_t)length : sizeof(text) - 1);
         (void)written;
     }
+}
+
+void *__wrap_vela_try_realloc(void *ptr, size_t count, size_t size)
+{
+    note("region", "region.c", 0, count, size);
+    return __real_vela_try_realloc(ptr, count, size);
 }
 
 void *__wrap_vela_alloc_at(size_t count, size_t size, const char *file, int line)

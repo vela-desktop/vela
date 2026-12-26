@@ -37,10 +37,11 @@ class Planning(unittest.TestCase):
     def test_default_runs_all_families_three_times(self):
         plan = make_plan(self.campaign, self.host)
         self.assertEqual(plan["phases"], list(MEASUREMENTS))
-        self.assertEqual(len(plan["blocks"]), 30)
-        self.assertEqual(len({x["id"] for x in plan["blocks"]}), 30)
+        self.assertEqual(len(plan["blocks"]), 48)
+        self.assertEqual(len({x["id"] for x in plan["blocks"]}), 48)
         for phase in MEASUREMENTS:
-            self.assertEqual(sum(x["phase"] == phase for x in plan["blocks"]), 6)
+            self.assertEqual(sum(x["phase"] == phase for x in plan["blocks"]),
+                             6 if phase in ("scaling", "overhead") else 12)
 
     def test_fast_changes_repetition_count_only(self):
         normal = make_plan(self.campaign, self.host)
@@ -60,7 +61,9 @@ class Planning(unittest.TestCase):
     def test_seed_is_reproducible_and_rotates_targets(self):
         plan = make_plan(self.campaign, self.host, phases=["motion"])
         self.assertEqual(plan, make_plan(self.campaign, self.host, phases=["motion"]))
-        self.assertEqual([x["target"] for x in plan["blocks"]], ["vela", "plasma", "plasma", "vela", "vela", "plasma"])
+        for track in ("client", "desktop"):
+            self.assertEqual([x["target"] for x in plan["blocks"] if x["track"] == track],
+                             ["vela", "plasma", "plasma", "vela", "vela", "plasma"])
         self.campaign["seed"] = 1
         changed = make_plan(self.campaign, self.host, phases=["motion"])
         self.assertEqual(changed["blocks"][0]["target"], "plasma")
@@ -322,12 +325,13 @@ class CLI(unittest.TestCase):
             code = main(args)
         return code, out.getvalue(), err.getvalue()
 
-    def test_unimplemented_measurement_run_fails_before_creating_output(self):
+    def test_default_measurement_run_requires_root_before_creating_output(self):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "must-not-exist"
-            code, _, error = self.invoke(["run", "--fast", "--output", str(output)])
+            with patch("vela_bench.cli.require_root", side_effect=BenchError("explicit root invocation required")):
+                code, _, error = self.invoke(["run", "--fast", "--output", str(output)])
             self.assertEqual(code, 2)
-            self.assertIn("not implemented", error)
+            self.assertIn("explicit root invocation", error)
             self.assertFalse(output.exists())
 
     def test_exercise_run_requires_root_before_creating_output(self):
@@ -428,7 +432,7 @@ class CLI(unittest.TestCase):
         self.assertEqual(code, 0, error)
         self.assertEqual(json.loads(output)["repetitions"], 1)
 
-    def test_phases_reports_exercise_availability_and_planned_measurements(self):
+    def test_phases_distinguishes_client_and_platform_measurements(self):
         code, output, error = self.invoke(["phases", "--json"])
         self.assertEqual(code, 0, error)
         data = json.loads(output)
@@ -437,8 +441,10 @@ class CLI(unittest.TestCase):
         self.assertTrue(data["report"]["implemented"])
         for phase in MEASUREMENTS:
             measured = phase in ("responsiveness", "motion", "slow-apps")
-            self.assertEqual(data[phase]["implemented"], measured)
+            self.assertTrue(data[phase]["implemented"])
+            self.assertEqual(data[phase]["platform_measurements_available"], not measured)
             self.assertEqual(data[phase]["client_measurements_available"], measured)
+            self.assertEqual(data[phase]["desktop_observations_available"], measured)
             self.assertTrue(data[phase]["exercise_available"])
 
 

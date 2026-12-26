@@ -24,7 +24,15 @@
 #include "../src/render/texture.c"
 #include "../src/render/pass.c"
 #include "alloc_count.h"
+#define VELA_TEST_CUSTOM_PUSH_CONSTANTS
+#define VELA_TEST_CUSTOM_QUERY_RESULTS
 #include "vulkan_stubs.h"
+
+// upload_test.c counts destructions; nothing here looks at them.
+VKAPI_ATTR void VKAPI_CALL vkDestroySemaphore(
+    VkDevice device, VkSemaphore semaphore, const VkAllocationCallbacks *allocator)
+{
+}
 
 #define WARM_FRAMES 4
 #define FRAMES 240
@@ -36,6 +44,11 @@ void _wlr_log(enum wlr_log_importance importance, const char *format, ...) {}
 static uint64_t completed_point; // what the "GPU" has finished
 static uintptr_t next_handle = 0x1000;
 static int open_handles; // created minus destroyed images, views and memory
+static bool fail_create_image;
+static struct vela_quad_push last_blur_mix_pushes[8];
+static int blur_mix_push_count;
+static uint32_t last_descriptor_count;
+static VkResult calibrated_timestamps_result = VK_SUCCESS;
 
 #define HANDLE(type) ((type)(next_handle++))
 
@@ -56,6 +69,10 @@ VkShaderModule vela_vulkan_shader(struct vela_vulkan *vk, const uint32_t *code, 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateImage(VkDevice device, const VkImageCreateInfo *info,
     const VkAllocationCallbacks *allocator, VkImage *image)
 {
+    if (fail_create_image) {
+        *image = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
     *image = HANDLE(VkImage);
     ++open_handles;
     return VK_SUCCESS;
@@ -152,6 +169,19 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSemaphore(VkDevice device, const VkSemaph
     *semaphore = HANDLE(VkSemaphore);
     return VK_SUCCESS;
 }
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(
+    VkDevice device, const VkFenceCreateInfo *info, const VkAllocationCallbacks *allocator, VkFence *fence)
+{
+    *fence = HANDLE(VkFence);
+    return VK_SUCCESS;
+}
+VKAPI_ATTR VkResult VKAPI_CALL vkGetFenceStatus(VkDevice device, VkFence fence)
+{
+    return VK_SUCCESS;
+}
+VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *allocator)
+{
+}
 
 // Uploads and readbacks: outside what this test draws, so never reached.
 VKAPI_ATTR VkResult VKAPI_CALL vkBindBufferMemory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory,
@@ -183,6 +213,26 @@ VKAPI_ATTR VkResult VKAPI_CALL vkMapMemory(VkDevice device, VkDeviceMemory memor
 VKAPI_ATTR void VKAPI_CALL vkCmdPushDescriptorSet(VkCommandBuffer cmd, VkPipelineBindPoint point,
     VkPipelineLayout layout, uint32_t set, uint32_t count, const VkWriteDescriptorSet *writes)
 {
+    last_descriptor_count = count;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdPushConstants(VkCommandBuffer cmd, VkPipelineLayout layout, VkShaderStageFlags stages,
+    uint32_t offset, uint32_t size, const void *values)
+{
+    if (last_descriptor_count == 2 && size == sizeof(struct vela_quad_push) && blur_mix_push_count < 8) {
+        memcpy(&last_blur_mix_pushes[blur_mix_push_count++], values, sizeof(struct vela_quad_push));
+    }
+    last_descriptor_count = 0;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkGetQueryPoolResults(VkDevice device, VkQueryPool pool, uint32_t first, uint32_t count,
+    size_t size, void *data, VkDeviceSize stride, VkQueryResultFlags flags)
+{
+    uint64_t *ticks = data;
+    assert(count == 2 && size >= 2 * sizeof(uint64_t));
+    ticks[0] = 100;
+    ticks[1] = 250;
+    return VK_SUCCESS;
 }
 
 // --------------------------------------------- explicit sync, faked --
@@ -279,7 +329,7 @@ struct fixture {
     struct wlr_buffer *output, *capture; // render targets
     struct vela_texture *shm, *imported;
     struct fake_timeline acquire, done;
-    pixman_region32_t damage;
+    struct vela_region damage;
 };
 
 static void fixture_init(struct fixture *f)
@@ -316,9 +366,9 @@ static void fixture_init(struct fixture *f)
     f->acquire.refs = 1;
     f->done.refs = 1;
     // Damage in three pieces: every quad is drawn in several clip pieces.
-    pixman_region32_init_rect(&f->damage, 0, 0, 600, 400);
-    pixman_region32_union_rect(&f->damage, &f->damage, 800, 100, 300, 300);
-    pixman_region32_union_rect(&f->damage, &f->damage, 100, 700, 900, 200);
+    vela_region_init_rect(&f->damage, 0, 0, 600, 400);
+    assert(vela_region_union_rect(&f->damage, &f->damage, 800, 100, 300, 300));
+    assert(vela_region_union_rect(&f->damage, &f->damage, 100, 700, 900, 200));
 }
 
 static void fixture_finish(struct fixture *f)
@@ -334,7 +384,7 @@ static void fixture_finish(struct fixture *f)
     wlr_buffer_unlock(f->capture);
     wlr_buffer_drop(f->output);
     wlr_buffer_drop(f->capture);
-    pixman_region32_fini(&f->damage);
+    vela_region_fini(&f->damage);
     wlr_drm_format_set_finish(&f->vk.render_formats);
     assert(f->acquire.refs == 1 && f->done.refs == 1);
     assert(open_handles == 0); // every image, view and memory destroyed
@@ -374,10 +424,10 @@ static void draw_scene(struct fixture *f, struct vela_pass *pass, int width, int
         .alpha = 0.9f,
         .blend = true,
     };
-    pixman_region32_t behind;
-    pixman_region32_init_rect(&behind, 0, height - 48, (unsigned)width, 48);
+    struct vela_region behind;
+    vela_region_init_rect(&behind, 0, height - 48, (unsigned)width, 48);
     vela_pass_add_blur(pass, &panel, &behind, 2.0f, &tint, 1.25f, false);
-    pixman_region32_fini(&behind);
+    vela_region_fini(&behind);
     vela_pass_add_texture(pass, &panel);
 }
 
@@ -433,6 +483,92 @@ static void steady_frames_allocate_nothing(void)
     fixture_finish(&f);
 }
 
+static void check_scissor(const struct draw *piece, int x, int y, uint32_t width, uint32_t height)
+{
+    assert(piece->scissor.offset.x == x && piece->scissor.offset.y == y);
+    assert(piece->scissor.extent.width == width && piece->scissor.extent.height == height);
+}
+
+static void clips_respect_target_and_quad(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    struct vela_pass *pass = vela_renderer_begin_pass(f.renderer, f.capture); // 640 x 480
+    const struct wlr_render_color gray = { 0.5f, 0.5f, 0.5f, 1.0f };
+    const struct wlr_box over = { 620, -10, INT32_MAX, 500 };
+    vela_pass_add_rect(pass, &over, &gray, NULL, false, NULL, 0.0f);
+    assert(pass->draw_count == 1);
+    check_scissor(&pass->draws[0], 620, 0, 20, 480);
+
+    // An empty clip skips all pieces but keeps the texture's acquire wait.
+    struct vela_region clip;
+    vela_region_init(&clip);
+    struct vela_wlr_damage tmp;
+    assert(vela_wlr_damage_init(&tmp, &clip, 640, 480));
+    struct wlr_render_texture_options texture = {
+        .texture = &f.imported->base,
+        .dst_box = { -5, 4, 635, 500 },
+        .clip = &tmp.region,
+        .wait_timeline = &f.acquire.base,
+        .wait_point = 7,
+    };
+    wlr_pass_add_texture(vela_pass_wlr(pass), &texture);
+    assert(pass->draw_count == 1 && pass->wait_count == 1 && f.acquire.refs == 2);
+    vela_wlr_damage_finish(&tmp);
+
+    assert(vela_region_union_rect(&clip, &clip, -20, -20, 50, 40));
+    assert(vela_region_union_rect(&clip, &clip, 615, -20, 100, 40));
+    assert(vela_region_union_rect(&clip, &clip, 10, 500, 300, 10));
+    assert(vela_wlr_damage_init(&tmp, &clip, 640, 480));
+    wlr_pass_add_texture(vela_pass_wlr(pass), &texture);
+    assert(pass->draw_count == 3 && pass->wait_count == 1);
+    check_scissor(&pass->draws[1], 0, 4, 30, 16);
+    check_scissor(&pass->draws[2], 615, 4, 15, 16);
+    const struct wlr_render_rect_options rect = { .color = gray, .clip = &tmp.region };
+    wlr_pass_add_rect(vela_pass_wlr(pass), &rect);
+    assert(pass->draw_count == 5);
+    check_scissor(&pass->draws[3], 0, 0, 30, 20);
+    check_scissor(&pass->draws[4], 615, 0, 25, 20);
+    vela_wlr_damage_finish(&tmp);
+    vela_region_fini(&clip);
+
+    // The extra piece at x=800 splits the damage into bands. It falls
+    // outside this target, so the two matching spans need one draw each.
+    vela_region_init_rect(&clip, 5, 0, 20, 40);
+    assert(vela_region_union_rect(&clip, &clip, 30, 0, 20, 40));
+    assert(vela_region_union_rect(&clip, &clip, 800, 10, 10, 20));
+    const struct wlr_box quad = { 10, 4, 850, 32 };
+    vela_pass_add_rect(pass, &quad, &gray, &clip, false, NULL, 0.0f);
+    assert(pass->draw_count == 7);
+    check_scissor(&pass->draws[5], 10, 4, 15, 32);
+    check_scissor(&pass->draws[6], 30, 4, 20, 32);
+    vela_region_fini(&clip);
+    assert(vela_pass_submit(pass, NULL));
+    fixture_finish(&f);
+}
+
+static void lost_clip_releases_the_pass(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    struct vela_pass *pass = vela_renderer_begin_pass(f.renderer, f.output);
+    vela_pass_signal_on_done(pass, &f.done.base, 1);
+    draw_scene(&f, pass, 1920, 1080);
+    struct vela_region broken;
+    vela_region_init(&broken);
+    assert(!vela_region_set_size(&broken, -1));
+    const struct wlr_box all = { 0, 0, 1920, 1080 };
+    const struct wlr_render_color gray = { 0.5f, 0.5f, 0.5f, 1.0f };
+    unsigned long failures = vela_region_failures;
+    vela_pass_add_rect(pass, &all, &gray, &broken, false, NULL, 0.0f);
+    vela_region_fini(&broken);
+    assert(!vela_pass_submit(pass, NULL));
+    assert(vela_region_failures == failures + 1);
+    assert(f.output->n_locks == 1 && f.acquire.refs == 1 && f.done.refs == 1);
+    frame(&f, 0); // A later frame can reuse this pass.
+    fixture_finish(&f);
+}
+
 // A pass ended by a lost device is never recorded, and still goes back to the
 // list with what it held dropped. The renderer then frees it once.
 static void lost_device_releases_the_pass(void)
@@ -480,14 +616,17 @@ static void huge_drawing_is_not_kept(void)
 {
     struct fixture f;
     fixture_init(&f);
-    pixman_region32_t pieces;
-    pixman_region32_init(&pieces);
+    struct vela_region pieces;
+    vela_region_init(&pieces);
+    struct vela_rect *rects = vela_region_set_size(&pieces, 6000);
+    assert(rects);
     for (int y = 0; y < 60; ++y) {
         for (int x = 0; x < 100; ++x) {
-            pixman_region32_union_rect(&pieces, &pieces, x * 16, y * 16, 8, 8);
+            rects[y * 100 + x] = (struct vela_rect) { x * 16, y * 16, x * 16 + 8, y * 16 + 8 };
         }
     }
-    assert(pixman_region32_n_rects(&pieces) == 6000);
+    vela_region_update_extents(&pieces);
+    assert(vela_region_n_rects(&pieces) == 6000);
     struct vela_pass *pass = vela_renderer_begin_pass(f.renderer, f.output);
     const struct wlr_box all = { 0, 0, 1920, 1080 };
     const struct wlr_render_color gray = { 0.5f, 0.5f, 0.5f, 1.0f };
@@ -499,7 +638,7 @@ static void huge_drawing_is_not_kept(void)
     assert(!pass->draws && pass->draw_capacity == 0); // the same object, kept
     frame(&f, 0);
     assert(pass->draws && (size_t)pass->draw_capacity * sizeof(*pass->draws) <= VELA_PASS_KEEP_BYTES);
-    pixman_region32_fini(&pieces);
+    vela_region_fini(&pieces);
     fixture_finish(&f);
 }
 
@@ -522,13 +661,100 @@ static void destroy_frees_every_pass_once(void)
     fixture_finish(&f);
 }
 
+static VKAPI_ATTR VkResult VKAPI_CALL stub_get_calibrated_timestamps(VkDevice device, uint32_t count,
+    const VkCalibratedTimestampInfoKHR *infos, uint64_t *timestamps, uint64_t *max_deviation)
+{
+    (void)device;
+    (void)infos;
+    if (calibrated_timestamps_result != VK_SUCCESS) {
+        return calibrated_timestamps_result;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        timestamps[i] = 1000;
+    }
+    *max_deviation = 0;
+    return VK_SUCCESS;
+}
+
+static void blur_growth_updates_earlier_draw_scale_and_survives_oom(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    struct vela_pass *pass = vela_renderer_begin_pass(f.renderer, f.output);
+    assert(pass);
+    const struct wlr_render_color tint = { 0.1f, 0.1f, 0.1f, 0.5f };
+    // Small blur first (taskbar), then larger blur (Start menu) in the same pass.
+    struct vela_texture_draw small_panel = {
+        .texture = &f.shm->base,
+        .dst = { 0, 1032, 600, 48 },
+        .alpha = 0.9f,
+        .blend = true,
+    };
+    struct vela_region r1;
+    vela_region_init_rect(&r1, 0, 1032, 600, 48);
+    vela_pass_add_blur(pass, &small_panel, &r1, 2.0f, &tint, 1.25f, false);
+    vela_region_fini(&r1);
+
+    struct vela_texture_draw big_panel = {
+        .texture = &f.shm->base,
+        .dst = { 0, 200, 1200, 800 },
+        .alpha = 0.9f,
+        .blend = true,
+    };
+    struct vela_region r2;
+    vela_region_init_rect(&r2, 0, 200, 1200, 800);
+    vela_pass_add_blur(pass, &big_panel, &r2, 2.0f, &tint, 1.25f, false);
+    vela_region_fini(&r2);
+
+    blur_mix_push_count = 0;
+    assert(vela_pass_submit(pass, NULL));
+    assert(blur_mix_push_count == 2);
+    const float expected_sx = 0.5f / (float)f.renderer->blur[0].width;
+    const float expected_sy = 0.5f / (float)f.renderer->blur[0].height;
+    assert(last_blur_mix_pushes[0].shape[2] == expected_sx);
+    assert(last_blur_mix_pushes[0].shape[3] == expected_sy);
+    assert(last_blur_mix_pushes[1].shape[2] == expected_sx);
+    assert(last_blur_mix_pushes[1].shape[3] == expected_sy);
+
+    // OOM while growing blur[0] must keep the previous image intact for earlier draws.
+    VkImage prev_img = f.renderer->blur[0].image;
+    assert(prev_img != VK_NULL_HANDLE);
+    fail_create_image = true;
+    assert(!vela_renderer_prepare_blur(f.renderer, 4000, 4000));
+    fail_create_image = false;
+    assert(f.renderer->blur[0].image == prev_img);
+    assert(f.renderer->blur[0].view != VK_NULL_HANDLE);
+    fixture_finish(&f);
+}
+
+static void uncalibrated_timestamps_report_relative_duration(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    f.vk.get_calibrated_timestamps = stub_get_calibrated_timestamps;
+    f.vk.timestamp_period = 10.0f;
+    f.vk.timestamp_mask = UINT64_MAX;
+    calibrated_timestamps_result = VK_ERROR_UNKNOWN;
+    f.renderer->timing[0] = 1;
+    completed_point = 1;
+    struct vela_gpu_timing timing = { .absolute = true };
+    assert(vela_renderer_read_timing(f.renderer, 0, 1, &timing));
+    assert(!timing.absolute && timing.start_ns == 0 && timing.end_ns == 1500);
+    calibrated_timestamps_result = VK_SUCCESS;
+    fixture_finish(&f);
+}
+
 int main(void)
 {
     steady_frames_allocate_nothing();
+    clips_respect_target_and_quad();
+    lost_clip_releases_the_pass();
     lost_device_releases_the_pass();
     free_list_is_capped();
     huge_drawing_is_not_kept();
     destroy_frees_every_pass_once();
+    blur_growth_updates_earlier_draw_scale_and_survives_oom();
+    uncalibrated_timestamps_report_relative_duration();
     printf("frame path: all passed\n");
     return 0;
 }

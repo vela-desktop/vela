@@ -117,7 +117,14 @@ private slots:
             id = reply.value();
             QCOMPARE(server.image(id).size(), QSize(64, 32));
             if (history) server.collectPopups();
-            QCOMPARE(server.Notify("test", id, "dialog-information", "replacement", {}, {}, {}, 0), id);
+            QDBusMessage replace = QDBusMessage::createMethodCall(serverBus.baseService(), path,
+                QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("Notify"));
+            replace << QStringLiteral("test") << id << QStringLiteral("dialog-information")
+                    << QStringLiteral("replacement") << QString() << QStringList() << QVariantMap() << 0;
+            QDBusPendingReply<uint> replaced = client.asyncCall(replace);
+            QTRY_VERIFY(replaced.isFinished());
+            QVERIFY2(!replaced.isError(), qPrintable(replaced.error().message()));
+            QCOMPARE(replaced.value(), id);
             QVERIFY(server.image(id).isNull());
         }
     }

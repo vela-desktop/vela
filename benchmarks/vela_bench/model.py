@@ -9,6 +9,7 @@ from pathlib import Path
 import tomllib
 
 from . import BenchError, SCHEMA
+from .targets import MEASURED, MEASURED_TITLES, TARGETS
 
 
 PHASES = {
@@ -22,7 +23,6 @@ PHASES = {
     "report": {"description": "Validate an archive and generate offline HTML", "requirements": [], "takeover": False},
 }
 MEASUREMENTS = tuple(name for name in PHASES if name not in ("check", "calibrate", "report"))
-TARGETS = ("vela", "plasma", "gnome")
 # Planning allowances, not frozen scenario definitions or measured runtimes.
 # Each tuple is (measurement, fresh-session/calibration/cleanup, deadline) seconds.
 BUDGETS = {
@@ -94,7 +94,8 @@ def validate_names(label, names, choices):
         raise BenchError(f"Duplicate {label} selections")
 
 
-def make_plan(campaign, discovery, *, phases=None, targets=None, fast=False, exercise=False, vela_sync_test=False):
+def make_plan(campaign, discovery, *, phases=None, targets=None, fast=False, exercise=False, vela_sync_test=False,
+              include_desktop=True):
     selected = phases if phases is not None else campaign["phases"]
     if selected is None:
         selected = list(MEASUREMENTS)
@@ -110,9 +111,9 @@ def make_plan(campaign, discovery, *, phases=None, targets=None, fast=False, exe
     if requested is not None:
         validate_names("targets", requested, TARGETS)
     installed = discovery["targets"]
-    supported = ('vela', 'plasma') if any(phase in MEASUREMENTS or phase == 'calibrate' for phase in selected) else TARGETS
+    supported = MEASURED if any(phase in MEASUREMENTS or phase == 'calibrate' for phase in selected) else TARGETS
     if requested is not None and any(target not in supported for target in requested):
-        raise BenchError('Selected phases support only Vela and Plasma targets; unsupported: ' +
+        raise BenchError(f'Selected phases support only {MEASURED_TITLES} targets; unsupported: ' +
                          ', '.join(name for name in requested if name not in supported))
     resolved = [x for x in supported if x in (requested if requested is not None else installed)]
     missing = [x for x in resolved if x not in installed]
@@ -151,7 +152,7 @@ def make_plan(campaign, discovery, *, phases=None, targets=None, fast=False, exe
             "includes": (["fresh profile", "session launch", "calibration", "measurement", "cleanup", "report"]
                          if blocks else ["host discovery", "plan validation", "report"]),
             "retries": 0}, "environment_fingerprint": fingerprint(discovery["environment"])}
-    from .measurements import PHASES as AVAILABLE, SPEC, VERSION
+    from .workloads import PHASES as AVAILABLE, implementation
     if exercise:
         plan["execution_mode"] = "exercise"
         plan["estimate"]["basis"] = "provisional instrument-control allowances; uncalibrated"
@@ -161,13 +162,21 @@ def make_plan(campaign, discovery, *, phases=None, targets=None, fast=False, exe
         plan["scenario_revision"] = "fixed-measurement-phases-v1"
         plan["measurement_scope"] = "fixed-native-workloads; family coverage remains partial"
         for block in blocks:
-            requirements = ["input", "presentation", "instrument-calibration"]
+            module = implementation(block["phase"])
+            requirements = block["requirements"]
+            if block["phase"] not in ("scaling", "overhead"):
+                requirements = ["input", "presentation", "instrument-calibration"]
             if block["phase"] == "slow-apps":
                 requirements += ["delayed-gpu-producer-explicit-and-implicit",
                                  "pinned-cpu-contention", "graphics-compute-contention"]
-            block.update(workload=VERSION, measurement_executed=True, measurement_spec=SPEC,
+            block.update(workload=module.VERSION, measurement_executed=True, measurement_spec=module.SPEC,
                          requirements=requirements, deadline_seconds=900)
+        if selected == ["overhead"]:
+            plan["estimate"]["includes"].remove("calibration")
         plan["estimate"]["maximum_seconds"] = 10 + sum(x["deadline_seconds"] for x in blocks)
+    if include_desktop and plan.get("execution_mode") == "measure":
+        from .suite import expand
+        expand(plan)
     if runtime:
         plan.update(vela_sync_test=True, vela_runtime_environment=runtime)
     plan["fingerprint"] = fingerprint(plan)

@@ -14,9 +14,11 @@ In the table, *branches* means `main` and the `release/**` maintenance branches.
 | Workflow | What it checks | When it runs |
 |---|---|---|
 | [Build](../.github/workflows/build.yml) | Arch build and CTest, Arch and Fedora packages with clean-install smoke tests, `packaging/tests`; on Beta and rehearsal tags, an upgrade from the previous Beta before anything is published | Pull requests, pushes to branches, `v0.*` tags (Beta publication), `rehearsal/v0.*` tags (a draft release, [rehearsal](release-automation.md)), manual |
+| [Backports](../.github/workflows/backports.yml) | Prepare the [current Beta's draft](release-automation.md#maintenance-backports) and report conflicts | Pushes to branches carrying the workflow, every six hours, manual on `main` |
 | [Fedora Build](../.github/workflows/fedora.yml) | Fedora build and test, the Fedora package; gates public releases | Called by Build; manual |
 | [Standalone Package Test](../.github/workflows/package-smoke.yml) | The Arch package installed in a fresh container ([below](#standalone-package-test-manual-only)) | Manual |
 | [Ubuntu 26.10 build](../.github/workflows/ubuntu.yml) | Full source build and the non-GPU CTest suite; installs the DEB on a clean system | Pull requests, pushes to branches, manual; Build calls it on `v0.*` and `rehearsal/v0.*` tags |
+| [Nix](../.github/workflows/nix.yml) | The Nix package, and the NixOS module in virtual machines, on `nixos-unstable` and the latest stable NixOS, at pinned revisions; weekly at the newest ones ([NixOS](nixos.md)) | Pull requests, pushes to branches, weekly, manual |
 | [Static checks](../.github/workflows/static-checks.yml) | Every lane in `scripts/ci/static`, in the same image and with the same command as a local run: `.clang-format` on the changed C/C++ lines (clang-format 18), ShellCheck on every tracked shell script, Ruff, `scripts/check-docs.py` and whitespace errors in the changed lines ([static checks](static-checks.md)) | Pull requests, pushes to branches, manual |
 | [Static Analysis](../.github/workflows/static-analysis.yml) | The Clang Static Analyzer, cppcheck, Clazy and `qmllint` over every first-party file in the native and Qt lanes, each check held to a ceiling ([lanes](ci-lanes.md)) | Pull requests, pushes to branches, manual |
 | [Sanitizer Tests](../.github/workflows/sanitizers.yml) | ASan and UBSan on the CPU-only suites | Pull requests, pushes to branches (cache), manual |
@@ -44,7 +46,10 @@ Codecov, SonarQube Cloud, the labeler and DCO are described in
 
 The [Build workflow](../.github/workflows/build.yml) runs the offline
 `packaging/tests` suite on Python 3.13 alongside the Arch and Fedora package
-builds. Beta publication requires the suite and the clean-install smoke tests
+builds. [The runner](../scripts/ci/packaging-tests.py) uses unittest discovery
+and runs up to four classes at a time in separate processes on the same host.
+This keeps class fixtures together while sharing the work in `test_update.py`
+across cores. Beta publication requires the suite and the clean-install smoke tests
 to pass. The hosted distro CTest jobs exclude `packaging-update` because Build
 owns the suite. It checks public HTTPS defaults, migration of old
 SSH configuration and mirrors, revision selection, CI artifact selection and
@@ -54,7 +59,16 @@ for the local command and test isolation details.
 
 Fedora's test jobs exercise real DNF transactions with fixture RPMs alongside
 the native package builds. The Fedora smoke jobs install the generated RPM in
-a fresh container and check its runtime dependencies and files.
+a fresh container and check its runtime dependencies and files. Each Fedora
+release starts its smoke test as soon as its own RPM is available. Both
+install checks and both RPMs still gate Beta publication.
+
+On main (0.3.0), Build (including Fedora), Static Analysis and Sanitizer
+Tests start their runners in parallel. Each container installs Git for
+checkout and checks the PR merge diff before installing build dependencies.
+Documentation-only PRs skip those dependencies and the build steps. A missing
+merge parent or a failed diff runs all checks. Release tags still require
+version and changelog validation before the Build jobs start.
 
 ## Static analysis
 
@@ -68,7 +82,8 @@ See [CI lanes](ci-lanes.md). No GPU is necessary.
 
 [Sanitizer Tests](../.github/workflows/sanitizers.yml) builds with
 AddressSanitizer and UndefinedBehaviorSanitizer and runs the CPU-only CTest
-suites one lane at a time (native, Qt, scripts), each with its own report. It deliberately excludes functional and sharpness tests, which
+suites with a separate report per lane. Scripts runs alongside Native and
+Qt as described in [CI lanes](ci-lanes.md). It excludes functional and sharpness tests, which
 need a real GPU exposing Vulkan 1.4 and a DRM render node.
 
 ## Standalone package test (manual only)
@@ -368,10 +383,12 @@ failure, without generating or publishing a (partial) report.
 The [coverage guide](code-quality-integrations.md#codecov-first-party-cc-coverage-cpu-and-optional-gpus)
 describes GCC line coverage filtered to production C/C++ sources and
 subsystem summaries. The existing GPU test workflows have an optional
-**Collect coverage** dispatch input (off by default). When enabled, their
-instrumented builds collect real AMD/NVIDIA execution hits only if the
-full GPU suite passes with no skips. The report is transferred as a GitHub
-artifact to a separate GitHub-hosted Codecov uploader, never uploaded
+**Collect coverage** dispatch input (off by default). Ordinary GPU runs
+build `vela-gpu-tests`. With coverage enabled, AMD, Intel and NVIDIA build
+`all` to preserve the coverage denominator. For example, without the fuzz
+replay targets gcovr would omit unexecuted lines in `fuzz/`. A report is
+generated only when the full GPU suite passes with no skips. It is transferred
+as a GitHub artifact to a separate GitHub-hosted Codecov uploader, never uploaded
 with extra privileges from a self-hosted runner. Install `gcovr` and GCC
 on the runners before opting in; ordinary manual GPU tests are unchanged.
 Codecov GPU flags are tied to the sampled commit SHA and not carried forward.

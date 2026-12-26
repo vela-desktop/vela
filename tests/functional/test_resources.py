@@ -234,11 +234,9 @@ class RetainedResources(unittest.TestCase):
     def test_supervisor_logs_a_compositor_that_does_not_exit_when_the_session_ends(self):
         # A hung compositor never answers the end of the session, and systemd's
         # SIGKILL would take the ring's unlogged samples with it. SIGSTOP stands
-        # in for the hang. Not SIGHUP: the compositor has no handler for it, so
-        # the forwarded SIGHUP ends even a stopped compositor (and its
-        # disposition depends on what the test runner inherited); the
-        # supervisor treats all three signals alike.
-        for ending in (signal.SIGTERM, signal.SIGINT):
+        # in for the hang. The supervisor forwards SIGHUP as SIGTERM so the
+        # compositor can run the same logout cleanup in all three cases.
+        for ending in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             with self.subTest(signal=ending.name), Session(supervise=True) as vela:
                 line = vela.wait_for_log("vela-supervise: resources ")
                 pid = int(re.search(r"pid=(\d+)", line)[1])

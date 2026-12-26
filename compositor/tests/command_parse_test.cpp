@@ -42,10 +42,29 @@ TEST(CommandParse, SharedPrefixes)
     EXPECT_EQ(parse("workspace new").kind, VELA_CMD_WORKSPACE);
     EXPECT_EQ(parse("window-rects").kind, VELA_CMD_QUERY_WINDOW_RECTS);
     EXPECT_EQ(parse("window active close").kind, VELA_CMD_WINDOW);
+    const vela_command_parsed end_task = parse("window top-1 end-task");
+    EXPECT_EQ(end_task.kind, VELA_CMD_WINDOW);
+    EXPECT_TRUE(end_task.valid);
+    EXPECT_EQ(end_task.data.window.parsed_action.kind, VELA_WINDOW_ACTION_END_TASK);
     EXPECT_EQ(parse("watch lock").kind, VELA_CMD_WATCH);
     EXPECT_STREQ(parse("watch lock").data.text, "lock");
     EXPECT_EQ(parse("").kind, VELA_CMD_EMPTY);
     EXPECT_EQ(parse("logout now").kind, VELA_CMD_UNKNOWN);
+}
+
+TEST(CommandParse, AllowActivation)
+{
+    const vela_command_parsed parsed = parse("allow-activation 1234");
+    EXPECT_EQ(parsed.kind, VELA_CMD_ALLOW_ACTIVATION);
+    ASSERT_TRUE(parsed.valid);
+    EXPECT_EQ(parsed.data.pid, 1234);
+    // Refused, but still answered: the shell waits for a line.
+    for (const char *line : { "allow-activation 0", "allow-activation 1", "allow-activation -5", "allow-activation 12x",
+             "allow-activation 99999999999", "allow-activation " }) {
+        EXPECT_EQ(parse(line).kind, VELA_CMD_ALLOW_ACTIVATION) << line;
+        EXPECT_FALSE(parse(line).valid) << line;
+    }
+    EXPECT_EQ(parse("allow-activation").kind, VELA_CMD_UNKNOWN);
 }
 
 TEST(CommandParse, TestOnlyCommands)

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "frame_diff_driver.h"
+#include "region_wlr.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -57,7 +58,7 @@ static void init_fixture(struct fixture *f, int count, enum scenario scenario)
     f->frame.last.count = count;
     f->frame.last.capacity = f->frame.current.capacity = count + 5;
     wlr_damage_ring_init(&f->frame.ring);
-    pixman_region32_init(&f->frame.scene_damage);
+    vela_region_init(&f->frame.scene_damage);
     for (int i = 0; i < count; ++i) {
         struct vela_element e = {
             .key = &f->keys[i], .opacity = 1,
@@ -124,7 +125,7 @@ static void init_fixture(struct fixture *f, int count, enum scenario scenario)
 static void finish_fixture(struct fixture *f)
 {
     wlr_damage_ring_finish(&f->frame.ring);
-    pixman_region32_fini(&f->frame.scene_damage);
+    vela_region_fini(&f->frame.scene_damage);
     free(f->frame.last.items);
     free(f->frame.current.items);
     free(f->frame.found);
@@ -135,9 +136,9 @@ static void finish_fixture(struct fixture *f)
 
 static void tick(struct fixture *f)
 {
-    pixman_region32_clear(&f->frame.scene_damage);
+    vela_region_clear(&f->frame.scene_damage);
     // A compatible reference driver may still accumulate damage in the ring.
-    pixman_region32_clear(&f->frame.ring.current);
+    vela_wlr_region_clear(&f->frame.ring.current);
     vela_test_diff(&f->frame);
 }
 
@@ -147,19 +148,18 @@ static void tick(struct fixture *f)
 
 static bool damage_is(struct fixture *f, int x, int y, unsigned width, unsigned height)
 {
-    pixman_region32_t expected;
-    pixman_region32_init_rect(&expected, x, y, width, height);
-    bool equal = pixman_region32_equal(&expected, &f->frame.scene_damage);
-    pixman_region32_fini(&expected);
+    struct vela_region expected;
+    vela_region_init_rect(&expected, x, y, width, height);
+    bool equal = vela_region_equal(&expected, &f->frame.scene_damage);
+    vela_region_fini(&expected);
     return equal;
 }
 
 // Independent reference for the original O(N^2) circular key search. Synthetic
 // fixtures only vary boxes and opacity; every other visual field is identical.
-static void reference_add_box(pixman_region32_t *region, const struct wlr_box *box)
+static void reference_add_box(struct vela_region *region, const struct wlr_box *box)
 {
-    pixman_region32_union_rect(region, region, box->x, box->y,
-        (unsigned)(box->width > 0 ? box->width : 0),
+    vela_region_union_rect(region, region, box->x, box->y, (unsigned)(box->width > 0 ? box->width : 0),
         (unsigned)(box->height > 0 ? box->height : 0));
 }
 
@@ -170,8 +170,8 @@ static bool reference_same_look(const struct vela_element *a, const struct vela_
         && a->opacity == b->opacity;
 }
 
-static void reference_diff_damage(const struct vela_elements *last, const struct vela_elements *current,
-    pixman_region32_t *damage)
+static void reference_diff_damage(
+    const struct vela_elements *last, const struct vela_elements *current, struct vela_region *damage)
 {
     bool *found = calloc((size_t)last->count + 1, sizeof(*found));
     if (!found) abort();
@@ -218,7 +218,7 @@ static int test_diff(void)
     struct vela_element *built = f.frame.current.items;
     tick(&f);
     CHECK(f.frame.last.items == built);
-    CHECK(!pixman_region32_not_empty(&f.frame.scene_damage));
+    CHECK(!vela_region_not_empty(&f.frame.scene_damage));
     f.frame.current.items[0].opacity = 0.5f;
     tick(&f);
     CHECK(damage_is(&f, 0, 0, 16, 16));
@@ -246,13 +246,13 @@ static int test_diff(void)
     CHECK(vela_test_forgotten() == forgotten + 1);
     f.frame.current.count = 7;
     tick(&f);
-    CHECK(!pixman_region32_not_empty(&f.frame.scene_damage));
+    CHECK(!vela_region_not_empty(&f.frame.scene_damage));
     f.frame.current.count = 0;
     tick(&f);
     CHECK(damage_is(&f, 0, 0, 112, 16));
     f.frame.current.count = 0;
     tick(&f);
-    CHECK(!pixman_region32_not_empty(&f.frame.scene_damage));
+    CHECK(!vela_region_not_empty(&f.frame.scene_damage));
     f.frame.current.count = 8;
     // Clear the fake surface before reintroducing the element.
     f.frame.current.items[7].surface = NULL;
@@ -261,7 +261,7 @@ static int test_diff(void)
     f.frame.current.count = 8;
     f.frame.current.items[7].surface = NULL;
     tick(&f);
-    CHECK(!pixman_region32_not_empty(&f.frame.scene_damage));
+    CHECK(!vela_region_not_empty(&f.frame.scene_damage));
     finish_fixture(&f);
 
     // A front insertion shifts every surviving element's position.
@@ -271,7 +271,7 @@ static int test_diff(void)
     memcpy(f.frame.current.items, f.frame.last.items, 4 * sizeof(struct vela_element));
     f.frame.current.count = 4;
     tick(&f);
-    CHECK(!pixman_region32_not_empty(&f.frame.scene_damage));
+    CHECK(!vela_region_not_empty(&f.frame.scene_damage));
     finish_fixture(&f);
 
     init_fixture(&f, 4, INSERT_MIDDLE);
@@ -361,13 +361,12 @@ static int test_diff(void)
             e.order = i;
             f.frame.current.items[i] = e;
         }
-        pixman_region32_t expected;
-        pixman_region32_init(&expected);
+        struct vela_region expected;
+        vela_region_init(&expected);
         reference_diff_damage(&f.frame.last, &f.frame.current, &expected);
         tick(&f);
-        bool matches = f.frame.last.count == new_count
-            && pixman_region32_equal(&f.frame.scene_damage, &expected);
-        pixman_region32_fini(&expected);
+        bool matches = f.frame.last.count == new_count && vela_region_equal(&f.frame.scene_damage, &expected);
+        vela_region_fini(&expected);
         finish_fixture(&f);
         if (!matches) {
             fprintf(stderr, "scene diff mismatch in randomized case %d (old=%d, new=%d)\n",
@@ -396,7 +395,7 @@ static int test_diff(void)
     track_allocations = false;
     CHECK(allocations == 0 && frees == 0);
 #endif
-    CHECK(!pixman_region32_not_empty(&f.frame.scene_damage));
+    CHECK(!vela_region_not_empty(&f.frame.scene_damage));
     finish_fixture(&f);
 
 #ifdef VELA_DIFF_ALLOCATION_TEST
