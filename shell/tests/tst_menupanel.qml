@@ -39,6 +39,28 @@ Item {
             return panel.visibleEntries.map(e => e.separator ? "|" : e.iconRow ? "[icons]" : e.text)
         }
 
+        function test_hold_a_recent_file_for_pin_and_remove() {
+            const file = { text: "Notes", pin: { pinned: false }, context: [{ text: "Pin" }] }
+            const panel = make({ entries: [file] })
+            let opened = 0, menus = 0
+            panel.activated.connect(() => ++opened)
+            panel.contextRequested.connect(() => ++menus)
+            waitForRendering(panel)
+            const f = touchEvent(panel)
+            f.press(0, panel, 52, 18).commit()
+            wait(600)
+            compare(menus, 0)
+            f.release(0, panel, 52, 18).commit()
+            compare(opened, 0)
+            compare(menus, 1)
+            wait(32)
+            f.press(0, panel, 52, 18).commit()
+            f.release(0, panel, 52, 18).commit()
+            compare(opened, 1)
+            mouseClick(panel, 52, 18, Qt.RightButton)
+            compare(menus, 2)
+        }
+
         function test_icon_row_buttons_are_rows_from_the_keyboard() {
             const entries = [root.iconRow, { text: "Open" }]
             compare(texts(make({ entries: entries })), ["[icons]", "Open"])
