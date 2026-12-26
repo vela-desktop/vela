@@ -176,12 +176,26 @@ class TouchShell(test_shell.RealShell):
             # Leave the window and pointer on 1. The next open still goes to 2.
             self.edge(x, y)
             self.panel_on(name, "HEADLESS-2")
+            send("key", key)
+            self.vela.wait_for(lambda s: not self.mapped(s, name), what=f"{name} closed with the keyboard")
+            self.edge(x, y)
+            self.panel_on(name, "HEADLESS-2")
             self.config("touchscreen-output=HEADLESS-1")
             self.vela.wait_for_log("screen mapped to HEADLESS-1")
             self.edge(x, y)
             self.panel_on(name, "HEADLESS-1")
             send("key", "Escape")
             self.vela.wait_for(lambda s: not self.mapped(s, name), what=f"{name} closed with Escape")
+            self.config("touchscreen-output=HEADLESS-2")
+            self.edge(x, y)
+            self.panel_on(name, "HEADLESS-2")
+            time.sleep(0.45 * TIME_SCALE)
+            self.vela.command("test-output remove HEADLESS-2")
+            self.vela.wait_for(lambda s: len(s["outputs"]) == 1 and not self.mapped(s, name),
+                               what=f"{name} gone with the disconnected display")
+            time.sleep(0.3 * TIME_SCALE)
+            self.edge(x, y)
+            self.panel_on(name, "HEADLESS-1")
         self.check_desktop()
 
     def test_move_start_to_the_touched_screen(self):
@@ -195,6 +209,53 @@ class TouchShell(test_shell.RealShell):
 
     def test_move_task_view_to_the_touched_screen(self):
         self.check_panel("vela-task-view", "super+Tab", 0, 0.5)
+
+    def open_task_view(self):
+        self.vela.input("move", 1800, 100)
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        self.vela.open_focused(400, 300)
+        self.edge(0, 0.5)
+        self.panel_on("vela-task-view", "HEADLESS-1")
+        time.sleep(0.6 * TIME_SCALE)
+
+    def test_cancelling_a_task_view_drag_restores_the_card(self):
+        self.open_task_view()
+        # A point well inside the left half of the single window preview.
+        original = self.vela.pixels().at(860, 410)
+        for swipe in (False, True):
+            self.vela.touch("screen", "down", 0, 0.5, 0.4)
+            for x in (0.53, 0.56, 0.62, 0.68):
+                self.vela.touch("screen", "move", 0, x, 0.4)
+                time.sleep(0.04)
+            self.vela.wait_for(lambda _: self.vela.pixels().at(860, 410) != original, read_state=False,
+                               what="a displaced card")
+            if swipe:
+                # Claim the gesture without swiping far enough to change desktop.
+                for i in (1, 2):
+                    self.vela.touch("screen", "down", i, 0.68 + i * 0.04, 0.4)
+                for i in range(3):
+                    self.vela.touch("screen", "move", i, 0.68 + i * 0.04, 0.35)
+                for i in range(3):
+                    self.vela.touch("screen", "up", i)
+            else:
+                self.vela.touch("screen", "cancel")
+            self.vela.wait_for(lambda _: self.vela.pixels().at(860, 410) == original, read_state=False,
+                               timeout=3, what="the original card after touch cancellation")
+            self.panel_on("vela-task-view", "HEADLESS-1")
+        self.check_desktop()
+
+    def test_holds_in_task_view_open_window_and_desktop_menus(self):
+        self.open_task_view()
+        with self.input_session() as send:
+            for x, y in ((960, 410), (848, 957)):
+                self.touch_at(x, y, hold=0.65)
+                self.vela.wait_for(lambda s: self.mapped(s, "vela-context-menu"), timeout=3,
+                                   what="a menu on release in Task View")
+                send("key", "Escape")
+                self.vela.wait_for(lambda s: not self.mapped(s, "vela-context-menu"), what="menu dismissed")
+                self.panel_on("vela-task-view", "HEADLESS-1")
+        self.check_desktop()
 
     def test_start_changes_display_during_exit(self):
         self.secondary_output("90", scale=1.25, side="right")

@@ -397,7 +397,7 @@ Window {
             return
         }
         Shell.startMenuOpen = false
-        motion.close()
+        motion.close(!visible)
     }
 
     function launch(row) {
@@ -709,6 +709,9 @@ Window {
         }
     }
 
+    // Removing a display can hide the layer without a focus change.
+    // Reset the toggle so one swipe reopens it on the remaining display.
+    onVisibleChanged: if (!visible && motion.opened) close()
     onActiveChanged: {
         if (!active && visible && !Menus.isOpen) {
             close()

@@ -66,7 +66,7 @@ Window {
             return
         }
         Menus.quickSettingsOpen = false
-        motion.close()
+        motion.close(!visible)
     }
     function toggle() {
         const target = Menus.targetScreen()
@@ -163,6 +163,9 @@ Window {
         onBack: root.showPage("")
     }
 
+    // Removing a display can hide the layer without a focus change.
+    // Reset the toggle so one swipe reopens it on the remaining display.
+    onVisibleChanged: if (!visible && motion.opened) close()
     onActiveChanged: {
         if (!active && motion.opened && !Menus.isOpen) {
             close()
