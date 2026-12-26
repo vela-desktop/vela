@@ -39,11 +39,16 @@ void configureGrayscaleAntialiasing()
     });
 }
 
-/** Configure the two text policies once, before QGuiApplication starts its scene graph. */
+/** Set the process defaults before Qt or the Vulkan loader can start workers. */
 void configureApplication()
 {
     configureTextRenderer();
     configureGrayscaleAntialiasing();
+    // Mesa Venus can commit the final frame on a worker after QtWayland
+    // has unmapped a surface. A second xdg role then disconnects the app.
+    // Order presents with hide on that driver, keeping the swapchain and
+    // Qt's render thread. Other drivers do not consume this Venus option.
+    process::setPrivateEnvironmentDefault("VN_PERF", "no_async_present");
 }
 
 void selectVulkan()

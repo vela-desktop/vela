@@ -91,6 +91,33 @@ RX 9070 XT with RADV, virtual outputs from 60 to 360 Hz at 100%, 125% and
 150%, and Qt 6.12.1. It exercised connection loss, without resetting
 the GPU or testing physical hotplug.
 
+## Reopening a window on Mesa Venus
+
+Hiding a Qt 6.12.1 window retires its Wayland role and commits a null
+buffer. An immediate show can assign another role to the same surface.
+On Fedora 45 with Mesa Venus 26.3.2 and wlroots 0.20.2 the Wayland trace
+showed a presentation worker attaching the **previous** frame after the
+null commit. The compositor then rejected the next role because the
+surface still had a buffer. All ten unmodified runs disconnected. Forcing
+scene graph release still reproduced the failure. Deferring native window
+destruction until the next event loop turn missed immediate reopens.
+
+Since 0.3 [Vela's Qt Quick clients](../common/src/renderingpolicy.cpp)
+default to `VN_PERF=no_async_present` before creating the application.
+This Mesa Venus option orders the present with the hide. It preserves
+the Vulkan render loop, live panels and the normal graphics retention
+period. It may make a Venus render thread wait longer in present.
+Vela's external launch helpers drop the injected default. An explicit
+driver setting, even an empty value, takes precedence and can restore
+the original behavior. Other Vulkan drivers do not use this option.
+
+In the same VM, 100 independent runs of
+[`WindowTest::discovery`](../common/tests/windows_test.cpp) passed with
+five immediate hide, resize and show cycles per run, followed by another
+show after restoring the peer's blur. Each cycle requires a new swap.
+Repeat on Qt or Mesa updates with the option explicitly cleared and
+remove this workaround when both forms of reopening work without it.
+
 ## Resource and synchronization ownership
 
 The renderer checks Vulkan results for queue submission, command buffer

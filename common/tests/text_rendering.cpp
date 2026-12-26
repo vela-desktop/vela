@@ -334,12 +334,18 @@ int main(int argc, char** argv)
     // Each comparison process must start with a fresh AA selection. The
     // default invocation still exercises and asserts the production policy.
     qunsetenv("QSG_DISTANCEFIELD_ANTIALIASING");
+    qunsetenv("VN_PERF");
     if (comparisonMode == QLatin1String("native")) {
         QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
     } else if (comparisonMode == QLatin1String("qt-default")) {
         vela::rendering::configureTextRenderer();
     } else {
         vela::rendering::configureApplication();
+        if (qgetenv("VN_PERF") != "no_async_present"
+            || vela::process::externalProcessEnvironment().contains(QStringLiteral("VN_PERF"))) {
+            std::fprintf(stderr, "FAIL: Venus presentation policy must be process-local\n");
+            return 1;
+        }
         // The policy belongs to the current renderer, not to child applications.
         if (qgetenv("QSG_DISTANCEFIELD_ANTIALIASING") != "gray"
             || vela::process::externalProcessEnvironment().contains(

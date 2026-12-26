@@ -50,6 +50,18 @@ public:
     mutable int calls = 0;
 };
 
+// frameSwapped may come from the render thread. Read the result on the
+// test thread and discard any queued delivery when this showing ends.
+class Presentation final : public QObject {
+public:
+    explicit Presentation(QQuickWindow* window)
+    {
+        connect(window, &QQuickWindow::frameSwapped, this, [this] { swapped = true; }, Qt::QueuedConnection);
+    }
+
+    bool swapped = false;
+};
+
 QQuickWindow* createWindow(QQmlApplicationEngine& engine)
 {
     auto& ui = Application::start(QStringLiteral("vela-window-test"));
@@ -146,12 +158,12 @@ private slots:
         auto* entry = effects->forWindow(window);
         auto* watch = SurfaceWatch::get(window);
         QSignalSpy lost(watch, &SurfaceWatch::lost);
-        QSignalSpy frames(window, &QQuickWindow::frameSwapped);
+        Presentation frame(window);
         QTRY_VERIFY(effects->blurAvailable());
         QCOMPARE(write(fd, "d", 1), 1); // delay discovery past first presentation
         QTRY_VERIFY(!effects->blurAvailable());
         window->show();
-        QTRY_VERIFY(!frames.isEmpty());
+        QTRY_VERIFY(frame.swapped);
         QVERIFY(!entry->ready() && !watch->surface());
         QCOMPARE(window->color().alpha(), 255);
 
@@ -223,6 +235,18 @@ private slots:
         QVERIFY(!first->ready() && !second->ready());
         QCOMPARE(a->color().alpha(), 255);
         QCOMPARE(b->color().alpha(), 255);
+        // Recreate a role on the same native surface without yielding in
+        // between. A late commit after the null buffer makes this a protocol
+        // error. Check that the re-shown window still renders each time.
+        for (int i = 0; i < 5; ++i) {
+            b->hide();
+            QVERIFY(!second->ready());
+            b->resize(362 + i, 261 + i);
+            Presentation frame(b);
+            b->show();
+            QTRY_VERIFY(b->isExposed() && frame.swapped);
+            QVERIFY(!first->ready() && !second->ready());
+        }
         // Clear A while ambiguous. Recovery must replay the clear.
         QVERIFY(a->setProperty("allowGlass", false));
         b->hide();
