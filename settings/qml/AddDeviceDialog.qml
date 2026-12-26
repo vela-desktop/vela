@@ -119,6 +119,7 @@ Dialog {
                 // is connected.
                 model: Bluetooth.found.concat(Bluetooth.paired.filter(d => d.path === dialog.adding))
                 boundsBehavior: Flickable.StopAtBounds
+                WheelScroll {}
                 delegate: ListItem {
                     id: candidate
                     required property var modelData

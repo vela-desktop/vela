@@ -19,6 +19,7 @@ extern "C" {
 
 #include "batterysettings.h"
 #include "clockformat.h"
+#include "dates.h"
 #include "iconprovider.h"
 #include "kdeconfig.h"
 #include "systemfont.h"
@@ -533,6 +534,7 @@ void Preferences::loadShell(const QSettings& settings)
     emit startChanged();
     m_clockDate = settings.value(QStringLiteral("taskbar/showDate"), true).toBool();
     m_clock24 = vela::clock::hour24(settings);
+    m_dateOrder = vela::dates::chosenOrder(settings);
     m_clockSeconds = settings.value(QStringLiteral("taskbar/clockSeconds"), false).toBool();
     m_notificationCount = settings.value(QStringLiteral("taskbar/notificationCount"), true).toBool();
     emit clockChanged();
@@ -1820,6 +1822,18 @@ void Preferences::setClock24(bool on)
     }
 }
 
+void Preferences::setDateOrder(const QString& order)
+{
+    if (order != m_dateOrder && vela::dates::orders().contains(order)) {
+        if (setShell(QStringLiteral("clock/date"), order)) {
+            m_dateOrder = order;
+            // Here at once, the other programs when they see the file change.
+            vela::dates::Dates::instance()->refresh();
+        }
+        emit clockChanged();
+    }
+}
+
 void Preferences::setClockSeconds(bool on)
 {
     if (on != m_clockSeconds) {
@@ -2127,12 +2141,14 @@ bool Preferences::isSecretBackendInstalled(const QString& backend) const
     if (backend != QLatin1String("gnome") && backend != QLatin1String("kwallet")) {
         return false;
     }
-    // As vela_credential_installed in session/credential-compat/ensure-backend:
-    // GNOME's Secret Service is GNOME Keyring or oo7 (Fedora 45's default).
+    // As vela_credential_program in session/credential-compat/ensure-backend:
+    // GNOME's Secret Service is GNOME Keyring or oo7 (Fedora 45's default),
+    // and the paths in /run are NixOS's.
     const QStringList binaries = backend == QLatin1String("gnome")
         ? QStringList { QStringLiteral("/usr/bin/gnome-keyring-daemon"), QStringLiteral("/usr/libexec/oo7-daemon"),
-              QStringLiteral("/usr/lib/oo7-daemon") }
-        : QStringList { QStringLiteral("/usr/bin/ksecretd") };
+              QStringLiteral("/usr/lib/oo7-daemon"), QStringLiteral("/run/wrappers/bin/gnome-keyring-daemon"),
+              QStringLiteral("/run/wrappers/bin/oo7-daemon") }
+        : QStringList { QStringLiteral("/usr/bin/ksecretd"), QStringLiteral("/run/current-system/sw/bin/ksecretd") };
     for (const QString& binary : binaries) {
         if (QFileInfo(binary).isExecutable()) {
             return true;

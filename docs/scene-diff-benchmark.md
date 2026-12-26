@@ -2,7 +2,7 @@
 
 `vela-scene-diff-bench` measures the actual `diff_with_last()` in
 `compositor/src/scene/frame.c`, including damage-region updates. It needs
-wlroots and pixman but no display, running compositor, or GPU. The test driver
+wlroots and its region adapter but no display, running compositor, or GPU. The test driver
 includes the private implementation and discards unrelated rendering sections
 at link time; it replaces only the surface-forget callback with a counter.
 Timed scenes contain no surfaces, so that callback does not run.
@@ -24,26 +24,21 @@ and alternates candidate/reference order between repetitions.
 
 ## Reproduce
 
-From the repository root, retain the pre-change source without changing the
-checkout. The optional reference source must remain compatible with the current
-headers; revision `7977c1b` is the baseline for this scratch-buffer change.
-Both benchmark binaries use the same fixture, current header layout, compiler
-flags, libraries and search algorithm.
+Build each revision with identical compiler settings in its own directory.
+Vela 0.3.0 changed the region type inside the frame structure. The older
+recipe using the `frame.c` from `7977c1b` with current headers is superseded.
+Only use `VELA_SCENE_DIFF_REFERENCE` for sources compatible with the current
+frame layout. For the native region comparison, preserve the benchmark
+binary built on the base before building the candidate.
 
 ```sh
-mkdir -p build-scene-bench
-git show 7977c1b:compositor/src/scene/frame.c > build-scene-bench/frame-reference.c
-cmake -S . -B build-scene-bench \
-  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-  -DVELA_BUILD_COMPOSITOR=ON -DVELA_BUILD_TOOLS=ON \
-  -DVELA_BUILD_SHELL=OFF -DVELA_BUILD_POLKIT=OFF -DVELA_BUILD_REPORT=OFF \
-  -DVELA_SCENE_DIFF_REFERENCE="$PWD/build-scene-bench/frame-reference.c"
-cmake --build build-scene-bench --target \
-  vela-scene-diff-bench vela-scene-diff-reference vela-scene-diff-test -j4
+cmake -S . -B build-scene-bench -DCMAKE_BUILD_TYPE=Release \
+  -DVELA_BUILD_COMPOSITOR=ON -DVELA_BUILD_TOOLS=ON
+cmake --build build-scene-bench --target vela-scene-diff-bench vela-scene-diff-test -j4
 ctest --test-dir build-scene-bench -R '^compositor.scene-diff$' --output-on-failure
 python3 compositor/tests/bench_scene_diff.py \
   build-scene-bench/compositor/vela-scene-diff-bench \
-  --baseline build-scene-bench/compositor/vela-scene-diff-reference \
+  --baseline build-base/compositor/vela-scene-diff-bench \
   --cpu 0 --csv build-scene-bench/scene-diff-comparison.csv
 ```
 
@@ -157,3 +152,28 @@ the six scenarios both binaries understand; new scenarios run candidate-only
 rather than terminating the sweep. For comparable measurements, rerun the
 shared scenarios on the same CPU and build setup.
 Real frame-time conclusions still require compositor/GPU measurement.
+
+## Native regions in 0.3.0
+
+Comparison against `3029cacb` on a Ryzen 9 9950X with GCC 16.2.1, Release,
+`-O3 -march=x86-64-v3`, no LTO. Both binaries ran on logical CPU 9 with
+one output. Each value is the median of five invocation medians, alternating
+which binary ran first. Times are microseconds per scene comparison.
+
+| Elements | Scenario | Base | Native regions |
+|---:|---|---:|---:|
+| 64 | stable | 0.395 | 0.388 |
+| 64 | move | 1.588 | 0.482 |
+| 64 | churn-quarter | 1.203 | 0.551 |
+| 512 | stable | 3.185 | 3.206 |
+| 512 | move | 17.207 | 4.734 |
+| 512 | churn-quarter | 15.329 | 4.797 |
+| 512 | animation-churn | 5.925 | 5.855 |
+
+The grid favors appending damage in raster order and skipping rectangles
+already covered by a replacement. Stable comparisons barely changed.
+In a separate Vulkan headless check on an RX 9070 XT with RADV 26.3.2,
+36 captures at 2560×1440 agreed pixel for pixel across both builds, partial
+and full redraw, three scales and three window states. The CPU time of the
+whole compositor varied considerably across sessions at 180 Hz. These
+measurements do not establish an FPS improvement.

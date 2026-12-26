@@ -52,6 +52,9 @@ struct vela_owner {
 // Taskbars that can show a window's button: one per output.
 #define VELA_TASKBAR_BUTTONS 8
 
+#define VELA_VIEW_TITLE_MAX 1024
+#define VELA_VIEW_APP_ID_MAX 512
+
 struct vela_view {
     struct vela_owner owner; // first field: the tree's vela_node.data
     struct vela_discovery_role discovery;
@@ -74,6 +77,7 @@ struct vela_view {
     bool activated; // the active window (keyboard)
     bool maximized;
     bool fullscreen;
+    bool stepped_back; // fullscreen, below a panel of another output (focus.c)
     bool minimized;
     // When Vela last restored it in fullscreen (CLOCK_MONOTONIC ns, 0: not
     // since its last restore): an X11 client's minimize request just after
@@ -93,6 +97,15 @@ struct vela_view {
     uint32_t size_serial; // most recent XDG size request
     bool size_pending;
     int margin_x, margin_y; // client geometry origin at the last request or commit
+    // Sanitized, UTF-8-valid, length-bounded copies of title and app_id/class
+    // so oversized X11 strings cannot disconnect foreign-toplevel clients and
+    // control characters cannot inject IPC or config lines.
+    char title_clean[VELA_VIEW_TITLE_MAX + 1];
+    char app_id_clean[VELA_VIEW_APP_ID_MAX + 1];
+
+    // The output chosen for pre-map configures so moving the pointer before the
+    // first buffer commits does not relocate the window onto another output.
+    char initial_output_name[64];
     // The output it was moved away from because it was unplugged (empty: none)
     // and where it was there: when the output comes back, so does the window.
     char home_output[64];
@@ -151,6 +164,12 @@ struct vela_view {
     bool x11_initial_state_pending;
     bool x11_start_fullscreen;
     bool x11_start_maximized;
+    // Kernel-verified PID from X-Resource (XResQueryClientIds), immune to
+    // client-spoofed _NET_WM_PID.
+    pid_t x11_client_pid;
+    unsigned int x11_client_pid_cookie;
+    bool x11_client_pid_pending;
+    bool x11_pending_activate;
 
     struct wl_listener map_request; // X11
     struct wl_listener map;
@@ -224,6 +243,10 @@ struct wlr_box vela_view_minimize_target(struct vela_view *view);
 void vela_view_save_restore(struct vela_view *view);
 struct wlr_fbox vela_view_restore_box(struct vela_view *view);
 void vela_view_restore_frame(struct vela_view *view, struct wlr_fbox frame);
+// Whether the window shows an image of its frame's size. An X11 window's frame
+// changes as soon as Vela asks, its image when the app redraws; a Wayland one's
+// both with the app's commit, but a large image may still be uploading.
+bool vela_view_image_fits(const struct vela_view *view);
 // Height of Vela's title bar (logical), 0 if the window has none or is
 // fullscreen.
 int vela_view_title_bar_height(const struct vela_view *view);
@@ -233,6 +256,7 @@ int vela_view_title_bar_height(const struct vela_view *view);
 // animate: false when the window leaves maximized because it's being dragged
 // (it already follows the cursor).
 void vela_view_set_maximized(struct vela_view *view, bool on, bool animate);
+void vela_view_set_maximized_on(struct vela_view *view, bool on, struct vela_output *output, bool animate);
 // Like Windows 11: the window's current image morphs into the frame `to` it is
 // about to take (maximize, snap and back), with corners if that frame has
 // them. Call it before changing the window's state.
@@ -267,6 +291,10 @@ struct wlr_surface *vela_view_surface(const struct vela_view *view); // NULL unt
 bool vela_view_configurable(const struct vela_view *view); // can already receive sizes and states
 const char *vela_view_title(const struct vela_view *view); // never NULL
 const char *vela_view_app_id(const struct vela_view *view); // never NULL (X11: the class)
+void vela_view_sync_metadata(struct vela_view *view);
+// Kills the processes owning every view matching `view`'s app_id (or `view`'s
+// own process when its app_id is empty).
+void vela_view_end_task(struct vela_server *server, struct vela_view *view);
 // A system dialog waiting for an answer (keyring, administrator password,
 // GnuPG PIN): it stays above normal windows.
 bool vela_view_is_system_prompt(const struct vela_view *view);
@@ -279,8 +307,21 @@ void vela_view_keep_below(struct vela_view *view);
 void vela_views_raise_transients(struct vela_view *view);
 // Whether a mapped XDG/X11 transient belongs to an ancestor, even across layers.
 bool vela_view_is_transient_of(struct vela_view *view, struct vela_view *ancestor);
+// Whether `view`, a dialog of the fullscreen window `ancestor`, is on its output,
+// or over one it belongs to that is, which it must stay above. Such a dialog is
+// in the layer of that window.
+bool vela_view_dialog_reaches(struct vela_view *view, struct vela_view *ancestor);
+// Whether it is drawn above the "top" panels, the taskbar among them. Not the
+// same as `fullscreen`: such a window steps back when another one or a panel
+// comes forward, and a dialog of one in the foreground is above them too.
+bool vela_view_covers_panels(const struct vela_view *view);
 // Reconcile transient scene layers after fullscreen visual stacking changes.
 void vela_views_sync_transient_layers(struct vela_server *server);
+// Each dialog above the windows it belongs to that are in its layer. Not a
+// fullscreen one of a window that isn't: in the background it goes below.
+void vela_views_keep_transients_above(struct vela_server *server);
+// Whether a dialog is in the wrong layer for where it is now.
+bool vela_views_transients_misplaced(struct vela_server *server);
 bool vela_view_resizable(const struct vela_view *view); // not if min = max
 pid_t vela_view_pid(const struct vela_view *view); // the process (for "End task")
 // Size of the whole frame (bar included); 0x0: the app chooses.

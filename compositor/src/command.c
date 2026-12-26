@@ -6,6 +6,7 @@
 
 #include "alloc/alloc.h"
 #include "a11y.h"
+#include "activation.h"
 #include "bindings.h"
 #include "capture_watch.h"
 #include "brightness.h"
@@ -353,6 +354,14 @@ static bool answer(struct client *client, const char *line, const struct vela_co
         vela_buffer_appendf(&reply, "{\"ok\":%s,\"state\":%s}", ok ? "true" : "false", json);
         break;
     }
+    case VELA_CMD_ALLOW_ACTIVATION:
+        // The user clicked a notification of this process. Answered, because
+        // the shell tells the app only once its request would be approved.
+        if (command->valid) {
+            vela_activation_grant_x11(server, command->data.pid);
+        }
+        vela_buffer_append(&reply, command->valid ? "ok" : "invalid");
+        break;
     case VELA_CMD_QUERY_ACCESSIBILITY: {
         char json[512];
         if (!vela_a11y_json(server->a11y, json, sizeof(json))) {
@@ -464,6 +473,9 @@ static void theme(struct vela_server *server, const struct vela_theme_args *args
 // <name>, workspace move <from> <to>: from Task View.
 static void workspace(struct vela_server *server, const struct vela_workspace_args *args)
 {
+    if (server->locked) {
+        return;
+    }
     switch (args->verb) {
     case VELA_WORKSPACE_SWITCH: vela_workspaces_switch(server, args->a, true); break;
     case VELA_WORKSPACE_NEW: {

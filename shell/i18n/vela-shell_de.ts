@@ -560,6 +560,14 @@
         <translation>Wähle eine App zum Öffnen dieser Datei aus</translation>
     </message>
     <message>
+        <source>Search apps</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No apps match your search.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Suggested apps</source>
         <translation>Vorgeschlagene Apps</translation>
     </message>
@@ -1621,6 +1629,14 @@
     <message>
         <source>clock 24-hour 12-hour am pm time format hours</source>
         <translation>uhr 24-stunden 12-stunden am pm zeitformat stunden</translation>
+    </message>
+    <message>
+        <source>Date format</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>calendar day month year order american european iso region</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Language</source>

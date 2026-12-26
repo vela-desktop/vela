@@ -39,6 +39,12 @@ struct vela_interaction {
     } presses[WLR_POINTER_BUTTONS_CAP];
     size_t press_count;
     uint32_t client_button;
+    uint32_t last_pointer_serial;
+    struct wlr_seat_client *last_pointer_client;
+    uint32_t last_pointer_press_serial;
+    struct wlr_seat_client *last_pointer_press_client;
+    uint32_t last_key_serial;
+    struct wlr_seat_client *last_key_client;
     // Vela's title bar under the mouse, and the last clicks on title and icon
     // (for double clicks).
     struct vela_view *hovered_decoration;
@@ -83,6 +89,7 @@ void vela_interact_begin(struct vela_server *server, struct vela_view *view, int
     bool from_modifier);
 void vela_interact_begin_xdg(
     struct vela_view *view, int mode, uint32_t edges, struct wlr_seat_client *seat, uint32_t serial);
+bool vela_interact_validate_window_menu(struct vela_view *view, struct wlr_seat_client *seat, uint32_t serial);
 
 // Keyboard "Move"/"Size" (mode: enum vela_cursor_mode).
 void vela_interact_begin_keyboard(struct vela_server *server, struct vela_view *view, int mode);

@@ -56,7 +56,7 @@ Item {
 
     clip: true
 
-    function dateText(d) { return d ? Qt.formatDateTime(d, Qt.locale().dateTimeFormat(Locale.ShortFormat)) : "" }
+    function dateText(d) { return d ? Qt.formatDateTime(d, Dates.numericTime) : "" }
 
     // -------------------------------------------------------- preview --
     Item {
@@ -93,6 +93,7 @@ Item {
             contentHeight: textView.height
             clip: true
             boundsBehavior: Flickable.StopAtBounds
+            WheelScroll {}
             Text {
                 id: textView
                 width: parent.width
@@ -149,6 +150,7 @@ Item {
         contentHeight: details.height
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+        WheelScroll {}
 
         Column {
             id: details

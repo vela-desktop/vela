@@ -60,15 +60,15 @@ Vela Settings preserves unrelated lines when it updates a key and asks the compo
 | `magnifier-step` | `100` | Magnifier step in percent. |
 | `sticky-keys` | `no` | Sticky modifier keys. |
 | `super-number-keys` | `apps` | `apps` opens taskbar apps, `desktops` switches desktops, `off` releases the digit shortcuts. Settings > Personalization > Taskbar. |
-| `animation-effects` | `yes` | Windows and the shell's panels move as they open, close and change. `no`: nothing moves (no rise, slide, scale, flight to the taskbar or magnifier zoom) and what fades takes at most 120 ms ([visual coherence](visual-coherence.md#65-animation-effects-one-switch-d11)). Settings > Accessibility > Visual effects. |
-| `animation-duration` | `100` | How long animations take, in percent of Vela's durations: 50–300 (Settings' slider, in steps of 25). With `animation-effects=no` fades stay at 120 ms. |
+| `animation-effects` | `yes` | Windows and the shell's panels move as they open, close and change. `no`: nothing moves (no rise, slide, scale, flight to the taskbar or magnifier zoom) and what fades takes at most 100 ms ([visual coherence](visual-coherence.md#65-animation-effects-one-switch-d11)). Settings > Accessibility > Visual effects. |
+| `animation-duration` | `100` | How long animations take, in percent of Vela's durations: 50–300 (Settings' slider, in steps of 25). With `animation-effects=no` fades stay at 100 ms. |
 | `tearing` | `yes` | Allow fullscreen apps that explicitly request tearing. |
 | `direct-scanout` | `auto` | `auto` (`yes` is a compatibility alias): a fullscreen app's buffer goes straight to the screen when the output allows it. `no`: always composite; use it if a game shows a black screen or garbage with the hardware cursor active. Disabling scanout also disables asynchronous tearing (`tearing=yes` only takes effect on the scanout path), and may increase game latency. Applied by `reload-config`; `VELA_SCANOUT=0` takes precedence. Settings > Display > Gaming. |
 | `variable-refresh` | `games` | VRR policy: `no`, `games` or `always`. |
 | `mouse-speed` | `10` | Pointer speed, 1–20. |
 | `mouse-precision` | `yes` | Pointer acceleration / enhanced precision. |
 | `mouse-primary-button` | `left` | Primary mouse button: `left` or `right`. |
-| `mouse-scroll-lines` | `3` | Scroll lines per wheel notch. |
+| `mouse-scroll-lines` | `3` | Scroll lines per wheel notch. Vela's own lists move 24 pixels a line. |
 | `touchpad` | `yes` | Enable touchpad input. |
 | `touchpad-with-mouse` | `yes` | Keep the touchpad enabled when a mouse is connected. |
 | `touchpad-speed` | `10` | Touchpad pointer speed, 1–20. |
@@ -218,11 +218,12 @@ KDE only after the shell configuration is saved. Failures in the shell and
 compositor files are reported independently; a successful write clears the
 error for that file.
 
-The shell's own choices (wallpaper, accent, mode, taskbar, Start, desktop) are in `~/.config/Vela/vela-shell.conf`, a Qt `QSettings` INI file that Settings writes and the shell rereads as soon as it changes. Among them, those of Settings → Personalization, except the time format (Settings → Time & language → Date & time), the notification ones (Settings → System → Notifications) and the battery ones (Settings → System → Power, Settings → Bluetooth & devices):
+The shell's own choices (wallpaper, accent, mode, taskbar, Start, desktop) are in `~/.config/Vela/vela-shell.conf`, a Qt `QSettings` INI file that Settings writes and the shell rereads as soon as it changes. Among them, those of Settings → Personalization, except the time and date formats (Settings → Time & language → Date & time), the notification ones (Settings → System → Notifications) and the battery ones (Settings → System → Power, Settings → Bluetooth & devices):
 
 | Key | Default | Meaning |
 |---|---|---|
 | `clock/hours` | `24` | `24` or `12`: how the taskbar, the notification center, the lock screen and Settings' Date & time write the time (`13:45` or `1:45 PM`) |
+| `clock/date` | *(empty)* | The order of a date's day, month and year everywhere in Vela: `dmy` (`14/01/2026`), `mdy` (`01/14/2026`) or `ymd` (`2026-01-14`). Empty or anything else follows the interface language and its region ([dates](development.md#dates)) |
 | `taskbar/position` | `bottom` | The edge of every display the taskbar sits on: `bottom`, `top`, `left` or `right`. Start, the previews and the tray's panels open from that edge; on the left and the right the bar is a column at least 56 wide. |
 | `taskbar/windowsFrom` | `desktop` | `desktop` shows windows on the current desktop, `all` shows windows on every desktop. |
 | `taskbar/appsOn` | `all` | `window` limits windows to their display's taskbar when taskbars are on all displays. |
@@ -256,6 +257,46 @@ to another app even after its launcher closes. Legacy X11 activation requests
 carry no such grant, so only the foreground window and its transients may
 request focus while another surface has the keyboard; minimized windows and
 windows on another desktop stay where they are.
+
+Clicking a notification or one of its buttons, in its popup or in the
+notification center, lets the app that sent it come to the front, also when its
+window is minimized, on another desktop or behind a fullscreen app. Whether it
+does is the app's choice: it must offer the action and raise its window. The
+click is the approval, and it is handed on in two ways, before the app hears of
+the click:
+
+- **Wayland.** The shell asks for a token and sends it to that app alone, with
+  the `ActivationToken` signal of the notification specification. The popups
+  never take the keyboard, so a token is also valid when it carries the serial
+  of the last button press and names the layer surface under the pointer.
+  Ordinary windows don't get this exception: an app could otherwise raise
+  itself because the pointer happens to be over it. An app or toolkit that
+  ignores the signal still only asks for attention.
+- **X11.** The shell names the sender's process to the compositor
+  (`allow-activation <pid>` on the command socket). The next activation request
+  from a window of that process, as the X server reports it, is approved, once
+  and within two seconds. A sender whose process on the bus isn't the window's,
+  such as an X11 app in a Flatpak behind its D-Bus proxy, still only asks for
+  attention.
+
+The app waits for the compositor's answers at most 300 ms, then hears of the
+click anyway. The shell doesn't look for the app's window itself: with several
+windows open it could raise the wrong one, while the app knows which
+conversation or page was clicked. Links in a notification's text and other
+programs the shell starts don't carry a token yet.
+
+Only the originating D-Bus connection may replace (`replaces_id`) or close
+(`CloseNotification`) a notification, and shell-owned notifications (emitted
+in-process with no bus sender) cannot be replaced or closed over D-Bus. A
+non-owning `replaces_id` receives a fresh notification ID instead of modifying
+the existing item. This prevents a local or sandboxed bus client from hijacking
+another app's or Vela's notification sender, `ActivationToken`, or X11
+`allow-activation` grant. Matching on the bus unique name avoids synchronous
+D-Bus lookups and PID-reuse ambiguity, at the cost that separate short-lived
+connections (such as `notify-send -p` followed by `notify-send -r`) receive a
+new ID instead of replacing in place. Enforced on `main` (0.3.0; flagged for
+backport alongside #473 on `release/0.2`) and covered by
+`shell-notification-activation` (`otherClientCannotHijackReplacement`).
 
 Selecting a window by clicking it, the taskbar or Alt+Tab remains explicit
 activation. Initial window mapping keeps the existing new-window behavior.
@@ -394,8 +435,8 @@ These variables are for diagnosis rather than normal user configuration.
 | `VELA_DEBUG_SYNC=1` | Make the CPU wait for the GPU on every renderer submission; useful when isolating synchronization problems. |
 | `VELA_DEBUG_LINEAR=1` | Force linear render buffers instead of normal tiled/modifier allocation; useful for allocator/modifier diagnosis. |
 | `VELA_DEBUG_DMABUF=1` | Trace output commits and DMA-BUF allocation/import, including Vulkan calls and FD identities; see [VM diagnostics](virtual-machines.md). |
-| `VELA_ALLOCATOR=auto\|gbm\|vulkan` | Output buffers: auto selects Vulkan DMA-BUF export for Venus and GBM otherwise. Overrides allow controlled [VM comparisons](virtual-machines.md). |
-| `MESA_LOADER_DRIVER_OVERRIDE` | On Venus, Vela defaults this to `zink` for launched OpenGL clients, so their buffers come from the Vulkan device too. Explicit values are preserved; see [VM diagnostics](virtual-machines.md). |
+| `VELA_ALLOCATOR=auto\|gbm\|vulkan` | Output buffers: auto selects Vulkan DMA-BUF export for Venus and AMD DRM native context (`virtio_gpu` + RADV), and GBM otherwise. Overrides allow controlled [VM comparisons](virtual-machines.md). |
+| `MESA_LOADER_DRIVER_OVERRIDE` | On Venus and AMD DRM native context (`virtio_gpu` + RADV), Vela defaults this to `zink` for launched OpenGL clients, so their buffers come from the Vulkan device too. Explicit values are preserved; see [VM diagnostics](virtual-machines.md). |
 | `VELA_DEBUG_INPUT=1` | Enable the virtual keyboard/pointer protocol used by `vela-input`. Off by default for security. |
 | `VELA_FILES_TIMING=1` | Make `vela-files` print startup timing data; used by `scripts/measure.sh`. |
 | `VELA_STILL=<date and time>` | For still pictures that don't change with when they are taken (`scripts/theme-pictures.py`): the shell's clock and calendar show this ISO date and time, such as `2026-01-14T10:30:00`, and text carets don't blink. |

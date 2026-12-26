@@ -125,7 +125,7 @@ int main(void)
     }
     vela_vulkan_set_display(vk, display);
     if (vela_vulkan_exports_buffers(vk)) {
-        // Venus: the compositor creates no cursor allocator there (server.c).
+        // Venus / AMD DRM native context: no GBM cursor allocator (server.c).
         fprintf(stderr, "cursor allocator: Vulkan exports the buffers, no GBM cursor allocator, skipped\n");
         vela_vulkan_destroy(vk);
         wl_display_destroy(display);

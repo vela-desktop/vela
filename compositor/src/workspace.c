@@ -55,9 +55,25 @@ static void add_desktop(void *data, const char *name)
     ws->desktops[ws->count++] = (struct vela_workspace) { .name = vela_strdup(name), .id = ++ws->last_id };
 }
 
+static bool valid_sticky_app_id(const char *app_id)
+{
+    if (!app_id || !*app_id) {
+        return false;
+    }
+    for (const unsigned char *c = (const unsigned char *)app_id; *c; ++c) {
+        if (*c < 0x20 || *c == 0x7F) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void add_sticky_app(void *data, const char *app_id)
 {
     struct vela_workspaces *ws = data;
+    if (!valid_sticky_app_id(app_id)) {
+        return;
+    }
     push_string(&ws->sticky_apps, &ws->sticky_count, &ws->sticky_capacity, app_id);
 }
 
@@ -503,6 +519,9 @@ void vela_workspaces_remove(struct vela_server *server, int index)
     if (ws->current > index) {
         --ws->current;
     }
+    if (ws->current >= ws->count) {
+        ws->current = ws->count - 1;
+    }
     // The windows that arrived on the current desktop turn on.
     wl_list_for_each (view, &server->views, link) {
         if (view->mapped && !view->minimized) {
@@ -643,7 +662,7 @@ void vela_workspaces_set_sticky(struct vela_server *server, struct vela_view *vi
 void vela_workspaces_set_app_sticky(struct vela_server *server, const char *app_id, bool on)
 {
     struct vela_workspaces *ws = server->workspaces;
-    if (!app_id || !*app_id) {
+    if (!valid_sticky_app_id(app_id)) {
         return;
     }
     int kept = 0;

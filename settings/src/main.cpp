@@ -20,6 +20,7 @@
 #include "brightness.h"
 #include "controls.h"
 #include "customshortcuts.h"
+#include "dates.h"
 #include "datetime.h"
 #include "defaultapps.h"
 #include "displays.h"
@@ -137,6 +138,7 @@ int main(int argc, char* argv[])
         if (keyboardLayouts) {
             keyboardLayouts->setLanguage(vela::language::effective());
         }
+        vela::dates::Dates::instance()->refresh();
         if (qmlEngine) {
             qmlEngine->retranslate();
         }
@@ -166,6 +168,9 @@ int main(int argc, char* argv[])
     }
 
     QIcon::setFallbackThemeName(QStringLiteral("hicolor"));
+    // KDE's platform theme has just selected its own style, whose Kirigami
+    // plugin would replace the text renderer of the whole process. Qt's file
+    // dialogs (QtQuick.Dialogs) load whichever style is selected here.
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     PageRouter router(page);

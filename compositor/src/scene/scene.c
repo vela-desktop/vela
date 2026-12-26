@@ -250,6 +250,22 @@ void vela_tree_set_shape(struct vela_tree *tree, const struct vela_shape *shape)
     vela_scene_changed(tree->node.scene);
 }
 
+static bool same_stretch(const struct vela_stretch *a, const struct vela_stretch *b)
+{
+    return a->enabled == b->enabled && wlr_fbox_equal(&a->from, &b->from) && wlr_fbox_equal(&a->to, &b->to)
+        && a->radius == b->radius && a->shadow == b->shadow && a->active == b->active;
+}
+
+void vela_tree_set_stretch(struct vela_tree *tree, const struct vela_stretch *stretch)
+{
+    const struct vela_stretch wanted = stretch ? *stretch : (struct vela_stretch) { 0 };
+    if (same_stretch(&tree->stretch, &wanted)) {
+        return;
+    }
+    tree->stretch = wanted;
+    vela_scene_changed(tree->node.scene);
+}
+
 void vela_tree_set_output_box(struct vela_tree *tree, struct wlr_box box)
 {
     if (wlr_box_equal(&tree->output_box, &box)) {
@@ -369,8 +385,12 @@ struct vela_scene *vela_scene_create(void)
 
 void vela_scene_destroy(struct vela_scene *scene)
 {
+    scene->rearranged = NULL;
+    scene->pacing_changed = NULL;
+    scene->surface_committed = NULL;
     if (scene->rearranged_idle) {
         wl_event_source_remove(scene->rearranged_idle);
+        scene->rearranged_idle = NULL;
     }
     wl_list_remove(&scene->new_surface.link);
     vela_node_destroy(&scene->root->node);

@@ -15,11 +15,19 @@ Window {
     visible: false
     // The tooltip with room for its shadow around it, cut where the window
     // meets the taskbar (docs/visual-coherence.md §6.9): it rests 8 units
-    // from it, on whichever edge it is.
+    // from it, on whichever edge it is. For an item in a panel beside the
+    // taskbar (the tray's drawer), 8 units past the panel, or as far as the
+    // screen allows: the window still starts at the taskbar.
     readonly property real room: shadow.reach
     readonly property QtObject bar: Styles.taskbar
-    width: bar.pad("left", 0, 8, room) + panel.width + bar.pad("right", 0, 8, room)
-    height: bar.pad("top", 0, 8, room) + panel.height + bar.pad("bottom", 0, 8, room)
+    readonly property real beyond: Menus.tooltip && Menus.tooltip.beyond ? Menus.tooltip.beyond : 0
+    readonly property real gap: 8 + Math.max(0, Math.min(beyond, bar.vertical
+        ? Screen.width - bar.thickness - panel.width - 16 : Screen.height - bar.thickness - panel.height - 16))
+    function pad(side) {
+        return bar.pad(side, 0, gap, room)
+    }
+    width: pad("left") + panel.width + pad("right")
+    height: pad("top") + panel.height + pad("bottom")
     color: "transparent"
 
     readonly property string text: Menus.tooltip ? Menus.tooltip.text : ""
@@ -49,8 +57,8 @@ Window {
 
     PanelMotion {
         id: motion
-        x: root.bar.pad("left", 0, 8, root.room)
-        y: root.bar.pad("top", 0, 8, root.room)
+        x: root.pad("left")
+        y: root.pad("top")
         width: label.width + 2 * label.x
         height: label.height + 2 * label.y
         instantExit: true

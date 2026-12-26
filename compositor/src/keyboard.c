@@ -144,7 +144,22 @@ static struct xkb_keymap *system_keymap(struct vela_input *input, struct xkb_con
             rules.variant ? rules.variant : "-", rules.options ? ", options " : "", rules.options ? rules.options : "",
             getenv("XKB_DEFAULT_LAYOUT") ? "XKB_DEFAULT_*" : !names.layout[0] ? "default" : origin);
     }
-    return xkb_keymap_new_from_names(context, &rules, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    char full_key[sizeof(input->keymap_key)];
+    snprintf(full_key, sizeof(full_key), "%s|%s|%s|%s|%s", rules.rules ? rules.rules : "",
+        rules.model ? rules.model : "", rules.layout ? rules.layout : "", rules.variant ? rules.variant : "",
+        rules.options ? rules.options : "");
+    if (input->keymap && strcmp(full_key, input->keymap_key) == 0) {
+        return xkb_keymap_ref(input->keymap);
+    }
+    struct xkb_keymap *compiled = xkb_keymap_new_from_names(context, &rules, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    if (compiled) {
+        if (input->keymap) {
+            xkb_keymap_unref(input->keymap);
+        }
+        input->keymap = xkb_keymap_ref(compiled);
+        copy(input->keymap_key, sizeof(input->keymap_key), full_key);
+    }
+    return compiled;
 }
 
 // ------------------------------------------------------------ lock keys --
@@ -277,15 +292,27 @@ void vela_keyboard_apply_settings(struct vela_keyboard *keyboard, const struct v
         return;
     }
     struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    struct xkb_keymap *keymap = system_keymap(keyboard->input, context, settings);
+    struct xkb_keymap *keymap = context ? system_keymap(keyboard->input, context, settings) : NULL;
     if (!keymap) {
         wlr_log(WLR_ERROR, "Invalid XKB layout, using the default one");
-        const struct xkb_rule_names fallback = { .layout = "us" };
-        keymap = xkb_keymap_new_from_names(context, &fallback, XKB_KEYMAP_COMPILE_NO_FLAGS);
+        struct xkb_context *clean = xkb_context_new(XKB_CONTEXT_NO_ENVIRONMENT_NAMES);
+        if (clean) {
+            const struct xkb_rule_names fallback = { .layout = "us" };
+            keymap = xkb_keymap_new_from_names(clean, &fallback, XKB_KEYMAP_COMPILE_NO_FLAGS);
+            xkb_context_unref(clean);
+        }
     }
-    wlr_keyboard_set_keymap(keyboard->wlr, keymap);
-    xkb_keymap_unref(keymap);
-    xkb_context_unref(context);
+    if (keymap) {
+        if (keyboard->wlr->keymap != keymap) {
+            wlr_keyboard_set_keymap(keyboard->wlr, keymap);
+        }
+        xkb_keymap_unref(keymap);
+    } else {
+        wlr_log(WLR_ERROR, "Keyboard: failed to compile fallback XKB keymap, keeping current");
+    }
+    if (context) {
+        xkb_context_unref(context);
+    }
     // A new keymap starts unlocked: the seat's locks are put back.
     set_locks(keyboard);
 
@@ -384,7 +411,7 @@ static int show_super_hints(void *data)
     struct vela_server *server = input->server;
     struct vela_view *active = vela_views_focused(server);
     if (input->super_tap && !server->locked && !vela_focus_modal_layer(server) && !vela_input_shortcuts_inhibited(input)
-        && (!active || !active->fullscreen || active->tree->node.parent != server->layers.fullscreen)) {
+        && (!active || !active->fullscreen || !vela_view_covers_panels(active))) {
         input->super_hints_visible = vela_shell_send(server, "super-held");
     }
     return 0;
@@ -453,7 +480,7 @@ static void handle_key(struct wl_listener *listener, void *data)
     struct wlr_keyboard_key_event *event = data;
     uint32_t keycode = event->keycode + 8; // libinput -> xkb
     const xkb_keysym_t *syms = NULL;
-    int count = xkb_state_key_get_syms(keyboard->wlr->xkb_state, keycode, &syms);
+    int count = keyboard->wlr->xkb_state ? xkb_state_key_get_syms(keyboard->wlr->xkb_state, keycode, &syms) : 0;
     // The modifiers here are those held BEFORE this key.
     uint32_t mods = wlr_keyboard_get_modifiers(keyboard->wlr);
     bool pressed = event->state == WL_KEYBOARD_KEY_STATE_PRESSED;
@@ -480,8 +507,21 @@ static void handle_key(struct wl_listener *listener, void *data)
     // releasing Ctrl while an arrow is still down counts as a Ctrl tap.
     const bool sticky = vela_a11y_sticky_key(server->a11y, keyboard->wlr, syms, count, pressed);
 
-    // Move/Size owns new presses. Releases still belong to whoever took
-    // the press, even if the operation started or ended in between.
+    // Move/Size owns new presses, except high-priority bindings (Win+L, VT
+    // switch, media keys) which always remain reachable.
+    if (pressed && server->interaction->keyboard.view && keyboard->wlr->xkb_state) {
+        struct vela_press press;
+        vela_press_from_state(keyboard->wlr->xkb_state, keycode, &press);
+        bool repeats = false;
+        if (vela_bindings_handle_priority(server, &press, &repeats)) {
+            input->super_tap = false;
+            vela_input_hide_super_hints(input);
+            if (repeats) {
+                start_repeat(keyboard, event->keycode, &press);
+            }
+            return;
+        }
+    }
     if (vela_interact_keyboard(server, syms, count, mods, pressed) && pressed) {
         input->super_tap = false;
         vela_input_hide_super_hints(input);
@@ -575,6 +615,10 @@ static void handle_key(struct wl_listener *listener, void *data)
         }
         wlr_seat_set_keyboard(server->seat, keyboard->wlr);
         wlr_seat_keyboard_notify_key(server->seat, event->time_msec, event->keycode, event->state);
+        if (pressed && server->seat->keyboard_state.focused_client) {
+            server->interaction->last_key_serial = wl_display_get_serial(server->display);
+            server->interaction->last_key_client = server->seat->keyboard_state.focused_client;
+        }
     }
 }
 
@@ -617,10 +661,11 @@ struct vela_keyboard *vela_keyboard_create(struct vela_input *input, struct wlr_
 
 void vela_keyboard_destroy(struct vela_keyboard *keyboard)
 {
-    if (keyboard->input->super_keyboard == keyboard) {
-        keyboard->input->super_keyboard = NULL;
-        keyboard->input->super_tap = false;
-        vela_input_hide_super_hints(keyboard->input);
+    struct vela_input *input = keyboard->input;
+    if (input->super_keyboard == keyboard) {
+        input->super_keyboard = NULL;
+        input->super_tap = false;
+        vela_input_hide_super_hints(input);
     }
     wl_list_remove(&keyboard->modifiers.link);
     wl_list_remove(&keyboard->key.link);
@@ -628,6 +673,16 @@ void vela_keyboard_destroy(struct vela_keyboard *keyboard)
     wl_list_remove(&keyboard->link);
     if (keyboard->repeat) {
         wl_event_source_remove(keyboard->repeat);
+    }
+    struct wlr_seat *seat = input->server->seat;
+    // After the last keyboard the seat keeps its capability. Dropping it here
+    // would make the focused window inactive: panels would close, and the next
+    // keyboard's first key could be lost. No key repeats meanwhile, because
+    // wlroots releases the held ones first (wlr_keyboard_finish).
+    if (seat && (seat->keyboard_state.keyboard == keyboard->wlr || !seat->keyboard_state.keyboard)
+        && !wl_list_empty(&input->keyboards)) {
+        struct vela_keyboard *next = wl_container_of(input->keyboards.next, next, link);
+        wlr_seat_set_keyboard(seat, next->wlr);
     }
     free(keyboard->handled);
     free(keyboard);

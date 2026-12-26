@@ -42,6 +42,7 @@
 
 #if WLR_HAS_XWAYLAND
 
+#include <sys/uio.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_seat.h>
@@ -148,6 +149,116 @@ static void cancel_initial_state(struct vela_view *view)
     view->x11_initial_state_pending = false;
     view->x11_start_fullscreen = false;
     view->x11_start_maximized = false;
+}
+
+// Ask Xwayland's X-Resource extension (XResQueryClientIds, opcode 4) for the
+// peer PID recorded on the client's Unix socket (LOCAL_CLIENT_PID = 2), so
+// security checks do not trust client-writable _NET_WM_PID.
+static void request_client_pid(struct vela_view *view)
+{
+    struct vela_server *server = view->server;
+    if (!server->xwayland_xres_opcode || !server->xwayland_property_timer || view->x11_client_pid > 0
+        || view->x11_client_pid_pending) {
+        return;
+    }
+    xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(server->xwayland);
+    if (!connection || xcb_connection_has_error(connection)) {
+        return;
+    }
+    struct {
+        uint8_t major_opcode;
+        uint8_t minor_opcode;
+        uint16_t length;
+        uint32_t num_specs;
+        uint32_t client;
+        uint32_t mask;
+    } req_data = {
+        .major_opcode = server->xwayland_xres_opcode,
+        .minor_opcode = 4,
+        .length = 4,
+        .num_specs = 1,
+        .client = view->x11->window_id,
+        .mask = 2,
+    };
+    // xcb_send_request uses vector[-1] and vector[-2] internally.
+    struct iovec iov[3] = {
+        [2] = { .iov_base = &req_data, .iov_len = sizeof(req_data) },
+    };
+    static const xcb_protocol_request_t req = {
+        .count = 1,
+        .ext = NULL,
+        .opcode = 0,
+        .isvoid = 0,
+    };
+    unsigned int seq = xcb_send_request(connection, XCB_REQUEST_RAW | XCB_REQUEST_CHECKED, &iov[2], &req);
+    if (seq == 0) {
+        return;
+    }
+    view->x11_client_pid_cookie = seq;
+    view->x11_client_pid_pending = true;
+    xcb_flush(connection);
+    wl_event_source_timer_update(server->xwayland_property_timer, 1);
+}
+
+static void cancel_client_pid(struct vela_view *view)
+{
+    if (view->x11_client_pid_pending && view->server->xwayland) {
+        xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(view->server->xwayland);
+        if (connection) {
+            xcb_discard_reply(connection, view->x11_client_pid_cookie);
+        }
+    }
+    view->x11_client_pid_pending = false;
+    view->x11_pending_activate = false;
+}
+
+static bool poll_client_pid(struct vela_view *view, xcb_connection_t *connection)
+{
+    xcb_generic_reply_t *reply = NULL;
+    xcb_generic_error_t *error = NULL;
+    if (!xcb_poll_for_reply(connection, view->x11_client_pid_cookie, (void **)&reply, &error)) {
+        return true;
+    }
+    view->x11_client_pid_pending = false;
+    if (!error && reply) {
+        const uint8_t *bytes = (const uint8_t *)reply;
+        const size_t total = 32 + (size_t)reply->length * 4;
+        uint32_t num_ids = 0;
+        memcpy(&num_ids, bytes + 8, sizeof(num_ids));
+        size_t off = 32;
+        for (uint32_t i = 0; i < num_ids && off + 12 <= total; ++i) {
+            uint32_t mask = 0;
+            uint32_t value_len = 0;
+            memcpy(&mask, bytes + off + 4, sizeof(mask));
+            memcpy(&value_len, bytes + off + 8, sizeof(value_len));
+            off += 12;
+            if ((size_t)value_len > total - off) {
+                break;
+            }
+            size_t padded = ((size_t)value_len + 3u) & ~(size_t)3u;
+            if (padded > total - off) {
+                break;
+            }
+            if ((mask & 2u) && value_len >= sizeof(uint32_t)) {
+                uint32_t pid = 0;
+                memcpy(&pid, bytes + off, sizeof(pid));
+                if (pid > 1 && pid <= (uint32_t)INT32_MAX) {
+                    view->x11_client_pid = (pid_t)pid;
+                    break;
+                }
+            }
+            off += padded;
+        }
+    }
+    free(reply);
+    free(error);
+    if (view->x11_pending_activate) {
+        view->x11_pending_activate = false;
+        if (view->mapped) {
+            vela_activation_request_x11(view);
+        }
+    }
+    return false;
 }
 
 static void apply_initial_state(struct vela_view *view, const xcb_get_property_reply_t *reply)
@@ -284,6 +395,10 @@ static int poll_property_replies(void *data)
     wl_list_for_each (view, &server->views, link) {
         if (view->x11 && view->x11_initial_state_pending) {
             waiting |= poll_initial_state(view, connection);
+            polled = true;
+        }
+        if (view->x11 && view->x11_client_pid_pending) {
+            waiting |= poll_client_pid(view, connection);
             polled = true;
         }
         if (!view->x11 || !view->x11_wine_style_pending) {
@@ -482,12 +597,18 @@ static void unmanaged_place(struct unmanaged *menu)
 static void handle_unmanaged_map(struct wl_listener *listener, void *data)
 {
     struct unmanaged *menu = wl_container_of(listener, menu, map);
+    struct vela_server *server = menu->server;
     unmanaged_place(menu);
     unmanaged_restack(menu);
     vela_node_set_enabled(&menu->tree->node, true);
-    // BELOW backdrops must not steal keyboard focus from the game.
-    if (!menu->x11->below && wlr_xwayland_surface_override_redirect_wants_focus(menu->x11)) {
-        vela_input_keyboard_enter(menu->server->input, menu->x11->surface);
+    // BELOW backdrops must not steal keyboard focus from the game, and an X11
+    // override-redirect window must never take focus while locked, over a
+    // modal layer or system prompt, or from a non-XWayland client.
+    struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
+    if (!menu->x11->below && !server->locked && !vela_focus_modal_layer(server) && !vela_views_system_prompt(server)
+        && focused && wlr_xwayland_surface_try_from_wlr_surface(focused)
+        && wlr_xwayland_surface_override_redirect_wants_focus(menu->x11)) {
+        vela_input_keyboard_enter(server->input, menu->x11->surface);
     }
 }
 
@@ -671,6 +792,7 @@ static void handle_map_request(struct wl_listener *listener, void *data)
     // withdrawn), and the read must get the states the client set before
     // mapping. Both requests go out on the same connection, in order.
     request_initial_state(view);
+    request_client_pid(view);
     // Vela shows every window that maps, but wlroots keeps the X11
     // minimized flag across an unmap: MapNotify would then advertise
     // Iconic for a window shown again. Clear it while the window is still
@@ -690,6 +812,14 @@ static void handle_map(struct wl_listener *listener, void *data)
             wl_event_source_timer_update(view->server->xwayland_property_timer, 1);
         }
         wake_window_manager(view->server);
+    }
+    if (view->x11_client_pid_pending && connection) {
+        if (poll_client_pid(view, connection)) {
+            wl_event_source_timer_update(view->server->xwayland_property_timer, 1);
+        }
+        wake_window_manager(view->server);
+    } else if (view->x11_client_pid == 0) {
+        request_client_pid(view);
     }
     // It opens on the output under the cursor (vela_view_mapped), in its
     // pixels.
@@ -719,6 +849,7 @@ static void handle_unmap(struct wl_listener *listener, void *data)
     struct vela_view *view = wl_container_of(listener, view, unmap);
     cancel_wine_style(view);
     cancel_initial_state(view);
+    cancel_client_pid(view);
     vela_view_unmapped(view);
 }
 
@@ -758,8 +889,12 @@ static void handle_dissociate(struct wl_listener *listener, void *data)
 static void handle_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, destroy);
+    // Clear x11->data before freeing the view: wlroots emits destroy before
+    // detaching children one by one, and each child's set_parent walks views.
+    view->x11->data = NULL;
     cancel_wine_style(view);
     cancel_initial_state(view);
+    cancel_client_pid(view);
     vela_view_destroy(view);
 }
 
@@ -813,6 +948,7 @@ static void handle_request_configure(struct wl_listener *listener, void *data)
         width = fitted.width;
         height = fitted.height - bar;
     }
+    vela_view_finish_open_animation(view);
     vela_node_set_position(&view->tree->node, lx, ly);
     view->x11_width = width;
     view->x11_height = height;
@@ -820,6 +956,9 @@ static void handle_request_configure(struct wl_listener *listener, void *data)
         view->x11_density = d;
         vela_surface_set_density(view->x11->surface, d);
     }
+    // Always reply to ConfigureRequest (ICCCM 4.1.5), even if geometry did not
+    // change after clamping.
+    view->x11_sent = (struct wlr_box) { 0 };
     vela_view_sync_x11(view);
     // Moved to another output at the same size: no commit tells the taskbar.
     vela_view_update_taskbar_output(view);
@@ -914,6 +1053,18 @@ static void handle_set_hints(struct wl_listener *listener, void *data)
 static void handle_request_activate(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, request_activate);
+    if (view->x11_client_pid_pending && view->server->xwayland) {
+        xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(view->server->xwayland);
+        if (connection && !xcb_connection_has_error(connection)) {
+            bool still_pending = poll_client_pid(view, connection);
+            wake_window_manager(view->server);
+            if (still_pending && view->x11_client_pid == 0) {
+                view->x11_pending_activate = true;
+                wl_event_source_timer_update(view->server->xwayland_property_timer, 1);
+                return;
+            }
+        }
+    }
     vela_activation_request_x11(view);
 }
 
@@ -979,6 +1130,7 @@ static void handle_set_override_redirect(struct wl_listener *listener, void *dat
     bool mapped = view->mapped;
     cancel_wine_style(view);
     cancel_initial_state(view);
+    cancel_client_pid(view);
     if (mapped) {
         // The underlying Wayland surface is still live. Closing snapshots
         // would leave a fading ghost over its replacement unmanaged surface.
@@ -1018,6 +1170,7 @@ static struct vela_view *view_create(struct vela_server *server, struct wlr_xway
     vela_listen(&x11->events.set_title, &view->set_title, handle_set_title);
     vela_listen(&x11->events.set_decorations, &view->set_decorations, handle_set_decorations);
     vela_listen(&x11->events.set_class, &view->set_app_id, handle_set_class);
+    vela_view_sync_metadata(view);
     vela_listen(&x11->events.set_parent, &view->set_parent, handle_set_parent);
     vela_listen(&x11->events.request_below, &view->request_below, handle_request_below);
     vela_listen(&x11->events.request_skip_taskbar, &view->request_skip_taskbar, handle_request_skip_taskbar);
@@ -1146,6 +1299,14 @@ static void handle_ready(struct wl_listener *listener, void *data)
         server->xwayland_state_atoms[i] = atom ? atom->atom : XCB_ATOM_NONE;
         free(atom);
     }
+    server->xwayland_xres_opcode = 0;
+    static const char xres_name[] = "X-Resource";
+    xcb_query_extension_reply_t *xres =
+        xcb_query_extension_reply(connection, xcb_query_extension(connection, sizeof(xres_name) - 1, xres_name), NULL);
+    if (xres && xres->present) {
+        server->xwayland_xres_opcode = xres->major_opcode;
+    }
+    free(xres);
     wake_window_manager(server);
     wlr_log(WLR_INFO, "Xwayland ready on DISPLAY=%s", server->xwayland->display_name);
 }

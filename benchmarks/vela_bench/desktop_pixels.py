@@ -5,6 +5,7 @@ import re
 from . import BenchError
 from .pixels import png_rgb
 
+LEGACY_DETECTOR = 'native-marker-grid-from-original-png-v1'
 DETECTOR = 'native-marker-grid-from-original-png-v2'
 
 
@@ -25,7 +26,7 @@ def _close(value, color):
     return all(abs(a - b) <= 20 for a, b in zip(value, color))
 
 
-def _frame(pixel, width, x, y):
+def _frame(pixel, width, x, y, legacy):
     for stride in (17, 8):
         tail = x + 48 + 32 * stride
         if (tail + 16 > width or not _close(pixel(tail - 16, y), (32, 64, 224))
@@ -41,28 +42,42 @@ def _frame(pixel, width, x, y):
                     break
             else:
                 return frame
+        if legacy:
+            # v1 committed to the first stride with a matching top footer.
+            break
     return None
 
 
-def _rectangles(rgb, width, height, pixel, found):
+def _exact_grips(rgb, color):
+    # Reproduce v1's three-byte advance even after an unaligned match.
+    needle = bytes(color)
+    offset = 0
+    while (at := rgb.find(needle, offset)) >= 0:
+        yield at
+        offset = at + 3
+
+
+def _rectangles(rgb, width, height, pixel, found, legacy):
     rectangles = {}
     for identity, color, pattern in _GRIPS:
         headers = [m for m in found if m['frame'] == identity]
         if len(headers) != 1:
             continue
         header = headers[0]
-        offsets = (m.start() for m in pattern.finditer(rgb))
+        # Match sceneRectangles() in vela-bench-desktop. v1 instead searched
+        # the entire image for an exact match, including impossible corners.
+        offsets = _exact_grips(rgb, color) if legacy else (m.start() for m in pattern.finditer(rgb))
 
         def matches(x, y):
             sample = pixel(x, y)
-            return _close(sample, color)
+            return sample == color if legacy else _close(sample, color)
 
         grip = None
         for offset in offsets:
             if offset % 3:
                 continue
             y, x = divmod(offset // 3, width)
-            if (x < header['x'] or y < header['y'] + 32):
+            if not legacy and (x < header['x'] or y < header['y'] + 32):
                 continue
             if (x + 16 > width or y + 16 > height or matches(x - 1, y) or matches(x, y - 1)
                     or not all(matches(x + dx, y + dy) for dx, dy in ((15, 0), (0, 15), (15, 15), (8, 8)))):
@@ -78,7 +93,11 @@ def _rectangles(rgb, width, height, pixel, found):
     return rectangles
 
 
-def evidence(path, *, raw=None, row_cache=None):
+def evidence(path, *, raw=None, row_cache=None, detector=DETECTOR):
+    """Use one declared detector for the entire capture, never retry another."""
+    if detector not in (DETECTOR, LEGACY_DETECTOR):
+        raise BenchError('Unknown desktop pixel detector')
+    legacy = detector == LEGACY_DETECTOR
     width, height, rgb = png_rgb(path, raw=raw, row_cache=row_cache)
 
     def pixel(x, y):
@@ -98,7 +117,7 @@ def evidence(path, *, raw=None, row_cache=None):
                 or not _close(pixel(x + 31, y), (32, 208, 32)) or y and _close(pixel(x, y - 1), (208, 32, 208))
                 or not _close(pixel(x, y + 31), (208, 32, 208))):
             continue
-        frame = _frame(pixel, width, x, y)
+        frame = _frame(pixel, width, x, y, legacy)
         if frame is not None:
             found.append({'x': x, 'y': y, 'frame': frame, 'marker': 'vela-frame-id-v2'})
             if len(found) > 16:
@@ -109,4 +128,4 @@ def evidence(path, *, raw=None, row_cache=None):
             r, g, b = pixel((2*x+1)*width//64, (2*y+1)*height//36)
             tiles.append((r << 16) | (g << 8) | b)
     return {'width': width, 'height': height, 'tiles': tiles, 'markers': found,
-            'rectangles': _rectangles(rgb, width, height, pixel, found)}
+            'rectangles': _rectangles(rgb, width, height, pixel, found, legacy)}

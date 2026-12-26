@@ -5,6 +5,7 @@
 
 #include "defaults.h"
 #include "iconprovider.h"
+#include "dates.h"
 #include "language.h"
 #include "mica.h"
 #include "scheme.h"
@@ -83,10 +84,7 @@ Appearance::Appearance(QObject* parent, Mode mode)
 {
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(100);
-    connect(&m_debounce, &QTimer::timeout, this, [this] {
-        watch();
-        reload();
-    });
+    connect(&m_debounce, &QTimer::timeout, this, &Appearance::watchAndReload);
     reload();
 }
 
@@ -149,6 +147,13 @@ void Appearance::watch()
         connect(&m_watcher, &QFileSystemWatcher::fileChanged, &m_debounce, qOverload<>(&QTimer::start));
         connect(&m_watcher, &QFileSystemWatcher::directoryChanged, &m_debounce, qOverload<>(&QTimer::start));
     }
+}
+
+void Appearance::watchAndReload()
+{
+    // In this order: a change between the two is read or announced.
+    watch();
+    reload();
 }
 
 QStringList Appearance::chosenStyles() const
@@ -241,6 +246,8 @@ void Appearance::reload()
     applySystemFont();
     QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
     shell.sync();
+    // Dates follow the same file and the language, in vela.conf.
+    vela::dates::Dates::instance()->refresh(shell);
     // Apart from the look: it changes nothing else.
     QStringList hidden = shell.value(QStringLiteral("menus/hidden")).toStringList();
     hidden.removeAll(QString());

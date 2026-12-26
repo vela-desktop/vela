@@ -1288,6 +1288,30 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>12 ore (%1)</translation>
     </message>
     <message>
+        <source>Date format</source>
+        <translation>Formato della data</translation>
+    </message>
+    <message>
+        <source>Everywhere in Vela</source>
+        <translation>Ovunque in Vela</translation>
+    </message>
+    <message>
+        <source>From the language (%1)</source>
+        <translation>Dalla lingua (%1)</translation>
+    </message>
+    <message>
+        <source>Day, month, year (%1)</source>
+        <translation>Giorno, mese, anno (%1)</translation>
+    </message>
+    <message>
+        <source>Month, day, year (%1)</source>
+        <translation>Mese, giorno, anno (%1)</translation>
+    </message>
+    <message>
+        <source>Year, month, day (%1)</source>
+        <translation>Anno, mese, giorno (%1)</translation>
+    </message>
+    <message>
         <source>Related settings</source>
         <translation>Impostazioni correlate</translation>
     </message>
@@ -3475,6 +3499,14 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>orologio 24 ore 12 ore am pm formato ora ore</translation>
     </message>
     <message>
+        <source>Date format</source>
+        <translation>Formato della data</translation>
+    </message>
+    <message>
+        <source>calendar day month year order american european iso region</source>
+        <translation>calendario giorno mese anno ordine americano europeo iso regione</translation>
+    </message>
+    <message>
         <source>Language</source>
         <translation>Lingua</translation>
     </message>
@@ -4476,6 +4508,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Aggiornamenti</translation>
     </message>
     <message>
+        <source>Managed by your system</source>
+        <translation>Gestiti dal sistema</translation>
+    </message>
+    <message>
         <source>Check for updates, what&apos;s new, update channel</source>
         <translation>Controlla aggiornamenti, novità, canale di aggiornamento</translation>
     </message>
@@ -5214,6 +5250,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Ultimo controllo: %1, %2</translation>
     </message>
     <message>
+        <source>Your system manages Vela&apos;s updates</source>
+        <translation>Il sistema gestisce gli aggiornamenti di Vela</translation>
+    </message>
+    <message>
         <source>The update service isn&apos;t running</source>
         <translation>Il servizio di aggiornamento non è attivo</translation>
     </message>
@@ -5256,6 +5296,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Updates haven&apos;t been checked yet</source>
         <translation>Gli aggiornamenti non sono ancora stati controllati</translation>
+    </message>
+    <message>
+        <source>Vela is updated together with the rest of the system.</source>
+        <translation>Vela si aggiorna insieme al resto del sistema.</translation>
     </message>
     <message>
         <source>Vela can&apos;t check for updates or install them until it starts again.</source>

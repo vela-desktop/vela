@@ -34,6 +34,7 @@ struct vela_surface_state {
     // presentation come from it. NULL: the surface is covered or hidden and
     // the app may stop drawing.
     struct wlr_output *pacing;
+    int last_width, last_height; // detect size changes that cross onto another output
     // Surface coordinates per logical unit: 1, except for X11 windows, whose
     // coordinates are pixels of their output (xwayland.c, §3.9).
     double density;

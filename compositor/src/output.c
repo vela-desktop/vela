@@ -77,9 +77,74 @@ static struct wlr_output_mode *find_mode(struct wlr_output *output, int width, i
     return best;
 }
 
+static bool valid_scale(float scale)
+{
+    return isfinite(scale) && scale >= 0.25f && scale <= 16.0f;
+}
+
 void vela_output_key(const struct wlr_output *output, char *out, size_t size)
 {
     vela_output_key_format(out, size, output->make, output->model, output->serial, output->name);
+}
+
+void vela_output_unique_key(struct vela_server *server, const struct wlr_output *output, char *out, size_t size)
+{
+    char base[256];
+    vela_output_key(output, base, sizeof(base));
+    bool duplicate = false;
+    struct vela_output *other;
+    wl_list_for_each(other, &server->outputs, link)
+    {
+        if (other->wlr == output) {
+            continue;
+        }
+        char other_key[256];
+        vela_output_key(other->wlr, other_key, sizeof(other_key));
+        if (strcmp(base, other_key) == 0) {
+            duplicate = true;
+            break;
+        }
+    }
+    if (duplicate && output->name && output->name[0]) {
+        snprintf(out, size, "%s (%s)", base, output->name);
+    } else {
+        snprintf(out, size, "%s", base);
+    }
+}
+
+static bool commit_fallback_mode(struct wlr_output *wlr, struct wlr_output_mode *skip)
+{
+    struct wlr_output_mode *preferred = wlr_output_preferred_mode(wlr);
+    if (preferred && preferred != skip) {
+        struct wlr_output_state state;
+        wlr_output_state_init(&state);
+        wlr_output_state_set_enabled(&state, true);
+        wlr_output_state_set_mode(&state, preferred);
+        wlr_output_state_set_scale(&state, 1.0f);
+        bool ok = wlr_output_commit_state(wlr, &state);
+        wlr_output_state_finish(&state);
+        if (ok) {
+            return true;
+        }
+    }
+    struct wlr_output_mode *mode;
+    wl_list_for_each(mode, &wlr->modes, link)
+    {
+        if ((skip && mode == skip) || (preferred && mode == preferred)) {
+            continue;
+        }
+        struct wlr_output_state state;
+        wlr_output_state_init(&state);
+        wlr_output_state_set_enabled(&state, true);
+        wlr_output_state_set_mode(&state, mode);
+        wlr_output_state_set_scale(&state, 1.0f);
+        bool ok = wlr_output_commit_state(wlr, &state);
+        wlr_output_state_finish(&state);
+        if (ok) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // The initial state: what the user chose last time for this monitor (only in
@@ -118,9 +183,9 @@ static void initial_state(
         wlr_output_state_set_transform(state, (enum wl_output_transform)saved->transform);
     }
     float requested = vela_requested_scale(getenv("VELA_SCALE"), wlr->name);
-    if (requested > 0.0f) {
+    if (valid_scale(requested)) {
         wlr_output_state_set_scale(state, requested);
-    } else if (saved && saved->scale > 0.0f) {
+    } else if (saved && valid_scale(saved->scale)) {
         wlr_output_state_set_scale(state, saved->scale);
     } else if (state->committed & WLR_OUTPUT_STATE_MODE) {
         bool fixed = state->mode_type == WLR_OUTPUT_STATE_MODE_FIXED;
@@ -198,15 +263,24 @@ void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
     // what wlroots does (cursor, captures).
     wlr_output_init_render(wlr, server->allocator, server->wlr_renderer);
 
-    char key[256];
-    vela_output_key(wlr, key, sizeof(key));
+    char base_key[256];
+    char disambiguated_key[320];
+    vela_output_key(wlr, base_key, sizeof(base_key));
+    snprintf(disambiguated_key, sizeof(disambiguated_key), "%s (%s)", base_key, wlr->name);
     struct vela_saved_output saved_output;
-    const struct vela_saved_output *saved
-        = server->session && vela_output_config_load(key, &saved_output) ? &saved_output : NULL;
+    const struct vela_saved_output *saved = NULL;
+    if (server->session) {
+        if (vela_output_config_load(disambiguated_key, &saved_output)
+            || vela_output_config_load(base_key, &saved_output)) {
+            saved = &saved_output;
+        }
+    }
     bool enabled = !saved || saved->enabled;
     struct wlr_output_state state;
     wlr_output_state_init(&state);
     initial_state(output, saved, &state);
+    struct wlr_output_mode *tried_mode =
+        (state.committed & WLR_OUTPUT_STATE_MODE) && state.mode_type == WLR_OUTPUT_STATE_MODE_FIXED ? state.mode : NULL;
     // The frame cycle turns VRR on and off (vrr_state).
     if (vela_env_one("VELA_DEBUG_DMABUF")) {
         wlr_log(WLR_INFO, "DMABUF trace: before initial wlr_output_commit_state output=%s committed=0x%x enabled=%d",
@@ -218,6 +292,32 @@ void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
             wlr->name, initial_ok, wlr->width, wlr->height);
     }
     wlr_output_state_finish(&state);
+    if (enabled && !initial_ok) {
+        wlr_log(WLR_ERROR, "Output %s: initial modeset failed, trying fallback modes", wlr->name);
+        initial_ok = commit_fallback_mode(wlr, tried_mode);
+        if (!initial_ok) {
+            output->initial_failed = true;
+            enabled = false;
+            // Remember a non-overlapping default position so a subsequent
+            // enable without explicit coordinates (e.g. wlr-randr --on) lands
+            // beside existing outputs instead of overlapping at (0, 0).
+            if (!output->has_last_position) {
+                int right = 0;
+                struct vela_output *existing;
+                wl_list_for_each(existing, &server->outputs, link)
+                {
+                    struct wlr_box ebox = vela_output_box(existing);
+                    if (!wlr_box_empty(&ebox) && ebox.x + ebox.width > right) {
+                        right = ebox.x + ebox.width;
+                    }
+                }
+                output->has_last_position = true;
+                output->last_x = right;
+                output->last_y = 0;
+            }
+            wlr_log(WLR_ERROR, "Output %s: no fallback mode succeeded", wlr->name);
+        }
+    }
     // The commit listener isn't there yet for this first commit.
     if (output->drm_connector) {
         vela_cursor_plane_committed(
@@ -226,7 +326,7 @@ void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
     if (enabled) {
         wlr_log(WLR_INFO, "Output %s: %dx%d @ %.2f Hz, scale %.2f%s", wlr->name, wlr->width, wlr->height,
             wlr->refresh / 1000.0, wlr->scale, saved ? " (as saved)" : "");
-    } else {
+    } else if (!output->initial_failed) {
         wlr_log(WLR_INFO, "Output %s: off, as saved", wlr->name);
     }
 
@@ -300,6 +400,11 @@ static void handle_output_commit(struct wl_listener *listener, void *data)
     if (!output->wlr->enabled && (event->state->committed & WLR_OUTPUT_STATE_ENABLED)) {
         // A blanked output counts as black for an in-flight screen lock.
         vela_server_output_rendered(output->server, output);
+        // Any non-DPMS disable (commit_head, request_state, backend) drops
+        // cached frame elements so disabled outputs never retain stale state.
+        if (output->powered && output->frame) {
+            vela_output_frame_disable(output->frame);
+        }
     }
     if (output->drm_connector) {
         vela_cursor_plane_committed(&output->cursor_plane, output->wlr, output->server->cursor_allocator,
@@ -331,6 +436,9 @@ static void handle_destroy(struct wl_listener *listener, void *data)
     }
     if (output->idle_frame) {
         wl_event_source_remove(output->idle_frame);
+    }
+    if (output->retry_timer) {
+        wl_event_source_remove(output->retry_timer);
     }
     if (output->latch_source) {
         wl_event_source_remove(output->latch_source);
@@ -411,6 +519,45 @@ bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state
     return ok;
 }
 
+bool vela_output_enable_fallback(struct vela_output *output)
+{
+    struct wlr_output *wlr = output->wlr;
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_enabled(&state, true);
+    struct wlr_output_mode *mode = output->startup_mode ? output->startup_mode : pick_mode(wlr);
+    if (mode) {
+        wlr_output_state_set_mode(&state, mode);
+    } else if (output->custom_before_off[0] > 0) {
+        wlr_output_state_set_custom_mode(
+            &state, output->custom_before_off[0], output->custom_before_off[1], output->custom_before_off[2]);
+    }
+    wlr_output_layout_add_auto(output->server->output_layout, wlr);
+    bool ok = vela_output_commit_mode(output, &state);
+    wlr_output_state_finish(&state);
+    if (!ok) {
+        ok = commit_fallback_mode(wlr, mode);
+        if (ok) {
+            vela_frame_clock_set_mode_refresh(&output->clock, wlr->refresh);
+            vela_output_frame_retry_night_light(output->frame);
+            vela_output_schedule_frame(output);
+        }
+    }
+    if (!ok) {
+        wlr_output_layout_remove(output->server->output_layout, wlr);
+        return false;
+    }
+    output->powered = true;
+    output->initial_failed = false;
+    output->lid_saved.enabled = false;
+    output->usable = vela_output_box(output);
+    vela_output_arrange_layers(output);
+    vela_output_manager_update(output->server);
+    vela_scene_changed(output->server->scene);
+    wlr_log(WLR_INFO, "Output %s: re-enabled as fallback (no other active output)", wlr->name);
+    return true;
+}
+
 void vela_output_set_powered(struct vela_output *output, bool on)
 {
     if (on == output->powered || !wlr_output_layout_get(output->server->output_layout, output->wlr)) {
@@ -425,10 +572,15 @@ void vela_output_set_powered(struct vela_output *output, bool on)
         output->custom_before_off[0] = wlr->width;
         output->custom_before_off[1] = wlr->height;
         output->custom_before_off[2] = wlr->refresh;
+        // Mark powered=false before committing so handle_output_commit
+        // recognizes this as a DPMS power-off instead of an external disable.
+        output->powered = false;
         wlr_output_state_set_enabled(&state, false);
         ok = wlr_output_commit_state(wlr, &state);
         if (ok) {
             vela_output_frame_external_commit(output->frame);
+        } else {
+            output->powered = true;
         }
     } else {
         wlr_output_state_set_enabled(&state, true);
@@ -439,6 +591,18 @@ void vela_output_set_powered(struct vela_output *output, bool on)
                 output->custom_before_off[2]);
         }
         ok = vela_output_commit_mode(output, &state);
+        if (!ok) {
+            // Fall back to pick_mode / preferred mode if mode_before_off fails.
+            struct wlr_output_mode *fallback = pick_mode(wlr);
+            if (fallback && fallback != output->mode_before_off) {
+                struct wlr_output_state retry;
+                wlr_output_state_init(&retry);
+                wlr_output_state_set_enabled(&retry, true);
+                wlr_output_state_set_mode(&retry, fallback);
+                ok = vela_output_commit_mode(output, &retry);
+                wlr_output_state_finish(&retry);
+            }
+        }
     }
     wlr_output_state_finish(&state);
     if (!ok) {
@@ -551,7 +715,7 @@ static void on_frame_event(struct vela_output *output)
     int64_t from = animations_only && output->empty_until > now ? output->empty_until : now;
     output->plan = vela_frame_clock_plan(&output->clock, from, output->latching);
     output->planned = true;
-    if (output->plan.start - now > 50000) {
+    if (output->latch_fd >= 0 && output->plan.start - now > 50000) {
         arm_latch(output, output->plan.start);
         return;
     }
@@ -564,6 +728,9 @@ static void on_frame_event(struct vela_output *output)
 // doesn't flicker on monitors that do); "always"; "no".
 static bool vrr_state(struct vela_output *output, struct wlr_output_state *state)
 {
+    if (!output->wlr->enabled) {
+        return false;
+    }
     struct vela_server *server = output->server;
     bool wanted = server->vrr_mode == 2 || (server->vrr_mode == 1 && vela_views_fullscreen_on(server, output));
     bool enabled = output->wlr->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
@@ -610,6 +777,15 @@ static void log_stats(struct vela_output *output, int64_t now)
     output->breakdown_count = 0;
 }
 
+static int handle_commit_retry(void *data)
+{
+    struct vela_output *output = data;
+    if (output->wlr->enabled && output->powered) {
+        vela_output_schedule_frame(output);
+    }
+    return 0;
+}
+
 static void on_frame(struct vela_output *output)
 {
     // A page flip still in progress (such as after a mode change): its "frame"
@@ -644,8 +820,21 @@ static void on_frame(struct vela_output *output)
     output->empty_until = rendered ? 0 : plan.deadline;
     if (!rendered && (output->frame_requested || output->animation_requested)) {
         request_frame(output); // nothing delivered: no vblank will ask
+    } else if (!rendered && output->frame->commit_failed && output->wlr->enabled && output->powered
+        && output->commit_retries < 5) {
+        if (!output->retry_timer) {
+            output->retry_timer = wl_event_loop_add_timer(output->server->loop, handle_commit_retry, output);
+        }
+        if (output->retry_timer) {
+            ++output->commit_retries;
+            wl_event_source_timer_update(output->retry_timer, 100);
+        }
     }
     if (rendered) {
+        output->commit_retries = 0;
+        if (output->retry_timer) {
+            wl_event_source_timer_update(output->retry_timer, 0);
+        }
         // A frame that hit a failed region operation may show stale pixels:
         // the lock waits for the whole redraw that follows it.
         if (vela_output_frame_safe(output->frame)) {
@@ -671,9 +860,11 @@ static void on_frame(struct vela_output *output)
         }
     }
 
-    struct timespec when;
-    clock_gettime(CLOCK_MONOTONIC, &when);
-    vela_output_frame_send_frame_done(output->frame, &when);
+    if (output->wlr->enabled) {
+        struct timespec when;
+        clock_gettime(CLOCK_MONOTONIC, &when);
+        vela_output_frame_send_frame_done(output->frame, &when);
+    }
     log_stats(output, now);
 }
 

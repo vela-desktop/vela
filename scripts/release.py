@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Maintainer commands for Beta releases (docs/release-automation.md).
 
+  backports       preview the current Beta's queue; --sync updates its draft
   prepare 0.2.1   open the pull request that sets VELA_VERSION=0.2.1 in
                   packaging/versions.conf (and project(VERSION)) and turns
                   "Unreleased" into the 0.2.1 CHANGELOG section
@@ -466,6 +467,8 @@ def main(argv=None):
     parser.add_argument("--remote", default="origin", help="git remote of the repository (default: origin)")
     parser.add_argument("--repo", default="vela-desktop/vela", help="GitHub repository (default: vela-desktop/vela)")
     commands = parser.add_subparsers(dest="command", required=True)
+    p = commands.add_parser("backports", help="report labelled fixes for the latest published Beta")
+    p.add_argument("--sync", action="store_true", help="publish clean picks to the draft backport PR")
     commands.add_parser("prepare", help="open the version bump pull request").add_argument("version")
     p = commands.add_parser("rehearse", help="push rehearsal/v<version> and start the GPU suites")
     p.add_argument("version")
@@ -478,6 +481,23 @@ def main(argv=None):
     commands.add_parser("clean", help="delete the rehearsal draft release and tag").add_argument("version")
     commands.add_parser("finish", help="pull requests after v<version> is published").add_argument("version")
     args = parser.parse_args(argv)
+    if args.command == "backports":
+        # Isolated Python (-I) omits the script directory from sys.path.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        try:
+            import backports
+            backports.reconcile(args.repo, args.remote, args.sync, project_version)
+            return 0
+        except subprocess.CalledProcessError as error:
+            reason = error.stderr or error.stdout or str(error.returncode)
+            if isinstance(reason, bytes):
+                reason = reason.decode(errors="replace")
+            print(f"release.py: {error.cmd[0]} failed: {reason.strip()}", file=sys.stderr)
+        except (ReleaseError, RuntimeError, KeyError, ValueError, OSError) as error:
+            print(f"release.py: {error}", file=sys.stderr)
+        finally:
+            sys.path.pop(0)
+        return 1
     try:
         parse_version(args.version)
         if args.command == "prepare":

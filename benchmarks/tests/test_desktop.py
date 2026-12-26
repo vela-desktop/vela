@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 import copy
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import tempfile
 import unittest
@@ -168,8 +168,10 @@ class DesktopObservation(unittest.TestCase):
                                                       run_id=plan['run_id'], files=files))
             return read_export(output)
 
-        self.assertEqual(reopen()['plan'], plan)
-        old = dict(desktop.SPEC, version='p3-desktop-observation-v3')
+        for revision, spec in desktop.SPECS.items():
+            with self.subTest(revision=revision):
+                self.assertEqual(reopen(spec)['plan'], plan)
+        old = desktop.SPEC_V6
         for changes in (dict(workload=old['version'], measurement_spec=old), dict(workload=old['version']),
                         dict(measurement_spec=old), dict(schedule_revision=old['version']),
                         dict(measurement_executed=False), dict(spec={'version': 'unknown'})):
@@ -452,7 +454,8 @@ class DesktopObservation(unittest.TestCase):
             self.assertEqual(main(['observe','--yes']),0)
         self.assertEqual(run.call_args.args[1],['vela'])
 
-    def test_complete_launcher_audit_requires_launch_receipt_content_and_return_to_baseline(self):
+    @contextmanager
+    def launcher_archive(self):
         import hashlib
         from vela_bench.desktop_base import LAUNCHED, VERSION
         with tempfile.TemporaryDirectory() as tmp, patch('vela_bench.desktop_pixels.evidence') as decoded:
@@ -480,7 +483,7 @@ class DesktopObservation(unittest.TestCase):
                 for i,row in enumerate(rows):
                     for key in ('begin_monotonic_ns','end_monotonic_ns'):
                         row[key]+=sequence*2_000_000_000
-                    image=b'fixture png '+bytes([i])
+                    image=b'fixture png '+bytes([sequence,i])
                     filename=f'vela-desktop-{name}-{i:02d}.png'
                     (directory/filename).write_bytes(image)
                     row.update(image_file=filename,image_sha256=hashlib.sha256(image).hexdigest())
@@ -497,6 +500,31 @@ class DesktopObservation(unittest.TestCase):
             profile={'mode':{'width':1280,'height':720}}
             originals={row['image_file']:copy.deepcopy(row) for action in sample['actions'] for row in action['captures']}
             decoded.side_effect=lambda path, **kwargs:originals[path.name]
+            with patch.object(desktop, 'evidence', decoded):
+                yield directory, profile, sample
+
+    def test_v1_launcher_replay_requires_original_response_bounds_without_stable_intervals(self):
+        from vela_bench.desktop_base import LEGACY_SPEC
+        with self.launcher_archive() as (directory, profile, sample):
+            sample.update(method=LEGACY_SPEC['version'], spec=LEGACY_SPEC)
+            # Freeze the v1 writer's metrics independently of the current auditor.
+            for action in sample['actions']:
+                metrics = dict(scope='coarse-output-state-only', optical_latency=False, fine_grained_motion=False,
+                               capture_count=12, maximum_capture_gap_ms=110.0)
+                if action['kind'] == 'launcher-open':
+                    metrics.update(changed_tiles=20, first_observed_response_lower_ms=0,
+                                   first_observed_response_upper_ms=99.0)
+                action['metrics'] = metrics
+            path = directory / 'vela-desktop.json'
+            atomic_json(path, sample)
+            self.assertEqual(desktop.audit_observation(directory, 'vela', profile, 'responsiveness'), sample)
+            del sample['actions'][0]['metrics']['first_observed_response_upper_ms']
+            atomic_json(path, sample)
+            with self.assertRaisesRegex(BenchError, 'metrics differ'):
+                desktop.audit_observation(directory, 'vela', profile, 'responsiveness')
+
+    def test_complete_launcher_audit_requires_launch_receipt_content_and_return_to_baseline(self):
+        with self.launcher_archive() as (directory, profile, sample):
             path=directory/'vela-desktop.json'
             atomic_json(path,sample)
             self.assertEqual(audit_base_observation(directory,'vela',profile,'responsiveness',uid=1001),sample)
@@ -718,6 +746,22 @@ class ObservationCampaign(unittest.TestCase):
     def test_old_workspace_adapter_is_refused_before_takeover(self):
         self.capabilities['vela-bench-desktop'] = '--workspace TARGET state|create|remove ID'
         with self.assertRaisesRegex(BenchError, 'workspace'):
+            self.run_campaign()
+        self.assertEqual(self.calls, [])
+
+    def test_motion_suite_requires_both_workspace_backends_before_takeover(self):
+        from vela_bench.campaign import require_selection_instruments
+        selection = {'kind': 'execution-campaign', 'case': 'suite', 'execution': {'phases': ['motion']}}
+        for backend in ('vela', 'plasma'):
+            self.capabilities['vela-bench-desktop'] = f'--idle-inhibit --workspace {backend} state'
+            with self.subTest(backend=backend), self.assertRaisesRegex(BenchError, 'workspace'):
+                require_selection_instruments(self.host, self.layout, self.setup, self.context, selection)
+        self.capabilities['vela-bench-desktop'] = '--idle-inhibit --workspace vela state | --workspace plasma state'
+        require_selection_instruments(self.host, self.layout, self.setup, self.context, selection)
+
+    def test_observation_requires_calibration_instruments_before_takeover(self):
+        del self.setup['files'][str(self.layout.helper.parent / 'vela-screen-dump')]
+        with self.assertRaisesRegex(BenchError, 'P0 instruments'):
             self.run_campaign()
         self.assertEqual(self.calls, [])
 

@@ -32,6 +32,9 @@ add_library(vela-settings-catalog STATIC src/settingscatalog.cpp src/settingscat
 target_include_directories(vela-settings-catalog PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(vela-settings-catalog PRIVATE -Wall -Wextra)
 target_link_libraries(vela-settings-catalog PUBLIC Qt6::Core)
+if(NOT VELA_BUILD_UPDATER)
+    target_compile_definitions(vela-settings-catalog PRIVATE VELA_UPDATES_MANAGED_BY_SYSTEM)
+endif()
 
 # Explicit Qt Quick text policy, independent from the Vela.Controls module.
 add_library(vela-rendering STATIC src/renderingpolicy.cpp)
@@ -62,6 +65,15 @@ pkg_get_variable(CONTROLS_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
 
 qt_standard_project_setup(REQUIRES 6.5)
+
+# How every program writes dates (dates.h), Qt Core only: the lock screen
+# has no QML.
+add_library(vela-dates STATIC src/dates.cpp src/dates.h)
+target_include_directories(vela-dates PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(vela-dates PRIVATE -Wall -Wextra)
+target_link_libraries(vela-dates PUBLIC Qt6::Core)
+# Vela.Controls registers its class for QML: without this qmllint can't see it.
+qt_extract_metatypes(vela-dates)
 
 # The tokens a theme file may set (common/src/themefile.h), with their type:
 # every `readonly property <color|int|real|bool|string> <name>: ... themed("<token>"`
@@ -178,8 +190,10 @@ set(CONTROLS_QML_FILES
     controls/Shadow.qml
     controls/PanelMotion.qml
     controls/Dialog.qml
+    controls/HoverTip.qml
     controls/StartIcon.qml
-    controls/NavigationShortcuts.qml)
+    controls/NavigationShortcuts.qml
+    controls/WheelScroll.qml)
 foreach(file IN LISTS CONTROLS_QML_FILES)
     get_filename_component(name ${file} NAME)
     set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS ${name})
@@ -211,6 +225,8 @@ qt_add_qml_module(vela-controls
         src/systemfont.h
         src/themefile.h
         src/velaconf.h
+        src/wheelscroller.cpp
+        src/wheelscroller.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c)
 
@@ -218,6 +234,7 @@ target_include_directories(vela-controls PUBLIC src PRIVATE ${CONTROLS_GENERATED
 target_compile_options(vela-controls PRIVATE -Wall -Wextra)
 target_link_libraries(vela-controls PUBLIC
     vela-color # Style.tonal (appearance.cpp)
+    vela-dates # Dates (controls.h)
     vela-rendering
     vela-process
     vela-kdeconfig # KDE's icon theme (appearance.cpp, iconprovider.h)
@@ -270,6 +287,12 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-navigation-buttons-test PRIVATE Qt6::Gui Qt6::Test)
     vela_add_qt_test(NAME navigation-buttons COMMAND vela-navigation-buttons-test TIMEOUT 30)
 
+    # The wheel as Qt sends it on Wayland (wheelscroller.cpp).
+    qt_add_executable(vela-wheelscroller-test tests/wheelscroller_test.cpp)
+    target_compile_options(vela-wheelscroller-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-wheelscroller-test PRIVATE vela-controls vela-controlsplugin Qt6::Test)
+    vela_add_qt_test(NAME wheelscroller COMMAND vela-wheelscroller-test TIMEOUT 30)
+
     # vela-color against Material Color Utilities' own results.
     qt_add_executable(vela-color-test tests/color_test.cpp)
     target_compile_options(vela-color-test PRIVATE -Wall -Wextra)
@@ -283,6 +306,13 @@ if(VELA_BUILD_TOOLS)
         SETTINGS_PAGES_DIR="${PROJECT_SOURCE_DIR}/settings/qml/pages")
     target_link_libraries(vela-settingscatalog-test PRIVATE vela-settings-catalog Qt6::Test)
     vela_add_qt_test(NAME settingscatalog COMMAND vela-settingscatalog-test TIMEOUT 30)
+
+    # The date formats, for every locale Qt knows.
+    qt_add_executable(vela-dates-test tests/dates_test.cpp)
+    target_compile_options(vela-dates-test PRIVATE -Wall -Wextra)
+    target_compile_definitions(vela-dates-test PRIVATE SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+    target_link_libraries(vela-dates-test PRIVATE vela-dates Qt6::Test)
+    vela_add_qt_test(NAME dates COMMAND vela-dates-test ISOLATE_XDG TIMEOUT 30)
 
     # KDE's configuration files without KDE; the D-Bus messages on a bus of
     # its own.

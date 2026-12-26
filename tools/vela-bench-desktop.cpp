@@ -426,22 +426,24 @@ static void capture(const QString &name, int count)
         if (i + 1 < count) QThread::msleep(100);
     }
 }
-static bool readVelaWorkspaces(QByteArray *out, QString *error)
+enum class VelaReply { NotSent, Missing, Received };
+
+static VelaReply velaCommand(const QByteArray &command, QByteArray *out, QString *error, pid_t *owner = nullptr)
 {
-    auto setError = [&](const char *message) {
+    auto setError = [&](const char *message, VelaReply result = VelaReply::NotSent) {
         if (error) *error = QString::fromLatin1(message);
-        return false;
+        return result;
     };
     const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR"), display = qgetenv("WAYLAND_DISPLAY");
     if (runtime.isEmpty() || display.isEmpty() || display.contains('/') || display.contains(".."))
-        return setError("invalid Vela workspace endpoint");
+        return setError("invalid Vela command endpoint");
     QByteArray path = runtime + "/vela-" + display + ".sock";
     sockaddr_un address {};
     address.sun_family = AF_UNIX;
-    if (size_t(path.size()) >= sizeof(address.sun_path)) return setError("workspace endpoint too long");
+    if (size_t(path.size()) >= sizeof(address.sun_path)) return setError("Vela command endpoint too long");
     std::memcpy(address.sun_path, path.constData(), path.size() + 1);
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) return setError("workspace socket creation failed");
+    if (fd < 0) return setError("Vela command socket creation failed");
     timeval timeout { 3, 0 };
     ucred peer {};
     socklen_t length = sizeof peer;
@@ -449,20 +451,26 @@ static bool readVelaWorkspaces(QByteArray *out, QString *error)
         || setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout)
         || connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof address)) {
         close(fd);
-        return setError("workspace socket connection failed");
+        return setError("Vela command socket connection failed");
     }
     if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) || length != sizeof peer || peer.uid != getuid()) {
         close(fd);
-        return setError("workspace socket is not owned by this UID");
+        return setError("Vela command socket is not owned by this UID");
     }
-    const QByteArray command = "workspaces\n";
+    if (owner) {
+        if (peer.pid <= 0 || (*owner && *owner != peer.pid)) {
+            close(fd);
+            return setError("Vela command socket owner changed");
+        }
+        *owner = peer.pid;
+    }
     qsizetype written = 0;
     while (written < command.size()) {
         ssize_t n = write(fd, command.constData() + written, size_t(command.size() - written));
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) {
             close(fd);
-            return setError("workspace command write");
+            return setError("Vela command write failed");
         }
         written += n;
     }
@@ -472,12 +480,115 @@ static bool readVelaWorkspaces(QByteArray *out, QString *error)
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0 || out->size() + n > 262144) {
             close(fd);
-            return setError("workspace state unavailable");
+            return setError("Vela command reply unavailable", VelaReply::Missing);
         }
         out->append(buffer, n);
     }
     close(fd);
+    return VelaReply::Received;
+}
+static bool caffeineState(const QJsonObject &state, bool held)
+{
+    return state["caffeine"].isBool() && state["caffeine"].toBool() == held
+        && state["caffeineSecs"].toInt(-2) == (held ? -1 : 0) && state["caffeineDurationSecs"].toInt(-1) == 0;
+}
+static bool awaitRelease(const QJsonObject &receipt)
+{
+    print(receipt);
+    if (std::ferror(stdout)) return false;
+    // The supervising unit owns the deadline. Sleep in read without a timer,
+    // and unwind on EOF or a malformed request as well as a normal release.
+    constexpr char request[] = "release\n";
+    char buffer[sizeof request];
+    size_t used = 0;
+    while (used < sizeof request - 1) {
+        const ssize_t count = read(STDIN_FILENO, buffer + used, sizeof buffer - used);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return false;
+        used += size_t(count);
+        if (used >= sizeof request || std::memcmp(buffer, request, used)) return false;
+    }
     return true;
+}
+static bool inhibitVela(const QJsonObject &receipt)
+{
+    pid_t owner = 0;
+    auto request = [&](const QByteArray &command) {
+        QByteArray reply;
+        QString error;
+        const auto status = velaCommand(command, &reply, &error, &owner);
+        if (status == VelaReply::NotSent) fail(error);
+        // A missing caffeine-set reply can follow an applied command.
+        // Recheck the same owner before unwinding, ignoring partial replies.
+        if (status == VelaReply::Missing) return QJsonObject {};
+        return QJsonDocument::fromJson(reply).object();
+    };
+    auto verify = [&](bool held) { return caffeineState(request("accessibility\n"), held); };
+    auto set = [&](bool enable) {
+        const auto reply = request(enable ? "caffeine-set on\n" : "caffeine-set off\n");
+        return reply["ok"].toBool() && caffeineState(reply["state"].toObject(), enable);
+    };
+    if (!verify(false)) fail("Vela idle inhibition is already active or unavailable");
+    const bool acquired = set(true);
+    const bool requested = acquired && awaitRelease(receipt);
+    // Do not disable an unrelated timed inhibitor or touch a new compositor.
+    if (!verify(true)) fail("Vela indefinite idle inhibition is not confirmed");
+    const bool acknowledged = set(false);
+    if (!verify(false) || !acknowledged) fail("Vela idle inhibition release failed");
+    if (!acquired) fail("Vela did not acknowledge idle inhibition");
+    return requested;
+}
+static bool inhibitPlasma(const QJsonObject &receipt)
+{
+    const auto bus = QDBusConnection::sessionBus();
+    const auto service = QStringLiteral("org.freedesktop.ScreenSaver");
+    const auto path = QStringLiteral("/org/freedesktop/ScreenSaver");
+    auto *interface = bus.interface();
+    if (!interface) fail("no user bus for Plasma idle inhibition");
+    const QString owner = interface->serviceOwner(service).value();
+    if (!owner.startsWith(':')) fail("no Plasma screen saver bus owner");
+    const auto uid = interface->serviceUid(owner);
+    if (!uid.isValid() || uid.value() != getuid()) fail("Plasma screen saver belongs to another UID");
+    // Address the unique owner directly so a replacement service can never
+    // receive a cookie from this session.
+    auto acquire = QDBusMessage::createMethodCall(owner, path, service, "Inhibit");
+    acquire << QStringLiteral("Vela benchmark") << QStringLiteral("Measuring the active desktop");
+    const auto held = bus.call(acquire, QDBus::Block, 3000);
+    // Blocking calls are addressed to the unique owner above. Qt may omit
+    // sender/signature metadata on the reply, so verify the decoded type.
+    const auto arguments = held.arguments();
+    if (held.type() != QDBusMessage::ReplyMessage || (!held.service().isEmpty() && held.service() != owner)
+        || arguments.size() != 1 || arguments.first().metaType().id() != QMetaType::UInt || !arguments.first().toUInt())
+        fail(QStringLiteral("invalid Plasma screen saver inhibition cookie (owner=%1 sender=%2 signature=%3 "
+                            "arguments=%4 type=%5 error=%6)")
+                 .arg(owner, held.service(), held.signature())
+                 .arg(arguments.size())
+                 .arg(arguments.isEmpty() ? 0 : arguments.first().metaType().id())
+                 .arg(held.errorName()));
+    const quint32 cookie = arguments.first().toUInt();
+    const bool acquired = interface->serviceOwner(service).value() == owner;
+    const bool requested = acquired && awaitRelease(receipt);
+    const bool unchanged = interface->serviceOwner(service).value() == owner;
+    auto release = QDBusMessage::createMethodCall(owner, path, service, "UnInhibit");
+    release << cookie;
+    const auto released = bus.call(release, QDBus::Block, 3000);
+    if (!acquired || !unchanged || released.type() != QDBusMessage::ReplyMessage
+        || (!released.service().isEmpty() && released.service() != owner) || !released.arguments().isEmpty()
+        || interface->serviceOwner(service).value() != owner)
+        fail("Plasma screen saver owner changed or idle inhibition release failed");
+    return requested;
+}
+static void inhibitIdle(const QString &target)
+{
+    if (target != "vela" && target != "plasma") fail("unknown idle inhibition target");
+    // A closed controller pipe must still allow the release operation.
+    std::signal(SIGPIPE, SIG_IGN);
+    QJsonObject receipt { { "target", target }, { "uid", qint64(getuid()) }, { "pid", qint64(getpid()) },
+        { "backend", target == "vela" ? "vela-caffeine" : "freedesktop-screensaver" }, { "status", "held" } };
+    const bool requested = target == "vela" ? inhibitVela(receipt) : inhibitPlasma(receipt);
+    receipt["status"] = "released";
+    print(receipt);
+    if (!requested || std::ferror(stdout)) fail("idle inhibition ended without a complete release handshake");
 }
 static bool validPlasmaId(const QString &id)
 {
@@ -495,7 +606,7 @@ static bool tryWorkspaceState(const QString &target, const QString &owner, QJson
     bool stableIds = true;
     if (target == "vela") {
         QByteArray reply;
-        if (!readVelaWorkspaces(&reply, error)) return false;
+        if (velaCommand("workspaces\n", &reply, error) != VelaReply::Received) return false;
         const auto value = QJsonDocument::fromJson(reply).object();
         names = value["names"].toArray();
         const int index = value["current"].toInt(-1);
@@ -658,11 +769,19 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && !std::strcmp(argv[1], "--help")) {
         std::puts("Usage: vela-bench-desktop --resolve-wayland | --outputs | --apply JSON | --capture CONNECTOR "
-                  "[COUNT] | --analyze PNG | --workspace vela state | --workspace plasma state|create|remove ID\n"
+                  "[COUNT] | --analyze PNG | --workspace vela state | --workspace plasma state|create|remove ID | "
+                  "--idle-inhibit vela|plasma\n"
                   "Unprivileged adapter; JSONL output; no backend fallback.");
         return 0;
     }
     if (getuid() == 0 || geteuid() == 0) fail("desktop operations must run unprivileged");
+    if (argc >= 2 && !std::strcmp(argv[1], "--idle-inhibit")) {
+        if (argc != 3 || getuid() != geteuid()) fail("expected --idle-inhibit vela|plasma as the login user");
+        const auto target = QString::fromLocal8Bit(argv[2]);
+        QCoreApplication application(argc, argv);
+        inhibitIdle(target);
+        return 0;
+    }
     signal(SIGALRM, [](int) { _exit(124); });
     alarm(60);
     if (argc >= 2 && !std::strcmp(argv[1], "--workspace")) {

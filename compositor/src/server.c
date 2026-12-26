@@ -8,6 +8,7 @@
 #include "capture_watch.h"
 #include "client_policy.h"
 #include "bluetooth.h"
+#include "focus.h"
 #include "updates.h"
 #include "brightness.h"
 #include "command.h"
@@ -116,9 +117,12 @@ static void handle_new_output(struct wl_listener *listener, void *data)
     vela_output_create(server, data);
 }
 
-static void rebase_pointer(void *data)
+static void handle_rearranged(void *data)
 {
-    vela_interact_rebase(data);
+    struct vela_server *server = data;
+    // Whatever moved or resized a dialog: the pointer, its app, the outputs.
+    vela_fullscreen_restack_if_stale(server);
+    vela_interact_rebase(server);
 }
 
 // Every change (output plugged, moved, new mode) is reported to configuration
@@ -225,7 +229,8 @@ static bool init(struct vela_server *server)
     // Optional optimization: keep the normal allocator even if cursor-only
     // GBM allocations are unavailable. One allocator for all DRM outputs;
     // swapchains themselves are per-output and hotplug-safe.
-    // Venus must not fall back to importing virgl GBM cursor buffers either.
+    // Venus and AMD DRM native context must not fall back to GBM cursor buffers
+    // either.
     if (!vulkan_buffers) {
         server->cursor_allocator = vela_gbm_cursor_allocator_create(vela_vulkan_render_fd(server->vulkan),
             server->renderer);
@@ -271,7 +276,7 @@ static bool init(struct vela_server *server)
     server->scene->linux_dmabuf = dmabuf;
     server->scene->event_loop = server->loop;
     // From the first dispatch on: the input is ready by then.
-    server->scene->rearranged = rebase_pointer;
+    server->scene->rearranged = handle_rearranged;
     server->scene->rearranged_data = server;
 
     // Creation order is stacking order (from the bottom).
@@ -282,7 +287,6 @@ static bool init(struct vela_server *server)
     layers->windows = vela_tree_create(root);
     layers->top = vela_tree_create(root);
     layers->fullscreen = vela_tree_create(root);
-    layers->top_above_fullscreen = vela_tree_create(root);
     layers->x11_popups = vela_tree_create(root);
     layers->overlay = vela_tree_create(root);
     // Above the windows and below the panels: the desktop being left.
@@ -591,8 +595,16 @@ void vela_server_destroy(struct vela_server *server)
     server->lock = NULL;
     struct vela_layers *l = &server->layers;
     struct vela_tree *trees[] = {
-        l->background, l->bottom, l->windows, l->windows_out, l->top, l->fullscreen, l->top_above_fullscreen,
-        l->x11_popups, l->overlay, l->drag, l->lock,
+        l->background,
+        l->bottom,
+        l->windows,
+        l->windows_out,
+        l->top,
+        l->fullscreen,
+        l->x11_popups,
+        l->overlay,
+        l->drag,
+        l->lock,
     };
     for (size_t i = 0; i < sizeof(trees) / sizeof(trees[0]); ++i) {
         vela_node_destroy(&trees[i]->node);

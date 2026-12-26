@@ -9,6 +9,7 @@
 #include "client_policy.h"
 #include "command.h"
 #include "interact.h"
+#include "input.h"
 #include "focus.h"
 #include "bindings.h"
 #include "decoration.h"
@@ -16,6 +17,7 @@
 #include "listen.h"
 #include "output.h"
 #include "popup.h"
+#include "render/renderer.h"
 #include "scene/capture.h"
 #include "scene/scene.h"
 #include "security_policy.h"
@@ -28,6 +30,8 @@
 #include <ctype.h>
 #include <limits.h>
 #include <math.h>
+#include <signal.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/config.h>
@@ -100,27 +104,155 @@ bool vela_view_configurable(const struct vela_view *view)
 #endif
 }
 
-const char *vela_view_title(const struct vela_view *view)
+static size_t utf8_char_length(const unsigned char *s, size_t remaining)
 {
-    const char *title = view->xdg ? view->xdg->title : NULL;
+    unsigned char b0 = s[0];
+    if (b0 < 0x80) {
+        return 1;
+    }
+    if (b0 >= 0xC2 && b0 <= 0xDF) {
+        return remaining >= 2 && (s[1] & 0xC0) == 0x80 ? 2 : 0;
+    }
+    if (b0 >= 0xE0 && b0 <= 0xEF) {
+        if (remaining < 3 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80) {
+            return 0;
+        }
+        if ((b0 == 0xE0 && s[1] < 0xA0) || (b0 == 0xED && s[1] >= 0xA0)) {
+            return 0;
+        }
+        return 3;
+    }
+    if (b0 >= 0xF0 && b0 <= 0xF4) {
+        if (remaining < 4 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80 || (s[3] & 0xC0) != 0x80) {
+            return 0;
+        }
+        if ((b0 == 0xF0 && s[1] < 0x90) || (b0 == 0xF4 && s[1] > 0x8F)) {
+            return 0;
+        }
+        return 4;
+    }
+    return 0;
+}
+
+// Copies `raw` into `out` (at most `max_bytes` UTF-8 bytes + NUL), stripping
+// control characters and replacing invalid UTF-8 bytes with U+FFFD.
+static void sanitize_client_text(const char *raw, char *out, size_t max_bytes, bool space_whitespace)
+{
+    if (!raw) {
+        out[0] = '\0';
+        return;
+    }
+    size_t used = 0;
+    const unsigned char *s = (const unsigned char *)raw;
+    size_t remaining = strlen(raw);
+    while (remaining > 0) {
+        if (*s < 0x20 || *s == 0x7F) {
+            if (space_whitespace && (*s == '\t' || *s == '\n' || *s == '\r')) {
+                if (used + 1 > max_bytes) {
+                    break;
+                }
+                out[used++] = ' ';
+            }
+            ++s;
+            --remaining;
+            continue;
+        }
+        if (*s < 0x80) {
+            if (used + 1 > max_bytes) {
+                break;
+            }
+            out[used++] = (char)*s++;
+            --remaining;
+            continue;
+        }
+        size_t len = utf8_char_length(s, remaining);
+        if (len > 0) {
+            if (used + len > max_bytes) {
+                break;
+            }
+            memcpy(out + used, s, len);
+            used += len;
+            s += len;
+            remaining -= len;
+        } else {
+            if (used + 3 > max_bytes) {
+                break;
+            }
+            memcpy(out + used, "\xEF\xBF\xBD", 3);
+            used += 3;
+            ++s;
+            --remaining;
+        }
+    }
+    out[used] = '\0';
+}
+
+void vela_view_sync_metadata(struct vela_view *view)
+{
+    const char *raw_title = view->xdg ? view->xdg->title : NULL;
+    const char *raw_id = view->xdg ? view->xdg->app_id : NULL;
 #if WLR_HAS_XWAYLAND
     if (view->x11) {
-        title = view->x11->title;
+        raw_title = view->x11->title;
+        raw_id = view->x11->class;
     }
 #endif
-    return title ? title : "";
+    sanitize_client_text(raw_title, view->title_clean, VELA_VIEW_TITLE_MAX, true);
+    sanitize_client_text(raw_id, view->app_id_clean, VELA_VIEW_APP_ID_MAX, false);
+}
+
+const char *vela_view_title(const struct vela_view *view)
+{
+    return view->title_clean;
 }
 
 const char *vela_view_app_id(const struct vela_view *view)
 {
-    // X11: the window class (WM_CLASS), which serves as app id.
-    const char *id = view->xdg ? view->xdg->app_id : NULL;
-#if WLR_HAS_XWAYLAND
-    if (view->x11) {
-        id = view->x11->class;
+    return view->app_id_clean;
+}
+
+void vela_view_end_task(struct vela_server *server, struct vela_view *target)
+{
+    if (!target) {
+        return;
     }
-#endif
-    return id ? id : "";
+    const char *app_id = vela_view_app_id(target);
+    int count = wl_list_length(&server->views);
+    pid_t *pids = VELA_NEW_N(pid_t, (size_t)count + 2);
+    int n = 0;
+    pid_t self = getpid();
+    pid_t target_pid = vela_view_pid(target);
+    if (target_pid > 1 && target_pid != self) {
+        pids[n++] = target_pid;
+    }
+    if (app_id[0]) {
+        struct vela_view *view;
+        wl_list_for_each(view, &server->views, link)
+        {
+            if (strcmp(app_id, vela_view_app_id(view)) != 0) {
+                continue;
+            }
+            pid_t pid = vela_view_pid(view);
+            if (pid <= 1 || pid == self) {
+                continue;
+            }
+            bool known = false;
+            for (int i = 0; i < n; ++i) {
+                if (pids[i] == pid) {
+                    known = true;
+                    break;
+                }
+            }
+            if (!known) {
+                pids[n++] = pid;
+            }
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        wlr_log(WLR_INFO, "End task: %s (process %d)", app_id[0] ? app_id : "(unnamed)", (int)pids[i]);
+        kill(pids[i], SIGKILL);
+    }
+    free(pids);
 }
 
 bool vela_view_is_system_prompt(const struct vela_view *view)
@@ -150,12 +282,11 @@ static bool view_runs_prompt_program(struct vela_view *view)
     }
     // The functional tests install their stand-in prompt in a private
     // directory; only a headless compositor started for tests honours it.
-    const char *trusted = "/usr";
     const char *test_dir = vela_commands_test_mode(view->server) ? getenv("VELA_TEST_PROMPT_DIR") : NULL;
     if (test_dir && test_dir[0] == '/') {
-        trusted = test_dir;
+        return vela_system_prompt_program(exe, test_dir);
     }
-    return vela_system_prompt_program(exe, trusted);
+    return vela_system_prompt_program(exe, "/usr") || vela_system_prompt_listed(exe, VELA_SYSTEM_PROMPTS_FILE, 0);
 }
 
 static struct vela_view *view_parent(const struct vela_view *view)
@@ -164,7 +295,7 @@ static struct vela_view *view_parent(const struct vela_view *view)
         return view->xdg->parent ? view->xdg->parent->base->data : NULL;
     }
 #if WLR_HAS_XWAYLAND
-    return view->x11->parent ? view->x11->parent->data : NULL;
+    return (view->x11 && view->x11->parent) ? view->x11->parent->data : NULL;
 #else
     return NULL;
 #endif
@@ -284,6 +415,14 @@ pid_t vela_view_pid(const struct vela_view *view)
 {
 #if WLR_HAS_XWAYLAND
     if (view->x11) {
+        if (view->x11_client_pid > 0) {
+            return view->x11_client_pid;
+        }
+        // When Xwayland exposes X-Resource, never fall back to client-writable
+        // _NET_WM_PID.
+        if (view->server && view->server->xwayland_xres_opcode != 0) {
+            return 0;
+        }
         return view->x11->pid;
     }
 #endif
@@ -314,6 +453,22 @@ struct wlr_box vela_view_frame_box(struct vela_view *view)
     };
 }
 
+bool vela_view_image_fits(const struct vela_view *view)
+{
+    struct wlr_texture *texture = view->surface_node ? wlr_surface_get_texture(view->surface_node->surface) : NULL;
+    if (texture && !vela_texture_shown(texture)) {
+        return false;
+    }
+#if WLR_HAS_XWAYLAND
+    if (view->x11 && view->x11->surface) {
+        const struct wlr_surface_state *current = &view->x11->surface->current;
+        // In fullscreen the two can round differently (vela_view_frame_box).
+        return abs(current->width - view->x11->width) <= 1 && abs(current->height - view->x11->height) <= 1;
+    }
+#endif
+    return true;
+}
+
 // Resolve a mapped XDG parent by protocol identity, not a retained view
 // pointer. This also works before the child has entered server->views.
 static struct vela_view *mapped_xdg_parent(struct vela_view *view)
@@ -332,19 +487,32 @@ static struct vela_view *mapped_xdg_parent(struct vela_view *view)
 
 static struct vela_output *initial_output(struct vela_view *view)
 {
+    struct vela_server *server = view->server;
+    if (view->initial_output_name[0]) {
+        struct vela_output *saved = vela_output_named(server, view->initial_output_name);
+        if (saved && wlr_output_layout_get(server->output_layout, saved->wlr)) {
+            return saved;
+        }
+        view->initial_output_name[0] = '\0';
+    }
+    struct vela_output *output = NULL;
     struct vela_view *parent = mapped_xdg_parent(view);
     if (!parent) {
-        return vela_output_under_cursor(view->server);
+        output = vela_output_under_cursor(server);
+    } else {
+        // Layout changes defer window rescue to an idle callback. A transient
+        // can map first, so repair its parent synchronously.
+        if (server->output_check) {
+            wl_event_source_remove(server->output_check);
+            server->output_check = NULL;
+            vela_views_check_outputs(server);
+        }
+        output = vela_view_output(parent);
     }
-    // Layout changes defer window rescue to an idle callback. A transient
-    // can map first, so repair its parent synchronously.
-    struct vela_server *server = view->server;
-    if (server->output_check) {
-        wl_event_source_remove(server->output_check);
-        server->output_check = NULL;
-        vela_views_check_outputs(server);
+    if (!view->mapped && output && output->wlr && output->wlr->name) {
+        snprintf(view->initial_output_name, sizeof(view->initial_output_name), "%s", output->wlr->name);
     }
-    return vela_view_output(parent);
+    return output;
 }
 
 // A fixed frame or a pending resize already occupies the requested
@@ -596,6 +764,9 @@ void vela_view_refresh_decoration(struct vela_view *view)
     if (view->decoration) {
         struct vela_decoration_state state = decoration_state(view);
         vela_decoration_update(view->decoration, &state);
+        if (view->capture) {
+            vela_window_capture_mark_dirty(view->capture);
+        }
     }
 }
 
@@ -637,14 +808,27 @@ void vela_view_update_decoration(struct vela_view *view)
             && !wlr_xwayland_surface_has_window_type(view->x11, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_SPLASH);
     }
 #endif
+    bool changed = false;
     if (wanted && !view->decoration) {
         struct vela_decoration_state state = decoration_state(view); // still without the bar in the geometry
         view->decoration = vela_decoration_create(view->server, view->tree, &state);
+        changed = true;
     } else if (!wanted && view->decoration) {
         vela_decoration_destroy(view->decoration);
         view->decoration = NULL;
+        changed = true;
     } else {
         vela_view_refresh_decoration(view);
+    }
+    if (changed && view->mapped && !view->fullscreen) {
+        struct vela_output *output = vela_view_output(view);
+        if (view->maximized && output) {
+            struct vela_placement place = vela_output_place(output, vela_output_usable_area(output));
+            vela_view_configure_size(view, place.width, place.height);
+            vela_view_keep_in_place(view);
+        } else if (!vela_snap_is_none(view->snap) && output) {
+            vela_view_apply_snap(view, output);
+        }
     }
 }
 
@@ -724,6 +908,7 @@ static void update_handle_parent(struct vela_view *view)
 
 void vela_view_title_changed(struct vela_view *view)
 {
+    vela_view_sync_metadata(view);
     if (view->handle) {
         wlr_foreign_toplevel_handle_v1_set_title(view->handle, vela_view_title(view));
     }
@@ -733,6 +918,7 @@ void vela_view_title_changed(struct vela_view *view)
 
 void vela_view_app_id_changed(struct vela_view *view)
 {
+    vela_view_sync_metadata(view);
     if (view->handle) {
         wlr_foreign_toplevel_handle_v1_set_app_id(view->handle, vela_view_app_id(view));
     }
@@ -754,14 +940,49 @@ bool vela_view_is_transient_of(struct vela_view *view, struct vela_view *ancesto
     return false;
 }
 
+bool vela_view_covers_panels(const struct vela_view *view)
+{
+    return view->tree->node.parent == view->server->layers.fullscreen;
+}
+
+bool vela_view_dialog_reaches(struct vela_view *view, struct vela_view *ancestor)
+{
+    enum { MAX_DEPTH = 64 };
+    struct vela_output *output = vela_view_output(ancestor);
+    if (!output) {
+        return true;
+    }
+    struct wlr_box area = vela_output_box(output);
+    // From `view` up: what of the chain is on screen.
+    struct wlr_box frames[MAX_DEPTH];
+    int count = 0;
+    struct vela_view *each = view;
+    for (int depth = 0; each && each != ancestor && depth < MAX_DEPTH; ++depth) {
+        if (each == view || (each->mapped && !each->minimized && vela_view_on_current_workspace(each))) {
+            frames[count++] = vela_view_frame_box(each);
+        }
+        each = view_parent(each);
+    }
+    bool reaches[MAX_DEPTH];
+    for (int i = count - 1; i >= 0; --i) {
+        struct wlr_box overlap;
+        reaches[i] = wlr_box_intersection(&overlap, &area, &frames[i]);
+        for (int above = i + 1; above < count && !reaches[i]; ++above) {
+            reaches[i] = reaches[above] && wlr_box_intersection(&overlap, &frames[above], &frames[i]);
+        }
+    }
+    return count > 0 && reaches[0];
+}
+
+// On another output than the fullscreen window a dialog is a window like the
+// others there: above the panels it would hide Start and the taskbar of an
+// output nothing is fullscreen on.
 static bool transient_has_visible_fullscreen_ancestor(struct vela_view *view)
 {
     struct vela_view *parent = view_parent(view);
     for (int depth = 0; parent && depth < 64; ++depth) {
-        if (!parent->mapped) {
-            return false;
-        }
-        if (parent->fullscreen && parent->tree->node.parent == view->server->layers.fullscreen) {
+        if (parent->mapped && parent->fullscreen && vela_view_covers_panels(parent)
+            && vela_view_dialog_reaches(view, parent)) {
             return true;
         }
         parent = view_parent(parent);
@@ -769,55 +990,120 @@ static bool transient_has_visible_fullscreen_ancestor(struct vela_view *view)
     return false;
 }
 
-static void update_transient_layer(struct vela_view *view)
+// The layer a dialog belongs in now, or the one it is in if that is not
+// decided here.
+static struct vela_tree *transient_layer(struct vela_view *view)
 {
     // Outgoing views are owned by the workspace slide until finish_switch.
     if (!view->mapped || view->fullscreen
         || view->tree->node.parent == view->server->layers.windows_out) {
-        return;
+        return view->tree->node.parent;
     }
     // A formerly fullscreen child must return to the normal window layer
     // when its parent is destroyed or its XDG parent relationship is cleared.
-    if (!view_parent(view) && view->tree->node.parent != view->server->layers.fullscreen) {
-        return;
+    if (!view_parent(view) && !vela_view_covers_panels(view)) {
+        return view->tree->node.parent;
     }
-    struct vela_tree *target = transient_has_visible_fullscreen_ancestor(view)
-        ? view->server->layers.fullscreen : view->server->layers.windows;
+    return transient_has_visible_fullscreen_ancestor(view) ? view->server->layers.fullscreen
+                                                           : view->server->layers.windows;
+}
+
+static void update_transient_layer(struct vela_view *view)
+{
+    struct vela_tree *target = transient_layer(view);
     if (view->tree->node.parent != target) {
         vela_node_reparent(&view->tree->node, target);
     }
 }
 
-void vela_views_sync_transient_layers(struct vela_server *server)
+bool vela_views_transients_misplaced(struct vela_server *server)
 {
     struct vela_view *view;
-    wl_list_for_each (view, &server->views, link) {
-        update_transient_layer(view);
+    wl_list_for_each(view, &server->views, link)
+    {
+        if (view->tree->node.parent != transient_layer(view)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool node_is_below(const struct vela_node *node, const struct vela_node *other)
+{
+    for (const struct wl_list *at = node->link.next; at != &node->parent->children; at = at->next) {
+        if (at == &other->link) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void vela_views_keep_transients_above(struct vela_server *server)
+{
+    // One that moves can leave its own dialogs below it, for the next pass.
+    bool moved = true;
+    for (int pass = 0; moved && pass < 32; ++pass) {
+        moved = false;
+        struct vela_view *view;
+        wl_list_for_each(view, &server->views, link)
+        {
+            struct vela_tree *layer = view->tree->node.parent;
+            if (!view->mapped || !layer || vela_view_stays_below(view)) {
+                continue;
+            }
+            struct vela_view *parent = view_parent(view);
+            for (int depth = 0; parent && depth < 64 && (!parent->mapped || parent->tree->node.parent != layer);
+                 ++depth) {
+                parent = view_parent(parent);
+            }
+            // A fullscreen window in the background goes below the others of its
+            // output (focus.c), also the one it was opened from. And X11 windows
+            // can name each other: neither goes first.
+            if (parent && (!view->fullscreen || parent->fullscreen) && parent != view && parent->mapped
+                && parent->tree->node.parent == layer && node_is_below(&view->tree->node, &parent->tree->node)
+                && !vela_view_is_transient_of(parent, view)) {
+                vela_node_place_above(&view->tree->node, &parent->tree->node);
+                moved = true;
+            }
+        }
     }
 }
 
+void vela_views_sync_transient_layers(struct vela_server *server)
+{
+    // Each lands on top of its new layer: the last used last.
+    struct vela_view *view;
+    wl_list_for_each_reverse(view, &server->views, link)
+    {
+        update_transient_layer(view);
+    }
+    vela_views_keep_transients_above(server);
+}
+
 // Focusing a fullscreen parent must not raise it over an existing dialog.
-// Keep each mapped child above the immediate parent, recursively, including
-// when a modal dialog has its own transient descendants.
-static void raise_transient_descendants(struct vela_view *parent, unsigned depth)
+// Keep each mapped child in `layer` above the immediate parent, recursively,
+// including when a modal dialog has its own transient descendants. One in between
+// can be in another layer.
+static void raise_transient_descendants(struct vela_view *parent, const struct vela_tree *layer, unsigned depth)
 {
     if (depth >= 32) {
         return;
     }
     struct vela_view *child;
     wl_list_for_each_reverse (child, &parent->server->views, link) {
-        if (!child->mapped || child == parent || view_parent(child) != parent
-            || child->tree->node.parent != parent->tree->node.parent) {
+        if (child == parent || view_parent(child) != parent) {
             continue;
         }
-        vela_node_raise_to_top(&child->tree->node);
-        raise_transient_descendants(child, depth + 1);
+        if (child->mapped && child->tree->node.parent == layer) {
+            vela_node_raise_to_top(&child->tree->node);
+        }
+        raise_transient_descendants(child, layer, depth + 1);
     }
 }
 
 void vela_views_raise_transients(struct vela_view *view)
 {
-    raise_transient_descendants(view, 0);
+    raise_transient_descendants(view, view->tree->node.parent, 0);
 }
 
 void vela_view_parent_changed(struct vela_view *view)
@@ -1016,6 +1302,9 @@ void vela_view_finish_open_animation(struct vela_view *view)
     }
     view->animating = false;
     apply_open_frame(view, 1.0);
+    if (view->mapped) {
+        vela_view_keep_in_place(view);
+    }
 }
 
 bool vela_views_tick(struct vela_server *server, double now_ms, double wall_ms)
@@ -1075,22 +1364,38 @@ void vela_view_update_shape(struct vela_view *view)
 
 // ----------------------------------------------------- maximize/fullscreen --
 
-static void apply_maximized(struct vela_view *view)
+static void apply_maximized_on(struct vela_view *view, struct vela_output *target_output)
 {
-    struct vela_output *output = view->mapped ? vela_view_output(view) : initial_output(view);
-    if (!output || !vela_view_configurable(view)) {
+    struct vela_output *output =
+        target_output ? target_output : (view->mapped ? vela_view_output(view) : initial_output(view));
+    if (!vela_view_configurable(view)) {
+        return;
+    }
+    if (!output) {
+        // Still answer the protocol request with a configure when no outputs
+        // are connected so clients do not stall waiting for initial configure.
+        vela_view_send_maximized(view, true);
+        if (view->handle) {
+            wlr_foreign_toplevel_handle_v1_set_maximized(view->handle, true);
+        }
         return;
     }
     vela_view_send_maximized(view, true);
     struct vela_placement place = vela_output_place(output, vela_output_usable_area(output));
-    // Set the scene position first. vela_view_configure_size() sends an X11
-    // ConfigureWindow request using the scene node's *current* coordinates.
-    // Sending the new size first leaves Xwayland at the old window position.
-    vela_view_keep_in_place(view);
+    // Set the scene position directly on `output` first (before
+    // vela_view_configure_size sends an X11 ConfigureWindow request), so
+    // pre-map maximize on a secondary output does not mix with output (0,0).
+    struct wlr_box geometry = vela_view_geometry(view);
+    vela_node_set_position(&view->tree->node, place.x - geometry.x, place.y - geometry.y);
     vela_view_configure_size(view, place.width, place.height);
     if (view->handle) {
         wlr_foreign_toplevel_handle_v1_set_maximized(view->handle, true);
     }
+}
+
+static void apply_maximized(struct vela_view *view)
+{
+    apply_maximized_on(view, NULL);
 }
 
 void vela_view_restore_frame(struct vela_view *view, struct wlr_fbox frame)
@@ -1106,12 +1411,18 @@ void vela_view_restore_frame(struct vela_view *view, struct wlr_fbox frame)
 
 void vela_view_morph(struct vela_view *view, struct wlr_box to, bool corners)
 {
+    if (!vela_view_resizable(view)) {
+        // It only moves there: stretched, it would jump back at the end.
+        const struct wlr_box frame = vela_view_frame_box(view);
+        to.width = frame.width;
+        to.height = frame.height;
+    }
     if (view->mapped && !view->minimized && view->tree->node.enabled && vela_view_on_current_workspace(view)) {
         vela_snapshot_morph(view->server, view, to, corners && !has_own_shadow(view) ? CORNER_RADIUS : 0.0);
     }
 }
 
-void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
+void vela_view_set_maximized_on(struct vela_view *view, bool on, struct vela_output *target_output, bool animate)
 {
     if (!vela_view_configurable(view)) {
         return;
@@ -1124,9 +1435,13 @@ void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
         return;
     }
     vela_view_finish_open_animation(view);
+    if (!animate) {
+        vela_snapshot_cancel(view->server, view); // on its way to a frame it no longer takes
+    }
 
     if (on) {
-        struct vela_output *output = vela_view_output(view);
+        struct vela_output *output =
+            target_output ? target_output : (view->mapped ? vela_view_output(view) : initial_output(view));
         if (animate && output) {
             struct vela_placement place = vela_output_place(output, vela_output_usable_area(output));
             vela_view_morph(
@@ -1139,7 +1454,7 @@ void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
             vela_view_send_tiled(view, WLR_EDGE_NONE);
         }
         view->maximized = true;
-        apply_maximized(view);
+        apply_maximized_on(view, output);
         vela_view_refresh_decoration(view); // the button becomes "restore"
         return;
     }
@@ -1157,6 +1472,11 @@ void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
     }
     vela_view_restore_frame(view, back);
     vela_view_refresh_decoration(view);
+}
+
+void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
+{
+    vela_view_set_maximized_on(view, on, NULL, animate);
 }
 
 void vela_view_set_fullscreen(struct vela_view *view, bool on)
@@ -1177,6 +1497,7 @@ void vela_view_set_fullscreen(struct vela_view *view, bool on)
         return;
     }
     vela_view_finish_open_animation(view);
+    vela_snapshot_cancel(view->server, view); // its old image would stay in the layer it leaves
     struct vela_output *output = view->mapped ? vela_view_output(view) : initial_output(view);
 
     if (on) {
@@ -1433,13 +1754,15 @@ static void forget(struct vela_view *view)
 void vela_view_mapped(struct vela_view *view)
 {
     struct vela_server *server = view->server;
+    vela_view_sync_metadata(view);
     view->mapped = true;
     view->prompt_program = view_runs_prompt_program(view);
     if (view->xdg) {
         vela_view_update_decoration(view); // the bar is part of the frame to place
     }
-    // Initial configure and map must agree on the selected parent output.
+    // Initial configure and map must agree on the selected output.
     struct vela_output *output = initial_output(view);
+    view->initial_output_name[0] = '\0';
     struct wlr_box geometry = vela_view_geometry(view);
     if (output && (view->fullscreen || view->maximized)) {
         struct vela_placement place = fixed_placement(view, output);
@@ -1504,14 +1827,24 @@ void vela_view_unmapped(struct vela_view *view)
         vela_snapshot_animate(view->server, view, VELA_SNAPSHOT_CLOSE);
     }
     view->close_animated = false;
+    view->initial_output_name[0] = '\0';
     view->attention = false;
     view->x11_urgent = false;
     view->mapped = false;
+    view->minimized = false;
+    view->maximized = false;
+    view->fullscreen = false;
+    view->snap = vela_snap_none;
+    view->x11_width = 0.0;
+    view->x11_height = 0.0;
+    view->x11_sent = (struct wlr_box) { 0 };
     view->size_pending = false;
     view->animating = false;
-    if (view->minimized) {
-        view->minimized = false;
-        vela_node_set_enabled(&view->tree->node, true);
+    vela_tree_set_output_box(view->tree, (struct wlr_box) { 0 });
+    vela_view_update_shape(view);
+    vela_node_set_enabled(&view->tree->node, false);
+    if (vela_view_covers_panels(view)) {
+        vela_node_reparent(&view->tree->node, view->server->layers.windows);
     }
     destroy_handles(view);
     // An unmapped view drops out of server->views; revoke its capture source
@@ -1519,6 +1852,16 @@ void vela_view_unmapped(struct vela_view *view)
     // (and evade the lock-time revocation loop).
     vela_window_capture_destroy(view->capture);
     view->capture = NULL;
+    // Release any pointer constraint owned by this surface before unmapping so
+    // an unmapped window cannot keep the pointer frozen.
+    struct wlr_surface *surface = vela_view_surface(view);
+    if (surface) {
+        vela_input_release_constraint(view->server->input, surface);
+        struct wlr_surface *ptr = view->server->seat->pointer_state.focused_surface;
+        if (ptr && wlr_surface_get_root_surface(ptr) == surface) {
+            wlr_seat_pointer_clear_focus(view->server->seat);
+        }
+    }
     forget(view);
     vela_views_sync_transient_layers(view->server);
     vela_workspaces_announce(view->server);
@@ -1527,14 +1870,15 @@ void vela_view_unmapped(struct vela_view *view)
 
 void vela_view_committed(struct vela_view *view)
 {
-    if (view->mapped) {
-        vela_view_keep_in_place(view);
-    }
     if (view->xdg) {
         vela_view_update_decoration(view); // the server-side bar starts (or ends) with this commit
     } else {
         vela_view_refresh_decoration(view); // size and scale may have changed
     }
+    if (view->mapped) {
+        vela_view_keep_in_place(view);
+    }
+    vela_window_capture_mark_dirty(view->capture);
 }
 
 void vela_view_destroy(struct vela_view *view)
@@ -1545,6 +1889,16 @@ void vela_view_destroy(struct vela_view *view)
     vela_window_capture_destroy(view->capture);
     view->capture = NULL;
     view->mapped = false;
+    // Release any pointer constraint owned by this surface before unmapping so
+    // an unmapped window cannot keep the pointer frozen.
+    struct wlr_surface *surface = vela_view_surface(view);
+    if (surface) {
+        vela_input_release_constraint(view->server->input, surface);
+        struct wlr_surface *ptr = view->server->seat->pointer_state.focused_surface;
+        if (ptr && wlr_surface_get_root_surface(ptr) == surface) {
+            wlr_seat_pointer_clear_focus(view->server->seat);
+        }
+    }
     forget(view);
     vela_views_sync_transient_layers(view->server);
     struct wl_listener *all[VIEW_LISTENERS];
@@ -1690,6 +2044,9 @@ static void handle_request_window_menu(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, request_window_menu);
     struct wlr_xdg_toplevel_show_window_menu_event *event = data;
+    if (!vela_interact_validate_window_menu(view, event->seat, event->serial)) {
+        return;
+    }
     vela_window_menu_show(view->server, view, view->tree->node.x + event->x, view->tree->node.y + event->y, false);
 }
 
@@ -1781,8 +2138,10 @@ static void handle_capture_request(struct wl_listener *listener, void *data)
     struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request *request = data;
     struct vela_view *view = request->toplevel_handle->data;
     if (!view || view->server->locked) {
-        // An isolated window source can bypass visible composition; refuse
-        // access to any window hidden behind the lock screen.
+        // An isolated window source can bypass visible composition; create an
+        // inert source resource on refusal so the client receives `stopped`
+        // instead of an "unknown object" protocol disconnect.
+        wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, NULL);
         return;
     }
     // The current look, even if minimized or covered by other windows: the
@@ -1793,9 +2152,7 @@ static void handle_capture_request(struct wl_listener *listener, void *data)
             = vela_window_capture_create(server->scene, &view->tree->node, view, server->renderer, server->allocator);
     }
     struct wlr_ext_image_capture_source_v1 *source = vela_window_capture_source(view->capture);
-    if (source) {
-        wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, source);
-    }
+    wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, source);
 }
 
 /** Revoke active foreign-toplevel capture sources when locking the session. */
@@ -1849,10 +2206,28 @@ static void bind_identifier(struct wl_client *client, void *data, uint32_t versi
     wl_resource_set_implementation(resource, &impl, data, NULL);
 }
 
+static void handle_surface_committed(struct wlr_surface *surface, void *data)
+{
+    struct vela_server *server = data;
+    struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+    struct vela_view *view;
+    wl_list_for_each(view, &server->views, link)
+    {
+        if (view->capture && vela_view_surface(view) == root) {
+            vela_window_capture_mark_dirty(view->capture);
+            break;
+        }
+    }
+}
+
 void vela_views_init(struct vela_server *server)
 {
     struct wl_display *display = server->display;
     wl_list_init(&server->views);
+    if (server->scene) {
+        server->scene->surface_committed = handle_surface_committed;
+        server->scene->surface_committed_data = server;
+    }
     server->xdg_shell = VELA_MUST(wlr_xdg_shell_create(display, 5));
     vela_listen(&server->xdg_shell->events.new_toplevel, &server->new_toplevel, handle_new_toplevel);
 
@@ -1879,6 +2254,10 @@ void vela_views_init(struct vela_server *server)
 
 void vela_views_finish(struct vela_server *server)
 {
+    if (server->scene) {
+        server->scene->surface_committed = NULL;
+        server->scene->surface_committed_data = NULL;
+    }
     vela_unlisten(&server->new_toplevel);
     vela_unlisten(&server->new_capture_request);
     vela_unlisten(&server->new_decoration);
@@ -1913,7 +2292,7 @@ bool vela_views_fullscreen_on(struct vela_server *server, struct vela_output *ou
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
         if (view->mapped && view->fullscreen && !view->minimized && vela_view_on_current_workspace(view)
-            && view->tree->node.parent == server->layers.fullscreen && vela_view_output(view) == output) {
+            && vela_view_covers_panels(view) && vela_view_output(view) == output) {
             return true;
         }
     }

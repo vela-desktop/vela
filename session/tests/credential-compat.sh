@@ -49,12 +49,14 @@ refute()
 }
 
 # Fake installations, so detection never depends on the host's packages.
-for root in both kwallet gnome-keyring oo7-fedora oo7-arch none; do
-    mkdir -p "$tmp/roots/$root/usr/bin" "$tmp/roots/$root/usr/libexec" "$tmp/roots/$root/usr/lib"
+for root in both kwallet gnome-keyring oo7-fedora oo7-arch nixos nixos-oo7 none; do
+    mkdir -p "$tmp/roots/$root/usr/bin" "$tmp/roots/$root/usr/libexec" "$tmp/roots/$root/usr/lib" \
+        "$tmp/roots/$root/run/current-system/sw/bin" "$tmp/roots/$root/run/wrappers/bin"
 done
 for file in both/usr/bin/ksecretd both/usr/bin/gnome-keyring-daemon kwallet/usr/bin/ksecretd \
     gnome-keyring/usr/bin/gnome-keyring-daemon oo7-fedora/usr/libexec/oo7-daemon \
-    oo7-arch/usr/lib/oo7-daemon; do
+    oo7-arch/usr/lib/oo7-daemon nixos/run/current-system/sw/bin/ksecretd \
+    nixos/run/wrappers/bin/gnome-keyring-daemon nixos-oo7/run/wrappers/bin/oo7-daemon; do
     : > "$tmp/roots/$file"
     chmod 700 "$tmp/roots/$file"
 done
@@ -112,6 +114,8 @@ check kwallet Vela:KDE 6 auto kwallet
 check gnome Vela:GNOME unset auto gnome-keyring
 check gnome Vela:GNOME unset auto oo7-fedora
 check gnome Vela:GNOME unset auto oo7-arch
+check gnome Vela:GNOME unset auto nixos-oo7
+check kwallet Vela:KDE 6 0 nixos
 check kwallet Vela:KDE 6 auto kwallet gnome
 check kwallet Vela:KDE 6 auto none
 printf '%s\n' 'secret-backend=gnome' > "$tmp/vela/vela.conf"
@@ -132,7 +136,7 @@ check kwallet Vela:KDE 6 0
 # Keep the launcher, installed unit, and Settings in agreement about the
 # KDE Secret Service daemon. kwalletd6 is a separate native API wrapper.
 if [ "$#" -ge 4 ]; then
-    grep -q 'set -- kwallet /usr/bin/ksecretd vela-kwallet-compat.service' "$hook"
+    grep -q 'set -- kwallet $(vela_credential_kwallet_provider)' "$hook"
     grep -q '^ConditionFileIsExecutable=/usr/bin/ksecretd$' "$4"
     grep -q '^ExecStart=/usr/bin/ksecretd$' "$4"
 fi
@@ -172,6 +176,12 @@ unset PAM_KWALLET5_LOGIN
     [ "$(vela_credential_kwallet_pending "$proc")" = unknown ]
     ln -s /usr/bin/another-daemon "$proc/42/exe"
     [ "$(vela_credential_kwallet_pending "$proc")" = none ]
+    # As nixpkgs renames it, with the name as the kernel cuts it.
+    printf '%s\n' .ksecretd-wrapp > "$proc/42/comm"
+    [ "$(vela_credential_kwallet_pending "$proc")" = none ]
+    rm "$proc/42/exe"
+    ln -s /nix/store/hash-kwallet/bin/.ksecretd-wrapped "$proc/42/exe"
+    [ "$(vela_credential_kwallet_pending "$proc")" = pending ]
     rm -r "$proc/42"
 
     PAM_KWALLET5_LOGIN="$tmp/pam.socket"
@@ -194,6 +204,13 @@ unset PAM_KWALLET5_LOGIN
 [ "$(vela_credential_family /usr/bin/gnome-keyring-daemon)" = gnome ]
 [ "$(vela_credential_family /usr/bin/ksecretd)" = kwallet ]
 [ "$(vela_credential_family /usr/bin/keepassxc)" = other ]
+nix=/nix/store/0123456789abcdfghijklmnpqrsvwxyz-package
+[ "$(vela_credential_family $nix/bin/.gnome-keyring-daemon-wrapped)" = gnome ]
+[ "$(vela_credential_family "$nix/bin/.gnome-keyring-daemon-wrapped (deleted)")" = gnome ]
+[ "$(vela_credential_family $nix/libexec/oo7-daemon)" = gnome ]
+[ "$(vela_credential_family $nix/bin/.ksecretd-wrapped)" = kwallet ]
+[ "$(vela_credential_family $nix/bin/.kwalletd6-wrapped)" = kwallet ]
+[ "$(vela_credential_family $nix/bin/.keepassxc-wrapped)" = other ]
 (
     VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/oo7-fedora"
     vela_credential_installed gnome
@@ -205,9 +222,20 @@ unset PAM_KWALLET5_LOGIN
     vela_credential_installed gnome
     vela_credential_installed kwallet
     [ "$(vela_credential_gnome_provider)" = '/usr/bin/gnome-keyring-daemon vela-gnome-keyring-compat.service' ]
+    [ "$(vela_credential_kwallet_provider)" = '/usr/bin/ksecretd vela-kwallet-compat.service' ]
+    VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/nixos"
+    vela_credential_installed gnome
+    vela_credential_installed kwallet
+    [ "$(vela_credential_gnome_provider)" = \
+        '/run/wrappers/bin/gnome-keyring-daemon vela-gnome-keyring-compat.service' ]
+    [ "$(vela_credential_kwallet_provider)" = '/run/current-system/sw/bin/ksecretd vela-kwallet-compat.service' ]
+    VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/nixos-oo7"
+    [ "$(vela_credential_gnome_provider)" = '/run/wrappers/bin/oo7-daemon oo7-daemon.service' ]
     VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/none"
     refute vela_credential_installed gnome
     refute vela_credential_installed kwallet
+    [ "$(vela_credential_gnome_provider)" = '/usr/bin/gnome-keyring-daemon vela-gnome-keyring-compat.service' ]
+    [ "$(vela_credential_kwallet_provider)" = '/usr/bin/ksecretd vela-kwallet-compat.service' ]
 )
 
 # The explicit choice stops the other family's provider. The competitor is
@@ -548,7 +576,8 @@ watch_case 0 none
     VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/none"
     vela_credential_kwallet_init 2> /dev/null
     [ ! -s "$init_log" ]
-    for init_path in usr/libexec/pam_kwallet_init usr/lib/pam_kwallet_init; do
+    for init_path in usr/libexec/pam_kwallet_init usr/lib/pam_kwallet_init \
+        run/current-system/sw/libexec/pam_kwallet_init; do
         mkdir -p "$tmp/init-root/${init_path%/*}"
         : > "$tmp/init-root/$init_path"
         chmod 700 "$tmp/init-root/$init_path"
@@ -941,6 +970,11 @@ case "$*" in
         echo "${MOCK_INVOCATION:-one}" ;;
     *'show -p LoadState --value '*)
         [ -z "${MOCK_LOADED:-}" ] || echo loaded ;;
+    # Another desktop's unit holds the active target.
+    *'show -p RequiredBy '*)
+        [ "${MOCK_GRAPHICAL_ACTIVE:-0}" = 0 ] || echo gnome-session.target ;;
+    *'show -p ActiveState -p Job gnome-session.target')
+        printf 'ActiveState=active\nJob=\n' ;;
     *) exit 0 ;;
 esac
 EOF

@@ -27,6 +27,9 @@ namespace vela::updates {
 
 class Updates : public QObject {
     Q_OBJECT
+    // Built without Vela's updater (VELA_BUILD_UPDATER=OFF): the system's
+    // package manager updates Vela, and the daemon is never looked for.
+    Q_PROPERTY(bool managedBySystem READ managedBySystem CONSTANT)
     // The daemon runs.
     Q_PROPERTY(bool available READ available NOTIFY changed)
     // "idle", "checking", "starting" (the terminal is opening),
@@ -89,6 +92,7 @@ public:
     explicit Updates(QObject* parent = nullptr);
     Updates(const QDBusConnection& bus, QObject* parent = nullptr);
 
+    bool managedBySystem() const;
     bool available() const { return m_running; }
     QString activity() const { return m_activity; }
     bool busy() const { return m_activity != QLatin1String("idle"); }

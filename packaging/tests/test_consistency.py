@@ -53,6 +53,25 @@ class RepositoryIdentity(unittest.TestCase):
                          r"(?m)^URL:\s+" + re.escape(self.https) + "$")
 
 
+class InstallDestinations(unittest.TestCase):
+    """Packages that can only write below their own prefix (Nix) choose where
+    the files for /etc go; every other package keeps /etc."""
+
+    def test_no_absolute_destination(self):
+        # Not the build trees, which may be inside the checkout.
+        listing = [str(path.relative_to(ROOT)) for path in ROOT.rglob("CMakeLists.txt")
+                   if not path.relative_to(ROOT).parts[0].startswith("build")]
+        self.assertIn("lock/CMakeLists.txt", listing)
+        for path in listing:
+            self.assertNotRegex(read(path), r'DESTINATION\s+"?/', path)
+
+    def test_etc_is_the_default(self):
+        self.assertIn('set(VELA_INSTALL_SYSCONFDIR "/etc" CACHE STRING', read("CMakeLists.txt"))
+        for path, directory in (("lock/CMakeLists.txt", "pam.d"),
+                                ("session/CMakeLists.txt", "xdg/xdg-desktop-portal-wlr")):
+            self.assertIn("DESTINATION ${VELA_INSTALL_SYSCONFDIR}/" + directory, read(path), path)
+
+
 def parse_versions_conf():
     values = {}
     for line in read("packaging/versions.conf").splitlines():
@@ -210,6 +229,10 @@ class CrossDistroPackagingParity(unittest.TestCase):
         self.assertIn("breeze-icon-theme", fedora_spec_field("Requires"))
         self.assertNotIn("breeze-icon-theme", fedora_spec_field("Recommends"))
         self.assertIn("breeze-icon-theme", deb_package_fields()["DEPENDS"])
+
+    def test_bsdtar_is_required_on_fedora_and_ubuntu(self):
+        self.assertIn("bsdtar", fedora_spec_field("Requires"))
+        self.assertIn("libarchive-tools", deb_package_fields()["DEPENDS"])
 
     def test_cosign_policy_matches_distribution_archives(self):
         # Arch and Ubuntu ship cosign in their repositories: Beta packages require it.

@@ -187,7 +187,7 @@ Window {
                     anchors { top: header.bottom; left: parent.left; right: parent.right; bottom: parent.bottom; margins: 8; topMargin: 4 }
                     model: root.history
                     onInvoked: (notificationId, key) => {
-                        Notifications.invokeFromHistory(notificationId, key)
+                        Notifications.invokeFromHistory(notificationId, key, root)
                         if (key === "default") {
                             root.close()
                         }
@@ -221,7 +221,7 @@ Window {
                         text: {
                             root.month
                             Qt.uiLanguage
-                            const s = Qt.locale().toString(Shell.now(), "dddd d MMMM")
+                            const s = Qt.locale().toString(Shell.now(), Dates.fullDayMonth)
                             return s.charAt(0).toUpperCase() + s.slice(1)
                         }
                         color: Theme.text
@@ -236,7 +236,7 @@ Window {
                             anchors.verticalCenter: parent.verticalCenter
                             text: {
                                 Qt.uiLanguage
-                                const s = Qt.locale().toString(root.month, "MMMM yyyy")
+                                const s = Qt.locale().toString(root.month, Dates.monthYear)
                                 return s.charAt(0).toUpperCase() + s.slice(1)
                             }
                             color: Theme.text

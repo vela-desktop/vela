@@ -93,6 +93,9 @@ class Preferences : public QObject {
     // seconds in the taskbar's clock (taskbar/clockSeconds); timeFormat is
     // the Qt.formatTime() format for the first (shell/src/clockformat.h).
     Q_PROPERTY(bool clock24 READ clock24 WRITE setClock24 NOTIFY clockChanged)
+    // The order of a date's day, month and year everywhere (clock/date):
+    // "" for the language's, or "dmy", "mdy" or "ymd" (common/src/dates.h).
+    Q_PROPERTY(QString dateOrder READ dateOrder WRITE setDateOrder NOTIFY clockChanged)
     Q_PROPERTY(bool clockSeconds READ clockSeconds WRITE setClockSeconds NOTIFY clockChanged)
     Q_PROPERTY(QString timeFormat READ timeFormat NOTIFY clockChanged)
     // The number of notifications next to the taskbar's clock
@@ -322,6 +325,8 @@ public:
     void setClockDate(bool on);
     bool clock24() const { return m_clock24; }
     void setClock24(bool on);
+    QString dateOrder() const { return m_dateOrder; }
+    void setDateOrder(const QString& order);
     bool clockSeconds() const { return m_clockSeconds; }
     void setClockSeconds(bool on);
     QString timeFormat() const;
@@ -641,6 +646,7 @@ private:
     vela::start::Distribution m_distribution;
     bool m_clockDate = true;
     bool m_clock24 = true;
+    QString m_dateOrder;
     bool m_clockSeconds = false;
     bool m_notificationCount = true;
     bool m_doNotDisturb = false;

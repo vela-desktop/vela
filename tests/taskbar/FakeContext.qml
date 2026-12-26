@@ -30,6 +30,11 @@ QtObject {
         property var launchedRows: []
         property var geometries: ({})
         function activate(row) { activatedRows = activatedRows.concat([row]) }
+        property bool minimized: false
+        property var windowActions: []
+        function rowForKey(key) { return Number(key.split("-")[1]) }
+        function windowState(row) { return { maximized: false, minimized: minimized } }
+        function windowAction(row, action) { windowActions = windowActions.concat([action]) }
         function launchNew(row) { launchedRows = launchedRows.concat([row]) }
         function setButtonGeometry(row, window, rect) { geometries[row] = rect }
         function appIds(row) { return ["app-" + row] }
@@ -42,14 +47,16 @@ QtObject {
         readonly property var entries: {
             revision
             const rows = []
-            for (let i = 0; i < count; ++i) rows.push(Object.assign({ row: i }, get(i)))
+            for (let i = 0; i < count; ++i) rows.push(Object.assign({ row: i, item: 100 + i }, get(i)))
             return rows
         }
         property int activatedRow: -1
         property var menuRequest: null
         function activate(row, point) { activatedRow = row }
         function requestMenu(row, anchorX, always) { menuRequest = { row: row, always: !!always } }
-        signal menuReady(int row, real anchorX, var entries)
+        signal menuReady(int item, real anchorX, var entries)
+        property var activatedEntries: []
+        function activateMenuEntry(item, entry) { activatedEntries = activatedEntries.concat([[item, entry]]) }
     }
     property QtObject shell: QtObject {
         property string primaryScreen: ""
@@ -104,6 +111,8 @@ QtObject {
     }
     property QtObject effects: QtObject { function setBlur(window, rects, radius) {} }
     property QtObject apps: QtObject {
+        property var launchedIds: []
+        function launchId(id) { launchedIds = launchedIds.concat([id]) }
         function actions(id) { return [] }
         function iconForAppId(id) { return "" }
     }

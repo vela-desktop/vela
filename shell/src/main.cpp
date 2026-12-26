@@ -24,6 +24,7 @@
 #include "brightness.h"
 #include "clipboard.h"
 #include "config.h"
+#include "dates.h"
 #include "controls.h"
 #include "desktopmodel.h"
 #include "fileactions.h"
@@ -38,7 +39,9 @@
 #include "mica.h"
 #include "themefile.h"
 #include "network.h"
+#include "notificationactivation.h"
 #include "notifications.h"
+#include "notificationstack.h"
 #include "searchresults.h"
 #include "sleepguard.h"
 #include "servicemenus.h"
@@ -372,8 +375,10 @@ const Panel panels[] = {
     // (ShellController::placeAtLeft).
     { "TrayOverflow", "vela-tray-overflow", layerTop, bottomLeft, 0, keysOnDemand },
     { "TaskbarPreview", "vela-taskbar-preview", layerTop, bottomLeft, 0, keysNone },
-    // Above the taskbar too, placed the same way; the mouse goes through.
-    { "TaskbarTooltip", "vela-taskbar-tooltip", layerTop, bottomLeft, 0, keysNone, {}, true },
+    // Placed the same way; the mouse goes through. "overlay" for the
+    // notifications and the volume, which are there too: over the panels it
+    // would be in front anyway, shown last (docs/visual-coherence.md §6.14).
+    { "TaskbarTooltip", "vela-taskbar-tooltip", layerOverlay, bottomLeft, 0, keysNone, {}, true },
     { "FileDialogs", "vela-file-dialogs", layerTop, centered, 0, keysOnDemand },
     { "ClipboardPanel", "vela-clipboard", layerTop, bottomRight, 0, keysOnDemand },
 };
@@ -534,6 +539,9 @@ int main(int argc, char* argv[])
             if (desktopModel) {
                 desktopModel->refresh(); // the Recycle Bin
             }
+            // Refresh date patterns synchronously before QML re-evaluates
+            // bindings on Qt.uiLanguage, avoiding a stale-pattern flash.
+            vela::dates::Dates::instance()->refresh();
             if (qmlEngine) {
                 // Dates follow too: bindings that read Qt.uiLanguage (the
                 // calendar's day and month names) are evaluated again.
@@ -651,7 +659,12 @@ int main(int argc, char* argv[])
     LauncherEntry launcherEntry;
     WindowCapture capture;
     NotificationServer notifications;
+    NotificationActivation notificationActivation;
+    notifications.setActivator([&notificationActivation](const QString& sender, QWindow* clicked, auto done) {
+        notificationActivation.prepare(sender, clicked, std::move(done));
+    });
     notifications.registerService();
+    NotificationStack popups(&notifications);
     TransferMonitor transfers;
     QObject::connect(&transfers, &TransferMonitor::completed, &notifications,
         [&notifications](const QString& title, const QString& error) {
@@ -890,6 +903,7 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("Transfers"), &transfers);
     engine.rootContext()->setContextProperty(QStringLiteral("Capture"), &capture);
     engine.rootContext()->setContextProperty(QStringLiteral("Notifications"), &notifications);
+    engine.rootContext()->setContextProperty(QStringLiteral("Popups"), &popups);
     engine.rootContext()->setContextProperty(QStringLiteral("Tray"), &tray);
     engine.rootContext()->setContextProperty(QStringLiteral("System"), &system);
     engine.rootContext()->setContextProperty(QStringLiteral("Jumps"), &jumps);
@@ -959,7 +973,7 @@ int main(int argc, char* argv[])
     // An existing layer-shell surface cannot change wl_output while mapped.
     // Recreate only the surface; keep notification models and timers intact.
     QPointer<QScreen> notificationScreen;
-    const auto refreshNotifications = [&config, &notifications, notificationPopups, &notificationScreen] {
+    const auto refreshNotifications = [&config, &popups, notificationPopups, &notificationScreen] {
         QScreen* target = vela::primaryOutputScreen(config.primaryOutput());
         if (!target) {
             notificationPopups->hide();
@@ -972,10 +986,12 @@ int main(int argc, char* argv[])
             LayerWindow::get(notificationPopups)->setScreen(target);
             notificationScreen = target;
         }
-        if (notifications.count() > 0) notificationPopups->show();
-        else notificationPopups->hide();
+        if (popups.count() > 0)
+            notificationPopups->show();
+        else
+            notificationPopups->hide();
     };
-    QObject::connect(&notifications, &NotificationServer::countChanged, notificationPopups, refreshNotifications);
+    QObject::connect(&popups, &NotificationStack::countChanged, notificationPopups, refreshNotifications);
     QObject::connect(&config, &Config::primaryOutputChanged, notificationPopups, refreshNotifications);
     const auto resyncNotifications = [notificationPopups, refreshNotifications] {
         QTimer::singleShot(0, notificationPopups, refreshNotifications);

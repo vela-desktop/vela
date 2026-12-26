@@ -110,11 +110,13 @@ private slots:
         const QString shell = dir.filePath("build/shell");
         const QString files = dir.filePath("build/explorer/vela-files");
         const QString settings = dir.filePath("build/settings/vela-settings");
+        const QString report = dir.filePath("build/report/vela-report");
         const QString installedDir = dir.filePath("installed");
         const QString installedSettings = installedDir + QStringLiteral("/vela-settings");
         QVERIFY(QDir().mkpath(shell));
         makeFile(files);
         makeFile(settings);
+        makeFile(report);
         makeFile(installedDir + QStringLiteral("/vela-files"));
         makeFile(installedSettings);
         qputenv("PATH", QFile::encodeName(installedDir));
@@ -131,6 +133,8 @@ private slots:
             (QStringList { QFileInfo(files).canonicalFilePath(), url.toString(QUrl::FullyEncoded) }));
         QCOMPARE(command(QStringLiteral("vela-settings --page sound"), {}),
             (QStringList { QFileInfo(settings).canonicalFilePath(), QStringLiteral("--page"), QStringLiteral("sound") }));
+        QCOMPARE(command(QStringLiteral("vela-report --gui"), {}),
+            (QStringList { QFileInfo(report).canonicalFilePath(), QStringLiteral("--gui") }));
 
         // Other applications, explicitly chosen paths, and field codes are untouched.
         QCOMPARE(command(QStringLiteral("other-app %f"), { url }),

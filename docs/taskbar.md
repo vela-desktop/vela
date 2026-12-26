@@ -141,8 +141,8 @@ It is sent again when a window changes display.
 The compositor marks a view `attention` when:
 
 1. an xdg-activation request names it but is refused (no valid token, or a
-   token issued without the input serial and focused surface #264 asks
-   for). GNOME and KDE treat that refusal the same way;
+   token issued without the input serial and the focused or clicked surface
+   [the policy](configuration.md#window-activation) asks for). GNOME and KDE treat that refusal the same way;
 2. `vela_activation_request_x11()` refuses an X11 window;
 3. an X11 window sets the urgency hint (`WM_HINTS` `XUrgencyHint`), or
    `_NET_WM_STATE_DEMANDS_ATTENTION` where wlroots exposes it.
@@ -314,7 +314,8 @@ only with `apps`.
 - **The icon's menu.** After the app's own entries, the shell adds a
   separator and **Hide in the drawer** or **Show on the taskbar**. An app
   without a menu of its own gets a menu with only that entry on right
-  click.
+  click. The menu belongs to the icon it was opened on, not to its row: if
+  that app quits, its entries do nothing.
 - **Settings.** Settings > Personalization > Taskbar > Notification area
   lists the icons of the apps running now, with a switch each (on: on the
   taskbar). It reads them from the StatusNotifierWatcher the shell owns,
@@ -330,6 +331,9 @@ tall as the screen allows and scrolling past it. Each icon behaves as on
 the taskbar: click, middle click, right click for the app's menu, tooltip.
 Choosing an entry or activating an icon closes it, as do a click outside
 and Esc. Arrows and Enter work in it, and the selected icon stays in view.
+An icon's tooltip rests 8 units past the drawer, not above the taskbar as
+the others do: there it would cover the icons nearest to the bar. What it
+shows in front of: [visual coherence](visual-coherence.md#614-what-shows-in-front-and-where-it-fits).
 
 ## 9. Drag and drop onto the taskbar
 
@@ -457,9 +461,11 @@ screen:
 
 They slide in from the bar's side. The desktop icons and Task View keep out
 of the bar's space as now; the compositor already reserves an exclusive
-zone on any edge, so maximized and snapped windows follow. A tray icon is
-dragged off the bar towards the middle of the screen to go in the drawer,
-whichever edge that is.
+zone on any edge, so maximized and snapped windows follow, and the menus and
+tooltips of Wayland windows (`popup.c`) stay out of it too: they are drawn
+with their window, below the bar. Only those of a window drawn above the bar
+(fullscreen in the foreground, and its dialogs) use the whole output. A tray icon is dragged off the bar towards the middle of the screen to
+go in the drawer, whichever edge that is.
 
 What opens from the **keyboard** (Start with Win, quick settings with
 Win+A, the notification center with Win+N, Task View, the clipboard, Alt+Tab,

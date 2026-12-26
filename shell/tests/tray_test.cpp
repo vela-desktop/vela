@@ -98,11 +98,53 @@ public:
         }
         if (message.member() == QLatin1String("GetLayout") && !m_menu.isEmpty()) {
             const MenuNode root { 0, {}, m_menu };
+            if (m_delayLayout) {
+                m_pendingLayout.append(message);
+                return true;
+            }
             m_connection.send(message.createReply(QVariantList { 1u, QVariant::fromValue(root) }));
+            return true;
+        }
+        if (message.member() == QLatin1String("AboutToShow")) {
+            m_connection.send(message.createReply(false));
+            return true;
+        }
+        if (message.member() == QLatin1String("Activate")) {
+            if (m_delayActivateError) {
+                m_pendingActivate.append(message);
+                return true;
+            }
+            m_connection.send(message.createErrorReply(QDBusError::UnknownMethod, message.member()));
+            return true;
+        }
+        if (message.member() == QLatin1String("Event")) {
+            m_chosen.append(message.arguments().value(0).toInt());
+            m_connection.send(message.createReply());
             return true;
         }
         m_connection.send(message.createErrorReply(QDBusError::UnknownMethod, message.member()));
         return true;
+    }
+    // The menu entries clicked, by id.
+    QList<int> chosen() const { return m_chosen; }
+    void setDelayLayout(bool delay) { m_delayLayout = delay; }
+    int pendingLayoutCount() const { return m_pendingLayout.size(); }
+    void setDelayActivateError(bool delay) { m_delayActivateError = delay; }
+    int pendingActivateCount() const { return m_pendingActivate.size(); }
+    void flushActivateErrors()
+    {
+        const auto queued = std::exchange(m_pendingActivate, {});
+        for (const QDBusMessage& message : queued) {
+            m_connection.send(message.createErrorReply(QDBusError::UnknownMethod, message.member()));
+        }
+    }
+    void flushLayouts()
+    {
+        const MenuNode root { 0, {}, m_menu };
+        const auto queued = std::exchange(m_pendingLayout, {});
+        for (const QDBusMessage& message : queued) {
+            m_connection.send(message.createReply(QVariantList { 1u, QVariant::fromValue(root) }));
+        }
     }
 
 private:
@@ -110,6 +152,11 @@ private:
     QDBusConnection m_connection;
     QVariantMap m_properties;
     QList<MenuNode> m_menu;
+    QList<int> m_chosen;
+    bool m_delayLayout = false;
+    QList<QDBusMessage> m_pendingLayout;
+    bool m_delayActivateError = false;
+    QList<QDBusMessage> m_pendingActivate;
 };
 
 QVariantMap properties(const QString& id, const QString& title, const QString& status = QStringLiteral("Active"))
@@ -260,7 +307,7 @@ private slots:
         QCOMPARE(menus.count(), 0);
         tray.requestMenu(0, 40, true);
         QCOMPARE(menus.count(), 1);
-        QCOMPARE(menus.at(0).at(0).toInt(), 0);
+        QCOMPARE(menus.at(0).at(0), entryFor(tray, QStringLiteral("plain")).value(QStringLiteral("item")));
         QCOMPARE(menus.at(0).at(1).toInt(), 40);
         QCOMPARE(menus.at(0).at(2).toList(), QVariantList());
 
@@ -270,7 +317,7 @@ private slots:
         QCOMPARE(menus.count(), 1);
         tray.requestMenu(1, 80, true);
         QTRY_COMPARE_WITH_TIMEOUT(menus.count(), 2, 3000);
-        QCOMPARE(menus.at(1).at(0).toInt(), 1);
+        QCOMPARE(menus.at(1).at(0), entryFor(tray, QStringLiteral("broken")).value(QStringLiteral("item")));
         QCOMPARE(menus.at(1).at(2).toList(), QVariantList());
 
         // No such icon: nothing.
@@ -313,6 +360,60 @@ private slots:
         }
     }
 
+    // An app that quits while its menu is open leaves its row to the next
+    // icon: the entry clicked in the old menu isn't that app's.
+    void aMenuNeverActsOnAnotherApp()
+    {
+        TrayModel& tray = *m_tray;
+        const QList<MenuNode> menu { { 7, { { QStringLiteral("label"), QStringLiteral("Quit") } }, {} } };
+        const auto id = [&](const QString& key) { return entryFor(tray, key).value(QStringLiteral("item")).toInt(); };
+        const QString firstName = QStringLiteral("first");
+        const QString secondName = QStringLiteral("second");
+        auto first = std::make_unique<FakeItem>(firstName, properties(firstName, firstName), menu);
+        FakeItem second(secondName, properties(secondName, secondName), menu);
+        first->registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 1, 3000);
+        second.registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 2, 3000);
+        QSignalSpy menus(&tray, &TrayModel::menuReady);
+        tray.requestMenu(0, 10);
+        QTRY_COMPARE_WITH_TIMEOUT(menus.count(), 1, 3000);
+        const int opened = menus.at(0).at(0).toInt();
+        QCOMPARE(opened, id(firstName));
+        tray.activateMenuEntry(opened, 7);
+        QTRY_COMPARE_WITH_TIMEOUT(first->chosen(), QList<int> { 7 }, 3000);
+
+        first.reset();
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 1, 3000);
+        QCOMPARE(entryFor(tray, secondName).value(QStringLiteral("row")).toInt(), 0);
+        tray.activateMenuEntry(opened, 7);
+        QTest::qWait(200);
+        QCOMPARE(second.chosen(), QList<int>());
+
+        // Back again, it is another icon: the old menu isn't its menu.
+        first = std::make_unique<FakeItem>(firstName, properties(firstName, firstName), menu);
+        first->registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 2, 3000);
+        QVERIFY(id(firstName) != opened);
+        tray.activateMenuEntry(opened, 7);
+        QTest::qWait(200);
+        QCOMPARE(first->chosen(), QList<int>());
+        QCOMPARE(second.chosen(), QList<int>());
+
+        // Quitting while its menu loads, no menu opens as another icon's.
+        menus.clear();
+        const int leaving = entryFor(tray, firstName).value(QStringLiteral("row")).toInt();
+        tray.requestMenu(leaving, 10, true);
+        first.reset();
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 1, 3000);
+        QTest::qWait(200);
+        for (const QList<QVariant>& ready : std::as_const(menus)) {
+            QVERIFY(ready.at(0).toInt() != id(secondName));
+        }
+        tray.activateMenuEntry(id(secondName), 7);
+        QTRY_COMPARE_WITH_TIMEOUT(second.chosen(), QList<int> { 7 }, 3000);
+    }
+
     // Neither an Id nor a Title: the tooltip's title is the key.
     void theTooltipNamesAnUntitledIcon()
     {
@@ -345,6 +446,65 @@ private slots:
 
         inbox.set(QStringLiteral("Id"), QStringLiteral("mail"));
         QTRY_VERIFY_WITH_TIMEOUT(!entryFor(tray, QStringLiteral("mail")).isEmpty(), 3000);
+    }
+
+    // A slow GetLayout reply for icon A must not replace a newer menu opened for icon B.
+    void staleMenuReplyDoesNotReplaceNewerMenu()
+    {
+        TrayModel& tray = *m_tray;
+        const QList<MenuNode> menuA { { 1, { { QStringLiteral("label"), QStringLiteral("From A") } }, {} } };
+        const QList<MenuNode> menuB { { 2, { { QStringLiteral("label"), QStringLiteral("From B") } }, {} } };
+        FakeItem slow(QStringLiteral("slowA"), properties(QStringLiteral("slowA"), QStringLiteral("Slow A")), menuA);
+        FakeItem fast(QStringLiteral("fastB"), properties(QStringLiteral("fastB"), QStringLiteral("Fast B")), menuB);
+        slow.setDelayLayout(true);
+        slow.registerWith(QStringLiteral("/StatusNotifierItem"));
+        fast.registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 2, 3000);
+
+        const QVariantMap a = entryFor(tray, QStringLiteral("slowA"));
+        const QVariantMap b = entryFor(tray, QStringLiteral("fastB"));
+        QSignalSpy menus(&tray, &TrayModel::menuReady);
+        tray.requestMenu(a.value(QStringLiteral("row")).toInt(), 10, true);
+        tray.requestMenu(b.value(QStringLiteral("row")).toInt(), 20, true);
+        QTRY_COMPARE_WITH_TIMEOUT(menus.count(), 1, 3000);
+        QCOMPARE(menus.at(0).at(0).toInt(), b.value(QStringLiteral("item")).toInt());
+
+        // Ensure slow's GetLayout actually arrived before flushing the stale reply.
+        QTRY_COMPARE_WITH_TIMEOUT(slow.pendingLayoutCount(), 1, 3000);
+        slow.flushLayouts();
+        QTest::qWait(150);
+        QCOMPARE(menus.count(), 1);
+    }
+
+    // A stale Activate error fallback on icon A must not cancel a newer menu request on icon B.
+    void staleActivateFallbackDoesNotCancelNewerMenu()
+    {
+        TrayModel& tray = *m_tray;
+        const QList<MenuNode> menuB { { 2, { { QStringLiteral("label"), QStringLiteral("From B") } }, {} } };
+        QVariantMap noMenuA = properties(QStringLiteral("actA"), QStringLiteral("Act A"));
+        noMenuA.remove(QStringLiteral("Menu"));
+        FakeItem appA(QStringLiteral("actA"), noMenuA);
+        FakeItem appB(QStringLiteral("menuB"), properties(QStringLiteral("menuB"), QStringLiteral("Menu B")), menuB);
+        appA.setDelayActivateError(true);
+        appB.setDelayLayout(true);
+        appA.registerWith(QStringLiteral("/StatusNotifierItem"));
+        appB.registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 2, 3000);
+
+        const QVariantMap a = entryFor(tray, QStringLiteral("actA"));
+        const QVariantMap b = entryFor(tray, QStringLiteral("menuB"));
+        QSignalSpy menus(&tray, &TrayModel::menuReady);
+        tray.activate(a.value(QStringLiteral("row")).toInt(), 10);
+        tray.requestMenu(b.value(QStringLiteral("row")).toInt(), 20, true);
+        QTRY_COMPARE_WITH_TIMEOUT(appA.pendingActivateCount(), 1, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(appB.pendingLayoutCount(), 1, 3000);
+
+        // Deliver A's late Activate error before B's GetLayout reply arrives.
+        appA.flushActivateErrors();
+        QTest::qWait(50);
+        appB.flushLayouts();
+        QTRY_COMPARE_WITH_TIMEOUT(menus.count(), 1, 3000);
+        QCOMPARE(menus.at(0).at(0).toInt(), b.value(QStringLiteral("item")).toInt());
     }
 };
 

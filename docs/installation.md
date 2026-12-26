@@ -172,6 +172,10 @@ sh vela/packaging/vela-update --channel beta
 Beta downloads the release's DEB, verifies its checksum and signed
 provenance, and installs it with APT.
 
+The Experimental DEB and Beta packages starting with `v0.2.1` require
+`libarchive-tools`. It provides `bsdtar` for Compress and Extract All
+even when APT skips recommendations.
+
 Both the Beta `v0.2.0` and Experimental DEBs require `xdg-desktop-portal-wlr`
 and recommend `xdg-desktop-portal` and `xdg-desktop-portal-gtk`, so file
 choosers in sandboxed apps, screenshots and screen sharing work after a
@@ -338,6 +342,9 @@ the APT transaction. Both paths use the same verified private copy as a
 first installation.
 
 ## Other distributions
+
+On NixOS, the experimental flake runs Vela in a window or installs it as a
+session ([NixOS](nixos.md)).
 
 Manual source installations do **not** resolve runtime package dependencies.
 Install `xdg-desktop-portal` and `xdg-desktop-portal-wlr` before launching

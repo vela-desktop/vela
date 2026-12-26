@@ -58,7 +58,7 @@ vela_add_model(vela-preferences preferences vela-keyboard-options vela-controls 
 vela_add_model(vela-custom-shortcuts customshortcuts vela-shortcuts vela-settings-inhibit Qt6::Gui)
 vela_add_model(vela-keyboard-layouts keyboardlayouts vela-keyboard-options PkgConfig::XKBREGISTRY)
 vela_add_model(vela-keyboard-preview keyboardpreview Qt6::Gui PkgConfig::XKBCOMMON)
-vela_add_model(vela-startup-backends about vela-process Qt6::DBus Qt6::Gui)
+vela_add_model(vela-startup-backends about vela-dates vela-process Qt6::DBus Qt6::Gui)
 
 # Use the compositor's night light and legacy name handling in Settings and its tests.
 target_sources(vela-preferences PRIVATE
@@ -96,6 +96,7 @@ set(SETTINGS_QML_FILES
     qml/RadioButton.qml
     qml/LevelBar.qml
     qml/MoreMenu.qml
+    qml/Flyout.qml
     qml/BluetoothDevice.qml
     qml/AddDeviceDialog.qml
     qml/StillVisibleCard.qml
@@ -264,6 +265,13 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-systeminfo-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-systeminfo-test PRIVATE Qt6::Core Qt6::Test)
     vela_add_qt_test(NAME settings-systeminfo COMMAND vela-systeminfo-test)
+
+    # Default apps' candidates, on file types and apps of the test's own.
+    qt_add_executable(vela-defaultapps-test tests/defaultapps_test.cpp src/defaultapps.cpp src/defaultapps.h)
+    target_include_directories(vela-defaultapps-test PRIVATE src ${SHELL_SRC} ${SHELL_SRC}/../tests)
+    target_compile_options(vela-defaultapps-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-defaultapps-test PRIVATE vela-apps vela-terminal-lookup Qt6::Test)
+    vela_add_qt_test(NAME settings-defaultapps COMMAND vela-defaultapps-test)
 
     # The keyboard layouts and where the layout in use comes from.
     qt_add_executable(vela-keyboardlayouts-test tests/keyboardlayouts_test.cpp)

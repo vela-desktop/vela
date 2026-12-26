@@ -4,7 +4,8 @@
 # File Explorer (vela-files): Qt Quick with QtQuick.Templates only (no full Qt
 # Quick Controls style), to start fast. It reuses shell pieces: installed apps
 # ("Open with"), thumbnails, KDE service menus, system actions and the
-# right-click menu component (MenuPanel.qml, with menufilter.js).
+# right-click menu component (MenuStack.qml, with MenuPanel.qml and
+# menufilter.js).
 find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Svg)
 
 qt_standard_project_setup(REQUIRES 6.5)
@@ -46,7 +47,7 @@ if(FILES_HAVE_MEDIA)
 endif()
 target_link_libraries(vela-files-core PUBLIC
     vela-apps vela-system-actions vela-service-menus vela-thumbnails
-    vela-process
+    vela-dates vela-process
     Qt6::DBus
     Qt6::Gui
     Qt6::Network
@@ -77,7 +78,6 @@ set(FILES_QML_FILES
     qml/HomePage.qml
     qml/ThisPcPage.qml
     qml/StatusBar.qml
-    qml/MenuLayer.qml
     qml/ProgressPanel.qml
     qml/ToolButton.qml
     qml/FileIcon.qml
@@ -88,6 +88,7 @@ set(FILES_QML_FILES
     qml/viewkeys.js
     ${PEEK_PDF_QML}
     ${PEEK_MEDIA_QML}
+    ${PROJECT_SOURCE_DIR}/shell/qml/MenuStack.qml
     ${PROJECT_SOURCE_DIR}/shell/qml/MenuPanel.qml
     ${PROJECT_SOURCE_DIR}/shell/qml/menufilter.js)
 

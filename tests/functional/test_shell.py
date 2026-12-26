@@ -7,8 +7,8 @@ the clipboard, keyboard displays and shortcuts, isolation from the host.
 Fake shell sockets and vela-panel cannot exercise Qt's layer-surface lifecycle.
 Run the real shell on a private session bus and isolated configuration.
 RealShell sets it up for this module and for test_shell_notifications.py,
-test_shell_outputs.py, test_shell_taskbar.py and test_shell_look.py, split so
-that each stays well within its CTest timeout.
+test_shell_outputs.py, test_shell_taskbar.py, test_shell_look.py and
+test_shell_open_with.py, split so that each stays well within its CTest timeout.
 """
 
 import json
@@ -180,6 +180,20 @@ class RealShell(unittest.TestCase):
         match = re.search(r"\buint32\s+(\d+)", result.stdout)
         self.assertIsNotNone(match, f"Notify did not return an ID: {result.stdout!r}")
         return int(match.group(1))
+
+    def open_notification_center(self, send):
+        """Open the center with the session's keyboard; return its layer and panel origin.
+
+        NotificationCenter.qml: the window is room + 360 + 12 wide, and while
+        it is not cut by the output's height the panels start room units from
+        its top and left edges."""
+        send("key", "super+n", "sleep", 900)
+        state = self.vela.wait_for(lambda s: self.layer(s, "vela-notification-center"),
+                                   timeout=8, what="notification center open")
+        center = self.layer(state, "vela-notification-center")
+        room = center["w"] - 372
+        self.assertGreaterEqual(room, 0)
+        return center, center["x"] + room, center["y"] + room
 
     def use_checkout_themes(self):
         """This checkout's themes and styles in the session's own
@@ -383,6 +397,21 @@ class QtShell(RealShell):
         self.vela.wait_for(lambda s: s.window(window)["snap"] == [6, 0, 12, 12],
                            what="next window receives the snap shortcut")
         self.check_desktop()
+
+    def test_panels_outlive_the_only_keyboard(self):
+        """A panel stays open when the only keyboard is unplugged, and the
+        first key of the next one reaches it."""
+        self.vela.open_window()
+        for shortcut, panel in (("super+Tab", "vela-task-view"), ("super+a", "vela-quick-settings")):
+            with self.subTest(panel=panel):
+                with self.vela.input_session() as send:
+                    send("key", shortcut)
+                    self.vela.wait_for(lambda s, panel=panel: self.mapped(s, panel), what=panel)
+                    time.sleep(0.5 * TIME_SCALE) # opened, and with the keyboard
+                time.sleep(0.5 * TIME_SCALE)
+                self.assertTrue(self.mapped(self.vela.state(), panel), "closed with the keyboard")
+                self.vela.input("key", "Escape")
+                self.vela.wait_for(lambda s, panel=panel: not self.mapped(s, panel), what=f"{panel} closed")
 
     def test_a_qt_app_animates_with_its_own_images(self):
         """Settings (Qt, drawn on the GPU) through Vela's title bar and its taskbar
@@ -792,7 +821,7 @@ class QtShell(RealShell):
 
     def test_dialogs_leave_animated_menus_and_task_view_at_once(self):
         """docs/visual-coherence.md D16 and K5: dialogs and panels leave with
-        an animation (`normal`, 600 ms at 300%), menus and Task View vanish
+        an animation (`normal`, 450 ms at 300%), menus and Task View vanish
         at once."""
         self.slow_animations()
         # A panel opened from the keyboard first: a new virtual keyboard's
@@ -819,7 +848,7 @@ class QtShell(RealShell):
         for name, _, _, animated in cases:
             with self.subTest(panel=name):
                 if animated:
-                    self.assertGreater(took[name], 0.45, f"{name} vanished at once: {took}")
+                    self.assertGreater(took[name], 0.35, f"{name} vanished at once: {took}")
                 else:
                     self.assertLess(took[name], 0.3, f"{name} left with an animation: {took}")
 

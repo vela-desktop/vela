@@ -96,9 +96,9 @@ the output's left or top edge.
   falls on, and then copies it **without filtering** (nearest sampling, integer
   coordinates): the result is bit for bit the app's buffer.
 - Only when the sizes don't match (old apps with integer scale, scale
-  animations) is there resampling, with a quality filter: bicubic or 4-tap
-  Lanczos for upscaling, mipmaps for downscaling. Never the "default" bilinear
-  filter that softens everything.
+  animations) is there resampling: Catmull-Rom bicubic for upscaling, and
+  bilinear for downscaling (mipmaps deferred for future scale animations, see
+  S2 below).
 
 ### 3.4 Positions snapped to physical pixels
 
@@ -243,6 +243,19 @@ not the default for desktop labels. Do not dynamically switch renderers
 when motion starts or ends, and do not add a custom compositor text pipeline.
 The pixel regression test is described in
 [testing](testing.md#qt-quick-text-rendering).
+
+`setTextRenderType()` is process-wide, so a library can undo this choice. KDE's
+platform theme selects a Qt Quick Controls style of its own, which a generic
+`import QtQuick.Controls` loads. That style's Kirigami plugin then calls
+`setTextRenderType()` again: native text when the application's scale is a whole
+number, which on Wayland includes outputs at 125% and 150%. One such import in the
+shared `Dialog` left all of Files with native text. QML in Vela therefore imports
+`QtQuick.Controls.Basic` or `QtQuick.Templates`. `QtQuick.Dialogs` uses the generic
+import inside Qt, so only Settings has it: it selects the Basic style before loading
+any QML. The `qml-controls` lane ([static checks](static-checks.md#lanes)) and
+`DesktopStyle` in [`functional-apps`](../tests/functional/test_apps.py) keep it so.
+Selecting Basic in every process instead would link Files to Qt Quick Controls
+at startup only to guard against an import it doesn't need.
 
 Qt Quick text configuration must stay inside the Vela process. C++ external
 program launches use `vela::process::startDetached()` or an
@@ -495,7 +508,7 @@ game's buffer) as soon as the game commits. It is turned off in Settings
 
 ### 4.5 Frame callbacks and feedback
 
-- `wl_surface.frame` is sent after the frame **has been presented**, only to the
+- `wl_surface.frame` is sent right after the frame commit, only to the
   surfaces visible on that output; a surface on two outputs follows the "main"
   output (the one with the larger part; on a tie, the faster one).
 - `wp_presentation` receives the real presentation times.
@@ -532,7 +545,11 @@ game's buffer) as soon as the game commits. It is turned off in Settings
   snap previews.
 - Each node has a position relative to its parent, an opacity (multiplied by
   the ancestors') and visibility; no transform: a snapshot that scales resizes
-  its pieces. A **tree** can have a shape: its children clipped to a **rounded
+  its pieces. The one exception is a tree's **stretch** (`struct vela_stretch`),
+  while a window morphs into another frame: what lies in one rectangle is drawn
+  in another, surfaces included, still live, with their blur and their frame
+  callbacks. Only drawing changes: input, positions and captures of the window
+  don't. A **tree** can have a shape: its children clipped to a **rounded
   rectangle**, with a shadow below. Background blur belongs to app surfaces
   (the protocol, §8.3).
 
@@ -563,6 +580,41 @@ signaled (§7.3). Reading the current state never means waiting for an app.
 | dmabuf feedback | per surface: the scanout tranche when the window is fullscreen (after 30 consecutive frames as a candidate, like `wlr_scene`), the default one again when it stops | ✔ S3 |
 | Direct scanout | a single visible, opaque surface (format without alpha, or an opaque region covering everything) covering the output 1:1 with its transform, with no cursor drawn by us and no capture in progress → its buffer goes straight to the primary plane; with explicit sync the backend waits for the acquire point and signals the release when it stops showing it | ✔ S3 |
 | YUV formats (video) | NV12 and similar, with conversion in the shader | S7 |
+
+### 5.4 Region ownership
+
+Starting with 0.3.0, Vela computes damage, opaque coverage, blur, upload
+areas and capture updates in C17. `region.c` stores half-open rectangles in
+horizontal bands. The rectangles never overlap, so a pixel under a
+translucent surface is blended once. The Vulkan pass clips each quad directly
+to those rectangles and joins identical adjacent bands after clipping.
+Projection merges small groups pairwise to avoid reprocessing the entire
+region for each transformed rectangle.
+
+Occlusion needs the visible pixel count for each element. Subtracting the
+area of each disjoint overlap with the opaque coverage gives that count
+without building a temporary region, even when the element has many holes.
+If coverage breaks, the compositor keeps the remaining elements visible
+and retries the frame. A full redraw alone cannot recover a dropped element.
+
+The two strips between the corner squares of a rounded window are opaque
+where the content is opaque. Damage wholly inside either strip needs no
+shadow. In buffer coordinates the compositor can also skip decorations
+outside the damage bounds. Client surfaces still reach the render pass
+so it can collect acquire waits even when clipping removes every pixel.
+
+wlroots 0.20 exposes Pixman regions for surface state, buffer age, cursor
+drawing, capture events and render callbacks. `region_wlr.c` converts those
+at the interface, copying the coordinates into owned storage. Pixman remains
+a build and runtime dependency there. The CPU-only cursor and capture-watch
+fixtures use wlroots' software renderer. Desktop rendering always uses Vela's
+Vulkan renderer. The [allocation policy](memory-allocation-policy.md)
+describes the full redraw and lock guarantees when a region fails.
+
+`compositor.region` checks the geometry against an independent pixel grid.
+The frame-path and damage-fallback tests exercise fragmented clips, output
+transforms, memory failures and recovery. Verify partial redraws against
+whole frames on a GPU with the functional layer and output rotation tests.
 
 ## 6. The frame, step by step
 
@@ -623,11 +675,12 @@ own `wlr_allocator` (`wlr_allocator_init` is public): GBM buffers with an
 explicit modifier accepted by the primary plane
 (`wlr_output_get_primary_formats`).
 
-On Venus, the experimental [VM path](virtual-machines.md) allocates output
-images and dedicated DMA-BUF memory on our Vulkan device instead of GBM, then
-exports their actual modifier/plane layout to wlroots. The renderer imports
-that resource through its normal target cache. `VELA_ALLOCATOR` selects the
-allocator for controlled comparisons; physical GPUs keep GBM by default.
+On Venus and AMD DRM native context (`virtio_gpu` + RADV), the experimental
+[VM path](virtual-machines.md) allocates output images and dedicated DMA-BUF
+memory on our Vulkan device instead of GBM, then exports their actual
+modifier/plane layout to wlroots. The renderer imports that resource through
+its normal target cache. `VELA_ALLOCATOR` selects the allocator for controlled
+comparisons; physical GPUs keep GBM by default.
 
 **Our renderer also speaks wlroots' language** (chosen in S1). wlroots draws by
 itself in a few places: it prepares the hardware cursor buffer, copies the
@@ -1036,7 +1089,8 @@ shadows, animations.
 (Vela offers the server-side bar to apps that don't ask for their own; Qt and KDE
 accept it, GTK4 doesn't). The bar is part of the geometry for them too, and apps
 get the part below. On the left, the app icon (from the `.desktop` file via
-`app_id` or `StartupWMClass`, from KDE's icon theme, an SVG drawn with librsvg at
+`app_id`, `StartupWMClass` or, for a Steam game, the id in its shortcut's `Exec`
+(`common/steamgame.h`, the rule the shell uses too), from KDE's icon theme, an SVG drawn with librsvg at
 the physical size; without librsvg, which is optional, no icon): a click opens
 the window menu, a double click closes the window. The background is the Mica
 tint: the shell computes the bar's two colors (`mica <active> <inactive>`, §9.4)
@@ -1334,6 +1388,21 @@ Two details that Wayland makes necessary:
   belongs to another app, and the shell doesn't see modifiers: for Shift+right
   click it asks the compositor (`modifiers` on its socket, with a reply).
 
+In Vela 0.3.0 the levels of a menu, their hover delay, the keyboard and
+closing are one component, `shell/qml/MenuStack.qml`, which fills the item it
+is in. The shell hosts it in `ContextMenu.qml`, the window above, which picks
+the output and blurs the panels. Files puts it in its own window and compiles
+it from `shell/qml` with `MenuPanel.qml`. Until then each had its own copy of
+this logic, and a change to one had to be repeated in the other. The two hosts
+stay apart because a client can't draw over other clients without a layer
+surface, and Files' menus belong to its window.
+
+An entry acts on **what the menu was opened on**. Its `action` keeps the paths,
+the window or the tray icon it was made for and doesn't ask for the current
+selection or row, which can change while the menu is open: a finished copy
+selects the new file, and an app that quits leaves its tray row to the next
+icon.
+
 ### 14.2 Appearance
 
 Like Windows 11's menus (WinUI), in the dark theme:
@@ -1599,9 +1668,10 @@ left when everything else fails, and the tray's belong to each app.
 - `MenuPanel` shows `visibleEntries`, its entries without the hidden ones
   (`shell/qml/menufilter.js`): a submenu or icon row left empty goes, and so do
   separators and group titles left with nothing to separate or title. A menu
-  left with nothing doesn't open. When the entries change while a menu is
-  open, its submenus close and the keyboard selection stays on its entry or
-  goes.
+  left with nothing doesn't open, and an open one left with nothing closes
+  (the last pinned file removed from a jump list whose other entries are
+  hidden). When the entries change while a menu is open, its submenus close
+  and the keyboard selection stays on its entry or goes.
 - Opened from the keyboard (Menu key, Shift+F10), the icon row's buttons are
   ordinary rows, so the arrows and letters reach Cut, Copy, Rename, Share and
   Delete.

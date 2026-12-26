@@ -10,6 +10,90 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Tooltips, menus and window previews are no longer hidden. The tooltips of the
+  icons in the taskbar's hidden icons panel appeared behind it and now rest
+  beside it, and the taskbar's tooltips and previews show above open panels such
+  as Start. The tooltips and menus of Wayland apps that reached the taskbar went
+  behind it and now stay clear of it. In File Explorer the status bar's tooltips,
+  and in Settings the "..." menus near the bottom, were cut by the window's edge
+  and now open upwards.
+
+- Choosing a window on the taskbar, or its preview, while Task View or Snap
+  Assist is open closes them and goes to that window. Before, they stayed open
+  over it (#488).
+
+- The dialogs of a fullscreen app stay in front of it, and of the dialog each was
+  opened from, also with several monitors and when another window or Start comes
+  to the front (#488).
+
+- Experimental: on NixOS, `nix run github:vela-desktop/vela` builds Vela and opens
+  it in a window, without installing it. The flake's module installs Vela as a
+  session of the login screen ([NixOS](docs/nixos.md), #475).
+
+- Logging out of Vela and back in within a few seconds starts a complete session
+  again. On Fedora 44 and 45, autostart apps, file dialogs and screen sharing
+  could be missing until the next login.
+
+- For packagers: `VELA_BUILD_UPDATER=OFF` builds Vela without its updater, for
+  distributions where only the system updates it, and Settings says so.
+  `VELA_INSTALL_SYSCONFDIR` chooses where the files for `/etc` are installed.
+  These prepare the experimental NixOS support (#475).
+
+- Clicking a notification lets the app that sent it come to the front, also when
+  its window is minimized, on another desktop or behind a fullscreen app.
+  Before, its taskbar button only flashed. Apps still can't come to the front on
+  their own (#449).
+
+- Text in Files is even again on systems with KDE's Plasma integration
+  installed: some letters looked blurred or thicker than others, most of all
+  at fractional scales.
+
+- On the lock screen, holding Backspace keeps deleting at the key repeat rate
+  chosen in Settings, and Ctrl+A selects the whole password so that Backspace
+  or typing replaces it. Ctrl with a digit or a punctuation mark no longer
+  types it into the password. With several displays, unplugging the one in use
+  while locked leaves the keyboard working on the others (#450).
+
+- A Windows game started from Steam shows its icon and name in the taskbar,
+  Alt+Tab and the title bar when it has a shortcut in Start, and shares the
+  button of its pinned shortcut. Games without a shortcut still show the
+  generic icon (#446).
+
+- Dates follow the interface language and its region everywhere in Vela, so
+  American English shows the month first. Settings > Date & time has a new
+  Date format to choose another order. `LC_TIME` is not consulted: with an
+  American system and European dates, choose them there (#451).
+
+- Closing and minimizing a window are visible again: it fades over the whole
+  animation, and a minimized one stays opaque until it is near its taskbar
+  button. Maximizing, snapping and restoring are one continuous motion, with no
+  second image of the window. Notifications slide and fade out when dismissed
+  or expired (#452).
+
+- Animations are a little shorter all over Vela: closing a window takes 150 ms
+  instead of 200, opening, minimizing and maximizing 200 instead of 250, and
+  switching desktops 250 instead of 300. The duration slider in Settings still
+  scales them (#452).
+
+- The mouse wheel scrolls every list in Vela by the same distance, and turning
+  it quickly no longer loses notches. Files moved only a fraction of the
+  expected distance. The lines per notch in Settings > Mouse now apply in full
+  (#447).
+
+- "Choose another app" has a search field: type part of an app's name and
+  press Enter to open the file with the best match (#447).
+
+- "Open with" and Settings > Default apps also offer apps that open a file
+  type but are in no menu, such as Wine for Windows programs (#448).
+
+- Vela's benchmark suite now generates a printable English report and an
+  offline explorer with interactive charts, repetition filters and CSV
+  export. Release comparisons list what changed and explain which results
+  can be compared.
+
+- The Ubuntu package now requires `libarchive-tools` so Compress and
+  Extract All work even when APT skips recommended packages.
+
 - Icons no longer turn into a generic gear when Vela uses GNOME's password
   manager: Vela uses Breeze unless you choose another icon theme, and takes
   from Breeze the icons that theme lacks. The Fedora package now requires
@@ -154,6 +238,29 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 - The benchmark CLI measures native Wayland input, animation and paired CPU/GPU
   workloads in isolated Vela and Plasma sessions.
+
+- By default, `vela-bench run` now also checks fractional scaling and
+  measures session CPU and memory use on Vela and Plasma. It records
+  energy use when supported counters are available.
+
+- Choosing an entry in a notification area menu no longer acts on another
+  app when the icon's own app quits while the menu is open.
+
+- In Files, "Open" and "Delete permanently" in the right-click menu act on the
+  files the menu was opened on, even if a copy that finishes in the meantime
+  changes the selection.
+
+- Turning Bluetooth or automatic update checks on and off quickly no longer
+  shows an error about a request you have already changed. If their service
+  restarts, the switch shows its actual state right away.
+
+- Files picks up a theme or a menu preference changed while it was starting.
+
+- Unpinning the last file in a jump list with no other visible entries closes
+  the menu. An invisible one used to take the next click.
+
+- Screen readers announce what each switch, drop-down and slider in Settings
+  is for.
 
 ## 0.2.0 — 1 December 2026
 

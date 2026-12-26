@@ -13,7 +13,10 @@ Item {
 
     Component { id: barComponent; Taskbar { visible: true; primary: true } }
     Component { id: overflowComponent; TrayOverflow {} }
+    Component { id: tooltipComponent; TaskbarTooltip {} }
     Component { id: buttonComponent; TaskbarButton {} }
+
+    SignalSpy { id: chosen; target: Menus; signalName: "windowChosen" }
 
     TestCase {
         name: "TaskbarOverflow"
@@ -49,6 +52,7 @@ Item {
             Menus.entries = []
             Menus.preview = null
             Menus.trayOverflow = null
+            Menus.tooltip = null
             Config.taskbarTrayShown = []
             Tray.menuRequest = null
             Config.taskbarClickActive = "previews"
@@ -245,6 +249,30 @@ Item {
                 mouseClick(previous)
             compare(apps.contentX, 0)
             separated(b)
+        }
+
+        // Task View and Snap Assist close for it.
+        function test_says_when_a_window_or_an_app_is_chosen() {
+            addApps(2)
+            const b = bar(1280)
+            chosen.clear()
+            const task = child(b, "taskButton-0")
+            mouseClick(task)
+            compare(chosen.count, 1)
+            mouseClick(task, task.width / 2, task.height / 2, Qt.RightButton)
+            const launch = Menus.entries.find(e => e.key === "taskbar.launch")
+            compare(chosen.count, 1)
+            launch.action()
+            compare(Apps.launchedIds, ["app-0.desktop"])
+            compare(chosen.count, 2)
+            for (const [action, minimized, count] of [["minimize", false, 2], ["maximize", false, 2], ["close", false, 2],
+                    ["restore", false, 2], ["restore", true, 3], ["move", false, 4], ["resize", false, 5]]) {
+                Tasks.minimized = minimized
+                b.windowActionByKey("app-0", action)
+                compare(chosen.count, count, action)
+            }
+            Tasks.minimized = false
+            compare(Tasks.windowActions.length, 7)
         }
 
         function test_changes_in_clock_tray_and_indicators_data() { return layouts() }
@@ -494,6 +522,52 @@ Item {
             tryCompare(overflow, "visible", false)
         }
 
+        // On every edge: 8 from the taskbar for its own items, 8 past the
+        // drawer for the drawer's, and on the screen past a drawer as tall.
+        function test_tooltip_rests_past_the_drawer_data() {
+            return ["bottom", "top", "left", "right"].map(edge => ({ tag: edge }))
+        }
+        function test_tooltip_rests_past_the_drawer(data) {
+            Styles.taskbar.position = data.tag
+            const vertical = Styles.taskbar.vertical
+            addTray(6)
+            showTray(1)
+            const b = createTemporaryObject(barComponent, null,
+                vertical ? { width: 56, height: 700 } : { width: 1000 })
+            verify(b)
+            tryVerify(() => b.visible && b.hiddenTrayIcons.length === 5)
+            const overflow = createTemporaryObject(overflowComponent, null)
+            const tooltip = createTemporaryObject(tooltipComponent, null)
+            Menus.trayOverflow = { bar: b, center: 300, screen: b.screen.name }
+            tryVerify(() => overflow.visible)
+            const icon = child(overflow, "trayOverflowIcon-0")
+            const panel = findChild(tooltip, "tooltip")
+            verify(panel)
+            // From the window's edge at the bar to the tooltip; the window has
+            // a whole size, a line of text need not.
+            const gap = () => {
+                const p = panel.mapToItem(null, 0, 0)
+                return data.tag === "bottom" ? tooltip.height - p.y - panel.height : data.tag === "top" ? p.y
+                    : data.tag === "left" ? p.x : tooltip.width - p.x - panel.width
+            }
+            Menus.tooltip = { owner: b, text: "Task view", center: 300, screen: b.screen.name }
+            tryVerify(() => tooltip.visible)
+            fuzzyCompare(gap(), 8, 1)
+            Menus.tooltip = null
+            tryCompare(tooltip, "visible", false)
+            // Five icons, two rows: 172x84, 12 from the bar.
+            compare(icon.tooltipBeyond, 12 + (vertical ? 172 : 84))
+            Menus.tooltip = { owner: icon, text: "Tray", center: 300, screen: b.screen.name, beyond: icon.tooltipBeyond }
+            tryVerify(() => tooltip.visible)
+            fuzzyCompare(gap(), icon.tooltipBeyond + 8, 1)
+            Menus.tooltip = { owner: b, text: "Far", center: 300, screen: b.screen.name, beyond: 100000 }
+            const room = vertical ? tooltip.screen.width : tooltip.screen.height
+            verify(gap() + (vertical ? panel.width : panel.height) + Styles.taskbar.thickness <= room)
+            Menus.tooltip = null
+            Menus.trayOverflow = null
+            tryCompare(overflow, "visible", false)
+        }
+
         function test_tray_icons_chosen_one_by_one() {
             addTray(7)
             Tray.setProperty(1, "passive", true)
@@ -568,17 +642,33 @@ Item {
             mouseClick(child(b, "trayIcon-0"), 5, 5, Qt.RightButton)
             compare(Tray.menuRequest.row, 0)
             verify(Tray.menuRequest.always)
-            Tray.menuReady(0, 100, [])
+            Tray.menuReady(100, 100, [])
             tryVerify(() => Menus.entries.length > 0)
             const entry = Menus.entries.find(e => e.key === "tray.drawer")
             verify(entry)
             entry.action()
             compare(Config.taskbarTrayShown, [])
-            Tray.menuReady(1, 100, [])
+            Tray.menuReady(101, 100, [])
             const show = Menus.entries.find(e => e.key === "tray.drawer")
             verify(show)
             show.action()
             compare(Config.taskbarTrayShown, ["tray-1"])
+        }
+
+        // The app's entries act on the icon the menu came from, whatever row
+        // it has by then.
+        function test_tray_menu_entries_name_their_icon() {
+            addTray(2)
+            showTray(2)
+            bar(1000)
+            Tray.activatedEntries = []
+            Tray.menuReady(101, 100, [{ id: 7, label: "Quit", icon: "", enabled: true, separator: false,
+                checkable: false, checked: false, radio: false, children: [] }])
+            tryVerify(() => Menus.entries.some(e => e.text === "Quit"))
+            const quit = Menus.entries.find(e => e.text === "Quit")
+            Tray.remove(0)
+            quit.action()
+            compare(Tray.activatedEntries, [[101, 7]])
         }
 
         function test_removing_apps_clamps_scroll_and_restores_the_unclipped_row() {

@@ -51,11 +51,12 @@ struct vela_extent {
     uint32_t width, height;
 };
 
-// The limit of a dmabuf texture of this format and modifier.
+// The limit (and required plane count) of a dmabuf of this format and modifier.
 struct vela_dmabuf_extent {
     uint32_t format;
     uint64_t modifier;
     struct vela_extent max;
+    uint32_t planes;
 };
 
 struct vela_vulkan {
@@ -81,14 +82,18 @@ struct vela_vulkan {
     // The largest image each of them can be uploaded to (optimal tiling, the
     // texture's uses), in the same order.
     struct vela_extent shm_max_extent[VELA_MAX_SHM_FORMATS];
-    // The same for every (format, modifier) of texture_formats.
+    // The same for every (format, modifier) of texture_formats and render_formats.
     struct vela_dmabuf_extent *texture_extents;
     int texture_extent_count, texture_extent_capacity;
+    struct vela_dmabuf_extent *render_extents;
+    int render_extent_count, render_extent_capacity;
     // The GPU can export and import semaphores as sync_files (implicit sync
     // with the kernel, §7.3).
     bool sync_file;
-    bool export_buffers; // Venus: allocate with Vulkan, then export to the output
+    // Venus or AMD DRM native context: allocate with Vulkan, then export to the output.
+    bool export_buffers;
     bool venus;
+    bool amd_native_context;
 
     PFN_vkGetMemoryFdPropertiesKHR get_memory_fd_properties;
     PFN_vkGetSemaphoreFdKHR get_semaphore_fd;
@@ -138,6 +143,8 @@ bool vela_vulkan_supports_dmabuf(const struct vela_vulkan *vk, VkFormat format, 
     VkImageUsageFlags usage);
 bool vela_vulkan_can_export_dmabuf(const struct vela_vulkan *vk, VkFormat format, uint64_t modifier,
     VkImageUsageFlags usage);
+bool vela_vulkan_can_export_dmabuf_extent(
+    const struct vela_vulkan *vk, VkFormat format, uint64_t modifier, VkImageUsageFlags usage, struct vela_extent *max);
 // A dmabuf as a VkImage, without copies (all planes in the same dmabuf).
 bool vela_vulkan_import_dmabuf(struct vela_vulkan *vk, const struct wlr_dmabuf_attributes *dmabuf,
     VkFormat format, VkImageUsageFlags usage, VkImage *image, VkDeviceMemory *memory);
@@ -266,7 +273,7 @@ struct vela_texture {
     struct vela_upload {
         struct wl_list link; // renderer->uploads, oldest first
         struct wlr_buffer *source; // the client's buffer, locked until the last piece
-        pixman_box32_t rects[VELA_UPLOAD_MAX_RECTS]; // what to copy, in buffer pixels
+        struct vela_rect rects[VELA_UPLOAD_MAX_RECTS]; // what to copy, in buffer pixels
         int rect_count;
         int rect; // the rectangle being copied
         int32_t row; // its next row
@@ -450,6 +457,7 @@ struct vela_renderer {
     uint64_t calibration_ticks;
     int64_t calibration_ns;
     int64_t calibrated_at;
+    int64_t calibration_tried_at;
 
     struct wl_list targets; // vela_target.link
     struct wl_list textures; // vela_texture.link
@@ -484,8 +492,8 @@ bool vela_renderer_stage_rows(struct vela_renderer *renderer, size_t row_bytes, 
 // Whether every row of these rectangles fits in the upload budget now, with
 // the chunks it needs allocated: then vela_renderer_stage_rows can't fail
 // for them until the next submission. Nothing is staged.
-bool vela_renderer_reserve_upload(struct vela_renderer *renderer, const pixman_box32_t *rects, int count,
-    uint32_t bytes_per_pixel);
+bool vela_renderer_reserve_upload(
+    struct vela_renderer *renderer, const struct vela_rect *rects, int count, uint32_t bytes_per_pixel);
 // The same for copies the CPU reads back (captures): cached memory, where
 // reading is many times faster than from the uncached memory uploads use.
 bool vela_renderer_stage_readback(struct vela_renderer *renderer, VkDeviceSize size, struct vela_staging *out);

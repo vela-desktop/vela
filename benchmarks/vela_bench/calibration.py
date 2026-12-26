@@ -21,6 +21,8 @@ from . import BenchError
 from .archive import atomic_json, decode_json
 from .conditions import connector
 from .diagnostics import distribution, parse_probe, stop_instrument, user_command
+from .pixels import CAPTURE_LIMIT, require_capture_space, save_capture
+from .targets import DESKTOPS, EXT_IMAGE_COPY, KWIN_SCREENSHOT, measured
 
 INPUTS = 20
 MEASUREMENT_INPUT_TIMEOUT = 40
@@ -132,7 +134,8 @@ def capture_worker(target, primary, layout, count=CAPTURES):
     if count not in (1, CAPTURES):
         raise BenchError('Unknown fixed capture sample count')
     helper = layout.helper.parent / "vela-bench-desktop"
-    if target == "plasma":
+    backend = measured(target).capture
+    if backend == KWIN_SCREENSHOT:
         # Stream through the fixed native API, retaining its request/receipt
         # bounds. No portal or other capture backend is attempted.
         # Forward records immediately. Desktop actions synchronize against
@@ -142,25 +145,26 @@ def capture_worker(target, primary, layout, count=CAPTURES):
             for line in process.stdout:
                 print(line, end="", flush=True)
             if process.wait(timeout=5):
-                raise BenchError("Plasma capture failed")
+                raise BenchError(f"{DESKTOPS[target].title} capture failed")
         return
-    if target != "vela":
+    if backend != EXT_IMAGE_COPY:
         raise BenchError("Unknown fixed capture adapter")
     path = layout.home / ".benchmark-capture.png"
     try:
         for index in range(count):
+            require_capture_space(layout.home)
             begin = time.monotonic_ns()
             env = {key: value for key, value in os.environ.items() if not key.startswith("VELA_SCREEN_DUMP_")}
             completed = subprocess.run([str(layout.helper.parent / "vela-screen-dump"), str(path)], env=env,
                                        capture_output=True, text=True, timeout=8)
             end = time.monotonic_ns()
             if completed.returncode:
-                raise BenchError(completed.stderr.strip() or "Vela capture failed")
+                raise BenchError(completed.stderr.strip() or f"{DESKTOPS[target].title} capture failed")
             decoded = subprocess.run([str(helper), "--analyze", str(path)], capture_output=True, text=True, timeout=8)
             if decoded.returncode:
                 raise BenchError(decoded.stderr.strip() or "Capture marker analysis failed")
             row = decode_json(decoded.stdout)
-            row.update(event="capture", backend="ext-image-copy-capture-v1", index=index,
+            row.update(event="capture", backend=backend, index=index,
                        begin_monotonic_ns=str(begin), end_monotonic_ns=str(end))
             print(json.dumps(row), flush=True)
             if index + 1 < count:
@@ -178,11 +182,11 @@ def _validate_capture_row(row, index, directory, target, profile, backend, previ
         png = base64.b64decode(row.pop("png_base64"), validate=True)
     except (ValueError, KeyError, TypeError) as exc:
         raise BenchError("Invalid capture PNG encoding") from exc
-    if (len(png) > 12 * 1024 * 1024 or len(png) < 24 or png[:8] != b"\x89PNG\r\n\x1a\n"
+    if (len(png) > CAPTURE_LIMIT or len(png) < 24 or png[:8] != b"\x89PNG\r\n\x1a\n"
             or png[8:16] != b"\x00\x00\x00\rIHDR" or struct.unpack("!II", png[16:24]) != (row["width"], row["height"])):
         raise BenchError("Capture PNG header/size does not match recorded geometry")
     image = directory / f"{target}-capture-{index:02d}.png"
-    image.write_bytes(png)
+    save_capture(image, png)
     row.update(image_file=image.name, image_sha256=hashlib.sha256(png).hexdigest())
     for key in ("begin_monotonic_ns", "end_monotonic_ns"):
         if not isinstance(row.get(key), str) or not row[key].isascii() or not row[key].isdigit():
@@ -204,7 +208,7 @@ def _validate_capture_row(row, index, directory, target, profile, backend, previ
 def collect_capture(host, record, directory, target, profile, layout, *, ready=None):
     command = user_command(record, layout, "capture", ["/usr/bin/python3", "-I", str(layout.helper),
                            "_capture", target, profile["primary"]], runtime_seconds=60)
-    backend = "ext-image-copy-capture-v1" if target == "vela" else "kwin-screenshot2-v1"
+    backend = measured(target).capture
     rows = []
     previous_end = -1
     if hasattr(host, "spawn"):

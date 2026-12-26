@@ -111,6 +111,7 @@ Scene loginScene(int characters = 0)
     scene.mode = Mode::Login;
     scene.now = QDateTime(QDate(2026, 11, 12), QTime(12, 45));
     scene.timeFormat = QStringLiteral("HH:mm");
+    scene.dateFormat = QStringLiteral("dddd d MMMM");
     scene.displayName = QStringLiteral("Ada");
     scene.passwordEmpty = characters == 0;
     scene.passwordChars = characters;
@@ -167,9 +168,61 @@ void testPasswordDots()
     }
     check(near(at(image, 274 + 3.5 + 3 * 12, 434), look.surfaceContainerHighest), "three dots, not four");
     image = paint(look, loginScene(40));
-    check(near(at(image, 274 + 3.5 + 31 * 12, 434), look.onSurface), "up to 32 dots");
-    check(!near(at(image, 274 + 3.5 + 32 * 12, 434), look.onSurface), "never more than 32");
+    check(near(at(image, 274 + 3.5 + 20 * 12, 434), look.onSurface), "as many dots as fit in the field");
+    check(near(at(image, 274 + 3.5 + 21 * 12, 434), look.surfaceContainerHighest), "and no more");
     check(vela::lock::passwordCharacters("p\xc3\xa0ss") == 4, "a multibyte character is one dot");
+}
+
+// Ctrl+A: the text fields' selection behind the dots, and nowhere else.
+void testSelection()
+{
+    Scene scene = loginScene(3);
+    const Look plain = defaultLook();
+    const QColor field = at(paint(plain, scene), 264 + 9.5, 430);
+    scene.passwordSelected = true;
+    QImage image = paint(plain, scene);
+    for (int i = 0; i < 3; ++i) {
+        check(near(at(image, 264 + 3.5 + i * 12, 430), Qt::white), "the selected dots stay white");
+        check(near(at(image, 264 + 8 + i * 12, 422), plain.accent), "on the accent");
+    }
+    check(near(at(image, 264 + 3 * 12 + 2, 430), field), "up to the last dot");
+    check(near(at(image, 260, 430), field) && near(at(image, 266, 417), field), "inside the field");
+
+    // An accent too light for white dots: black ones, only on the selection.
+    const Look light = vela::lock::lookFrom({}, false, Source::Theme, QColor(Qt::white), QColor());
+    image = paint(light, scene);
+    for (int i = 0; i < 3; ++i) {
+        check(near(at(image, 264 + 3.5 + i * 12, 430), Qt::black), "the selected dots turn black on white");
+        check(near(at(image, 264 + 8 + i * 12, 422), Qt::white), "on the white accent");
+    }
+    check(near(at(paint(light, loginScene(3)), 264 + 3.5, 430), Qt::white), "white again without the selection");
+
+    // A password longer than the field, at every scale and in both looks.
+    Scene longer = loginScene(200);
+    for (const uint32_t scale120 : { 120u, 150u, 180u, 240u }) {
+        const double scale = scale120 / 120.0;
+        for (const Look& any : { defaultLook(), expressiveLook() }) {
+            longer.passwordSelected = false;
+            const QImage before = paint(any, longer, { 800, 600 }, scale120);
+            longer.passwordSelected = true;
+            const QImage after = paint(any, longer, { 800, 600 }, scale120);
+            const auto same = [&](QRectF part) {
+                const QRect box(int(part.x() * scale), int(part.y() * scale), int(part.width() * scale),
+                    int(part.height() * scale));
+                return before.copy(box) == after.copy(box);
+            };
+            check(!same({ 256, 415, 288, 30 }), "a long password is selected");
+            check(same({ 0, 0, 256, 600 }) && same({ 545, 0, 255, 600 }), "inside the field's ends");
+        }
+    }
+
+    const Look look = expressiveLook();
+    image = paint(look, scene, { 800, 600 }, 240);
+    for (int i = 0; i < 3; ++i) {
+        check(near(at(image, 274 + 3.5 + i * 12, 434, 2), look.onPrimary), "the selected dots in on primary");
+        check(near(at(image, 274 + 8 + i * 12, 426, 2), look.primary), "on primary");
+    }
+    check(near(at(image, 274 + 3 * 12 + 2, 434, 2), look.surfaceContainerHighest), "up to the last dot");
 }
 
 void testMessage()
@@ -388,6 +441,7 @@ int main(int argc, char** argv)
     testDefaultLogin();
     testExpressiveLogin();
     testPasswordDots();
+    testSelection();
     testMessage();
     testCapsLock();
     testCapsDisplay();

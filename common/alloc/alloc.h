@@ -5,7 +5,7 @@
 #define VELA_ALLOC_H
 
 // The host allocation helpers (docs/memory-allocation-policy.md, "Policy").
-// They never return NULL: a failed allocation, or a size whose arithmetic
+// Except for recoverable region storage, they never return NULL: a failed allocation, or a size whose arithmetic
 // overflows, writes one line to stderr and aborts, and the process's
 // supervisor restarts it. Every block comes back zeroed.
 //
@@ -57,6 +57,11 @@ VELA_ALLOC_NORETURN void vela_must_failed(const char *expression, const char *fi
 VELA_ALLOC_NORETURN void vela_new_failed(const char *process);
 // `value`, or vela_must_failed when it is NULL.
 VELA_ALLOC_NONNULL const void *vela_must_at(const void *value, const char *expression, const char *file, int line);
+
+// For recoverable region storage only. Unlike vela_grow, this never aborts
+// or zeros new storage. On failure (including zero sizes and overflow), it
+// returns NULL and the caller still owns the original allocation.
+void *vela_try_realloc(void *ptr, size_t count, size_t size);
 
 // Public API.
 #define vela_alloc(count, size) vela_alloc_at((count), (size), __FILE__, __LINE__)

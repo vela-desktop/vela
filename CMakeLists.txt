@@ -38,6 +38,12 @@ endif()
 
 include(GNUInstallDirs)
 
+# PAM and xdg-desktop-portal-wlr read /etc whatever the prefix is, so this
+# isn't CMAKE_INSTALL_SYSCONFDIR (/usr/local/etc by default). For packages
+# that can only write below their own prefix, whose system then links the
+# files into /etc. Not a PATH: CMake would make "etc" absolute.
+set(VELA_INSTALL_SYSCONFDIR "/etc" CACHE STRING "Where to install Vela's files for /etc")
+
 # Resolve dynamic symbols before starting an executable and make the complete
 # relocation table read-only. Distribution toolchains often add these flags,
 # but release artifacts built directly with CMake need the same protection.
@@ -52,6 +58,7 @@ option(VELA_BUILD_GPU_TEST_TOOLS "Build GPU-intensive test clients (only relevan
 
 option(VELA_BUILD_TREE_PATHS "Allow daemons run from the build tree to use local commands and clients" ON)
 option(VELA_BUILD_COMPOSITOR "Build the compositor (needs wlroots)" ON)
+option(VELA_BUILD_UPDATER "Build Vela's updater; OFF where only the system's package manager updates Vela" ON)
 option(VELA_BUILD_FUZZERS "Build libFuzzer fuzz targets (needs Clang)" OFF)
 option(VELA_BUILD_SHELL "Build the shell, Files and Settings (needs Qt 6 and LayerShellQt)" ON)
 option(VELA_BUILD_TOOLS "Build the test tools (vela-screen-dump, vela-windows, vela-input...) and the tests (ctest)" ON)
@@ -101,7 +108,7 @@ endif()
 # and every C++ program installs their new handler (alloc/new_handler.h).
 add_subdirectory(common/alloc)
 # The shortcut table and matcher (needs xkbcommon), for the compositor, the
-# shell and Settings only: a reporter-only build must not need xkbcommon.
+# shell, Settings and the lock screen only: a reporter-only build must not need xkbcommon.
 if(VELA_BUILD_COMPOSITOR OR VELA_BUILD_SHELL)
     add_subdirectory(common/shortcuts)
     # The terminal lookup and vela-terminal (Win+Enter, the updater, Settings).
@@ -112,7 +119,9 @@ if(VELA_BUILD_COMPOSITOR)
     add_subdirectory(compositor)
     add_subdirectory(brightness)
     add_subdirectory(bluetooth)
-    add_subdirectory(updates)
+    if(VELA_BUILD_UPDATER)
+        add_subdirectory(updates)
+    endif()
     add_subdirectory(session)
 endif()
 option(VELA_BUILD_POLKIT "Build the polkit agent (needs polkit-agent-1; the prompt also needs the shell's Qt)" ON)
@@ -231,7 +240,7 @@ if(VELA_BUILD_TOOLS)
         # modules by path, so CMake cannot infer the dependencies.
         add_custom_target(vela-gpu-tests)
         add_dependencies(vela-gpu-tests vela-desktop vela-cursor-allocator-test
-            vela-compositor-alloc-count vela-pixman-fail-preload
+            vela-compositor-alloc-count vela-compositor-region-fail
             vela-getline-fail-preload vela-libc-fail-preload)
         if(VELA_BUILD_SHELL)
             add_dependencies(vela-gpu-tests vela-displays-test vela-customshortcuts-test)
@@ -363,8 +372,9 @@ if(VELA_PACKAGE_DEB)
     # even when not linked as ELF libraries (shlibdeps handles the rest).
     # Vela uses Breeze by default; Qt needs the SVG icon engine to render it.
     # ScreenCast and Screenshot use wlr; this is required even without Recommends.
+    # Compress and Extract All invoke bsdtar from libarchive-tools.
     set(CPACK_DEBIAN_PACKAGE_DEPENDS
-        "git, curl, apt, dpkg, sudo, util-linux, xdg-utils, xdg-terminal-exec, xdg-desktop-portal-wlr, breeze-icon-theme, qt6-svg-plugins, qt6-wayland, layer-shell-qt, xwayland, pipewire, wireplumber, polkitd, dbus-user-session, python3 (>= 3.13), qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript")
+        "git, curl, apt, dpkg, sudo, util-linux, libarchive-tools, xdg-utils, xdg-terminal-exec, xdg-desktop-portal-wlr, breeze-icon-theme, qt6-svg-plugins, qt6-wayland, layer-shell-qt, xwayland, pipewire, wireplumber, polkitd, dbus-user-session, python3 (>= 3.13), qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript")
     # Beta updates require cosign to verify signed release provenance, matching
     # Arch's PKGBUILD.beta (Ubuntu 26.10 ships cosign in universe).
     if(VELA_PACKAGE_CHANNEL STREQUAL "beta")
@@ -380,14 +390,16 @@ if(VELA_PACKAGE_DEB)
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS
         "bluez, konsole | x-terminal-emulator, qml6-module-qtmultimedia, xdg-desktop-portal, xdg-desktop-portal-gtk")
     # Unlike the native Arch/Fedora specs, CPack installs these explicitly.
-    install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update"
-        DESTINATION "${CMAKE_INSTALL_BINDIR}")
-    install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-beta"
-        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
-    install(FILES "${PROJECT_SOURCE_DIR}/packaging/verify-attestation.py"
-        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
-    install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-state"
-        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+    if(VELA_BUILD_UPDATER)
+        install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update"
+            DESTINATION "${CMAKE_INSTALL_BINDIR}")
+        install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-beta"
+            DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+        install(FILES "${PROJECT_SOURCE_DIR}/packaging/verify-attestation.py"
+            DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+        install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-state"
+            DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+    endif()
     set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
     include(CPack)
 endif()

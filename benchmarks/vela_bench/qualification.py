@@ -15,6 +15,7 @@ from .input_isolation import POLICY as INPUT_POLICY
 from .pixels import image_hash
 from .desktop_pixels import evidence
 from .session_profile import LEGACY_POLICY, POLICY as PROFILE_POLICY, autostart_inventory
+from .targets import measured
 
 P0_INSTRUMENTS = ("vela-bench-probe", "vela-bench-input", "vela-bench-desktop", "vela-screen-dump")
 
@@ -25,9 +26,15 @@ def evidence_name(name, files):
     return name
 
 
-def calibration_evidence(directory, target, *, expected_mode=None, evidence_files=None):
+def calibration_evidence(directory, target, *, expected_mode=None, evidence_files=None, private=False):
+    if private:
+        # Only the unprivileged private-session auditor selects this scope.
+        # The physical auditor above the UID boundary always uses the default.
+        scope = read_json(directory / "development-scope.json")
+        if scope.get("physical_acceptance") is not False or scope.get("uid_isolation") is not False:
+            raise BenchError("Expected private calibration evidence without UID isolation")
     samples = {}
-    expected_backend = "ext-image-copy-capture-v1" if target == "vela" else "kwin-screenshot2-v1"
+    expected_backend = measured(target).capture
     for name, count, delay in (("input", 20, 0), ("input-capture", 20, 0), ("input-delay", 5, 40)):
         prefix = directory / f"{target}-{name}"
         for suffix in (".json", ".jsonl", ".injections.json"):
@@ -40,7 +47,8 @@ def calibration_evidence(directory, target, *, expected_mode=None, evidence_file
         metrics = parse_input(rows, injections, count=count, delay=delay)
         accounting = saved.get("session_accounting")
         if (saved.get("status") != "passed" or saved.get("uinput_cleanup") != "passed"
-                or not isinstance(accounting, dict) or accounting.get("status") != "passed"):
+                or not isinstance(accounting, dict)
+                or accounting.get("status") not in (("passed", "unsupported") if private else ("passed",))):
             raise BenchError("Calibration did not verify input cleanup and complete UID accounting")
         saved_metrics = saved.get("metrics")
         if not isinstance(saved_metrics, dict):
@@ -112,7 +120,7 @@ def calibration_evidence(directory, target, *, expected_mode=None, evidence_file
     return samples
 
 
-def audit_pilot(directory, target, fault=None, *, evidence_files=None):
+def audit_pilot(directory, target, fault=None, *, instruments=True, evidence_files=None):
     if fault not in (None, "crash", "hang"):
         raise BenchError("Invalid qualification fault category")
     directory = Path(directory)
@@ -179,6 +187,17 @@ def audit_pilot(directory, target, fault=None, *, evidence_files=None):
             checks["fault_input_cleaned"] = state.get("fault_uinput_cleanup") == "passed"
         else:
             checks["successful_run"] = state.get("stage") == "done" and state.get("result") == "passed"
+            if not instruments:
+                campaign_block = state.get("campaign_block") if isinstance(state.get("campaign_block"), dict) else {}
+                block_meta = campaign_block.get("block") if isinstance(campaign_block.get("block"), dict) else {}
+                checks["capture_and_input_calibration_disabled"] = (
+                    campaign_block.get("measurement_executed") is True
+                    and block_meta.get("phase") == "overhead"
+                    and plan.get("instrument_calibration") is False
+                    and plan.get("presentation_probe") is False)
+                return {"schema": 1, "method": "uid-resource-lifecycle-v2", "target": target, "fault": None,
+                        "status": "passed" if all(checks.values()) else "failed", "checks": checks,
+                        "performance_comparison_available": False}
             for scenario, delay in SCENARIOS.items():
                 prefix = directory / f"{target}-{scenario}"
                 for suffix in (".json", ".jsonl"):

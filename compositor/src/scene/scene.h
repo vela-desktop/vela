@@ -79,10 +79,23 @@ struct vela_shape {
     bool active; // the active window has a stronger shadow
 };
 
+// A tree drawn stretched, for as long as an animation lasts: what lies in
+// `from` shows in `to` (both relative to the tree's parent). Surfaces stay
+// live, and only the drawing changes: positions, input and captures of the
+// tree alone don't. While stretched the shape is this one, not the tree's.
+struct vela_stretch {
+    bool enabled;
+    struct wlr_fbox from, to;
+    double radius; // of the corners of `to`; 0: not clipped
+    float shadow; // its opacity; 0: none
+    bool active; // the shadow's, as in vela_shape
+};
+
 struct vela_tree {
     struct vela_node node;
     struct wl_list children; // vela_node.link, bottom to top
     struct vela_shape shape;
+    struct vela_stretch stretch;
     // When nonempty, only this output draws the tree and accepts input
     // for it. In layout coordinates, independent of the native buffer size.
     struct wlr_box output_box;
@@ -145,7 +158,8 @@ struct vela_scene {
     struct wl_event_loop *event_loop;
     // Called once the dispatch in progress is over, after a change: what is
     // under the cursor may be something else (a window opened, closed, went
-    // fullscreen, a menu appeared). Once for all the changes of a dispatch.
+    // fullscreen, a menu appeared), a dialog may be on another output. Once
+    // for all the changes of a dispatch.
     void (*rearranged)(void *data);
     void *rearranged_data;
     struct wl_event_source *rearranged_idle;
@@ -155,6 +169,14 @@ struct vela_scene {
     // Hidden surfaces get no callbacks; the owner may pace some anyway.
     void (*unpaced)(struct wlr_surface *surface, void *data);
     void *unpaced_data;
+    // Called when a surface starts or stops being paced by any output (so
+    // ext-idle-notify stays in sync with visible idle inhibitors).
+    void (*pacing_changed)(void *data);
+    void *pacing_changed_data;
+    // Called whenever any surface (including subsurfaces) commits, so isolated
+    // window capture sources wake on subsurface updates too.
+    void (*surface_committed)(struct wlr_surface *surface, void *data);
+    void *surface_committed_data;
     // The acrylic tint of blurs (premultiplied sRGB): Windows 11's dark theme
     // one, or the light one when the shell is light.
     struct wlr_render_color acrylic_tint;
@@ -248,6 +270,8 @@ void vela_node_reparent(struct vela_node *node, struct vela_tree *parent);
 int vela_node_order(const struct vela_node *node, const struct vela_node *other);
 
 void vela_tree_set_shape(struct vela_tree *tree, const struct vela_shape *shape);
+// NULL: as it is.
+void vela_tree_set_stretch(struct vela_tree *tree, const struct vela_stretch *stretch);
 void vela_tree_set_output_box(struct vela_tree *tree, struct wlr_box box);
 void vela_rect_node_set_size(struct vela_rect_node *rect, double width, double height);
 void vela_rect_node_set_color(struct vela_rect_node *rect, const struct wlr_render_color *color);

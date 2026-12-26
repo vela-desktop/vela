@@ -39,6 +39,7 @@ void vela_frame_clock_set_mode_refresh(struct vela_frame_clock *clock, int32_t r
 {
     int64_t period = refresh_mhz > 0 ? (int64_t)(1e12 / refresh_mhz) : 0;
     if (period != clock->mode_period) {
+        clock->presented_period = 0;
         clock->warmup_pending = true;
     }
     clock->mode_period = period;

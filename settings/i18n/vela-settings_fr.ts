@@ -1283,6 +1283,30 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Date format</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Everywhere in Vela</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>From the language (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Day, month, year (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Month, day, year (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Year, month, day (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Related settings</source>
         <translation type="unfinished"></translation>
     </message>
@@ -3470,6 +3494,14 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Date format</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>calendar day month year order american european iso region</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Language</source>
         <translation type="unfinished"></translation>
     </message>
@@ -4471,6 +4503,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Managed by your system</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Check for updates, what&apos;s new, update channel</source>
         <translation type="unfinished"></translation>
     </message>
@@ -5209,6 +5245,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Your system manages Vela&apos;s updates</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The update service isn&apos;t running</source>
         <translation type="unfinished"></translation>
     </message>
@@ -5250,6 +5290,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Updates haven&apos;t been checked yet</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela is updated together with the rest of the system.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

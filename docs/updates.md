@@ -482,6 +482,14 @@ Options:
   folder), branch or commit, "Install this revision".
 - The installed version and channel.
 
+Built with `VELA_BUILD_UPDATER=OFF`, for distributions where only the
+system updates Vela (NixOS, whose packages are read-only and declared in
+the system's configuration), the page has a single card: "Your system
+manages Vela's updates". It isn't the warning shown when the daemon
+should run and doesn't. The client (`Updates.managedBySystem`) never looks
+for the daemon, the compositor doesn't start one, and `VELA_UPDATE_DAEMON`
+still starts the one it names, for development.
+
 Settings > System links to it, and the search finds it. Opening the page
 counts as being told about the update (§6.4).
 
@@ -523,12 +531,13 @@ Experimental's version carries its commit, here and on the page
   broken daemon gets, from a fake daemon), the daemon leaving and coming
   back, the session bus by default.
 - **Page** (QML tests): every state of the top card, the channel
-  confirmation, the advanced options, no daemon.
+  confirmation, the advanced options, no daemon, updates managed by the
+  system.
 - **Shell** (`tests/updates`, the shell's `UpdateNotices` on the daemon):
   the notifications, once per version and across sessions, a newer one
   again, none when up to date, "Sign out" once, closed or clicked elsewhere.
 - **Compositor** (`compositor/tests/updates_start_test.c`): which daemon
-  it starts, if any.
+  it starts, if any, built with the updater and without it.
 - **Package jobs** (CI): every distribution builds its package from the
   recipe's dependencies alone, as `vela-update` does (see "Build
   dependencies of local builds").

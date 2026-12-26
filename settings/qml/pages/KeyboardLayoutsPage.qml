@@ -167,6 +167,7 @@ Page {
                     clip: true
                     model: addDialog.groups
                     boundsBehavior: Flickable.StopAtBounds
+                    WheelScroll {}
                     reuseItems: false
                     delegate: Column {
                         id: group

@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Nix
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'release/**']
+  # With the newest nixpkgs, to find out early when a change there breaks Vela.
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      newest:
+        description: Use the newest nixpkgs of each channel instead of the pinned one
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nix-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  nix:
+    name: Package (${{ matrix.channel }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The revision in flake.lock.
+          - channel: nixos-unstable
+            nixpkgs: ''
+          # The latest stable release (docs/nixos.md).
+          - channel: nixos-26.11
+            nixpkgs: github:NixOS/nixpkgs/a70507a5bf7d2cf17e49402ec3da4471a4d2867d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - id: sources
+        shell: bash
+        run: bash scripts/ci/source-changes.sh
+      # Nix's own image (2.36.1): checkout can't run inside it. Privileged for
+      # Nix's build sandbox, which keeps the network and the host's files out, and
+      # for /dev/kvm, which the module's virtual machines need.
+      - name: Build the package and check the flake and the module
+        if: steps.sources.outputs.heavy == 'true'
+        env:
+          IMAGE: docker.io/nixos/nix@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90
+          NIXPKGS: ${{ (github.event_name == 'schedule' || inputs.newest) && format('github:NixOS/nixpkgs/{0}', matrix.channel) || matrix.nixpkgs }}
+        run: |
+          docker run --rm --privileged -v "$PWD:/src:ro" -e NIXPKGS "$IMAGE" \
+            sh /src/scripts/ci/nix-check.sh /src

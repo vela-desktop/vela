@@ -12,6 +12,7 @@ Flickable {
     contentHeight: column.height + 32
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+    WheelScroll {}
     readonly property var recent: Places.recent
     property var favorites: Places.favorites
     Component.onCompleted: Places.refreshRecent()
@@ -49,7 +50,7 @@ Flickable {
             x: parent.width * 0.42
             width: 150
             anchors.verticalCenter: parent.verticalCenter
-            text: Qt.formatDateTime(row.modelData.modified, Qt.locale().dateTimeFormat(Locale.ShortFormat))
+            text: Qt.formatDateTime(row.modelData.modified, Dates.numericTime)
             color: Theme.textSecondary
             font.pixelSize: Theme.fontCaption + 1
         }

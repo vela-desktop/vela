@@ -12,9 +12,9 @@
       "id-shadows-member": 10,
       "import": 14,
       "incompatible-type": 1,
-      "missing-property": 248,
+      "missing-property": 247,
       "property-override": 1,
-      "unqualified": 1886,
+      "unqualified": 1832,
       "unresolved-type": 1
     }
   }
