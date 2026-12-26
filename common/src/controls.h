@@ -41,8 +41,18 @@ public:
 
 signals:
     void languageChanged();
+    // Discard any borrowed handles and unfinished interactions on the
+    // old display. New per-display services can bind after Qt reconnects.
+    void displayLost();
+    void displayRestored();
 
 private:
+    void checkDisplay();
+    void restoreWindows();
+    bool m_reconnecting = false;
+    bool m_quitting = false;
+    QList<QPointer<QQuickWindow>> m_windows;
+    QList<QPair<QPointer<QQuickWindow>, QWindow::Visibility>> m_restore;
     Application(const QString& catalog, Appearance::Mode mode);
     QString m_catalog;
     Appearance::Mode m_mode;

@@ -15,6 +15,7 @@
 #include <QTest>
 #include <QTranslator>
 #include <QtQml/QQmlExtensionPlugin>
+#include <unistd.h>
 
 Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
 
@@ -132,6 +133,58 @@ private slots:
         QVERIFY(createWindow(engine));
         QVERIFY(!ui.loadWindow(engine, QStringLiteral("Vela.Controls"), QStringLiteral("NoSuchType")));
         QCOMPARE(engine.rootObjects().size(), 1);
+    }
+
+    void capabilities()
+    {
+        const int fd = qEnvironmentVariableIntValue("VELA_TEST_SURFACE_COMMANDS");
+        QVERIFY(fd >= 3);
+        QQmlApplicationEngine engine;
+        auto* window = createWindow(engine);
+        QVERIFY(window);
+        auto* effects = EffectsForeign::instance;
+        auto* entry = effects->forWindow(window);
+        auto* watch = SurfaceWatch::get(window);
+        QSignalSpy lost(watch, &SurfaceWatch::lost);
+        QSignalSpy frames(window, &QQuickWindow::frameSwapped);
+        QTRY_VERIFY(effects->blurAvailable());
+        QCOMPARE(write(fd, "d", 1), 1); // delay discovery past first presentation
+        QTRY_VERIFY(!effects->blurAvailable());
+        window->show();
+        QTRY_VERIFY(!frames.isEmpty());
+        QVERIFY(!entry->ready() && !watch->surface());
+        QCOMPARE(window->color().alpha(), 255);
+
+        QCOMPARE(write(fd, "D", 1), 1);
+        QTRY_VERIFY(entry->ready());
+        QTRY_COMPARE(window->color().alpha(), 153);
+        auto* surface = watch->surface();
+        QVERIFY(surface);
+        for (const char disable : { 'b', 'm' }) {
+            // Either revoke just blur, or withdraw its manager altogether.
+            // Neither invalidates the association used for other protocols.
+            QCOMPARE(write(fd, &disable, 1), 1);
+            QTRY_VERIFY(!entry->ready());
+            QVERIFY(!effects->blurAvailable());
+            QCOMPARE(window->color().alpha(), 255);
+            QCOMPARE(watch->surface(), surface);
+            window->resize(window->width() + 16, window->height() + 9);
+            const char enable = disable == 'b' ? 'B' : 'M';
+            QCOMPARE(write(fd, &enable, 1), 1);
+            QTRY_VERIFY(entry->ready());
+            QTRY_COMPARE(window->color().alpha(), 153);
+            QCOMPARE(watch->surface(), surface);
+            QVERIFY(lost.isEmpty());
+        }
+        QCOMPARE(write(fd, "d", 1), 1);
+        QTRY_COMPARE(lost.size(), 1);
+        QVERIFY(!entry->ready() && !watch->surface());
+        QCOMPARE(window->color().alpha(), 255);
+        QCOMPARE(write(fd, "D", 1), 1);
+        QTRY_VERIFY(entry->ready());
+        QCOMPARE(watch->surface(), surface);
+        window->hide();
+        QCOMPARE(lost.size(), 2);
     }
 
     void discovery()

@@ -171,6 +171,7 @@ int main(int argc, char* argv[])
     SystemActions system;
     Preferences preferences(nullptr, Preferences::WatchMode::Deferred);
     Displays displays;
+    QObject::connect(&ui, &vela::controls::Application::displayRestored, &displays, &Displays::reconnect);
     // Bluetooth (docs/bluetooth.md §9.1): Settings is Vela's UI, and draws
     // the questions of its own Adds.
     vela::bluetooth::Bluetooth bluetooth(true);
@@ -209,6 +210,7 @@ int main(int argc, char* argv[])
                 qEnvironmentVariable("VELA_NESTED") == QLatin1String("1") };
         },
         [] { sendToCompositor("reload-config"); }, nullptr, false);
+    QObject::connect(&ui, &vela::controls::Application::displayLost, &shortcuts, &CustomShortcuts::releaseDisplay);
     // Apps installed or removed: their names and icons.
     QObject::connect(&apps, &AppModel::catalogRevisionChanged, &shortcuts, &CustomShortcuts::refreshItems);
     layouts.setLanguage(vela::language::effective());

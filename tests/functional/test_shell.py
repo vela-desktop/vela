@@ -24,7 +24,7 @@ import unittest
 import zlib
 
 import harness
-from harness import BUILD, ROOT, TIME_SCALE, Image, PrivateBus, Session, tool
+from harness import BUILD, ROOT, TIME_SCALE, Image, PrivateBus, Session, SurfaceChanges, tool
 
 SHELL = os.path.join(BUILD, "shell", "vela-shell")
 
@@ -43,6 +43,7 @@ class RealShell(unittest.TestCase):
     compositor_env = {} # more for the compositor (fake monitors, test_brightness.py)
     shell_env = {} # more for the shell (a stopped clock, test_personalization.py)
     shell_settings = ""
+    change_surfaces = False
 
     def prepare_shell(self):
         pass
@@ -52,7 +53,11 @@ class RealShell(unittest.TestCase):
         self.bus = PrivateBus()
         address = self.bus.start()
         self.addCleanup(self.bus.stop)
-        self.vela = Session(size="1920x1080@100", env={
+        session = Session
+        if self.change_surfaces:
+            self.surfaces = SurfaceChanges(self)
+            session = self.surfaces.session
+        self.vela = session(size="1920x1080@100", env={
             "VELA_SYNC_FILE": os.environ.get("VELA_QT_SYNC_FILE", "0"), "DBUS_SESSION_BUS_ADDRESS": address,
             "VELA_DEBUG_ANIMATION": "1", **self.compositor_env})
         self.vela.start()

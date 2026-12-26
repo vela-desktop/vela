@@ -338,6 +338,22 @@ class PrivateBus:
             self.directory = None
 
 
+class SurfaceChanges:
+    """Control the test compositor's globals independently of its clients."""
+
+    def __init__(self, case):
+        self.reader, self.writer = os.pipe()
+        case.addCleanup(os.close, self.reader)
+        case.addCleanup(os.close, self.writer)
+
+    def session(self, *, env, **options):
+        return Session(binary="vela-compositor-surface-changes", pass_fds=(self.reader,),
+                       env=dict(env, VELA_TEST_SURFACE_FD=str(self.reader)), **options)
+
+    def change(self, value):
+        os.write(self.writer, value)
+
+
 class Session:
     """A headless compositor with its command socket.
 

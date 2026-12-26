@@ -357,6 +357,17 @@ private slots:
         shortcuts.stopRecording();
         QCOMPARE(changes.size(), 4);
         QVERIFY(!shortcuts.recording());
+
+        shortcuts.startRecording(&second);
+        QTRY_VERIFY(shortcuts.recording());
+        shortcuts.releaseDisplay();
+        QVERIFY(!shortcuts.recording());
+        shortcuts.releaseDisplay();
+        QCOMPARE(changes.size(), 6);
+        shortcuts.startRecording(&second);
+        QTRY_VERIFY(shortcuts.recording());
+        shortcuts.stopRecording();
+        QCOMPARE(changes.size(), 8);
     }
 };
 

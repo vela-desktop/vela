@@ -76,8 +76,14 @@ struct EffectCallbacks {
 BackgroundEffects::BackgroundEffects(QObject* parent)
     : QObject(parent)
 {
+    bindDisplay();
+    connect(qGuiApp, &QCoreApplication::aboutToQuit, this, &BackgroundEffects::shutdown);
+}
+
+void BackgroundEffects::bindDisplay()
+{
     auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-    if (!wayland || !wayland->display()) {
+    if (m_registry || !wayland || !wayland->display()) {
         return;
     }
     m_registry = wl_display_get_registry(wayland->display());
@@ -85,7 +91,6 @@ BackgroundEffects::BackgroundEffects(QObject* parent)
     // Global and capability arrive with Qt's events: regions asked for earlier
     // are applied then (see capabilities).
     wl_display_flush(wayland->display());
-    connect(qGuiApp, &QCoreApplication::aboutToQuit, this, &BackgroundEffects::shutdown);
 }
 
 BackgroundEffects::~BackgroundEffects()
@@ -115,6 +120,9 @@ void BackgroundEffects::shutdown()
         wl_compositor_destroy(std::exchange(m_compositor, nullptr));
     }
     wl_registry_destroy(std::exchange(m_registry, nullptr));
+    m_discoveryName = 0;
+    m_managerName = 0;
+    m_compositorName = 0;
 }
 
 void BackgroundEffects::bindDiscovery()

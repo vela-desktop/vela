@@ -7,7 +7,7 @@
 # From C++: link Vela::Controls,
 # Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin) and, before loading QML,
 # vela::controls::install(engine, mode).
-find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Qml Quick QuickControls2 Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Qml Quick QuickControls2 Svg WaylandClient)
 
 # Process-local environment defaults and external launches need only Qt Core.
 add_library(vela-process STATIC src/processenvironment.cpp)
@@ -271,6 +271,7 @@ target_link_libraries(vela-controls PUBLIC
     Qt6::Svg
     PRIVATE
     vela-surface-discovery
+    Qt6::WaylandClient
     PkgConfig::CONTROLS_WAYLAND_CLIENT)
 
 # A single in-tree entry point for clients. Keep the two underlying

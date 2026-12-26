@@ -60,6 +60,9 @@ class BackgroundEffects : public QObject {
 public:
     explicit BackgroundEffects(QObject* parent = nullptr);
     ~BackgroundEffects() override;
+    // The application calls these on either side of a Wayland reconnect.
+    void shutdown();
+    void bindDisplay();
 
     // Register before showing. A layer reads its requested output on each
     // show. An empty scope selects the app's single xdg_toplevel.
@@ -81,7 +84,6 @@ private:
     void updateAvailability();
     void apply(WindowEffect& entry, wl_surface* surface = nullptr);
     void drop(WindowEffect& entry);
-    void shutdown();
 
     uint32_t m_discoveryName = 0;
     SurfaceWatch::Connection m_connection;

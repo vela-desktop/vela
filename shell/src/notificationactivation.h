@@ -18,6 +18,7 @@
 #include <functional>
 
 class QWindow;
+class WaylandPresence;
 
 class NotificationActivation : public QWaylandClientExtensionTemplate<NotificationActivation>,
                                public QtWayland::xdg_activation_v1 {
@@ -29,9 +30,13 @@ public:
 
     NotificationActivation();
     ~NotificationActivation() override;
+    quint64 seatGeneration() const;
 
     // Called from the click itself: `sender` is the app's name on the bus,
     // `clicked` the shell's window. `done` is called once, later, with the
     // token, empty when there is none (NotificationServer::Activator).
     void prepare(const QString& sender, QWindow* clicked, std::function<void(const QString& token)> done);
+
+private:
+    WaylandPresence* const m_seat;
 };

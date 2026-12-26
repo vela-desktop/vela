@@ -5,6 +5,7 @@
 
 #include "compositorsocket.h"
 #include "surfacewatch.h"
+#include "waylandpresence.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -18,6 +19,7 @@
 #include <QtGui/qguiapplication_platform.h>
 
 #include <utility>
+#include <wayland-client-protocol.h>
 
 namespace {
 
@@ -48,7 +50,8 @@ public:
     void requestToken(QWindow* clicked)
     {
         auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-        if (!wayland || !wayland->lastInputSeat() || !clicked || !m_activation->isActive()) {
+        const quint64 generation = m_activation->seatGeneration();
+        if (!generation || !wayland || !wayland->lastInputSeat() || !clicked || !m_activation->isActive()) {
             tokenDone({});
             return;
         }
@@ -69,10 +72,14 @@ public:
             tokenDone({});
             return;
         }
-        connect(watch, &SurfaceWatch::ready, this, [this, watch, serial, seat](wl_surface* surface) {
+        connect(watch, &SurfaceWatch::ready, this, [this, watch, serial, seat, generation](wl_surface* surface) {
             disconnect(watch, nullptr, this, nullptr);
             auto* current = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-            if (!m_activation || !m_activation->isActive() || !current || current->seat() != seat) {
+            if (!m_done) {
+                return;
+            }
+            if (!m_activation->isActive() || !current || generation != m_activation->seatGeneration()
+                || current->seat() != seat) {
                 tokenDone({});
                 return;
             }
@@ -158,6 +165,7 @@ private:
 
 NotificationActivation::NotificationActivation()
     : QWaylandClientExtensionTemplate(1)
+    , m_seat(new WaylandPresence(&wl_seat_interface, this))
 {
     initialize();
 }
@@ -168,6 +176,11 @@ NotificationActivation::~NotificationActivation()
     if (isInitialized()) {
         destroy();
     }
+}
+
+quint64 NotificationActivation::seatGeneration() const
+{
+    return m_seat->generation();
 }
 
 void NotificationActivation::prepare(

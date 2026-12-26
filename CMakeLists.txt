@@ -209,7 +209,7 @@ if(VELA_BUILD_TOOLS)
         # modules by path, so CMake cannot infer the dependencies.
         add_custom_target(vela-gpu-tests)
         add_dependencies(vela-gpu-tests vela-desktop vela-cursor-allocator-test
-            vela-compositor-alloc-count vela-compositor-region-fail
+            vela-compositor-alloc-count vela-compositor-region-fail vela-compositor-surface-changes
             vela-getline-fail-preload vela-libc-fail-preload)
         if(VELA_BUILD_SHELL)
             add_dependencies(vela-gpu-tests vela-displays-test vela-customshortcuts-test vela-windows-test vela-notebook vela-gallery)

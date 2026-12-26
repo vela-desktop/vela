@@ -5,11 +5,13 @@
 
 import os
 import re
+import signal
 import subprocess
 import tempfile
 import unittest
 
-from harness import BUILD, TIME_SCALE, PrivateBus, Session
+from harness import BUILD, TIME_SCALE, PrivateBus, Session, SurfaceChanges
+from test_session import child_compositor
 
 FILES = os.path.join(BUILD, "explorer", "vela-files")
 SETTINGS = os.path.join(BUILD, "settings", "vela-settings")
@@ -38,6 +40,154 @@ class Logout(unittest.TestCase):
             self.assertEqual(vela.process.wait(timeout=15 * TIME_SCALE), 0)
 
 
+@unittest.skipUnless(os.path.exists(SETTINGS) and os.path.exists(FILES), "Desktop apps not built")
+class Recovery(unittest.TestCase):
+    def exercise(self, command, count=1, unplug=False, maximize=False, dialog=False):
+        with PrivateBus() as bus, Session(size="1920x1080@120", supervise=True,
+                                         env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_WAYLAND_RECONNECT="1",
+                       WAYLAND_DEBUG="client", QT_FORCE_STDERR_LOGGING="1",
+                       QT_LOGGING_RULES="qt.rhi.general=true")
+            if dialog:
+                # The in-process Qt Quick fallback owns a second Vulkan window.
+                env["QT_NO_XDG_DESKTOP_PORTAL"] = "1"
+            path = vela.next_client_log()
+            if command[0] == FILES:
+                directory = os.path.join(vela.directory, "Before the restart")
+                os.makedirs(directory)
+                command = [FILES, directory]
+            first = vela.open_window(command=command, env=env, timeout=15)
+            client = vela.clients[-1]
+
+            def trace():
+                with open(path, encoding="utf-8", errors="replace") as log:
+                    return log.read()
+
+            def mapped(state):
+                self.assertIsNone(client.poll(), trace()[-1800:])
+                return len(state.windows) == count and state["focused"]
+
+            vela.wait_for(mapped, what="all initial windows")
+            normal = vela.wait_still(first)
+            if maximize:
+                vela.command(f"window {first} maximize")
+                vela.wait_for(lambda s: s.window(first)["maximized"], what="the maximized app")
+                vela.wait_still(first)
+            if command[0] == FILES:
+                with vela.input_session() as send:
+                    vela.wait_for(lambda _: re.search(r"wl_keyboard[#@]\d+\.enter\(", trace()), read_state=False,
+                                  what="the keyboard in Files")
+                    send("key", "ctrl+t")
+                    vela.wait_for(lambda s: "Before the restart" not in s.window(first)["title"],
+                                  what="the second tab")
+            # Losing an output on a healthy display must not replace the
+            # window. Reconnect with either two real Qt screens or just
+            # QtWayland's placeholder screen (no wl_output).
+            vela.command("test-output add 1920x1080")
+            vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
+            vela.command("test-output remove HEADLESS-2")
+            vela.wait_for(lambda s: len(s["outputs"]) == 1, what="the extra output gone")
+            self.assertTrue(vela.state().has(first))
+            if unplug:
+                mark = len(trace())
+                vela.command("test-output remove HEADLESS-1")
+                vela.wait_for(lambda s: not s["outputs"], what="no remaining outputs")
+                vela.wait_for(lambda _: ".global_remove(" in trace()[mark:], read_state=False,
+                              what="the last output removed in the app")
+            else:
+                vela.command("test-output add 1920x1080")
+                vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs again")
+
+            def browse(send, geometry):
+                # Background > Choose a photo > Browse photos in a fresh profile.
+                x, y, width, _ = geometry
+                send("move", x + width - 104, y + 548, "sleep", 80, "click", "left")
+                current = vela.wait_for(lambda s: len(s.windows) == 2 and s["focused"],
+                                        what="the Qt file dialog")
+                vela.wait_still(current["focused"])
+
+            if dialog:
+                with vela.input_session() as send:
+                    browse(send, normal)
+                self.assertIn(".set_parent(xdg_toplevel", trace())
+
+            before = len(trace())
+            child = child_compositor(vela.process.pid)
+            self.assertIsNotNone(child)
+            self.assertGreater(child, 1)
+            os.kill(child, signal.SIGKILL)  # only this disposable supervisor's child
+            vela.wait_for_log("vela-supervise: restarting it")
+            state = vela.wait_for(mapped, timeout=15, reconnect=True, what="the same app after recovery")
+            self.assertNotIn(child_compositor(vela.process.pid), (None, child))
+            for window in state.windows:
+                vela.wait_still(window["id"])
+            # Count buffers attached to the new Wayland connection,
+            # even on Qt builds without the Vulkan swapchain debug log.
+            def after_restart():
+                return trace()[before:].rsplit("Attempting wayland reconnect", 1)[-1]
+
+            def fresh_buffers(_):
+                return len(set(re.findall(r"wl_surface[#@]([0-9]+)\.attach\(wl_buffer", after_restart()))) >= count
+
+            vela.wait_for(fresh_buffers, read_state=False, what="new window buffers after reconnect")
+            swaps = re.findall(r"Creating (\w+) swapchain of", after_restart())
+            if swaps:
+                self.assertEqual(swaps[0], "new")
+                self.assertGreaterEqual(swaps.count("new"), count, swaps)
+            if maximize:
+                self.assertTrue(state.windows[0]["maximized"])
+                recovered = state.windows[0]["id"]
+                vela.command(f"window {recovered} restore")
+                vela.wait_for(lambda s: not s.window(recovered)["maximized"], what="restored")
+                self.assertEqual(vela.wait_still(recovered)[2:], normal[2:])
+            if count == 1:
+                vela.wait_for(lambda _: ".get_background_effect(" in trace()[before:], read_state=False,
+                              what="a fresh effect on the new display")
+            if command[0] == FILES:
+                with vela.input_session() as send:
+                    vela.wait_for(lambda _: re.search(r"wl_keyboard[#@]\d+\.enter\(", after_restart()),
+                                  read_state=False, what="the replacement keyboard")
+                    send("key", "ctrl+w")
+                    vela.wait_for(lambda s: len(s.windows) == 1 and "Before the restart" in s.windows[0]["title"],
+                                  what="the original tab retained across recovery")
+            elif command[0] == SETTINGS:
+                vela.wait_for(lambda _: re.search(r'\.bind\(\d+, "zwlr_output_manager_v1"', trace()[before:]),
+                              read_state=False, what="output management on the new display")
+                if dialog:
+                    with vela.input_session() as send:
+                        geometry = vela.wait_still(state.windows[0]["id"])
+                        browse(send, geometry)
+                        send("key", "Escape")
+                        vela.wait_for(lambda s: len(s.windows) == 1, what="reopened dialog dismissed")
+            else:
+                with vela.input_session() as send:
+                    vela.wait_for(lambda _: re.search(r"wl_keyboard[#@]\d+\.enter\(", after_restart()),
+                                  read_state=False, what="the journal keyboard")
+                    send("key", "ctrl+n")
+                    vela.wait_for(lambda s: len(s.windows) == count + 1, what="another working journal window")
+            for window in vela.state().windows:
+                vela.close_window(window["id"])
+            self.assertEqual(client.wait(timeout=10 * TIME_SCALE), 0)
+            self.assertIn("Qt Quick renders with Vulkan", trace())
+            self.assertNotRegex(trace(), r"queue .* destroyed while proxies still attached|TypeError|ReferenceError")
+
+    def test_files_tabs(self):
+        self.exercise([FILES])
+
+    def test_settings_displays(self):
+        self.exercise([SETTINGS, "--page", "display"], maximize=True)
+
+    def test_settings_file_dialog(self):
+        self.exercise([SETTINGS, "--page", "background"], dialog=True)
+
+    def test_without_screens(self):
+        self.exercise([FILES], unplug=True)
+
+    @unittest.skipUnless(os.path.exists(JOURNAL), "Reference app not built")
+    def test_two_windows(self):
+        self.exercise([JOURNAL, "--two"], 2)
+
+
 @unittest.skipUnless(os.path.exists(GALLERY), "Gallery not built")
 class Gallery(unittest.TestCase):
     def test_isolated_cases(self):
@@ -49,7 +199,7 @@ class Gallery(unittest.TestCase):
             os.makedirs(config, exist_ok=True)
             sentinel = os.path.join(config, "vela.conf")
             with open(sentinel, "w", encoding="utf-8") as file:
-                file.write("language=en\\n")
+                file.write("language=en\n")
             for number, name in enumerate(cases):
                 with self.subTest(case=name):
                     path = vela.next_client_log()
@@ -66,7 +216,7 @@ class Gallery(unittest.TestCase):
                     self.assertIn("vela-gallery: Qt Quick renders with Vulkan", output)
                     self.assertNotRegex(output, r"TypeError|ReferenceError|Binding loop|Required property|is not a type")
                     with open(sentinel, encoding="utf-8") as file:
-                        self.assertEqual(file.read(), "language=en\\n")
+                        self.assertEqual(file.read(), "language=en\n")
                     self.assertFalse(os.path.exists(os.path.join(config, "themes", "gallery.conf")))
 
 
@@ -102,6 +252,18 @@ class Journal(unittest.TestCase):
 
 @unittest.skipUnless(os.path.exists(WINDOWS), "Toolkit window tests not built")
 class WindowEffects(unittest.TestCase):
+    def test_late_discovery_and_changing_blur_capability(self):
+        changes = SurfaceChanges(self)
+        with PrivateBus() as bus, changes.session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", WAYLAND_DEBUG="client",
+                       VELA_TEST_SURFACE_COMMANDS=str(changes.writer))
+            result = subprocess.run([WINDOWS, "capabilities"], env=env, timeout=45 * TIME_SCALE,
+                                    pass_fds=(changes.writer,), capture_output=True, encoding="utf-8", errors="replace")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr[-3500:])
+            self.assertIn(".capabilities(0)", result.stderr)
+            self.assertEqual(result.stderr.count(".watch_toplevel("), 2)
+            self.assertEqual(result.stderr.count(".get_background_effect("), 4)
+
     def test_multiple_toplevels_revoke_and_restore_blur(self):
         with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
             env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", WAYLAND_DEBUG="client")

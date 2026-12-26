@@ -49,6 +49,48 @@ disconnect, failure during cleanup and an actual Wayland request on a
 connection queued across a crash. `functional-apps` checks that Settings
 and Files exit without a signal with reconnection enabled.
 
+## Qt Quick windows across a restart
+
+In 0.3 Files and Settings select Vulkan for every session. With Qt 6.12.1,
+resetting the Wayland connection could leave the render thread presenting to
+a swapchain for the old display. This also reproduced on the preceding
+Files and Settings builds when explicitly selecting Vulkan. A new surface
+may even have the same handle. Keeping a Qt window object alive is useful
+for its state, but it does not make the old swapchain reusable.
+
+[Application](../common/src/controls.cpp) observes screen removal and
+retirement of the compositor global on Qt's registry queue. The latter
+covers Qt's placeholder screen when all monitors have gone. Only a
+connection error starts recovery. On that signal the application drops
+borrowed Wayland objects and calls `QWindow::destroy()` on its Qt Quick
+windows while the old display still exists. This lets Qt Quick retire its
+swapchain through the normal platform surface event. After Qt reconnects
+and the display is healthy, Vela rebinds its effects and restores the
+surviving visible roots with the active one last. An ordinary monitor
+removal keeps the platform windows. A hidden window can remain a live
+document, so discard the document only on an accepted close.
+
+A transient in-process Qt file dialog owns a second Vulkan surface.
+Cancel it through its normal close path before destroying the parent.
+Restoring only its platform window can leave an unresponsive dialog.
+The Background page test reopens it after reconnect and dismisses it
+with Escape. This check uses Qt's own dialog with portals disabled.
+
+Settings ends shortcut recording and creates a new output management
+client. It never replays a pending display preview. The app remembers the
+last normal size when a maximized window reconnects. Window placement and
+compositor-only state can change. In particular xdg-shell sends no
+minimized state to a client, so a minimized window can reappear.
+
+[Recovery](../tests/functional/test_apps.py) kills only the disposable
+supervised child. It checks post-restart buffer attachments, new
+swapchains where Qt logs them, effects, tab state, independent journal
+windows and output management. Repeat while animating, after unplugging
+all outputs and with a second rapid restart. The 0.3 check used a Radeon
+RX 9070 XT with RADV, virtual outputs from 60 to 360 Hz at 100%, 125% and
+150%, and Qt 6.12.1. It exercised connection loss, without resetting
+the GPU or testing physical hotplug.
+
 ## Resource and synchronization ownership
 
 The renderer checks Vulkan results for queue submission, command buffer
