@@ -825,9 +825,9 @@ Check the [shell look](../tests/functional/test_shell_look.py),
 [decoration](../tests/functional/test_decorations.py), [layer](../tests/functional/test_layers.py)
 and [animation](../tests/functional/test_animation.py) suites for the
 final result. The [RHI text test](testing.md#qt-quick-text-rendering)
-requires Qt 6.6 or newer. Report an unavailable OpenGL context (exit 77)
-as a skip in CTest. A pass under Xvfb with Mesa software OpenGL cannot
-establish Vulkan display behavior.
+requires Qt 6.6 or newer. Report an unavailable Vulkan instance (exit 77)
+as a skip in CTest. A pass with lavapipe cannot establish hardware
+presentation behavior.
 
 - Open from Start, the taskbar, the desktop, a window and two Files tabs.
   Try mouse, keyboard, touch and mixed input. Check edge placement, scroll,
