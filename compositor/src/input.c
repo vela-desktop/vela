@@ -1073,8 +1073,8 @@ void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *sur
         if (!surface || !wlr_session_lock_surface_v1_try_from_wlr_surface(surface)) {
             return;
         }
-    } else if (vela_focus_modal_held(server) && surface && !wlr_layer_surface_v1_try_from_wlr_surface(surface)) {
-        return; // the polkit dialog is changing output: no window in the meantime
+    } else if (vela_focus_modal_held(server)) {
+        return; // the polkit dialog is changing output: nobody in the meantime
     }
 
     const bool privileged = surface_is_privileged_focus(server, surface);

@@ -1284,7 +1284,8 @@ Which layer a new shell panel asks for: `top`, unless it must show over
 notifications and the volume (`overlay`). An `overlay` panel that takes the
 keyboard takes it from the password prompt too, so the previews, which can when
 opened with a click or Super+number, stay on `top`. Between two prompts the
-keyboard goes to the one in front (`vela_focus_modal_layer`).
+keyboard goes to the one in front (`vela_focus_modal_layer`). While one changes
+output, nobody has it (`vela_focus_modal_hold`).
 
 Task View and Snap Assist keep the keyboard until they close and leave the
 taskbar, and its previews, in reach. A window chosen there, or an app opened

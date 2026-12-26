@@ -24,8 +24,11 @@
 
 // How long the keyboard waits for a modal dialog to come back when there is an
 // output for it. It takes a few hundredths of a second; a client that stays
-// but doesn't show it again must not keep the keyboard.
-#define VELA_MODAL_HOLD_MS 2000
+// but doesn't show it again must not keep the keyboard. Timers run before the
+// clients' requests, so after a stall here (a slow modeset) the limit alone
+// could pass before the client is heard: the grace starts only then.
+#define VELA_MODAL_HOLD_MS 1500
+#define VELA_MODAL_HOLD_GRACE_MS 500
 
 bool vela_focus_modal_held(const struct vela_server *server)
 {
@@ -67,7 +70,10 @@ static void handle_modal_client_gone(struct wl_listener *listener, void *data)
 static int modal_hold_timeout(void *data)
 {
     struct vela_server *server = data;
-    if (server->modal_hold) {
+    if (server->modal_hold && !server->modal_hold_due) {
+        server->modal_hold_due = true;
+        wl_event_source_timer_update(server->modal_hold_timer, VELA_MODAL_HOLD_GRACE_MS);
+    } else if (server->modal_hold) {
         wlr_log(WLR_INFO, "The modal dialog didn't come back on another output: the keyboard goes to the windows");
         give_up_modal_hold(server);
     }
@@ -78,6 +84,7 @@ void vela_focus_modal_outputs_changed(struct vela_server *server)
 {
     if (server->modal_hold && server->modal_hold_timer) {
         // Without outputs there is no window to type in either: wait for one.
+        server->modal_hold_due = false;
         bool any = !wl_list_empty(&server->output_layout->outputs);
         wl_event_source_timer_update(server->modal_hold_timer, any ? VELA_MODAL_HOLD_MS : 0);
     }
@@ -463,14 +470,14 @@ void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *lay
         && wl_resource_get_client(layer->wlr->resource) == server->modal_hold) {
         end_modal_hold(server); // the dialog is back
     }
-    if (server->locked) {
+    // Before that not even another client's overlay: the keys are for the dialog.
+    if (server->locked || vela_focus_modal_held(server)) {
         return;
     }
     // A panel opening while the polkit dialog waits doesn't take its
     // keyboard (another "overlay" surface does: shown last, it is on top).
     struct vela_layer_surface *modal = vela_focus_modal_layer(server);
-    if (((modal && modal != layer) || vela_focus_modal_held(server))
-        && layer->wlr->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
+    if (modal && modal != layer && layer->wlr->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
         return;
     }
     // The dialog takes the keyboard: a keyboard Move/Size or swipe in progress
@@ -547,10 +554,14 @@ void vela_focus_refocus(struct vela_server *server)
         return;
     }
     server->focused_layer = NULL;
-    struct vela_layer_surface *previous = server->previous_layer;
-    server->previous_layer = NULL;
-    bool held = vela_focus_modal_held(server); // nobody has the keyboard until the dialog is back
-    if (!held && previous && previous->wlr->surface->mapped && vela_layer_surface_wants_keyboard(previous)) {
+    // Nobody has the keyboard until the dialog is back; the panel it came from
+    // is still the one to return to.
+    bool held = vela_focus_modal_held(server);
+    struct vela_layer_surface *previous = held ? NULL : server->previous_layer;
+    if (!held) {
+        server->previous_layer = NULL;
+    }
+    if (previous && previous->wlr->surface->mapped && vela_layer_surface_wants_keyboard(previous)) {
         vela_focus_layer(server, previous);
         return;
     }

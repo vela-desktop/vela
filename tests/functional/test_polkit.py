@@ -497,17 +497,77 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
         self.vela.input("type", "x", "sleep", "80")
         self.assertEqual(len(self.keys()), 1)
 
+    # Each within the compositor's 2 seconds, so one thing at a time.
     def test_no_window_gets_keys_while_the_dialog_moves(self):
         self.lose_the_dialog(spare=True)
-        self.vela.input("type", "secret", "sleep", "80")
-        # Nor one that opens now or is clicked, and shortcuts stay off.
-        other = self.vela.open_window(command=[tool("vela-pattern"), "--log-keys", "300", "200"])
-        self.vela.input("type", "secret", "sleep", "40", "key", "super+Left", "sleep", "80")
-        state = self.vela.state()
-        self.assertIsNone(state["focused"])
-        self.assertIsNone(state.window(other)["snap"])
-        self.vela.close_window(other)
+        self.vela.input("type", "secret", "sleep", "40")
+        self.assertIsNone(self.vela.state()["focused"])
         self.resume()
+        self.answer()
+
+    def test_a_new_or_clicked_window_gets_no_keys(self):
+        self.lose_the_dialog(spare=True)
+        x, y = (self.vela.state().window(self.window)[axis] for axis in "xy")
+        self.vela.input("move", x + 20, y + 100, "click", "sleep", "20", "type", "secret", "sleep", "40")
+        other_log = self.vela.next_client_log()
+        other = self.vela.open_window(command=[tool("vela-pattern"), "--log-keys", "300", "200"])
+        self.vela.input("type", "secret", "sleep", "40")
+        self.assertIsNone(self.vela.state()["focused"])
+        self.resume()
+        self.vela.wait_for(dialog_shown, what="the dialog back")
+        with open(other_log, encoding="utf-8", errors="replace") as log_file:
+            self.assertNotRegex(log_file.read(), r"key \d+ 1")
+        self.vela.close_window(other)
+        self.answer()
+
+    def test_shortcuts_stay_off_while_the_dialog_moves(self):
+        desktops = self.vela.state()["workspaces"]
+        self.lose_the_dialog(spare=True)
+        self.vela.input("key", "super+ctrl+d", "sleep", "40")
+        self.assertEqual(self.vela.state()["workspaces"], desktops)
+        self.resume()
+        self.answer()
+        # The same keys do something without the dialog.
+        self.vela.input("key", "super+ctrl+d", "sleep", "40")
+        self.vela.wait_for(lambda s: s["workspaces"] == desktops + 1, what="a new desktop")
+
+    def test_another_overlay_gets_no_keys(self):
+        self.lose_the_dialog(spare=True)
+        panel = subprocess.Popen([tool("vela-panel"), "menu", "--modal"], env=self.vela.client_env, stderr=self.vela.log)
+        self.vela.clients.append(panel)
+        self.vela.wait_for(lambda s: any(item["mapped"] and item["keyboard"] == 1 for item in s["layers"]),
+                           what="the other modal panel")
+        self.assertIsNone(self.vela.state()["focusedLayer"])
+        panel.kill()
+        panel.wait()
+        self.resume()
+        self.answer()
+
+    def test_the_panel_before_the_dialog_gets_the_keyboard_back(self):
+        panel = subprocess.Popen([tool("vela-panel"), "menu"], env=self.vela.client_env, stderr=self.vela.log)
+        self.vela.clients.append(panel)
+        name = self.vela.wait_for(lambda s: s["focusedLayer"], what="the panel with the keyboard")["focusedLayer"]
+        self.vela.command("test-output add 1920x1080")
+        state = self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
+        second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
+        self.vela.input("move", second["x"] + 100, second["y"] + 100, "sleep", "80")
+        self.assertEqual(layer(self.prompt.show(), "vela-polkit")["output"], "HEADLESS-2")
+        self.vela.command("test-output remove HEADLESS-2")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 1 and dialog_shown(s), what="the dialog on the other output")
+        self.prompt.send("done")
+        self.assertEqual(self.prompt.wait_exit(), 0)
+        self.vela.wait_for(lambda s: s["focusedLayer"] == name, what="the panel with the keyboard again")
+
+    def test_a_stalled_compositor_still_hears_the_prompt(self):
+        # A modeset can take longer than the limit: the prompt gets its turn.
+        self.lose_the_dialog(spare=False)
+        self.vela.command("test-output add 1920x1080")
+        self.vela.process.send_signal(signal.SIGSTOP)
+        try:
+            time.sleep(2.3)
+            self.resume()
+        finally:
+            self.vela.process.send_signal(signal.SIGCONT)
         self.answer()
 
     def test_no_window_gets_keys_without_outputs(self):
@@ -524,10 +584,12 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
         self.answer()
 
     def test_the_keyboard_comes_back_if_the_prompt_ends(self):
-        self.lose_the_dialog(spare=True)
+        # Without outputs there is no limit: only the prompt's end does it.
+        self.lose_the_dialog(spare=False)
+        self.assertIsNone(self.vela.state()["focused"])
         self.prompt.process.kill()
         self.prompt.process.wait()
-        self.vela.wait_for(lambda s: s["focused"] == self.window, timeout=1, what="the window with the keyboard")
+        self.vela.wait_for(lambda s: s["focused"] == self.window, what="the window with the keyboard")
         self.vela.input("type", "x", "sleep", "80")
         self.assertEqual(len(self.keys()), 1)
 
