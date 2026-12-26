@@ -212,6 +212,29 @@ class TouchShell(test_shell.RealShell):
     def test_move_task_view_to_the_touched_screen(self):
         self.check_panel("vela-task-view", "super+Tab", 0, 0.5)
 
+    def test_clipboard_reopens_after_its_touchscreen_display_disappears(self):
+        other = self.secondary_output("normal", side="right")
+        self.config("touchscreen-output=HEADLESS-2")
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log("screen mapped to HEADLESS-2")
+        with self.input_session() as send:
+            name = "vela-clipboard"
+            send("move", 2400, 670)
+            send("key", "super+v")
+            self.panel_on(name, "HEADLESS-2")
+            time.sleep(0.45 * TIME_SCALE)
+            layer = self.layer(self.vela.state(), name)
+            self.vela.touch("screen", "down", 0, (layer["x"] + 120 - other["x"]) / other["w"],
+                            (layer["y"] + 84 - other["y"]) / other["h"])
+            self.vela.command("test-output remove HEADLESS-2")
+            self.vela.wait_for(lambda s: len(s["outputs"]) == 1 and not self.mapped(s, name),
+                               what="the clipboard gone with the disconnected display")
+            self.vela.touch("screen", "up", 0)
+            time.sleep(0.3 * TIME_SCALE)
+            send("key", "super+v")
+            self.panel_on(name, "HEADLESS-1")
+        self.check_desktop()
+
     def open_task_view(self):
         self.vela.input("move", 1800, 100)
         self.vela.touch("add", "screen")
