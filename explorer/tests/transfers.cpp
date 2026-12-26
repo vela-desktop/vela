@@ -3934,6 +3934,61 @@ private slots:
         QCOMPARE(read(path("b/two (2).txt")), QByteArray("new2"));
     }
 
+    void archivePublishedOnce_data()
+    {
+        QTest::addColumn<QString>("what");
+        for (auto what : { "success", "failure", "cancel", "parent" }) {
+            QTest::newRow(what) << QString::fromLatin1(what);
+        }
+    }
+
+    void archivePublishedOnce()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            QSKIP("bsdtar not available");
+        }
+        QFETCH(QString, what);
+        const auto folder = path("dir");
+        const auto input = path("dir/item.txt");
+        const auto output = path("dir/item.tar");
+        write(input, "source");
+        auto wait = std::make_shared<QSemaphore>();
+        const auto resume = qScopeGuard([&] { wait->release(); });
+        m_ops->m_transferPool.setMaxThreadCount(1);
+        m_ops->m_transferPool.start([wait] { wait->acquire(); });
+        QSignalSpy created(m_ops, &FileOps::created);
+        m_ops->compress({ input }, "tar", "menu");
+        QCOMPARE(m_ops->activeJobCount(), 1);
+        if (what == "parent") {
+            QVERIFY(QDir().rename(folder, path("previous")));
+            write(input, "another source");
+        }
+        if (QFileInfo::exists(output)) {
+            QVERIFY(QFile::rename(output, path("reserved")));
+        }
+        write(output, "external save");
+        if (what == "failure") {
+            QVERIFY(QFile::remove(input));
+        } else if (what == "cancel") {
+            m_ops->cancelJob(m_ops->jobs().constLast().toMap().value("id").toInt());
+        }
+        wait->release();
+        QTRY_COMPARE_WITH_TIMEOUT(m_ops->activeJobCount(), 0, 10000);
+        QCOMPARE(read(output), "external save");
+        if (what == "success") {
+            QTRY_COMPARE(created.size(), 1);
+            const auto archive = created.first().first().toString();
+            QVERIFY(archive != output);
+            QCOMPARE(created.first().at(2).toString(), "menu");
+            QCOMPARE(created.first().at(3).toString(), vela::files::removal::entryKey(archive));
+            QVERIFY(QFileInfo(archive).size() > 0);
+        } else {
+            QCOMPARE(created.size(), 0);
+            QVERIFY(m_ops->undoText().isEmpty());
+        }
+        QVERIFY(QDir(folder).entryList({ ".vela-archive-*" }, QDir::Hidden | QDir::Dirs).isEmpty());
+    }
+
     void archiveDuplicateNames_data()
     {
         QTest::addColumn<QString>("format");

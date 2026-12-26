@@ -554,25 +554,6 @@ bool isReadableImage(const QString& path)
     return info.isFile() && QImageReader(path).canRead();
 }
 
-// Claim the archive name atomically. bsdtar keeps the placeholder's
-// mode, so use normal file permissions narrowed by the user's umask.
-QString claimArchiveName(const QString& directory, const QString& name)
-{
-    for (int attempt = 0; attempt < 1000; ++attempt) {
-        const QString candidate = uniqueNameIn(directory, name);
-        const QByteArray path = QFile::encodeName(QDir(directory).filePath(candidate));
-        const int fd = ::open(path.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666); // NOSONAR(cpp:S2612)
-        if (fd >= 0) {
-            ::close(fd);
-            return candidate;
-        }
-        if (errno != EEXIST) {
-            return {};
-        }
-    }
-    return {};
-}
-
 // bsdtar reads "-C dir" and "@archive" anywhere in its file list, even after
 // "--": such names are passed as "./name".
 QString archiveMemberArgument(const QString& name)
@@ -3043,22 +3024,19 @@ void FileOps::restoreFromTrash(const QStringList& paths)
 
 void FileOps::compress(const QStringList& paths, const QString& format, const QString& request)
 {
-    if (paths.isEmpty()) {
+    if (paths.isEmpty() || (format != "tar" && format != "zip" && format != "7z")) {
         return;
     }
     const QFileInfo first(paths.first());
     const QString directory = first.absolutePath();
+    const auto destination = std::make_shared<Destination>(directory);
     const QString base = first.isDir() ? first.fileName() : first.completeBaseName();
-    // Claimed now: a second Compress started at once picks the next name, and
-    // a failed or canceled job only ever removes its own file.
-    const QString archiveName = claimArchiveName(directory, base + u'.' + format);
-    if (archiveName.isEmpty()) {
-        emit failed(QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(base + u'.' + format));
-        return;
-    }
+    const QString archiveName = base + u'.' + format;
     const QString archivePath = QDir(directory).filePath(archiveName);
 
-    QStringList arguments { QStringLiteral("-a"), QStringLiteral("-cf"), archivePath };
+    // Keep the 0.2.1 stream contract. bsdtar never opens the public name.
+    const QString type = format == "7z" ? QStringLiteral("7zip") : format == "tar" ? QStringLiteral("paxr") : format;
+    QStringList arguments { QStringLiteral("--format"), type, QStringLiteral("-cf"), QStringLiteral("-") };
     if (format == QLatin1String("7z")) {
         arguments << QStringLiteral("--options") << QStringLiteral("7zip:compression-level=3");
     }
@@ -3087,7 +3065,8 @@ void FileOps::compress(const QStringList& paths, const QString& format, const QS
 
     auto job = createJob(QCoreApplication::translate("Files", "Compressing to %1").arg(archiveName),
         QCoreApplication::translate("Files", "Compressed to %1").arg(archiveName), paths, directory);
-    runArchiveJob(job, arguments, directory, archivePath, archiveName, QCoreApplication::translate("Files", "Compress"),
+    runArchiveJob(job, arguments, destination, archivePath, archiveName,
+        QCoreApplication::translate("Files", "Compress"),
         QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(archiveName), false, request);
 }
 
@@ -3114,18 +3093,22 @@ void FileOps::extractAll(const QString& path, const QString& request)
     if (base == info.fileName()) {
         base = info.completeBaseName();
     }
+    if (base.isEmpty() || base == "." || base == "..") {
+        base = info.fileName();
+    }
     const QString target = QDir(info.absolutePath()).filePath(base);
+    const auto destination = std::make_shared<Destination>(info.absolutePath());
 
     auto job = createJob(QCoreApplication::translate("Files", "Extracting %1").arg(info.fileName()),
         QCoreApplication::translate("Files", "Extracted %1").arg(info.fileName()), { path }, target);
-    runArchiveJob(job, { QStringLiteral("-xf"), info.absoluteFilePath() }, info.absolutePath(), target, info.fileName(),
+    runArchiveJob(job, { QStringLiteral("-xf"), info.absoluteFilePath() }, destination, target, info.fileName(),
         QCoreApplication::translate("Files", "Extract"),
         QCoreApplication::translate("Files", "Couldn't extract \"%1\".").arg(info.fileName()), true, request);
 }
 
 void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments,
-    const QString& workingDirectory, const QString& output, const QString& current, const QString& undoLabel,
-    const QString& failure, bool extracting, const QString& request)
+    const std::shared_ptr<const Destination>& destination, const QString& output, const QString& current,
+    const QString& undoLabel, const QString& failure, bool extracting, const QString& request)
 {
     QPointer<FileOps> self(this);
     auto post = [self, id = job->id](qint64 done, qint64 total, QString current, bool finished, QString error) {
@@ -3139,29 +3122,76 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             Qt::QueuedConnection);
     };
     m_transferPool.start(
-        [self, job, arguments, workingDirectory, output, current, undoLabel, failure, post, extracting, request] {
+        [self, job, arguments, destination, output, current, undoLabel, failure, post, extracting, request] {
+            using namespace vela::files::removal;
+            const auto cancelled = [] { return QCoreApplication::translate("Files", "Canceled"); };
             post(0, 0, current, false, QString());
-            QString published = output;
-            QStringList args = arguments;
-            std::unique_ptr<QTemporaryDir> staging;
-            if (extracting) {
-                staging = std::make_unique<QTemporaryDir>(
-                    QDir(workingDirectory).filePath(QStringLiteral(".vela-extract-XXXXXX")));
-                if (!staging->isValid() || !QDir(staging->path()).mkdir(QStringLiteral("contents"))) {
-                    post(0, 0, QString(), true, failure);
-                    return;
-                }
-                args << QStringLiteral("-C") << staging->filePath(QStringLiteral("contents"));
+            if (!destination->matches() || job->cancelled) {
+                post(0, 0, {}, true, job->cancelled ? cancelled() : failure);
+                return;
             }
+            if (!extracting) {
+                const auto directory = QFileInfo(destination->directory).canonicalFilePath();
+                for (const auto& source : job->sources) {
+                    const QFileInfo item(source);
+                    if (item.isDir() && !item.isSymLink()
+                        && vela::files::pathContains(item.canonicalFilePath(), directory)) {
+                        post(0, 0, {}, true,
+                            QCoreApplication::translate(
+                                "Files", "The destination folder is inside the source folder."));
+                        return;
+                    }
+                }
+            }
+
+            // Keep the child and the staging directory on the pinned mount.
+            // A cancellation or a failed process never removes a public path.
+            const auto pattern =
+                extracting ? QStringLiteral(".vela-extract-XXXXXX") : QStringLiteral(".vela-archive-XXXXXX");
+            auto staging = std::make_unique<QTemporaryDir>(QDir(destination->anchored()).filePath(pattern));
+            if (!staging->isValid()) {
+                post(0, 0, {}, true, failure);
+                return;
+            }
+            const auto stage = directoryObject(staging->path());
+            const auto source = staging->filePath(QStringLiteral("contents"));
+            const auto bytes = QFile::encodeName(source);
+            if (extracting && ::mkdir(bytes.constData(), 0777) != 0) {
+                post(0, 0, {}, true, failure);
+                return;
+            }
+            // Normal creation permissions, narrowed by umask.
+            const int fd = ::open(bytes.constData(),
+                O_CLOEXEC | O_NOFOLLOW | (extracting ? O_PATH | O_DIRECTORY : O_CREAT | O_EXCL | O_WRONLY),
+                0666); // NOSONAR(cpp:S2612)
+            if (fd < 0) {
+                post(0, 0, {}, true, failure);
+                return;
+            }
+            const auto closeStage = qScopeGuard([fd] { ::close(fd); });
             vela::process::ExternalProcess proc;
-            proc.setWorkingDirectory(workingDirectory);
-            proc.setStandardOutputFile(QProcess::nullDevice());
-            proc.start(QStringLiteral("bsdtar"), args);
+            proc.setStandardInputFile(QProcess::nullDevice());
+            if (extracting) {
+                proc.setStandardOutputFile(QProcess::nullDevice());
+                proc.setChildProcessModifier([fd] {
+                    if (::fchdir(fd) < 0) {
+                        _exit(1);
+                    }
+                });
+            } else {
+                proc.setProcessChannelMode(QProcess::ForwardedOutputChannel);
+                proc.setChildProcessModifier([fd] {
+                    if (::dup2(fd, STDOUT_FILENO) < 0) {
+                        _exit(1);
+                    }
+                });
+            }
+            proc.start(QStringLiteral("bsdtar"), arguments);
             QString error;
             if (!proc.waitForStarted(5000)) {
                 error = QCoreApplication::translate("Files", "Couldn't start archive tool (bsdtar).");
             } else {
-                while (!proc.waitForFinished(100)) {
+                while (proc.state() != QProcess::NotRunning && !proc.waitForFinished(100)) {
                     if (job->cancelled) {
                         proc.terminate();
                         if (!proc.waitForFinished(1500)) {
@@ -3178,34 +3208,61 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
                     error = detail.isEmpty() ? failure : detail.section(u'\n', 0, 0);
                 }
             }
-            if (extracting && error.isEmpty()) {
-                const QByteArray source = QFile::encodeName(staging->filePath(QStringLiteral("contents")));
-                const QDir parent(workingDirectory);
-                const QString base = QFileInfo(output).fileName();
-                // Never replace a folder created while bsdtar was running.
-                do {
-                    published = parent.filePath(uniqueNameIn(workingDirectory, base));
-                    if (::renameat2(AT_FDCWD, source.constData(), AT_FDCWD, QFile::encodeName(published).constData(),
-                            RENAME_NOREPLACE)
+            const auto stillOurs = [&] {
+                const auto opened = identify(fd, stage);
+                return opened.valid() && stage == directoryObject(staging->path()) && opened == identify(source, stage);
+            };
+            if (!stillOurs()) {
+                staging->setAutoRemove(false);
+                error = failure;
+            }
+            struct stat info { };
+            if (error.isEmpty() && !extracting && (::fstat(fd, &info) != 0 || info.st_size <= 0 || ::fsync(fd) != 0)) {
+                error = failure;
+            }
+            QString published;
+            const auto parent = directoryObject(destination->fd);
+            const auto base = QFileInfo(output).fileName();
+            for (int attempt = 0; error.isEmpty() && !job->cancelled && attempt < 1000; ++attempt) {
+                if (!destination->matches() || !stillOurs()) {
+                    break;
+                }
+                const auto name = uniqueNameIn(destination->anchored(), base);
+                const auto path = QDir(destination->directory).filePath(name);
+                if (destination->publish(source, path, RENAME_NOREPLACE)) {
+                    published = path;
+                    break;
+                }
+                if (!extracting && (errno == EINVAL || errno == ENOSYS || errno == EOPNOTSUPP)
+                    && ::linkat(AT_FDCWD, bytes.constData(), destination->fd, QFile::encodeName(name).constData(), 0)
                         == 0) {
-                        break;
-                    }
-                    if (errno != EEXIST) {
-                        error = failure;
-                    }
-                } while (error.isEmpty());
+                    published = path;
+                    break;
+                }
+                if (errno != EEXIST) {
+                    break;
+                }
+            }
+            if (stage != directoryObject(staging->path()) || (entryExists(source) && !stillOurs())) {
+                staging->setAutoRemove(false);
             }
             staging.reset();
-            const bool ok = error.isEmpty();
-            if (!extracting && !ok) {
-                QFile::remove(output);
+            const auto item = published.isEmpty() ? Publication {} : publication(published);
+            if (error.isEmpty() && (!item.identity.valid() || item.identity != identify(fd, parent))) {
+                error = job->cancelled && published.isEmpty() ? cancelled() : failure;
             }
-            post(ok ? 1 : 0, 1, QString(), true, error);
             QMetaObject::invokeMethod(
                 qApp,
-                [self, output = published,
-                    item = ok ? vela::files::removal::publication(published) : vela::files::removal::Publication {},
-                    undoLabel, id = job->id, ok, request] {
+                [self, output = published, item, error, extracting, job, undoLabel, id = job->id, request] {
+                    if (!self) {
+                        return;
+                    }
+                    const bool ok = error.isEmpty();
+                    if (ok && !extracting) {
+                        job->doneTitle =
+                            QCoreApplication::translate("Files", "Compressed to %1").arg(QFileInfo(output).fileName());
+                    }
+                    self->updateJob(id, ok ? 1 : 0, 1, {}, true, error);
                     if (!self || !ok) {
                         return;
                     }
