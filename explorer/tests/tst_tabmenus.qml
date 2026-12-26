@@ -101,6 +101,32 @@ Item {
             compare(asked.signalArguments[0][1], [first])
         }
 
+        function test_undo_never_pops_a_newer_operation_data() {
+            return [{ tag: "unchanged" }, { tag: "inMenu" }, { tag: "queued" }]
+        }
+
+        function test_undo_never_pops_a_newer_operation(data) {
+            Ops.undoToken = "first"
+            stack.open(page.backgroundEntries(), 10, 10, { keyboard: true })
+            const menu = stack.panels[0]
+            const index = menu.visibleEntries.findIndex(e => e.key === "folder.undo")
+            verify(index >= 0)
+            if (data.tag === "inMenu")
+                Ops.undoToken = "second"
+            menu.trigger(index, false)
+            if (data.tag === "queued")
+                Ops.undoToken = "second"
+            wait(20)
+            compare(asked.count, data.tag === "unchanged" ? 1 : 0)
+            if (asked.count)
+                compare(asked.signalArguments[0][1], ["first"])
+            stack.closeAll(false)
+            page.focusView()
+            Ops.undoToken = "latest"
+            keyClick(Qt.Key_Z, Qt.ControlModifier)
+            compare(asked.signalArguments[asked.count - 1][1], ["latest"])
+        }
+
         function test_open_keeps_its_file() {
             const open = entry("&Open")
             anotherFileAppears()

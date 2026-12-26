@@ -41,6 +41,7 @@ class DesktopModel : public QAbstractListModel {
     Q_PROPERTY(qreal areaHeight READ areaHeight WRITE setAreaHeight NOTIFY areaChanged)
     // "Undo …": the name of the last undoable action (empty: none).
     Q_PROPERTY(QString undoText READ undoText NOTIFY undoChanged)
+    Q_PROPERTY(QString undoToken READ undoToken NOTIFY undoChanged)
     Q_PROPERTY(bool canPaste READ canPaste NOTIFY clipboardChanged)
 
 public:
@@ -99,6 +100,8 @@ public:
     Q_INVOKABLE void emptyTrash();
     Q_INVOKABLE bool trashEmpty() const;
     Q_INVOKABLE void undo();
+    QString undoToken() const { return QString::number(m_undoRevision); }
+    Q_INVOKABLE bool undoOffered(const QString& token);
     // Receive committed transfer steps from the separate vela-files process.
     void recordExternalTransfer(const QByteArray& json);
     void acknowledgeTransferStart(qint64 pid);
@@ -175,6 +178,7 @@ private:
     qreal m_areaWidth = 0;
     qreal m_areaHeight = 0;
     QList<UndoStep> m_undo;
+    quint64 m_undoRevision = 0;
     QSet<qint64> m_pendingTransferStarts;
     QString m_pendingSelect; // file just created, to announce when it appears
     bool m_pendingRename = false;

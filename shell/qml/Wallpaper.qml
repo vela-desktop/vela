@@ -100,7 +100,12 @@ Window {
             { key: "desktop.refresh", get text() { return qsTr("R&efresh") }, icon: "view-refresh", action: () => Desktop.refresh() }
         ]
         if (Desktop.undoText !== "") {
-            entries.push({ key: "desktop.undo", get text() { return qsTr("&Undo ") + Desktop.undoText }, icon: "edit-undo", shortcut: "Ctrl+Z", action: () => Desktop.undo() })
+            const token = Desktop.undoToken
+            const label = Desktop.undoText
+            entries.push({ key: "desktop.undo", commandId: "undo:" + token,
+                           get text() { return qsTr("&Undo ") + label }, icon: "edit-undo", shortcut: "Ctrl+Z",
+                           get enabled() { return Desktop.undoToken === token },
+                           action: () => Desktop.undoOffered(token) })
         }
         if (Desktop.canPaste) {
             entries.push(

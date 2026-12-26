@@ -2992,6 +2992,45 @@ private slots:
         QVERIFY(QDir(m_dir->path()).entryList({ ".vela-extract-*" }, QDir::Hidden | QDir::Dirs).isEmpty());
     }
 
+    void undoOnlyTheOfferedStep()
+    {
+        const QString first = m_ops->createFolder(m_dir->path());
+        const QString offered = m_ops->undoToken();
+        const QString label = m_ops->undoText();
+        const QString second = m_ops->createFolder(m_dir->path());
+        const QString newer = m_ops->undoToken();
+        QCOMPARE(m_ops->undoText(), label);
+        QVERIFY(offered != newer);
+        QVERIFY(!m_ops->undoOffered(offered));
+        QCOMPARE(m_ops->undoToken(), newer);
+        QVERIFY(m_ops->undoOffered(newer));
+        QTRY_VERIFY(!QFileInfo::exists(second));
+        QVERIFY(QFileInfo::exists(first));
+        QVERIFY(!m_ops->undoOffered(newer));
+        m_ops->undo();
+        QTRY_VERIFY(!QFileInfo::exists(first));
+    }
+
+    void undoWhileTrashQueueChanges()
+    {
+        const QString folder = m_ops->createFolder(m_dir->path());
+        const QString original = m_ops->undoToken();
+        m_ops->trash({ path("missing-a") });
+        const QString pending = m_ops->undoToken();
+        m_ops->trash({ path("missing-b") });
+        QVERIFY(!m_ops->undoOffered(original));
+        QVERIFY(!m_ops->undoOffered(pending));
+        QCOMPARE(m_ops->m_pendingTrash.size(), 2);
+        QCOMPARE(m_ops->m_undo.size(), 1);
+        QVERIFY(m_ops->undoOffered(m_ops->undoToken()));
+        QCOMPARE(m_ops->m_pendingTrash.size(), 1);
+        QTRY_VERIFY(m_ops->m_pendingTrash.isEmpty());
+        QVERIFY(!m_ops->undoOffered(original));
+        QVERIFY(QFileInfo::exists(folder));
+        m_ops->undo();
+        QTRY_VERIFY(!QFileInfo::exists(folder));
+    }
+
     void failedTrashConsumesImmediateUndo()
     {
         write(path("a.txt"), "a");

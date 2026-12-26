@@ -46,6 +46,8 @@ class TestTransferOps : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool canPaste READ canPaste CONSTANT)
     Q_PROPERTY(bool launchOK MEMBER m_launchOK)
+    Q_PROPERTY(QString undoToken MEMBER m_undoToken NOTIFY undoChanged)
+    Q_PROPERTY(QString undoText READ undoText CONSTANT)
     Q_PROPERTY(int activeJobCount READ activeJobCount CONSTANT)
     Q_PROPERTY(QVariantList jobs READ jobs WRITE setJobs NOTIFY jobsChanged)
     Q_PROPERTY(QAbstractItemModel* jobModel READ jobModel CONSTANT)
@@ -126,6 +128,18 @@ public:
         return true;
     }
 
+    QString undoText() const { return QStringLiteral("Copy"); }
+    Q_INVOKABLE QVariantList templates() const { return {}; }
+    Q_INVOKABLE void undo() { emit asked(QStringLiteral("undo"), { m_undoToken }); }
+    Q_INVOKABLE bool undoOffered(const QString& token)
+    {
+        if (token != m_undoToken) {
+            return false;
+        }
+        undo();
+        return true;
+    }
+
     Q_INVOKABLE bool newWindow(const QString& path)
     {
         emit asked(QStringLiteral("window"), { path });
@@ -195,6 +209,7 @@ public:
 signals:
     void conflict(int count, const QString& firstName, const QString& directory);
     void resolved(const QString& answer);
+    void undoChanged();
     void failed(const QString& message);
     void asked(const QString& operation, const QStringList& paths);
     void created(const QString& path, bool rename); // a test makes a file
@@ -208,6 +223,7 @@ private:
     QVariantList m_jobs;
     QStandardItemModel m_model;
     bool m_launchOK = true;
+    QString m_undoToken;
     int m_lastCancelled = -1;
     int m_previewRequests = 0;
 };

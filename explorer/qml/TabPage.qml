@@ -416,7 +416,12 @@ Item {
             { separator: true }
         ]
         if (Ops.undoText !== "") {
-            entries.push({ key: "folder.undo", get text() { return qsTr("&Undo ") + Ops.undoText }, icon: "edit-undo", shortcut: "Ctrl+Z", action: () => Ops.undo() })
+            const token = Ops.undoToken
+            const label = Ops.undoText
+            entries.push({ key: "folder.undo", commandId: "undo:" + token,
+                           get text() { return qsTr("&Undo ") + label }, icon: "edit-undo", shortcut: "Ctrl+Z",
+                           get enabled() { return Ops.undoToken === token },
+                           action: () => Ops.undoOffered(token) })
         }
         entries.push(
             { key: "folder.paste", get text() { return qsTr("&Paste") }, icon: "edit-paste", shortcut: "Ctrl+V", enabled: Ops.canPaste, action: () => page.paste() })

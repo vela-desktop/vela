@@ -29,6 +29,7 @@ class FileOps : public QObject {
     Q_CLASSINFO("D-Bus Interface", "org.vela.Files.Transfers")
     Q_PROPERTY(bool canPaste READ canPaste NOTIFY clipboardChanged)
     Q_PROPERTY(QString undoText READ undoText NOTIFY undoChanged)
+    Q_PROPERTY(QString undoToken READ undoToken NOTIFY undoChanged)
     // [{id, title, done, total, current, finished, error}]
     Q_PROPERTY(QVariantList jobs READ jobs NOTIFY jobsChanged)
     Q_PROPERTY(QAbstractItemModel* jobModel READ jobModel CONSTANT)
@@ -87,6 +88,8 @@ public:
     Q_INVOKABLE void extractAll(const QString& path);
 
     Q_INVOKABLE void undo();
+    QString undoToken() const { return QString::number(m_undoRevision); }
+    Q_INVOKABLE bool undoOffered(const QString& token);
     Q_INVOKABLE void cancelJob(int id);
     Q_INVOKABLE void dismissJob(int id);
 
@@ -213,6 +216,7 @@ private:
 
     AppModel* m_apps;
     QList<UndoStep> m_undo;
+    quint64 m_undoRevision = 0;
     QList<std::shared_ptr<Job>> m_jobs;
     TransferJobsModel* m_jobModel = nullptr;
     int m_nextJob = 1;

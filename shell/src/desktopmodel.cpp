@@ -722,6 +722,7 @@ void DesktopModel::pushUndo(UndoStep step)
     if (m_undo.size() > 20) {
         m_undo.removeFirst();
     }
+    ++m_undoRevision;
     emit undoChanged();
 }
 
@@ -762,12 +763,24 @@ void DesktopModel::recordExternalTransfer(const QByteArray& json)
     pushUndo(std::move(step));
 }
 
+// Even two adjacent operations called "Copy" are different offers. A
+// keyboard Undo always operates on the current stack instead.
+bool DesktopModel::undoOffered(const QString& token)
+{
+    if (token != undoToken() || undoText().isEmpty()) {
+        return false;
+    }
+    undo();
+    return true;
+}
+
 void DesktopModel::undo()
 {
     if (m_undo.isEmpty()) {
         return;
     }
     const UndoStep step = m_undo.takeLast();
+    ++m_undoRevision;
     emit undoChanged();
     for (const auto& [current, original] : step.moves) {
         if (!QFileInfo::exists(original) && !QFile::rename(current, original)) {

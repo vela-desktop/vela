@@ -2523,6 +2523,7 @@ void FileOps::trash(const QStringList& paths)
                 }
                 if (self->m_pendingTrash.removeOne(result)) {
                     if (result->trashed.isEmpty()) {
+                        ++self->m_undoRevision;
                         emit self->undoChanged();
                     } else {
                         self->pushUndo(*result);
@@ -2538,6 +2539,7 @@ void FileOps::trash(const QStringList& paths)
             },
             Qt::QueuedConnection);
     });
+    ++m_undoRevision;
     emit undoChanged();
 }
 
@@ -2888,6 +2890,7 @@ void FileOps::pushUndo(UndoStep step)
     if (m_undo.size() > 30) {
         m_undo.removeFirst();
     }
+    ++m_undoRevision;
     emit undoChanged();
 }
 
@@ -2899,12 +2902,24 @@ QString FileOps::undoText() const
     return m_undo.isEmpty() ? QString() : m_undo.last().label;
 }
 
+// Even two adjacent operations called "Copy" are different offers. A
+// keyboard Undo always operates on the current stack instead.
+bool FileOps::undoOffered(const QString& token)
+{
+    if (token != undoToken() || undoText().isEmpty()) {
+        return false;
+    }
+    undo();
+    return true;
+}
+
 void FileOps::undo()
 {
     if (!m_pendingTrash.isEmpty()) {
         // The same serial pool fills this result before reading it. Queue now
         // so later Restore requests cannot overtake the immediate Undo.
         applyUndo(m_pendingTrash.takeLast());
+        ++m_undoRevision;
         emit undoChanged();
         return;
     }
@@ -2912,6 +2927,7 @@ void FileOps::undo()
         return;
     }
     applyUndo(std::make_shared<UndoStep>(m_undo.takeLast()));
+    ++m_undoRevision;
     emit undoChanged();
 }
 
