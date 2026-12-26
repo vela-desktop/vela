@@ -22,6 +22,13 @@ T.Button {
     // Expressive, subtle: a text button on the inverse surface (a
     // snackbar's action), in inverse primary.
     property bool onInverse: false
+    readonly property color ink: {
+        if (subtle)
+            return expressive ? textTint : Theme.text
+        if (expressive)
+            return Theme.legibleOn(fill.color, accent ? Theme.primaryText : Theme.secondaryContainerText)
+        return accent ? Theme.readableOn(fill.color, Theme.accentText) : Theme.legibleOn(fill.color, Theme.text)
+    }
     readonly property color textTint: onInverse ? Theme.inversePrimary : Theme.primary
 
     // Expressive: M3's small button (40 high, 16 on each side; an icon-only
@@ -70,6 +77,7 @@ T.Button {
         : height / 2
 
     background: Fill {
+        id: fill
         radius: Math.min(control.shape, height / 2)
         color: control.expressive
             ? (control.subtle
@@ -105,14 +113,15 @@ T.Button {
                 name: control.icon.name
                 size: control.icon.width
                 onAccent: control.accent
+                accentInk: control.ink
             }
             Text {
                 objectName: "label"
                 visible: control.text !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 text: control.text
-                color: control.expressive ? (control.accent ? Theme.primaryText : control.subtle ? control.textTint : Theme.secondaryContainerText)
-                                          : (control.accent ? Theme.accentText : Theme.text)
+                color: control.ink
+                textFormat: Text.PlainText
                 font: control.font
             }
         }

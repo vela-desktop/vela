@@ -222,7 +222,17 @@ public:
             if (key[0] == u'w') {
                 tint = Qt::white;
             }
-            name = QUrl::fromPercentEncoding(key.mid(2).toUtf8());
+            // A symbolic icon keeps its mode and revision in the cache
+            // key even when the ink is the same in both themes.
+            int offset = 2;
+            if (key[0] != u'w' && key.size() > 10 && key[2] == u't' && key[9] == u'/') {
+                const QColor asked = QColor::fromString(u'#' + key.mid(3, 6));
+                if (asked.isValid()) {
+                    tint = asked;
+                    offset = 10;
+                }
+            }
+            name = QUrl::fromPercentEncoding(key.mid(offset).toUtf8());
         } else if (key.size() > 8 && key[0] == u't' && key[7] == u'/') {
             const QColor asked = QColor::fromString(u'#' + key.mid(1, 6));
             if (asked.isValid()) {

@@ -163,12 +163,14 @@ Item {
             name: tile.icon
             size: 18
             onAccent: tile.checked
+            accentInk: Theme.readableOn(mainButton.background.color, "white")
         }
         Chevron {
             visible: tile.split || tile.menu
             x: face.inline ? parent.width / 2 + 6 : tile.split ? parent.width - 21 : parent.width - 18
             anchors.verticalCenter: parent.verticalCenter
-            color: tile.checked ? "white" : Theme.text
+            color: tile.checked ? Theme.readableOn(tile.split && !face.inline
+                ? detailsButton.background.color : mainButton.background.color, "white") : Theme.text
         }
         TapHandler {
             acceptedButtons: Qt.RightButton

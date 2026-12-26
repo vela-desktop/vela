@@ -44,7 +44,7 @@ Rectangle {
         anchors { fill: parent; leftMargin: 4; rightMargin: 4; topMargin: 4 }
         color: Theme.text
         selectionColor: Theme.accent
-        selectedTextColor: "white"
+        selectedTextColor: Theme.selectedInk
         font.pixelSize: Theme.fontBody
         selectByMouse: true
         wrapMode: field.centered ? TextInput.WrapAnywhere : TextInput.NoWrap

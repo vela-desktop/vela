@@ -128,7 +128,7 @@ Item {
             verticalAlignment: TextInput.AlignVCenter
             color: Theme.text
             selectionColor: Theme.accent
-            selectedTextColor: "white"
+            selectedTextColor: Theme.selectedInk
             font.pixelSize: Theme.fontBody
             selectByMouse: true
             clip: true
@@ -181,7 +181,7 @@ Item {
             enabled: bar.tab.isFolder
             color: Theme.text
             selectionColor: Theme.accent
-            selectedTextColor: "white"
+            selectedTextColor: Theme.selectedInk
             font.pixelSize: Theme.fontBody
             selectByMouse: true
             clip: true

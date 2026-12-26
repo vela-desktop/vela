@@ -101,7 +101,7 @@ T.ItemDelegate {
             anchors.verticalCenter: parent.verticalCenter
             text: row.text
             textFormat: Text.PlainText
-            color: row.expressive && row.selected ? Theme.secondaryContainerText : Theme.text
+            color: row.expressive && row.selected ? Theme.legibleOn(surface.color, Theme.secondaryContainerText) : Theme.text
             font.pixelSize: Theme.fontBody
             font.weight: row.expressive && row.selected ? Theme.weightLabel : Font.Normal
             elide: Text.ElideRight

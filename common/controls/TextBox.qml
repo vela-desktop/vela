@@ -24,7 +24,7 @@ C.TextField {
     // Expressive: the selection in primary (M3 publishes none; Vela's, as
     // Fluent's accent).
     selectionColor: expressive ? Theme.primary : Theme.accent
-    selectedTextColor: expressive ? Theme.primaryText : "white"
+    selectedTextColor: expressive ? Theme.primaryText : Theme.selectedInk
     font.pixelSize: Theme.fontBody
     leftPadding: expressive ? 16 : 11
     rightPadding: expressive ? 16 : 11

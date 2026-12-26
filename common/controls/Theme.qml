@@ -172,8 +172,18 @@ QtObject {
     // (contrast at least 3:1, WCAG's for large text and controls), else the
     // other one.
     function readableOn(background, preferred) {
-        const text = luminanceOf(preferred)
-        return contrastOf(background, preferred) >= 3 ? asColor(preferred) : Qt.color(text > 0.5 ? "#000000" : "#ffffff")
+        return inkOn(background, preferred, 3)
+    }
+    // A custom foreground can also be transparent. Compare the resulting
+    // pixel with its fill, including the alpha of any state layer.
+    function inkOn(background, preferred, minimum) {
+        const base = asColor(background)
+        const fill = base.a === 1 ? base : mix(opaque(Style.background), base, base.a)
+        const ink = asColor(preferred)
+        const pixel = ink.a === 1 ? ink : mix(fill, ink, ink.a)
+        if (contrastOf(fill, pixel) >= minimum)
+            return ink
+        return Qt.color(contrastOf(fill, "#000000") >= contrastOf(fill, "#ffffff") ? "#000000" : "#ffffff")
     }
     // A "#rrggbb" string or a color as a color: Qt.color() takes only
     // strings.
@@ -201,10 +211,11 @@ QtObject {
     // there at 4.5:1 (WCAG's for body text), else black or white, whichever
     // reads better. A theme can tint it, never make it unreadable.
     function legibleOn(background, preferred) {
-        if (contrastOf(background, preferred) >= 4.5)
-            return asColor(preferred)
-        return Qt.color(contrastOf(background, "#000000") >= contrastOf(background, "#ffffff") ? "#000000" : "#ffffff")
+        return inkOn(background, preferred, 4.5)
     }
+    readonly property color selectedInk: legibleOn(accent, "#ffffff")
+    readonly property color dialogInk: legibleOn(dialog, text)
+    readonly property color dialogDetail: legibleOn(dialog, textSecondary)
     // Material's color roles: Style.tonal, the Tonal Spot palette of the
     // theme's primary or of the effective accent (the wallpaper's, when
     // asked: accentsource.h), each one themable. A theme that sets only
@@ -250,10 +261,13 @@ QtObject {
     readonly property color link: expressive ? primary : light ? Qt.darker(accent, 1.3) : Qt.lighter(accent, 1.5)
     // Icons of the theme matching the mode ("image://icon/v<n>/l/<name>": the
     // icon theme's revision and the mode, so a new theme or mode reloads
-    // them). Always white on the accent.
+    // them). A symbolic icon takes the same ink as its label on a fill.
     readonly property int iconRevision: Style.iconRevision
     readonly property string icons: "image://icon/v" + iconRevision + "/" + Style.iconMode
-    readonly property string iconsOnAccent: Style.iconMode === "l/" ? "image://icon/v" + iconRevision + "/w/" : icons
+    function symbols(ink: color): string {
+        return icons + "t" + ink.toString().slice(-6) + "/"
+    }
+    readonly property string iconsOnAccent: symbols(accentText)
     // Files', folders' and places' icons ("image://fileicon/v<n>/l/<name>").
     readonly property string fileIcons: "image://fileicon/v" + iconRevision + "/" + Style.iconMode
     // An image://icon or image://fileicon address made elsewhere (a

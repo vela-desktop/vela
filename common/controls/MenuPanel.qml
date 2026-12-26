@@ -77,6 +77,8 @@ Item {
     // The shell's menus are surfaces the compositor blurs; an app's are drawn
     // inside its window (Files: Theme.flyout).
     property color fill: Theme.popup
+    readonly property color ink: Theme.legibleOn(fill, Theme.text)
+    readonly property color detail: Theme.legibleOn(fill, Theme.textSecondary)
 
     // The container (the whole output) to keep it within the edges.
     readonly property real areaWidth: parent ? parent.width : 0
@@ -390,7 +392,7 @@ Item {
                     Accessible.onPressAction: if (visible && enabled && panel.visibleEntries[index] === entry) panel.trigger(index, true)
                     // Expressive: a checked entry sits in a tonal container.
                     readonly property bool selected: panel.expressive && entry.checked === true
-                    readonly property color content: selected ? Theme.tertiaryContainerText : Theme.text
+                    readonly property color content: selected ? Theme.tertiaryContainerText : panel.ink
                     width: panel.width
                     height: panel.rowHeightOf(entry)
 
@@ -454,7 +456,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
                         text: row.entry.header || ""
-                        color: Theme.textSecondary
+                        color: panel.detail
                         font.pixelSize: Theme.fontCaption
                         font.weight: Font.DemiBold
                     }
@@ -531,7 +533,7 @@ Item {
                                 const label = panel.label(row.entry)
                                 return panel.keyboardMode ? panel.styledText(label) : panel.plainText(label)
                             }
-                            color: row.usable ? row.content : Theme.textSecondary
+                            color: row.usable ? row.content : panel.detail
                             font.pixelSize: Theme.fontBody
                             font.weight: row.selected ? Theme.weightLabel : Font.Normal
                             elide: Text.ElideRight
@@ -541,7 +543,7 @@ Item {
                             anchors { right: parent.right; rightMargin: row.entry.children ? 36 : 16; verticalCenter: parent.verticalCenter }
                             textFormat: Text.PlainText
                             text: row.entry.shortcut || ""
-                            color: Theme.textSecondary
+                            color: panel.detail
                             font.pixelSize: Theme.fontCaption
                         }
                         // Submenu arrow.
@@ -552,7 +554,7 @@ Item {
                             height: 10
                             preferredRendererType: Shape.CurveRenderer
                             ShapePath {
-                                strokeColor: Theme.textSecondary
+                                strokeColor: panel.detail
                                 strokeWidth: 1.2
                                 fillColor: "transparent"
                                 capStyle: ShapePath.RoundCap
@@ -635,9 +637,9 @@ Item {
                             rotation: row.entry.pin && row.entry.pin.pinned ? 0 : 45
                             preferredRendererType: Shape.CurveRenderer
                             ShapePath {
-                                strokeColor: Theme.text
+                                strokeColor: panel.ink
                                 strokeWidth: 1.2
-                                fillColor: row.entry.pin && row.entry.pin.pinned ? Theme.text : "transparent"
+                                fillColor: row.entry.pin && row.entry.pin.pinned ? panel.ink : "transparent"
                                 joinStyle: ShapePath.RoundJoin
                                 capStyle: ShapePath.RoundCap
                                 startX: 4.5; startY: 1
@@ -649,7 +651,7 @@ Item {
                                 PathLine { x: 4.5; y: 1 }
                             }
                             ShapePath {
-                                strokeColor: Theme.text
+                                strokeColor: panel.ink
                                 strokeWidth: 1.2
                                 capStyle: ShapePath.RoundCap
                                 startX: 7; startY: 8.5

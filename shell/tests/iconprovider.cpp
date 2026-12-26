@@ -80,6 +80,8 @@ private slots:
         QCOMPARE(drawn(QStringLiteral("d/")), own);
         QCOMPARE(drawn(QStringLiteral("w/")), QColor(Qt::white));
         QCOMPARE(drawn(QStringLiteral("t102030/")), QColor(0x10, 0x20, 0x30));
+        QCOMPARE(drawn(QStringLiteral("v4/d/t102030/")), QColor(0x10, 0x20, 0x30));
+        QCOMPARE(drawn(QStringLiteral("v5/l/t2255ee/")), QColor(0x22, 0x55, 0xee));
         QCOMPARE(drawn(QStringLiteral("tffffff/")), QColor(Qt::white));
     }
 

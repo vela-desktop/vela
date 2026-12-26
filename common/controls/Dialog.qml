@@ -172,7 +172,7 @@ Item {
                         textFormat: Text.PlainText
                         text: dialog.title
                         visible: text !== ""
-                        color: Theme.text
+                        color: Theme.dialogInk
                         // M3's headline small: 24 (Regular) where the body is
                         // 14, scaled with a theme's body size.
                         font.pixelSize: dialog.expressive ? Math.round(Theme.fontBody * 24 / 14) : Theme.fontSubtitle
@@ -186,7 +186,7 @@ Item {
                         text: dialog.text
                         visible: text !== ""
                         // M3: the supporting text in on surface variant.
-                        color: dialog.expressive ? Theme.textSecondary : Theme.text
+                        color: dialog.expressive ? Theme.dialogDetail : Theme.dialogInk
                         font.pixelSize: Theme.fontBody
                         wrapMode: Text.Wrap
                     }
