@@ -505,6 +505,14 @@
         <source>Deletion cancelled. Deleted %1 of %2.</source>
         <translation>Eliminazione annullata. Eliminati %1 elementi su %2.</translation>
     </message>
+    <message>
+        <source>Couldn&apos;t verify the move from %1 to %2. Check both locations.</source>
+        <translation>Impossibile verificare lo spostamento da %1 a %2. Controlla entrambe le posizioni.</translation>
+    </message>
+    <message>
+        <source>Kept an unverified copy at %1.</source>
+        <translation>Una copia non verificata è stata conservata in %1.</translation>
+    </message>
 </context>
 <context>
     <name>HomePage</name>

@@ -947,6 +947,9 @@ private slots:
         }
         QCOMPARE(created.count(), 1);
         QCOMPARE(created.first().first().toString(), dest);
+        if (kind == "resized" || kind == "symlink") {
+            QVERIFY(created.first().at(3).toString().isEmpty());
+        }
         if (kind == "exchange") {
             const auto staged = leftovers(path("b"));
             QCOMPARE(staged.size(), 1);
@@ -3460,6 +3463,101 @@ private slots:
         QVERIFY(m_ops->undoText().isEmpty());
     }
 
+    void swapAfterPublish_data()
+    {
+        QTest::addColumn<int>("action");
+        QTest::addColumn<bool>("batch");
+        QTest::newRow("cut") << 2 << false;
+        QTest::newRow("copy") << 1 << false;
+        QTest::newRow("later-move") << 2 << true;
+        QTest::newRow("later-copy") << 1 << true;
+    }
+
+    void swapAfterPublish()
+    {
+        QFETCH(int, action);
+        QFETCH(bool, batch);
+        const auto first = path("a/file");
+        const auto last = path("a/other");
+        const auto output = path("b/file");
+        write(first, "one");
+        write(last, "two");
+        QVERIFY(QDir().mkdir(path("b")));
+        fault.afterRename = [&](const char*, const char* name, unsigned) {
+            if (!fault.inserted && QFile::decodeName(name) == (batch ? path("b/other") : output)) {
+                fault.inserted =
+                    __real_rename(QFile::encodeName(output).constData(), QFile::encodeName(path("saved")).constData())
+                        == 0
+                    && createConcurrentFile(QFile::encodeName(output));
+            }
+        };
+        QSignalSpy created(m_ops, &FileOps::created);
+        QStringList items { first };
+        if (batch) items.append(last);
+        const QString error = transfer(items, path("b"), action);
+        QVERIFY(fault.inserted);
+        if (!batch) {
+            QVERIFY(!error.isEmpty());
+            QVERIFY(m_ops->undoText().isEmpty());
+            QCOMPARE(created.size(), 0);
+        } else {
+            QCOMPARE(created.size(), 1);
+            QVERIFY(created.at(0).at(3).toString() != vela::files::removal::entryKey(output));
+            m_ops->undo();
+            QTRY_COMPARE(m_ops->activeJobCount(), 0);
+            QVERIFY(!QFileInfo::exists(path("b/other")));
+        }
+        QCOMPARE(read(output), "concurrent");
+        QCOMPARE(read(path("saved")), "one");
+        QCOMPARE(QFileInfo::exists(first), action == 1);
+    }
+
+    void swappedMoveSource()
+    {
+        const auto source = path("a/file");
+        write(source, "original");
+        QVERIFY(QDir().mkdir(path("b")));
+        fault.beforePublication = [&] {
+            if (!fault.inserted) {
+                fault.inserted =
+                    __real_rename(QFile::encodeName(source).constData(), QFile::encodeName(path("saved")).constData())
+                        == 0
+                    && createConcurrentFile(QFile::encodeName(source));
+            }
+        };
+        m_ops->cut({ source });
+        m_ops->paste(path("b"));
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(fault.inserted);
+        // The syscall succeeded, but ownership cannot be inferred. No
+        // second rename may relocate a racing writer at the destination.
+        QCOMPARE(read(path("b/file")), "concurrent");
+        QCOMPARE(read(path("saved")), "original");
+        QVERIFY(!m_ops->jobs().last().toMap().value("error").toString().isEmpty());
+        QVERIFY(m_ops->undoText().isEmpty());
+        QVERIFY(!m_ops->cutPaths().contains(source));
+    }
+
+    void partialCutIsRetired()
+    {
+        const auto source = path("a/folder");
+        const auto missing = path("a/file");
+        write(source + "/doc", "content");
+        write(missing, "other");
+        write(path("b/folder/existing"), "keep");
+        disconnect(m_ops, &FileOps::conflict, this, nullptr);
+        QSignalSpy asked(m_ops, &FileOps::conflict);
+        m_ops->cut({ source, missing });
+        m_ops->paste(path("b"));
+        QTRY_COMPARE(asked.size(), 1);
+        QVERIFY(QFile::remove(missing));
+        m_ops->resolveConflict("replace");
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QCOMPARE(read(path("b/folder/doc")), "content");
+        QVERIFY(!QFileInfo::exists(source));
+        QVERIFY(!m_ops->cutPaths().contains(source));
+    }
+
     void latePasteDelivery_data()
     {
         QTest::addColumn<QString>("phase");
@@ -3629,8 +3727,19 @@ private slots:
         QVERIFY(m_ops->undoText().isEmpty());
     }
 
+    void cancelFileExchange_data()
+    {
+        QTest::addColumn<int>("action");
+        QTest::addColumn<bool>("edit");
+        QTest::newRow("move") << 2 << false;
+        QTest::newRow("copy") << 1 << false;
+        QTest::newRow("edited-copy") << 1 << true;
+    }
+
     void cancelFileExchange()
     {
+        QFETCH(int, action);
+        QFETCH(bool, edit);
         write(path("a/file"), "source");
         write(path("b/file"), "old");
         SyncGate gate;
@@ -3640,15 +3749,25 @@ private slots:
                 fault.inserted = gate.resume.tryAcquire(1, 10000);
             }
         };
-        m_ops->drop({ QUrl::fromLocalFile(path("a/file")).toString() }, path("b"), 2);
+        m_ops->drop({ QUrl::fromLocalFile(path("a/file")).toString() }, path("b"), action);
         QVERIFY(QTest::qWaitFor([&] { return gate.waiting.tryAcquire(); }, 5000));
+        if (edit) {
+            write(path("b/file"), "edited");
+        }
         m_ops->cancelJob(m_ops->jobs().constLast().toMap().value("id").toInt());
         gate.resume.release();
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
         QVERIFY(fault.inserted);
         QCOMPARE(read(path("a/file")), "source");
         QCOMPARE(read(path("b/file")), "old");
-        QVERIFY(leftovers(m_dir->path()).isEmpty());
+        const auto kept = leftovers(m_dir->path());
+        if (edit) {
+            QCOMPARE(kept.size(), 1);
+            QCOMPARE(read(kept.first()), "edited");
+            QVERIFY(m_ops->jobs().constLast().toMap().value("error").toString().contains(kept.first()));
+        } else {
+            QVERIFY(kept.isEmpty());
+        }
         QVERIFY(m_ops->undoText().isEmpty());
     }
 
@@ -3817,6 +3936,62 @@ private slots:
         m_ops->drop({ QUrl::fromLocalFile(path("a/input.txt")).toString() }, m_dir->path(), 1, QStringLiteral("drop"));
         QTRY_COMPARE(created.size(), 1);
         QCOMPARE(created.takeFirst().at(2).toString(), QStringLiteral("drop"));
+    }
+
+    void consecutiveUndo_data()
+    {
+        QTest::addColumn<QString>("what");
+        for (auto what : { "rename", "trash", "moves", "links", "external-write" }) {
+            QTest::newRow(what) << QString::fromLatin1(what);
+        }
+    }
+
+    void consecutiveUndo()
+    {
+        QFETCH(QString, what);
+        const auto first = m_ops->createFile(m_dir->path(), QString());
+        QVERIFY(QFileInfo::exists(first));
+        const auto name = QFileInfo(first).fileName();
+        QTest::qWait(12);
+        if (what == "links" || what == "moves") {
+            QVERIFY(QDir().mkdir(path("b")));
+            QVERIFY(QDir().mkdir(path("c")));
+            QStringList items { first };
+            if (what == "links") {
+                QVERIFY(
+                    ::link(QFile::encodeName(first).constData(), QFile::encodeName(path("alias")).constData()) == 0);
+                items.append(path("alias"));
+                fault.afterRename = [](const char*, const char*, unsigned) { QTest::qSleep(12); };
+            }
+            QCOMPARE(transfer(items, path("b"), 2), QString());
+            if (what == "moves") {
+                QTest::qWait(12);
+                QCOMPARE(transfer({ path("b/") + name }, path("c"), 2), QString());
+                m_ops->undo();
+            }
+        } else if (what == "trash") {
+            m_ops->trash({ first });
+            QTRY_VERIFY(!QFileInfo::exists(first));
+        } else if (what == "external-write") {
+            write(first, "edit");
+            m_ops->undo();
+            QTRY_COMPARE(m_ops->activeJobCount(), 0);
+            QCOMPARE(read(first), "edit");
+            return;
+        } else {
+            QCOMPARE(m_ops->rename(first, "renamed"), "renamed");
+        }
+        QTest::qWait(12);
+        m_ops->undo();
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(QFileInfo::exists(first));
+        if (what == "links") {
+            QVERIFY(QFileInfo::exists(path("alias")));
+        } else {
+            m_ops->undo();
+            QTRY_COMPARE(m_ops->activeJobCount(), 0);
+            QVERIFY(!QFileInfo::exists(first));
+        }
     }
 
     void undoOnlyTheOfferedStep()

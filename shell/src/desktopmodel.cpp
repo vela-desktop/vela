@@ -745,13 +745,13 @@ void DesktopModel::pushUndo(UndoStep step)
         // Synchronous commands capture here. Workers keep their snapshot
         // through delivery to avoid binding Undo to a new directory entry.
         for (const auto& move : std::as_const(step.moves)) {
-            step.entries.insert(move.first, vela::files::removal::entryKey(move.first));
+            step.entries.insert(move.first, vela::files::removal::publication(move.first).undo);
         }
         for (const auto& path : std::as_const(step.created)) {
-            step.entries.insert(path, vela::files::removal::entryKey(path));
+            step.entries.insert(path, vela::files::removal::publication(path).undo);
         }
         for (const auto& path : std::as_const(step.trashed)) {
-            step.entries.insert(path, vela::files::removal::entryKey(path));
+            step.entries.insert(path, vela::files::removal::publication(path).undo);
         }
     }
     m_undo.append(std::move(step));
@@ -824,7 +824,7 @@ void DesktopModel::undo()
     emit undoChanged();
     const auto currentEntry = [&](const QString& path) {
         const auto key = step.entries.value(path);
-        return !key.isEmpty() && key == vela::files::removal::entryKey(path);
+        return !key.isEmpty() && key == vela::files::removal::publication(path).undo;
     };
     for (const auto& [current, original] : step.moves) {
         if (currentEntry(current) && !QFileInfo::exists(original) && !QFile::rename(current, original)) {
@@ -883,7 +883,7 @@ QString DesktopModel::createFile(const QString& templatePath)
     bool ok = false;
     if (templatePath.isEmpty()) {
         QFile file(path);
-        ok = file.open(QIODevice::WriteOnly);
+        ok = file.open(QIODevice::WriteOnly | QIODevice::NewOnly);
     } else {
         ok = QFile::copy(templatePath, path);
     }

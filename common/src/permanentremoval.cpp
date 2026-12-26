@@ -646,6 +646,24 @@ QString entryKey(const QString& path)
     return entryKey(identify(path));
 }
 
+Publication publication(const QString& path)
+{
+    const auto parent = directoryObject(QFileInfo(path).absolutePath());
+    const auto info = inspect(AT_FDCWD, QFile::encodeName(path));
+    if (!parent.inode || !info || info->mount) {
+        return {};
+    }
+    const Identity id { info->id, parent, info->change };
+    // Undoing a rename or moving a second hard link changes ctime.
+    // Where birth time is available, check that generation and keep
+    // mode, size and mtime independent of the number of names. Without
+    // birth time, refuse an uncertain generation after a ctime change.
+    const auto undo = info->id.birth ? directoryKey(parent) + u'/' + directoryKey(info->id) + u':'
+            + QString::number(info->mode) + u':' + QString::number(info->size) + u':' + QString::number(info->modified)
+                                     : entryKey(id);
+    return { id, undo };
+}
+
 Identity trashRecord(const QString& path)
 {
     const QFileInfo file(path);

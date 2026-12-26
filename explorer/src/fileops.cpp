@@ -1644,6 +1644,23 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
         UndoStep step;
         step.label = transfer.move ? QCoreApplication::translate("Files", "Move") : QCoreApplication::translate("Files", "Copy");
         QString firstArrived;
+        QString arrivalKey;
+        bool consumed = false;
+        const auto owner = vela::files::removal::directoryObject(transfer.destination->fd);
+        const auto publication = [&](const QString& path, ino_t inode) {
+            const auto result = vela::files::removal::publication(path);
+            if (!inode || result.identity.parent != owner || result.identity.item.inode != inode
+                || result.identity.item.device != owner.device) {
+                return vela::files::removal::Publication {};
+            }
+            return result;
+        };
+        const auto arrived = [&](const QString& path, const vela::files::removal::Publication& item) {
+            if (firstArrived.isEmpty()) {
+                firstArrived = path;
+                arrivalKey = vela::files::removal::entryKey(item.identity);
+            }
+        };
 
         QList<CopiedSource> copiedSources;
         // Different spellings can refer to one entry on a case-insensitive
@@ -1736,21 +1753,27 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
         std::optional<LinkedMove> linkedMove;
         DirectoryCreator directories;
         QString visibleRoot;
+        ino_t visibleInode = 0;
         const auto recordPublishedCopy = [&](const QString& path, ino_t inode) {
             if (staging) {
                 if (!staging->record(QFile::encodeName(path), syncDevice, inode)) {
                     error = QCoreApplication::translate("Files", "Couldn't write %1").arg(path);
                     return false;
                 }
+            } else if (path == visibleRoot) {
+                visibleInode = inode;
             } else if (firstArrived.isEmpty()) {
-                // A merge child is visible even if verification fails.
-                // Select the destination folder, never a private staging name.
-                firstArrived = visibleRoot;
+                // A merge can already be visible even on partial failure.
+                arrived(visibleRoot, publication(visibleRoot, visibleInode));
             }
             if (!transfer.move) {
                 return true;
             }
             if (!copiedSources.last().recordPublication(QFile::encodeName(path), syncDevice)) {
+                if (!staging) {
+                    // Refresh visible folders but never select the new owner.
+                    arrived(visibleRoot, {});
+                }
                 error = QCoreApplication::translate("Files", "Couldn't write %1").arg(path);
                 return false;
             }
@@ -1832,7 +1855,9 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                     && (!beforeSync || *current == *beforeSync);
             };
             bool exchangedInPlace = false;
-            const auto publishPrepared = [&](const QString& name) {
+            bool retainedCopy = false;
+            const auto publishPrepared = [&](const QString& name, QFile* writtenFile = nullptr,
+                                             const QByteArray& digest = {}) {
                 const auto path = QFile::encodeName(name);
                 if (job->cancelled || !stillOwned(path, Conflict::read(path))) {
                     return false;
@@ -1853,8 +1878,13 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                 const auto exchanged = Conflict::read(path);
                 const bool published = checks.published
                     && checks.published->identity == qMakePair<quint64, quint64>(preparedDevice, preparedInode);
+                const auto verifiedBytes = [&](const std::atomic_bool& stop) {
+                    return !writtenFile
+                        || (beforeSync && beforeSync->sameItem(*checks.published)
+                            && fileDigest(*writtenFile, beforeSync->size, stop) == digest);
+                };
                 const bool valid = published && exchanged && approval->sameItem(*exchanged)
-                    && checks.verifyOldFile(path, *exchanged, job->cancelled)
+                    && verifiedBytes(job->cancelled) && checks.verifyOldFile(path, *exchanged, job->cancelled)
                     && (!linkedMove || linkedMove->refresh(copiedSources.last(), false))
                     && transfer.destination->matches();
                 if (valid && approval->removeExchanged(name, *exchanged, checks, job->cancelled)) {
@@ -1868,7 +1898,15 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                 if (!editedSibling && (!valid || job->cancelled) && published && exchanged
                     && checks.replacementUnchanged() && Conflict::read(path) == exchanged
                     && transfer.destination->publish(name, to, RENAME_EXCHANGE)) {
-                    beforeSync.reset(); // the two exchanges changed our ctime
+                    // The exchange changes ctime. A concurrent writer
+                    // could have saved into the published copy before
+                    // our first observation. Verify its bytes before
+                    // discarding it, even when size and mtime agree.
+                    const auto returned = Conflict::read(path);
+                    const std::atomic_bool skipLargeRead { job->cancelled && checks.published->size > 4 * 1024 * 1024 };
+                    retainedCopy = !returned || !checks.published->sameItem(*returned) || !verifiedBytes(skipLargeRead)
+                        || Conflict::read(path) != returned;
+                    beforeSync = returned;
                 } else {
                     exchangedInPlace = true;
                 }
@@ -1877,6 +1915,10 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
             const auto discardPrepared = [&](const QString& name) {
                 const auto path = QFile::encodeName(name);
                 const auto current = Conflict::read(path);
+                if (retainedCopy) {
+                    error = QCoreApplication::translate("Files", "Kept an unverified copy at %1.").arg(name);
+                    return;
+                }
                 if (exchangedInPlace) {
                     // The temporary may now be the user's only copy of the old file.
                     error = current && current->identity == approval->identity
@@ -1969,9 +2011,6 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                     error = QCoreApplication::translate("Files", "Couldn't create the folder %1").arg(to);
                     return false;
                 }
-                if (!replace && !staging && firstArrived.isEmpty()) {
-                    firstArrived = visibleRoot;
-                }
                 // Bind all subsequent child writes to the approved directory,
                 // even if its name changed hands after matches().
                 if (!recordDestination(to, S_IFDIR) || (created && *created != preparedInode)
@@ -1982,6 +2021,13 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                     || (staging && !staged && !staging->record(QFile::encodeName(to), syncDevice, preparedInode))) {
                     error = QCoreApplication::translate("Files", "Couldn't create the folder %1").arg(to);
                     return false;
+                }
+                if (!staging) {
+                    if (to == visibleRoot) {
+                        visibleInode = preparedInode;
+                    } else if (!replace && firstArrived.isEmpty()) {
+                        arrived(visibleRoot, publication(visibleRoot, visibleInode));
+                    }
                 }
                 const auto children = sourceChildren(from, job->cancelled);
                 if (!children) {
@@ -2030,11 +2076,11 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                 return false;
             }
             const QString temporary = temporaryName(to);
-            // Only a copy displacing an old item needs a write digest.
-            // Move already checks against the source. Keep each descriptor
-            // through verification even if the final mode prevents reopening.
+            // Capture the bytes we wrote when an exchange might be
+            // reversed. Keep the descriptor even if the final mode
+            // prevents reopening it.
             std::optional<QCryptographicHash> written;
-            if (staging && staging->verifyWrites) {
+            if (approval || (staging && staging->verifyWrites)) {
                 written.emplace(QCryptographicHash::Sha256);
             }
             QFile localFile;
@@ -2092,14 +2138,14 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                         QCoreApplication::translate("Files", "Out of space or error writing %1").arg(info.fileName()));
                 }
             }
-            if (!publishPrepared(temporary)) {
+            if (!publishPrepared(temporary, written ? &out : nullptr, written ? written->result() : QByteArray {})) {
                 return fail(
                     job->cancelled ? QString() : QCoreApplication::translate("Files", "Couldn't write %1").arg(to));
             }
             if (!recordPublishedCopy(to, preparedInode)) {
                 return false;
             }
-            if (written && !staging->verifyLastWrite(out, written->result(), job->cancelled)) {
+            if (written && staging && !staging->verifyLastWrite(out, written->result(), job->cancelled)) {
                 error = job->cancelled ? QCoreApplication::translate("Files", "Canceled")
                                        : QCoreApplication::translate("Files", "Couldn't write %1").arg(to);
                 return false;
@@ -2118,6 +2164,16 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                 error = QCoreApplication::translate("Files", "Couldn't write to %1").arg(transfer.directory);
                 break;
             }
+            // A partial merge may consume a cut without adding an Undo.
+            // A writer may also have saved a new file under the old name.
+            const auto initial =
+                transfer.cutRevision ? vela::files::removal::identify(source) : vela::files::removal::Identity {};
+            const auto retire = qScopeGuard([&] {
+                if (transfer.cutRevision && !consumed
+                    && (!initial.valid() || !initial.sameEntry(vela::files::removal::identify(source)))) {
+                    consumed = true;
+                }
+            });
             const QFileInfo info(source);
             const QDir target(transfer.directory);
             const bool sameDir = info.absolutePath() == target.absolutePath();
@@ -2180,13 +2236,31 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                 if (job->cancelled) {
                     break;
                 }
+                const int pin =
+                    approval ? -1 : ::open(QFile::encodeName(source).constData(), O_PATH | O_CLOEXEC | O_NOFOLLOW);
+                const auto release = qScopeGuard([&] {
+                    if (pin >= 0) ::close(pin);
+                });
+                if (!approval && pin < 0) {
+                    error = QCoreApplication::translate("Files", "Couldn't read %1").arg(source);
+                    break;
+                }
                 if (!approval && transfer.destination->publish(source, destination, RENAME_NOREPLACE)) {
+                    consumed = true;
+                    const auto pinned = vela::files::removal::identify(pin, owner);
+                    const auto item = publication(destination, pinned.item.inode);
+                    if (!pinned.valid() || pinned != item.identity) {
+                        // The name changed hands on either side of the
+                        // rename. Neither name is ours to modify again.
+                        error = QCoreApplication::translate(
+                            "Files", "Couldn't verify the move from %1 to %2. Check both locations.")
+                                    .arg(source, destination);
+                        break;
+                    }
                     done += 1;
                     step.moves.append({ destination, source });
-                    step.entries.insert(destination, vela::files::removal::entryKey(destination));
-                    if (firstArrived.isEmpty()) {
-                        firstArrived = destination;
-                    }
+                    step.entries.insert(destination, item.undo);
+                    arrived(destination, item);
                     continue;
                 }
                 if (!approval && (errno == EEXIST || errno == ESTALE)) {
@@ -2217,6 +2291,7 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
             linkedMove.reset();
             staging.reset();
             visibleRoot = destination;
+            visibleInode = 0;
             bool copied = false;
             bool synced = false;
             if (merging || (!sourceIsDir && (!replacing || sameKind))) {
@@ -2266,9 +2341,8 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                                     && checks.published->identity == staging->entries.constFirst().second.identity
                                     && (!transfer.move
                                         || copiedSources.first().recordPublication(targetPath, syncDevice));
-                                if (firstArrived.isEmpty()) {
-                                    firstArrived = destination;
-                                }
+                                arrived(destination,
+                                    publication(destination, staging->entries.constFirst().second.identity.second));
                                 // `temporary` now holds the old destination.
                                 // Persist the exchange before removing it. A
                                 // process killed here leaves both items intact.
@@ -2325,8 +2399,18 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
             if (!copied || !error.isEmpty()) {
                 break;
             }
-            if (firstArrived.isEmpty()) {
-                firstArrived = destination;
+            if (staging && !staging->entries.isEmpty()) {
+                visibleInode = staging->entries.constFirst().second.identity.second;
+            }
+            auto item = publication(destination, visibleInode);
+            // An approved same-device mount can receive merge children.
+            // It is never a new arrival eligible for Rename or Undo.
+            if (!item.identity.valid() && !(merging && approval->matches(destination, true))) {
+                error = QCoreApplication::translate("Files", "Couldn't write %1").arg(destination);
+                break;
+            }
+            if (!linkedMove) {
+                arrived(destination, item);
             }
             if (transfer.move) {
                 // Moves that needed a copy: delete the source only when the
@@ -2340,16 +2424,29 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                             : removeCopiedSources(copiedSources, destination, syncDevice, job->cancelled, synced))) {
                     error = QCoreApplication::translate("Files", "Copied %1, but couldn't remove the source %2")
                                 .arg(destination, source);
-                } else if (!merging) {
-                    // Undoing a whole merge would take pre-existing files with it.
-                    step.moves.append({ destination, source });
-                    step.entries.insert(destination, vela::files::removal::entryKey(destination));
+                } else {
+                    consumed = true;
+                    if (linkedMove) {
+                        // Claiming and unlinking the source changed ctime.
+                        const auto after = publication(destination, visibleInode);
+                        if (after.identity.item != item.identity.item) {
+                            error = QCoreApplication::translate("Files", "Couldn't write %1").arg(destination);
+                            break;
+                        }
+                        item = after;
+                        arrived(destination, item);
+                    }
+                    if (!merging) {
+                        // Undoing a whole merge would take pre-existing files with it.
+                        step.moves.append({ destination, source });
+                        step.entries.insert(destination, item.undo);
+                    }
                 }
             } else {
                 pendingCopies = !synced;
                 if (!merging) {
                     step.created.append(destination);
-                    step.entries.insert(destination, vela::files::removal::entryKey(destination));
+                    step.entries.insert(destination, item.undo);
                 }
             }
         }
@@ -2358,7 +2455,6 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
         if (pendingCopies) {
             syncDestination();
         }
-        const bool consumed = !step.moves.isEmpty() || (transfer.move && !firstArrived.isEmpty() && error.isEmpty());
         if (!transfer.destination->matches()) {
             // The original folder can be moved even after publication.
             // Never select or offer an Undo against the replacement.
@@ -2382,7 +2478,6 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
         // No filesystem work remains: release shared locks before the UI
         // publishes completion. Retained result cards must not block eject.
         job->deviceLocks.reset();
-        const auto arrivalKey = firstArrived.isEmpty() ? QString() : vela::files::removal::entryKey(firstArrived);
         const QString result = error.isEmpty() && cancelled ? QCoreApplication::translate("Files", "Canceled") : error;
         QMetaObject::invokeMethod(
             qApp,
@@ -2776,7 +2871,7 @@ void FileOps::trash(const QStringList& paths)
             QString inTrash;
             if (QFile::moveToTrash(path, &inTrash)) {
                 step.trashed.append(inTrash);
-                step.entries.insert(inTrash, vela::files::removal::entryKey(inTrash));
+                step.entries.insert(inTrash, vela::files::removal::publication(inTrash).undo);
                 step.originals.append(path);
             } else {
                 failures.append(name);
@@ -3196,17 +3291,18 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             post(ok ? 1 : 0, 1, QString(), true, error);
             QMetaObject::invokeMethod(
                 qApp,
-                [self, output = published, key = ok ? vela::files::removal::entryKey(published) : QString(), undoLabel,
-                    id = job->id, ok, request] {
+                [self, output = published,
+                    item = ok ? vela::files::removal::publication(published) : vela::files::removal::Publication {},
+                    undoLabel, id = job->id, ok, request] {
                     if (!self || !ok) {
                         return;
                     }
                     UndoStep step;
                     step.label = undoLabel;
                     step.created.append(output);
-                    step.entries.insert(output, key);
+                    step.entries.insert(output, item.undo);
                     self->pushUndo(step);
-                    emit self->created(output, false, request, key);
+                    emit self->created(output, false, request, vela::files::removal::entryKey(item.identity));
                     QTimer::singleShot(1500, self, [self, id] {
                         if (self) {
                             self->dismissJob(id);
@@ -3225,13 +3321,13 @@ void FileOps::pushUndo(UndoStep step)
         // Synchronous commands capture here. Workers keep their snapshot
         // through delivery to avoid binding Undo to a new directory entry.
         for (const auto& move : std::as_const(step.moves)) {
-            step.entries.insert(move.first, vela::files::removal::entryKey(move.first));
+            step.entries.insert(move.first, vela::files::removal::publication(move.first).undo);
         }
         for (const auto& path : std::as_const(step.created)) {
-            step.entries.insert(path, vela::files::removal::entryKey(path));
+            step.entries.insert(path, vela::files::removal::publication(path).undo);
         }
         for (const auto& path : std::as_const(step.trashed)) {
-            step.entries.insert(path, vela::files::removal::entryKey(path));
+            step.entries.insert(path, vela::files::removal::publication(path).undo);
         }
     }
     m_undo.append(std::move(step));
@@ -3287,7 +3383,7 @@ void FileOps::applyUndo(std::shared_ptr<const UndoStep> result)
         const UndoStep& step = *result;
         const auto currentEntry = [&](const QString& path) {
             const auto key = step.entries.value(path);
-            return !key.isEmpty() && key == vela::files::removal::entryKey(path);
+            return !key.isEmpty() && key == vela::files::removal::publication(path).undo;
         };
         QList<Transfer> crossDevice;
         int failedCount = 0;

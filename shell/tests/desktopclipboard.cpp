@@ -41,6 +41,20 @@ private slots:
         QVERIFY(late.exists());
     }
 
+    void undoRenameThenCreation()
+    {
+        DesktopModel desktop(nullptr);
+        const auto first = desktop.createFile({});
+        QVERIFY(QFileInfo::exists(first));
+        QTest::qWait(12);
+        QVERIFY(desktop.rename(first, QStringLiteral("renamed")));
+        QTest::qWait(12);
+        desktop.undo();
+        QVERIFY(QFileInfo::exists(first));
+        desktop.undo();
+        QVERIFY(!QFileInfo::exists(first));
+    }
+
     void copyAsPath()
     {
         DesktopModel desktop(nullptr);

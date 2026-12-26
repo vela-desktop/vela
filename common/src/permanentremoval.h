@@ -86,6 +86,13 @@ Object directoryObject(int fd);
 QString directoryKey(const Object& id);
 QString entryKey(const Identity& id);
 QString entryKey(const QString& path);
+// Both keys refer to one observation. Selection requires the exact
+// change time. Undo tolerates a rename of the same, unedited file.
+struct Publication {
+    Identity identity;
+    QString undo;
+};
+Publication publication(const QString& path);
 Identity trashRecord(const QString& path);
 Identity identify(const QString& path, const Object& parent, Listing* listing = nullptr);
 Identity identify(int fd, const Object& parent);
