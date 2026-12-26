@@ -180,6 +180,7 @@ Application::Application(const QString& catalog, Appearance::Mode mode)
     , m_catalog(catalog)
     , m_mode(mode)
 {
+    navigation::Buttons::instance()->useRegisteredWindows();
     language::install(catalog, [this] {
         dates::Dates::instance()->refresh();
         emit languageChanged();

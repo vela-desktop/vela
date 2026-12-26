@@ -156,6 +156,59 @@ private slots:
         QCOMPARE(backSpy.count(), 0);
     }
 
+    void scopedNavigation()
+    {
+        auto* buttons = vela::navigation::Buttons::instance();
+        buttons->useRegisteredWindows();
+        QSignalSpy back(buttons, &vela::navigation::Buttons::backRequested);
+        RecordingWindow window;
+        window.resize(320, 240);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window, 2000));
+        auto press = [&] {
+            auto event = makeMouseEvent(QEvent::MouseButtonPress, Qt::BackButton);
+            QCoreApplication::sendEvent(&window, &event);
+        };
+        press();
+        QCoreApplication::processEvents();
+        QCOMPARE(back.size(), 0);
+        QCOMPARE(window.mouseEvents.size(), 1);
+        auto* route = buttons->forWindow(&window);
+        QObject page;
+        route->registerHandler(&page);
+        press();
+        route->invalidate(); // tab away and back
+        QCoreApplication::processEvents();
+        QCOMPARE(back.size(), 0);
+        {
+            QObject modal;
+            press();
+            route->enter(&modal);
+            press();
+            route->leave(&modal);
+            QCoreApplication::processEvents();
+            QCOMPARE(back.size(), 0);
+            QCOMPARE(window.mouseEvents.size(), 1);
+            route->enter(&modal);
+        }
+        QVERIFY(!route->overlay());
+        {
+            QObject transient;
+            route->registerHandler(&transient);
+            press();
+        }
+        route->registerHandler(&page);
+        QCoreApplication::processEvents();
+        QCOMPARE(back.size(), 0);
+        press();
+        QCoreApplication::processEvents();
+        QCOMPARE(back.size(), 1);
+        press();
+        window.hide();
+        QCoreApplication::processEvents();
+        QCOMPARE(back.size(), 1);
+    }
+
     void ordinaryMouseButtonsPassThrough()
     {
         auto* buttons = vela::navigation::Buttons::instance();

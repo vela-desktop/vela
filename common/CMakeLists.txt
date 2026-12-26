@@ -161,6 +161,7 @@ qt_add_library(vela-controls STATIC)
 set(CONTROLS_QML_FILES
     controls/Theme.qml
     controls/AppWindow.qml
+    controls/OverlayScope.qml
     controls/TonalSurface.qml
     controls/Fill.qml
     controls/Eased.qml
@@ -190,7 +191,7 @@ foreach(file IN LISTS CONTROLS_QML_FILES)
     set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS ${name})
 endforeach()
 set_source_files_properties(controls/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
-set_source_files_properties(controls/MenuPanel.qml PROPERTIES QT_QML_INTERNAL_TYPE TRUE)
+set_source_files_properties(controls/MenuPanel.qml controls/OverlayScope.qml PROPERTIES QT_QML_INTERNAL_TYPE TRUE)
 
 qt_add_qml_module(vela-controls
     URI Vela.Controls

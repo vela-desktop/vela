@@ -13,6 +13,8 @@ import "menufilter.js" as MenuFilter
 Item {
     id: root
     visible: false
+    property alias fallbackFocus: inputScope.fallback
+    OverlayScope { id: inputScope; owner: root }
 
     // The panels' background (MenuPanel.fill).
     property color fill: Theme.popup
@@ -47,6 +49,7 @@ Item {
             return
         }
         options = request
+        inputScope.enter()
         opening(request)
         visible = true
         openLevel(0, entries, {
@@ -205,6 +208,7 @@ Item {
             return // another menu takes this one's place at once
         }
         visible = false
+        inputScope.leave()
         closed()
         if (wasOpen && notify && options.onClosed) {
             options.onClosed()

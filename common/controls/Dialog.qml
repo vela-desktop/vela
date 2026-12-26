@@ -27,14 +27,24 @@ Item {
     property int dialogWidth: 460
     default property alias content: extra.data
     readonly property bool closing: motion.closing
+    property alias fallbackFocus: inputScope.fallback
+    readonly property bool current: inputScope.current
     signal chosen(string value)
+    signal dismissed()
+
+    OverlayScope { id: inputScope; owner: dialog }
+    Accessible.role: Accessible.Dialog
+    Accessible.name: title
+    Accessible.description: text
 
     anchors.fill: parent
     visible: false
     z: 1000
 
     function open() {
+        inputScope.enter()
         visible = true
+        scroller.contentY = 0
         motion.open()
         panel.forceActiveFocus()
     }
@@ -45,6 +55,45 @@ Item {
         if (value !== undefined)
             chosen(value)
     }
+    // Cycle only over the visible tab stops inside this dialog. A newly
+    // focused editor can be below the fold of a long confirmation.
+    function step(forward) {
+        if (!current || closing)
+            return
+        const first = Window.activeFocusItem || panel
+        let next = first
+        let windowStart = null
+        do {
+            next = next.nextItemInFocusChain(forward)
+            if (!next || next === windowStart)
+                break
+            if (!windowStart)
+                windowStart = next
+            if (motion.inside(next) && next.activeFocusOnTab && next.enabled && next.visible) {
+                next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+                return
+            }
+        } while (next !== first)
+        panel.forceActiveFocus()
+    }
+
+    function reveal(item) {
+        if (!current || closing || !inputScope.contains(item, body))
+            return
+        const bounds = item.mapToItem(body, 0, 0, item.width, item.height)
+        const top = Math.min(bounds.y, Math.max(scroller.contentY, bounds.y + bounds.height - scroller.height))
+        scroller.contentY = Math.max(0, Math.min(top, scroller.contentHeight - scroller.height))
+    }
+    Connections {
+        target: dialog.Window.window
+        function onActiveFocusItemChanged() { dialog.reveal(dialog.Window.activeFocusItem) }
+    }
+    Connections {
+        target: inputScope.route
+        enabled: dialog.current
+        function onTabRequested(forward) { dialog.step(forward) }
+    }
+
     // What Enter does: the accent button, if it can be pressed.
     function accept() {
         const accent = buttons.find(b => b.accent)
@@ -70,7 +119,11 @@ Item {
         height: panel.height
         scaleFrom: 1.05
         duration: Theme.normal
-        onClosed: dialog.visible = false
+        onClosed: {
+            dialog.visible = false
+            inputScope.leave()
+            dialog.dismissed()
+        }
 
         Shadow {
             target: panel
@@ -86,9 +139,9 @@ Item {
             color: Theme.dialog
             border.width: dialog.expressive ? 0 : 1
             border.color: Theme.dialogStroke
-            Keys.onEscapePressed: dialog.close("cancel")
-            Keys.onReturnPressed: dialog.accept()
-            Keys.onEnterPressed: dialog.accept()
+            Keys.onEscapePressed: event => { if (!event.isAutoRepeat) dialog.close("cancel") }
+            Keys.onReturnPressed: event => { if (!event.isAutoRepeat) dialog.accept() }
+            Keys.onEnterPressed: event => { if (!event.isAutoRepeat) dialog.accept() }
 
             Flickable {
                 id: scroller
@@ -116,6 +169,7 @@ Item {
                     Text {
                         objectName: "title"
                         width: parent.width
+                        textFormat: Text.PlainText
                         text: dialog.title
                         visible: text !== ""
                         color: Theme.text
@@ -128,6 +182,7 @@ Item {
                     Text {
                         objectName: "text"
                         width: parent.width
+                        textFormat: Text.PlainText
                         text: dialog.text
                         visible: text !== ""
                         // M3: the supporting text in on surface variant.
@@ -173,7 +228,7 @@ Item {
                             // text buttons (M3's dialog actions).
                             subtle: dialog.expressive && modelData.accent !== true
                             usable: dialog.usable(modelData)
-                            onClicked: dialog.close(modelData.value)
+                            onClicked: if (dialog.current && !dialog.closing && enabled) dialog.close(modelData.value)
                         }
                     }
                 }

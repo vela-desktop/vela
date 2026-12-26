@@ -9,6 +9,8 @@ import QtQuick
 Window {
     id: window
 
+    readonly property var inputRoute: Navigation.forWindow(window)
+    readonly property bool inputBlocked: inputRoute.overlay !== null
     property bool allowGlass: false
     readonly property color material: active ? Theme.background : Theme.backgroundInactive
     readonly property bool wantsBlur: allowGlass && material.a < 1

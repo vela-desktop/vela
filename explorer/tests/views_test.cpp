@@ -13,7 +13,10 @@
 #include "foldermodel.h"
 #include "iconprovider.h"
 
+#include <QAccessible>
 #include <QCoreApplication>
+#include <QQuickWindow>
+#include <QTest>
 #include <QDir>
 #include <QEvent>
 #include <QVariantList>
@@ -40,6 +43,8 @@ QString pdf; // three pages, empty without QtPdf
 
 class TestTransferOps : public QObject {
     Q_OBJECT
+    Q_PROPERTY(bool canPaste READ canPaste CONSTANT)
+    Q_PROPERTY(int activeJobCount READ activeJobCount CONSTANT)
     Q_PROPERTY(QVariantList jobs READ jobs WRITE setJobs NOTIFY jobsChanged)
     Q_PROPERTY(QAbstractItemModel* jobModel READ jobModel CONSTANT)
     Q_PROPERTY(int lastCancelled READ lastCancelled NOTIFY cancelledChanged)
@@ -91,6 +96,34 @@ public:
         }
     }
     // What a file's menu asks (TabPage.qml), and what it ran.
+    bool canPaste() const { return true; }
+    int activeJobCount() const { return 0; }
+    Q_INVOKABLE void resolveConflict(const QString& answer)
+    {
+        emit resolved(answer);
+        if (answer == QLatin1String("replace")) {
+            emit conflict(1, QStringLiteral("second.txt"), folder);
+        }
+    }
+
+    Q_INVOKABLE void repeatEnter(QQuickWindow* window)
+    {
+        QKeyEvent repeat(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, {}, true);
+        QCoreApplication::sendEvent(window, &repeat);
+    }
+
+    Q_INVOKABLE bool press(QObject* item)
+    {
+        QAccessible::setActive(true);
+        auto* interface = QAccessible::queryAccessibleInterface(item);
+        auto* action = interface ? interface->actionInterface() : nullptr;
+        if (!action || !action->actionNames().contains(QAccessibleActionInterface::pressAction())) {
+            return false;
+        }
+        action->doAction(QAccessibleActionInterface::pressAction());
+        return true;
+    }
+
     Q_INVOKABLE QVariantList appsFor(const QString&) const { return {}; }
     Q_INVOKABLE bool isLink(const QString&) const { return false; }
     Q_INVOKABLE bool isArchive(const QString&) const { return false; }
@@ -152,6 +185,9 @@ public:
         }
     }
 signals:
+    void conflict(int count, const QString& firstName, const QString& directory);
+    void resolved(const QString& answer);
+    void failed(const QString& message);
     void asked(const QString& operation, const QStringList& paths);
     void created(const QString& path, bool rename); // a test makes a file
     void jobsChanged();
@@ -180,8 +216,11 @@ class Setup : public QObject {
 public slots:
     void qmlEngineAvailable(QQmlEngine* engine)
     {
+        QCoreApplication::setOrganizationName(QStringLiteral("VelaTest"));
         vela::controls::install(*engine, Appearance::Mode::Apps);
         engine->addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
+        engine->rootContext()->setContextProperty(QStringLiteral("StartLocation"), folder);
+        engine->rootContext()->setContextProperty(QStringLiteral("StartSelection"), QString());
         engine->rootContext()->setContextProperty(QStringLiteral("TestFolder"), folder);
         engine->rootContext()->setContextProperty(QStringLiteral("TestImage"), image);
         engine->rootContext()->setContextProperty(QStringLiteral("TestPdf"), pdf);

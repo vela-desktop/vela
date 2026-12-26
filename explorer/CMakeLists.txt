@@ -144,6 +144,9 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME files-views-expressive
         COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive
         TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=expressive")
+    vela_add_qt_test(NAME files-conflicts-expressive
+        COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_conflicts.qml
+        TIMEOUT 30 ENVIRONMENT "VELA_TEST_THEME=expressive" "VELA_TEST_ANIMATION_EFFECTS=no")
     # The expressive controls alone.
     vela_add_qt_test(NAME files-views-expressive-controls
         COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive

@@ -448,12 +448,22 @@ ownership, cancellation and focus behavior with each component.
 | Dialogs and flyouts | Content, available bounds, default action, cancel and opener | Keep Tab inside a modal dialog. Keep actions reachable with a scrolling body. Restore focus after Escape, completion or loss of the opener. |
 | Lists and fields | Model identity, selection, validation and edit policy | A reused row drops old work. Preserve keyboard selection, clipboard behavior, preedit and the caret when the input area shrinks. |
 
-Use the existing [navigation shortcuts](../common/controls/NavigationShortcuts.qml).
-The [mouse filter](../common/src/navigationbuttons.cpp) currently consumes
-side buttons across the process. Let new windows opt in. Apply the same
-modal and activation rules to keys and mouse buttons. Test activation
-by the press, destruction before queued delivery and an unregistered
-window. Keep legacy behavior for existing callers until each migrates.
+[NavigationShortcuts](../common/controls/NavigationShortcuts.qml) registers
+one handler for a window. Bind `scope` to the active tab when a window
+contains more than one view. Applications using `Application::start` opt
+in per window. Other hosts retain the old process-wide mouse filter until
+they migrate. The [dispatcher](../common/src/navigationbuttons.cpp)
+records the window and the generation of its input route on press.
+Activation may follow the press. Changing tabs, disabling navigation,
+opening an overlay, hiding or losing focus invalidates queued commands.
+
+Bind window shortcuts to `!inputBlocked`. [Dialog](../common/controls/Dialog.qml)
+and [MenuStack](../common/controls/MenuStack.qml) hold the route through
+dismissal, including a reversed exit. A dialog emits `chosen(value)` on
+acceptance, and `dismissed()` only once it has actually closed. Set
+`fallbackFocus` to a stable item for hosts with recyclable openers.
+The [conflict test](../explorer/tests/tst_conflicts.qml) uses the real
+Files window, a fake service and both keyboard and accessibility actions.
 
 #### Scrolling in tables and trees
 

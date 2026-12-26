@@ -1,24 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The mouse's side buttons in Vela's apps: Back and Forward on any window
-// become queued backRequested/forwardRequested signals, whatever has the
-// focus. NavigationShortcuts (Vela.Controls) pairs them with the keyboard's
-// StandardKey.Back and StandardKey.Forward shortcuts.
-//
-// What follows from that:
-// - only a window with a NavigationShortcuts reacts: the buttons are no
-//   longer Qt::Key_Back and Qt::Key_Forward key presses, so a Keys handler
-//   or a Shortcut of its own never sees them;
-// - every app that calls vela::controls::install() (the shell, Settings,
-//   Files, the polkit dialog) swallows them on all its windows, whether or
-//   not one reacts; the lock screen, which doesn't, lets them through;
-// - a modal Popup doesn't block them, as it blocks a Shortcut: none of the
-//   windows that react opens one today.
+// StandardKey.Back / Forward and mouse side buttons share the window's
+// routing state through NavigationShortcuts.qml.
 
 #include "navigationbuttons.h"
 
 #include <QCoreApplication>
+#include <QKeyEvent>
 #include <QMetaObject>
 #include <QMouseEvent>
 
@@ -29,6 +18,65 @@ vela::navigation::Buttons* g_instance = nullptr;
 } // namespace
 
 namespace vela::navigation {
+
+void Route::enter(QObject* owner)
+{
+    if (!owner || overlay() == owner) {
+        return;
+    }
+    if (!m_overlays.removeOne(owner)) {
+        connect(owner, &QObject::destroyed, this, &Route::leave);
+    }
+    m_overlays.append(owner);
+    invalidate();
+    emit changed();
+}
+
+void Route::leave(QObject* owner)
+{
+    if (m_overlays.removeOne(owner)) {
+        disconnect(owner, &QObject::destroyed, this, &Route::leave);
+        invalidate();
+        emit changed();
+    }
+}
+
+void Route::registerHandler(QObject* owner)
+{
+    if (owner == m_handler) {
+        return;
+    }
+    if (m_handler) {
+        disconnect(m_handler, &QObject::destroyed, this, &Route::unregisterHandler);
+    }
+    m_handler = owner;
+    if (owner) {
+        connect(owner, &QObject::destroyed, this, &Route::unregisterHandler);
+    }
+    invalidate();
+    emit changed();
+}
+
+void Route::unregisterHandler(QObject* owner)
+{
+    if (owner == m_handler) {
+        registerHandler(nullptr);
+    }
+}
+
+static Route* existingRoute(QWindow* window)
+{
+    return window->findChild<Route*>(QString(), Qt::FindDirectChildrenOnly);
+}
+
+Route* Buttons::forWindow(QWindow* window)
+{
+    if (!window) {
+        return nullptr;
+    }
+    auto* route = existingRoute(window);
+    return route ? route : new Route(window);
+}
 
 Buttons::Buttons(QObject* parent)
     : QObject(parent)
@@ -56,14 +104,41 @@ Buttons* Buttons::instance()
 bool Buttons::eventFilter(QObject* watched, QEvent* event)
 {
     const QEvent::Type type = event->type();
-    // Pressed on a window that wasn't active: the press activates it (any
-    // button does), and the navigation command waits for activation.
-    if (type == QEvent::WindowActivate && watched == m_waiting) {
-        if (m_since.elapsed() < 1000) {
-            dispatch(m_waiting, m_waitingButton);
+    if (type == QEvent::KeyPress || type == QEvent::ShortcutOverride) {
+        const auto* key = static_cast<QKeyEvent*>(event);
+        // Qt Quick can advance tab focus in the child before a parent
+        // Keys handler runs. An open overlay owns the entire focus chain.
+        if (key->key() != Qt::Key_Tab && key->key() != Qt::Key_Backtab) {
+            return false;
         }
-        m_waiting.clear();
-        m_waitingButton = Qt::NoButton;
+        auto* window = qobject_cast<QWindow*>(watched);
+        auto* route = window ? existingRoute(window) : nullptr;
+        if (route && route->overlay()) {
+            event->accept();
+            if (type == QEvent::KeyPress
+                && !(key->modifiers() & (Qt::AltModifier | Qt::ControlModifier | Qt::MetaModifier))) {
+                emit route->tabRequested(key->key() == Qt::Key_Tab && !key->modifiers().testFlag(Qt::ShiftModifier));
+            }
+            return true;
+        }
+        return false;
+    }
+    if (type == QEvent::Hide || type == QEvent::WindowDeactivate) {
+        if (auto* window = qobject_cast<QWindow*>(watched)) {
+            if (auto* route = existingRoute(window)) {
+                route->invalidate();
+            }
+            if (watched == m_waiting.window) {
+                m_waiting = {};
+            }
+        }
+        return false;
+    }
+    if (type == QEvent::WindowActivate && watched == m_waiting.window) {
+        if (m_since.elapsed() < 1000) {
+            dispatch(m_waiting);
+        }
+        m_waiting = {};
         return false;
     }
     if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease && type != QEvent::MouseButtonDblClick) {
@@ -78,31 +153,48 @@ bool Buttons::eventFilter(QObject* watched, QEvent* event)
     if (button != Qt::BackButton && button != Qt::ForwardButton) {
         return false;
     }
+    auto* route = existingRoute(window);
     if (type == QEvent::MouseButtonPress) {
+        m_waiting = {};
+    }
+    if (route && route->overlay()) {
+        return true;
+    }
+    if (m_registeredOnly && (!route || !route->handler())) {
+        return false;
+    }
+    if (type == QEvent::MouseButtonPress) {
+        const Press press { window, route, route ? route->generation() : 0, button };
         if (window->isActive()) {
-            m_waiting.clear();
-            m_waitingButton = Qt::NoButton;
-            dispatch(window, button);
+            dispatch(press);
         } else {
-            m_waiting = window;
-            m_waitingButton = button;
+            // The press itself can activate the window. Keep the original
+            // scope, including the tab, across that activation.
+            m_waiting = press;
             m_since.start();
         }
     }
     return true;
 }
 
-void Buttons::dispatch(QWindow* window, Qt::MouseButton button)
+void Buttons::dispatch(const Press& press)
 {
-    // Queued: never re-enter inside the mouse event being delivered now. The
-    // context (this) drops the call if the dispatcher goes away first.
     QMetaObject::invokeMethod(
         this,
-        [this, target = QPointer<QWindow>(window), button] {
-            if (!target) {
+        [this, press] {
+            auto* target = press.window.data();
+            if (!target || existingRoute(target) != press.route) {
                 return;
             }
-            if (button == Qt::BackButton) {
+            if (press.route
+                && (press.route->generation() != press.generation || press.route->overlay() || !target->isActive()
+                    || !target->isVisible())) {
+                return;
+            }
+            if (m_registeredOnly && (!press.route || !press.route->handler())) {
+                return;
+            }
+            if (press.button == Qt::BackButton) {
                 emit backRequested(target);
             } else {
                 emit forwardRequested(target);

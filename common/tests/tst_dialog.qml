@@ -16,8 +16,12 @@ Item {
 
     property bool valid: false
 
+    Button { id: opener; text: "Open" }
+    Button { id: fallback; text: "Fallback"; y: 80 }
+
     Dialog {
         id: dialog
+        fallbackFocus: fallback
         title: "Title"
         text: "Text"
         buttons: [
@@ -34,6 +38,17 @@ Item {
         Rectangle { id: tallContent; width: parent.width; height: 1000 }
     }
 
+    Dialog {
+        id: scrollDialog
+        Column {
+            width: parent.width
+            Button { id: first; text: "First" }
+            Item { height: 900; width: 1 }
+            Button { id: last; text: "Last" }
+        }
+        buttons: [{ text: "OK", value: "ok", accent: true }]
+    }
+
     TestCase {
         name: "Dialog"
         when: windowShown
@@ -47,6 +62,51 @@ Item {
 
         function button(value) {
             return findChild(dialog, "button:" + value)
+        }
+
+        function test_modal_focus_and_reversal() {
+            opener.forceActiveFocus()
+            dialog.open()
+            verify(dialog.current)
+            keyClick(Qt.Key_Tab)
+            verify(button("cancel").activeFocus)
+            keyClick(Qt.Key_Tab)
+            verify(button("cancel").activeFocus)
+            keyClick(Qt.Key_Backtab, Qt.ShiftModifier)
+            verify(button("cancel").activeFocus)
+            dialog.close()
+            verify(dialog.current)
+            dialog.open()
+            verify(dialog.current)
+            dialog.close()
+            tryCompare(dialog, "visible", false, 3000)
+            verify(opener.activeFocus)
+            dialog.open()
+            opener.enabled = false
+            dialog.close()
+            tryCompare(dialog, "visible", false, 3000)
+            verify(fallback.activeFocus)
+            opener.enabled = true
+        }
+
+        function test_overlay_stack_does_not_restore_over_a_new_dialog() {
+            opener.forceActiveFocus()
+            dialog.open()
+            dialog.close()
+            scrollDialog.open()
+            first.forceActiveFocus()
+            tryCompare(dialog, "visible", false, 3000)
+            verify(first.activeFocus)
+            verify(scrollDialog.current)
+            keyClick(Qt.Key_Tab)
+            verify(last.activeFocus)
+            const view = findChild(scrollDialog, "dialogBody")
+            verify(view.contentY > 0)
+            keyClick(Qt.Key_Backtab, Qt.ShiftModifier)
+            verify(first.activeFocus)
+            verify(view.contentY <= 24)
+            scrollDialog.close()
+            tryCompare(scrollDialog, "visible", false, 3000)
         }
 
         function test_content_and_buttons() {

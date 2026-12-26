@@ -22,6 +22,10 @@ AppWindow {
     title: current ? current.title + qsTr(" - File Explorer") : qsTr("File Explorer")
 
     onClosing: close => {
+        if (inputBlocked) {
+            close.accepted = false
+            return
+        }
         if (Ops.activeJobCount > 0) {
             close.accepted = false
             activeTransfersDialog.open()
@@ -150,16 +154,17 @@ AppWindow {
     // mouse's side buttons (common/src/navigationbuttons.cpp), whatever has the
     // focus.
     NavigationShortcuts {
+        scope: root.current
         onBack: if (root.current) root.current.back()
         onForward: if (root.current) root.current.forward()
     }
-    Shortcut { sequence: "Ctrl+T"; onActivated: root.newTab("home:", "") }
-    Shortcut { sequence: "Ctrl+W"; onActivated: root.closeTab(root.currentIndex) }
-    Shortcut { sequence: "Ctrl+Tab"; onActivated: root.currentIndex = (root.currentIndex + 1) % root.tabs.length }
-    Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: root.currentIndex = (root.currentIndex + root.tabs.length - 1) % root.tabs.length }
-    Shortcut { sequence: "Ctrl+N"; onActivated: Ops.newWindow(root.current ? root.current.location : "") }
-    Shortcut { sequences: ["Ctrl+L", "Alt+D", "F4"]; onActivated: if (root.current) root.current.focusAddress() }
-    Shortcut { sequences: ["Ctrl+F", "Ctrl+E", "F3"]; onActivated: if (root.current) root.current.focusSearch() }
+    Shortcut { enabled: !root.inputBlocked; autoRepeat: false; sequence: "Ctrl+T"; onActivated: root.newTab("home:", "") }
+    Shortcut { enabled: !root.inputBlocked; autoRepeat: false; sequence: "Ctrl+W"; onActivated: root.closeTab(root.currentIndex) }
+    Shortcut { enabled: !root.inputBlocked; autoRepeat: false; sequence: "Ctrl+Tab"; onActivated: root.currentIndex = (root.currentIndex + 1) % root.tabs.length }
+    Shortcut { enabled: !root.inputBlocked; autoRepeat: false; sequence: "Ctrl+Shift+Tab"; onActivated: root.currentIndex = (root.currentIndex + root.tabs.length - 1) % root.tabs.length }
+    Shortcut { enabled: !root.inputBlocked; autoRepeat: false; sequence: "Ctrl+N"; onActivated: Ops.newWindow(root.current ? root.current.location : "") }
+    Shortcut { enabled: !root.inputBlocked; autoRepeat: false; sequences: ["Ctrl+L", "Alt+D", "F4"]; onActivated: if (root.current) root.current.focusAddress() }
+    Shortcut { enabled: !root.inputBlocked; autoRepeat: false; sequences: ["Ctrl+F", "Ctrl+E", "F3"]; onActivated: if (root.current) root.current.focusSearch() }
 
     // --- the tabs, at the top ---
     Item {
@@ -325,6 +330,7 @@ AppWindow {
 
     // --- dialogs ---
     Dialog {
+        fallbackFocus: root.current ? root.current.focusTarget : null
         id: activeTransfersDialog
         title: qsTr("File transfer in progress")
         text: qsTr("Files are still being copied or moved. Keep File Explorer open until they finish, or cancel the transfer first.")
@@ -355,20 +361,25 @@ AppWindow {
         }
     }
     Dialog {
+        fallbackFocus: root.current ? root.current.focusTarget : null
         id: errorDialog
         title: qsTr("File Explorer")
         onChosen: if (root.current) root.current.afterError()
     }
     Dialog {
+        fallbackFocus: root.current ? root.current.focusTarget : null
         id: confirmDialog
         onChosen: value => {
-            if (value === "yes" && root.confirmAction) root.confirmAction()
+            const action = root.confirmAction
             root.confirmAction = null
-            if (root.current) root.current.focusView()
+            if (value === "yes" && action)
+                action()
         }
     }
     Dialog {
+        fallbackFocus: root.current ? root.current.focusTarget : null
         id: conflictDialog
+        objectName: "fileConflict"
         dialogWidth: 600
         buttons: [
             { text: qsTr("Replace"), accent: true, value: "replace" },
@@ -385,6 +396,6 @@ AppWindow {
         anchors.fill: parent
         fill: Theme.flyout
         z: 100
-        onVisibleChanged: if (!visible && root.current) root.current.focusView()
+        fallbackFocus: root.current ? root.current.focusTarget : null
     }
 }

@@ -25,6 +25,7 @@ Item {
     readonly property bool showHidden: win.showHidden
     readonly property string viewMode: isFolder ? win.viewModeFor(location) : "details"
     property bool viewFocused: keys.activeFocus
+    readonly property Item focusTarget: keys
 
     // --- history ---
     property var history: []
