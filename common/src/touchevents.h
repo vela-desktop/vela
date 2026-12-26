@@ -17,7 +17,7 @@ class TouchEvents : public QObject {
     QML_SINGLETON
 
 public:
-    Q_INVOKABLE uint observe(QQuickItem* item);
+    Q_INVOKABLE uint observe(QQuickItem* item, int id, int tolerance);
     Q_INVOKABLE uint elapsed(uint since) const { return m_time - since; }
 
 protected:
@@ -25,6 +25,8 @@ protected:
 
 private:
     QPointer<QQuickWindow> m_lastWindow;
+    int m_point = -1;
+    int m_tolerance = 0;
     uint m_time = 0;
     uint m_sequence = 0;
 };

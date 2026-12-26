@@ -57,7 +57,7 @@ ListItem {
         onTapped: eventPoint => row.contextRequested(eventPoint.position.x, eventPoint.position.y)
     }
 
-    TouchPress { id: touch }
+    TouchPress { id: touch; inFlickable: true }
     onClicked: touch.choose(row.activated, () => row.contextRequested(touch.position.x, touch.position.y))
 
     contentItem: Item {

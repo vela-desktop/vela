@@ -16,6 +16,7 @@ Item {
     readonly property alias active: finger.active
     property bool touching: false
     property int contactId: -1
+    property bool inFlickable: false
     property bool moved: false
     property point origin
     property point position
@@ -87,7 +88,7 @@ Item {
         onGrabChanged: (transition, contact) => {
             if (transition === PointerDevice.GrabPassive) {
                 press.contactId = contact.id
-                press.sequence = TouchEvents.observe(press)
+                press.sequence = TouchEvents.observe(press, contact.id, press.inFlickable ? Style.touchTolerance : 0)
                 press.began = contact.timestamp
             }
         }

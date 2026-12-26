@@ -115,6 +115,41 @@ Item {
             mouseClick(tile, 60, 55, Qt.LeftButton)
             compare(launch.count, 1)
         }
+        function test_tolerance_data() { return test_tap_and_hold_data() }
+        function test_tolerance(data) {
+            const previous = Style.touchTolerance
+            try {
+                verify(SettingsFile.setTouchTolerance(24))
+                observe(data.item)
+                const f = touchEvent(root)
+                const y = data.item.y + 25
+                // Move beyond Qt's usual drag distance, still within the
+                // user's tolerance and still on the same row.
+                f.press(0, root, 72, y).commit()
+                for (let d = 2; d <= 18; d += 2) {
+                    f.move(0, root, 72, y - d).commit()
+                    wait(20)
+                }
+                wait(500)
+                compare(menu.count, 0)
+                f.release(0, root, 72, y - 18).commit()
+                compare(menu.count, 1)
+                compare(list.contentY, 0)
+                wait(30)
+                // Once outside the tolerance the list can still take over.
+                f.press(0, root, 72, y).commit()
+                for (const d of [6, 18, 24, 26, 34, 50, 70]) {
+                    f.move(0, root, 72, y - d).commit()
+                    wait(20)
+                }
+                f.release(0, root, 72, y - 70).commit()
+                verify(list.contentY > 10)
+                compare(menu.count, 1)
+                compare(launch.count + drag.count, 0)
+            } finally {
+                verify(SettingsFile.setTouchTolerance(previous))
+            }
+        }
         function test_flick_data() {
             return test_tap_and_hold_data()
         }

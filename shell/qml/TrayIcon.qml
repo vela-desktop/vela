@@ -19,6 +19,7 @@ Item {
     // decides between the taskbar and the drawer (docs/taskbar.md §8.2).
     // The points are in its window's coordinates, also outside it.
     property bool draggable: false
+    property bool inFlickable: false
     readonly property bool dragging: mouse.dragging
     signal invoked(int button)
     signal dragMoved(point position)
@@ -65,6 +66,7 @@ Item {
     }
     TaskbarArea {
         id: mouse
+        touch.inFlickable: root.inFlickable
         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
         property point pressPoint
         property real dragX: 0

@@ -81,7 +81,7 @@ Flickable {
         }
         MouseArea {
             id: mouse
-            TouchPress { id: touch }
+            TouchPress { id: touch; inFlickable: true }
             anchors.fill: parent
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton

@@ -51,19 +51,35 @@ Item {
         }
 
         function test_hold_a_recent_file_for_pin_and_remove() {
-            const file = { text: "Notes", pin: { pinned: false }, context: [{ text: "Pin" }] }
-            const panel = make({ entries: [file] })
+            const entries = [{ text: "Notes", pin: { pinned: false }, context: [{ text: "Pin" }] }]
+            for (let i = 0; i < 15; ++i)
+                entries.push({ text: "File " + i })
+            const panel = make({ entries: entries })
             let opened = 0, menus = 0
             panel.activated.connect(() => ++opened)
             panel.contextRequested.connect(() => ++menus)
             waitForRendering(panel)
+            const list = findChild(panel, "menuRows")
+            tryVerify(() => Math.abs(list.mapToItem(panel, 0, 0).y) < 1)
+            verify(list.interactive)
             const f = touchEvent(panel)
-            f.press(0, panel, 52, 18).commit()
-            wait(600)
-            compare(menus, 0)
-            f.release(0, panel, 52, 18).commit()
+            const previous = Style.touchTolerance
+            try {
+                verify(SettingsFile.setTouchTolerance(24))
+                f.press(0, panel, 52, 30).commit()
+                for (const y of [26, 22, 18, 14, 12]) {
+                    f.move(0, panel, 52, y).commit()
+                    wait(20)
+                }
+                wait(500)
+                compare(menus, 0)
+                f.release(0, panel, 52, 12).commit()
+            } finally {
+                verify(SettingsFile.setTouchTolerance(previous))
+            }
             compare(opened, 0)
             compare(menus, 1)
+            compare(list.contentY, 0)
             wait(32)
             f.press(0, panel, 52, 18).commit()
             f.release(0, panel, 52, 18).commit()

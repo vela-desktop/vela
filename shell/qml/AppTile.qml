@@ -116,7 +116,7 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        TouchPress { id: touch }
+        TouchPress { id: touch; inFlickable: true }
         onClicked: mouse => {
             if (mouse.button === Qt.RightButton)
                 root.contextRequested(mouse.x, mouse.y)

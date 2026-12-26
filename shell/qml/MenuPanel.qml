@@ -493,7 +493,7 @@ Item {
 
                     MouseArea {
                         id: rowMouse
-                        TouchPress { id: rowTouch }
+                        TouchPress { id: rowTouch; inFlickable: true }
                         anchors.fill: parent
                         enabled: !row.entry.separator && row.entry.header === undefined && !row.entry.iconRow
                         hoverEnabled: true

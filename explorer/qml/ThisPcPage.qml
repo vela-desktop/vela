@@ -70,7 +70,7 @@ Flickable {
                         anchors.fill: parent
                         itemKey: folder.modelData.path
                         touch: folderTouch
-                        TouchPress { id: folderTouch }
+                        TouchPress { id: folderTouch; inFlickable: true }
                         acceptedButtons: Qt.LeftButton
                         onActivated: page.tab.navigate(folder.modelData.path)
                     }
@@ -154,7 +154,7 @@ Flickable {
                         anchors.fill: parent
                         itemKey: drive.mounted ? drive.modelData.path : drive.modelData.volume
                         touch: driveTouch
-                        TouchPress { id: driveTouch }
+                        TouchPress { id: driveTouch; inFlickable: true }
                         onActivated: drive.open()
                         onContextRequested: p => {
                             const d = drive.modelData
