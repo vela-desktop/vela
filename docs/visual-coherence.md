@@ -1234,7 +1234,8 @@ scroll bar stays hidden. A handler in each view is how Files came to differ.
 
 **Keeping it so.** The `qml-scroll` lane
 ([`check-qml-scroll.py`](../scripts/check-qml-scroll.py)) fails on a
-`Flickable`, `ListView` or `GridView` without a `WheelScroll` and on any use of
+`Flickable`, `ListView`, `GridView`, `TableView` or `TreeView` without a
+`WheelScroll` and on any use of
 `pixelDelta`. An exception says why in a comment: `// scroll: the wheel over an
 app is its volume`.
 

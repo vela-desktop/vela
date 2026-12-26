@@ -467,17 +467,15 @@ Files window, a fake service and both keyboard and accessibility actions.
 
 #### Scrolling in tables and trees
 
-The [scroll check](../scripts/check-qml-scroll.py) currently rejects
-`TableView` and `TreeView`. For 0.3, add [`WheelScroll`](../common/controls/WheelScroll.qml)
-support for both and prove it with [large model tests](../common/tests/tst_wheelscroll.qml).
-On each axis, compare a burst of wheel notches with the same count
-spaced apart. Verify equal travel away from the edges, immediate reversal,
-touchpad flicks and propagation to the enclosing view at a boundary.
-
-Once both views pass, update the static check to require `WheelScroll`
-in each before adopting them in applications. Include the gallery and
-reference application directories. Test that CI rejects either view
-without `WheelScroll` in both directories.
+The [scroll check](../scripts/check-qml-scroll.py) requires a
+[`WheelScroll`](../common/controls/WheelScroll.qml) in each `TableView`
+and `TreeView`, including the gallery and reference application. Both use
+the existing Flickable handler on both axes. The [large model
+tests](../common/tests/tst_sheets.qml) compare bursts and spaced notches
+over 10,000 rows and 100 columns, reversal, synthetic touchpad events
+and handoff to an enclosing view at the boundary. The [static regression
+test](../scripts/tests/test_check_qml_scroll.py) rejects either view
+without its own handler in either tool.
 
 #### Who receives an input event
 

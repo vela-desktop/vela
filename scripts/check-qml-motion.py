@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRECTORIES = ("shell/qml", "settings/qml", "explorer/qml", "polkit/prompt/qml", "common/controls")
+DIRECTORIES = ("shell/qml", "settings/qml", "explorer/qml", "polkit/prompt/qml", "common/controls",
+               "toolkit/gallery", "toolkit/example")
 STATES = re.compile(r"\b(containsMouse|pressed|hovered|down|checked|selected)\b")
 EXEMPT = re.compile(r"//\s*motion:")
 OPENING = re.compile(r"(?:^|[\s:;{])([A-Z][\w.]*)\s*\{")
