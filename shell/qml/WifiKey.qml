@@ -12,7 +12,8 @@ Loader {
     required property string prompt
     required property var screenPoint
     required property bool requested
-    readonly property bool composing: item?.inputMethodComposing ?? false
+    readonly property int length: (item as TextInput)?.length ?? 0
+    readonly property bool composing: (item as TextInput)?.inputMethodComposing ?? false
     signal accepted()
     active: requested && draft.available && ssid !== "" && draft.ssid === ssid
     focus: active

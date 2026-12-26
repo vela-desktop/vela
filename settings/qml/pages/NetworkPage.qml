@@ -237,7 +237,7 @@ Page {
         ]
         onChosen: value => {
             if (value === "ok" && !password.composing)
-                Network.connectWifi(ssid, password.item.text)
+                Network.connectWifi(ssid, password.answer())
             password.reset()
         }
         onDismissed: password.reset()

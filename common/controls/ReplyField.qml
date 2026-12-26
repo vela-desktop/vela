@@ -16,21 +16,26 @@ Loader {
     property int maximumLength: 32767
     property var validator: null
     property int plainHints: Qt.ImhNone
-    readonly property int length: item?.length ?? 0
-    readonly property bool composing: item?.inputMethodComposing ?? false
+    readonly property TextBox editor: item as TextBox
+    readonly property int length: editor?.length ?? 0
+    readonly property bool composing: editor?.inputMethodComposing ?? false
     signal accepted()
 
+    function answer() {
+        return editor?.text ?? ""
+    }
+
     function reset(concealed = true) {
-        if (item) {
-            item.discardInput()
-            item.enabled = false
+        if (editor) {
+            editor.discardInput()
+            editor.enabled = false
         }
         active = false
         sourceComponent = concealed ? hidden : plain
         active = true
     }
     function takeFocus() {
-        item?.forceActiveFocus(Qt.OtherFocusReason)
+        editor?.forceActiveFocus(Qt.OtherFocusReason)
     }
 
     component Editor: TextBox {

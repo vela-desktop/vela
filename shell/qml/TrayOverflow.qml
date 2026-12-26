@@ -114,7 +114,7 @@ Window {
                 if (event.key === Qt.Key_Escape) {
                     Menus.trayOverflow = null
                 } else if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
-                    const icon = next >= 0 ? icons.itemAt(next) : null
+                    const icon = next >= 0 ? icons.itemAt(next) as TrayIcon : null
                     if (icon && !event.isAutoRepeat && icon.entry.item === root.selectedItem)
                         icon.invoked(Qt.LeftButton)
                 } else {

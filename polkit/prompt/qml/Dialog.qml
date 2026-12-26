@@ -32,7 +32,7 @@ Window {
     function answer() {
         if (!canAnswer)
             return
-        Request.respond(field.item.text)
+        Request.respond(field.answer())
     }
 
     function beginQuestion() {

@@ -826,7 +826,7 @@ Window {
                                                 Text {
                                                     id: passwordHint
                                                     anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
-                                                    visible: !passwordField.item?.length && !passwordField.composing
+                                                    visible: !passwordField.length && !passwordField.composing
                                                     text: qsTr("Enter the network security key")
                                                     color: Theme.textSecondary
                                                     font.pixelSize: Theme.fontCaption

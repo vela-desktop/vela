@@ -41,7 +41,7 @@ FocusScope {
     }
     function accept() {
         if (valid)
-            answered("accept", typed ? field.item.text : "")
+            answered("accept", typed ? field.answer() : "")
     }
     function decline() {
         // A code to confirm, or a request to allow, is refused; typing a
