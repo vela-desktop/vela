@@ -2093,6 +2093,33 @@ private slots:
         QCOMPARE(desktop.count(), 1);
     }
 
+    void themeFailureDoesNotPreviewAPartialLook()
+    {
+        QVERIFY(writeFile(QStringLiteral("config/vela/vela.conf"), "theme=incomplete\n"));
+        const QString name = QStringLiteral("incomplete");
+        const QString file = QStringLiteral("config/vela/themes/incomplete.conf");
+        QVERIFY(writeFile(file, "inherits=absent\nradius=8\n"));
+        Preferences prefs(nullptr, Preferences::WatchMode::Deferred);
+        auto result = prefs.resolveTheme(name);
+        QVERIFY(result.value(QStringLiteral("installed")).toBool());
+        QVERIFY(!result.value(QStringLiteral("usable")).toBool());
+        QVERIFY(!result.value(QStringLiteral("complete")).toBool());
+        QVERIFY(result.value(QStringLiteral("tokens")).toMap().isEmpty());
+        QVERIFY(writeFile(file, "radius=8\nunknown=5\n"));
+        result = prefs.resolveTheme(name);
+        QVERIFY(result.value(QStringLiteral("usable")).toBool());
+        QVERIFY(result.value(QStringLiteral("complete")).toBool());
+        QCOMPARE(result.value(QStringLiteral("problems")).toList().size(), 1);
+        QCOMPARE(result.value(QStringLiteral("tokens")).toMap().value(QStringLiteral("radius")).toDouble(), 8.0);
+        prefs.setSurfaceStyle(QStringLiteral("taskbar"), QStringLiteral("unavailable"));
+        result = prefs.resolveTheme(name);
+        QVERIFY(result.value(QStringLiteral("usable")).toBool());
+        QVERIFY(!result.value(QStringLiteral("complete")).toBool());
+        QCOMPARE(
+            result.value(QStringLiteral("problems")).toList().last().toMap().value(QStringLiteral("kind")).toString(),
+            QStringLiteral("missing-style"));
+    }
+
     void deferredWatchingInvalidatesResolvedThemesOnce()
     {
         const QString path = QStringLiteral("config/vela/themes/vela-deferred-test.conf");

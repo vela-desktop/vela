@@ -2242,13 +2242,29 @@ QVariantMap Preferences::resolveTheme(const QString& name) const
     const vela::themes::Loaded loaded = vela::themes::load(choice);
     const vela::themes::Resolved& theme = loaded.layers[vela::themes::Theme];
     QVariantList problems;
-    for (const vela::themes::Problem& problem : theme.problems) {
-        problems.append(vela::themes::toVariant(problem));
+    for (int i = 0; i < vela::themes::LayerCount; ++i) {
+        const auto& layer = loaded.layers[i];
+        for (const auto& problem : layer.problems) {
+            problems.append(vela::themes::toVariant(problem));
+        }
+        if (!layer.unreadable.isEmpty()) {
+            problems.append(QVariantMap { { QStringLiteral("kind"), QStringLiteral("unreadable") },
+                { QStringLiteral("file"), layer.unreadable } });
+        } else if (i != vela::themes::Theme && !choice[i].isEmpty() && layer.files.isEmpty()
+            && layer.problems.isEmpty()) {
+            problems.append(QVariantMap {
+                { QStringLiteral("kind"), QStringLiteral("missing-style") }, { QStringLiteral("file"), choice[i] } });
+        }
     }
-    return { { QStringLiteral("installed"), !theme.files.isEmpty() }, { QStringLiteral("tokens"), loaded.merged() },
+    const bool usable = !theme.files.isEmpty() && theme.complete();
+    const bool complete = loaded.complete(choice);
+    return { { QStringLiteral("installed"), !theme.files.isEmpty() }, { QStringLiteral("usable"), usable },
+        { QStringLiteral("complete"), complete },
+        { QStringLiteral("tokens"), complete ? loaded.merged() : QVariantMap() },
         { QStringLiteral("problems"), problems },
-        { QStringLiteral("layoutFromStyle"), vela::themes::setsTaskbarLayout(loaded.layers[vela::themes::Taskbar].tokens,
-                                          m_shellTheme == QLatin1String("light")) } };
+        { QStringLiteral("layoutFromStyle"),
+            vela::themes::setsTaskbarLayout(
+                loaded.layers[vela::themes::Taskbar].tokens, m_shellTheme == QLatin1String("light")) } };
 }
 
 void Preferences::setSurfaceStyle(const QString& surface, const QString& style)
@@ -2271,7 +2287,17 @@ void Preferences::setSurfaceStyle(const QString& surface, const QString& style)
 
 QVariantList Preferences::styleGallery(const QString& surface) const
 {
-    return vela::themes::gallery(surface);
+    auto gallery = vela::themes::gallery(surface);
+    if (!surface.isEmpty()) {
+        for (auto& item : gallery) {
+            auto entry = item.toMap();
+            const auto resolved =
+                vela::themes::resolve(entry.value(QStringLiteral("name")).toString(), vela::themes::layerFor(surface));
+            entry.insert(QStringLiteral("usable"), !resolved.files.isEmpty() && resolved.complete());
+            item = entry;
+        }
+    }
+    return gallery;
 }
 
 QVariantMap Preferences::themeSurfacePictures(const QString& theme, const QString& surface) const

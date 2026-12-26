@@ -14,7 +14,19 @@ Grid {
     id: gallery
     readonly property var choices: { Prefs.themesRevision; return Prefs.styleGallery("") }
     // Tab's stop: the theme in use, the first when it isn't installed.
-    readonly property bool noneInUse: !choices.some(c => c.name === Prefs.visualTheme)
+    readonly property int tabIndex: {
+        let first = -1
+        for (let i = 0; i < tiles.count; ++i) {
+            const tile = tiles.itemAt(i)
+            if (tile && tile.enabled) {
+                if (tile.selected)
+                    return i
+                if (first < 0)
+                    first = i
+            }
+        }
+        return first
+    }
     readonly property real tileWidth: (width - spacing * (columns - 1)) / columns
 
     width: parent ? parent.width : 0
@@ -23,9 +35,11 @@ Grid {
 
     // The arrows move between themes (PictureTile), Space applies one.
     function moveFocus(from, step) {
-        const to = from + step
-        if (to >= 0 && to < choices.length) {
-            tiles.itemAt(to).forceActiveFocus(Qt.TabFocusReason)
+        for (let to = from + step; to >= 0 && to < choices.length; to += step) {
+            if (tiles.itemAt(to).enabled) {
+                tiles.itemAt(to).forceActiveFocus(Qt.TabFocusReason)
+                break
+            }
         }
     }
 
@@ -34,9 +48,12 @@ Grid {
         if (entry.name === previous) {
             return
         }
-        Prefs.visualTheme = entry.name
-        if (Prefs.visualTheme === entry.name) {
-            root.offerUndo(qsTr("%1 is in use").arg(entry.text), () => { Prefs.visualTheme = previous })
+        const chosen = entry.name
+        Prefs.visualTheme = chosen
+        if (Prefs.visualTheme === chosen) {
+            const valid = Prefs.resolveTheme(chosen).complete !== false
+            root.offerUndo(valid ? qsTr("%1 is in use").arg(entry.text) : qsTr("Check the selected styles to use %1").arg(entry.text),
+                () => { if (Prefs.visualTheme === chosen) Prefs.visualTheme = previous })
         }
     }
 
@@ -47,7 +64,7 @@ Grid {
             id: tile
             required property var modelData
             required property int index
-            tabStop: selected || (index === 0 && gallery.noneInUse)
+            tabStop: index === gallery.tabIndex
             onArrow: (dx, dy) => gallery.moveFocus(index, dx + dy * gallery.columns)
             width: gallery.tileWidth
             // 16:9, the pictures' shape (and the miniature's, unframed).
@@ -57,9 +74,10 @@ Grid {
             // applied, and says why instead.
             readonly property var resolved: { Prefs.themesRevision; Prefs.surfaceStyles; return Prefs.resolveTheme(modelData.name) }
             readonly property bool hasPicture: modelData.images.length > 0 && picture.status !== Image.Error
-            enabled: resolved.installed
+            enabled: resolved.installed && resolved.usable !== false
             text: modelData.text
             subtitle: !resolved.installed ? qsTr("Vela can't use this file: too large, or for another version")
+                : resolved.usable === false ? qsTr("Check this theme and its parent files")
                 : modelData.author !== "" ? qsTr("Original author: %1").arg(modelData.author) : ""
             selected: modelData.name === Prefs.visualTheme
             onClicked: gallery.use(modelData)

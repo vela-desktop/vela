@@ -106,6 +106,7 @@ set(SETTINGS_QML_FILES
     qml/UpdateOptions.qml
     qml/PageHeader.qml
     qml/DesktopPreview.qml
+    qml/AppliedLook.qml
     qml/AccentCard.qml
     qml/PictureTile.qml
     qml/ThemeGallery.qml
