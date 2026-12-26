@@ -86,11 +86,12 @@ public:
     // Distinguish real names beginning with ! from localized errors.
     Q_INVOKABLE QVariantMap rename(const QString& path, const QString& newName, const QString& key);
 
-    Q_INVOKABLE void trash(const QStringList& paths);
+    Q_INVOKABLE void trash(const QStringList& paths, const QVariant& snapshot = {});
     Q_INVOKABLE void deletePermanently(const QVariant& plan);
     Q_INVOKABLE QVariantList deletionResults(int id) const;
     void checkInterruptedDeletions();
-    Q_INVOKABLE void restoreFromTrash(const QStringList& paths); // files in …/Trash/files
+    Q_INVOKABLE void restoreFromTrash(
+        const QStringList& paths, const QVariant& snapshot = {}); // files in …/Trash/files
     Q_INVOKABLE QString originalLocation(const QString& trashedPath) const;
 
     Q_INVOKABLE void compress(const QStringList& paths, const QString& format, const QString& request = {});
@@ -169,6 +170,7 @@ private:
         QStringList trashed; // where they are in the Recycle Bin
         QStringList originals; // and where they came from
         QHash<QString, QString> entries;
+        QHash<QString, vela::files::removal::Identity> records;
         vela::files::removal::Identity newFolder;
     };
     struct Job;
@@ -204,7 +206,7 @@ private:
         bool fromDesktop = false;
         std::optional<quint64> cutRevision;
         bool recordUndo = true;
-        QStringList trashInfoToRemove;
+        std::optional<vela::files::removal::Target> returning;
         // With a single source: its name at the destination (Restore and
         // Undo bring an item back under its original name).
         QString targetName;

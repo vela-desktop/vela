@@ -151,9 +151,12 @@ Item {
             label: qsTranslate("TabPage", "Rename")
             tooltip: qsTr("Rename (F2)")
             usable: bar.tab.model && bar.tab.model.selectionCount === 1 && bar.writable
-            capture: paths => () => {
-                if (bar.tab.currentView && bar.tab.model?.selectedPaths()[0] === paths[0])
-                    bar.tab.renameSelection()
+            capture: paths => {
+                const key = bar.tab.model.listedKey(paths[0])
+                return () => {
+                    if (key && bar.tab.currentView && bar.tab.model?.selectedPaths()[0] === paths[0])
+                        bar.tab.beginRename(paths[0], key)
+                }
             }
         }
         FileButton {
@@ -176,7 +179,10 @@ Item {
             label: qsTranslate("TabPage", "Delete")
             tooltip: qsTr("Delete (Del)")
             usable: bar.hasSelection && bar.writable
-            capture: paths => () => Ops.trash(paths)
+            capture: paths => {
+                const target = bar.tab.model.deletionPlan(paths)
+                return () => Ops.trash(paths, target)
+            }
         }
         FileButton {
             id: empty
@@ -193,7 +199,10 @@ Item {
             icon.name: "edit-undo"
             text: qsTr("Restore the selected items")
             usable: bar.hasSelection
-            capture: paths => () => Ops.restoreFromTrash(paths)
+            capture: paths => {
+                const target = bar.tab.model.deletionPlan(paths)
+                return () => Ops.restoreFromTrash(paths, target)
+            }
         }
         GroupBreak { visible: sort.visible }
         FileButton {

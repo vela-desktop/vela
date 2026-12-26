@@ -100,7 +100,8 @@ public:
     Q_INVOKABLE void openOnScreen(const QStringList& paths, const QString& screen);
     Q_INVOKABLE QString listedKey(const QString& path) const;
     Q_INVOKABLE bool rename(const QString& path, const QString& newName, const QString& key);
-    Q_INVOKABLE void trash(const QStringList& paths);
+    Q_INVOKABLE QVariant trashPlan(const QStringList& paths) const;
+    Q_INVOKABLE void trash(const QStringList& paths, const QVariant& snapshot = {});
     Q_INVOKABLE void emptyTrash(const QVariant& plan);
     Q_INVOKABLE bool trashEmpty() const;
     Q_INVOKABLE void undo();
@@ -160,6 +161,7 @@ private:
         QStringList trashed; // paths in the bin, to put back in place
         QStringList originals;
         QHash<QString, QString> entries;
+        QHash<QString, vela::files::removal::Identity> records;
         vela::files::removal::Identity newFolder;
     };
 

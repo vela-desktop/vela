@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QHash>
 #include <QList>
 #include <QMetaType>
 #include <QObject>
@@ -97,6 +98,28 @@ Identity trashRecord(const QString& path);
 Identity identify(const QString& path, const Object& parent, Listing* listing = nullptr);
 Identity identify(int fd, const Object& parent);
 Identity identify(const QString& path);
+
+// The payload and its .trashinfo form one choice. Keep the pair
+// across both worker queues and the interval before Undo.
+QList<Target> binTargets(const QStringList& paths, const QVariant& snapshot, bool restore);
+bool current(const Target& source);
+bool removeRecord(const Target& source);
+struct BinEntry {
+    QString path;
+    QString undo;
+    Identity record;
+};
+class BinBatch {
+public:
+    std::optional<BinEntry> trash(const Target& source);
+    enum Move { Moved, OtherMount, Failed };
+    Move restore(const Target& source, const QString& destination, int parent = -1);
+
+private:
+    bool approved(const Target& source, const Identity& observed) const;
+    void rememberLink(const Target& source, const Identity& published);
+    QHash<QPair<quint64, quint64>, QPair<quint64, quint64>> changes;
+};
 
 struct Confirmed {
     struct Entry {

@@ -1998,6 +1998,11 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                 error = QCoreApplication::translate("Files", "Couldn't write to %1").arg(transfer.directory);
                 break;
             }
+            if (transfer.returning && !vela::files::removal::current(*transfer.returning)) {
+                error =
+                    QCoreApplication::translate("Files", "Couldn't restore \"%1\".").arg(QFileInfo(source).fileName());
+                break;
+            }
             // A partial merge may consume a cut without adding an Undo.
             // A writer may also have saved a new file under the old name.
             const auto initial =
@@ -2314,16 +2319,11 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                 arrivalKey = vela::files::removal::entryKey(finalItem.identity);
             }
         }
-        const bool restored = !transfer.trashInfoToRemove.isEmpty() && !step.moves.isEmpty();
+        const bool restored = transfer.returning && !step.moves.isEmpty();
         const bool cancelled = job->cancelled && !restored;
-        if (restored) {
-            for (const QString& infoFile : transfer.trashInfoToRemove) {
-                if (!QFile::remove(infoFile)) {
-                    error =
-                        QCoreApplication::translate("Files", "Restored %1, but couldn't remove its Recycle Bin record.")
-                            .arg(firstArrived);
-                }
-            }
+        if (restored && transfer.returning->record && !vela::files::removal::removeRecord(*transfer.returning)) {
+            error = QCoreApplication::translate("Files", "Restored %1, but couldn't remove its Recycle Bin record.")
+                        .arg(firstArrived);
         }
         // No filesystem work remains: release shared locks before the UI
         // publishes completion. Retained result cards must not block eject.
@@ -2725,9 +2725,10 @@ QVariantMap FileOps::rename(const QString& path, const QString& newName, const Q
 
 // --------------------------------------------------------- Recycle Bin --
 
-void FileOps::trash(const QStringList& paths)
+void FileOps::trash(const QStringList& paths, const QVariant& snapshot)
 {
-    if (paths.isEmpty()) {
+    const auto targets = vela::files::removal::binTargets(paths, snapshot, false);
+    if (targets.isEmpty()) {
         return;
     }
     const int count = int(paths.size());
@@ -2749,23 +2750,24 @@ void FileOps::trash(const QStringList& paths)
     // Ctrl+Z pressed before this ends waits for its step (undo()).
     auto result = std::make_shared<UndoStep>();
     m_pendingTrash.append(result);
-    m_metadataPool.start([self, job, paths, post, result] {
+    m_metadataPool.start([self, job, targets, post, result] {
+        vela::files::removal::BinBatch batch;
         UndoStep& step = *result;
         step.label = QCoreApplication::translate("Files", "Delete");
-        const qint64 total = paths.size();
+        const qint64 total = targets.size();
         qint64 done = 0;
         QStringList failures;
-        for (const QString& path : paths) {
+        for (const auto& source : targets) {
             if (job->cancelled) {
                 break;
             }
-            const QString name = QFileInfo(path).fileName();
+            const QString name = QFileInfo(source.path).fileName();
             post(done, total, name, false, QString());
-            QString inTrash;
-            if (QFile::moveToTrash(path, &inTrash)) {
-                step.trashed.append(inTrash);
-                step.entries.insert(inTrash, vela::files::removal::publication(inTrash).undo);
-                step.originals.append(path);
+            if (auto entry = batch.trash(source)) {
+                step.trashed.append(entry->path);
+                step.entries.insert(entry->path, entry->undo);
+                step.records.insert(entry->path, entry->record);
+                step.originals.append(source.path);
             } else {
                 failures.append(name);
             }
@@ -2958,38 +2960,47 @@ QString FileOps::originalLocation(const QString& trashedPath) const
     return trashOriginalLocation(trashedPath);
 }
 
-void FileOps::restoreFromTrash(const QStringList& paths)
+void FileOps::restoreFromTrash(const QStringList& paths, const QVariant& snapshot)
 {
-    if (paths.isEmpty()) {
+    const auto targets = vela::files::removal::binTargets(paths, snapshot, true);
+    if (targets.isEmpty()) {
         return;
     }
-    const QString trashBase = trashDir();
     QPointer<FileOps> self(this);
     ++m_pendingCommands;
-    m_metadataPool.start([self, paths, trashBase] {
+    m_metadataPool.start([self, targets] {
+        using namespace vela::files::removal;
+        BinBatch batch;
         QList<Transfer> crossDevice;
         QStringList failures;
-        for (const QString& path : paths) {
+        for (const auto& source : targets) {
+            const auto& path = source.path;
+            if (!source.record || !source.record->valid() || *source.record != trashRecord(path)) {
+                failures.append(QFileInfo(path).fileName());
+                continue;
+            }
             const QString original = trashOriginalLocation(path);
-            if (original.isEmpty()) {
+            if (original.isEmpty() || *source.record != trashRecord(path)) {
                 failures.append(QFileInfo(path).fileName());
                 continue;
             }
             const QFileInfo target(original);
             QDir().mkpath(target.absolutePath());
+            const auto folder = std::make_shared<Destination>(target.absolutePath());
             const QString destination =
                 QDir(target.absolutePath()).filePath(uniqueNameIn(target.absolutePath(), target.fileName()));
-            const QString infoFile =
-                trashBase + QStringLiteral("/info/") + QFileInfo(path).fileName() + QStringLiteral(".trashinfo");
-            if (QFile::rename(path, destination)) {
-                QFile::remove(infoFile);
-            } else if (!sameDevice(path, target.absolutePath())) {
+            const auto result = batch.restore(source, destination, folder->fd);
+            if (result == BinBatch::Moved) {
+                continue;
+            }
+            if (result == BinBatch::OtherMount) {
                 Transfer fallback;
                 fallback.sources = { path };
                 fallback.directory = target.absolutePath();
+                fallback.destination = folder;
                 fallback.move = true;
                 fallback.recordUndo = false;
-                fallback.trashInfoToRemove = { infoFile };
+                fallback.returning = source;
                 // The entry in Trash/files may carry a suffix that keeps
                 // duplicates apart: it comes back as the name it had.
                 fallback.targetName = target.fileName();
@@ -3349,36 +3360,43 @@ void FileOps::applyUndo(std::shared_ptr<const UndoStep> result)
     QPointer<FileOps> self(this);
     ++m_pendingCommands;
     m_metadataPool.start([self, result] {
+        using namespace vela::files::removal;
         const UndoStep& step = *result;
-        const auto currentEntry = [&](const QString& path) {
+        const auto captured = [&](const QString& path) {
             const auto key = step.entries.value(path);
-            return !key.isEmpty() && key == vela::files::removal::publication(path).undo;
+            const auto item = publication(path);
+            return !key.isEmpty() && key == item.undo ? item.identity : Identity {};
         };
+        BinBatch batch;
         QList<Transfer> crossDevice;
         int failedCount = 0;
         for (const auto& [current, original] : step.moves) {
-            if (currentEntry(current) && !entryExists(original)) {
-                QDir().mkpath(QFileInfo(original).absolutePath());
-                if (!QFile::rename(current, original)) {
-                    if (!sameDevice(current, QFileInfo(original).absolutePath())) {
-                        Transfer fallback;
-                        fallback.sources = { current };
-                        fallback.directory = QFileInfo(original).absolutePath();
-                        fallback.move = true;
-                        fallback.recordUndo = false;
-                        fallback.targetName = QFileInfo(original).fileName();
-                        crossDevice.append(fallback);
-                    } else {
-                        ++failedCount;
-                    }
-                }
-            } else {
+            Target source { current, captured(current) };
+            if (!source.identity.valid() || entryExists(original)) {
+                ++failedCount;
+                continue;
+            }
+            const QFileInfo info(original);
+            QDir().mkpath(info.absolutePath());
+            const auto folder = std::make_shared<Destination>(info.absolutePath());
+            const auto moved = batch.restore(source, original, folder->fd);
+            if (moved == BinBatch::OtherMount) {
+                Transfer fallback;
+                fallback.sources = { current };
+                fallback.directory = info.absolutePath();
+                fallback.destination = folder;
+                fallback.move = true;
+                fallback.recordUndo = false;
+                fallback.returning = source;
+                fallback.targetName = info.fileName();
+                crossDevice.append(fallback);
+            } else if (moved != BinBatch::Moved) {
                 ++failedCount;
             }
         }
         for (const QString& path : step.created) {
             const bool owned =
-                step.newFolder.valid() ? vela::files::stillEmpty(path, step.newFolder) : currentEntry(path);
+                step.newFolder.valid() ? vela::files::stillEmpty(path, step.newFolder) : captured(path).valid();
             if (entryExists(path) && (!owned || !QFile::moveToTrash(path))) {
                 ++failedCount;
             }
@@ -3388,11 +3406,8 @@ void FileOps::applyUndo(std::shared_ptr<const UndoStep> result)
             // the record in …/Trash/info.
             const QString inTrash = step.trashed.at(i);
             const QString original = step.originals.at(i);
-            if (currentEntry(inTrash) && !entryExists(original) && QFile::rename(inTrash, original)) {
-                const QFileInfo info(inTrash);
-                QFile::remove(info.absoluteDir().absoluteFilePath(
-                    QStringLiteral("../info/") + info.fileName() + QStringLiteral(".trashinfo")));
-            } else {
+            Target source { inTrash, captured(inTrash), false, step.records.value(inTrash) };
+            if (batch.restore(source, original) != BinBatch::Moved) {
                 ++failedCount;
             }
         }

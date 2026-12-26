@@ -93,6 +93,47 @@ Item {
             compare(answers.signalArguments[0][0], "cancel")
         }
 
+        function test_delayed_action_data() {
+            const rows = []
+            for (const kind of ["item", "overflow", "rename"]) {
+                rows.push({ tag: kind, kind, changed: false })
+                rows.push({ tag: kind + "-changed", kind, changed: true })
+            }
+            return rows
+        }
+
+        function test_delayed_action(row) {
+            const path = TestFolder + "/file-007.txt"
+            const page = win.current
+            page.navigate(TestFolder, path)
+            tryCompare(page.model, "selectionCount", 1)
+            const key = page.model.listedKey(path)
+            verify(key)
+            const command = row.kind === "rename" ? "file.rename" : "file.delete"
+            const button = findChild(page, "command:" + command)
+            tryVerify(() => button && button.enabled)
+            const entry = row.kind === "item"
+                ? page.itemEntries([path])[0].iconRow.find(e => e.key === command)
+                : button.entry([path])
+            if (row.changed) {
+                verify(Ops.replaceFixture())
+                page.model.reload()
+                tryVerify(() => !page.model.loading && !!page.model.listedKey(path)
+                    && page.model.listedKey(path) !== key)
+                page.model.select(page.model.indexOf(path))
+            }
+            renames.clear()
+            entry.action()
+            if (row.kind === "rename") {
+                compare(page.renamingPath, row.changed ? "" : path)
+                page.cancelRename()
+            } else {
+                compare(renames.count, row.changed ? 0 : 1)
+                entry.action()
+                compare(renames.count, row.changed ? 0 : 1)
+            }
+        }
+
         function test_replaced_while_renaming_data() {
             return ["menu", "editor", "retry"].map(tag => ({ tag }))
         }

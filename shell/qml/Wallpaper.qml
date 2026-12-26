@@ -154,6 +154,7 @@ Window {
         }
         const files = items.filter(i => !i.isTrash).map(i => i.path)
         const single = files.length === 1 ? items.find(i => !i.isTrash) : null
+        const removal = Desktop.trashPlan(files)
         const originalPath = single?.path ?? ""
         const originalKey = originalPath ? Desktop.listedKey(originalPath) : ""
         const entries = [{ iconRow: [
@@ -161,7 +162,7 @@ Window {
             { key: "file.copy", icon: "edit-copy", get text() { return qsTr("Copy") }, action: () => Desktop.copy(files) },
             { key: "file.rename", icon: "edit-rename", get text() { return qsTr("Rename") }, enabled: !!originalKey, action: () => icons.startRename(originalPath, originalKey) },
             { key: "file.share", icon: "document-share", get text() { return qsTr("Share") }, enabled: items.some(i => !i.isDir && !i.isTrash), action: () => Menus.share(items.filter(i => !i.isDir && !i.isTrash).map(i => i.path), root.screen ? root.screen.name : Shell.primaryScreen) },
-            { key: "file.delete", icon: "edit-delete", get text() { return qsTr("Delete") }, action: () => Desktop.trash(files) }
+            { key: "file.delete", icon: "edit-delete", get text() { return qsTr("Delete") }, action: () => Desktop.trash(files, removal) }
         ] }]
         entries.push({ key: "file.open", get text() { return qsTr("&Open") }, icon: "document-open", get shortcut() { return qsTr("Enter") }, action: () => Desktop.openOnScreen(files, root.screen ? root.screen.name : Shell.primaryScreen) })
         if (single && !single.isDir && !single.isApp) {
@@ -393,7 +394,7 @@ Window {
             const paths = selectedPaths()
             const files = paths.filter(p => p !== "trash:/")
             if (event.key === Qt.Key_Delete && files.length > 0) {
-                Desktop.trash(files)
+                Desktop.trash(files, Desktop.trashPlan(files))
             } else if (event.key === Qt.Key_F2 && files.length === 1) {
                 startRename(files[0])
             } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && paths.length > 0

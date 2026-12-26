@@ -314,7 +314,7 @@ PageLayout {
                     Ops.deletePermanently(plan)
             })
         } else {
-            Ops.trash(paths)
+            Ops.trash(paths, captured || folder.deletionPlan(paths))
         }
     }
     property string emptyRequest: ""
@@ -417,10 +417,10 @@ PageLayout {
         openMenu(itemEntries(folder.selectedPaths()), x, y, keyboard)
     }
     function itemEntries(paths) {
+        const removal = folder.deletionPlan(paths)
         if (isTrash) {
-            const removal = folder.deletionPlan(paths)
             return [
-                { get text() { return qsTr("&Restore") }, icon: "edit-undo", action: () => Ops.restoreFromTrash(paths) },
+                { get text() { return qsTr("&Restore") }, icon: "edit-undo", action: () => Ops.restoreFromTrash(paths, removal) },
                 { separator: true },
                 { get text() { return qsTr("Cu&t") }, icon: "edit-cut", enabled: false },
                 { get text() { return qsTr("&Delete permanently") }, icon: "edit-delete", get shortcut() { return qsTr("Del") }, action: () => page.deleteItems(paths, true, removal) },
@@ -437,7 +437,7 @@ PageLayout {
             Object.assign(copyEntry(paths), { key: "file.copy" }),
             { key: "file.rename", icon: "edit-rename", get text() { return qsTr("Rename") }, enabled: !!listed, action: () => page.beginRename(single, listed) },
             { key: "file.share", icon: "document-share", get text() { return qsTr("Share") }, enabled: files.length > 0, action: () => Ops.share(files) },
-            { key: "file.delete", icon: "edit-delete", get text() { return qsTr("Delete") }, action: () => Ops.trash(paths) }
+            { key: "file.delete", icon: "edit-delete", get text() { return qsTr("Delete") }, action: () => Ops.trash(paths, removal) }
         ] }]
         entries.push({ key: "file.open", get text() { return qsTr("&Open") }, icon: "document-open", get shortcut() { return qsTr("Enter") }, action: () => page.openItems(paths) })
         if (singleDir) {

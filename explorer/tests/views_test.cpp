@@ -235,6 +235,16 @@ public:
             QVariantMap { { QStringLiteral("status"), QStringLiteral("kept") },
                 { QStringLiteral("path"), QStringLiteral("second") }, { QStringLiteral("recovery"), recovery } } };
     }
+    Q_INVOKABLE void trash(const QStringList& paths, const QVariant& snapshot)
+    {
+        using namespace vela::files::removal;
+        const auto targets = binTargets(paths, snapshot, false);
+        for (const auto& target : targets) {
+            if (current(target)) {
+                emit asked(QStringLiteral("trash"), { target.path });
+            }
+        }
+    }
     Q_INVOKABLE void deletePermanently(const QVariant& value)
     {
         const auto plan = value.value<vela::files::removal::Plan>();

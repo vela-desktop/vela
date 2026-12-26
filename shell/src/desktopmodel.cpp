@@ -698,20 +698,38 @@ bool DesktopModel::rename(const QString& path, const QString& newName, const QSt
     return true;
 }
 
-void DesktopModel::trash(const QStringList& paths)
+QVariant DesktopModel::trashPlan(const QStringList& paths) const
 {
+    using namespace vela::files::removal;
+    Plan plan;
+    QHash<QString, Identity> listed;
+    for (const auto& item : m_items) {
+        listed.insert(item.path, item.identity);
+    }
+    for (const auto& path : paths) {
+        plan.targets.append({ path, listed.value(path) });
+    }
+    return QVariant::fromValue(plan);
+}
+
+void DesktopModel::trash(const QStringList& paths, const QVariant& snapshot)
+{
+    using namespace vela::files::removal;
     UndoStep step;
     step.label = QCoreApplication::translate("Desktop", "Delete");
-    for (const QString& path : paths) {
-        if (path == trashPath) {
+    BinBatch batch;
+    const auto targets = binTargets(paths, snapshot, false);
+    for (const auto& source : targets) {
+        if (source.path == trashPath) {
             continue;
         }
-        QString inTrash;
-        if (QFile::moveToTrash(path, &inTrash)) {
-            step.trashed.append(inTrash);
-            step.originals.append(path);
+        if (auto entry = batch.trash(source)) {
+            step.trashed.append(entry->path);
+            step.entries.insert(entry->path, entry->undo);
+            step.records.insert(entry->path, entry->record);
+            step.originals.append(source.path);
         } else {
-            qWarning("vela-shell: can't move %s to the Recycle Bin", qPrintable(path));
+            qWarning("vela-shell: can't move %s to the Recycle Bin", qPrintable(source.path));
         }
     }
     if (!step.trashed.isEmpty()) {
@@ -769,9 +787,6 @@ void DesktopModel::pushUndo(UndoStep step)
             step.entries.insert(move.first, vela::files::removal::publication(move.first).undo);
         }
         for (const auto& path : std::as_const(step.created)) {
-            step.entries.insert(path, vela::files::removal::publication(path).undo);
-        }
-        for (const auto& path : std::as_const(step.trashed)) {
             step.entries.insert(path, vela::files::removal::publication(path).undo);
         }
     }
@@ -861,15 +876,13 @@ void DesktopModel::undo()
             QFile::moveToTrash(path);
         }
     }
+    using namespace vela::files::removal;
+    BinBatch batch;
     for (qsizetype i = 0; i < step.trashed.size(); ++i) {
-        // From the Recycle Bin (…/Trash/files/name) back to its place, without
-        // the record in …/Trash/info.
-        const QString inTrash = step.trashed.at(i);
-        if (currentEntry(inTrash) && !QFileInfo::exists(step.originals.at(i))
-            && QFile::rename(inTrash, step.originals.at(i))) {
-            const QFileInfo info(inTrash);
-            QFile::remove(info.absoluteDir().absoluteFilePath(
-                QStringLiteral("../info/") + info.fileName() + QStringLiteral(".trashinfo")));
+        const auto& path = step.trashed.at(i);
+        const auto item = publication(path);
+        if (!item.undo.isEmpty() && item.undo == step.entries.value(path)) {
+            batch.restore({ path, item.identity, false, step.records.value(path) }, step.originals.at(i));
         }
     }
     reload();

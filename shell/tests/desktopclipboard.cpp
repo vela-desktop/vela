@@ -96,6 +96,32 @@ private slots:
         QVERIFY(folder.rmdir(QStringLiteral("previous")));
     }
 
+    void deleteKeepsTheListedEntry()
+    {
+        DesktopModel desktop(nullptr);
+        const auto first = desktop.createFile({});
+        const auto selected = desktop.trashPlan({ first });
+        QVERIFY(QFile::rename(first, first + ".old"));
+        QFile next(first);
+        QVERIFY(next.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        next.close();
+        desktop.trash({ first }, selected);
+        QVERIFY(next.exists());
+        QVERIFY(QFile::remove(first));
+        QVERIFY(QFile::remove(first + ".old"));
+    }
+
+    void deleteAndRestore()
+    {
+        DesktopModel desktop(nullptr);
+        const auto first = desktop.createFile({});
+        desktop.trash({ first }, desktop.trashPlan({ first }));
+        QVERIFY(!QFileInfo::exists(first));
+        desktop.undo();
+        QVERIFY(QFileInfo::exists(first));
+        QVERIFY(QFile::remove(first));
+    }
+
     void doNotRenameAReplacement()
     {
         DesktopModel desktop(nullptr);

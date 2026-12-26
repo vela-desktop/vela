@@ -691,6 +691,125 @@ Identity identify(const QString& path)
     return identify(path, directoryObject(QFileInfo(path).absolutePath()));
 }
 
+QList<Target> binTargets(const QStringList& paths, const QVariant& snapshot, bool restore)
+{
+    if (!snapshot.isValid()) {
+        // Direct C++ requests such as an external drop have no listed row.
+        QList<Target> targets;
+        for (const auto& path : paths) {
+            Target target { path, identify(path) };
+            if (restore) {
+                target.record = trashRecord(path);
+            }
+            targets.append(target);
+        }
+        return targets;
+    }
+    const auto plan = snapshot.value<Plan>();
+    if (plan.targets.size() != paths.size() || plan.claimed->exchange(true)) {
+        return {};
+    }
+    for (qsizetype i = 0; i < paths.size(); ++i) {
+        const auto& target = plan.targets.at(i);
+        if (target.path != paths.at(i) || target.orphan || target.record.has_value() != restore) {
+            return {};
+        }
+    }
+    return plan.targets;
+}
+
+bool current(const Target& source)
+{
+    return source.identity.valid() && source.identity == identify(source.path)
+        && (!source.record || (source.record->valid() && *source.record == trashRecord(source.path)));
+}
+
+bool removeRecord(const Target& source)
+{
+    if (!source.record || !source.record->valid()) {
+        return false;
+    }
+    const QFileInfo file(source.path);
+    const auto base = QFileInfo(file.absolutePath()).absolutePath();
+    if (file.absolutePath() != base + QStringLiteral("/files")) {
+        return false;
+    }
+    // A new payload or a replacement record can arrive after the move.
+    // Use the same single-entry claim as Empty Recycle Bin.
+    Plan plan;
+    plan.targets.append(
+        { base + QStringLiteral("/info/") + file.fileName() + QStringLiteral(".trashinfo"), *source.record, true });
+    const std::atomic_bool stop = false;
+    const auto results = execute(confirm(plan, stop), base, stop, [](qsizetype, const QString&) {});
+    return results.first().status == Status::Deleted;
+}
+
+bool BinBatch::approved(const Target& source, const Identity& observed) const
+{
+    const auto& expected = source.identity;
+    if (!observed.valid() || observed.item != expected.item || observed.parent != expected.parent) {
+        return false;
+    }
+    const auto& id = expected.item;
+    const auto updated = changes.constFind({ id.device, id.inode });
+    return observed.change == expected.change
+        || (updated != changes.cend() && updated->first == expected.change && updated->second == observed.change);
+}
+
+void BinBatch::rememberLink(const Target& source, const Identity& published)
+{
+    // Renaming another selected name of this inode changes its ctime.
+    const auto& id = source.identity.item;
+    changes.insert({ id.device, id.inode }, { source.identity.change, published.change });
+}
+
+std::optional<BinEntry> BinBatch::trash(const Target& source)
+{
+    const Fd pin(::open(QFile::encodeName(source.path).constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC));
+    if (!pin || source.record
+        || !approved(source, identify(pin.get(), directoryObject(QFileInfo(source.path).absolutePath())))) {
+        return std::nullopt;
+    }
+    QString placed;
+    if (!QFile::moveToTrash(source.path, &placed)) {
+        return std::nullopt;
+    }
+    const auto item = publication(placed);
+    const auto record = trashRecord(placed);
+    if (!record.valid() || !item.identity.valid() || item.identity != identify(pin.get(), item.identity.parent)) {
+        return std::nullopt;
+    }
+    rememberLink(source, item.identity);
+    return BinEntry { placed, item.undo, record };
+}
+
+BinBatch::Move BinBatch::restore(const Target& source, const QString& destination, int parent)
+{
+    const QFileInfo from(source.path);
+    const QFileInfo to(destination);
+    const auto dir = directory(from.absolutePath());
+    const Fd output = parent < 0 ? directory(to.absolutePath()) : Fd();
+    const int fd = parent < 0 ? output.get() : parent;
+    const auto name = QFile::encodeName(from.fileName());
+    const auto hold = child(dir.get(), name, O_PATH);
+    const auto owner = directoryObject(fd);
+    if (!hold || !owner.inode || owner != directoryObject(to.absolutePath())
+        || !approved(source, identify(hold.get(), directoryObject(dir.get())))
+        || (source.record && (!source.record->valid() || *source.record != trashRecord(source.path)))) {
+        return Failed;
+    }
+    if (::renameat2(dir.get(), name.constData(), fd, QFile::encodeName(to.fileName()).constData(), RENAME_NOREPLACE)
+        != 0) {
+        return errno == EXDEV ? OtherMount : Failed;
+    }
+    const auto placed = identify(destination);
+    if (!placed.valid() || placed != identify(hold.get(), owner)) {
+        return Failed;
+    }
+    rememberLink(source, placed);
+    return !source.record || removeRecord(source) ? Moved : Failed;
+}
+
 Plan trashContents(const QString& trashBase)
 {
     Plan plan;

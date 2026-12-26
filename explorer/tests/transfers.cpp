@@ -4460,6 +4460,102 @@ private slots:
         QCOMPARE(dropActionForModifiers(Qt::AltModifier), 0);
     }
 
+    void queuedBinCommand_data()
+    {
+        QTest::addColumn<QString>("what");
+        for (auto what : { "delete", "restore", "record", "undo-record", "cross-source", "cross-record", "links" }) {
+            QTest::newRow(what) << QString::fromLatin1(what);
+        }
+    }
+
+    void queuedBinCommand()
+    {
+        QFETCH(QString, what);
+        QTemporaryDir xdg;
+        const QByteArray previous = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] { qputenv("XDG_DATA_HOME", previous); });
+        qputenv("XDG_DATA_HOME", xdg.path().toUtf8());
+        const auto local = xdg.filePath("chosen");
+        const auto other = xdg.filePath("second");
+        const auto trashed = xdg.filePath("Trash/files/chosen");
+        const auto record = xdg.filePath("Trash/info/chosen.trashinfo");
+        const bool cross = what.startsWith("cross-");
+        QTemporaryDir remote(QStringLiteral("/dev/shm/vela-restore-XXXXXX"));
+        const auto original = cross ? remote.filePath("result") : local;
+        if (cross
+            && (!remote.isValid()
+                || vela::files::removal::directoryObject(xdg.path()).device
+                    == vela::files::removal::directoryObject(remote.path()).device)) {
+            QSKIP("requires two filesystems");
+        }
+        const auto displaced = xdg.filePath("previous");
+        const auto replace = [&](const QString& name) {
+            QVERIFY(QFile::rename(name, displaced));
+            write(name,
+                name == record ? QByteArray("[Trash Info]\nPath=") + QUrl::toPercentEncoding(original, "/") + "\n#new\n"
+                               : QByteArray("new"));
+        };
+        auto paused = std::make_shared<QSemaphore>();
+        const auto release = qScopeGuard([&] { paused->release(); });
+        if (what == "links" || what == "undo-record") {
+            write(local, "old");
+            if (what == "links") {
+                QVERIFY(::link(QFile::encodeName(local).constData(), QFile::encodeName(other).constData()) == 0);
+                m_ops->trash({ local, other });
+                QTRY_COMPARE(m_ops->activeJobCount(), 0);
+                QVERIFY(!QFileInfo::exists(local) && !QFileInfo::exists(other));
+                m_ops->undo();
+                QTRY_COMPARE(m_ops->activeJobCount(), 0);
+                QCOMPARE(read(local), QByteArray("old"));
+                QCOMPARE(read(other), QByteArray("old"));
+                return;
+            }
+            m_ops->trash({ local });
+            QTRY_COMPARE(m_ops->activeJobCount(), 0);
+            QVERIFY(QFileInfo::exists(trashed) && QFileInfo::exists(record));
+            replace(record);
+            m_ops->undo();
+        } else {
+            auto& pool = cross ? m_ops->m_restorePool : m_ops->m_metadataPool;
+            pool.start([paused] { paused->acquire(); });
+            if (what == "delete") {
+                write(local, "old");
+                m_ops->trash({ local });
+                replace(local);
+            } else {
+                write(cross ? trashed + "/inside" : trashed, "old");
+                write(record, "[Trash Info]\nPath=" + QUrl::toPercentEncoding(original, "/") + "\n");
+                m_ops->restoreFromTrash({ trashed });
+                if (cross) {
+                    QTRY_COMPARE(m_ops->m_pendingCommands, 0);
+                    QCOMPARE(m_ops->activeJobCount(), 1);
+                }
+                if (what.endsWith("record")) {
+                    replace(record);
+                } else if (cross) {
+                    QVERIFY(QDir().rename(trashed, displaced));
+                    write(trashed + "/inside", "new");
+                } else {
+                    replace(trashed);
+                }
+            }
+            paused->release();
+        }
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        if (what == "delete") {
+            QCOMPARE(read(local), QByteArray("new"));
+            QVERIFY(!QFileInfo::exists(trashed));
+        } else {
+            QVERIFY(!QFileInfo::exists(original));
+            QVERIFY(QFileInfo::exists(record));
+            QCOMPARE(read(cross ? trashed + "/inside" : trashed),
+                what.endsWith("record") ? QByteArray("old") : QByteArray("new"));
+            if (what.endsWith("record")) {
+                QVERIFY(read(record).endsWith("#new\n"));
+            }
+        }
+    }
+
     // Restore between two disks copies a folder back (QFile::rename copies
     // only files): under the name it had, not the one that kept it apart in
     // Trash/files.
