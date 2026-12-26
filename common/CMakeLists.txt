@@ -186,6 +186,7 @@ set(CONTROLS_QML_FILES
     controls/Button.qml
     controls/Command.qml
     controls/CommandLayout.qml
+    controls/CommandStrip.qml
     controls/ToolButton.qml
     controls/Switch.qml
     controls/PreferenceSwitch.qml
