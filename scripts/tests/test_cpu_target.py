@@ -54,7 +54,36 @@ class CpuTargetTests(unittest.TestCase):
         self.assertEqual(len(commands), 2)
         self.assertTrue(all("-march=x86-64-v3" in shlex.split(entry["command"]) for entry in commands))
 
-    def test_generic_override_for_comparison_only(self):
+    def level(self, target):
+        # As session/CMakeLists.txt gives it to vela-session.
+        lists = self.root / "src/CMakeLists.txt"
+        if "configure_file" not in lists.read_text():
+            with lists.open("a") as f:
+                f.write(f'configure_file("{(ROOT / "session/vela-session.in").as_posix()}" vela-session @ONLY)\n')
+        run = self.configure(target)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        launcher = (self.root / "build/vela-session").read_text()
+        self.assertEqual("is below x86-64-v3" in " ".join(run.stderr.split()),
+                         '--level "x86-64-v3"' not in launcher)
+        return launcher.split('/vela-cpu-check" --level "', 1)[1].split('"', 1)[0]
+
+    def test_session_checks_the_level_the_target_includes(self):
+        # In one build directory: a new target must not keep the old level.
+        for target, level in (("x86-64-v3", "x86-64-v3"), ("x86-64", "x86-64"),
+                              ("x86-64-v2", "x86-64-v2"), ("ivybridge", "x86-64-v2"),
+                              ("core2", "x86-64"), ("haswell", "x86-64-v3"),
+                              ("x86-64-v4", "x86-64-v3")):
+            with self.subTest(target=target):
+                self.assertEqual(self.level(target), level)
+
+    def test_failed_probe_never_weakens_a_v3_package(self):
+        run = subprocess.run(
+            ["cmake", "-S", str(self.root / "src"), "-B", str(self.root / "build"),
+             "-DVELA_CPU_V3_x86_64_v3="], capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("does not report the x86-64-v3 features", " ".join(run.stderr.split()))
+
+    def test_generic_override(self):
         run = self.configure("x86-64")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         commands = json.loads((self.root / "build/compile_commands.json").read_text())
@@ -92,9 +121,11 @@ class CpuPreflightTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.cpuinfo = Path(temp.name) / "cpuinfo"
 
-    def run_check(self, features):
+    V2 = "cx16 lahf_lm popcnt pni sse4_1 sse4_2 ssse3"
+
+    def run_check(self, features, *args):
         self.cpuinfo.write_text("processor : 0\nflags : " + features + "\n")
-        return subprocess.run(["sh", str(CHECK), str(self.cpuinfo)],
+        return subprocess.run(["sh", str(CHECK), *args, str(self.cpuinfo)],
                               capture_output=True, text=True, timeout=5)
 
     def test_supported_cpu_passes(self):
@@ -105,6 +136,17 @@ class CpuPreflightTests(unittest.TestCase):
         run = self.run_check(self.V3.replace(" bmi2", ""))
         self.assertEqual(run.returncode, 1)
         self.assertIn("missing: bmi2", run.stderr)
+
+    def test_level_chooses_the_required_features(self):
+        for level, features, status in (
+                ("x86-64-v3", self.V3, 0), ("x86-64-v3", self.V2, 1),
+                ("x86-64-v2", self.V2, 0), ("x86-64-v2", self.V2.replace(" ssse3", ""), 1),
+                ("x86-64", "", 0), ("x86-64-v9", self.V3, 2), ("", self.V3, 0), ("", self.V2, 1)):
+            with self.subTest(level=level, features=features):
+                run = self.run_check(features, "--level", level)
+                self.assertEqual(run.returncode, status, run.stderr)
+        self.assertIn("does not support x86-64-v2 (missing: ssse3)",
+                      self.run_check(self.V2.replace(" ssse3", ""), "--level", "x86-64-v2").stderr)
 
     def test_all_logical_cpus_must_pass(self):
         self.cpuinfo.write_text("flags : " + self.V3 + "\n\nflags : " + self.V3.replace(" fma", "") + "\n")
@@ -122,7 +164,7 @@ class CpuPreflightTests(unittest.TestCase):
         self.cpuinfo.write_text("processor : 0\n")
         run = subprocess.run(["sh", str(CHECK), str(self.cpuinfo)],
                              capture_output=True, text=True, timeout=5)
-        self.assertEqual(run.returncode, 1)
+        self.assertEqual(run.returncode, 3)
         self.assertIn("cannot determine", run.stderr)
 
 

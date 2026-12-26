@@ -17,7 +17,7 @@ import termios
 import time
 import unittest
 
-from updater_fixture import install_test_verifier
+from updater_fixture import CPU_V2, CPU_V3, install_test_cpu_check, install_test_verifier, set_cpu
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -181,6 +181,7 @@ while True:
     subprocess.run(["git", "-C", "checkout", "checkout", "--quiet", "--detach", fragment], check=True)
     sha = subprocess.check_output(["git", "-C", "checkout", "rev-parse", "HEAD"], text=True).strip()
     record(sha=sha, url=url, pkgbuild=pathlib.Path("PKGBUILD").read_text(),
+           cpu_target=os.environ.get("VELA_CPU_TARGET"),
            makeflags=os.environ.get("MAKEFLAGS"),
            cmake_jobs=os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL"), argv=args)
     if "--install" not in args:
@@ -408,6 +409,7 @@ class UpdateFixture(unittest.TestCase):
             .replace("/proc/self/cgroup", str(self.proc_cgroup))
             .replace("build_root=/sys/fs/cgroup", f"build_root={self.cgroup_root}"))
         install_test_verifier(self.update_script, bin_dir)
+        self.cpuinfo = install_test_cpu_check(self.directory)
         shutil.copyfile(ROOT / "packaging/vela-update-state", bin_dir / "vela-update-state")
         self.state = self.directory / "home/.local/state/vela-update"
         self.calls_file = self.directory / "calls.jsonl"
@@ -442,6 +444,10 @@ class UpdateFixture(unittest.TestCase):
         shutil.copyfile(self.update_script, self.source / "packaging/vela-update")
         shutil.copyfile(bin_dir / "verify-attestation.py", self.source / "packaging/verify-attestation.py")
         shutil.copyfile(ROOT / "packaging/vela-update-state", self.source / "packaging/vela-update-state")
+        # The session's launcher tells which CPUs the revision starts on.
+        (self.source / "session").mkdir()
+        for name in ("vela-cpu-check", "vela-session.in"):
+            shutil.copyfile(ROOT / "session" / name, self.source / "session" / name)
         self.base = self.commit("base")
         self.pkgbuild.write_text(self.pkgbuild.read_text() + "\n# main package\n")
         self.main = self.commit("main update")
@@ -1698,6 +1704,143 @@ class UpdateReport(UpdateFixture):
                 self.assertEqual(install["result"], "failed")
                 self.assertEqual(install["error"]["code"], code)
                 del self.env[variable]
+
+
+class UpdateOldCpu(UpdateFixture):
+    """A CPU below x86-64-v3: no package runs on it, only a local build that
+    the user accepts."""
+
+    def setUp(self):
+        super().setUp()
+        set_cpu(self.cpuinfo, CPU_V2)
+
+    def cpu_targets(self):
+        return [call["cpu_target"] for call in self.calls("makepkg")]
+
+    def install_result(self):
+        result = json.loads((self.state / "install.json").read_text())
+        return result["result"], (result["error"] or {}).get("code")
+
+    def run_in_terminal(self, answer, *args):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        os.write(master, answer)
+        try:
+            # stdout stays a pipe: only the question needs the terminal.
+            return subprocess.run(["sh", str(self.update_script), "--source", str(self.source), *args],
+                                  env=self.env, stdin=slave, capture_output=True, text=True, timeout=30)
+        finally:
+            os.close(slave)
+
+    def test_yes_compiles_for_the_level_of_the_cpu(self):
+        for features, target in ((CPU_V2, "x86-64-v2"), ("", "x86-64")):
+            with self.subTest(target=target):
+                self.calls_file.unlink(missing_ok=True)
+                set_cpu(self.cpuinfo, features)
+                # Enter alone accepts.
+                result = self.run_in_terminal(b"\n")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("WARNING: this CPU's architecture is old", result.stdout)
+                self.assertIn("missing: ", result.stdout)
+                self.assertIn("may not run at full performance on this CPU", result.stdout)
+                self.assertNotIn("xperimental", result.stdout.split("Do you want to continue?")[0])
+                self.assertLess(result.stdout.index("Do you want to continue?"),
+                                result.stdout.index("Packaging recipe for"))
+                self.assertIn(f"for {target}\n", result.stdout)
+                self.assertEqual(self.cpu_targets(), [target])
+                self.assertEqual(self.install_result(), ("success", None))
+
+    def test_no_or_a_closed_terminal_stops_before_building(self):
+        for answer in (b"n\n", b"what\n", b"\x04"):
+            with self.subTest(answer=answer):
+                result = self.run_in_terminal(answer)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertNotIn("Packaging recipe for", result.stdout)
+                self.assertEqual(self.calls("makepkg"), [])
+                self.assertEqual(self.calls("sudo"), [])
+                self.assertEqual(self.install_result(), ("cancelled", "cancelled"))
+
+    def test_without_a_terminal_it_needs_an_explicit_target(self):
+        result = self.run_update(status=1)
+        self.assertIn("set VELA_CPU_TARGET=x86-64-v2", result.stderr)
+        self.assertEqual(self.calls("makepkg"), [])
+        self.assertEqual(self.install_result(), ("failed", "unsupported"))
+        self.env["VELA_CPU_TARGET"] = "native"
+        result = self.run_update()
+        self.assertIn("WARNING: this CPU's architecture is old", result.stdout)
+        self.assertEqual(self.cpu_targets(), ["native"])
+
+    def test_all_logical_cpus_must_support_v3(self):
+        self.cpuinfo.write_text(f"flags : {CPU_V3}\n\nflags : {CPU_V2}\n")
+        result = self.run_in_terminal(b"y\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.cpu_targets(), ["x86-64-v2"])
+
+    def test_unreadable_cpuinfo_is_not_taken_for_an_old_cpu(self):
+        self.cpuinfo.unlink()
+        self.run_update("--check")
+        result = self.run_update()
+        self.assertNotIn("WARNING", result.stdout)
+        self.assertEqual(self.cpu_targets(), [None])
+
+    def test_installed_package_that_cannot_start_is_rebuilt_with_force(self):
+        self.env["TEST_INSTALLED"] = self.main[:7]
+        result = self.run_update()
+        self.assertIn("compile it here: vela-update --force", result.stdout)
+        self.assertEqual(self.calls("makepkg"), [])
+        result = self.run_in_terminal(b"y\n", "--force")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.cpu_targets(), ["x86-64-v2"])
+
+    def test_named_target_asks_to_make_sure(self):
+        self.env["VELA_CPU_TARGET"] = "ivybridge"
+        result = self.run_update()
+        self.assertIn("Make sure that this CPU supports VELA_CPU_TARGET=ivybridge", result.stdout)
+
+    def test_target_the_cpu_cannot_run_is_refused(self):
+        for features, target in ((CPU_V2, "x86-64-v3"), (CPU_V2, "x86-64-v4"), ("", "x86-64-v2")):
+            with self.subTest(target=target):
+                set_cpu(self.cpuinfo, features)
+                self.env["VELA_CPU_TARGET"] = target
+                result = self.run_update(status=1)
+                self.assertIn(f"can't run a build for VELA_CPU_TARGET={target}", result.stderr)
+                # What that target needs, not always x86-64-v3's features.
+                self.assertEqual("avx2" in result.stderr, target != "x86-64-v2")
+                self.assertEqual(self.calls("makepkg"), [])
+
+    def test_ready_packages_are_never_used(self):
+        # Without this CPU, both would be installed instead of building.
+        self.env.update(TEST_CI_RUN="101", TEST_DOWNLOAD_SHA=self.main[:7],
+                        TEST_RELEASE_SHA=self.main, VELA_CPU_TARGET="x86-64-v2")
+        self.run_update("--download")
+        self.assertEqual(self.calls("gh"), [])
+        self.assertEqual(self.calls("curl"), [])
+        self.assertEqual(self.download_installs(), [])
+        self.assertEqual(self.cpu_targets(), ["x86-64-v2"])
+
+    def test_check_neither_asks_nor_offers_a_package(self):
+        self.env.update(TEST_CI_RUN="101", TEST_DOWNLOAD_SHA=self.main[:7])
+        result = self.run_update("--check", "--json")
+        self.assertEqual(json.loads(result.stdout)["status"], "update-available")
+        self.assertNotIn("WARNING", result.stderr)
+        self.assertNotIn("GitHub already has the package", result.stderr)
+
+    def test_revision_whose_session_refuses_the_cpu_is_not_built(self):
+        launcher = self.source / "session/vela-session.in"
+        launcher.write_text(launcher.read_text().replace(' --level "@VELA_CPU_LEVEL@"', ""))
+        self.commit("only x86-64-v3 starts")
+        self.env["VELA_CPU_TARGET"] = "x86-64-v2"
+        result = self.run_update(status=1)
+        self.assertIn("doesn't start on this CPU", result.stderr)
+        self.assertEqual(self.calls("makepkg"), [])
+
+    def test_supported_cpu_is_never_asked(self):
+        set_cpu(self.cpuinfo, CPU_V3)
+        result = self.run_in_terminal(b"", "--build")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("WARNING", result.stdout)
+        # The PKGBUILD's own default, x86-64-v3.
+        self.assertEqual(self.cpu_targets(), [None])
 
 
 class UpdateRobustness(UpdateFixture):

@@ -2,29 +2,45 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Executed by the architecture-independent session script before loading the
-# x86-64-v3 compositor. Optional cpuinfo path is for isolated tests only.
+# compositor, with the x86-64 level it was compiled for, and by vela-update,
+# whose packages need the default one. Optional cpuinfo path is for isolated
+# tests only. Exits with 1 if the CPU lacks the level, 3 if it can't tell.
 
 set -eu
 if [ "$(uname -m)" != x86_64 ]; then
     exit 0 # CMake does not apply x86-64 -march flags on other architectures.
 fi
+level=x86-64-v3
+if [ "${1:-}" = --level ] && [ "$#" -ge 2 ]; then
+    level=${2:-$level}
+    shift 2
+fi
 if [ "$#" -gt 1 ]; then
-    echo 'vela-session: usage: vela-cpu-check [cpuinfo-path]' >&2
+    echo 'vela-session: usage: vela-cpu-check [--level x86-64|x86-64-v2|x86-64-v3] [cpuinfo-path]' >&2
     exit 2
 fi
+v2="cx16 lahf_lm popcnt pni sse4_1 sse4_2 ssse3"
+case "$level" in
+x86-64) exit 0 ;; # Every x86-64 CPU has the first level.
+x86-64-v2) required=$v2 ;;
+x86-64-v3) required="$v2 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave" ;;
+*)
+    echo "vela-session: unknown CPU level: $level" >&2
+    exit 2 ;;
+esac
 cpuinfo=${1:-/proc/cpuinfo}
 if [ ! -r "$cpuinfo" ]; then
-    echo 'vela-session: cannot read CPU features; x86-64-v3 support cannot be verified' >&2
-    exit 1
+    echo "vela-session: cannot read CPU features; $level support cannot be verified" >&2
+    exit 3
 fi
 
 # Linux /proc/cpuinfo names differ from the psABI terms: pni=SSE3,
 # abm=LZCNT, cx16=CMPXCHG16B, lahf_lm=LAHF/SAHF. The kernel clears AVX
 # flags when the OS has not enabled XSAVE/XCR0 (so checking AVX also checks
 # operating-system readiness). Check all logical CPUs, not just the first.
-awk '
+awk -v level="$level" -v features="$required" '
 BEGIN {
-    count = split("cx16 lahf_lm popcnt pni sse4_1 sse4_2 ssse3 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave", required, " ")
+    count = split(features, required, " ")
 }
 /^[[:space:]]*flags[[:space:]]*:/ {
     cpus++
@@ -39,7 +55,7 @@ BEGIN {
 END {
     if (cpus == 0) {
         print "vela-session: cannot determine CPU features from /proc/cpuinfo" > "/dev/stderr"
-        exit 1
+        exit 3
     }
     details = ""
     for (i = 1; i <= count; i++) {
@@ -47,7 +63,7 @@ END {
             details = details (details == "" ? "" : ", ") required[i]
     }
     if (details != "") {
-        print "vela-session: CPU does not support x86-64-v3 (missing: " details ")" > "/dev/stderr"
+        print "vela-session: CPU does not support " level " (missing: " details ")" > "/dev/stderr"
         exit 1
     }
 }

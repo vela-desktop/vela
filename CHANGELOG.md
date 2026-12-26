@@ -10,6 +10,13 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Vela can be compiled on x86-64 CPUs older than x86-64-v3. They are still not
+  supported, Vela may not run at full performance on them, and the packages do
+  not change. `vela-update` warns, asks whether to continue and builds for the
+  CPU, and the session then starts on it. An update to a Beta package, which
+  can't run there, stops before downloading it ([older CPUs](docs/hardware.md#older-cpus)). Thanks to @Samenal-sys for
+  part of the code (#502).
+
 - Steam, SDL games and media players can keep the screen on and prevent
   automatic locking through `org.freedesktop.ScreenSaver`. Closing the app
   releases its requests. You can still lock the screen at any time.
