@@ -604,7 +604,8 @@ QString trashOriginalLocation(const QString& trashedPath, vela::files::removal::
         || before != identify(path)) {
         return {};
     }
-    for (const QByteArray& line : contents.split('\n')) {
+    const auto lines = contents.split('\n');
+    for (const QByteArray& line : lines) {
         if (line.startsWith("Path=")) {
             const QString decoded = QUrl::fromPercentEncoding(line.mid(5).trimmed());
             if (decoded.isEmpty() || decoded.startsWith(u'/')) {
@@ -2534,7 +2535,8 @@ QSet<QString> FileOps::cutPaths() const
     QSet<QString> out;
     const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
     if (mime && mime->hasUrls() && clipboardIsCut(mime)) {
-        for (const QUrl& url : mime->urls()) {
+        const auto urls = mime->urls();
+        for (const QUrl& url : urls) {
             if (url.isLocalFile()) {
                 out.insert(url.toLocalFile());
             }
@@ -2562,7 +2564,8 @@ void FileOps::paste(const QString& directory, const QString& request, const QStr
     if (transfer.move && m_pendingCuts.contains(m_clipboardRevision)) {
         return;
     }
-    for (const QUrl& url : mime->urls()) {
+    const auto urls = mime->urls();
+    for (const QUrl& url : urls) {
         if (url.isLocalFile() && entryExists(url.toLocalFile())) {
             transfer.sources.append(QFileInfo(url.toLocalFile()).absoluteFilePath());
         }
@@ -3098,7 +3101,8 @@ static QStringList archiveKeys(const QStringList& paths, const QVariant& snapsho
 {
     using namespace vela::files::removal;
     QStringList keys;
-    for (const auto& source : commandTargets(paths, snapshot, false)) {
+    const auto targets = commandTargets(paths, snapshot, false);
+    for (const auto& source : targets) {
         keys.append(entryKey(source.identity));
     }
     return keys;
@@ -3240,7 +3244,7 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
         }
         if (!extracting) {
             const auto directory = QFileInfo(destination->directory).canonicalFilePath();
-            for (const auto& source : job->sources) {
+            for (const auto& source : std::as_const(job->sources)) {
                 const QFileInfo item(source);
                 if (item.isDir() && !item.isSymLink()
                     && vela::files::pathContains(item.canonicalFilePath(), directory)) {
@@ -3426,7 +3430,7 @@ void FileOps::pushUndo(UndoStep step, bool fromDesktop, const QString& selectKey
     }
     if (fromDesktop) {
         QJsonArray moves;
-        for (const auto& [current, original] : step.moves) {
+        for (const auto& [current, original] : std::as_const(step.moves)) {
             moves.append(QJsonArray { current, original });
         }
         QJsonObject entries;
@@ -3692,7 +3696,8 @@ void FileOps::pasteLinks(const QString& directory, const QString& request, const
         return;
     }
     QStringList paths;
-    for (const QUrl& url : mime->urls()) {
+    const auto urls = mime->urls();
+    for (const QUrl& url : urls) {
         if (url.isLocalFile() && QFileInfo::exists(url.toLocalFile())) {
             paths.append(url.toLocalFile());
         }

@@ -61,7 +61,7 @@ QString folderIcon(const QString& path)
 struct FileType {
     QString description;
     QString icon;
-    bool thumbnail;
+    bool thumbnail = false;
 };
 
 class Listing {
@@ -100,8 +100,8 @@ public:
         // Match every name, including compound suffixes and extensionless files.
         const auto mime = m_mimes.mimeTypeForFile(e.name, QMimeDatabase::MatchExtension);
         const auto name = mime.name();
-        auto found = m_types.constFind(name);
-        if (found == m_types.cend()) {
+        auto found = m_types.find(name);
+        if (found == m_types.end()) {
             found = m_types.insert(name,
                 { mime.comment(), mime.iconName() + u'|' + mime.genericIconName(),
                     name.startsWith(QLatin1String("image/")) || name.startsWith(QLatin1String("video/"))

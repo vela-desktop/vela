@@ -132,7 +132,8 @@ private slots:
             QVERIFY(configure("it"));
             QTRY_COMPARE(changes.size(), 1);
             QCOMPARE(probe.calls, 2);
-            for (QObject* root : engine.rootObjects()) {
+            const auto roots = engine.rootObjects();
+            for (QObject* root : roots) {
                 QCOMPARE(root->property("title").toString(), QStringLiteral("Titolo"));
             }
         }

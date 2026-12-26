@@ -70,7 +70,7 @@ enum class Status { Deleted, Changed, Failed, Partial, Cancelled, Kept, RecordKe
 
 struct Result {
     QString path;
-    Status status;
+    Status status = Status::Failed;
     QString recovery;
 };
 

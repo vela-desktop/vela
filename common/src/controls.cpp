@@ -299,7 +299,8 @@ void Application::checkDisplay()
     auto windows = m_windows;
     // Qt Quick Dialogs can have a Vulkan window of their own. Retire
     // these before the native parent can send its transients a close.
-    for (QWindow* candidate : QGuiApplication::topLevelWindows()) {
+    const auto topLevels = QGuiApplication::topLevelWindows();
+    for (QWindow* candidate : topLevels) {
         auto* child = qobject_cast<QQuickWindow*>(candidate);
         if (child && !windows.contains(child)) {
             windows.prepend(child);

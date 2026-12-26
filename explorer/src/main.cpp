@@ -210,15 +210,15 @@ int main(int argc, char* argv[])
 
     QObject::connect(
         window, &QQuickWindow::frameSwapped, window,
-        [&, timing] {
+        [window, timing, sinceMain, apps = &apps, style, ops = &ops] {
             if (timing) {
                 std::fprintf(stderr, "vela-files: first frame %.0f ms after main, %.0f ms after process start\n",
                     double(sinceMain.nsecsElapsed()) / 1e6, sinceProcessStart());
             }
             // What the first frame doesn't need.
-            QTimer::singleShot(0, window, [&apps, style, &ops] {
-                ops.checkInterruptedDeletions();
-                apps.reload();
+            QTimer::singleShot(0, window, [apps, style, ops] {
+                ops->checkInterruptedDeletions();
+                apps->reload();
                 style->watchAndReload();
             });
         },

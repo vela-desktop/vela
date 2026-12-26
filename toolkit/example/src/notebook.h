@@ -47,12 +47,12 @@ signals:
     void writesChanged();
     void newWindow();
     void stored(int key);
-    void finished(int request, Result result);
+    void finished(int request, Notebook::Result result);
 
 private:
     struct Edit {
-        int key;
-        int revision;
+        int key = 0;
+        int revision = 0;
         QString title;
     };
     void schedule(int request, bool fail);

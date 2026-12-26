@@ -44,7 +44,10 @@ struct EffectCallbacks {
         auto* self = static_cast<BackgroundEffects*>(data);
         if (name == self->m_discoveryName) {
             self->m_discoveryName = 0;
-            for (auto* entry : self->m_entries.values()) {
+            // A readiness change can add or retire a window. Walk a
+            // snapshot, as for the other global and capability changes.
+            const auto entries = self->m_entries;
+            for (auto* entry : entries) {
                 if (entry->watch) {
                     entry->watch->setConnection(nullptr);
                 }
@@ -105,7 +108,8 @@ void BackgroundEffects::shutdown()
     }
     m_hasBlur = false;
     updateAvailability();
-    for (auto* entry : m_entries.values()) {
+    const auto entries = m_entries;
+    for (auto* entry : entries) {
         if (entry->watch) {
             entry->watch->setConnection(nullptr);
         }
@@ -132,7 +136,8 @@ void BackgroundEffects::bindDiscovery()
     }
     m_connection.manager = static_cast<vela_surface_discovery_v1*>(
         wl_registry_bind(m_registry, m_discoveryName, &vela_surface_discovery_v1_interface, 1));
-    for (auto* entry : m_entries.values()) {
+    const auto entries = m_entries;
+    for (auto* entry : entries) {
         if (entry->watch) {
             entry->watch->setConnection(&m_connection);
         }
@@ -145,7 +150,8 @@ void BackgroundEffects::updateAvailability()
     const bool blur = m_hasBlur && m_connection.manager && m_compositor;
     if (blur != m_blurAvailable) {
         m_blurAvailable = blur;
-        for (auto* entry : m_entries.values()) {
+        const auto entries = m_entries;
+        for (auto* entry : entries) {
             apply(*entry);
         }
         emit blurAvailableChanged();

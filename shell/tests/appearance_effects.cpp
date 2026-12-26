@@ -587,7 +587,7 @@ private slots:
         QTest::addColumn<QColor>("tint");
         for (const bool light : { false, true }) {
             for (const bool active : { true, false }) {
-                for (const QColor& tint : { QColor(), QColor("#996644"), QColor("#00ff00"), QColor("#ffffff") }) {
+                for (const QColor& tint : { QColor(), QColor(0x996644), QColor(0x00ff00), QColor(0xffffff) }) {
                     const QByteArray id = QByteArray(light ? "light-" : "dark-") + (active ? "active-" : "inactive-")
                         + (tint.isValid() ? tint.name().toLatin1() : QByteArray("base"));
                     QTest::newRow(id.constData()) << light << active << tint;
@@ -652,8 +652,8 @@ private slots:
         for (bool expressive : { false, true }) {
             const QByteArray prefix = QByteArray(expressive ? "controls-variant=expressive\n" : "")
                 + (light ? "light." : "dark.") + (expressive ? "surfaceBase=" : "background=");
-            for (const auto& color :
-                { QColor(light ? "#000000" : "#ffffff"), QColor("#00abcdef"), QColor("#55332211") }) {
+            for (const auto& color : { QColor(light ? "#000000" : "#ffffff"), QColor::fromRgba(0x00abcdefu),
+                     QColor::fromRgba(0x55332211u) }) {
                 change(prefix + color.name(QColor::HexArgb).toLatin1() + "\n");
                 QCOMPARE(content(), color);
                 QCOMPARE(bar(), mica);
@@ -664,7 +664,7 @@ private slots:
             QCOMPARE(bar(), good);
         }
         change("controls-variant=expressive\nsurfaceBase=#ff2244\nbackground=#00332211\n");
-        QCOMPARE(content(), QColor("#00332211"));
+        QCOMPARE(content(), QColor::fromRgba(0x00332211u));
         QCOMPARE(bar(), mica);
     }
 
@@ -698,7 +698,7 @@ private slots:
         QCOMPARE(style.generation(), first + 1);
         QCOMPARE(style.appliedTheme(), QStringLiteral("broken"));
         QCOMPARE(style.theme().value(QStringLiteral("radius")).toDouble(), 3.0);
-        QCOMPARE(style.theme().value(QStringLiteral("accent")).value<QColor>(), QColor("#482a58"));
+        QCOMPARE(style.theme().value(QStringLiteral("accent")).value<QColor>(), QColor(0x482a58));
 
         const QVariantMap corrected = style.theme();
         QVERIFY(writeConf("theme=usable\ntaskbar-style=absent\nanimation-effects=no\n"));

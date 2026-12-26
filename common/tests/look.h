@@ -43,7 +43,8 @@ public:
                 return false;
             }
             if (!m_family) {
-                for (const auto& family : QFontDatabase::families()) {
+                const auto families = QFontDatabase::families();
+                for (const auto& family : families) {
                     if (family != QGuiApplication::font().family()) {
                         m_family = write(kde, "[General]\nfont=" + QFont(family, 11).toString().toUtf8() + "\n");
                         break;

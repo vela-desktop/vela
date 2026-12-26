@@ -42,7 +42,7 @@ bool stillEmpty(const QString& path, const removal::Identity& created);
 
 struct Rename {
     enum Status { Failed, Changed, Taken, Renamed, Uncertain };
-    Status status;
+    Status status = Failed;
     removal::Publication item {};
 };
 Rename renameItem(const QString& path, const QString& name, const QString& key);

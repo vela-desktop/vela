@@ -2115,8 +2115,12 @@ private slots:
         result = prefs.resolveTheme(name);
         QVERIFY(result.value(QStringLiteral("usable")).toBool());
         QVERIFY(!result.value(QStringLiteral("complete")).toBool());
-        QCOMPARE(
-            result.value(QStringLiteral("problems")).toList().last().toMap().value(QStringLiteral("kind")).toString(),
+        QCOMPARE(result.value(QStringLiteral("problems"))
+                     .toList()
+                     .constLast()
+                     .toMap()
+                     .value(QStringLiteral("kind"))
+                     .toString(),
             QStringLiteral("missing-style"));
     }
 

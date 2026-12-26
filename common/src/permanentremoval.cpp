@@ -88,12 +88,12 @@ quint64 timeKey(const struct statx_timestamp& time)
 
 struct Info {
     Object id;
-    quint64 change;
-    quint64 modified;
-    quint64 size;
-    quint32 mode;
-    quint32 links;
-    bool mount;
+    quint64 change = 0;
+    quint64 modified = 0;
+    quint64 size = 0;
+    quint32 mode = 0;
+    quint32 links = 0;
+    bool mount = false;
     bool isDir() const { return S_ISDIR(mode); }
     bool operator==(const Info&) const = default;
 
@@ -133,7 +133,7 @@ std::optional<Info> inspect(int parent, const QByteArray& name, Listing* listing
 
 struct Node {
     QByteArray name;
-    Info info;
+    Info info {};
     std::vector<Node> children;
     qsizetype selected = -1;
 };
@@ -442,7 +442,7 @@ struct Removal {
 struct Candidate {
     QString parent;
     Object parentId;
-    Node item;
+    Node item {};
     std::optional<Node> record;
     bool trash = false;
     QByteArray orphanOf;
@@ -974,7 +974,8 @@ QStringList recoveryFolders()
 {
     QStringList folders;
     const QDir records(registry());
-    for (const auto& entry : records.entryInfoList({ QStringLiteral("*.json") }, QDir::Files | QDir::NoSymLinks)) {
+    const auto journals = records.entryInfoList({ QStringLiteral("*.json") }, QDir::Files | QDir::NoSymLinks);
+    for (const auto& entry : journals) {
         QFile record(entry.absoluteFilePath());
         if (!record.open(QIODevice::ReadOnly)) {
             continue;
