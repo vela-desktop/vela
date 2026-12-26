@@ -16,6 +16,8 @@ Item {
     id: root
     width: 700
     height: 500
+    // A held mouse area next to the files, like a navigation pane entry.
+    MouseArea { id: outside; x: 620; width: 75; height: 400 }
 
     FolderModel { id: folder; path: TestFolder }
 
@@ -271,6 +273,204 @@ Item {
             compare(fakeTab.actions, [], "stopping a flick must not select or open a file")
             view.visible = false
         }
+        function test_continue_with_second_finger_data() {
+            const rows = []
+            for (const r of test_touch_items_data()) {
+                rows.push(r)
+                rows.push({tag: r.tag + "-outside", view: r.view, y: r.y, outside: true})
+                rows.push({tag: r.tag + "-together", view: r.view, y: r.y, together: true})
+                rows.push({tag: r.tag + "-from-bar", view: r.view, fromBar: true})
+                rows.push({tag: r.tag + "-to-bar", view: r.view, y: r.y, bar: true})
+            }
+            return rows
+        }
+        function test_continue_with_second_finger(row) {
+            const view = row.view
+            const list = flickable(view)
+            const f = startTouch(view)
+            const start = row.outside ? outside : view
+            const startX = row.outside ? 5 : row.fromBar ? view.width - 5 : 100
+            const startY = row.fromBar ? list.y + 12 : row.y
+            const x = row.bar ? view.width - 5 : 180
+            if (row.together) {
+                // The previous gesture ended on the bar. Both contacts
+                // of this one begin in the folder in the same frame.
+                const barX = view.width - 5, barY = list.y + 12
+                f.press(0, view, barX, barY).commit()
+                f.release(0, view, barX, barY).commit()
+                f.press(0, start, startX, startY).press(1, view, x, 320).commit()
+            } else {
+                f.press(0, start, startX, startY).commit()
+                f.stationary(0).press(1, view, x, 320).commit()
+            }
+            if (!row.outside)
+                f.release(0, start, startX, startY).stationary(1).commit()
+            for (let y = 300; y >= 100; y -= 20) {
+                wait(16)
+                if (row.outside)
+                    f.stationary(0)
+                f.move(1, view, x, y).commit()
+            }
+            if (row.outside)
+                f.release(0, start, startX, startY)
+            f.release(1, view, x, 100).commit()
+            if (row.bar)
+                compare(list.contentY, 0)
+            else
+                verify(list.contentY > 150)
+            view.visible = false
+        }
+        function test_drag_with_two_fingers_data() { return test_touch_items_data() }
+        function test_drag_with_two_fingers(row) {
+            const view = row.view
+            const list = flickable(view)
+            const f = startTouch(view)
+            f.press(0, view, 100, 160).press(1, view, 180, 320).commit()
+            for (let d = 20; d <= 100; d += 20) {
+                f.move(0, view, 100, 160 - d).move(1, view, 180, 320 - d).commit()
+                wait(18)
+            }
+            compare(list.contentY, 100)
+            f.release(0, view, 100, 60).release(1, view, 180, 220).commit()
+            compare(list.contentY, 100)
+            view.visible = false
+        }
+        function test_add_finger_while_scrolling_data() { return test_touch_items_data() }
+        function test_add_finger_while_scrolling(row) {
+            const view = row.view
+            const list = flickable(view)
+            const f = startTouch(view)
+            f.press(0, view, 100, 240).commit()
+            for (let d = 20; d <= 100; d += 20)
+                f.move(0, view, 100, 240 - d).commit()
+            tryCompare(list, "contentY", 100)
+            f.stationary(0).press(1, view, 180, 380).commit()
+            for (let d = 20; d <= 100; d += 20) {
+                f.move(0, view, 100, 140 - d).move(1, view, 180, 380 - d).commit()
+                tryCompare(list, "contentY", 100 + d)
+            }
+            f.release(0, view, 100, 40).release(1, view, 180, 280).commit()
+            view.visible = false
+            compare(list.contentY, 200)
+            compare(fakeTab.actions, [])
+        }
+        function test_lift_finger_while_scrolling_data() {
+            const rows = []
+            for (const r of test_touch_items_data()) {
+                rows.push({tag: r.tag + "-first", view: r.view, lift: 0})
+                rows.push({tag: r.tag + "-second", view: r.view, lift: 1})
+            }
+            return rows
+        }
+        function test_lift_finger_while_scrolling(row) {
+            const view = row.view
+            const list = flickable(view)
+            const f = startTouch(view)
+            f.press(0, view, 100, 240).commit()
+            f.stationary(0).press(1, view, 180, 320).commit()
+            for (let d = 20; d <= 60; d += 20)
+                f.move(0, view, 100, 240 - d).move(1, view, 180, 320 - d).commit()
+            const keep = 1 - row.lift
+            const x = [100, 180], y = [180, 260]
+            f.release(row.lift, view, x[row.lift], y[row.lift]).stationary(keep).commit()
+            const afterLift = list.contentY
+            for (let d = 20; d <= 100; d += 20)
+                f.move(keep, view, x[keep], y[keep] - d).commit()
+            f.release(keep, view, x[keep], y[keep] - 100).commit()
+            view.visible = false
+            compare(afterLift, 60)
+            compare(list.contentY, 160)
+            compare(fakeTab.actions, [])
+        }
+        function test_scroll_with_a_finger_resting_on_a_file_data() { return test_touch_items_data() }
+        function test_scroll_with_a_finger_resting_on_a_file(row) {
+            const view = row.view
+            const list = flickable(view)
+            const f = startTouch(view)
+            f.press(0, view, 100, row.y).commit()
+            f.stationary(0).press(1, view, 180, 320).commit()
+            for (let d = 20; d <= 100; d += 20)
+                f.stationary(0).move(1, view, 180, 320 - d).commit()
+            f.stationary(0).release(1, view, 180, 220).commit()
+            f.release(0, view, 100, row.y).commit()
+            view.visible = false
+            compare(list.contentY, 50)
+            compare(fakeTab.actions, [])
+        }
+        function test_returning_finger_does_not_select_data() { return test_touch_items_data() }
+        function test_returning_finger_does_not_select(row) {
+            const view = row.view
+            const list = flickable(view)
+            const f = startTouch(view)
+            f.press(0, view, 100, 240).commit()
+            f.move(0, view, 100, 176).commit()
+            f.stationary(0).press(1, view, 180, 320).commit()
+            f.release(0, view, 100, 176).stationary(1).commit()
+            f.move(1, view, 180, 256).commit()
+            tryCompare(list, "contentY", 128)
+            f.press(0, view, 100, row.y).stationary(1).commit()
+            f.stationary(0).move(1, view, 180, 246).commit()
+            f.release(0, view, 100, row.y).stationary(1).commit()
+            f.release(1, view, 180, 246).commit()
+            view.visible = false
+            compare(list.contentY, 133)
+            compare(fakeTab.actions, [])
+        }
+        function test_bar_contact_stays_on_the_bar_data() { return test_touch_items_data() }
+        function test_bar_contact_stays_on_the_bar(row) {
+            const view = row.view
+            const list = flickable(view)
+            const f = startTouch(view)
+            const x = view.width - 5, y = list.y + 12
+            f.press(0, view, x, y).commit()
+            f.stationary(0).press(1, view, 180, 320).commit()
+            f.move(0, view, x - 24, y).stationary(1).commit()
+            for (let d = 20; d <= 100; d += 20)
+                f.stationary(0).move(1, view, 180, 320 - d).commit()
+            f.stationary(0).release(1, view, 180, 220).commit()
+            f.release(0, view, x - 24, y).commit()
+            view.visible = false
+            compare(list.contentY, 100)
+        }
+        function test_touch_scroll_bars_data() {
+            return [{ tag: "icons", item: icons }, { tag: "details", item: details },
+                    { tag: "sideways", item: details, horizontal: true }]
+        }
+        function test_touch_scroll_bars(row) {
+            const view = row.item
+            view.visible = true
+            const list = flickable(view)
+            list.cancelFlick()
+            list.contentY = 0
+            details.horizontalOffset = 0
+            const nameWidth = details.nameWidth
+            if (row.horizontal)
+                details.setColumnWidth(0, 500)
+            const bar = row.horizontal ? findChild(view, "horizontalScrollBar") : view
+            verify(bar.visible)
+            waitForRendering(view)
+            const x = row.horizontal ? 50 : view.width - 5
+            const y = row.horizontal ? bar.height / 2 : list.y + 12
+            const f = touchEvent(bar)
+            f.press(0, bar, x, y).commit()
+            for (let d = 5; d <= 100; d += 5) {
+                f.move(0, bar, x + (row.horizontal ? d : 0), y + (row.horizontal ? 0 : d)).commit()
+                wait(15)
+            }
+            f.release(0, bar, x + (row.horizontal ? 100 : 0), y + (row.horizontal ? 0 : 100)).commit()
+            // The thumb follows the finger. A drag on the list would scroll
+            // the other way and leave it at the very beginning.
+            if (row.horizontal) {
+                verify(details.horizontalOffset > 50, "offset = " + details.horizontalOffset)
+                details.setColumnWidth(0, nameWidth)
+                details.horizontalOffset = 0
+            } else {
+                verify(list.contentY > 1000, "contentY = " + list.contentY)
+            }
+            verify(!list.flicking)
+            view.visible = false
+        }
+
         function test_touch_sideways() {
             const f = startTouch(details)
             const width = details.nameWidth

@@ -412,6 +412,8 @@ Item {
     TouchScroll {
         id: touchScroll
         view: list
+        enabled: !view.tab.quickPeekVisible
+        bars: [scrollBar, hScrollBar]
         onSideways: distance => view.scrollHorizontalBy(distance)
     }
     ScrollBar {

@@ -292,6 +292,8 @@ Item {
     TouchScroll {
         id: touchScroll
         view: grid
+        enabled: !view.tab.quickPeekVisible
+        bars: [scrollBar]
     }
     ScrollBar {
         id: scrollBar
