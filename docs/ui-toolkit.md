@@ -283,33 +283,34 @@ and the installed desktop session.
 
 ### Build and dependency boundary
 
-Today the [root build](../CMakeLists.txt) puts `common/` behind
-`VELA_BUILD_SHELL`, together with the desktop executables. The
-[common build](../common/CMakeLists.txt) also configures audio, Bluetooth
-and updates. Even a small application needs to know the static plugin,
-the QML import path and how to initialize the providers.
+[VelaToolkit.cmake](../cmake/VelaToolkit.cmake) and the
+[standalone project](../toolkit/CMakeLists.txt) use the same static
+module as the desktop. To build just the toolkit from the checkout:
 
-Provide a documented CMake entry point that configures the toolkit and
-its dependencies on their own. Keep the normal desktop build and
-packaging defaults. Offer a target such as `Vela::Controls` that carries
-the module, resources and static plugin linkage. Document the import
-path, any required plugin registration and translation steps in the
-working example. List the minimum Qt version and required Qt, Linguist
-and Wayland tools, protocol files and headers. Resolve source paths
-from the toolkit even when the example is the top-level CMake project.
+```sh
+cmake -S toolkit -B build-toolkit -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-toolkit
+ctest --test-dir build-toolkit --output-on-failure
+```
 
-Two steps currently run only when the shell is enabled. Share them
-between the desktop and toolkit builds.
+Use CMake 3.22, a C compiler and C++20, Qt 6.7 or later (Core, DBus, Gui,
+Qml, Quick, QuickControls2, Svg and LinguistTools), pkg-config, Wayland
+client headers, wayland-scanner and the wayland-protocols package with
+`staging/ext-background-effect/ext-background-effect-v1.xml`. Keep the
+[discovery protocol](../protocols/vela-surface-discovery-v1.xml) in the
+tree. The import tests use Python 3 and the toolchain's nm.
 
-- [Appearance](../common/src/appearance.cpp) includes
-  [language.h](../common/src/language.h), which needs the generated
-  `vela_languages.h`. Generate it from the enabled applications'
-  [catalogs](../cmake/VelaTranslations.cmake) and propagate its include
-  path. Keep the example's languages out of the desktop language picker.
-- Apply the [QML bytecode policy](qt-private-api.md#2-qml-compilation-and-performance)
-  to every module, including the example and gallery. Keep sources
-  embedded. Run the [private Qt import check](qt-private-api.md#4-build-ci-and-release-gates)
-  on the linked executables in Debug and Release.
+Include the module and call `vela_add_toolkit()` once in a standalone
+project. Link `Vela::Controls`, import `Vela.Controls` from QML and use
+`Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)` in C++. For tooling, pass
+`${PROJECT_BINARY_DIR}/common` as the QML import path. Call
+`vela_configure_qml(target)` for each application. It keeps sources
+and bytecode embedded without private native bindings. Register the
+application's catalogs with [vela_add_translations](../cmake/VelaTranslations.cmake),
+then call `vela_write_languages()`. The normal build generates its
+picker before adding any developer tools. No audio, Bluetooth, updates,
+shell, compositor or desktop application target enters the standalone
+build. This is an in-tree interface for 0.3.
 
 Keep [translations](development.md#translations) in each application's
 catalogs. Settings and Files already include `vela-controls` in
@@ -326,10 +327,9 @@ control from loading. Supply application-specific policy such as menu
 visibility as data, with a default for a fresh consumer.
 
 The [Bluetooth](../common/bluetooth/CMakeLists.txt) and
-[updates](../common/updates/CMakeLists.txt) clients export `shell/src`
-for [Requested](../shell/src/requested.h). Move this helper into
-`common/` with only Qt Core as a dependency and update all its users
-in the same change. Keep the clients independent of Qt Quick.
+[updates](../common/updates/CMakeLists.txt) clients use
+[Requested](../common/src/requested.h) from common. The helper needs
+only Qt Core. The clients remain independent of Qt Quick.
 Track app catalogues, file operations and other
 [domain libraries](../shell/CMakeLists.txt) separately. Existing applications
 can still use them without making them toolkit dependencies.
@@ -758,7 +758,7 @@ must leave the label legible. Keep ordinary cards for custom content.
    address once or cancel. For an index-only model, cancel on a revision change.
 
 Preserve [Bluetooth's refusal handling](../common/bluetooth/bluetooth.cpp).
-[Requested](../shell/src/requested.h) distinguishes a pending request from
+[Requested](../common/src/requested.h) distinguishes a pending request from
 a refusal that can still explain what happened. After timeout the switch
 shows the actual value. A late refusal of that last request can still
 explain why it went back. Suppress errors from superseded requests,

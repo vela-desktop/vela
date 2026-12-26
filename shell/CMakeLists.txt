@@ -550,10 +550,10 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME shell-service-models COMMAND vela-service-models-test TIMEOUT 90)
 
     # Switches backed by NetworkManager move at once and come back if the
-    # service fails (src/requested.h), against a fake on a private bus.
+    # service fails (common/src/requested.h), against a fake on a private bus.
     qt_add_executable(vela-requested-switches-test
         tests/requested_switches.cpp
-        src/requested.h)
+        ${PROJECT_SOURCE_DIR}/common/src/requested.h)
     target_include_directories(vela-requested-switches-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/src)
     target_compile_options(vela-requested-switches-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-requested-switches-test PRIVATE vela-system-status Qt6::Test)

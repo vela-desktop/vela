@@ -4,7 +4,7 @@
 # Vela.Controls (docs/polkit-agent.md §8): theme, controls and blur shared by
 # Vela's Qt Quick interfaces (the shell, Settings, Files, the polkit dialog).
 #
-# From C++: link vela-controls and vela-controlsplugin,
+# From C++: link Vela::Controls,
 # Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin) and, before loading QML,
 # vela::controls::install(engine, mode).
 find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Qml Quick QuickControls2 Svg)
@@ -18,23 +18,10 @@ target_link_libraries(vela-process PUBLIC Qt6::Core PRIVATE vela-kdeconfig) # th
 # KDE's configuration files (kdeglobals, kcminputrc) read and written as
 # KConfig does, without KDE (docs/system-appearance.md).
 add_library(vela-kdeconfig STATIC src/kdeconfig.cpp src/kdeconfig.h)
-# cursor_size.h: the cursor sizes the compositor takes.
-target_include_directories(vela-kdeconfig PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src
-    PRIVATE ${PROJECT_SOURCE_DIR}/compositor/src)
+target_include_directories(vela-kdeconfig PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(vela-kdeconfig PRIVATE -Wall -Wextra)
 target_link_libraries(vela-kdeconfig PUBLIC Qt6::Core PRIVATE Qt6::DBus)
 set_target_properties(vela-kdeconfig PROPERTIES POSITION_INDEPENDENT_CODE ON)
-
-# The pages of Settings and what its search finds there, shared by Settings
-# and Start's search (docs/start-menu.md §4.4). Its texts are translated in
-# both programs, from their own context.
-add_library(vela-settings-catalog STATIC src/settingscatalog.cpp src/settingscatalog.h)
-target_include_directories(vela-settings-catalog PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_compile_options(vela-settings-catalog PRIVATE -Wall -Wextra)
-target_link_libraries(vela-settings-catalog PUBLIC Qt6::Core)
-if(NOT VELA_BUILD_UPDATER)
-    target_compile_definitions(vela-settings-catalog PRIVATE VELA_UPDATES_MANAGED_BY_SYSTEM)
-endif()
 
 # Explicit Qt Quick text policy, independent from the Vela.Controls module.
 add_library(vela-rendering STATIC src/renderingpolicy.cpp)
@@ -156,7 +143,7 @@ add_custom_command(
     DEPENDS ${xml}
     COMMENT "Generating the ext-background-effect-v1 client")
 
-set(discovery_xml ${PROJECT_SOURCE_DIR}/protocols/vela-surface-discovery-v1.xml)
+set(discovery_xml ${CMAKE_CURRENT_SOURCE_DIR}/../protocols/vela-surface-discovery-v1.xml)
 set(discovery_protocol ${CONTROLS_GENERATED_DIR}/vela-surface-discovery-v1)
 add_custom_command(
     OUTPUT ${discovery_protocol}-client-protocol.h ${discovery_protocol}-protocol.c
@@ -234,7 +221,7 @@ qt_add_qml_module(vela-controls
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c)
 
-target_include_directories(vela-controls PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR})
+target_include_directories(vela-controls PUBLIC src "${PROJECT_BINARY_DIR}/i18n" PRIVATE ${CONTROLS_GENERATED_DIR})
 target_compile_options(vela-controls PRIVATE -Wall -Wextra)
 target_link_libraries(vela-controls PUBLIC
     vela-color # Style.tonal (appearance.cpp)
@@ -252,6 +239,28 @@ target_link_libraries(vela-controls PUBLIC
     PRIVATE
     vela-surface-discovery
     PkgConfig::CONTROLS_WAYLAND_CLIENT)
+
+# A single in-tree entry point for clients. Keep the two underlying
+# targets for tools that inspect sources, including lupdate.
+add_library(vela-ui INTERFACE)
+add_library(Vela::Controls ALIAS vela-ui)
+target_link_libraries(vela-ui INTERFACE vela-controls vela-controlsplugin)
+target_compile_features(vela-ui INTERFACE cxx_std_20)
+
+if(VELA_TOOLKIT_ONLY)
+    return()
+endif()
+
+# The pages of Settings and what its search finds there, shared by Settings
+# and Start's search (docs/start-menu.md §4.4). Its texts are translated in
+# both programs, from their own context.
+add_library(vela-settings-catalog STATIC src/settingscatalog.cpp src/settingscatalog.h)
+target_include_directories(vela-settings-catalog PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(vela-settings-catalog PRIVATE -Wall -Wextra)
+target_link_libraries(vela-settings-catalog PUBLIC Qt6::Core)
+if(NOT VELA_BUILD_UPDATER)
+    target_compile_definitions(vela-settings-catalog PRIVATE VELA_UPDATES_MANAGED_BY_SYSTEM)
+endif()
 
 # The shared pieces under Qt Quick Test (tests/tst_*.qml): their states,
 # fades, keyboard and accessibility, with animation effects on and off.

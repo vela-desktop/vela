@@ -527,7 +527,7 @@ New lines on the command socket (`command.h`):
 - Writes from QML go out at once; coalescing is the helper's job (§5.4), so
   the model stays simple and every client behaves the same.
 - **What the slider shows** follows the rule of the service-backed switches
-  (`shell/src/requested.h`): the value asked for at once, then the
+  (`common/src/requested.h`): the value asked for at once, then the
   compositor's once it has taken that request; an answer to an older
   request leaves the newest alone. The compositor numbers a target only
   when it changes what is shown, so the model knows the `seq` its request
