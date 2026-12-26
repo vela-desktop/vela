@@ -171,6 +171,19 @@ static void workspace_identity(struct vela_server *server)
     check_workspaces(server, "workspace move 0 2\n",
         "\"current\":0,\"names\":[\"Desktop 1\",\"Desktop 2\",\"Work\"],\"ids\":[1,3,2]");
     check_workspaces(server, "workspace close 1\nworkspace new\n", "\"ids\":[1,2,4]");
+    server->workspaces->current = 2; // The fixture has no switcher. Close inactive desktops here.
+    // A, B and C have the same title. A menu captured B (2) before A
+    // closed. Its actions can still rename or move B without touching C.
+    check_workspaces(server,
+        "workspace rename 0 Same\nworkspace rename 1 Same\nworkspace rename 2 Same\n"
+        "workspace close 0\nworkspace rename @2 Selected\n",
+        "\"names\":[\"Selected\",\"Same\"],\"ids\":[2,4]");
+    check_workspaces(server, "workspace move @2 right\nworkspace move @2 right\n", "\"ids\":[4,2]");
+    check_workspaces(server, "workspace move @2 left\nworkspace move @2 left\n", "\"ids\":[2,4]");
+    check_workspaces(server,
+        "workspace close @2\nworkspace new\nworkspace rename @2 Gone\n"
+        "workspace close @2\nworkspace move @2 left\n",
+        "\"names\":[\"Same\",\"Desktop 2\"],\"ids\":[4,5]");
     vela_workspaces_destroy(server->workspaces);
     server->workspaces = NULL;
 }

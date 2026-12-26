@@ -65,6 +65,34 @@ static bool next_int(const char **cursor, int *out)
     return true;
 }
 
+// Index-based commands still work for scripts and shortcuts. An @id
+// names a desktop for this compositor session, even after reordering.
+static bool next_desktop(const char **cursor, int *index, uint64_t *id)
+{
+    const char *p = skip_ws(*cursor);
+    if (*p != '@') {
+        return next_int(cursor, index);
+    }
+    ++p;
+    if (*p < '0' || *p > '9') {
+        return false;
+    }
+    uint64_t value = 0;
+    while (*p >= '0' && *p <= '9') {
+        const unsigned digit = (unsigned)(*p++ - '0');
+        if (value > (UINT64_MAX - digit) / 10) {
+            return false;
+        }
+        value = value * 10 + digit;
+    }
+    if (!value || (*p && !isspace((unsigned char)*p))) {
+        return false;
+    }
+    *id = value;
+    *cursor = p;
+    return true;
+}
+
 // Parse the next whitespace-delimited finite float.
 static bool next_float(const char **cursor, float *out)
 {
@@ -276,7 +304,7 @@ bool vela_command_parse_workspace(const char *arguments, struct vela_workspace_a
     const char *rest = skip_ws(cursor);
     if (strcmp(verb, "switch") == 0) {
         const char *p = rest;
-        if (!next_int(&p, &out->a)) {
+        if (!next_desktop(&p, &out->a, &out->id) || (out->id && *skip_ws(p))) {
             return false;
         }
         out->verb = VELA_WORKSPACE_SWITCH;
@@ -289,7 +317,7 @@ bool vela_command_parse_workspace(const char *arguments, struct vela_workspace_a
     }
     if (strcmp(verb, "close") == 0) {
         const char *p = rest;
-        if (!next_int(&p, &out->a)) {
+        if (!next_desktop(&p, &out->a, &out->id) || (out->id && *skip_ws(p))) {
             return false;
         }
         out->verb = VELA_WORKSPACE_CLOSE;
@@ -297,7 +325,7 @@ bool vela_command_parse_workspace(const char *arguments, struct vela_workspace_a
     }
     if (strcmp(verb, "rename") == 0) {
         const char *p = rest;
-        if (!next_int(&p, &out->a)) {
+        if (!next_desktop(&p, &out->a, &out->id)) {
             return false;
         }
         out->verb = VELA_WORKSPACE_RENAME;
@@ -306,7 +334,22 @@ bool vela_command_parse_workspace(const char *arguments, struct vela_workspace_a
     }
     if (strcmp(verb, "move") == 0) {
         const char *p = rest;
-        if (!next_int(&p, &out->a) || !next_int(&p, &out->b)) {
+        if (!next_desktop(&p, &out->a, &out->id)) {
+            return false;
+        }
+        if (out->id) {
+            char direction[8];
+            if (!next_token(&p, direction, sizeof(direction)) || *skip_ws(p)) {
+                return false;
+            }
+            if (strcmp(direction, "left") == 0) {
+                out->b = -1;
+            } else if (strcmp(direction, "right") == 0) {
+                out->b = 1;
+            } else {
+                return false;
+            }
+        } else if (!next_int(&p, &out->b)) {
             return false;
         }
         out->verb = VELA_WORKSPACE_MOVE;
@@ -385,12 +428,11 @@ bool vela_command_parse_window_action(const char *action, struct vela_window_act
     } else if (strcmp(action, "activate-group") == 0) {
         out->kind = VELA_WINDOW_ACTION_ACTIVATE_GROUP;
     } else if (starts_with(action, "move-to ")) {
-        int workspace = 0;
-        if (!vela_command_parse_int(action + 8, &workspace)) {
+        const char *p = action + 8;
+        if (!next_desktop(&p, &out->workspace, &out->workspace_id) || *skip_ws(p)) {
             return false;
         }
         out->kind = VELA_WINDOW_ACTION_MOVE_TO;
-        out->workspace = workspace;
     } else if (strcmp(action, "move-to-new") == 0) {
         out->kind = VELA_WINDOW_ACTION_MOVE_TO_NEW;
     } else if (strcmp(action, "sticky") == 0) {

@@ -134,6 +134,23 @@ The compositor's workspaces state (`vela_workspaces_json`) gains each
 window's display: `"outputs":{"<ext id>":"DP-1"}`, next to `windows`.
 It is sent again when a window changes display.
 
+### 4.4 Desktop identity in menus
+
+Since 0.3 the shell keeps the session IDs in the compositor's `ids` list
+as strings. A desktop can move while Task View is editing its name, or
+between choosing a command and the compositor receiving it. Identical
+names and reused positions cannot identify it. The shell checks the ID
+when dispatching and the compositor resolves it again at execution.
+
+The command socket accepts `workspace switch @ID`, `workspace close @ID`,
+`workspace rename @ID NAME`, `workspace move @ID left|right` and
+`window WINDOW move-to @ID`. Missing IDs have no effect. Existing numeric
+index commands still refer to positions. IDs expire with the session.
+The [menu tests](../tests/functional/test_shell.py) reorder desktops
+during a rename, before closing and while Alt+Space is open. The
+[window tests](../tests/functional/test_windows.py) also remove the
+destination while a move is pending.
+
 ## 5. Asking for attention
 
 ### 5.1 Sources

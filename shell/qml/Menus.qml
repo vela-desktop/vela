@@ -28,6 +28,7 @@ import Vela.Controls
 // (a function rebuilding the entries, such as after pinning a file), onClosed.
 QtObject {
     id: menus
+    readonly property DesktopActions desktops: DesktopActions { source: Desktops }
 
     // Open: the panels it starts from (such as the Start menu) don't close
     // when they lose the keyboard to the menu.
@@ -190,13 +191,7 @@ QtObject {
         ]
         const desktop = window ? Desktops.workspaceOf(window) : -2 // -1: on all of them; -2: unknown
         if (desktop !== -2) {
-            const moveTo = []
-            for (let i = 0; i < Desktops.count; ++i) {
-                if (i !== desktop) {
-                    const index = i
-                    moveTo.push({ text: Desktops.names[i].replace(/&/g, "&&"), action: () => Desktops.moveWindow(window, index) })
-                }
-            }
+            const moveTo = desktops.destinations(window, desktop)
             if (moveTo.length > 0) {
                 moveTo.push({ separator: true })
             }

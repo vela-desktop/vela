@@ -32,6 +32,20 @@ void Workspaces::update(const QByteArray& json)
     for (const QJsonValue& name : state[QStringLiteral("names")].toArray()) {
         m_names << name.toString();
     }
+    m_keys.clear();
+    QSet<qint64> seen;
+    const auto ids = state[QStringLiteral("ids")].toArray();
+    if (ids.size() == m_names.size()) {
+        for (const auto& value : ids) {
+            const qint64 id = value.toInteger();
+            if (id <= 0 || seen.contains(id)) {
+                m_keys.clear();
+                break;
+            }
+            seen.insert(id);
+            m_keys << QString::number(id);
+        }
+    }
     m_windows = state[QStringLiteral("windows")].toObject().toVariantMap();
     m_outputs = state[QStringLiteral("outputs")].toObject().toVariantMap();
     m_attention.clear();
@@ -52,9 +66,11 @@ int Workspaces::workspaceOf(const QString& window) const
     return it == m_windows.cend() ? -2 : it.value().toInt();
 }
 
-void Workspaces::switchTo(int index)
+void Workspaces::switchTo(const QString& key)
 {
-    ShellController::sendToCompositor("workspace switch " + QByteArray::number(index));
+    if (m_keys.contains(key)) {
+        ShellController::sendToCompositor("workspace switch @" + key.toLatin1());
+    }
 }
 
 void Workspaces::create(bool switchTo)
@@ -62,25 +78,32 @@ void Workspaces::create(bool switchTo)
     ShellController::sendToCompositor(switchTo ? "workspace new switch" : "workspace new");
 }
 
-void Workspaces::remove(int index)
+void Workspaces::remove(const QString& key)
 {
-    ShellController::sendToCompositor("workspace close " + QByteArray::number(index));
+    if (m_keys.contains(key)) {
+        ShellController::sendToCompositor("workspace close @" + key.toLatin1());
+    }
 }
 
-void Workspaces::rename(int index, const QString& name)
+void Workspaces::rename(const QString& key, const QString& name)
 {
-    ShellController::sendToCompositor("workspace rename " + QByteArray::number(index) + ' '
-        + name.simplified().toUtf8());
+    if (m_keys.contains(key)) {
+        ShellController::sendToCompositor("workspace rename @" + key.toLatin1() + ' ' + name.simplified().toUtf8());
+    }
 }
 
-void Workspaces::move(int from, int to)
+void Workspaces::move(const QString& key, int direction)
 {
-    ShellController::sendToCompositor("workspace move " + QByteArray::number(from) + ' ' + QByteArray::number(to));
+    if (m_keys.contains(key) && (direction == 1 || direction == -1)) {
+        ShellController::sendToCompositor("workspace move @" + key.toLatin1() + (direction == 1 ? " right" : " left"));
+    }
 }
 
-void Workspaces::moveWindow(const QString& window, int index)
+void Workspaces::moveWindow(const QString& window, const QString& key)
 {
-    ShellController::sendToCompositor("window " + window.toLatin1() + " move-to " + QByteArray::number(index));
+    if (m_keys.contains(key) && m_windows.contains(window)) {
+        ShellController::sendToCompositor("window " + window.toLatin1() + " move-to @" + key.toLatin1());
+    }
 }
 
 void Workspaces::moveWindowToNew(const QString& window)

@@ -217,6 +217,59 @@ class RealShell(unittest.TestCase):
         self.vela.wait_for(lambda s: not self.mapped(s, namespace), timeout=5, what=f"{namespace} closed")
 
 
+class DesktopMenus(RealShell):
+    def desktops(self):
+        return self.vela.query("workspace new\nworkspace new\nworkspace rename 1 Same\n"
+                               "workspace rename 2 Same\nworkspaces")["ids"]
+
+    def task_view_menu(self, send):
+        send("key", "super+Tab")
+        layer = self.layer(self.vela.wait_for(lambda s: self.mapped(s, "vela-task-view"),
+                                             what="Task View"), "vela-task-view")
+        # Three desktops and New desktop, 208 wide with a gap of 16.
+        send("sleep", "450", "move", layer["x"] + layer["w"] // 2 - 112,
+             layer["y"] + layer["h"] - 110, "sleep", "250", "click", "right")
+        self.vela.wait_for(lambda s: s["focusedLayer"] == "vela-context-menu", what="the desktop menu")
+
+    def test_task_view_close_after_reorder(self):
+        first, _, last = self.desktops()
+        with self.input_session() as send:
+            self.task_view_menu(send)
+            self.vela.command("workspace move 1 2")
+            send("sleep", "300", "key", "End", "key", "Return")
+            self.vela.wait_for(lambda s: s["workspaces"] == 2, what="the selected desktop closed")
+        self.assertEqual(self.vela.query("workspaces")["ids"], [first, last])
+        self.check_desktop()
+
+    def test_task_view_reorder_while_editing(self):
+        first, selected, last = self.desktops()
+        with self.input_session() as send:
+            self.task_view_menu(send)
+            send("key", "Home", "key", "Return")
+            self.vela.wait_for(lambda s: s["focusedLayer"] == "vela-task-view", what="renaming")
+            send("sleep", "300", "key", "b", "sleep", "150")
+            self.vela.command("workspace move 1 2")
+            send("sleep", "300", "key", "Return")
+            self.vela.wait_for(lambda _: self.vela.query("workspaces")["names"][2] == "b", what="name applied to B")
+        data = self.vela.query("workspaces")
+        self.assertEqual(data["ids"], [first, last, selected])
+        self.assertEqual(data["names"][1], "Same")
+        self.check_desktop()
+
+    def test_window_menu_move_after_reorder(self):
+        _, selected, _ = self.desktops()
+        window = self.vela.open_window()
+        with self.input_session() as send:
+            send("key", "alt+space", "sleep", "500", "key", "End", "key", "Up", "key", "Up", "key", "Right")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-context-menu"), what="the window menu")
+            self.vela.command("workspace move 1 2")
+            send("sleep", "300", "key", "Return")
+            self.vela.wait_for(lambda s: s.window(window)["workspace"] != 0, what="window moved")
+        data = self.vela.query("workspaces")
+        self.assertEqual(data["ids"][data["windows"][window]], selected)
+        self.check_desktop()
+
+
 @unittest.skipUnless(shutil.which("wl-paste"), "wl-paste needed to read the selected PNG")
 class ClipboardHistory(RealShell):
     shell_settings = "[clipboard]\nhistory=true\n"
