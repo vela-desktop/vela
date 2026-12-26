@@ -157,6 +157,49 @@ TestCase {
         verify(win.strip.locate("reload").enabled)
     }
 
+    function test_store_while_composing() {
+        other = open()
+        type(other, "Laguna")
+        other.submit()
+        win.requestActivate()
+        tryCompare(win, "active", true)
+        win.editor.forceActiveFocus()
+        const previous = win.draft
+        AccessibleProbe.compose(win.editor, "wa")
+        verify(win.editor.inputMethodComposing)
+        book.finish(other.request, true)
+        compare(win.draft, previous)
+        verify(win.editor.inputMethodComposing)
+        AccessibleProbe.compose(win.editor, "")
+        tryCompare(win, "draft", "Laguna")
+        verify(win.editor.activeFocus)
+    }
+
+    function test_other_window_saves_under_overflow_data() {
+        return [{ tag: "clean", dirty: false }, { tag: "draft", dirty: true }]
+    }
+    function test_other_window_saves_under_overflow(row) {
+        other = open()
+        type(other, "Laguna")
+        other.submit()
+        win.requestActivate()
+        tryCompare(win, "active", true)
+        win.width = 352
+        tryVerify(() => win.strip.overflow)
+        if (row.dirty)
+            type(win, "Porto")
+        const revision = win.revision
+        win.strip.openOverflow()
+        verify(win.inputBlocked)
+        book.finish(other.request, true)
+        verify(win.inputBlocked)
+        keyClick(Qt.Key_Escape)
+        tryVerify(() => !win.inputBlocked)
+        compare(win.draft, row.dirty ? "Porto" : "Laguna")
+        compare(win.revision, row.dirty ? revision : book.revision(win.selectedKey))
+        compare(win.dirty, row.dirty)
+    }
+
     function test_failed_save_and_stale_draft() {
         other = open()
         type(win, "Laguna")

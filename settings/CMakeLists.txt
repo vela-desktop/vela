@@ -151,6 +151,7 @@ set(SETTINGS_QML_FILES
     qml/pages/KeyboardLayoutsPage.qml
     qml/pages/Graphemes.js
     qml/pages/KeyboardTypingPage.qml
+    qml/ShortcutRecorder.qml
     qml/pages/KeyboardShortcutsPage.qml
     qml/pages/NightLightPage.qml
     qml/pages/AccessibilityPage.qml

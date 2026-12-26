@@ -12,6 +12,8 @@ import Vela.Controls
 // Closed by a click elsewhere or Esc.
 T.Popup {
     id: flyout
+    modal: true
+    dim: false
     property bool expressive: Theme.controlsVariant === "expressive"
     property real gap: 2 // from the control
 

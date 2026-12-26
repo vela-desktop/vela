@@ -110,6 +110,18 @@ AppWindow {
             afterEdit(() => win.close())
         }
     }
+    function readPending() {
+        if (!inputBlocked && visible && latest && !saving && !dirty && !conflict && !editor.inputMethodComposing)
+            read()
+    }
+    onInputBlockedChanged: readPending()
+    Connections {
+        target: win.editor
+        function onInputMethodComposingChanged() {
+            if (!win.editor.inputMethodComposing)
+                Qt.callLater(win.readPending)
+        }
+    }
     onVisibleChanged: {
         if (!visible) {
             // The model keeps its accepted write. Retire this view's ticket.
@@ -128,7 +140,7 @@ AppWindow {
         function onStored(key) {
             if (!win.visible || key !== win.selectedKey)
                 return
-            if (!win.saving && !win.dirty && !win.inputBlocked)
+            if (!win.saving && !win.dirty && !win.inputBlocked && !win.editor.inputMethodComposing)
                 win.read()
             else
                 win.latest = win.book.title(key)
@@ -341,7 +353,7 @@ AppWindow {
                     }
                 }
             },
-            MenuStack { id: stack; anchors.fill: parent; z: 1200; fallbackFocus: detail.visible ? detail.editor : rail }
+            MenuStack { id: stack; anchors.fill: parent; fallbackFocus: detail.visible ? detail.editor : rail }
         ]
     }
 }

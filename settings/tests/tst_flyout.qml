@@ -18,9 +18,29 @@ Item {
     Choice { id: choice; model: ["Center", "Left", "Right"] }
     Choice { id: many; model: Array.from({ length: 60 }, (_, i) => "Entry " + i) }
 
+    Button { id: behind; text: "Behind"; x: 8; y: 310 }
+    SignalSpy { id: clicked; target: behind; signalName: "clicked" }
+
     TestCase {
         name: "Flyout"
         when: windowShown
+
+        function test_dismiss_outside_consumes_the_click() {
+            choice.visible = false
+            many.visible = false
+            more.visible = true
+            more.x = 250
+            more.y = 10
+            clicked.clear()
+            mouseClick(more)
+            const popup = findChild(more, "menu")
+            tryCompare(popup, "opened", true)
+            mouseClick(behind)
+            tryCompare(popup, "visible", false)
+            compare(clicked.count, 0)
+            mouseClick(behind)
+            compare(clicked.count, 1)
+        }
 
         function test_place_data() {
             const rows = []

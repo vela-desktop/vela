@@ -66,6 +66,6 @@ Item {
         parent: example.Window.window?.contentItem ?? example
         anchors.fill: parent
         z: 1000
-        MenuStack { id: popup; anchors.fill: parent; z: 1200; fallbackFocus: example.start }
+        MenuStack { id: popup; anchors.fill: parent; fallbackFocus: example.start }
     }
 }

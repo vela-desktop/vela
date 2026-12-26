@@ -368,7 +368,6 @@ AppWindow {
     MenuStack {
         id: headingMenus
         anchors.fill: parent
-        z: 90
         fallbackFocus: search
     }
 

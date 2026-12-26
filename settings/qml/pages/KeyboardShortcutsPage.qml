@@ -61,6 +61,7 @@ Page {
     // What it does above, the combination below.
     Dialog {
         id: editor
+        keyRecorder: recorder.active ? recorder : null
         objectName: "shortcutDialog"
         parent: root.contentItem
         dialogWidth: 560
@@ -281,43 +282,14 @@ Page {
 
             // Takes the keys while recording: Win and Vela's combinations
             // reach it, since Settings inhibits the compositor's shortcuts.
-            Item {
+            ShortcutRecorder {
                 id: recorder
                 objectName: "recorder"
-                width: 1
-                height: 1
-                property bool active: false
-                function start() {
-                    active = true
-                    forceActiveFocus()
-                    Shortcuts.startRecording(page.Window.window)
-                }
-                function stop() {
-                    if (!active) {
-                        return
-                    }
-                    active = false
-                    Shortcuts.stopRecording()
-                }
-                // Only while recording: afterwards the keys go up to the
-                // dialog (Enter saves) instead of recording a plain Enter.
-                Keys.enabled: active
-                Keys.onPressed: event => {
-                    event.accepted = true
-                    if (event.key === Qt.Key_Escape && event.modifiers === Qt.NoModifier) {
-                        stop()
-                        return
-                    }
-                    const result = Shortcuts.press(event.nativeScanCode, event.modifiers)
-                    if (result.state === "modifier") {
-                        return
-                    }
+                shortcuts: Shortcuts
+                onRecorded: result => {
                     editor.recorded = result
                     editor.combo = result.state === "ok" ? result.combo : ""
-                    stop()
                 }
-                Keys.onReleased: event => { event.accepted = true }
-                onActiveFocusChanged: if (!activeFocus) stop()
             }
         }
     }
