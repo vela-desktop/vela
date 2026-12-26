@@ -20,6 +20,8 @@
 #include <QTest>
 #include <QUrl>
 
+#include <limits>
+
 namespace {
 
 void writeFile(const QString& path, const QByteArray& content = "x")
@@ -240,6 +242,11 @@ private slots:
         QCOMPARE(model.find(QStringLiteral("ap"), 0), 1);
         QCOMPARE(model.find(QStringLiteral("ch"), 1), 3);
         QCOMPARE(model.find(QStringLiteral("zz"), 0), -1);
+        // Continuing an unmatched prefix before the first selection
+        // passes currentIndex - 1, i.e. -2.
+        QCOMPARE(model.find(QStringLiteral("zz"), -2), -1);
+        QCOMPARE(model.find(QStringLiteral("ap"), -2), 0);
+        QCOMPARE(model.find(QStringLiteral("ap"), std::numeric_limits<int>::max()), 0);
     }
 
     void cutRoleReadOnConstruction()

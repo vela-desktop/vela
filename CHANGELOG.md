@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- File Explorer no longer crashes when you type a name with no matching
+  first letter before selecting a file.
+
 - Deleting a file inside a folder in the Recycle Bin now preserves the
   restore information of a separate item with the same name.
 
