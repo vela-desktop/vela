@@ -238,6 +238,7 @@ struct vela_server {
     struct wl_client *modal_hold;
     struct wl_listener modal_hold_gone;
     struct wl_event_source *modal_hold_timer;
+    bool modal_hold_due; // the limit passed: only the grace is left
     // Super tap: show the taskbar before Qt finishes mapping Start. A bounded
     // timer restores fullscreen if no panel ever arrives.
     bool start_preview;
