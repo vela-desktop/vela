@@ -242,6 +242,7 @@ Item {
             open([{ text: "&View", children: [entry("Details")] }, entry("Refresh")])
             const panel = stack.panels[0]
             const row = findChild(panel, "menuRow:0")
+            verify(!findChild(panel, "menuPin:0"))
             const previous = panel.visibleEntries
             verify(row)
             keyClick(Qt.Key_Home)
@@ -319,6 +320,9 @@ Item {
             const pin = findChild(panel, "menuPin:0")
             const row = findChild(panel, "menuRow:0")
             const disabled = findChild(panel, "menuRow:1")
+            compare(pin.width, 28)
+            compare(pin.height, 28)
+            compare(pin.mapToItem(row, 0, 0).x, row.width - 36)
             verify(AccessibleProbe.state(disabled).disabled)
             verify(AccessibleProbe.state(row).selected)
             keyClick(Qt.Key_Tab)

@@ -32,9 +32,14 @@ Item {
             win.newTab(TestFolder, "")
             win.current.navigate(TestFolder + "/..")
             win.current.focusView()
+            verify(!findChild(win, "fileConflict"))
+            answers.clear()
+        }
+
+        function firstConflict() {
+            Ops.conflict(1, "first.txt", TestFolder)
             prompt = findChild(win, "fileConflict")
             verify(prompt)
-            answers.clear()
         }
 
         function blocked() {
@@ -55,7 +60,7 @@ Item {
         }
 
         function test_hold_through_next_question(data) {
-            Ops.conflict(1, "first.txt", TestFolder)
+            firstConflict()
             const button = findChild(prompt, "button:replace")
             waitForRendering(prompt)
             mousePress(button)
@@ -74,7 +79,7 @@ Item {
         }
 
         function test_error_above_pending_conflict() {
-            Ops.conflict(1, "first.txt", TestFolder)
+            firstConflict()
             win.showError("Failed elsewhere")
             const top = win.inputRoute.overlay
             verify(top !== prompt)
@@ -116,7 +121,7 @@ Item {
         }
 
         function test_next_question(data) {
-            Ops.conflict(1, "first.txt", TestFolder)
+            firstConflict()
             verify(prompt.current && prompt.text.includes("first.txt"))
             blocked()
             if (data.accessible)

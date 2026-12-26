@@ -277,13 +277,33 @@ Item {
             compare(c.model.selectedPaths(), [selected])
         }
 
+        function test_preview_belongs_to_the_requested_tab() {
+            tryVerify(() => c.model.count > 1)
+            verify(!a.peek && !b.peek && !c.peek)
+            c.focusView()
+            keyClick(Qt.Key_Home)
+            keyClick(Qt.Key_Space)
+            tryVerify(() => c.peek?.visible === true)
+            verify(!a.peek && !b.peek)
+            const item = c.peek
+            compare(item.path, c.model.selectedPaths()[0])
+            keyClick(Qt.Key_Down)
+            compare(item.path, c.model.selectedPaths()[0])
+            keyClick(Qt.Key_Escape)
+            verify(!item.visible)
+            keyClick(Qt.Key_Space)
+            compare(c.peek, item)
+            verify(item.visible)
+            c.navigate(directory)
+            verify(!item.visible)
+        }
+
         function test_interrupted_deletions_wait_for_the_active_overlay() {
             const menu = openOnB()
-            const recovery = findChild(win, "interruptedDeletion")
             Ops.interruptedDeletions([TestFolder])
-            verify(!recovery.visible)
+            verify(!findChild(win, "interruptedDeletion"))
             keyClick(Qt.Key_Escape)
-            tryVerify(() => recovery.visible)
+            tryVerify(() => findChild(win, "interruptedDeletion")?.visible === true)
             verify(win.inputBlocked)
             keyClick(Qt.Key_Return)
             tryCompare(win, "currentIndex", 3)
@@ -293,6 +313,7 @@ Item {
         }
 
         function test_deletion_report() {
+            verify(!findChild(win, "deletionReport"))
             Ops.jobs = [{ id: 725, title: "Deleting", doneTitle: "Deleted", done: 1, total: 2,
                            finished: true, error: "Partial", hasResults: true }]
             tryVerify(() => !!findChild(win.contentItem, "deletionResults:725"))

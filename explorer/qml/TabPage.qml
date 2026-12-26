@@ -521,11 +521,13 @@ PageLayout {
             const view = contentLoader.item
             event.accepted = true
             // Quick preview: Space or Esc closes it; the arrows go on moving the selection.
-            if (peek.visible && (event.key === Qt.Key_Space || event.key === Qt.Key_Escape)) peek.hide()
-            else if (peek.visible && peek.kind === "pdf" && (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown))
+            if (peek?.visible && (event.key === Qt.Key_Space || event.key === Qt.Key_Escape)) peek.hide()
+            else if (peek?.visible && peek.kind === "pdf" && (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown))
                 peek.pageBy(event.key === Qt.Key_PageUp ? -1 : 1)
-            else if (event.key === Qt.Key_Space && !ctrl && !alt && page.isFolder && folder.selectionCount === 1)
+            else if (event.key === Qt.Key_Space && !ctrl && !alt && page.isFolder && folder.selectionCount === 1) {
+                preview.active = true
                 peek.show(folder.selectedPaths()[0])
+            }
             // Back and Forward (Alt+arrows): Main.qml, for the whole window.
             else if (alt && event.key === Qt.Key_Up) page.up()
             else if (event.key === Qt.Key_Backspace && !page.typed) page.back()
@@ -580,13 +582,13 @@ PageLayout {
     Connections {
         target: folder
         function onSelectionVersionChanged() {
-            if (!peek.visible) return
+            if (!peek?.visible) return
             if (folder.selectionCount === 1) peek.path = folder.selectedPaths()[0]
             else peek.hide()
         }
     }
-    onLocationChanged: peek.hide()
-    onRenamingPathChanged: if (renamingPath !== "") peek.hide()
+    onLocationChanged: peek?.hide()
+    onRenamingPathChanged: if (renamingPath !== "") peek?.hide()
     function moveTo(row, shift, ctrl) {
         if (row < 0 || row >= folder.count) return
         if (shift) folder.selectRange(anchorRow >= 0 ? anchorRow : folder.currentIndex, row, ctrl)
@@ -690,7 +692,16 @@ PageLayout {
         }
     }
 
-    QuickPeek { id: peek; tab: page }
+    // Space builds the preview for this tab only. Keep the instance so
+    // reopening a file can display its last result while Files refreshes it.
+    Loader {
+        id: preview
+        anchors.fill: parent
+        z: 100
+        active: false
+        sourceComponent: QuickPeek { tab: page }
+    }
+    readonly property QuickPeek peek: preview.item as QuickPeek
 
     Component.onCompleted: focusView()
 }

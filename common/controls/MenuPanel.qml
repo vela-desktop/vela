@@ -410,44 +410,48 @@ Item {
                         color: Theme.stroke
                     }
 
+                    // Keep the uncommon parts out of a regular row. In particular
+                    // the pin alone has a focus ring, two paths and its own input.
                     // The icon row of file menus: Cut, Copy, Rename...
-                    Row {
-                        visible: !!row.entry.iconRow
+                    Loader {
                         x: 8
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 4
-                        Repeater {
-                            model: (row.entry.iconRow || []).length
-                            delegate: Item {
-                                id: iconButton
-                                required property int index
-                                readonly property var modelData: row.entry.iconRow?.[index] || ({})
-                                readonly property bool usable: modelData.enabled !== false
-                                width: 36
-                                height: 36
-                                enabled: usable
-                                Accessible.role: Accessible.MenuItem
-                                Accessible.name: panel.plainText(panel.label(modelData))
-                                Accessible.onPressAction: if (visible && enabled && row.entry.iconRow.includes(modelData)) panel.activated(row.index, index)
-                                Fill {
-                                    anchors.fill: parent
-                                    radius: panel.expressive ? width / 2 : Theme.radius
-                                    color: panel.expressive
-                                        ? panel.stateLayer(!iconButton.usable ? 0 : iconMouse.pressed ? Theme.statePressed : iconMouse.containsMouse ? Theme.stateHover : 0)
-                                        : !iconButton.usable ? Theme.subtleRest
-                                        : iconMouse.pressed ? Theme.subtlePressed : iconMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
-                                }
-                                Icon {
-                                    anchors.centerIn: parent
-                                    opacity: iconButton.usable ? 1 : 0.4
-                                    name: iconButton.modelData.icon || ""
-                                }
-                                MouseArea {
-                                    id: iconMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    enabled: iconButton.usable
-                                    onClicked: panel.activated(row.index, iconButton.index)
+                        active: !!row.entry.iconRow
+                        sourceComponent: Row {
+                            spacing: 4
+                            Repeater {
+                                model: (row.entry.iconRow || []).length
+                                delegate: Item {
+                                    id: iconButton
+                                    required property int index
+                                    readonly property var modelData: row.entry.iconRow?.[index] || ({})
+                                    readonly property bool usable: modelData.enabled !== false
+                                    width: 36
+                                    height: 36
+                                    enabled: usable
+                                    Accessible.role: Accessible.MenuItem
+                                    Accessible.name: panel.plainText(panel.label(modelData))
+                                    Accessible.onPressAction: if (visible && enabled && row.entry.iconRow.includes(modelData)) panel.activated(row.index, index)
+                                    Fill {
+                                        anchors.fill: parent
+                                        radius: panel.expressive ? width / 2 : Theme.radius
+                                        color: panel.expressive
+                                            ? panel.stateLayer(!iconButton.usable ? 0 : iconMouse.pressed ? Theme.statePressed : iconMouse.containsMouse ? Theme.stateHover : 0)
+                                            : !iconButton.usable ? Theme.subtleRest
+                                            : iconMouse.pressed ? Theme.subtlePressed : iconMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
+                                    }
+                                    Icon {
+                                        anchors.centerIn: parent
+                                        opacity: iconButton.usable ? 1 : 0.4
+                                        name: iconButton.modelData.icon || ""
+                                    }
+                                    MouseArea {
+                                        id: iconMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        enabled: iconButton.usable
+                                        onClicked: panel.activated(row.index, iconButton.index)
+                                    }
                                 }
                             }
                         }
@@ -501,19 +505,22 @@ Item {
                                     ? (row.entry.icon.indexOf(":") > 0 ? Theme.versionedIcon(row.entry.icon) : Theme.icons + encodeURIComponent(row.entry.icon))
                                     : ""
                             }
-                            Shape {
+                            Loader {
                                 anchors.fill: parent
-                                visible: row.entry.checked === true && !row.entry.radio
-                                preferredRendererType: Shape.CurveRenderer
-                                ShapePath {
-                                    strokeColor: row.content
-                                    strokeWidth: 1.5
-                                    fillColor: "transparent"
-                                    capStyle: ShapePath.RoundCap
-                                    joinStyle: ShapePath.RoundJoin
-                                    startX: 3; startY: 8.5
-                                    PathLine { x: 6.5; y: 12 }
-                                    PathLine { x: 13; y: 4.5 }
+                                active: row.entry.checked === true && !row.entry.radio
+                                sourceComponent: Shape {
+                                    anchors.fill: parent
+                                    preferredRendererType: Shape.CurveRenderer
+                                    ShapePath {
+                                        strokeColor: row.content
+                                        strokeWidth: 1.5
+                                        fillColor: "transparent"
+                                        capStyle: ShapePath.RoundCap
+                                        joinStyle: ShapePath.RoundJoin
+                                        startX: 3; startY: 8.5
+                                        PathLine { x: 6.5; y: 12 }
+                                        PathLine { x: 13; y: 4.5 }
+                                    }
                                 }
                             }
                             Rectangle {
@@ -551,21 +558,23 @@ Item {
                             font.pixelSize: Theme.fontCaption
                         }
                         // Submenu arrow.
-                        Shape {
-                            visible: !!row.entry.children
+                        Loader {
                             anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                             width: 8
                             height: 10
-                            preferredRendererType: Shape.CurveRenderer
-                            ShapePath {
-                                strokeColor: panel.detail
-                                strokeWidth: 1.2
-                                fillColor: "transparent"
-                                capStyle: ShapePath.RoundCap
-                                joinStyle: ShapePath.RoundJoin
-                                startX: 2; startY: 1
-                                PathLine { x: 6; y: 5 }
-                                PathLine { x: 2; y: 9 }
+                            active: !!row.entry.children
+                            sourceComponent: Shape {
+                                preferredRendererType: Shape.CurveRenderer
+                                ShapePath {
+                                    strokeColor: panel.detail
+                                    strokeWidth: 1.2
+                                    fillColor: "transparent"
+                                    capStyle: ShapePath.RoundCap
+                                    joinStyle: ShapePath.RoundJoin
+                                    startX: 2; startY: 1
+                                    PathLine { x: 6; y: 5 }
+                                    PathLine { x: 2; y: 9 }
+                                }
                             }
                         }
                     }
@@ -614,59 +623,62 @@ Item {
                     }
 
                     // Tab switches between a jump list item and its pin.
-                    Item {
-                        objectName: "menuPin:" + row.index
-                        visible: !!row.entry.pin && (row.isCurrent || rowMouse.containsMouse || pinMouse.containsMouse)
-                        enabled: row.usable
-                        Accessible.role: Accessible.Button
-                        Accessible.name: panel.plainText(row.entry.pin?.label) + " " + panel.plainText(panel.label(row.entry))
-                        Accessible.focused: panel.activeFocus && row.isCurrent && panel.pinFocused
-                        Accessible.checkable: true
-                        Accessible.checked: row.entry.pin?.pinned === true
-                        Accessible.onPressAction: if (visible && enabled && panel.visibleEntries[row.index] === row.entry) panel.togglePin(row.index)
-                        FocusRing { visible: row.isCurrent && panel.pinFocused }
+                    Loader {
                         anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
                         width: 28
                         height: 28
-                        Fill {
-                            anchors.fill: parent
-                            radius: panel.expressive ? width / 2 : Theme.radius
-                            color: panel.expressive ? panel.stateLayer(pinMouse.containsMouse ? Theme.stateHover : 0)
-                                                    : pinMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
-                        }
-                        Shape {
-                            anchors.centerIn: parent
-                            width: 14
-                            height: 14
-                            rotation: row.entry.pin && row.entry.pin.pinned ? 0 : 45
-                            preferredRendererType: Shape.CurveRenderer
-                            ShapePath {
-                                strokeColor: panel.ink
-                                strokeWidth: 1.2
-                                fillColor: row.entry.pin && row.entry.pin.pinned ? panel.ink : "transparent"
-                                joinStyle: ShapePath.RoundJoin
-                                capStyle: ShapePath.RoundCap
-                                startX: 4.5; startY: 1
-                                PathLine { x: 9.5; y: 1 }
-                                PathLine { x: 9; y: 6 }
-                                PathLine { x: 11.5; y: 8.5 }
-                                PathLine { x: 2.5; y: 8.5 }
-                                PathLine { x: 5; y: 6 }
-                                PathLine { x: 4.5; y: 1 }
+                        active: !!row.entry.pin
+                        sourceComponent: Item {
+                            objectName: "menuPin:" + row.index
+                            visible: row.isCurrent || rowMouse.containsMouse || pinMouse.containsMouse
+                            enabled: row.usable
+                            Accessible.role: Accessible.Button
+                            Accessible.name: panel.plainText(row.entry.pin?.label) + " " + panel.plainText(panel.label(row.entry))
+                            Accessible.focused: panel.activeFocus && row.isCurrent && panel.pinFocused
+                            Accessible.checkable: true
+                            Accessible.checked: row.entry.pin?.pinned === true
+                            Accessible.onPressAction: if (visible && enabled && panel.visibleEntries[row.index] === row.entry) panel.togglePin(row.index)
+                            FocusRing { visible: row.isCurrent && panel.pinFocused }
+                            Fill {
+                                anchors.fill: parent
+                                radius: panel.expressive ? width / 2 : Theme.radius
+                                color: panel.expressive ? panel.stateLayer(pinMouse.containsMouse ? Theme.stateHover : 0)
+                                                        : pinMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
                             }
-                            ShapePath {
-                                strokeColor: panel.ink
-                                strokeWidth: 1.2
-                                capStyle: ShapePath.RoundCap
-                                startX: 7; startY: 8.5
-                                PathLine { x: 7; y: 13 }
+                            Shape {
+                                anchors.centerIn: parent
+                                width: 14
+                                height: 14
+                                rotation: row.entry.pin && row.entry.pin.pinned ? 0 : 45
+                                preferredRendererType: Shape.CurveRenderer
+                                ShapePath {
+                                    strokeColor: panel.ink
+                                    strokeWidth: 1.2
+                                    fillColor: row.entry.pin && row.entry.pin.pinned ? panel.ink : "transparent"
+                                    joinStyle: ShapePath.RoundJoin
+                                    capStyle: ShapePath.RoundCap
+                                    startX: 4.5; startY: 1
+                                    PathLine { x: 9.5; y: 1 }
+                                    PathLine { x: 9; y: 6 }
+                                    PathLine { x: 11.5; y: 8.5 }
+                                    PathLine { x: 2.5; y: 8.5 }
+                                    PathLine { x: 5; y: 6 }
+                                    PathLine { x: 4.5; y: 1 }
+                                }
+                                ShapePath {
+                                    strokeColor: panel.ink
+                                    strokeWidth: 1.2
+                                    capStyle: ShapePath.RoundCap
+                                    startX: 7; startY: 8.5
+                                    PathLine { x: 7; y: 13 }
+                                }
                             }
-                        }
-                        MouseArea {
-                            id: pinMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            onClicked: panel.togglePin(row.index)
+                            MouseArea {
+                                id: pinMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: panel.togglePin(row.index)
+                            }
                         }
                     }
                 }

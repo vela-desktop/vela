@@ -28,7 +28,7 @@ AppWindow {
         }
         if (Ops.activeJobCount > 0) {
             close.accepted = false
-            activeTransfersDialog.open()
+            activeTransfersDialog.get().open()
         }
     }
 
@@ -102,7 +102,7 @@ AppWindow {
         if (index < 0 || index >= tabs.length) return
         const activeTab = current
         if (tabs.length === 1 && Ops.activeJobCount > 0) {
-            activeTransfersDialog.open()
+            activeTransfersDialog.get().open()
             return
         }
         const tab = tabs[index]
@@ -365,62 +365,84 @@ AppWindow {
         anchors { right: parent.right; bottom: parent.bottom; margins: 16; bottomMargin: 40 }
         z: 50
         onShowDeletionResults: id => {
-            report.entries = Ops.deletionResults(id)
-            report.open()
+            const dialog = report.get()
+            dialog.entries = Ops.deletionResults(id)
+            dialog.open()
         }
     }
 
-    // --- dialogs ---
-    DeletionReport {
+    // Build a prompt on first use and keep that instance for the window.
+    // Reentrant answers must reach the same dialog during its exit. Parent
+    // it beside the menu so the input scope also sets their stacking order.
+    component Prompt: QtObject {
+        default property Component source
+        property Item instance
+
+        function get() {
+            if (!instance)
+                instance = source.createObject(root.contentItem)
+            return instance
+        }
+    }
+
+    Prompt {
         id: report
-        fallbackFocus: root.current ? root.current.focusTarget : null
-        onShowFolder: folder => root.newTab(folder, "")
+        DeletionReport {
+            fallbackFocus: root.current ? root.current.focusTarget : null
+            onShowFolder: folder => root.newTab(folder, "")
+        }
     }
 
     property var recovered: []
     function offerRecovery() {
         if (!inputBlocked && recovered.length > 0)
-            recovery.open()
+            recovery.get().open()
     }
     onInputBlockedChanged: if (!inputBlocked) Qt.callLater(offerRecovery)
 
-    Dialog {
+    Prompt {
         id: recovery
-        objectName: "interruptedDeletion"
-        fallbackFocus: root.current ? root.current.focusTarget : null
-        title: qsTr("An earlier deletion was interrupted")
-        text: qsTr("Review the remaining items before moving or deleting them.")
-        buttons: [{ text: qsTr("Review"), accent: true, value: "review" },
-                  { text: qsTr("Later"), value: "cancel" }]
-        onChosen: value => {
-            const folders = root.recovered
-            root.recovered = []
-            if (value === "review")
-                folders.forEach(folder => root.newTab(folder, ""))
+        Dialog {
+            objectName: "interruptedDeletion"
+            fallbackFocus: root.current ? root.current.focusTarget : null
+            title: qsTr("An earlier deletion was interrupted")
+            text: qsTr("Review the remaining items before moving or deleting them.")
+            buttons: [{ text: qsTr("Review"), accent: true, value: "review" },
+                      { text: qsTr("Later"), value: "cancel" }]
+            onChosen: value => {
+                const folders = root.recovered
+                root.recovered = []
+                if (value === "review")
+                    folders.forEach(folder => root.newTab(folder, ""))
+            }
         }
     }
 
-    Dialog {
-        fallbackFocus: root.current ? root.current.focusTarget : null
+    Prompt {
         id: activeTransfersDialog
-        title: qsTr("File transfer in progress")
-        text: qsTr("Files are still being copied or moved. Keep File Explorer open until they finish, or cancel the transfer first.")
-        buttons: [{ text: qsTr("Keep copying"), accent: true, value: "ok" }]
+        Dialog {
+            fallbackFocus: root.current ? root.current.focusTarget : null
+            title: qsTr("File transfer in progress")
+            text: qsTr("Files are still being copied or moved. Keep File Explorer open until they finish, or cancel the transfer first.")
+            buttons: [{ text: qsTr("Keep copying"), accent: true, value: "ok" }]
+        }
     }
 
     function showError(message, renameOwner) {
+        const dialog = errorDialog.get()
         if (renameOwner)
-            errorDialog.renameOwner = renameOwner
-        errorDialog.text = message
-        errorDialog.open()
+            dialog.renameOwner = renameOwner
+        dialog.text = message
+        dialog.open()
     }
     property var confirmAction: null
     function confirm(title, text, yes, action) {
-        confirmDialog.title = title
-        confirmDialog.text = text
-        confirmDialog.buttons = [{ text: yes, accent: true, value: "yes" }, { text: qsTr("Cancel"), value: "cancel" }]
+        const dialog = confirmDialog.get()
+        dialog.title = title
+        dialog.text = text
+        dialog.buttons = [{ text: yes, accent: true, value: "yes" }, { text: qsTr("Cancel"), value: "cancel" }]
         confirmAction = action
-        confirmDialog.open()
+        dialog.open()
     }
     Connections {
         target: Ops
@@ -430,47 +452,54 @@ AppWindow {
             root.offerRecovery()
         }
         function onConflict(count, firstName, directory) {
-            conflictDialog.title = qsTr("Replace or skip files")
-            conflictDialog.text = count === 1
+            const dialog = conflictDialog.get()
+            dialog.title = qsTr("Replace or skip files")
+            dialog.text = count === 1
                 ? qsTr("The destination already has a file named \"%1\".").arg(firstName)
                 : qsTr("The destination already has %1 files with the same name (\"%2\" and others).").arg(count).arg(firstName)
-            conflictDialog.open()
+            dialog.open()
         }
     }
-    Dialog {
-        fallbackFocus: root.current ? root.current.focusTarget : null
+    Prompt {
         id: errorDialog
-        title: qsTr("File Explorer")
-        property Item renameOwner: null
-        onDismissed: {
-            const owner = renameOwner
-            renameOwner = null
-            if (owner && owner === root.current && !root.inputBlocked)
-                owner.afterError()
+        Dialog {
+            fallbackFocus: root.current ? root.current.focusTarget : null
+            title: qsTr("File Explorer")
+            property Item renameOwner: null
+            onDismissed: {
+                const owner = renameOwner
+                renameOwner = null
+                if (owner && owner === root.current && !root.inputBlocked)
+                    owner.afterError()
+            }
         }
     }
-    Dialog {
-        fallbackFocus: root.current ? root.current.focusTarget : null
+    Prompt {
         id: confirmDialog
-        onChosen: value => {
-            const action = root.confirmAction
-            root.confirmAction = null
-            if (value === "yes" && action)
-                action()
+        Dialog {
+            fallbackFocus: root.current ? root.current.focusTarget : null
+            onChosen: value => {
+                const action = root.confirmAction
+                root.confirmAction = null
+                if (value === "yes" && action)
+                    action()
+            }
         }
     }
-    Dialog {
-        fallbackFocus: root.current ? root.current.focusTarget : null
+    Prompt {
         id: conflictDialog
-        objectName: "fileConflict"
-        dialogWidth: 600
-        buttons: [
-            { text: qsTr("Replace"), accent: true, value: "replace" },
-            { text: qsTr("Skip"), value: "skip" },
-            { text: qsTr("Keep both"), value: "keep" },
-            { text: qsTr("Cancel"), value: "cancel" }
-        ]
-        onChosen: value => Ops.resolveConflict(value)
+        Dialog {
+            fallbackFocus: root.current ? root.current.focusTarget : null
+            objectName: "fileConflict"
+            dialogWidth: 600
+            buttons: [
+                { text: qsTr("Replace"), accent: true, value: "replace" },
+                { text: qsTr("Skip"), value: "skip" },
+                { text: qsTr("Keep both"), value: "keep" },
+                { text: qsTr("Cancel"), value: "cancel" }
+            ]
+            onChosen: value => Ops.resolveConflict(value)
+        }
     }
 
     // The right-click menus: the shell's, inside this window.
