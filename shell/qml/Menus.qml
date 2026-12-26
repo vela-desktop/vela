@@ -147,10 +147,10 @@ QtObject {
     // Share, "Choose another app", New > Shortcut (FileDialogs.qml).
     signal shareRequested(var paths, string screen)
     signal openWithRequested(string path, string screen)
-    signal newShortcutRequested(string folder, string screen)
+    signal newShortcutRequested(string folder, string screen, string directoryId)
     function share(paths, screen) { shareRequested(paths, screen || Shell.primaryScreen) }
     function chooseApp(path, screen) { openWithRequested(path, screen || Shell.primaryScreen) }
-    function newShortcut(folder, screen) { newShortcutRequested(folder, screen || Shell.primaryScreen) }
+    function newShortcut(folder, screen, directoryId) { newShortcutRequested(folder, screen || Shell.primaryScreen, directoryId) }
 
     function open(entries, x, y, options) {
         const request = options || {}

@@ -116,7 +116,7 @@ public:
     // Also Share, "Choose another app" and New > Shortcut.
     Q_INVOKABLE void share(const QStringList& paths);
     Q_INVOKABLE void chooseApp(const QString& path);
-    Q_INVOKABLE void newShortcut(const QString& directory);
+    Q_INVOKABLE void newShortcut(const QString& directory, const QString& directoryId);
 
     // Shortcuts (links.h): "Create shortcut" puts them next to the originals
     // (or on the desktop, when that isn't writable); "Paste shortcut" creates
@@ -222,7 +222,7 @@ private:
     void applyUndo(std::shared_ptr<const UndoStep> result);
     void dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop,
         const QString& request, const QString& directoryId = {});
-    void sendShellFileDialog(const QByteArray& action, const QStringList& paths);
+    void sendShellFileDialog(const QByteArray& action, const QStringList& paths, const QString& directoryId = {});
     // Compression claims its file up front. Extraction publishes a staged folder on success.
     void runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments, const QString& workingDirectory,
         const QString& output, const QString& current, const QString& undoLabel, const QString& failure,

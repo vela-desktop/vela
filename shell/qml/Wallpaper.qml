@@ -76,9 +76,10 @@ Window {
         const system = (key, text, icon, name) => ({ key: key, get text() { return text() }, icon: icon, enabled: System.available(name), action: () => System.trigger(name) })
         const size = (text, value, shortcut) => ({ get text() { return text() }, radio: true, checked: Desktop.iconSize === value, get shortcut() { return shortcut() }, action: () => Desktop.iconSize = value })
         const sort = (text, value) => ({ get text() { return text() }, radio: true, checked: Desktop.sortMode === value, action: () => Desktop.sortBy(value) })
+        const folderKey = FileActions.directoryId(Desktop.directory)
         const newEntries = [
             { get text() { return qsTr("&Folder") }, icon: "folder-new", action: () => Desktop.createFolder() },
-            { get text() { return qsTr("&Shortcut") }, icon: "insert-link", action: () => Menus.newShortcut(Desktop.directory, root.screen ? root.screen.name : Shell.primaryScreen) },
+            { get text() { return qsTr("&Shortcut") }, icon: "insert-link", action: () => Menus.newShortcut(Desktop.directory, root.screen ? root.screen.name : Shell.primaryScreen, folderKey) },
             { separator: true },
             { get text() { return qsTr("&Text Document") }, icon: "text-plain", action: () => Desktop.createFile("") }
         ]

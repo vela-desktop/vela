@@ -324,7 +324,7 @@ Window {
     function addToDesktop(id) {
         const launcher = Apps.desktopFile(id)
         const error = launcher === "" ? qsTr("Couldn't find this application's launcher.")
-            : FileActions.createShortcut(Desktop.directory, launcher, "")
+            : FileActions.createShortcut(Desktop.directory, launcher, "", FileActions.directoryId(Desktop.directory))
         if (error !== "") {
             notice.show(error)
             return

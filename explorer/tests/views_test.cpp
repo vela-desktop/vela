@@ -185,7 +185,10 @@ public:
     {
         emit asked(QStringLiteral("file"), { path, request });
     }
-    Q_INVOKABLE void newShortcut(const QString& path) { emit asked(QStringLiteral("shortcut"), { path }); }
+    Q_INVOKABLE void newShortcut(const QString& path, const QString& key)
+    {
+        emit asked(QStringLiteral("shortcut"), { path, key });
+    }
     Q_INVOKABLE void pasteLinks(const QString& path, const QString& request, const QString& = {})
     {
         emit asked(QStringLiteral("links"), { path, request });

@@ -4577,6 +4577,38 @@ private slots:
         }
     }
 
+    void shortcutCarriesOriginalDirectory()
+    {
+        using namespace vela::files::removal;
+        const QByteArray display = "links-" + QFileInfo(m_dir->path()).fileName().toUtf8();
+        const auto previous = qgetenv("WAYLAND_DISPLAY");
+        const auto restore = qScopeGuard([&] { qputenv("WAYLAND_DISPLAY", previous); });
+        qputenv("WAYLAND_DISPLAY", display);
+        const auto socketPath = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)
+            + QStringLiteral("/vela-shell-") + QString::fromUtf8(display) + QStringLiteral(".sock");
+        QLocalServer server;
+        server.setSocketOptions(QLocalServer::UserAccessOption);
+        QVERIFY(server.listen(socketPath));
+        const auto folder = path("chosen");
+        QVERIFY(QDir().mkdir(folder));
+        const auto key = directoryKey(directoryObject(folder));
+        m_ops->newShortcut(folder, key);
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto* peer = server.nextPendingConnection();
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(peer->readLine(), "ping\n");
+        QVERIFY(QDir().rename(folder, path("old")));
+        QVERIFY(QDir().mkdir(folder));
+        peer->write("2\n");
+        QTRY_VERIFY(peer->canReadLine());
+        const auto message = peer->readLine();
+        QVERIFY(message.startsWith("new-shortcut "));
+        const auto request = QJsonDocument::fromJson(message.mid(sizeof("new-shortcut ") - 1)).object();
+        QCOMPARE(request.value("paths").toArray().at(0).toString(), folder);
+        QCOMPARE(request.value("directoryId").toString(), key);
+        QVERIFY(key != directoryKey(directoryObject(folder)));
+    }
+
     void shellDialogDrainsLargeRequest()
     {
         const QByteArray display = "slow-" + QFileInfo(m_dir->path()).fileName().toUtf8();

@@ -364,7 +364,7 @@ PageLayout {
     function newEntries() {
         const entries = [
             { get text() { return qsTr("&Folder") }, icon: "folder-new", get shortcut() { return qsTr("Ctrl+Shift+N") }, action: atDestination((dir, request, id) => Ops.createFolder(dir, request, id)) },
-            { get text() { return qsTr("&Shortcut") }, icon: "insert-link", action: atDestination(dir => Ops.newShortcut(dir)) },
+            { get text() { return qsTr("&Shortcut") }, icon: "insert-link", action: atDestination((dir, request, id) => Ops.newShortcut(dir, id)) },
             { separator: true },
             { get text() { return qsTr("&Text Document") }, icon: "text-plain", action: atDestination((dir, request, id) => Ops.createFile(dir, "", request, id)) }
         ]

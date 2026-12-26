@@ -3359,7 +3359,7 @@ void FileOps::applyUndo(std::shared_ptr<const UndoStep> result)
     emit jobsChanged();
 }
 
-void FileOps::sendShellFileDialog(const QByteArray& action, const QStringList& paths)
+void FileOps::sendShellFileDialog(const QByteArray& action, const QStringList& paths, const QString& directoryId)
 {
     // Capture before the IPC round trip: another Explorer window might gain
     // focus while an older shell is being probed.
@@ -3379,7 +3379,7 @@ void FileOps::sendShellFileDialog(const QByteArray& action, const QStringList& p
     auto sent = std::make_shared<bool>(false);
     auto connected = std::make_shared<bool>(false);
 
-    const auto sendPayload = [socket, timer, sent, action, paths, sourceScreen](bool screenAware) {
+    const auto sendPayload = [socket, timer, sent, action, paths, sourceScreen, directoryId](bool screenAware) {
         if (*sent) {
             return;
         }
@@ -3389,6 +3389,9 @@ void FileOps::sendShellFileDialog(const QByteArray& action, const QStringList& p
         if (screenAware) {
             QJsonObject request;
             request.insert(QStringLiteral("paths"), QJsonArray::fromStringList(paths));
+            if (!directoryId.isEmpty()) {
+                request.insert(QStringLiteral("directoryId"), directoryId);
+            }
             if (!sourceScreen.isEmpty()) {
                 request.insert(QStringLiteral("screen"), sourceScreen);
             }
@@ -3458,9 +3461,11 @@ void FileOps::chooseApp(const QString& path)
     sendShellFileDialog("open-with", { path });
 }
 
-void FileOps::newShortcut(const QString& directory)
+void FileOps::newShortcut(const QString& directory, const QString& directoryId)
 {
-    sendShellFileDialog("new-shortcut", { directory });
+    if (!directoryId.isEmpty() && Destination(directory).accepts(directoryId)) {
+        sendShellFileDialog("new-shortcut", { directory }, directoryId);
+    }
 }
 
 // ---------------------------------------------------------- shortcuts --

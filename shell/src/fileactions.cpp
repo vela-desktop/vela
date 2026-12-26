@@ -112,10 +112,17 @@ void FileActions::setDefaultApp(const QString& appId, const QString& path) const
     }
 }
 
-QString FileActions::createShortcut(const QString& directory, const QString& target, const QString& name) const
+QString FileActions::directoryId(const QString& directory) const
+{
+    using namespace vela::files::removal;
+    return directoryKey(directoryObject(directory));
+}
+
+QString FileActions::createShortcut(
+    const QString& directory, const QString& target, const QString& name, const QString& directoryId) const
 {
     QString error;
-    const QString path = ::createShortcut(directory, target, name.trimmed(), &error);
+    const QString path = ::createShortcut(directory, target, name.trimmed(), &error, directoryId);
     return path.isEmpty() ? (error.isEmpty() ? QCoreApplication::translate("Desktop", "Couldn't create the shortcut.") : error) : QString();
 }
 

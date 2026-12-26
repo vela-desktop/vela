@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "desktopmodel.h"
+#include "links.h"
 #include "permanentremoval.h"
 
 #include <QClipboard>
@@ -39,6 +40,37 @@ private slots:
         QTRY_VERIFY(!initial.exists());
         QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
         QVERIFY(late.exists());
+    }
+
+    void shortcutKeepsDestination()
+    {
+        using namespace vela::files::removal;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto folder = root.filePath("chosen");
+        const auto old = root.filePath("old");
+        QVERIFY(QDir().mkdir(folder));
+        const auto original = directoryKey(directoryObject(folder));
+        QVERIFY(!original.isEmpty());
+        QVERIFY(QDir().rename(folder, old));
+        QVERIFY(QDir().mkdir(folder));
+        const auto page = QStringLiteral("https://example.org/a%20b");
+        QString error;
+        QVERIFY(createShortcut(folder, old, "local", &error, original).isEmpty());
+        QVERIFY(createShortcut(folder, page, "page", &error, original).isEmpty());
+        QVERIFY(QDir(folder).isEmpty());
+        QVERIFY(QDir(old).isEmpty());
+        const auto current = directoryKey(directoryObject(folder));
+        QVERIFY(createShortcut(folder, old, "../elsewhere", &error, current).isEmpty());
+        QVERIFY(createShortcut(folder, page, "../elsewhere", &error, current).isEmpty());
+        QVERIFY(createShortcut(folder, page, "a\nb", &error, current).isEmpty());
+        QCOMPARE(createShortcut(folder, old, "local", &error, current), folder + "/local");
+        QCOMPARE(QFileInfo(folder + "/local").symLinkTarget(), old);
+        QCOMPARE(createShortcut(folder, page, "λ", &error, current), folder + "/λ.desktop");
+        QFile link(folder + "/λ.desktop");
+        QVERIFY(link.open(QIODevice::ReadOnly));
+        QVERIFY(link.readAll().contains("URL=https://example.org/a%20b\n"));
+        QCOMPARE(createShortcut(folder, page, "λ", &error, current), folder + "/λ (2).desktop");
     }
 
     void doNotEditAReplacement()

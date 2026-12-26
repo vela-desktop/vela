@@ -39,7 +39,9 @@ public:
     Q_INVOKABLE void setDefaultApp(const QString& appId, const QString& path) const;
 
     // New > Shortcut: empty when done, otherwise the error message.
-    Q_INVOKABLE QString createShortcut(const QString& directory, const QString& target, const QString& name) const;
+    Q_INVOKABLE QString directoryId(const QString& directory) const;
+    Q_INVOKABLE QString createShortcut(
+        const QString& directory, const QString& target, const QString& name, const QString& directoryId) const;
     // The proposed name for the shortcut to `target` inside `directory`.
     Q_INVOKABLE QString shortcutName(const QString& target, const QString& directory) const;
     // "Create shortcut" and "Paste shortcut" on the desktop (or in

@@ -159,6 +159,7 @@ Item {
             if (origin !== TestFolder)
                 c.navigate(origin)
             const menus = c.menus
+            const key = c.model.directoryId
             const entries = c.backgroundEntries()
             const create = entries.find(e => e.key === "folder.new")
             const target = data.command === "paste" ? entries.find(e => e.key === "folder.paste")
@@ -186,7 +187,10 @@ Item {
                 compare(asked.count, 1)
                 compare(asked.signalArguments[0][0], data.command)
                 compare(asked.signalArguments[0][1][0], origin)
-                if (data.command !== "shortcut")
+                if (data.command === "shortcut") {
+                    verify(key)
+                    compare(asked.signalArguments[0][1][1], key)
+                } else
                     compare(asked.signalArguments[0][1][1], "", "no selection in a different view")
             }
         }
