@@ -1065,8 +1065,9 @@ limits from the relevant subsystem.
   active input grabs.
 
 Keep raw samples, failed openings, valid counts and variation between
-runs. Repeat noisy comparisons and report inconclusive results. No
-toolkit performance results are claimed here.
+runs. Repeat noisy comparisons and report inconclusive results. The
+[0.3 measurements](toolkit-measurements.md) record the tested revisions,
+including the PSS differences that exceed the proposed budget.
 
 ## Later decisions
 
