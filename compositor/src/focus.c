@@ -470,8 +470,15 @@ void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *lay
         && wl_resource_get_client(layer->wlr->resource) == server->modal_hold) {
         end_modal_hold(server); // the dialog is back
     }
-    // Before that not even another client's overlay: the keys are for the dialog.
-    if (server->locked || vela_focus_modal_held(server)) {
+    if (server->locked) {
+        return;
+    }
+    // Before that not even another client's overlay: the keys are for the
+    // dialog. One that asks for them gets them afterwards.
+    if (vela_focus_modal_held(server)) {
+        if (layer->wlr->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
+            server->previous_layer = layer;
+        }
         return;
     }
     // A panel opening while the polkit dialog waits doesn't take its
