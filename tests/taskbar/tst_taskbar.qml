@@ -66,7 +66,7 @@ Item {
         }
         function addTray(count) {
             for (let i = Tray.count; i < count; ++i)
-                Tray.append({ icon: Qt.resolvedUrl("../../images/vela_splash_169.svg").toString(), title: "Tray " + i, key: "tray-" + i, attention: false, passive: false })
+                Tray.append({ icon: Qt.resolvedUrl("../../images/vela_splash_169.svg").toString(), item: 100 + i, title: "Tray " + i, key: "tray-" + i, attention: false, passive: false })
         }
         function showTray(count) {
             const keys = []
@@ -519,6 +519,51 @@ Item {
             tryVerify(() => overflow.visible)
             mouseClick(child(overflow, "trayOverflowIcon-0"))
             compare(Tray.activatedRow, 0)
+            tryCompare(overflow, "visible", false)
+        }
+
+        function test_tray_keeps_the_chosen_item_data() {
+            return [ { tag: "moved", remove: false }, { tag: "gone", remove: true } ]
+        }
+        function test_tray_keeps_the_chosen_item(data) {
+            addTray(3)
+            Tray.setProperty(2, "title", "Tray 1")
+            const b = bar(1000)
+            const overflow = createTemporaryObject(overflowComponent, null)
+            mouseClick(child(b, "trayOverflowButton"))
+            tryVerify(() => overflow.visible)
+            overflow.requestActivate()
+            tryVerify(() => overflow.active)
+            keyClick(Qt.Key_Right)
+            compare(overflow.selected, 1)
+            if (data.remove)
+                Tray.remove(1)
+            else
+                Tray.move(1, 0, 1)
+            keyClick(Qt.Key_Return)
+            compare(Tray.activatedRow, data.remove ? -1 : 0)
+            if (data.remove) {
+                verify(overflow.visible)
+                keyClick(Qt.Key_Home)
+                keyClick(Qt.Key_Return)
+                compare(Tray.activatedRow, 0)
+            }
+            tryCompare(overflow, "visible", false)
+        }
+
+        function test_tray_reopened_before_empty_close() {
+            addTray(1)
+            const b = bar(1000)
+            const overflow = createTemporaryObject(overflowComponent, null)
+            mouseClick(child(b, "trayOverflowButton"))
+            tryVerify(() => overflow.visible)
+            Tray.clear()
+            addTray(1)
+            Menus.trayOverflow = { bar: b, center: 300, screen: b.screen.name }
+            wait(20)
+            verify(overflow.visible)
+            compare(overflow.selected, 0)
+            Tray.clear()
             tryCompare(overflow, "visible", false)
         }
 

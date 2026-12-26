@@ -666,9 +666,9 @@ Window {
         Grid {
             id: buttons
             objectName: "taskbarButtons"
-            // A row, or a column on a vertical bar.
-            rows: root.vertical ? -1 : 1
-            columns: root.vertical ? 1 : -1
+            // Change one dimension only. Updating rows and columns
+            // separately can leave a one-by-one grid during rotation.
+            columns: root.vertical ? 1 : Math.max(1, children.length)
             // Centered by hand instead of with anchors: so when an app opens or
             // closes, the row slides to the new center instead of jumping. Or on
             // the left, like earlier versions of Windows (the top, on a
@@ -1145,8 +1145,7 @@ Window {
         id: tray
         objectName: "taskbarTray"
         visible: root.primary && (root.trayIcons.shown.length > 0 || root.hiddenTrayIcons.length > 0)
-        rows: root.vertical ? -1 : 1
-        columns: root.vertical ? 1 : -1
+        columns: root.vertical ? 1 : Math.max(1, children.length)
         anchors { right: screenSharing.left; top: parent.top; bottom: parent.bottom; rightMargin: 4 }
 
         // A slot as long as an icon's, as deep as the tray: the Grid places
@@ -1219,6 +1218,7 @@ Window {
                 onDropped: p => root.trayDropped(entry.key, p.x, p.y)
                 onDragCanceled: root.trayDragCanceled()
                 onInvoked: button => {
+                    if (root.trayIcons.shown[index]?.item !== entry.item) return
                     const center = root.centerOnScreen(trayItem)
                     if (button === Qt.RightButton) Tray.requestMenu(entry.row, center, true)
                     else if (button === Qt.MiddleButton) Tray.secondaryActivate(entry.row)
@@ -1515,8 +1515,7 @@ Window {
         Grid {
             id: iconsRow
             anchors.centerIn: parent
-            rows: root.vertical ? -1 : 1
-            columns: root.vertical ? 1 : -1
+            columns: root.vertical ? 1 : Math.max(1, children.length)
             spacing: root.vertical ? 8 : 10
             Icon {
                 id: networkIcon
