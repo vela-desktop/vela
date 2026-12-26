@@ -13,7 +13,7 @@ import Vela.Controls
 // - New > Shortcut: the two-step wizard (the item, then the name).
 Item {
     id: root
-    required property Window host
+    required property DialogWindow host
     // The dialog with room for its shadow around it (docs/visual-coherence.md
     // §6.9).
     readonly property real room: shadow.reach
@@ -36,9 +36,12 @@ Item {
     property int step: 0
     property string error: ""
 
-    function show(screen) {
+    function show(screen, nextMode) {
+        // Moving to another output destroys the old layer, and Qt can
+        // restore its last configured size. Size the new form afterwards.
         Shell.placeOnScreen(host, screen || Shell.primaryScreen)
-        host.visible = true
+        mode = nextMode
+        host.reveal()
         motion.open()
         panel.forceActiveFocus()
     }
@@ -47,9 +50,8 @@ Item {
     }
     function openShare(list, screen) {
         paths = list
-        mode = "share"
         FileActions.findDevices()
-        show(screen)
+        show(screen, "share")
     }
     function openWith(file, screen) {
         path = file
@@ -59,8 +61,7 @@ Item {
         chosen = suggested.length > 0 ? suggested[0].id : ""
         appSearch.text = ""
         filterApps()
-        mode = "openWith"
-        show(screen)
+        show(screen, "openWith")
         appSearch.forceActiveFocus()
     }
     // The apps that match what is typed, the strongest first in each group
@@ -93,8 +94,7 @@ Item {
         error = ""
         targetField.text = ""
         nameField.text = ""
-        mode = "shortcut"
-        show(screen)
+        show(screen, "shortcut")
         targetField.forceActiveFocus()
     }
     function launchChosen(always) {

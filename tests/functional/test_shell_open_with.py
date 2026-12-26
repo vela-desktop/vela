@@ -17,6 +17,36 @@ import test_shell
 APPS = 60
 
 
+class FileDialogPlacement(test_shell.RealShell):
+    def test_share_first_on_second_output_then_open_with_on_primary(self):
+        self.secondary_output("normal", 1.25, "right")
+        document = os.path.join(self.vela.directory, "to-share.txt")
+        with open(document, "w") as file:
+            file.write("Vela")
+        sizes = []
+        for operation, screen in (("share", "HEADLESS-2"), ("open-with", "HEADLESS-1"),
+                                  ("share", "HEADLESS-2"), ("open-with", "HEADLESS-1")):
+            request = json.dumps({"paths": [document], "screen": screen})
+            self.shell_command(f"{operation} {request}")
+            state = self.vela.wait_for(lambda s: self.mapped(s, "vela-file-dialogs"), what=operation)
+            layer = self.layer(state, "vela-file-dialogs")
+            self.assertEqual(layer["output"], screen)
+            self.assertGreater(layer["w"], 400)
+            self.assertGreater(layer["h"], 100)
+            sizes.append((layer["w"], layer["h"]))
+            self.vela.input("sleep", 450, "key", "Escape")
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-file-dialogs"), what=f"{operation} closed")
+        # The device search can change the height of Share as it runs.
+        # The two fixed widths and the taller application list must survive
+        # both switches, even on the first frame after changing output.
+        for share, apps in ((sizes[0], sizes[1]), (sizes[2], sizes[3])):
+            self.assertGreater(apps[0], share[0])
+            self.assertGreater(apps[1], share[1])
+        self.assertEqual(sizes[0][0], sizes[2][0])
+        self.assertEqual(sizes[1], sizes[3])
+        self.check_desktop()
+
+
 class NewShortcut(test_shell.RealShell):
     def wizard(self, replace):
         folder = os.path.join(self.vela.directory, "chosen")

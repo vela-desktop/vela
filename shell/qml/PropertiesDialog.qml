@@ -11,7 +11,7 @@ import Vela.Controls
 // Cancel closes.
 Item {
     id: root
-    required property Window host
+    required property DialogWindow host
     // The dialog with room for its shadow around it (docs/visual-coherence.md
     // §6.9).
     readonly property real room: shadow.reach
@@ -39,7 +39,7 @@ Item {
         Shell.placeOnScreen(host, screen || Shell.primaryScreen)
         load(list)
         tab = 0
-        host.visible = true
+        host.reveal()
         motion.open()
         panel.forceActiveFocus()
     }

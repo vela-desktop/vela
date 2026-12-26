@@ -31,7 +31,11 @@ TestCase {
         compare(window.width, 424)
         compare(window.height, 236)
         verify(!window.visible)
-        window.show()
+        window.width = 530
+        window.height = 300
+        window.reveal()
+        compare(window.width, 424)
+        compare(window.height, 236)
         tryCompare(window, "active", true)
         form.height = 270
         compare(window.height, 270)

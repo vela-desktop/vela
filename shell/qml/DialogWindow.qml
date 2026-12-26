@@ -13,8 +13,16 @@ Window {
     required property url form
     visible: false
     color: "transparent"
-    width: body.width
-    height: body.height
+    width: 0
+    height: 0
+
+    function reveal() {
+        // Retargeting a layer can restore its last configured size even
+        // when the new form is unchanged on one axis. Send both before map.
+        width = body.width
+        height = body.height
+        visible = true
+    }
 
     function dialog() {
         if (!body.active) {
@@ -32,5 +40,7 @@ Window {
         id: body
         active: false
         focus: true
+        onWidthChanged: host.width = width
+        onHeightChanged: host.height = height
     }
 }
