@@ -162,22 +162,6 @@ QtObject {
         closeRequested()
     }
 
-    // The menu entries of a text field, like in Windows.
-    function textEntries(input) {
-        const selected = input.selectedText.length > 0
-        const editable = !input.readOnly
-        return [
-            { get text() { return qsTr("&Undo") }, icon: "edit-undo", shortcut: "Ctrl+Z", enabled: editable && input.canUndo, action: () => input.undo() },
-            { separator: true },
-            { get text() { return qsTr("Cu&t") }, icon: "edit-cut", shortcut: "Ctrl+X", enabled: editable && selected, action: () => input.cut() },
-            { get text() { return qsTr("&Copy") }, icon: "edit-copy", shortcut: "Ctrl+C", enabled: selected, action: () => input.copy() },
-            { get text() { return qsTr("&Paste") }, icon: "edit-paste", shortcut: "Ctrl+V", enabled: editable && input.canPaste, action: () => input.paste() },
-            { get text() { return qsTr("&Delete") }, icon: "edit-delete", get shortcut() { return qsTr("Del") }, enabled: editable && selected, action: () => input.remove(input.selectionStart, input.selectionEnd) },
-            { separator: true },
-            { get text() { return qsTr("Select &all") }, icon: "edit-select-all", shortcut: "Ctrl+A", enabled: input.text.length > 0, action: () => input.selectAll() }
-        ]
-    }
-
     // The window menu (title bar, Alt+Space, Shift+right click on the taskbar
     // button). act(action) runs it. With the window's id, also the virtual
     // desktops: where to move it, and whether it shows on all of them.

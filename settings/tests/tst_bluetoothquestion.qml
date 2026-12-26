@@ -5,6 +5,7 @@ import QtQuick
 import QtTest
 import Vela.Bluetooth.Ui
 import Vela.Controls
+import Vela.Test
 
 // The agent's questions drawn inline (docs/bluetooth.md §7.2, §9.3): each
 // kind's words, code and answers, Enter, Esc left to the dialog, the
@@ -117,6 +118,29 @@ Item {
             type("12")
             ask("enter-pin", { id: "8" })
             compare(find("field").text, "")
+        }
+
+        function test_clear_history_and_preedit_between_devices() {
+            ask("enter-pin")
+            type("12")
+            keyClick(Qt.Key_A, Qt.ControlModifier)
+            keyClick(Qt.Key_Backspace)
+            compare(find("field").length, 0)
+            ask("enter-pin", { id: "8" })
+            keyClick(Qt.Key_Z, Qt.ControlModifier)
+            compare(find("field").length, 0)
+            type("3")
+            AccessibleProbe.compose(find("field"), "a")
+            verify(find("field").inputMethodComposing)
+            verify(!find("accept").enabled)
+            ask("enter-passkey", { id: "9" })
+            const current = find("field")
+            verify(!current.inputMethodComposing)
+            compare(current.length, 0)
+            verify(current.inputMethodHints & Qt.ImhSensitiveData)
+            verify(current.inputMethodHints & Qt.ImhNoPredictiveText)
+            verify(current.inputMethodHints & Qt.ImhDigitsOnly)
+            compare(root.answers.length, 0)
         }
 
         function test_show_passkey_only_cancels() {

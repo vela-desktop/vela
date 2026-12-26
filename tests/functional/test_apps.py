@@ -156,7 +156,7 @@ class DesktopStyle(unittest.TestCase):
     def test_preferences_load_with_live_qml_bindings(self):
         with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
             env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_FORCE_STDERR_LOGGING="1")
-            for page in ("accessibility", "bluetooth", "taskbar", "mouse", "touchpad", "power"):
+            for page in ("accessibility", "bluetooth", "network", "taskbar", "mouse", "touchpad", "power"):
                 with self.subTest(page=page):
                     path = vela.next_client_log()
                     window = vela.open_window(command=[SETTINGS, "--page", page], env=env, timeout=15)

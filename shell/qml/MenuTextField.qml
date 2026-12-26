@@ -26,5 +26,5 @@ TextInput {
             menu.key(event)
     }
 
-    TextMenu { id: menu }
+    TextMenu { id: menu; objectName: "textMenu" }
 }

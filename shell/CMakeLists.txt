@@ -182,6 +182,8 @@ set(VELA_QML_FILES
     qml/PropertiesDialog.qml
     qml/CheckBox.qml
     qml/QuickSettings.qml
+    qml/WifiDraft.qml
+    qml/WifiKey.qml
     qml/QuickToggle.qml
     qml/QsTile.qml
     qml/QuickSettingsTile.qml

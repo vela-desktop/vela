@@ -11,5 +11,5 @@ TextBox {
     persistentSelection: true // the menu takes the keyboard: the selection must stay
     Keys.onPressed: event => menu.key(event)
 
-    TextMenu { id: menu }
+    TextMenu { id: menu; objectName: "textMenu" }
 }

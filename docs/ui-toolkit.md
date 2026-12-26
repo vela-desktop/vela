@@ -568,6 +568,18 @@ per accepted prompt. Clear both the text and any uncommitted composition
 on retry, identity or echo-mode change, cancellation and completion.
 Verify that a new plain-text prompt cannot reveal the previous answer.
 
+Use [ReplyField](../common/controls/ReplyField.qml) for successive
+questions. Call `reset(concealed)` even when the previous input looks
+empty. The [prompt tests](../polkit/tests/prompt/tst_prompt.qml)
+check the accessible interface, an echo change and the edit history.
+The [Bluetooth tests](../settings/tests/tst_bluetoothquestion.qml)
+keep a pairing code visible with prediction disabled. Quick Settings
+has a [single Wi-Fi draft](../shell/qml/WifiDraft.qml) for the open
+network. Rows recreated during a scan can reclaim it only for the same
+network. Submitting, switching or closing clears it. A queued
+[text menu](../shell/qml/TextMenu.qml) command expires when its field,
+selection, composition or echo mode changes.
+
 #### Touch, pen and the on-screen keyboard
 
 Use the [touch and pen plan](https://github.com/vela-desktop/vela/pull/94)
