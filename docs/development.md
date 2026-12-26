@@ -792,6 +792,17 @@ A control goes into `Vela.Controls` only when two programs use it; otherwise it 
 
 ## Debugging rendering
 
+The shell, Files and Settings call `vela::rendering::selectVulkan()` after
+creating the application and before constructing a window. On scene graph
+initialization `requireVulkan()` checks the actual renderer on the render
+thread. Look for `vela-files: Qt Quick renders with Vulkan` in the client log.
+The choice is local to the process. A desktop style, a Qt environment override
+or a different default on another desktop must never silently select software
+rendering. The Qt Quick unit tests run in separate offscreen processes.
+Files and Settings also call `vela::controls::recoverAfterReconnect()` before
+showing their window, to survive a
+[compositor restart](vulkan-device-loss.md#qt-quick-windows-across-a-restart).
+
 `SIGUSR1` forces a full redraw for damage-tracking diagnostics. The real
 compositor is named `vela-compositor`; its session supervisor is named
 `vela-supervise`. When debugging a running compositor, target its **exact

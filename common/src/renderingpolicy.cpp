@@ -4,7 +4,9 @@
 #include "renderingpolicy.h"
 #include "processenvironment.h"
 
+#include <QCoreApplication>
 #include <QQuickWindow>
+#include <QSGRendererInterface>
 
 #include <mutex>
 
@@ -42,6 +44,26 @@ void configureApplication()
 {
     configureTextRenderer();
     configureGrayscaleAntialiasing();
+}
+
+void selectVulkan()
+{
+    QQuickWindow::setSceneGraphBackend(QStringLiteral("rhi"));
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::Vulkan);
+}
+
+void requireVulkan(QQuickWindow* window)
+{
+    QObject::connect(
+        window, &QQuickWindow::sceneGraphInitialized, window,
+        [window, name = QCoreApplication::applicationName().toUtf8()] {
+            if (window->rendererInterface()->graphicsApi() != QSGRendererInterface::Vulkan) {
+                qFatal("%s requires the Vulkan scene graph", name.constData());
+            }
+            static std::once_flag logged;
+            std::call_once(logged, [&name] { qInfo("%s: Qt Quick renders with Vulkan", name.constData()); });
+        },
+        Qt::DirectConnection);
 }
 
 } // namespace vela::rendering
