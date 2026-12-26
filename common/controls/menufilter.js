@@ -3,6 +3,26 @@
 
 .pragma library
 
+// Prefer a host command ID (including the target for repeated commands).
+// Older fixed menus can keep their action object for the lifetime of an
+// opening. Never rely on a visibility key, label or position.
+function identity(entry) {
+    return entry.commandId ?? entry.action ?? entry.sourceEntry ?? entry
+}
+
+function uniqueIndex(entries, id) {
+    let found = -1
+    for (let i = 0; i < entries.length; ++i) {
+        const entry = entries[i]
+        if (selectable(entry) && !entry.iconRow && identity(entry) === id) {
+            if (found !== -1)
+                return -1
+            found = i
+        }
+    }
+    return found
+}
+
 // The entries of a menu the user didn't hide (Settings > Personalization >
 // Context menu, docs/renderer.md §14.12). An entry with a `key` among
 // `hidden` goes, with its submenu; a submenu or icon row left empty goes
@@ -22,7 +42,10 @@ function visible(entries, hidden) {
             if (!children.some(selectable)) {
                 continue
             }
-            out.push(Object.assign({}, entry, { children: children }))
+            out.push(Object.assign({}, entry, {
+                sourceEntry: identity(entry), children: children,
+                liveText: () => entry.liveText ? entry.liveText() : entry.text
+            }))
         } else if (entry.iconRow) {
             const row = entry.iconRow.filter(kept)
             if (row.length > 0) {
@@ -74,7 +97,7 @@ function iconRowsAsRows(entries) {
             continue
         }
         for (const button of entry.iconRow) {
-            out.push(Object.assign({}, button))
+            out.push(button)
         }
         out.push({ separator: true })
     }

@@ -393,6 +393,7 @@ AppWindow {
     // The right-click menus: the shell's, inside this window.
     MenuStack {
         id: menuLayer
+        hiddenEntries: Style.hiddenMenuEntries
         anchors.fill: parent
         fill: Theme.flyout
         z: 100

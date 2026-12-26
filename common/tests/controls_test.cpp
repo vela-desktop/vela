@@ -7,6 +7,7 @@
 // with VELA_TEST_ANIMATION_EFFECTS=no it turns animation effects off, and the
 // tests that need them on skip themselves (two ctest entries).
 
+#include "accessibleprobe.h"
 #include "controls.h"
 #include "quicktest.h"
 
@@ -31,6 +32,7 @@ public slots:
 
 int main(int argc, char** argv)
 {
+    vela::test::AccessibleProbe::install();
     Setup setup;
     return vela::test::quickTestMain(argc, argv, "controls", QUICK_TEST_SOURCE_DIR, &setup);
 }

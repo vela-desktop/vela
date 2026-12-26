@@ -71,7 +71,8 @@ Item {
             tryVerify(() => Math.abs(open.color.a - Theme.statePressed) < 0.01, 5000)
             mouseRelease(open, 30, 16)
             compare(activated.count, 1)
-            compare(activated.signalArguments[0][1], 0)
+            compare(activated.signalArguments[0][0], 0)
+            compare(activated.signalArguments[0][1], -1)
             verify(del !== undefined)
         }
 

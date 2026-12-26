@@ -41,9 +41,24 @@ public:
             { QStringLiteral("checked"), bool(st.checked) },
             { QStringLiteral("pressed"), bool(st.pressed) },
             { QStringLiteral("focusable"), bool(st.focusable) },
+            { QStringLiteral("focused"), bool(st.focused) },
+            { QStringLiteral("selected"), bool(st.selected) },
+            { QStringLiteral("expanded"), bool(st.expanded) },
             { QStringLiteral("disabled"), bool(st.disabled) },
             { QStringLiteral("invisible"), bool(st.invisible) },
         };
+    }
+
+    /** Invoke the same action that a screen reader requests. */
+    Q_INVOKABLE bool press(QObject* item) const
+    {
+        auto* iface = item ? QAccessible::queryAccessibleInterface(item) : nullptr;
+        auto* action = iface && iface->isValid() ? iface->actionInterface() : nullptr;
+        if (!action || !action->actionNames().contains(QAccessibleActionInterface::pressAction())) {
+            return false;
+        }
+        action->doAction(QAccessibleActionInterface::pressAction());
+        return true;
     }
 
     /** Turn accessibility off and on, as a screen reader starting after the program does. */

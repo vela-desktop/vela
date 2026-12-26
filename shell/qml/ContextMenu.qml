@@ -34,6 +34,7 @@ Window {
 
     MenuStack {
         id: stack
+        hiddenEntries: Style.hiddenMenuEntries
         fill: Theme.panel(root, Theme.popup)
         anchors.fill: parent
         onOpening: options => {

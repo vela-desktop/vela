@@ -27,20 +27,38 @@ Item {
     // in Settings (menufilter.js), and every index it gives out (hovered,
     // submenuRequested...) counts in visibleEntries. Opened from the
     // keyboard, an icon row's buttons are rows the arrows reach.
-    property var entries: []
+    property var initialEntries
+    property var entries: initialEntries ? initialEntries() : []
+    property var hiddenEntries: []
+    property bool contextLevel: false
+    property var parentCommand
+    property int expandedIndex: -1
+    property bool hoverSuppressed: false
+    property point lastPointer: Qt.point(-1, -1)
+    property bool pinFocused: false
+    signal keyboardInput()
+    Accessible.role: Accessible.PopupMenu
     readonly property var visibleEntries: {
-        const shown = MenuFilter.visible(entries, Style.hiddenMenuEntries)
+        const shown = MenuFilter.visible(entries, hiddenEntries)
         return keyboardMode ? MenuFilter.iconRowsAsRows(shown) : shown
     }
     // The entries changed while open (Settings hid or showed one): the
-    // keyboard selection stays on the same entry, or goes; the host closes
-    // the submenus, whose parent row may have moved.
+    // keyboard selection follows the same unambiguous command or clears.
+    // The host checks any submenus whose parent row might have moved.
     signal layoutChanged()
     property var shownBefore: []
     onVisibleEntriesChanged: {
         const was = shownBefore[currentIndex]
+        const command = was && MenuFilter.identity(was)
+        const unique = was && MenuFilter.uniqueIndex(shownBefore, command) === currentIndex
+        const next = unique ? MenuFilter.uniqueIndex(visibleEntries, command) : -1
+        // The delegate under a stationary pointer may be an entirely
+        // different command. Wait for fresh input before hovering again.
+        if (shownBefore.length)
+            hoverSuppressed = true
         shownBefore = visibleEntries
-        currentIndex = was ? visibleEntries.findIndex(e => selectable(e) && e.text === was.text && e.key === was.key) : -1
+        currentIndex = next >= 0 && selectable(visibleEntries[next]) ? next : -1
+        pinFocused = false
         layoutChanged()
     }
     property int level: 0
@@ -64,10 +82,10 @@ Item {
     readonly property real areaWidth: parent ? parent.width : 0
     readonly property real areaHeight: parent ? parent.height : 0
 
-    signal activated(var entry, int index)
+    signal activated(int index, int iconIndex)
     signal hovered(int index, real rowY)
     signal submenuRequested(int index, real rowY, bool fromKeyboard)
-    signal contextRequested(var entry, real x, real y)
+    signal contextRequested(int index, real x, real y)
     signal backRequested() // left arrow or Esc
     signal closeAllRequested()
     signal pinToggled() // the entries must be rebuilt (a file was pinned or unpinned)
@@ -106,9 +124,12 @@ Item {
         }
         return out
     }
+    function label(entry) {
+        return entry.liveText ? entry.liveText() : entry.text
+    }
     function accessKey(entry) {
-        const m = /(?:^|[^&])(?:&&)*&([^&])/.exec(entry.text || "")
-        return (m ? m[1] : plainText(entry.text).charAt(0)).toLowerCase()
+        const m = /(?:^|[^&])(?:&&)*&([^&])/.exec(label(entry) || "")
+        return (m ? m[1] : plainText(label(entry)).charAt(0)).toLowerCase()
     }
     function rowHeightOf(entry) {
         return entry.separator ? separatorHeight : entry.header ? headerHeight : entry.iconRow ? iconRowHeight : rowHeight
@@ -129,7 +150,7 @@ Item {
             if (e.separator || e.iconRow) {
                 continue
             }
-            widest = Math.max(widest, metrics.advanceWidth(plainText(e.header || e.text)))
+            widest = Math.max(widest, metrics.advanceWidth(plainText(e.header || label(e))))
             if (e.shortcut) {
                 shortcut = Math.max(shortcut, metrics.advanceWidth(e.shortcut) + 32)
             }
@@ -177,7 +198,8 @@ Item {
     property bool pointing: false
     // The current row scrolled into view, when the rows scroll.
     onCurrentIndexChanged: {
-        if (currentIndex < 0 || !scroller.interactive || pointing) {
+        pinFocused = false
+        if (currentIndex < 0 || currentIndex >= visibleEntries.length || !scroller.interactive || pointing) {
             return
         }
         const top = rowY(currentIndex)
@@ -206,20 +228,50 @@ Item {
         }
         return y
     }
+    function visibleRowY(index) {
+        return rowY(Math.min(index, visibleEntries.length)) - scroller.contentY
+    }
     function trigger(index, fromKeyboard) {
         const entry = visibleEntries[index]
         if (!selectable(entry)) {
             return
         }
         if (entry.children) {
-            submenuRequested(index, rowY(index) - scroller.contentY, fromKeyboard)
+            submenuRequested(index, visibleRowY(index), fromKeyboard)
         } else {
-            activated(entry, index)
+            activated(index, -1)
         }
+    }
+
+    function togglePin(index) {
+        const entry = visibleEntries[index]
+        if (!selectable(entry) || !entry.pin)
+            return
+        entry.pin.toggle()
+        pinToggled()
+    }
+    function keyboard() {
+        keyboardInput()
+        hoverSuppressed = true
+        keyboardMode = true
+    }
+    function tab(forward) {
+        keyboard()
+        if (visibleEntries[currentIndex]?.pin)
+            pinFocused = !pinFocused
+        else
+            move(forward ? 1 : -1)
     }
 
     focus: true
     Keys.onPressed: event => {
+        if (event.key === Qt.Key_Shift || event.key === Qt.Key_Control || event.key === Qt.Key_Alt)
+            return
+        keyboard()
+        if (event.isAutoRepeat && ![Qt.Key_Up, Qt.Key_Down].includes(event.key)) {
+            event.accepted = true
+            return
+        }
         switch (event.key) {
         case Qt.Key_Down: move(1); break
         case Qt.Key_Up: move(-1); break
@@ -235,9 +287,10 @@ Item {
         case Qt.Key_Return:
         case Qt.Key_Enter:
         case Qt.Key_Space:
-            if (currentIndex >= 0) {
+            if (pinFocused)
+                togglePin(currentIndex)
+            else if (currentIndex >= 0)
                 trigger(currentIndex, true)
-            }
             break
         case Qt.Key_Menu:
             closeAllRequested()
@@ -312,15 +365,29 @@ Item {
             width: panel.width
 
             Repeater {
-                model: panel.visibleEntries
+                // Keep the command in JS. A QVariantList model would
+                // eagerly read and freeze live labels and enabled states.
+                model: panel.visibleEntries.map((_, i) => i)
 
                 delegate: Item {
                     id: row
-                    required property var modelData
                     required property int index
-                    readonly property var entry: modelData
+                    readonly property var entry: panel.visibleEntries[index] || ({})
                     readonly property bool isCurrent: panel.currentIndex === index
                     readonly property bool usable: entry.enabled !== false
+                    enabled: usable
+                    objectName: "menuRow:" + index
+                    Accessible.role: entry.separator ? Accessible.Separator : entry.header !== undefined
+                        ? Accessible.StaticText : entry.iconRow ? Accessible.Grouping : Accessible.MenuItem
+                    Accessible.name: panel.plainText(entry.header || panel.label(entry))
+                    Accessible.focusable: panel.selectable(entry)
+                    Accessible.focused: panel.activeFocus && isCurrent && !panel.pinFocused
+                    Accessible.selected: isCurrent
+                    Accessible.checkable: entry.checked !== undefined
+                    Accessible.checked: entry.checked === true
+                    Accessible.expandable: !!entry.children
+                    Accessible.expanded: panel.expandedIndex === index
+                    Accessible.onPressAction: if (visible && enabled && panel.visibleEntries[index] === entry) panel.trigger(index, true)
                     // Expressive: a checked entry sits in a tonal container.
                     readonly property bool selected: panel.expressive && entry.checked === true
                     readonly property color content: selected ? Theme.tertiaryContainerText : Theme.text
@@ -344,13 +411,18 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 4
                         Repeater {
-                            model: row.entry.iconRow || []
+                            model: (row.entry.iconRow || []).length
                             delegate: Item {
                                 id: iconButton
-                                required property var modelData
+                                required property int index
+                                readonly property var modelData: row.entry.iconRow?.[index] || ({})
                                 readonly property bool usable: modelData.enabled !== false
                                 width: 36
                                 height: 36
+                                enabled: usable
+                                Accessible.role: Accessible.MenuItem
+                                Accessible.name: panel.plainText(panel.label(modelData))
+                                Accessible.onPressAction: if (visible && enabled && row.entry.iconRow.includes(modelData)) panel.activated(row.index, index)
                                 Fill {
                                     anchors.fill: parent
                                     radius: panel.expressive ? width / 2 : Theme.radius
@@ -362,14 +434,14 @@ Item {
                                 Icon {
                                     anchors.centerIn: parent
                                     opacity: iconButton.usable ? 1 : 0.4
-                                    name: iconButton.modelData.icon
+                                    name: iconButton.modelData.icon || ""
                                 }
                                 MouseArea {
                                     id: iconMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     enabled: iconButton.usable
-                                    onClicked: panel.activated(iconButton.modelData, -1)
+                                    onClicked: panel.activated(row.index, iconButton.index)
                                 }
                             }
                         }
@@ -380,6 +452,7 @@ Item {
                         visible: row.entry.header !== undefined
                         x: 16
                         anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
                         text: row.entry.header || ""
                         color: Theme.textSecondary
                         font.pixelSize: Theme.fontCaption
@@ -455,7 +528,7 @@ Item {
                             // opened from the keyboard.
                             textFormat: panel.keyboardMode ? Text.StyledText : Text.PlainText
                             text: {
-                                const label = row.entry.liveText ? row.entry.liveText() : row.entry.text
+                                const label = panel.label(row.entry)
                                 return panel.keyboardMode ? panel.styledText(label) : panel.plainText(label)
                             }
                             color: row.usable ? row.content : Theme.textSecondary
@@ -466,6 +539,7 @@ Item {
                         Text {
                             id: shortcutText
                             anchors { right: parent.right; rightMargin: row.entry.children ? 36 : 16; verticalCenter: parent.verticalCenter }
+                            textFormat: Text.PlainText
                             text: row.entry.shortcut || ""
                             color: Theme.textSecondary
                             font.pixelSize: Theme.fontCaption
@@ -496,14 +570,28 @@ Item {
                         enabled: !row.entry.separator && row.entry.header === undefined && !row.entry.iconRow
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
-                        onEntered: {
+                        onEntered: if (!panel.hoverSuppressed) selectRow()
+                        onPositionChanged: mouse => {
+                            // A new delegate under the still pointer can
+                            // also receive a synthetic position change.
+                            const pos = mapToItem(panel.parent, mouse.x, mouse.y)
+                            const moved = Math.abs(pos.x - panel.lastPointer.x) >= 1
+                                || Math.abs(pos.y - panel.lastPointer.y) >= 1
+                            panel.lastPointer = pos
+                            if (panel.hoverSuppressed && moved && containsMouse) {
+                                panel.hoverSuppressed = false
+                                selectRow()
+                            }
+                        }
+                        function selectRow() {
+                            panel.lastPointer = mapToItem(panel.parent, mouseX, mouseY)
                             panel.pointing = true
                             panel.currentIndex = row.usable ? row.index : -1
                             panel.pointing = false
                             panel.hovered(row.index, row.y + panel.padding - scroller.contentY)
                         }
                         onExited: {
-                            if (panel.currentIndex === row.index && !row.entry.children) {
+                            if (!panel.hoverSuppressed && panel.currentIndex === row.index && !row.entry.children) {
                                 panel.currentIndex = -1
                             }
                         }
@@ -512,16 +600,25 @@ Item {
                             // file); if it has none, it acts like the left one.
                             if (mouse.button === Qt.RightButton && row.entry.context) {
                                 const p = mapToItem(panel.parent, mouse.x, mouse.y)
-                                panel.contextRequested(row.entry, p.x, p.y)
+                                panel.contextRequested(row.index, p.x, p.y)
                                 return
                             }
                             panel.trigger(row.index, false)
                         }
                     }
 
-                    // The pin (jump list): shown on hover.
+                    // Tab switches between a jump list item and its pin.
                     Item {
-                        visible: !!row.entry.pin && (rowMouse.containsMouse || pinMouse.containsMouse)
+                        objectName: "menuPin:" + row.index
+                        visible: !!row.entry.pin && (row.isCurrent || rowMouse.containsMouse || pinMouse.containsMouse)
+                        enabled: row.usable
+                        Accessible.role: Accessible.Button
+                        Accessible.name: panel.plainText(row.entry.pin?.label) + " " + panel.plainText(panel.label(row.entry))
+                        Accessible.focused: panel.activeFocus && row.isCurrent && panel.pinFocused
+                        Accessible.checkable: true
+                        Accessible.checked: row.entry.pin?.pinned === true
+                        Accessible.onPressAction: if (visible && enabled && panel.visibleEntries[row.index] === row.entry) panel.togglePin(row.index)
+                        FocusRing { visible: row.isCurrent && panel.pinFocused }
                         anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
                         width: 28
                         height: 28
@@ -563,10 +660,7 @@ Item {
                             id: pinMouse
                             anchors.fill: parent
                             hoverEnabled: true
-                            onClicked: {
-                                row.entry.pin.toggle()
-                                panel.pinToggled()
-                            }
+                            onClicked: panel.togglePin(row.index)
                         }
                     }
                 }

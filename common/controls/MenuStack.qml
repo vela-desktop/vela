@@ -18,6 +18,15 @@ Item {
 
     // The panels' background (MenuPanel.fill).
     property color fill: Theme.popup
+    property var hiddenEntries: []
+    Connections {
+        target: inputScope.route
+        enabled: inputScope.current
+        function onTabRequested(forward) {
+            if (root.panels.length)
+                root.panels[root.panels.length - 1].tab(forward)
+        }
+    }
     property var panels: [] // from the menu to its submenus
     property var options: ({})
     // A submenu to open (or close) when the mouse rests.
@@ -33,7 +42,7 @@ Item {
 
     Component {
         id: panelComponent
-        MenuPanel { fill: root.fill }
+        MenuPanel { fill: root.fill; hiddenEntries: root.hiddenEntries }
     }
 
     function open(entries, x, y, opts) {
@@ -41,7 +50,7 @@ Item {
         closeAll(false, true)
         // Every entry hidden in Settings: no menu, and nothing taking the
         // next click.
-        if (MenuFilter.visible(entries, Style.hiddenMenuEntries).length === 0) {
+        if (MenuFilter.visible(entries, root.hiddenEntries).length === 0) {
             closeAll(false)
             if (request.onClosed) {
                 request.onClosed()
@@ -62,21 +71,40 @@ Item {
 
     function openLevel(level, entries, properties, selectFirst) {
         closeFrom(level)
-        const panel = panelComponent.createObject(root, Object.assign({ entries: entries, level: level }, properties))
-        panel.activated.connect(entry => {
+        // Passing the array in the creation map converts it to a
+        // QVariantList, freezing JS getters before the first binding.
+        const panel = panelComponent.createObject(root, Object.assign({
+            level: level, initialEntries: () => entries
+        }, properties))
+        panel.keyboardInput.connect(() => {
+            pending = null
+            hoverTimer.stop()
+        })
+        panel.activated.connect((index, button) => {
+            const row = panel.visibleEntries[index]
+            const entry = button < 0 ? row : row?.iconRow?.[button]
+            if (!root.visible || root.panels[level] !== panel || !entry || entry.enabled === false)
+                return
             root.closeAll(true)
             if (entry.action) {
-                Qt.callLater(entry.action) // with the menu closed: the action may open windows
+                // A separate closure per acceptance. Qt.callLater would
+                // otherwise coalesce two invocations of the same function.
+                Qt.callLater(() => {
+                    if (entry.enabled !== false)
+                        entry.action()
+                })
             }
         })
         panel.hovered.connect((index, rowY) => root.onHovered(panel, index, rowY))
         panel.submenuRequested.connect((index, rowY, keyboard) => root.openSubmenu(panel, index, rowY, keyboard))
-        panel.contextRequested.connect((entry, px, py) => {
-            if (MenuFilter.visible(entry.context, Style.hiddenMenuEntries).length === 0) {
+        panel.contextRequested.connect((index, px, py) => {
+            const entry = panel.visibleEntries[index]
+            if (!entry || !panel.selectable(entry) || MenuFilter.visible(entry.context, root.hiddenEntries).length === 0) {
                 return
             }
             root.openLevel(panel.level + 1, entry.context, {
-                anchorX: px, anchorY: py, keyboardMode: panel.keyboardMode
+                anchorX: px, anchorY: py, keyboardMode: panel.keyboardMode,
+                parentIndex: index, parentCommand: MenuFilter.identity(entry), contextLevel: true
             }, false)
         })
         panel.backRequested.connect(() => {
@@ -121,12 +149,24 @@ Item {
             }
             return
         }
-        if (pending && pending.panel === panel) {
+        if (pending && pending.panel.level >= panel.level) {
+            hoverTimer.stop()
             pending = null
         }
-        if (panels.length > panel.level + 1) {
-            closeFrom(panel.level + 1)
-            panel.forceActiveFocus()
+        const child = panels[panel.level + 1]
+        if (child) {
+            const index = MenuFilter.uniqueIndex(panel.visibleEntries, child.parentCommand)
+            const parentEntry = panel.visibleEntries[index]
+            const entries = child.contextLevel ? parentEntry?.context : parentEntry?.children
+            if (entries && panel.selectable(parentEntry)) {
+                panel.currentIndex = index
+                panel.expandedIndex = index
+                child.parentIndex = index
+                child.entries = entries
+            } else {
+                closeFrom(panel.level + 1)
+                panel.forceActiveFocus()
+            }
         }
     }
 
@@ -140,13 +180,18 @@ Item {
         if (child && child.parentIndex === index) {
             return // already open
         }
-        const panel = openLevel(parentPanel.level + 1, parentPanel.visibleEntries[index].children, {
-            anchorX: parentPanel.x + parentPanel.width - 4,
-            altX: parentPanel.x + 4,
-            anchorY: parentPanel.y + rowY - 4,
-            keyboardMode: parentPanel.keyboardMode
+        const entry = parentPanel.visibleEntries[index]
+        if (panels[parentPanel.level] !== parentPanel || !parentPanel.selectable(entry) || !entry.children)
+            return
+        const panel = openLevel(parentPanel.level + 1, entry.children, {
+            parentIndex: index, keyboardMode: parentPanel.keyboardMode,
+            anchorX: Qt.binding(() => parentPanel.x + parentPanel.width - 4),
+            altX: Qt.binding(() => parentPanel.x + 4),
+            anchorY: parentPanel.y + rowY - 4
         }, keyboard)
-        panel.parentIndex = index
+        panel.anchorY = Qt.binding(() => parentPanel.y + parentPanel.visibleRowY(panel.parentIndex) - 4)
+        panel.parentCommand = MenuFilter.identity(parentPanel.visibleEntries[index])
+        parentPanel.expandedIndex = index
         parentPanel.currentIndex = index
     }
 
@@ -154,6 +199,8 @@ Item {
     // entries diagonally to reach them doesn't close them.
     function onHovered(panel, index, rowY) {
         const entry = panel.visibleEntries[index]
+        if (!entry || panels[panel.level] !== panel)
+            return
         const child = panels[panel.level + 1]
         if (child && child.parentIndex === index) {
             pending = null
@@ -195,23 +242,30 @@ Item {
 
     function closeFrom(level) {
         while (panels.length > level) {
-            panels.pop().destroy()
+            const removed = panels.pop()
+            removed.visible = false
+            removed.destroy()
         }
+        if (level && panels.length === level)
+            panels[level - 1].expandedIndex = -1
         updateAreas()
     }
 
     function closeAll(notify, reopening) {
         const wasOpen = visible
+        hoverTimer.stop()
         pending = null
         closeFrom(0)
         if (reopening) {
             return // another menu takes this one's place at once
         }
+        const completed = options
+        options = {}
         visible = false
         inputScope.leave()
         closed()
-        if (wasOpen && notify && options.onClosed) {
-            options.onClosed()
+        if (wasOpen && notify && completed.onClosed) {
+            completed.onClosed()
         }
     }
 

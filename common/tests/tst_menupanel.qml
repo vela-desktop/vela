@@ -103,13 +103,13 @@ Item {
         }
 
         function test_the_selection_follows_its_entry_when_the_rows_change() {
-            const panel = make({ entries: [{ key: "a", text: "View" }, { key: "b", text: "Sort by" }, { key: "c", text: "Refresh" }] })
+            const panel = make({ entries: [{ commandId: "a", text: "View" }, { commandId: "b", text: "Sort by" }, { commandId: "c", text: "Refresh" }] })
             const changed = signalSpy.createObject(root, { target: panel, signalName: "layoutChanged" })
             panel.currentIndex = 1
-            panel.entries = [{ key: "b", text: "Sort by" }, { key: "c", text: "Refresh" }]
+            panel.entries = [{ commandId: "b", text: "Sort by" }, { commandId: "c", text: "Refresh" }]
             compare(panel.currentIndex, 0, "still on Sort by")
             compare(changed.count, 1)
-            panel.entries = [{ key: "c", text: "Refresh" }]
+            panel.entries = [{ commandId: "c", text: "Refresh" }]
             compare(panel.currentIndex, -1, "Sort by gone: no selection, not Refresh")
             keyClick(Qt.Key_Right) // nothing selected: no submenu, no error
         }

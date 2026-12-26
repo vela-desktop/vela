@@ -422,11 +422,13 @@ Window {
         }
         if (id !== "") {
             const fileEntry = (file, pinned) => ({
+                commandId: "file:" + file.url,
                 key: pinned ? "taskbar.pinned" : "taskbar.recent",
                 text: file.name.replace(/&/g, "&&"),
                 icon: file.icon,
                 action: opens(() => Apps.launchWithFile(id, file.url)),
-                pin: { pinned: pinned, toggle: () => Jumps.setPinned(id, file.url, !pinned) },
+                pin: { pinned: pinned, get label() { return pinned ? qsTr("&Remove from this list") : qsTr("&Pin to this list") },
+                       toggle: () => Jumps.setPinned(id, file.url, !pinned) },
                 context: [
                     { text: qsTr("&Open"), icon: iconName, action: opens(() => Apps.launchWithFile(id, file.url)) },
                     pinned
@@ -448,7 +450,7 @@ Window {
             const actions = Apps.actions(id)
             if (actions.length > 0) {
                 entries.push({ key: "taskbar.tasks", header: qsTr("Tasks") })
-                actions.forEach(a => entries.push({ key: "taskbar.tasks", text: a.name.replace(/&/g, "&&"), icon: a.icon, action: opens(() => Apps.launchAction(id, a.id)) }))
+                actions.forEach(a => entries.push({ commandId: "action:" + a.id, key: "taskbar.tasks", text: a.name.replace(/&/g, "&&"), icon: a.icon, action: opens(() => Apps.launchAction(id, a.id)) }))
             }
             if (entries.length > 0) {
                 entries.push({ separator: true })

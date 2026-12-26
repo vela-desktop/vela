@@ -4,6 +4,7 @@
 import QtQuick
 import QtTest
 import Vela.Controls
+import Vela.Test 1.0
 
 // A menu with its submenus (MenuStack.qml), as the shell's window and Files
 // host it: what opens and closes, when the host hears of it, and that nothing
@@ -33,6 +34,7 @@ Item {
 
         function init() {
             stack.closeAll(false)
+            stack.hiddenEntries = []
             mouseMove(root, 790, 490)
             ran = []
             onClosed = 0
@@ -177,6 +179,142 @@ Item {
             compare(closed.count, 1)
             mouseClick(root, 700, 400)
             compare(below.clicks, 1)
+        }
+
+        function file(path) {
+            return { commandId: path, key: "taskbar.pinned", text: "report.pdf", action: () => run(path) }
+        }
+
+        function test_same_label_and_visibility_key_data() {
+            return [{ tag: "hide" }, { tag: "reorder" }, { tag: "remove" }, { tag: "ambiguous" }]
+        }
+
+        function test_same_label_and_visibility_key(data) {
+            open([{ key: "other", text: "First" }, file("A/report.pdf"), file("B/report.pdf")], { keyboard: true })
+            const panel = stack.panels[0]
+            keyClick(Qt.Key_End)
+            compare(panel.currentIndex, 2)
+            stack.hiddenEntries = ["other"]
+            compare(panel.currentIndex, 1)
+            if (data.tag === "reorder")
+                panel.entries = [file("B/report.pdf"), file("A/report.pdf")]
+            else if (data.tag === "remove")
+                panel.entries = [file("A/report.pdf")]
+            else if (data.tag === "ambiguous")
+                panel.entries = [file("B/report.pdf"), file("B/report.pdf")]
+            if (data.tag === "ambiguous" || data.tag === "remove") {
+                compare(panel.currentIndex, -1)
+                keyClick(Qt.Key_Return)
+                wait(20)
+                compare(ran, [])
+                verify(stack.isOpen)
+            } else {
+                compare(panel.currentIndex, data.tag === "reorder" ? 0 : 1)
+                keyClick(Qt.Key_Return)
+                tryCompare(this, "ran", ["B/report.pdf"])
+                compare(onClosed, 1)
+            }
+        }
+
+        function test_arrows_after_pointer_or_touch_data() {
+            return [{ tag: "hover" }, { tag: "tap" }]
+        }
+
+        function test_arrows_after_pointer_or_touch(data) {
+            open([{ iconRow: [entry("Cut"), entry("Copy")] },
+                  { text: "Open with", children: [entry("App")] }])
+            const panel = stack.panels[0]
+            if (data.tag === "hover") {
+                hover(0, 1)
+                verify(stack.pending)
+                keyClick(Qt.Key_Up)
+            } else {
+                // Touch menus have no hover and start without a selection.
+                keyClick(Qt.Key_Down)
+                keyClick(Qt.Key_Down)
+            }
+            compare(panel.currentIndex, 1)
+            compare(panel.visibleEntries[panel.currentIndex].text, "Copy")
+            wait(500)
+            compare(stack.panels.length, 1)
+            compare(panel.currentIndex, 1)
+            keyClick(Qt.Key_Return)
+            tryCompare(this, "ran", ["Copy"])
+        }
+
+        function test_rebuild_keeps_the_same_submenu_and_cancels_stale_hover() {
+            const item = () => ({ commandId: "folder", text: "Folder", children: [file("A"), file("B")] })
+            open([{ key: "unrelated", text: "Extra" }, item()], { keyboard: true })
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Down)
+            stack.hiddenEntries = ["unrelated"]
+            compare(stack.panels.length, 2)
+            compare(stack.panels[0].currentIndex, 0)
+            compare(stack.panels[1].currentIndex, 1)
+            stack.panels[0].entries = [item(), entry("Extra")]
+            compare(stack.panels.length, 2)
+            compare(stack.panels[1].currentIndex, 1)
+            keyClick(Qt.Key_Return)
+            tryCompare(this, "ran", ["B"])
+
+            open([{ key: "old", text: "Old", children: [entry("A")] },
+                  { key: "new", text: "New", children: [entry("B")] }])
+            hover(0, 0)
+            verify(stack.pending)
+            stack.hiddenEntries = ["old"]
+            verify(!stack.pending, "old hover queued")
+            wait(70)
+            verify(!stack.pending, "new hover queued")
+            wait(500)
+            compare(stack.panels.length, 1)
+            stack.hiddenEntries = ["new", "old"]
+            verify(!stack.isOpen)
+            compare(stack.areas, [])
+        }
+
+        function test_tab_and_accessible_actions_reach_the_pin() {
+            const pinned = file("B")
+            pinned.pin = { pinned: true, label: "&Unpin", toggle: () => run("unpin") }
+            open([pinned, { text: "Disabled", enabled: false, action: () => run("bad") }], { keyboard: true })
+            const panel = stack.panels[0]
+            const pin = findChild(panel, "menuPin:0")
+            const row = findChild(panel, "menuRow:0")
+            const disabled = findChild(panel, "menuRow:1")
+            verify(AccessibleProbe.state(disabled).disabled)
+            verify(AccessibleProbe.state(row).selected)
+            keyClick(Qt.Key_Tab)
+            verify(panel.pinFocused)
+            compare(AccessibleProbe.state(pin).name, "Unpin report.pdf")
+            verify(AccessibleProbe.state(pin).checked)
+            keyClick(Qt.Key_Space)
+            compare(ran, ["unpin"])
+            verify(pin.visible && pin.enabled)
+            verify(panel.visibleEntries[0] === row.entry, "initial entry")
+            verify(AccessibleProbe.press(pin))
+            tryCompare(this, "ran", ["unpin", "unpin"])
+            verify(AccessibleProbe.press(row))
+            tryCompare(this, "ran", ["unpin", "unpin", "B"])
+            verify(!stack.isOpen)
+        }
+
+        function test_repeated_delivery_and_late_disable() {
+            let ready = true
+            const item = { text: "Open", get enabled() { return ready }, action: () => run("Open") }
+            open([item])
+            verify(stack.panels[0].entries[0] === item, "input converted")
+            verify(stack.panels[0].visibleEntries[0] === item, "filter converted")
+            stack.panels[0].trigger(0, false)
+            ready = false
+            verify(!item.enabled, "closure")
+            wait(20)
+            compare(ran, [])
+            ready = true
+            for (let i = 0; i < 2; ++i) {
+                open([item])
+                stack.panels[0].trigger(0, false)
+            }
+            tryCompare(this, "ran", ["Open", "Open"])
         }
 
         function test_changed_rows_close_the_submenu() {
