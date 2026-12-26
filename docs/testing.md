@@ -101,6 +101,55 @@ Files and shell tests:
 ctest --test-dir build -R 'files-copies|shell-' --output-on-failure
 ```
 
+### Delayed file commands in 0.3
+
+The [transfer suite](../explorer/tests/transfers.cpp) uses disposable
+paths and controlled pauses around publication and cleanup. Use a
+temporary folder on a different filesystem from `/dev/shm` for the
+cross-device cases. Check the skipped count as well as CTest's status.
+[View tests](../explorer/tests/tst_conflicts.qml) exercise selection
+changes with real menus and editors. The [desktop tests](../shell/tests/desktopclipboard.cpp)
+cover selection retirement, the shortcut wizard and Undo.
+
+- `archivePublishedOnce` and `archiveStageChanged` cover jobs that
+  wait in the queue, a competing save, a renamed private directory and
+  cancellation. Compression writes through a descriptor. Extraction uses
+  a private working directory. Publication claims a free name on the
+  chosen mount. A failed or interrupted job never authorizes deleting a
+  public name. Source checks cover the selected roots before starting
+  the child and before publication. Files does not take a consistent
+  snapshot of a tree being edited during compression.
+- `desktopCompression` checks the `--vela-transfer` handoff to Files.
+  ZIP, TAR and 7z carry source and identity pairs. The desktop receives
+  the published name and its keys only after the archive is complete.
+  Older paste and drop requests still parse. A newer shell can also
+  specify `--folder=` before the path delimiter to reject a changed
+  destination. An older client can reject a newer operation. Undo for
+  a path-only reply stays in the original Files window.
+- `queuedBinCommand` and `restorePublication` replace both the payload
+  and its record, including between worker queues. The separate record
+  read only accepts a regular file up to 64 KiB. A malformed record
+  still has an identity for permanent deletion. An unrelated record
+  must survive. If cleanup fails after a move, report the actual name.
+- `shortcutOwnership` replaces the first new link before the last link
+  is ready and before the initiating view receives its result.
+  A selected name is literal, including trailing whitespace. Only the
+  interactive wizard parses user input as a path or URL.
+
+A selection is an approval of the listed top-level entries. Permanent
+removal inventories the selected trees in a worker. It refuses to cross
+a mount, follows no symlinks and reports partial results on cancellation.
+Check [the confirmation cases](ui-toolkit.md#confirming-a-permanent-deletion).
+Recovery lists surviving staging directories. A hard interruption can
+leave children in separate levels of a staged tree. There is no automatic
+purge. A process with the same user ID can still enter private storage or
+write through a previously opened descriptor. The tests cover process
+interruption and competing filesystem operations on local mounts.
+They do not establish power-loss recovery or behavior on every network
+filesystem.
+
+### Copy and move publication
+
 For replacements between different item types, Explorer stages the complete copy
 and exchanges it with the destination using Linux `renameat2(RENAME_EXCHANGE)`.
 If the exchange fails (including unsupported kernels/filesystems), the old

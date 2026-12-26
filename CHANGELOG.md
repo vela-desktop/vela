@@ -10,6 +10,16 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Menus in File Explorer and the shell keep the chosen item when labels
+  change or entries move. Dialogs keep keyboard focus as text wraps.
+  File Explorer and Settings share navigation, breadcrumbs and preference
+  controls with the rest of Vela. Both existing looks remain available.
+
+- Compressing files on the desktop now opens a Files progress window.
+  Canceling leaves an unrelated save alone. Undo uses the completed
+  archive's actual name. A restore that keeps its Recycle Bin record
+  tells you where the file went.
+
 - File Explorer checks the selected items again before permanently deleting
   them. It reports each outcome and offers to review files left behind by
   interrupted deletions. Emptying the Recycle Bin from Files or the desktop

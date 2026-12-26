@@ -96,7 +96,7 @@ rotation/scaling and gestures, touch-only unlock and password entry,
 IME/Xwayland interoperability; no regressions for existing desktop
 input, compositor or GPU behavior.
 
-The **[Vela UI Toolkit](ui-toolkit.md)** is proposed for 0.3. A developer
+The **[Vela UI Toolkit](ui-toolkit.md)** targets 0.3. A developer
 should be able to build a complete Vela application in Qt Quick using
 the same components as the desktop. A change to a shared control should
 reach the shell and applications together, including keyboard navigation,
@@ -140,7 +140,7 @@ taskbar layouts such as uncombined buttons, system sounds, font and regional
 settings, and printing/scanning integration. Which of these belongs in 0.4
 is provisional.
 
-Use the [toolkit proposed for 0.3](ui-toolkit.md) to develop the new
+Use the [0.3 toolkit](ui-toolkit.md) to develop the new
 default look. Explore typography, icons, layouts, materials and motion in
 the gallery, then apply them across the desktop. Compare the compositor's
 decorations with the shell and applications on the same display. Preserve
@@ -205,7 +205,7 @@ own design, cost/maintenance analysis and definition of done.
 | **Touch, pen and tablet mode** | [Touch and pen](https://github.com/vela-desktop/vela/blob/1d298d4f3e92425f35151241875efe30e56eb75b/docs/touch.md#11-steps) | [#94](https://github.com/vela-desktop/vela/pull/94) | step 1 with tests in the open PR, hardware checks and steps 2 and 3 pending | 0.3 proposed |
 | **On-screen keyboard** | [#95](https://github.com/vela-desktop/vela/pull/95) | #95 (design) | design open, code pending | 0.3 proposed |
 | **Experimental HDR** (renderer S7) | [renderer §11](renderer.md#11-stages) | — | not implemented | 0.3 candidate |
-| **Vela UI Toolkit** | [Toolkit proposal](ui-toolkit.md) | [#440](https://github.com/vela-desktop/vela/pull/440) | shared controls and menu stack in use, full application toolkit and migrations proposed | 0.3 proposed |
+| **Vela UI Toolkit** | [Toolkit guide](ui-toolkit.md) | [#440](https://github.com/vela-desktop/vela/pull/440) | application toolkit, gallery, reference app and desktop migrations in review | 0.3 |
 | **Benchmark suite** | in PR | [#109](https://github.com/vela-desktop/vela/pull/109) | P0–P2 merged ([#353](https://github.com/vela-desktop/vela/pull/353), [#355](https://github.com/vela-desktop/vela/pull/355), [#358](https://github.com/vela-desktop/vela/pull/358)); further stages ongoing | 0.3 / unassigned |
 
 ## Next — Not yet assigned to a release

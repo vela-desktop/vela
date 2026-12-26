@@ -767,10 +767,23 @@ The renderer design is documented in detail in [renderer.md](renderer.md).
 
 ## Controls
 
+For a standalone build, start with the [toolkit guide](ui-toolkit.md#building-a-vela-application).
+The [gallery](ui-toolkit.md#build-a-developer-gallery) provides interactive
+examples and can [print resolved role values](ui-toolkit.md#tokens-and-theme-resolution)
+without opening a window. The [journal](ui-toolkit.md#the-reference-application)
+uses two windows and a deterministic list model. Both are uninstalled
+development targets.
+
 Vela's Qt Quick interfaces share one module, `Vela.Controls` (`common/controls`): `Theme` (colors, radii, shadows, durations) and the pieces more than one program uses. Their behavior is Qt's (Qt Quick Templates: input, keyboard, focus, accessibility); their look and their timing are Vela's ([visual coherence](visual-coherence.md#68-controls-qt-behaves-vela-looks-d12)).
 
 | Piece | What it is |
 |---|---|
+| `AppWindow`, `PageLayout`, `PageMessage` | A window with local input routing and effect readiness, page slots and a loading, empty or retry state |
+| `RoleText`, `ReplyField` | Text with a semantic size and weight, and a fresh editor for each service question |
+| `NavigationPane`, `NavigationRow`, `LocationHistory`, `Breadcrumbs` | Keyed focus, keyboard navigation, back and forward history and a trail that fits the available width |
+| `Command`, `CommandLayout`, `CommandStrip`, `ToolButton` | One action with a stable key, toolbar placement and overflow |
+| `OverlayScope`, `MenuStack`, `Dialog` | Ordered input ownership, hierarchical menus and modal focus return |
+| `PreferenceSwitch` | Shared activation for an entire row or a compact quick setting |
 | `Fill` | A background whose color, chosen by the control from its state, fades in `Theme.fast` |
 | `Icon`, `Chevron`, `FocusRing`, `Eased`, `ColorFade` | What controls are made of: a theme icon at its size, the ">" and "v" arrows, the keyboard focus ring, a number and a color animated on Vela's curve |
 | `Spatial` | A position, a size or a corner animated on Material's spatial curve of a `speed` (`fast`, `default`) under `motion-variant=expressive`, and like `Eased` in `rest` otherwise ([§6.4](visual-coherence.md#64-one-duration-scale-written-twice-and-checked-d10)); never for colors, opacity or exits |
