@@ -3710,6 +3710,30 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
         <translation>menu start tutte le app lettera alfabeto filtro rotella scorrimento tastiera</translation>
     </message>
+    <message>
+        <source>Touchscreen</source>
+        <translation>Touchscreen</translation>
+    </message>
+    <message>
+        <source>Touch</source>
+        <translation>Tocco</translation>
+    </message>
+    <message>
+        <source>touch screen pen display monitor input</source>
+        <translation>tocco schermo tattile penna monitor input</translation>
+    </message>
+    <message>
+        <source>Touchscreen gestures</source>
+        <translation>Gesti sul touchscreen</translation>
+    </message>
+    <message>
+        <source>swipe edges fullscreen three fingers four fingers</source>
+        <translation>scorrimento bordi schermo intero tre dita quattro dita</translation>
+    </message>
+    <message>
+        <source>touchscreen press and hold double tap time tolerance indicator</source>
+        <translation>touchscreen pressione prolungata tieni premuto doppio tocco durata tolleranza indicatore</translation>
+    </message>
 </context>
 <context>
     <name>SoundDevicePage</name>
@@ -4991,6 +5015,94 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     </message>
 </context>
 <context>
+    <name>TouchLink</name>
+    <message>
+        <source>Touch</source>
+        <translation>Tocco</translation>
+    </message>
+    <message>
+        <source>Touchscreen</source>
+        <translation>Touchscreen</translation>
+    </message>
+    <message>
+        <source>Press and hold, double tap, touch indicator</source>
+        <translation>Pressione prolungata, doppio tocco, indicatore di tocco</translation>
+    </message>
+    <message>
+        <source>Touchscreen and pen input, display, gestures</source>
+        <translation>Touchscreen e penna, schermo, gesti</translation>
+    </message>
+</context>
+<context>
+    <name>TouchOptions</name>
+    <message>
+        <source>No touchscreen</source>
+        <translation>Nessun touchscreen</translation>
+    </message>
+    <message>
+        <source>Connect a touchscreen to change these settings.</source>
+        <translation>Collega un touchscreen per modificare queste impostazioni.</translation>
+    </message>
+</context>
+<context>
+    <name>TouchOutputChoice</name>
+    <message>
+        <source>Not set</source>
+        <translation>Non impostato</translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation>%1 (%2)</translation>
+    </message>
+    <message>
+        <source>%1 (not available)</source>
+        <translation>%1 (non disponibile)</translation>
+    </message>
+</context>
+<context>
+    <name>TouchPage</name>
+    <message>
+        <source>Press and hold for a right-click</source>
+        <translation>Tieni premuto per il clic destro</translation>
+    </message>
+    <message>
+        <source>Lift your finger to open the menu.</source>
+        <translation>Solleva il dito per aprire il menu.</translation>
+    </message>
+    <message>
+        <source>Press and hold time</source>
+        <translation>Durata della pressione prolungata</translation>
+    </message>
+    <message>
+        <source>%1 ms</source>
+        <translation>%1 ms</translation>
+    </message>
+    <message>
+        <source>Double tap time</source>
+        <translation>Tempo per il doppio tocco</translation>
+    </message>
+    <message>
+        <source>Touch tolerance</source>
+        <translation>Tolleranza del tocco</translation>
+    </message>
+    <message>
+        <source>Move up to %1 px while tapping or holding.</source>
+        <translation>Puoi muovere il dito fino a %1 px mentre tocchi o tieni premuto.</translation>
+    </message>
+    <message>
+        <source>Show where I touch the screen</source>
+        <translation>Mostra dove tocco lo schermo</translation>
+    </message>
+    <message>
+        <source>A circle follows each finger while the screen is unlocked.</source>
+        <translation>Un cerchio segue ogni dito quando lo schermo è sbloccato.</translation>
+    </message>
+    <message>
+        <source>Related settings</source>
+        <translation>Impostazioni correlate</translation>
+    </message>
+</context>
+<context>
     <name>TouchpadPage</name>
     <message>
         <source>Switch apps and show the desktop</source>
@@ -5067,6 +5179,121 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Four-finger gestures</source>
         <translation>Gesti con quattro dita</translation>
+    </message>
+</context>
+<context>
+    <name>TouchscreenPage</name>
+    <message>
+        <source>Notification center</source>
+        <translation>Centro notifiche</translation>
+    </message>
+    <message>
+        <source>Quick settings</source>
+        <translation>Impostazioni rapide</translation>
+    </message>
+    <message>
+        <source>Task view</source>
+        <translation>Visualizzazione attività</translation>
+    </message>
+    <message>
+        <source>Start</source>
+        <translation>Start</translation>
+    </message>
+    <message>
+        <source>Show the desktop</source>
+        <translation>Mostra il desktop</translation>
+    </message>
+    <message>
+        <source>Nothing</source>
+        <translation>Niente</translation>
+    </message>
+    <message>
+        <source>Switch apps</source>
+        <translation>Cambia app</translation>
+    </message>
+    <message>
+        <source>Switch desktops</source>
+        <translation>Cambia desktop</translation>
+    </message>
+    <message>
+        <source>On-screen keyboard (unavailable)</source>
+        <translation>Tastiera su schermo (non disponibile)</translation>
+    </message>
+    <message>
+        <source>Touchscreen and pen input</source>
+        <translation>Touchscreen e penna</translation>
+    </message>
+    <message>
+        <source>If you turn this off, use a mouse or keyboard to turn it back on.</source>
+        <translation>Se disattivi questa opzione, per riattivarla dovrai usare un mouse o una tastiera.</translation>
+    </message>
+    <message>
+        <source>Touch display</source>
+        <translation>Schermo associato</translation>
+    </message>
+    <message>
+        <source>Choose a display to use external touchscreens and pens when several displays are connected.</source>
+        <translation>Se usi più schermi, scegli quello da associare a touchscreen e penne esterni.</translation>
+    </message>
+    <message>
+        <source>Swipe in from an edge</source>
+        <translation>Scorri da un bordo verso l’interno</translation>
+    </message>
+    <message>
+        <source>Right edge</source>
+        <translation>Bordo destro</translation>
+    </message>
+    <message>
+        <source>Left edge</source>
+        <translation>Bordo sinistro</translation>
+    </message>
+    <message>
+        <source>Bottom edge</source>
+        <translation>Bordo inferiore</translation>
+    </message>
+    <message>
+        <source>Top edge</source>
+        <translation>Bordo superiore</translation>
+    </message>
+    <message>
+        <source>In full screen</source>
+        <translation>A schermo intero</translation>
+    </message>
+    <message>
+        <source>With two swipes, the first shows a tab. Swipe from the tab to open the panel.</source>
+        <translation>Con due scorrimenti, il primo mostra una linguetta. Scorri dalla linguetta per aprire il pannello.</translation>
+    </message>
+    <message>
+        <source>Swipe twice</source>
+        <translation>Scorri due volte</translation>
+    </message>
+    <message>
+        <source>Swipe once</source>
+        <translation>Scorri una volta</translation>
+    </message>
+    <message>
+        <source>Ignore edge swipes</source>
+        <translation>Ignora i gesti dai bordi</translation>
+    </message>
+    <message>
+        <source>Gestures</source>
+        <translation>Gesti</translation>
+    </message>
+    <message>
+        <source>Three-finger gestures</source>
+        <translation>Gesti con tre dita</translation>
+    </message>
+    <message>
+        <source>Swipe sideways to switch, up for Task view or down for the desktop.</source>
+        <translation>Scorri di lato per cambiare, in alto per Visualizzazione attività o in basso per il desktop.</translation>
+    </message>
+    <message>
+        <source>Four-finger gestures</source>
+        <translation>Gesti con quattro dita</translation>
+    </message>
+    <message>
+        <source>Related settings</source>
+        <translation>Impostazioni correlate</translation>
     </message>
 </context>
 <context>

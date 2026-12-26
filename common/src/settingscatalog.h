@@ -26,6 +26,7 @@ struct Page {
     // Found by Start's search: false for pages that need something chosen
     // first (a sound device, an app in Default apps).
     bool searchable;
+    bool needsTouchscreen = false;
 };
 
 // Something to find: a page, or a setting on it.

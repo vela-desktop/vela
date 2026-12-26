@@ -214,6 +214,8 @@ qt_add_qml_module(vela-controls
         src/appearance.h
         src/backgroundeffects.cpp
         src/backgroundeffects.h
+        src/touchscreenwatch.cpp
+        src/touchscreenwatch.h
         src/breezeicons.h
         src/defaults.h
         src/iconprovider.h

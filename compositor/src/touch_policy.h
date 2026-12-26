@@ -27,33 +27,9 @@ struct vela_config;
 #define VELA_TOUCH_RING_DELAY_MS 150 // a tap is over before the ring shows
 #define VELA_TOUCH_RING_SIZE 56 // logical pixels across, larger than a fingertip
 
-enum vela_touch_edge {
-    VELA_EDGE_RIGHT,
-    VELA_EDGE_LEFT,
-    VELA_EDGE_BOTTOM,
-    VELA_EDGE_TOP,
-    VELA_EDGE_COUNT,
-};
-
-enum vela_edge_action {
-    VELA_EDGE_OFF,
-    VELA_EDGE_NOTIFICATIONS,
-    VELA_EDGE_QUICK_SETTINGS,
-    VELA_EDGE_TASK_VIEW,
-    VELA_EDGE_START,
-    VELA_EDGE_DESKTOP,
-    VELA_EDGE_KEYBOARD, // reserved until the on-screen keyboard exists
-};
-
-enum vela_edge_fullscreen {
-    VELA_FULLSCREEN_TAB,
-    VELA_FULLSCREEN_DIRECT,
-    VELA_FULLSCREEN_OFF,
-};
-
 struct vela_touch_settings {
     bool enabled; // touchscreen=
-    char output[64]; // touchscreen-output=: a connector name, or empty
+    char output[VELA_TOUCH_OUTPUT_SIZE]; // touchscreen-output=: a connector name, or empty
     bool hold; // touch-hold=
     uint32_t hold_ms; // touch-hold-time=
     uint32_t double_tap_ms; // touch-double-tap-time=

@@ -1957,6 +1957,107 @@ private slots:
         QCOMPARE(prefs.keyboardLayouts().size(), 4);
     }
 
+    void touchscreenDefaultsAndLimits()
+    {
+        const auto path = QStringLiteral("config/vela/vela.conf");
+        QVERIFY(writeFile(path,
+            "touchscreen=\ntouch-hold=\ntouchscreen-edge-right=typo\n"
+            "touchscreen-edge-left=typo\ntouchscreen-edge-bottom=typo\n"
+            "touchscreen-edge-top=typo\ntouchscreen-edge-fullscreen=typo\n"
+            "touchscreen-three-fingers=typo\ntouchscreen-four-fingers=typo\n"));
+        Preferences prefs;
+        QVERIFY(prefs.touchscreen());
+        QVERIFY(prefs.touchscreenOutput().isEmpty());
+        QVERIFY(prefs.touchHold());
+        QCOMPARE(prefs.touchHoldTime(), 500);
+        QCOMPARE(prefs.touchDoubleTapTime(), 500);
+        QCOMPARE(prefs.touchTolerance(), 8);
+        QVERIFY(!prefs.touchIndicator());
+        const QVariantMap defaults {
+            { QStringLiteral("touchscreen-edge-right"), QStringLiteral("notifications") },
+            { QStringLiteral("touchscreen-edge-left"), QStringLiteral("task-view") },
+            { QStringLiteral("touchscreen-edge-bottom"), QStringLiteral("start") },
+            { QStringLiteral("touchscreen-edge-top"), QStringLiteral("no") },
+            { QStringLiteral("touchscreen-edge-fullscreen"), QStringLiteral("tab") },
+            { QStringLiteral("touchscreen-three-fingers"), QStringLiteral("app") },
+            { QStringLiteral("touchscreen-four-fingers"), QStringLiteral("desktop") },
+        };
+        QCOMPARE(prefs.touchGestures(), defaults);
+        prefs.setTouchGesture(QStringLiteral("touchscreen-edge-left"), QStringLiteral("invalid"));
+        prefs.setTouchGesture(QStringLiteral("keyboard-layout"), QStringLiteral("no"));
+        prefs.setTouchscreenOutput(QStringLiteral("DP-1\ntouchscreen=no"));
+        QCOMPARE(prefs.touchGestures(), defaults);
+        QVERIFY(prefs.touchscreenOutput().isEmpty());
+        QVERIFY(writeFile(path,
+            "touch-hold-time=3\ntouch-double-tap-time=2100\ntouch-tolerance=12x\n"
+            "touchscreen-edge-top=keyboard\ntouchscreen-output="
+                + QByteArray(64, 'x') + '\n'));
+        prefs.reload();
+        QCOMPARE(prefs.touchHoldTime(), 300);
+        QCOMPARE(prefs.touchDoubleTapTime(), 1500);
+        QCOMPARE(prefs.touchTolerance(), 8);
+        QCOMPARE(
+            prefs.touchGestures().value(QStringLiteral("touchscreen-edge-top")).toString(), QStringLiteral("keyboard"));
+        QVERIFY(prefs.touchscreenOutput().isEmpty());
+    }
+
+    void touchscreenRoundTrip()
+    {
+        const auto path = QStringLiteral("config/vela/vela.conf");
+        QVERIFY(writeFile(path, "mouse-speed=12\ntouchpad-three-fingers=no\n"));
+        Preferences prefs;
+        prefs.setTouchscreen(false);
+        prefs.setTouchscreenOutput(QStringLiteral("DP-2"));
+        prefs.setTouchHold(false);
+        prefs.setTouchHoldTime(2500);
+        prefs.setTouchDoubleTapTime(1);
+        prefs.setTouchTolerance(36);
+        prefs.setTouchIndicator(true);
+        const QVariantMap actions {
+            { QStringLiteral("touchscreen-edge-right"), QStringLiteral("quick-settings") },
+            { QStringLiteral("touchscreen-edge-left"), QStringLiteral("desktop") },
+            { QStringLiteral("touchscreen-edge-bottom"), QStringLiteral("no") },
+            { QStringLiteral("touchscreen-edge-top"), QStringLiteral("start") },
+            { QStringLiteral("touchscreen-edge-fullscreen"), QStringLiteral("yes") },
+            { QStringLiteral("touchscreen-three-fingers"), QStringLiteral("desktop") },
+            { QStringLiteral("touchscreen-four-fingers"), QStringLiteral("no") },
+        };
+        for (auto it = actions.cbegin(); it != actions.cend(); ++it) {
+            prefs.setTouchGesture(it.key(), it.value().toString());
+        }
+        QCOMPARE(prefs.touchGestures(), actions);
+        QVERIFY(prefs.saveError().isEmpty());
+
+        Preferences again;
+        QVERIFY(!again.touchscreen());
+        QCOMPARE(again.touchscreenOutput(), QStringLiteral("DP-2"));
+        QVERIFY(!again.touchHold());
+        QCOMPARE(again.touchHoldTime(), 2000);
+        QCOMPARE(again.touchDoubleTapTime(), 200);
+        QCOMPARE(again.touchTolerance(), 32);
+        QVERIFY(again.touchIndicator());
+        QCOMPARE(again.touchGestures(), actions);
+        QCOMPARE(again.mouseSpeed(), 12);
+        QCOMPARE(again.threeFingers(), QStringLiteral("no"));
+        again.setTouchHold(true);
+        QCOMPARE(again.touchHoldTime(), 2000);
+        again.setTouchscreenOutput({});
+        again.reload();
+        QVERIFY(again.touchscreenOutput().isEmpty());
+
+        BlockedDirectory blocked(home().filePath(QStringLiteral("config/vela")));
+        QVERIFY(blocked.block());
+        again.setTouchscreen(true);
+        again.setTouchHoldTime(600);
+        again.setTouchscreenOutput(QStringLiteral("DP-3"));
+        again.setTouchGesture(QStringLiteral("touchscreen-edge-left"), QStringLiteral("start"));
+        QVERIFY(!again.saveError().isEmpty());
+        QVERIFY(!again.touchscreen());
+        QCOMPARE(again.touchHoldTime(), 2000);
+        QVERIFY(again.touchscreenOutput().isEmpty());
+        QCOMPARE(again.touchGestures(), actions);
+    }
+
     void compositorSettingsRoundTrip()
     {
         const QString dir = home().filePath(QStringLiteral("config/vela"));

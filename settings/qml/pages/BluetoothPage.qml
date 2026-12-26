@@ -139,6 +139,7 @@ Page {
             description: qsTr("Taps, gestures, scrolling")
             onClicked: root.navigate("touchpad")
         }
+        TouchLink {}
         LinkCard {
             icon: "audio-speakers"
             title: qsTr("Sound")

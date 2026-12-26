@@ -8,6 +8,7 @@
 #include "about.h"
 #include "appmodel.h"
 #include "datetime.h"
+#include "settingspages.h"
 #include "trayicons.h"
 
 #include <QDBusConnection>
@@ -134,6 +135,37 @@ class StartupBackendsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void touchPagesFollowTheSeatInAnOpenSearch()
+    {
+        SettingsPages catalog;
+        QQmlEngine engine;
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../qml/SettingsSearch.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> search(
+            component.createWithInitialProperties({ { QStringLiteral("catalog"), QVariant::fromValue(&catalog) },
+                { QStringLiteral("query"), QStringLiteral("touchscreen") } }));
+        QVERIFY2(search, qPrintable(component.errorString()));
+        const auto pages = [&] {
+            QStringList out;
+            const auto results = search->property("results").value<QJSValue>();
+            const int size = results.property(QStringLiteral("length")).toInt();
+            for (int i = 0; i < size; ++i) {
+                out.append(results.property(i).property(QStringLiteral("page")).toString());
+            }
+            return out;
+        };
+        QVERIFY(pages().isEmpty());
+        catalog.setHasTouchscreen(true);
+        QVERIFY(pages().contains(QStringLiteral("touch")));
+        QVERIFY(pages().contains(QStringLiteral("touchscreen")));
+        catalog.setHasTouchscreen(false);
+        QVERIFY(pages().isEmpty());
+        // The current page and history stay valid across a removal.
+        QVERIFY(catalog.pages().contains(QStringLiteral("touchscreen")));
+        search->setProperty("query", QStringLiteral("touchpad"));
+        QVERIFY(pages().contains(QStringLiteral("touchpad")));
+    }
+
     void searchRetranslatesWithoutChangingEngineLanguage()
     {
         class Italian : public QTranslator {
