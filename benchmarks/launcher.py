@@ -19,7 +19,7 @@ directory = Path(os.path.abspath(__file__)).parent
 MODULES = ("__init__.py", "archive.py", "discovery.py", "host.py", "pilot.py", "model.py",
            "diagnostics.py", "conditions.py", "calibration.py", "qualification.py", "campaign.py",
            "measurements.py", "desktop.py", "desktop_base.py", "contention.py", "workloads.py",
-           "pixels.py", "desktop_pixels.py", "input_isolation.py", "session_profile.py",
+           "pixels.py", "native_pixels.py", "desktop_pixels.py", "desktop_spool.py", "input_isolation.py", "session_profile.py",
            "platform_workloads.py", "corpus.py", "energy.py", "interactions.py", "resources.py",
            "suite.py", "series.py", "idle.py", "activity.py", "targets.py")
 # Check before importing privileged implementation code. A permissions change

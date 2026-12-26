@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Recompute the declared native marker/grid detector from original PNGs."""
 import re
-from . import BenchError
+from . import BenchError, native_pixels
 from .pixels import png_rgb
 
 LEGACY_DETECTOR = 'native-marker-grid-from-original-png-v1'
@@ -99,6 +99,11 @@ def evidence(path, *, raw=None, row_cache=None, detector=DETECTOR):
         raise BenchError('Unknown desktop pixel detector')
     legacy = detector == LEGACY_DETECTOR
     width, height, rgb = png_rgb(path, raw=raw, row_cache=row_cache)
+
+    if not legacy:
+        result = native_pixels.desktop(rgb, width, height)
+        if result is not None:
+            return result
 
     def pixel(x, y):
         if not 0 <= x < width or not 0 <= y < height:

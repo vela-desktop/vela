@@ -128,13 +128,18 @@ def parse_input(rows, injections, *, count=INPUTS, delay=0):
             "excludes": ["physical switch", "USB polling", "panel scanout position", "pixel response"]}
 
 
-def capture_worker(target, primary, layout, count=CAPTURES):
+def capture_worker(target, primary, layout, count=CAPTURES, *, raw=False):
     """Called only in a reserved-UID user unit, never by a root workload."""
     primary = connector(primary)
     if count not in (1, CAPTURES):
         raise BenchError('Unknown fixed capture sample count')
     helper = layout.helper.parent / "vela-bench-desktop"
     backend = measured(target).capture
+    if raw:
+        if count != CAPTURES or backend not in (EXT_IMAGE_COPY, KWIN_SCREENSHOT):
+            raise BenchError("Invalid raw desktop capture request")
+        # Inherit the unit's pipe directly so RGB never passes through text I/O.
+        os.execv(helper, [str(helper), "--capture-raw", primary, backend])
     if backend == KWIN_SCREENSHOT:
         # Stream through the fixed native API, retaining its request/receipt
         # bounds. No portal or other capture backend is attempted.

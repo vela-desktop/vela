@@ -37,12 +37,12 @@ SAFE_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
 BASE_MODULES = ("__init__.py", "archive.py", "discovery.py", "host.py", "pilot.py")
 MODULES = BASE_MODULES + ("model.py", "diagnostics.py", "conditions.py", "calibration.py", "qualification.py",
                           "campaign.py", "measurements.py", "desktop.py", "desktop_base.py", "contention.py",
-                          "workloads.py", "pixels.py", "desktop_pixels.py", "input_isolation.py", "session_profile.py",
+                          "workloads.py", "pixels.py", "native_pixels.py", "desktop_pixels.py", "desktop_spool.py", "input_isolation.py", "session_profile.py",
                           "platform_workloads.py", "corpus.py", "energy.py", "interactions.py", "resources.py",
                           "suite.py", "series.py", "idle.py", "activity.py", "targets.py")
 INSTRUMENTS = ("vela-bench-probe", "vela-bench-desktop", "vela-screen-dump", "vela-bench-input",
                "vela-slowgpu", "vela-bench-scene", "vela-bench-cpuload", "vela-pattern",
-               "vela-bench-corpus-qt", "vela-bench-corpus-gtk", "vela-bench-corpus-web")
+               "vela-bench-corpus-qt", "vela-bench-corpus-gtk", "vela-bench-corpus-web", "libvela-bench-pixels.so")
 
 
 @dataclass(frozen=True)
@@ -695,7 +695,7 @@ def probe_bytes(path):
     path = Path(path)
     if not path.is_file() or path.stat().st_size > 8 * 1024 * 1024:
         raise BenchError("Probe must be an ELF executable of at most 8 MiB")
-    with path.open("rb") as stream:  # NOSONAR S8707: administrator-selected build input, never executed as root.
+    with path.open("rb") as stream:  # NOSONAR S8707: fixed instrument names from the administrator-selected trusted build.
         data = stream.read(8 * 1024 * 1024 + 1)
     if len(data) > 8 * 1024 * 1024 or not data.startswith(b"\x7fELF"):
         raise BenchError("Probe must be an ELF executable; build the vela-bench-probe target first")

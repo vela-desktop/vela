@@ -917,6 +917,7 @@ def worker(host, layout=Layout()):
         state['input_isolation_acquisition'] = 'not-started'
         input_guard = None
         idle_guard = None
+        capture_session = None
         try:
             require_current_home_isolation(record)
             runtime_environment(state.get('plan', {}), 'vela')
@@ -934,6 +935,9 @@ def worker(host, layout=Layout()):
                         or not state["plan"].get("controlled_conditions") or state.get("fault")
                         or request != block_request(layout, state["campaign_run_id"], request["block"]["id"], targets[0])):
                     raise BenchError("Worker campaign request changed before takeover")
+                if request["measurement_executed"]:
+                    from .native_pixels import activate_installed
+                    activate_installed(layout, record)
                 if request["measurement_executed"] and request["block"]["phase"] == "scaling":
                     from .pixels import require_capture_space
                     require_capture_space(directory)
@@ -951,6 +955,9 @@ def worker(host, layout=Layout()):
                 update(directory, state, "snapshot")
                 snapshot = snapshot_conditions(host, layout, logind_sessions(host), activate=True)
                 update(directory, state, "snapshot", conditions_snapshot=snapshot)
+                if request and request["measurement_executed"] and request["workload"] in EXTENDED_VERSIONS:
+                    from .desktop_spool import require_session_space
+                    require_session_space(directory, snapshot["profile"], request["block"]["phase"])
                 if state.get("campaign_run_id"):
                     from .campaign import freeze_conditions
                     freeze_conditions(layout, state["campaign_run_id"], snapshot)
@@ -1096,6 +1103,9 @@ def worker(host, layout=Layout()):
                             health()
                         workload_options = {}
                         if request["workload"] in EXTENDED_VERSIONS:
+                            from .desktop_spool import CaptureSession
+                            capture_session = CaptureSession(directory, target)
+                            workload_options["spool"] = capture_session
                             workload_options["on_instrument"] = input_guard.allow_instrument
                             from .desktop import run_observation as run_workload
                         else:
@@ -1117,7 +1127,7 @@ def worker(host, layout=Layout()):
                         if suite_block:
                             state["suite_workload_end_ns"] = time.monotonic_ns()
                             state["system_activity"]["after-workload"] = activity.snapshot(layout.root)
-                        if measured["status"] != "passed":
+                        if capture_session is None and measured["status"] != "passed":
                             diagnostic_failures.append(f"{target}/{phase}: " + "; ".join(measured["failures"]))
                         after = verify_conditions(host, record, layout, target, state["conditions_snapshot"])
                         if suite_block:
@@ -1134,6 +1144,13 @@ def worker(host, layout=Layout()):
                 preserve_session_stop(directory, state, stopped)
                 preserve_session_log(directory, state, record, layout)
                 input_guard.check()
+                if capture_session is not None:
+                    # No target process remains and the workload clock is stopped.
+                    # Complete even diagnostic frames before publishing the block.
+                    capture_session.finish(measured)
+                    if measured["status"] != "passed":
+                        diagnostic_failures.append(f"{target}/{phase}: " + "; ".join(measured["failures"]))
+                    capture_session = None
             fields = {"result": "failed" if diagnostic_failures else "passed", "lifecycle_result": "passed"}
             if diagnostic_failures:
                 fields["error"] = "Presentation diagnostics failed: " + "; ".join(diagnostic_failures)
@@ -1150,8 +1167,12 @@ def worker(host, layout=Layout()):
         finally:
             try:
                 try:
-                    if idle_guard is not None:
-                        idle_guard.close()
+                    try:
+                        if capture_session is not None:
+                            capture_session.abort()
+                    finally:
+                        if idle_guard is not None:
+                            idle_guard.close()
                 finally:
                     if input_guard is not None:
                         input_guard.close()
@@ -1774,7 +1795,9 @@ def launcher_main(argv=None):
     capture = sub.add_parser("_capture")
     capture.add_argument("target", choices=MEASURED)
     capture.add_argument("primary")
-    capture.add_argument("--one", action="store_true")
+    capture_mode = capture.add_mutually_exclusive_group()
+    capture_mode.add_argument("--one", action="store_true")
+    capture_mode.add_argument("--raw", action="store_true")
     qualify = sub.add_parser("qualify")
     qualify.add_argument("--target", action="append", choices=MEASURED)
     qualify.add_argument("--yes", action="store_true")
@@ -1809,7 +1832,7 @@ def launcher_main(argv=None):
             if os.getuid() != user.pw_uid or os.geteuid() != user.pw_uid or user.pw_uid == 0:
                 raise BenchError("Capture may only run as the reserved unprivileged account")
             check_profile_environment(os.environ, user.pw_dir, f"/run/user/{user.pw_uid}")
-            capture_worker(args.target, args.primary, Layout(), count=1 if args.one else CAPTURES)
+            capture_worker(args.target, args.primary, Layout(), count=1 if args.one else CAPTURES, raw=args.raw)
             return 0
         if args.command == "_session":
             print("vela-benchmark-session: " + json.dumps({"stage": "entry", "pid": os.getpid(),

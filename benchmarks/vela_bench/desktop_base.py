@@ -2,28 +2,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """Fixed P3 actions and coarse output observations; no frame-level motion claims."""
-import base64
 import hashlib
 import os
 from pathlib import Path
 import re
-import struct
 import subprocess
 import time
 
 from . import BenchError
-from .archive import atomic_json, decode_json, read_json
+from .archive import decode_json, read_json
 from .calibration import Lines, stop_process
 from .diagnostics import user_command, stop_instrument
+from .desktop_spool import CaptureSession
 from .pixels import image_bytes
 from .targets import measured
 
 VERSION = 'p3-desktop-base-v4'
 PHASES = ('responsiveness', 'motion')
 SCENE, LAUNCHED = 0x715000, 0x715001
-MAX_PNG_BYTES = 12 * 1024 * 1024
-# Base64 for a maximum-sized PNG plus the capture's JSON and detector data.
-MAX_CAPTURE_RECORD_BYTES = ((MAX_PNG_BYTES + 2) // 3) * 4 + 256 * 1024
 # Relative to the marker's top-left, not the window: the pointer must remain
 # below the identity bits even when the capture contains a software cursor.
 DRAG_GRIP = (220, 80)
@@ -96,13 +92,14 @@ def decode_capture(path, raw, digest):
 
 
 def validate_frames(rows, target, profile, directory, stem, *, partial=False, offset=0, previous_end=-1,
-                    allow_inline_png=False, pixel_reader=None, rectangles=False):
+                    staged=False, pixel_reader=None, rectangles=False):
     if (not partial and len(rows) != 12) or not 1 <= len(rows) <= 12:
         raise BenchError('Incomplete desktop capture sequence')
     backend = measured(target).capture
     end = previous_end
     for index, row in enumerate(rows,offset):
-        if (row.get('event') != 'capture' or row.get('index') != index or row.get('backend') != backend
+        if (type(row.get('index')) is not int or type(row.get('width')) is not int or type(row.get('height')) is not int
+                or row.get('event') != 'capture' or row.get('index') != index or row.get('backend') != backend
                 or (row.get('width'), row.get('height')) != (profile['mode']['width'], profile['mode']['height'])):
             raise BenchError('Desktop capture route/geometry/sample changed')
         for key in ('begin_monotonic_ns', 'end_monotonic_ns'):
@@ -126,16 +123,11 @@ def validate_frames(rows, target, profile, directory, stem, *, partial=False, of
                 raise BenchError('Invalid desktop scene marker')
         name = f'{target}-desktop-{stem}-{index:02d}.png'
         if 'png_base64' in row:
-            if not allow_inline_png:
-                raise BenchError('Unexpected inline PNG in audited desktop capture')
-            try:
-                png = base64.b64decode(row.pop('png_base64'), validate=True)
-            except (ValueError, TypeError) as exc:
-                raise BenchError('Invalid desktop PNG encoding') from exc
-            if not 24 <= len(png) <= MAX_PNG_BYTES or png[:8] != b'\x89PNG\r\n\x1a\n' or struct.unpack('!II',png[16:24]) != (row['width'],row['height']):
-                raise BenchError('Desktop PNG geometry differs from capture')
-            (directory / name).write_bytes(png)
-            row.update(image_file=name, image_sha256=hashlib.sha256(png).hexdigest())
+            raise BenchError('Unexpected inline PNG in desktop capture')
+        if staged:
+            if pixel_reader is not None or 'image_file' in row or 'image_sha256' in row:
+                raise BenchError('Unexpected desktop RGB evidence reference')
+            continue
         if row.get('image_file') != name:
             raise BenchError('Desktop capture image changed')
         # Audit exactly the bytes whose digest was verified. Each file is
@@ -372,9 +364,14 @@ def input_device(ready):
 
 
 def run_observation(host, record, directory, target, layout, profile, phase, health, progress=None, *,
-                    on_instrument=None):
+                    on_instrument=None, spool=None):
+    standalone = spool is None
+    if standalone:
+        spool = CaptureSession(directory, target)
     result = {'schema':1,'method':VERSION,'spec':SPEC,'phase':phase,'status':'failed','failures':[],
               'actions':[],'launcher_launch_verified':False,'uinput_cleanup':'failed','family_complete':False}
+    if spool.observation is not None:
+        spool.observation["base"] = result
     keyboard = scene = None
     sysfs = None
     scene_log = directory / f'{target}-desktop-scene.stderr'
@@ -393,7 +390,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
         health()
         if progress:
             progress(stem)
-        command = user_command(record,layout,'capture',['/usr/bin/python3','-I',str(layout.helper),'_capture',target,profile['primary']],runtime_seconds=60)
+        command = user_command(record,layout,'capture',['/usr/bin/python3','-I',str(layout.helper),'_capture',target,profile['primary'],'--raw'],runtime_seconds=60)
         process = None
         rows, injected = [], []
         observation = {'id':stem,'kind':kind,'injections':injected,'captures':rows}
@@ -402,15 +399,16 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
             active_injections = injected
             try:
                 process = host.spawn(command,errors)
-                lines = Lines(process, max_record_bytes=MAX_CAPTURE_RECORD_BYTES)
+                lines = Lines(process)
                 deadline = time.monotonic()+65
                 for i in range(12):
                     row=lines.next(deadline)
                     validate_frames([row],target,profile,directory,stem,partial=True,offset=i,
-                                    previous_end=rows[-1]['end_monotonic_ns'] if rows else -1,allow_inline_png=True)
+                                    previous_end=rows[-1]['end_monotonic_ns'] if rows else -1,staged=True)
                     rows.append(row)
                     if i >= 1:
                         action(i,rows)
+                spool.stage(lines, stem, rows, deadline)
                 if process.wait(timeout=5):
                     raise BenchError('Desktop capture failed')
             except BaseException as exc:
@@ -420,7 +418,6 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
                 active_injections = None
                 finish_capture(observation,lambda: stop_process(process),lambda: stop_instrument(host,record,layout,'capture'))
         try:
-            validate_frames(rows,target,profile,directory,stem)
             observation['metrics'] = action_metrics(rows,injected,kind)
         except (BenchError,OSError,ValueError,KeyError,TypeError) as exc:
             observation['error'] = str(exc)
@@ -503,7 +500,8 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
             result['failures'].append('Desktop input device cleanup not verified')
         if result['failures']:
             result['status']='failed'
-        atomic_json(directory/f'{target}-desktop.json',result)
+        if standalone:
+            spool.finish(result)
     return result
 
 

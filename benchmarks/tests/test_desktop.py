@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from vela_bench import BenchError
 from vela_bench.archive import atomic_json
-from vela_bench.desktop_base import (MAX_CAPTURE_RECORD_BYTES, MAX_PNG_BYTES, SCENE, SPEC,
+from vela_bench.desktop_base import (SCENE, SPEC,
                                      action_metrics, drag_path, validate_frames)
 from vela_bench.desktop_base import audit_observation as audit_base_observation
 from vela_bench import desktop
@@ -22,7 +22,7 @@ from vela_bench.cli import main
 # for the keyboard's first receipt (argv[2] appears), so they always follow
 # the drag's first input, however the controller is scheduled. The wrong
 # marker (0x715800 after the first two) still fails the action's analysis.
-FAKE_DESKTOP = '''import base64,json,os,struct,sys,time
+FAKE_DESKTOP = '''import json,os,sys,time
 kind,signal=sys.argv[1:3]
 def emit(row): print(json.dumps(row),flush=True)
 if kind=='scene':
@@ -38,7 +38,6 @@ elif kind=='input':
         emit({'event':'injected','action_id':i,'before_monotonic_ns':stamp,'after_monotonic_ns':stamp+1})
         if i==1: open(signal,'w').close()
 else:
-    png=base64.b64encode(b'\\x89PNG\\r\\n\\x1a\\n'+b'\\0'*8+struct.pack('!II',1280,720)).decode()
     for i in range(12):
         if i==2:
             deadline=time.monotonic()+10
@@ -47,8 +46,9 @@ else:
         emit({'event':'capture','index':i,'backend':'ext-image-copy-capture-v1','width':1280,'height':720,
               'begin_monotonic_ns':str(stamp),'end_monotonic_ns':str(stamp+1),'tiles':[0]*576,
               'markers':[{'marker':'vela-frame-id-v2','frame':0x715000 if i<2 else 0x715800,
-                          'x':32+18*max(0,i-2),'y':32}],'png_base64':png})
+                          'x':32+18*max(0,i-2),'y':32}],'rectangles':{}})
         time.sleep(.02)
+    for _ in range(12): sys.stdout.buffer.write(bytes(1280*720*3))
 '''
 
 
@@ -221,8 +221,6 @@ class DesktopObservation(unittest.TestCase):
         import os
         from types import SimpleNamespace
         from vela_bench.calibration import Lines
-        # A 12 MiB PNG base64-encodes to 16 MiB; verify the shared budget has room for metadata.
-        self.assertGreater(MAX_CAPTURE_RECORD_BYTES, ((MAX_PNG_BYTES + 2) // 3) * 4 + 65536)
         r_fd, w_fd = os.pipe()
         payload = json.dumps({'event': 'capture', 'blob': 'A' * 200_000}).encode() + b'\n'
         try:
@@ -563,12 +561,12 @@ class ObservationCampaign(unittest.TestCase):
         from types import SimpleNamespace
         self.capabilities = {
             'vela-bench-scene': '--observe --peer native-desktop-scene-v3',
-            'vela-bench-desktop': '--workspace vela state | --workspace plasma state|create|remove ID',
+            'vela-bench-desktop': '--capture-raw --workspace vela state | --workspace plasma state|create|remove ID',
             'vela-bench-input': ' '.join(desktop.INPUT_COMMANDS),
             'vela-slowgpu': '--desktop-load --contention gpu-timestamp-calibration-v1 pending-after-client-flush-v1',
         }
         self.host = SimpleNamespace(run=lambda args, **k: SimpleNamespace(stdout=self.capabilities[Path(args[0]).name]))
-        for name in ('vela-bench-desktop','vela-bench-input','vela-slowgpu','vela-bench-cpuload'):
+        for name in ('vela-bench-desktop','vela-bench-input','vela-slowgpu','vela-bench-cpuload','libvela-bench-pixels.so'):
             self.setup['files'][str(self.layout.helper.parent/name)]='fixture-hash'
         patch('vela_bench.desktop.audit_observation',side_effect=self.audit_fixture).start()
         patch('vela_bench.campaign.audit_pilot',return_value={'status':'passed','checks':{'restored':True}}).start()
@@ -756,8 +754,17 @@ class ObservationCampaign(unittest.TestCase):
             self.capabilities['vela-bench-desktop'] = f'--idle-inhibit --workspace {backend} state'
             with self.subTest(backend=backend), self.assertRaisesRegex(BenchError, 'workspace'):
                 require_selection_instruments(self.host, self.layout, self.setup, self.context, selection)
-        self.capabilities['vela-bench-desktop'] = '--idle-inhibit --workspace vela state | --workspace plasma state'
+        self.capabilities['vela-bench-desktop'] = '--idle-inhibit --capture-raw --workspace vela state | --workspace plasma state'
         require_selection_instruments(self.host, self.layout, self.setup, self.context, selection)
+        del self.setup['files'][str(self.layout.helper.parent / 'libvela-bench-pixels.so')]
+        with self.assertRaisesRegex(BenchError, 'native pixel engine'):
+            require_selection_instruments(self.host, self.layout, self.setup, self.context, selection)
+
+    def test_old_png_only_adapter_is_refused_before_takeover(self):
+        self.capabilities['vela-bench-desktop'] = '--capture --workspace vela state | --workspace plasma state'
+        with self.assertRaisesRegex(BenchError, 'raw desktop capture'):
+            self.run_campaign()
+        self.assertEqual(self.calls, [])
 
     def test_observation_requires_calibration_instruments_before_takeover(self):
         del self.setup['files'][str(self.layout.helper.parent / 'vela-screen-dump')]

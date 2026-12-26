@@ -648,6 +648,12 @@ def require_desktop_instruments(host, layout, setup):
     adapter_help = capabilities("vela-bench-desktop")
     if any(f"--workspace {target} state" not in adapter_help for target in MEASURED):
         raise BenchError("Installed adapter lacks P3 workspace support. Rebuild instruments and refresh setup")
+    if "--capture-raw" not in adapter_help.split():
+        raise BenchError("Installed adapter lacks raw desktop capture. Rebuild and refresh setup before takeover")
+    library = layout.helper.parent / "libvela-bench-pixels.so"
+    if str(library) not in setup["files"]:
+        raise BenchError("Install the native pixel engine before takeover. Refresh setup --tools-dir BUILD/tools")
+    trusted(library)
     accepted = set(capabilities("vela-bench-input").split())
     missing = [command for command in INPUT_COMMANDS if command not in accepted]
     if missing:
@@ -779,6 +785,8 @@ def execute(
     tty_preconditions(host)
     require_workers_stopped(host)
     setup = load_setup(host, layout)
+    from .native_pixels import activate_installed
+    activate_installed(layout, setup)
     with campaign_lock(layout), qualification_lock(layout), ExitStack() as lifecycle:
         root = layout.base / "campaigns"
         durable_mkdir(root, exist_ok=True)

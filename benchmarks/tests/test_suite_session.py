@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Synthetic procfs, login and physical read-backs. No launcher or live seat."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import copy
 from pathlib import Path
 import tempfile
@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from test_conditions import plasma
-from vela_bench import BenchError, idle, pilot
+from vela_bench import BenchError, desktop, idle, pilot
 from vela_bench.archive import atomic_json, read_json
 from vela_bench.conditions import desired_profile
 from vela_bench.discovery import COMPONENTS, file_hash
@@ -219,7 +219,8 @@ class PhysicalSession(unittest.TestCase):
         self.reject("vela-resources-window-interaction", ["samples", 0, "processes", 1, "classification"],
                     "benchmark-workload")
 
-    def test_worker_writes_and_reopens_a_fresh_pair_of_physical_receipts(self):
+    @contextmanager
+    def worker_session(self, *, desktop_track=False):
         self.receipts()
         layout = Layout(self.directory)
         layout.home.mkdir(parents=True)
@@ -230,6 +231,9 @@ class PhysicalSession(unittest.TestCase):
             del state[field]
         request = {"measurement_executed": True, "workload": "synthetic",
                    "block": {"phase": "motion", "id": "motion-vela-r1", "track": "client"}}
+        if desktop_track:
+            request["workload"] = desktop.VERSION
+            request["block"]["track"] = "desktop"
         state.update(stage="queued", display_manager_was_active=True, campaign_block=request,
                      campaign_run_id="a" * 32, result="pending")
         state["plan"].update(instrument_calibration=True, presentation_probe=True, autostart_inventory=[])
@@ -239,9 +243,10 @@ class PhysicalSession(unittest.TestCase):
             def replace(name, **options):
                 return stack.enter_context(patch("vela_bench.pilot." + name, **options))
             for name in ("require_current_home_isolation", "create_fixture", "greeter_release_preflight",
-                         "quiesce_display_manager", "stop_user", "reset_profile", "reserve_vt", "os.chown",
+                         "quiesce_display_manager", "reset_profile", "reserve_vt", "os.chown",
                          "launch_session", "observe_session", "preserve_session_log"):
                 replace(name, return_value=None)
+            stop_user = replace("stop_user", return_value=None)
             for name, result in {
                     "load_setup": {"uid": 1001, "gid": 1001}, "state_directory": directory,
                     "snapshot_conditions": state["conditions_snapshot"], "autostart_inventory": [],
@@ -271,10 +276,14 @@ class PhysicalSession(unittest.TestCase):
             stack.enter_context(patch("vela_bench.campaign.block_request", return_value=request))
             stack.enter_context(patch("vela_bench.campaign.freeze_conditions"))
             stack.enter_context(patch("vela_bench.measurements.run_workload", return_value={"status": "passed"}))
-            pilot.worker(host, layout)
+            yield host, layout, directory, stop_user
             inhibitor.acquire.assert_called_once()
             inhibitor.check.assert_called()
             inhibitor.release.assert_called_once()
+
+    def test_worker_writes_and_reopens_a_fresh_pair_of_physical_receipts(self):
+        with self.worker_session() as (host, layout, directory, _):
+            pilot.worker(host, layout)
         recorded = read_json(directory / "state.json")
         self.assertEqual(recorded["result"], "passed")
         self.context["launcher_files"] = {"/tools/vela_bench/activity.py": "a" * 64}
@@ -285,3 +294,54 @@ class PhysicalSession(unittest.TestCase):
         del recorded["system_activity"]
         with self.assertRaises(BenchError):
             pilot.audit_suite_session(directory, "vela", self.context, recorded)
+
+    @contextmanager
+    def desktop_worker(self):
+        with (self.worker_session(desktop_track=True) as (host, layout, directory, stop_user),
+              patch("vela_bench.desktop.prepare_scene"),
+              patch("vela_bench.desktop_spool.require_session_space") as space,
+              patch("vela_bench.desktop_spool.CaptureSession", autospec=True) as session,
+              patch("vela_bench.desktop.run_observation", return_value={"status": "passed", "failures": []}) as observe):
+            yield host, layout, directory, stop_user, session.return_value
+            space.assert_called_once_with(directory, self.state["conditions_snapshot"]["profile"], "motion")
+            session.assert_called_once_with(directory, "vela")
+            observe.assert_called_once()
+            self.assertIs(observe.call_args.kwargs["spool"], session.return_value)
+            if session.return_value.finish.called:
+                self.assertIs(session.return_value.finish.call_args.args[0], observe.return_value)
+
+    def test_desktop_worker_publishes_success_after_image_finalization(self):
+        with self.desktop_worker() as (host, layout, directory, _, spool):
+            pilot.worker(host, layout)
+            spool.finish.assert_called_once()
+            spool.abort.assert_not_called()
+        self.assertEqual(read_json(directory / "state.json")["result"], "passed")
+        self.assertEqual(read_json(directory / "block-workload.json")["status"], "passed")
+
+    def test_desktop_worker_reports_delayed_image_failure_after_session_stop(self):
+        with self.desktop_worker() as (host, layout, directory, stop_user, spool):
+            def finish(result):
+                # The first stop resets the account before login. Only the second ends the session.
+                self.assertEqual(stop_user.call_count, 2)
+                self.assertEqual(read_json(directory / "state.json")["suite_workload_end_ns"], 70)
+                self.assertEqual(read_json(directory / "block-workload.json")["status"], "pending")
+                result.update(status="failed", failures=["delayed write"])
+            spool.finish.side_effect = finish
+            pilot.worker(host, layout)
+            spool.finish.assert_called_once()
+            spool.abort.assert_not_called()
+        recorded = read_json(directory / "state.json")
+        self.assertEqual(recorded["result"], "failed")
+        self.assertEqual(recorded["lifecycle_result"], "passed")
+        self.assertIn("delayed write", recorded["error"])
+        self.assertEqual(read_json(directory / "block-workload.json")["status"], "failed")
+
+    def test_desktop_worker_aborts_images_on_failed_session_stop(self):
+        with self.desktop_worker() as (host, layout, directory, stop_user, spool):
+            stop_user.side_effect = [None, BenchError("session still active")]
+            with self.assertRaisesRegex(BenchError, "session still active"):
+                pilot.worker(host, layout)
+            spool.finish.assert_not_called()
+            spool.abort.assert_called_once_with()
+        self.assertEqual(read_json(directory / "state.json")["result"], "failed")
+        self.assertEqual(read_json(directory / "block-workload.json")["status"], "failed")
