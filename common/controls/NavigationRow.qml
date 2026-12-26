@@ -30,8 +30,8 @@ T.ItemDelegate {
     implicitHeight: 36
     implicitWidth: leftPadding + 16 + spacing + label.implicitWidth + tail.implicitWidth + rightPadding
     width: pane ? pane.rowWidth : implicitWidth
-    leftPadding: 16
-    rightPadding: 8
+    leftPadding: Theme.inset
+    rightPadding: Theme.gap
     topPadding: 0
     bottomPadding: 0
     spacing: 16

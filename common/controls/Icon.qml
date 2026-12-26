@@ -9,7 +9,7 @@ import QtQuick
 PixelAlignedItem {
     id: slot
     property string name
-    property int size: 16
+    property int size: Theme.iconSmall
     property bool onAccent: false
     property url source: name === "" ? "" : (onAccent ? Theme.iconsOnAccent : Theme.icons) + encodeURIComponent(name)
     readonly property size sourceSize: Qt.size(width, height)

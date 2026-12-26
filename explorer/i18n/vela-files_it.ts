@@ -1380,4 +1380,27 @@
         <translation>Eliminato. Informazioni sul cestino conservate in %1</translation>
     </message>
 </context>
+<context>
+    <name>FolderStatus</name>
+    <message>
+        <source>Can&apos;t find this folder.</source>
+        <translation>Impossibile trovare la cartella.</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Caricamento…</translation>
+    </message>
+    <message>
+        <source>No items match your search.</source>
+        <translation>Nessun elemento corrisponde alla ricerca.</translation>
+    </message>
+    <message>
+        <source>This folder is empty.</source>
+        <translation>La cartella è vuota.</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>Riprova</translation>
+    </message>
+</context>
 </TS>

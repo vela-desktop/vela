@@ -168,6 +168,9 @@ qt_add_library(vela-controls STATIC)
 set(CONTROLS_QML_FILES
     controls/Theme.qml
     controls/AppWindow.qml
+    controls/PageLayout.qml
+    controls/PageMessage.qml
+    controls/RoleText.qml
     controls/OverlayScope.qml
     controls/TonalSurface.qml
     controls/Fill.qml

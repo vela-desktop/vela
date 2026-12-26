@@ -316,6 +316,18 @@ QtObject {
             dialog: { blur: 48, offset: 16, opacity: 0.45 }
         }
     }
+    // Layout metrics in logical pixels, independent of theme packages.
+    readonly property int gapSmall: 4
+    readonly property int gap: 8
+    readonly property int inset: 16
+    readonly property int pageInset: 24
+    readonly property int hairline: 1
+    readonly property int controlHeight: expressive ? 40 : 32
+    readonly property int rowHeight: expressive ? 56 : 40
+    readonly property int touchTarget: 48
+    readonly property int iconSmall: 16
+    readonly property int iconMedium: 20
+
     readonly property int fontCaption: Math.max(9, Math.min(24, themed("fontCaption", 12)))
     readonly property int fontBody: Math.max(10, Math.min(28, themed("fontBody", 14)))
     readonly property int fontBodyLarge: Math.max(12, Math.min(36, themed("fontBodyLarge", 18)))

@@ -199,29 +199,25 @@ AppWindow {
                 height: 64
                 radius: 32
                 color: Theme.accentFill
-                Text {
+                RoleText {
+                    role: RoleText.Initial
                     anchors.centerIn: parent
                     text: About.userName.charAt(0).toUpperCase()
                     color: Theme.accentText
-                    font.pixelSize: 26
-                    font.weight: Font.DemiBold
                 }
             }
             Column {
                 anchors.verticalCenter: parent.verticalCenter
                 width: nav.width - 32 - 64 - 14
-                Text {
+                RoleText {
+                    role: RoleText.Label
                     width: parent.width
                     text: About.userName
-                    color: Theme.text
-                    font.pixelSize: Theme.fontBody
-                    font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
-                Text {
+                RoleText {
+                    role: RoleText.Caption
                     text: qsTr("Local account")
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontCaption
                 }
             }
         }
@@ -321,11 +317,11 @@ AppWindow {
     }
 
     // --- the page ---
-    Item {
+    PageLayout {
         id: content
         anchors { left: nav.right; top: parent.top; bottom: parent.bottom; right: parent.right; leftMargin: 20 }
 
-        PageHeader {
+        header: PageHeader {
             id: header
             y: 20
             width: Math.max(0, parent.width - 24)
@@ -334,18 +330,19 @@ AppWindow {
             onNavigate: name => root.navigate(name)
         }
 
-        Card {
+        commands: Card {
             id: saveErrorCard
             visible: Prefs.saveError !== ""
-            anchors { top: header.bottom; topMargin: 16; left: parent.left; right: parent.right; rightMargin: 24 }
+            y: Theme.inset
+            width: Math.max(0, parent.width - Theme.pageInset)
             icon: "dialog-warning"
             title: qsTr("Could not save settings")
             description: Prefs.saveError
         }
 
-        Loader {
+        body: Loader {
             id: pageLoader
-            anchors { top: saveErrorCard.visible ? saveErrorCard.bottom : header.bottom; topMargin: 20; left: parent.left; right: parent.right; bottom: parent.bottom }
+            anchors { fill: parent; topMargin: 20 }
             source: Qt.resolvedUrl(root.pages[root.current].file)
             onLoaded: {
                 item.opacity = 0
@@ -360,12 +357,12 @@ AppWindow {
             }
         }
 
-        UndoBar {
+        overlay: UndoBar {
             id: undoBar
             maximumWidth: Math.min(560, pageLoader.width - 32)
             width: implicitWidth
             height: implicitHeight
-            anchors { horizontalCenter: pageLoader.horizontalCenter; bottom: parent.bottom; bottomMargin: 24 }
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Theme.pageInset }
         }
     }
     MenuStack {

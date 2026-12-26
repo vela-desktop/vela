@@ -204,7 +204,8 @@ Item {
                 cut: cell.isCut
                 link: cell.isLink
             }
-            Text {
+            RoleText {
+                role: cell.small ? RoleText.Body : RoleText.Detail
                 visible: view.tab.renamingPath !== cell.path
                 x: cell.small ? 34 : 6
                 y: cell.small ? (parent.height - height) / 2 : icon.y + icon.height + 6
@@ -212,7 +213,6 @@ Item {
                 text: cell.name
                 color: Theme.text
                 opacity: cell.isCut ? 0.6 : 1
-                font.pixelSize: cell.small ? Theme.fontBody : Theme.fontCaption + 1
                 horizontalAlignment: cell.small ? Text.AlignLeft : Text.AlignHCenter
                 wrapMode: cell.small ? Text.NoWrap : Text.Wrap
                 maximumLineCount: cell.small ? 1 : 2
@@ -290,15 +290,12 @@ Item {
             border.width: 1
             border.color: Theme.accent
         }
+    }
 
-        Text {
-            visible: view.model.count === 0 && !view.model.loading
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 24
-            text: view.model.search !== "" ? qsTr("No items match your search.") : view.model.exists ? qsTr("This folder is empty.") : qsTr("Can't find this folder.")
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
-        }
+    FolderStatus {
+        folder: view.model
+        tab: view.tab
+        anchors { left: grid.left; right: grid.right; top: grid.top; margins: Theme.pageInset }
     }
 
     ScrollBar {

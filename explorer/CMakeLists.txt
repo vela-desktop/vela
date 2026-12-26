@@ -77,6 +77,7 @@ set(FILES_QML_FILES
     qml/HomePage.qml
     qml/ThisPcPage.qml
     qml/StatusBar.qml
+    qml/FolderStatus.qml
     qml/ProgressPanel.qml
     qml/DeletionReport.qml
     qml/FileIcon.qml

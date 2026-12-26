@@ -11,8 +11,8 @@ import QtQuick
 Flickable {
     id: pane
     default property alias entries: column.data
-    property int inset: 8
-    property int verticalInset: 8
+    property int inset: Theme.gap
+    property int verticalInset: Theme.gap
     property alias spacing: column.spacing
     property string focusKey
     readonly property real rowWidth: column.width

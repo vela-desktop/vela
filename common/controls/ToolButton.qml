@@ -37,8 +37,8 @@ T.ToolButton {
     focusPolicy: Qt.TabFocus
     hoverEnabled: true
     opacity: enabled ? 1 : 0.4
-    icon.width: 16
-    icon.height: 16
+    icon.width: Theme.iconSmall
+    icon.height: Theme.iconSmall
     Accessible.name: text !== "" ? text : tooltip
 
     function activate(event) {

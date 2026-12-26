@@ -101,21 +101,19 @@ Item {
                     radius: Theme.radius
                     color: headerMouse.containsMouse && column.modelData.key >= 0 ? Theme.hoverLayer : Theme.restLayer
                 }
-                Text {
+                RoleText {
+                    role: RoleText.Caption
                     x: 8
                     width: parent.width - 28
                     anchors.verticalCenter: parent.verticalCenter
                     text: column.modelData.title
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontCaption
                     elide: Text.ElideRight
                 }
-                Text {
+                RoleText {
+                    role: RoleText.Indicator
                     visible: view.model.sortColumn === column.modelData.key
                     anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
                     text: view.model.sortDescending ? "⌄" : "⌃"
-                    color: Theme.textSecondary
-                    font.pixelSize: 11
                     topPadding: view.model.sortDescending ? -4 : 4
                 }
                 MouseArea {
@@ -311,15 +309,13 @@ Item {
                 cut: row.isCut
                 link: row.isLink
             }
-            Text {
+            RoleText {
                 visible: view.tab.renamingPath !== row.path
                 x: view.columnX(0) + 30
                 width: view.nameWidth - 34
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.name
-                color: Theme.text
                 opacity: row.isCut ? 0.6 : 1
-                font.pixelSize: Theme.fontBody
                 elide: Text.ElideRight
             }
             Loader {
@@ -338,7 +334,8 @@ Item {
             }
             Repeater {
                 model: view.columns.slice(1)
-                delegate: Text {
+                delegate: RoleText {
+                    role: RoleText.Detail
                     required property var modelData
                     required property int index
                     x: view.columnX(index + 1) + 8
@@ -348,8 +345,6 @@ Item {
                         : modelData.key === 3 ? row.sizeText
                         : view.tab.isTrash ? row.originalLocation : row.location
                     horizontalAlignment: modelData.key === 3 ? Text.AlignRight : Text.AlignLeft
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontCaption + 1
                     elide: modelData.key === -1 ? Text.ElideMiddle : Text.ElideRight
                 }
             }
@@ -412,15 +407,12 @@ Item {
             border.width: 1
             border.color: Theme.accent
         }
+    }
 
-        Text {
-            visible: view.model.count === 0 && !view.model.loading
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 24
-            text: view.searching ? qsTr("No items match your search.") : view.model.exists ? qsTr("This folder is empty.") : qsTr("Can't find this folder.")
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
-        }
+    FolderStatus {
+        folder: view.model
+        tab: view.tab
+        anchors { left: list.left; right: list.right; top: list.top; margins: Theme.pageInset }
     }
 
     ScrollBar {

@@ -151,24 +151,17 @@ Window {
         }
     }
 
-    component Title: Text {
+    component Title: RoleText {
         width: parent.width
-        color: Theme.text
-        font.pixelSize: 20
-        font.weight: Font.DemiBold
-        wrapMode: Text.WordWrap
+        role: RoleText.Subtitle
     }
-    component Section: Text {
-        color: Theme.text
-        font.pixelSize: Theme.fontBody
-        font.weight: Font.DemiBold
-        topPadding: 8
+    component Section: RoleText {
+        role: RoleText.Label
+        topPadding: Theme.gap
     }
-    component Note: Text {
+    component Note: RoleText {
         width: parent.width
-        color: Theme.textSecondary
-        font.pixelSize: Theme.fontBody
-        wrapMode: Text.WordWrap
+        secondary: true
     }
     // A row with an icon (Share targets, apps); `checked`, the chosen app.
     component Choice: ListItem {

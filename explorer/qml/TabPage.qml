@@ -10,7 +10,7 @@ import "viewkeys.js" as ViewKeys
 // the content (Home, This PC or a folder), with its history. Selection,
 // keyboard and right-click menus live here too (docs/renderer.md §14.9, the
 // same as the desktop's).
-Item {
+PageLayout {
     id: page
     property var menus // the window's MenuStack
     property var win // the window: tabs, dialogs, view preferences
@@ -596,18 +596,18 @@ Item {
     }
 
     // --- look ---
-    AddressBar {
+    header: AddressBar {
         id: addressBar
         tab: page
         anchors { left: parent.left; right: parent.right; top: parent.top }
     }
-    CommandBar {
+    commands: CommandBar {
         id: commandBar
         tab: page
-        anchors { left: parent.left; right: parent.right; top: addressBar.bottom }
+        anchors { left: parent.left; right: parent.right; top: parent.top }
     }
-    FilesLayer {
-        anchors { left: parent.left; right: parent.right; top: commandBar.bottom; bottom: parent.bottom }
+    body: FilesLayer {
+        anchors.fill: parent
 
         NavPane {
             id: nav
