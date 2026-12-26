@@ -121,12 +121,10 @@ inline QString createShortcutIn(const QString& directory, const QString& target,
     return out.write(data) == data.size() && out.flush() ? path : QString();
 }
 
-inline QString createShortcut(
-    const QString& directory, const QString& target, const QString& name, QString* error, const QString& directoryId)
+inline QString inShortcutFolder(const QString& directory, const QString& directoryId, const auto& create)
 {
     using namespace vela::files::removal;
-    // A name in the wizard is one directory entry, even for a URL.
-    if (directoryId.isEmpty() || !validShortcutName(name)) {
+    if (directoryId.isEmpty()) {
         return {};
     }
     const int fd = ::open(QFile::encodeName(directory).constData(), O_DIRECTORY | O_PATH | O_CLOEXEC);
@@ -138,11 +136,31 @@ inline QString createShortcut(
         return {};
     }
     const auto pinned = QStringLiteral("/proc/self/fd/%1").arg(fd);
-    const auto created = createShortcutIn(pinned, target, name, error);
+    const auto created = create(pinned);
     if (created.isEmpty() || directoryKey(directoryObject(directory)) != directoryId) {
         return {};
     }
     return QDir(directory).filePath(QFileInfo(created).fileName());
+}
+
+inline QString createShortcut(
+    const QString& directory, const QString& target, const QString& name, QString* error, const QString& directoryId)
+{
+    // A name in the wizard is one directory entry, even for a URL.
+    if (!validShortcutName(name)) {
+        return {};
+    }
+    return inShortcutFolder(
+        directory, directoryId, [&](const QString& pinned) { return createShortcutIn(pinned, target, name, error); });
+}
+
+// Listed names are literal, including whitespace and dangling links.
+// Only text entered in the wizard needs URL and extension handling.
+inline QString linkSelected(
+    const QString& directory, const QString& target, const QString& name, const QString& directoryId)
+{
+    return inShortcutFolder(
+        directory, directoryId, [&](const QString& pinned) { return createLink(target, pinned, name); });
 }
 
 // ------------------------------------------------------------ Favorites --

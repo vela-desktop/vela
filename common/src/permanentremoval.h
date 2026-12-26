@@ -112,7 +112,7 @@ class BinBatch {
 public:
     std::optional<BinEntry> trash(const Target& source);
     bool current(const Target& source) const;
-    void unlinked(const Target& source, int pin, quint64 change);
+    void unlinked(int pin, quint64 before, quint64 after);
     enum Move { Moved, RecordKept, OtherMount, Failed };
     Move restore(const Target& source, const QString& destination, int parent = -1);
 

@@ -73,6 +73,23 @@ private slots:
         QCOMPARE(createShortcut(folder, page, "λ", &error, current), folder + "/λ (2).desktop");
     }
 
+    void literalShortcutTarget()
+    {
+        using namespace vela::files::removal;
+        QTemporaryDir root;
+        const auto id = directoryKey(directoryObject(root.path()));
+        for (const auto& name : { "note", "note " }) {
+            QFile file(root.filePath(name));
+            QVERIFY(file.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        }
+        const auto dangling = root.filePath("dangling");
+        QVERIFY(QFile::link(root.filePath("absent"), dangling));
+        for (const auto& target : { root.filePath("note "), dangling }) {
+            const auto shortcut = linkSelected(root.path(), target, "label", id);
+            QCOMPARE(QFileInfo(shortcut).symLinkTarget(), target);
+        }
+    }
+
     void doNotEditAReplacement()
     {
         DesktopModel desktop(nullptr);

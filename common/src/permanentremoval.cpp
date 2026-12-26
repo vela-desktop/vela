@@ -724,11 +724,16 @@ bool BinBatch::current(const Target& source) const
         && (!source.record || (source.record->valid() && *source.record == trashRecord(source.path)));
 }
 
-void BinBatch::unlinked(const Target& source, int pin, quint64 change)
+void BinBatch::unlinked(int pin, quint64 before, quint64 after)
 {
-    const auto now = identify(pin, source.identity.parent);
-    if (now.valid() && now.item == source.identity.item && now.change == change) {
-        rememberLink(source, now);
+    // An alias in a selected folder can share its inode with the next
+    // top-level item. Only advance a continuous chain of our own unlinks.
+    const auto now = inspect(pin, {});
+    if (now && now->change == after) {
+        const auto key = qMakePair(now->id.device, now->id.inode);
+        const auto previous = changes.constFind(key);
+        const auto initial = previous != changes.cend() && previous->second == before ? previous->first : before;
+        changes.insert(key, { initial, after });
     }
 }
 

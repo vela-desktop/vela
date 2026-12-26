@@ -397,7 +397,7 @@ struct CleanupFolders {
 };
 
 bool removeCopiedSources(const QList<CopiedSource>& entries, const QString& destination, dev_t syncDevice,
-    const std::atomic_bool& stop, bool contentsVerified, const auto& sharedRoot)
+    const std::atomic_bool& stop, bool contentsVerified, const auto& sharedLink)
 {
     const auto target = QFile::encodeName(destination);
     // Exchanges already checked the bytes before discarding the old item.
@@ -447,9 +447,8 @@ bool removeCopiedSources(const QList<CopiedSource>& entries, const QString& dest
                 || st.st_nlink != expected.count - 1) {
                 return false;
             }
-            if (it->path == entries.first().path) {
-                sharedRoot(fd, quint64(st.st_ctim.tv_sec) * 1000000000U + st.st_ctim.tv_nsec);
-            }
+            const auto timeKey = [](timespec t) { return quint64(t.tv_sec) * 1000000000U + t.tv_nsec; };
+            sharedLink(fd, timeKey(expected.changed), timeKey(st.st_ctim));
             unlinked.insert(key, { st.st_ctim, st.st_nlink });
         }
     }
@@ -581,13 +580,18 @@ QString trashOriginalLocation(const QString& trashedPath, vela::files::removal::
         return {};
     }
     const auto path = trashBase + QStringLiteral("/info/") + trashedInfo.fileName() + QStringLiteral(".trashinfo");
+    // Even an unreadable or oversized record has an identity for
+    // permanent deletion. Only a stable, readable file supplies a path.
+    const auto before = identify(path);
+    if (observed) {
+        *observed = before;
+    }
     const auto file = QFile::encodeName(path);
     const int fd = ::open(file.constData(), O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_RDONLY | O_NOCTTY);
     if (fd < 0) {
         return {};
     }
     const auto closeRecord = qScopeGuard([fd] { ::close(fd); });
-    const auto before = identify(path);
     struct stat record { };
     constexpr int limit = 64 * 1024;
     QFile info;
@@ -599,9 +603,6 @@ QString trashOriginalLocation(const QString& trashedPath, vela::files::removal::
     if (contents.size() != record.st_size || contents.size() > limit || before != identify(fd, before.parent)
         || before != identify(path)) {
         return {};
-    }
-    if (observed) {
-        *observed = before;
     }
     for (const QByteArray& line : contents.split('\n')) {
         if (line.startsWith("Path=")) {
@@ -2323,15 +2324,15 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                     break;
                 }
                 QString recovery;
-                const auto sharedRoot = [&](int fd, quint64 change) {
+                const auto sharedLink = [&](int fd, quint64 before, quint64 after) {
                     if (transfer.returning) {
-                        transfer.returning->batch->unlinked(transfer.returning->target, fd, change);
+                        transfer.returning->batch->unlinked(fd, before, after);
                     }
                 };
                 if (!transfer.destination->matches() || (transfer.returning && !transfer.returning->current())
                     || !(linkedMove ? linkedMove->finish(copiedSources.first(), destination, job->cancelled, recovery)
                                     : removeCopiedSources(copiedSources, destination, syncDevice, job->cancelled,
-                                          synced, sharedRoot))) {
+                                          synced, sharedLink))) {
                     error = QCoreApplication::translate("Files", "Copied %1, but couldn't remove the source %2")
                                 .arg(destination, source);
                     if (!recovery.isEmpty()) {
@@ -3256,13 +3257,27 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             // A cancellation or a failed process never removes a public path.
             const auto pattern =
                 extracting ? QStringLiteral(".vela-extract-XXXXXX") : QStringLiteral(".vela-archive-XXXXXX");
-            auto staging = std::make_unique<QTemporaryDir>(QDir(destination->anchored()).filePath(pattern));
-            if (!staging->isValid()) {
+            QTemporaryDir staging(QDir(destination->anchored()).filePath(pattern));
+            // Never let an early exit recursively remove a different
+            // directory that took the private name. All child accesses
+            // use the descriptor, even if the directory has moved.
+            staging.setAutoRemove(false);
+            if (!staging.isValid()) {
                 post(0, 0, {}, true, failure);
                 return;
             }
-            const auto stage = directoryObject(staging->path());
-            const auto source = staging->filePath(QStringLiteral("contents"));
+            const Destination scratch(staging.path());
+            const auto stage = directoryObject(scratch.fd);
+            if (!stage.inode) {
+                post(0, 0, {}, true, failure);
+                return;
+            }
+            const auto removeEmpty = qScopeGuard([&] {
+                if (scratch.matches()) {
+                    QDir().rmdir(staging.path());
+                }
+            });
+            const auto source = QDir(scratch.anchored()).filePath(QStringLiteral("contents"));
             const auto bytes = QFile::encodeName(source);
             if (extracting && ::mkdir(bytes.constData(), 0777) != 0) {
                 post(0, 0, {}, true, failure);
@@ -3277,6 +3292,20 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
                 return;
             }
             const auto closeStage = qScopeGuard([fd] { ::close(fd); });
+            const auto stillOurs = [&] {
+                const auto opened = identify(fd, stage);
+                return opened.valid() && opened == identify(source, stage);
+            };
+            const auto discard = [&] {
+                if (stillOurs()) {
+                    if (extracting) {
+                        QDir(source).removeRecursively();
+                    } else {
+                        QFile::remove(source);
+                    }
+                }
+            };
+            auto cleanup = qScopeGuard(discard);
             vela::process::ExternalProcess proc;
             proc.setStandardInputFile(QProcess::nullDevice());
             if (extracting) {
@@ -3320,12 +3349,7 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
                     error = detail.isEmpty() ? failure : detail.section(u'\n', 0, 0);
                 }
             }
-            const auto stillOurs = [&] {
-                const auto opened = identify(fd, stage);
-                return opened.valid() && stage == directoryObject(staging->path()) && opened == identify(source, stage);
-            };
-            if (!stillOurs()) {
-                staging->setAutoRemove(false);
+            if (!scratch.matches() || !stillOurs()) {
                 error = failure;
             }
             struct stat info { };
@@ -3336,7 +3360,7 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             const auto parent = directoryObject(destination->fd);
             const auto base = QFileInfo(output).fileName();
             for (int attempt = 0; error.isEmpty() && !job->cancelled && attempt < 1000; ++attempt) {
-                if (!destination->matches() || !stillOurs() || !stillSelected()) {
+                if (!stillSelected() || !destination->matches() || !scratch.matches() || !stillOurs()) {
                     break;
                 }
                 const auto name = uniqueNameIn(destination->anchored(), base);
@@ -3355,10 +3379,8 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
                     break;
                 }
             }
-            if (stage != directoryObject(staging->path()) || (entryExists(source) && !stillOurs())) {
-                staging->setAutoRemove(false);
-            }
-            staging.reset();
+            discard(); // The hard-link fallback changes ctime here.
+            cleanup.dismiss();
             const auto item = published.isEmpty() ? Publication {} : publication(published);
             if (error.isEmpty() && (!item.identity.valid() || item.identity != identify(fd, parent))) {
                 error = job->cancelled && published.isEmpty() ? cancelled() : failure;

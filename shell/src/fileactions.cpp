@@ -151,8 +151,8 @@ void FileActions::createLinks(const QStringList& paths, const QString& directory
     const auto selected = commandTargets(paths, snapshot, false);
     for (const auto& source : selected) {
         if (source.identity.valid() && source.identity == identify(source.path)) {
-            ::createShortcut(directory, source.path, linkNameFor(QFileInfo(source.path)), nullptr,
-                directoryKey(source.identity.parent));
+            linkSelected(
+                directory, source.path, linkNameFor(QFileInfo(source.path)), directoryKey(source.identity.parent));
         }
     }
 }
@@ -169,7 +169,7 @@ bool FileActions::pasteLinks(const QString& directory, const QString& directoryI
             const QFileInfo info(url.toLocalFile());
             const auto name =
                 info.absolutePath() == QDir(directory).absolutePath() ? linkNameFor(info) : info.fileName();
-            any = !::createShortcut(directory, info.absoluteFilePath(), name, nullptr, directoryId).isEmpty() || any;
+            any = !linkSelected(directory, info.absoluteFilePath(), name, directoryId).isEmpty() || any;
         }
     }
     return any;

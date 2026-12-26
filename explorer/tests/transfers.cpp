@@ -82,6 +82,7 @@ struct TransferFault {
     std::shared_ptr<const std::atomic_bool> scanStop;
     std::unique_ptr<SyncGate> gate;
     std::unique_ptr<SyncGate> cleanup;
+    std::function<void(const char*)> beforeStat;
     std::function<void()> beforePublication;
     std::function<void(const char*)> beforeClaim;
     std::function<bool(const char*)> beforeUnlink;
@@ -198,6 +199,9 @@ static void observeScan(const char* path)
 extern "C" int __real_statx(int fd, const char* path, int flags, unsigned mask, struct statx* info);
 extern "C" int __wrap_statx(int fd, const char* path, int flags, unsigned mask, struct statx* info)
 {
+    if (transferFault().beforeStat && !transferFault().inserted) {
+        transferFault().beforeStat(path);
+    }
     const int result = __real_statx(fd, path, flags, mask, info);
     if (result == 0 && !transferFault().bindMount.isEmpty() && transferFault().bindMount == path) {
         info->stx_attributes |= STATX_ATTR_MOUNT_ROOT;
@@ -4066,6 +4070,34 @@ private slots:
         QCOMPARE(created.first().at(3).toString(), originalKey);
     }
 
+    void archiveStageChanged()
+    {
+        const auto input = path("dir/item.txt");
+        const auto folder = path("dir");
+        write(input, "item");
+        QString sentinel;
+        fault.beforeStat = [&, name = QFile::encodeName(input)](const char* entry) {
+            if (name != entry) {
+                return;
+            }
+            const auto paths = QDir(folder).entryList({ ".vela-archive-*" }, QDir::Hidden | QDir::Dirs);
+            if (paths.isEmpty()) {
+                return;
+            }
+            const auto stage = folder + "/" + paths.first();
+            sentinel = stage + "/mine";
+            fault.inserted = QDir().rename(stage, path("previous")) && QFile::rename(input, path("saved"));
+            if (fault.inserted) {
+                write(sentinel, "unrelated");
+            }
+        };
+        m_ops->compress({ input }, "zip");
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(fault.inserted);
+        QCOMPARE(read(sentinel), QByteArray("unrelated"));
+        QVERIFY(!QFileInfo::exists(path("dir/item.zip")));
+    }
+
     void archivePublishedOnce_data()
     {
         QTest::addColumn<QString>("what");
@@ -4605,8 +4637,16 @@ private slots:
         const auto record = xdg.filePath("Trash/info/value.trashinfo");
         write(item, "a");
         write(record, "[Trash Info]\nPath=/other\n#" + QByteArray(65536, 'x'));
-        QVERIFY(m_ops->originalLocation(item).isEmpty());
+        using namespace vela::files::removal;
+        Identity seen;
+        QVERIFY(trashOriginalLocation(item, &seen).isEmpty());
+        QCOMPARE(seen, identify(record));
+        Plan plan;
+        plan.targets.append({ item, identify(item), false, seen });
+        std::atomic_bool stop { false };
+        QCOMPARE(confirm(plan, stop).accepted.size(), 1);
         QVERIFY(QFile::remove(record));
+        QVERIFY(confirm(plan, stop).accepted.isEmpty());
         QVERIFY(::mkfifo(QFile::encodeName(record).constData(), 0600) == 0);
         QVERIFY(m_ops->originalLocation(item).isEmpty());
     }
@@ -4614,7 +4654,8 @@ private slots:
     void restorePublication_data()
     {
         QTest::addColumn<QString>("what");
-        for (auto what : { "cross-links", "cross-payload", "cross-metadata", "record-link", "record-cleanup" }) {
+        for (auto what :
+            { "cross-links", "cross-nested", "cross-payload", "cross-metadata", "record-link", "record-cleanup" }) {
             QTest::newRow(what) << QString::fromLatin1(what);
         }
     }
@@ -4640,14 +4681,16 @@ private slots:
         const auto info = [](const QString& name) {
             return "[Trash Info]\nPath=" + QUrl::toPercentEncoding(name, "/") + "\n";
         };
-        write(item, "original");
+        const bool nested = what == "cross-nested";
+        const auto source = nested ? item + "/child" : item;
+        write(source, "original");
         write(record, info(output));
         QStringList selected { item };
         const auto other = item + "-two";
         const auto second = xdg.filePath("Trash/info/payload-two.trashinfo");
         const auto later = xdg.filePath("new");
-        if (what == "cross-links") {
-            QVERIFY(::link(QFile::encodeName(item).constData(), QFile::encodeName(other).constData()) == 0);
+        if (what == "cross-links" || nested) {
+            QVERIFY(::link(QFile::encodeName(source).constData(), QFile::encodeName(other).constData()) == 0);
             write(second, info(output + ".second"));
             selected.append(other);
         } else if (what == "cross-payload") {
@@ -4671,8 +4714,8 @@ private slots:
         QSignalSpy failed(m_ops, &FileOps::failed);
         m_ops->restoreFromTrash(selected);
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
-        if (what == "cross-links") {
-            QCOMPARE(read(output), QByteArray("original"));
+        if (what == "cross-links" || nested) {
+            QCOMPARE(read(nested ? output + "/child" : output), QByteArray("original"));
             QCOMPARE(read(output + ".second"), QByteArray("original"));
             for (const auto& path : { item, other, record, second }) {
                 QVERIFY(!QFileInfo::exists(path));
