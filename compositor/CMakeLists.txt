@@ -831,6 +831,15 @@ if(VELA_BUILD_TOOLS)
         -Wl,--wrap=vela_sleep_cover -Wl,--wrap=vela_lock_screen -Wl,--wrap=vela_sleep_suspend)
     add_test(NAME compositor.power COMMAND vela-power-test)
 
+    add_executable(vela-output-recovery-test tests/output_recovery_test.c)
+    target_include_directories(vela-output-recovery-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-output-recovery-test PRIVATE WLR_USE_UNSTABLE)
+    target_link_libraries(vela-output-recovery-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
+    target_link_options(vela-output-recovery-test PRIVATE -Wl,--wrap=vela_output_enable_fallback
+        -Wl,--wrap=wl_event_source_timer_update)
+    add_test(NAME compositor.output-recovery COMMAND vela-output-recovery-test)
+
     if(VELA_COMPOSITOR_SYSTEMD_FOUND)
         add_executable(vela-sleep-test tests/sleep_test.c)
         target_include_directories(vela-sleep-test PRIVATE src ${VELA_GENERATED_DIR})

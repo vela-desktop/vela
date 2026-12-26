@@ -7,6 +7,7 @@
 #include "listen.h"
 #include "lock.h"
 #include "output.h"
+#include "output_manager.h"
 #include "power.h"
 #include "scene/frame.h"
 #include "server.h"
@@ -20,6 +21,7 @@
 #include <unistd.h>
 #include <wlr/backend/session.h>
 #include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_output_layout.h>
 #include <wlr/util/log.h>
 #ifdef VELA_HAVE_LOGIND
 #include <systemd/sd-bus.h>
@@ -790,6 +792,11 @@ static void active_changed(struct wl_listener *listener, void *data)
         wl_list_for_each(output, &sleep->server->outputs, link)
         {
             vela_output_reactivate_locked(output);
+        }
+        // An inactive VT may have exhausted all initial modeset retries
+        // without DRM ownership. DPMS cannot recover an empty layout.
+        if (wl_list_empty(&sleep->server->output_layout->outputs) && !wl_list_empty(&sleep->server->outputs)) {
+            vela_output_manager_hotplug(sleep->server);
         }
     }
 #ifdef VELA_HAVE_LOGIND

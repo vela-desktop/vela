@@ -13,7 +13,7 @@
 #define SECOND ROOT "/seat/seat1"
 
 static sd_bus *service;
-static int calls, inhibitors, revoked, reactivated, screen_rearms;
+static int calls, inhibitors, revoked, reactivated, screen_rearms, hotplugs;
 static bool hold_snapshot;
 static sd_bus_message *snapshot;
 static bool preparing, remote, second_active, refuse, lose_reply;
@@ -47,6 +47,12 @@ void vela_output_reactivate_locked(struct vela_output *output)
 {
     CHECK(output->server->locked);
     ++reactivated;
+}
+
+void vela_output_manager_hotplug(struct vela_server *server)
+{
+    CHECK(server->locked && server->session->active);
+    ++hotplugs;
 }
 
 void vela_lock_sleep_barrier(struct vela_lock *lock, bool active, bool message)
@@ -166,8 +172,10 @@ int main(int argc, char **argv)
     CHECK(sd_bus_request_name(service, LOGIN, 0) >= 0);
     CHECK(sd_bus_add_fallback(service, NULL, ROOT, respond, NULL) >= 0);
     struct wlr_session seat = { .active = true, .seat = "seat0" };
+    struct wlr_output_layout layout = { 0 };
+    wl_list_init(&layout.outputs);
     wl_signal_init(&seat.events.active);
-    struct vela_server server = { .loop = wl_event_loop_create() };
+    struct vela_server server = { .loop = wl_event_loop_create(), .output_layout = &layout };
     struct vela_lock lock = { .server = &server };
     server.lock = &lock;
     wl_list_init(&server.outputs);
@@ -348,7 +356,7 @@ int main(int argc, char **argv)
     wl_signal_emit_mutable(&seat.events.active, NULL);
     wl_signal_emit_mutable(&seat.events.active, NULL);
     CHECK(screen_rearms == before_activation + 1);
-    CHECK(lock.sleep_barrier && reactivated == 1);
+    CHECK(lock.sleep_barrier && reactivated == 1 && hotplugs == 1);
     vela_sleep_input(&server);
     CHECK(!lock.sleep_barrier && server.locked && !STATUS.guard && !STATUS.eligible);
     vela_sleep_destroy(sleep);
