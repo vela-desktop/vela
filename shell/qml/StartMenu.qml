@@ -731,6 +731,7 @@ Window {
         width: root.panelWidth
         height: root.panelHeight
         offset: root.bar.towards(140)
+        initialOpacity: Theme.firstFade(Screen.refreshRate)
         onClosed: root.visible = false
         onVisibleAreaChanged: Effects.setBlur(root, [visibleArea], root.blurRadius) // the travel while it moves, the panel at rest
 
