@@ -14,6 +14,10 @@ Column {
     readonly property bool canRetry: mode === PageMessage.Error && retryLabel !== ""
     property Item fallbackFocus
     signal retryRequested()
+    function focusRetry() {
+        if (canRetry)
+            retry.forceActiveFocus(Qt.TabFocusReason)
+    }
     visible: mode !== PageMessage.Content
     spacing: Theme.gap
     RoleText {
@@ -25,6 +29,7 @@ Column {
         Accessible.name: text
     }
     Button {
+        id: retry
         objectName: "retry"
         visible: notice.canRetry
         anchors.horizontalCenter: parent.horizontalCenter

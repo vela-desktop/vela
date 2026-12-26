@@ -14,6 +14,7 @@ from harness import BUILD, TIME_SCALE, PrivateBus, Session
 FILES = os.path.join(BUILD, "explorer", "vela-files")
 SETTINGS = os.path.join(BUILD, "settings", "vela-settings")
 RECORDER = os.path.join(BUILD, "settings", "vela-customshortcuts-test")
+JOURNAL = os.path.join(BUILD, "toolkit", "example", "vela-notebook")
 WINDOWS = os.path.join(BUILD, "common", "vela-windows-test")
 
 
@@ -34,6 +35,36 @@ class Logout(unittest.TestCase):
                 # Qt may report a failed connection with a nonzero exit code.
                 self.assertGreaterEqual(client.wait(timeout=10 * TIME_SCALE), 0, client.args)
             self.assertEqual(vela.process.wait(timeout=15 * TIME_SCALE), 0)
+
+
+@unittest.skipUnless(os.path.exists(JOURNAL), "Reference app not built")
+class Journal(unittest.TestCase):
+    def test_independent_windows_and_translated_title(self):
+        for scale, code, title in ((1.0, "en", "Travel journal"), (1.25, "it", "Diario di viaggio"),
+                                   (1.5, "en", "Travel journal")):
+            with self.subTest(scale=scale), PrivateBus() as bus, Session(
+                scale=scale, env={"DBUS_SESSION_BUS_ADDRESS": bus.address}
+            ) as vela, vela.input_session() as send:
+                env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_FORCE_STDERR_LOGGING="1")
+                config = os.path.join(env["XDG_CONFIG_HOME"], "vela")
+                os.makedirs(config, exist_ok=True)
+                with open(os.path.join(config, "vela.conf"), "w", encoding="utf-8") as file:
+                    file.write(f"language={code}\n")
+                path = vela.next_client_log()
+                first = vela.open_window(command=[JOURNAL, "--two"], env=env, timeout=15)
+                vela.wait_for(lambda s: len(s.windows) == 2, what="both journal windows")
+                vela.close_window(first)
+                vela.wait_for(lambda s: s["focused"] == s.windows[0]["id"], what="the surviving journal")
+                send("key", "ctrl+n")
+                state = vela.wait_for(lambda s: len(s.windows) == 2, what="a fresh journal window")
+                for window in state.windows:
+                    self.assertEqual(window["title"], title)
+                    vela.close_window(window["id"])
+                self.assertEqual(vela.clients[-1].wait(timeout=10 * TIME_SCALE), 0)
+                with open(path, encoding="utf-8", errors="replace") as log:
+                    output = log.read()
+                self.assertIn("vela-notebook: Qt Quick renders with Vulkan", output)
+                self.assertNotRegex(output, r"TypeError|ReferenceError|Binding loop|Required property|is not a type")
 
 
 @unittest.skipUnless(os.path.exists(WINDOWS), "Toolkit window tests not built")

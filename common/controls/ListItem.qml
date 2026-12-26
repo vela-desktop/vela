@@ -20,6 +20,7 @@ import QtQuick.Templates as T
 // spatial curve.
 T.ItemDelegate {
     id: control
+    property bool animated: true
     property string styleVariant: Theme.controlsVariant
     readonly property bool expressive: styleVariant === "expressive"
     readonly property bool selected: checked || highlighted
@@ -35,10 +36,11 @@ T.ItemDelegate {
     // Theme.nested; 0: none.
     property real outerRadius: 0
     property real outerGap: 0
-    Keys.onReturnPressed: clicked()
-    Keys.onEnterPressed: clicked()
+    Keys.onReturnPressed: event => { if (!event.isAutoRepeat && enabled) clicked() }
+    Keys.onEnterPressed: event => { if (!event.isAutoRepeat && enabled) clicked() }
 
     background: Fill {
+        animated: control.animated
         // In a rounder shape (a menu): that shape's corners less the gap
         // (Theme.nested); a selected expressive item stays a pill.
         radius: !control.expressive ? Theme.nested(control.outerRadius, control.outerGap, Theme.radius)
@@ -51,7 +53,7 @@ T.ItemDelegate {
             : control.highlighted ? (control.down ? Theme.controlPressed : control.hovered ? Theme.controlHover : Theme.control)
             : (control.down ? Theme.subtlePressed : control.hovered || control.checked ? Theme.subtleHover : Theme.subtleRest)
         Behavior on radius {
-            enabled: control.expressive && Theme.motion > 0
+            enabled: control.animated && control.expressive && Theme.motion > 0
             Spatial { speed: "fast"; rest: Theme.fast }
         }
         FocusRing { visible: control.visualFocus; expressive: control.expressive }

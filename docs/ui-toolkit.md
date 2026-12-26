@@ -294,7 +294,7 @@ ctest --test-dir build-toolkit --output-on-failure
 ```
 
 Use CMake 3.22, a C compiler and C++20, Qt 6.7 or later (Core, DBus, Gui,
-Qml, Quick, QuickControls2, Svg and LinguistTools), pkg-config, Wayland
+Qml, Quick, QuickControls2, QuickTest, Svg and LinguistTools), pkg-config, Wayland
 client headers, wayland-scanner and the wayland-protocols package with
 `staging/ext-background-effect/ext-background-effect-v1.xml`. Keep the
 [discovery protocol](../protocols/vela-surface-discovery-v1.xml) in the
@@ -557,6 +557,25 @@ Use fakes for these contracts until the corresponding input work lands
 and report real-device integration separately.
 
 ### The reference application
+
+The [travel journal](../toolkit/example/CMakeLists.txt) is built by both
+projects. Run `build-toolkit/example/vela-notebook --two` in the test
+session. Use `--empty` to start without entries. The tool button below
+the list loads sample data and simulates failures. Ctrl+N creates a
+second view, Ctrl+F focuses search, Ctrl+S submits and Alt+Left goes
+back. Each window has its own search, sort order, draft and navigation
+history. The generated list and edits disappear on exit.
+
+Follow [main.cpp](../toolkit/example/src/main.cpp) for startup and
+destruction order. The [model](../toolkit/example/src/notebook.cpp)
+outlives the engine. Each [window](../toolkit/example/qml/NotebookWindow.qml)
+borrows the model and owns a proxy, [list](../toolkit/example/qml/JournalList.qml)
+and [editor](../toolkit/example/qml/EntryPage.qml). A write carries
+the revision seen by the editor. If a second view has already saved,
+the writer can copy its draft or confirm that it wants to use the saved
+title. The [Qt Quick scenarios](../toolkit/example/tests/tst_notebook.qml)
+deliver results by ticket. The [Wayland test](../tests/functional/test_apps.py)
+checks window lifetime and translated titles on Vulkan.
 
 Ship a buildable example in the source tree, separate from the gallery.
 Use a deterministic in-memory collection with a list, detail page and

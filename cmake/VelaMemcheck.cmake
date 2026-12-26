@@ -12,7 +12,7 @@ function(vela_memcheck_targets)
     # binaries inspected by the Qt import checks. Keep their fixtures here.
     add_custom_target(vela-cpu-tests)
     add_dependencies(vela-cpu-tests vela-memcheck-native vela-memcheck-qt vela-memcheck-notifications)
-    foreach(helper IN ITEMS ${vela_qml_apps} vela-report-gui vela-credential-pending-fixture
+    foreach(helper IN ITEMS ${vela_qml_apps} vela-notebook vela-report-gui vela-credential-pending-fixture
             vela-display-test-server vela-bench-corpus vela-bench-cpuload vela-bench-desktop
             vela-bench-input-fixture vela-bench-probe vela-slowgpu)
         if(TARGET ${helper})
@@ -53,7 +53,7 @@ function(vela_memcheck_targets)
             # Keep the other cores busy during the long notification replay.
             elseif(target MATCHES "^vela-(fuzz-replay-(notifications|themefile)|(controls|customshortcuts|taskbar)-test)$")
                 set(lane notifications)
-            elseif(dir MATCHES "^(common|shell|settings|explorer|tests/bluetooth|tests/updates)$"
+            elseif(dir MATCHES "^(common|shell|settings|explorer|tests/bluetooth|tests/updates|toolkit/example|toolkit/gallery)$"
                     OR (dir STREQUAL "lock" AND NOT target STREQUAL "vela-lock-security-tests")
                     OR target STREQUAL "vela-fuzz-replay-calculator")
                 set(lane qt)

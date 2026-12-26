@@ -1,0 +1,42 @@
+<!-- SPDX-FileCopyrightText: 2026 Brando Giuffrida -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="900" height="250" viewBox="0 0 900 250">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#446582"/><stop offset=".63" stop-color="#eaa98b"/><stop offset="1" stop-color="#ffd59f"/>
+    </linearGradient>
+    <linearGradient id="lake" x2="0" y2="1">
+      <stop stop-color="#89b8b8"/><stop offset="1" stop-color="#34617b"/>
+    </linearGradient>
+    <path id="pine" d="M0 0l-4 14 2-1-5 12 3-1-6 14H10L4 24l3 1-5-12 2 1z"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h900v250H0z"/>
+  <circle fill="#ffdfaa" cx="597" cy="93" r="44"/>
+  <path fill="#f3c4a4" opacity=".58" d="M68 64h216l-58-5-10-5-48 2-11-3-31 6zM657 42h157l-57-4-10-4-20 1-18-4-16 7zM428 87h103l-17-5-30 1-4-3-17 4z"/>
+  <path fill="#9d7880" d="M0 98l126-53 152 58 57-22 49 24 31-4 37 14 53-32 81 49 57-19 39-30 22 5 41-24 21 9 43-27 21 17 70-22v126H0z"/>
+  <path fill="#535e76" d="M0 84l92-52 41 20 25-13 95 59 32-7 95 56 48-15 44 14 32-14 40 14 62-4 81-26 37-27 28 3 55-32 39-9 54-19v139H0z"/>
+  <path fill="#304e64" d="M0 76l103 16 26 15 34-4 25 6 36-4 96 24 92 19 96 8H0zM900 88l-61-9-53 22-29 1-41 24-63 7-25 16-48 6h320z"/>
+  <path fill="url(#lake)" d="M0 154h900v96H0z"/>
+  <path stroke="#ffcc99" fill="none" stroke-width="2" d="M554 159h75m-97 5h65m16 0h30m-83 6h65m-48 5h30m-42 6h39m-9 5h30m-63 9h46m-20 12h26m-27 14h12"/>
+  <path stroke="#bce0d5" opacity=".46" fill="none" d="M310 159h162m-119 4h60m43 2h45m-212 7h94m24 7h120m-65 12h51m139-20h126m-97 6h49m-80 20h109m-39 16h67m-365 4h138m35 18h72"/>
+  <g fill="#193e4c">
+    <path d="M900 100l-46 9-22 16-139 30 134 4 73 18zM0 104l102 14 49 16 46-5 82 22 74 9-47 8-169 3 56 15 108 7 28 8 139 13-65 8 42 13 61 15H0z"/>
+    <use xlink:href="#pine" transform="translate(224 118) scale(.8)"/>
+    <use xlink:href="#pine" transform="translate(241 106) scale(1.2)"/>
+    <use xlink:href="#pine" transform="translate(263 133) scale(.6)"/>
+    <use xlink:href="#pine" transform="translate(810 86) scale(1.4)"/>
+    <use xlink:href="#pine" transform="translate(790 106) scale(1)"/>
+  </g>
+  <g fill="#112e3c">
+    <path d="M0 185l206 16 116 49H0zM900 154l-99 54-88 16-10 9-101 17h298z"/>
+    <use xlink:href="#pine" transform="translate(43 32) scale(4.6)"/>
+    <use xlink:href="#pine" transform="translate(122 90) scale(3)"/>
+    <use xlink:href="#pine" transform="translate(170 119) scale(2.5)"/>
+    <use xlink:href="#pine" transform="translate(78 121) scale(2.4)"/>
+    <use xlink:href="#pine" transform="translate(871 44) scale(4.7)"/>
+    <use xlink:href="#pine" transform="translate(829 133) scale(2.4)"/>
+    <use xlink:href="#pine" transform="translate(780 157) scale(1.9)"/>
+    <use xlink:href="#pine" transform="translate(749 185) scale(1.3)"/>
+  </g>
+  <path stroke="#314c5e" stroke-width="2" fill="none" stroke-linecap="round" d="M359 39q6-2 12 5 4-9 11-9m-45 19q5 0 8 4 4-6 9-6m38-28q4 0 8 4 3-6 7-6"/>
+</svg>

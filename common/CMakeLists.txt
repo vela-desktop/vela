@@ -23,12 +23,14 @@ target_compile_options(vela-kdeconfig PRIVATE -Wall -Wextra)
 target_link_libraries(vela-kdeconfig PUBLIC Qt6::Core PRIVATE Qt6::DBus)
 set_target_properties(vela-kdeconfig PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-# Files and the desktop share the same Recycle Bin selection and removal.
-add_library(vela-removal STATIC src/permanentremoval.cpp src/permanentremoval.h)
-set_target_properties(vela-removal PROPERTIES AUTOMOC ON)
-target_include_directories(vela-removal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_compile_options(vela-removal PRIVATE -Wall -Wextra)
-target_link_libraries(vela-removal PUBLIC Qt6::Core)
+if(NOT VELA_TOOLKIT_ONLY)
+    # Files and the desktop share the same Recycle Bin selection and removal.
+    add_library(vela-removal STATIC src/permanentremoval.cpp src/permanentremoval.h)
+    set_target_properties(vela-removal PROPERTIES AUTOMOC ON)
+    target_include_directories(vela-removal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_options(vela-removal PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-removal PUBLIC Qt6::Core)
+endif()
 
 # Explicit Qt Quick text policy, independent from the Vela.Controls module.
 add_library(vela-rendering STATIC src/renderingpolicy.cpp)
@@ -290,7 +292,7 @@ endif()
 # fades, keyboard and accessibility, with animation effects on and off.
 if(VELA_BUILD_TOOLS)
     find_package(Qt6 6.5 REQUIRED COMPONENTS QuickTest)
-    qt_add_executable(vela-controls-test tests/controls_test.cpp tests/accessibleprobe.h)
+    qt_add_executable(vela-controls-test tests/controls_test.cpp tests/accessibleprobe.h tests/look.h)
     target_compile_definitions(vela-controls-test PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_compile_options(vela-controls-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-controls-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)

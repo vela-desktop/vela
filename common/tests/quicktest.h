@@ -37,6 +37,10 @@ inline bool writeConfig(const QTemporaryDir& home)
         return false;
     }
     conf.write("animation-duration=300\n");
+    const QByteArray language = qgetenv("VELA_TEST_LANGUAGE");
+    if (language == "it" || language == "en") {
+        conf.write("language=" + language + '\n');
+    }
     if (qEnvironmentVariable("VELA_TEST_ANIMATION_EFFECTS") == QLatin1String("no")) {
         conf.write("animation-effects=no\n");
     }
