@@ -181,9 +181,22 @@ If cancellation interrupts that check, Files reports the path of the
 unverified temporary and keeps the existing destination.
 When a regular file replaces a folder, Copy checks its digest again after
 the exchange and sync. These reads use the original descriptor because
-the final mode may prevent reopening the copy. A regular file replacing
-another regular file uses a single rename that immediately replaces the
-old name.
+the final mode may prevent reopening the copy. File replacements also
+exchange names. Files reads the old regular file before and after the
+exchange so an intervening edit with the same size and timestamp cannot
+silently replace the approval. Filesystems without exchange support refuse
+the replacement. A newly arriving file or cancellation before cleanup
+causes a reverse exchange when both names can still be verified.
+
+On a same-device move over another file, Files publishes a hard link to
+the pinned source. This preserves metadata, other links and unreadable
+files. The worker claims and checks the original name before unlinking it.
+If linking is unsupported or denied, the worker can still attempt a
+verified copy. Interruption can leave two names for one inode. The
+`moveReplacingFile`, `cancelFileExchange` and
+`interruptedReplacementKeepsBothItems` tests cover replacement by
+another writer, the link fallback, a FIFO without a writer and a worker
+killed at the exchange or before claiming the source name.
 
 During cleanup of a displaced folder, Copy and Move recheck the published
 item's identity and metadata after scanning the old tree and before each

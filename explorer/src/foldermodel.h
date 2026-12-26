@@ -109,7 +109,8 @@ public:
     void setArrivalsBlocked(bool blocked);
     Q_INVOKABLE QString expectArrival();
     Q_INVOKABLE void cancelArrival();
-    Q_INVOKABLE void receiveArrival(const QString& path, bool rename, const QString& request, bool active);
+    Q_INVOKABLE void receiveArrival(
+        const QString& path, bool rename, const QString& request, bool active, const QString& entryKey);
     Q_INVOKABLE QString pathAt(int row) const;
     Q_INVOKABLE bool isDirAt(int row) const;
     Q_INVOKABLE int indexOf(const QString& path) const;
@@ -188,7 +189,7 @@ private:
     bool m_arrivalsBlocked = false;
     QString m_arrived;
     quint64 m_arrivalGeneration = 0;
-    vela::files::removal::Identity m_arrivalEntry;
+    QString m_arrivalEntry;
     bool m_renameArrival = false;
 
     QCollator m_collator;

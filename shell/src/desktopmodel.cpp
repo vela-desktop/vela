@@ -741,6 +741,19 @@ void DesktopModel::emptyTrash(const QVariant& value)
 
 void DesktopModel::pushUndo(UndoStep step)
 {
+    if (step.entries.isEmpty()) {
+        // Synchronous commands capture here. Workers keep their snapshot
+        // through delivery to avoid binding Undo to a new directory entry.
+        for (const auto& move : std::as_const(step.moves)) {
+            step.entries.insert(move.first, vela::files::removal::entryKey(move.first));
+        }
+        for (const auto& path : std::as_const(step.created)) {
+            step.entries.insert(path, vela::files::removal::entryKey(path));
+        }
+        for (const auto& path : std::as_const(step.trashed)) {
+            step.entries.insert(path, vela::files::removal::entryKey(path));
+        }
+    }
     m_undo.append(std::move(step));
     if (m_undo.size() > 20) {
         m_undo.removeFirst();
@@ -767,6 +780,10 @@ void DesktopModel::recordExternalTransfer(const QByteArray& json)
     const QJsonObject data = document.object();
     UndoStep step;
     step.label = data.value(QStringLiteral("label")).toString();
+    const auto entries = data.value(QStringLiteral("entries")).toObject();
+    for (auto it = entries.constBegin(); it != entries.constEnd(); ++it) {
+        step.entries.insert(it.key(), it.value().toString());
+    }
     for (const QJsonValue& value : data.value(QStringLiteral("moves")).toArray()) {
         const QJsonArray move = value.toArray();
         if (move.size() != 2 || !move.at(0).isString() || !move.at(1).isString()) {
@@ -805,8 +822,12 @@ void DesktopModel::undo()
     const UndoStep step = m_undo.takeLast();
     ++m_undoRevision;
     emit undoChanged();
+    const auto currentEntry = [&](const QString& path) {
+        const auto key = step.entries.value(path);
+        return !key.isEmpty() && key == vela::files::removal::entryKey(path);
+    };
     for (const auto& [current, original] : step.moves) {
-        if (!QFileInfo::exists(original) && !QFile::rename(current, original)) {
+        if (currentEntry(current) && !QFileInfo::exists(original) && !QFile::rename(current, original)) {
             // An inter-filesystem move cannot be reversed with rename().
             // Route it through the same tracked FileOps worker as any move.
             if (QFileInfo::exists(current)) {
@@ -815,13 +836,16 @@ void DesktopModel::undo()
         }
     }
     for (const QString& path : step.created) {
-        QFile::moveToTrash(path);
+        if (currentEntry(path)) {
+            QFile::moveToTrash(path);
+        }
     }
     for (qsizetype i = 0; i < step.trashed.size(); ++i) {
         // From the Recycle Bin (…/Trash/files/name) back to its place, without
         // the record in …/Trash/info.
         const QString inTrash = step.trashed.at(i);
-        if (!QFileInfo::exists(step.originals.at(i)) && QFile::rename(inTrash, step.originals.at(i))) {
+        if (currentEntry(inTrash) && !QFileInfo::exists(step.originals.at(i))
+            && QFile::rename(inTrash, step.originals.at(i))) {
             const QFileInfo info(inTrash);
             QFile::remove(info.absoluteDir().absoluteFilePath(
                 QStringLiteral("../info/") + info.fileName() + QStringLiteral(".trashinfo")));

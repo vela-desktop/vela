@@ -61,7 +61,7 @@ Item {
         }
         // As a paste or an extraction that ends (TabPage's onCreated).
         function anotherFileAppears() {
-            Ops.created(second, false, page.model.expectArrival())
+            Ops.arrive(second, false, page.model.expectArrival())
             tryVerify(() => page.model.selectedPaths()[0] === second)
         }
 

@@ -191,7 +191,7 @@ Item {
             tryVerify(() => c.model.selectedPaths()[0] === second)
             if (data.tag === "conflict")
                 findChild(win, "fileConflict").close("keep")
-            Ops.created(result, data.tag === "rename", request)
+            Ops.arrive(result, data.tag === "rename", request)
             if (data.tag === "conflict")
                 tryVerify(() => !win.inputBlocked)
             const selected = ["active", "rename", "replace", "reorder", "earlier", "conflict"].includes(data.tag)
@@ -204,7 +204,7 @@ Item {
                 compare(a.renamingPath, first)
                 compare(win.current, a)
             } else if (data.tag === "superseded") {
-                Ops.created(result, false, asked.signalArguments[1][1][1])
+                Ops.arrive(result, false, asked.signalArguments[1][1][1])
                 tryVerify(() => c.model.selectedPaths()[0] === result)
             }
             if (data.tag === "rename")
@@ -216,8 +216,23 @@ Item {
             }
             // Replaying the same notification cannot steal the selection.
             c.model.select(c.model.indexOf(second))
-            Ops.created(result, false, request)
+            Ops.arrive(result, false, request)
             compare(c.model.selectedPaths(), [second])
+        }
+
+        function test_arrival_replaced_after_notification() {
+            const result = TestFolder + "/file-007.txt"
+            tryVerify(() => c.model.count === 300)
+            const selected = TestFolder + "/file-001.txt"
+            c.model.select(c.model.indexOf(selected))
+            c.createFolder()
+            compare(asked.count, 1)
+            const request = asked.signalArguments[0][1][1]
+            Ops.arrive(result, true, request)
+            verify(Ops.replaceFixture())
+            wait(500)
+            compare(c.renamingPath, "")
+            compare(c.model.selectedPaths(), [selected])
         }
 
         function test_interrupted_deletions_wait_for_the_active_overlay() {

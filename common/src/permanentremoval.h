@@ -84,8 +84,11 @@ struct Listing {
 Object directoryObject(const QString& path);
 Object directoryObject(int fd);
 QString directoryKey(const Object& id);
+QString entryKey(const Identity& id);
+QString entryKey(const QString& path);
 Identity trashRecord(const QString& path);
 Identity identify(const QString& path, const Object& parent, Listing* listing = nullptr);
+Identity identify(int fd, const Object& parent);
 Identity identify(const QString& path);
 
 struct Confirmed {

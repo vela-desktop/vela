@@ -121,9 +121,9 @@ Item {
     }
     Connections {
         target: Ops
-        function onCreated(path, rename, request) {
+        function onCreated(path, rename, request, entryKey) {
             if (page.isFolder)
-                folder.receiveArrival(path, rename, request, page.currentView && !page.renamingPath)
+                folder.receiveArrival(path, rename, request, page.currentView && !page.renamingPath, entryKey)
         }
     }
 
@@ -211,21 +211,21 @@ Item {
                     || !folder.matchesDirectory(destination, identity))
                 return
             const current = revision === owner.viewRevision && owner.currentView && owner.location === destination
-            call(destination, current ? folder.expectArrival() : "")
+            call(destination, current ? folder.expectArrival() : "", identity)
         }
     }
 
     function paste() {
         if (writable)
-            atDestination((directory, request) => Ops.paste(directory, request), true)()
+            atDestination((directory, request, id) => Ops.paste(directory, request, id), true)()
     }
     function createFolder() {
         if (writable)
-            atDestination((directory, request) => Ops.createFolder(directory, request))()
+            atDestination((directory, request, id) => Ops.createFolder(directory, request, id))()
     }
     function dropHere(urls, action) {
         if (writable)
-            atDestination((directory, request) => Ops.drop(urls, directory, action, request))()
+            atDestination((directory, request, id) => Ops.drop(urls, directory, action, request, id))()
     }
     function renameSelection() {
         if (writable && folder.selectionCount === 1) {
@@ -326,12 +326,12 @@ Item {
     }
     function newEntries() {
         const entries = [
-            { get text() { return qsTr("&Folder") }, icon: "folder-new", get shortcut() { return qsTr("Ctrl+Shift+N") }, action: atDestination((dir, request) => Ops.createFolder(dir, request)) },
+            { get text() { return qsTr("&Folder") }, icon: "folder-new", get shortcut() { return qsTr("Ctrl+Shift+N") }, action: atDestination((dir, request, id) => Ops.createFolder(dir, request, id)) },
             { get text() { return qsTr("&Shortcut") }, icon: "insert-link", action: atDestination(dir => Ops.newShortcut(dir)) },
             { separator: true },
-            { get text() { return qsTr("&Text Document") }, icon: "text-plain", action: atDestination((dir, request) => Ops.createFile(dir, "", request)) }
+            { get text() { return qsTr("&Text Document") }, icon: "text-plain", action: atDestination((dir, request, id) => Ops.createFile(dir, "", request, id)) }
         ]
-        Ops.templates().forEach(t => entries.push({ text: t.name.replace(/&/g, "&&"), icon: t.icon, action: atDestination((dir, request) => Ops.createFile(dir, t.path, request)) }))
+        Ops.templates().forEach(t => entries.push({ text: t.name.replace(/&/g, "&&"), icon: t.icon, action: atDestination((dir, request, id) => Ops.createFile(dir, t.path, request, id)) }))
         return entries
     }
     function sortEntries() {
@@ -479,9 +479,9 @@ Item {
                            action: () => Ops.undoOffered(token) })
         }
         entries.push(
-            { key: "folder.paste", get text() { return qsTr("&Paste") }, icon: "edit-paste", shortcut: "Ctrl+V", enabled: Ops.canPaste, action: atDestination((dir, request) => Ops.paste(dir, request), true) })
+            { key: "folder.paste", get text() { return qsTr("&Paste") }, icon: "edit-paste", shortcut: "Ctrl+V", enabled: Ops.canPaste, action: atDestination((dir, request, id) => Ops.paste(dir, request, id), true) })
         if (Ops.canPaste) {
-            entries.push({ key: "folder.pasteShortcut", get text() { return qsTr("Paste &shortcut") }, icon: "insert-link", action: atDestination((dir, request) => Ops.pasteLinks(dir, request), true) })
+            entries.push({ key: "folder.pasteShortcut", get text() { return qsTr("Paste &shortcut") }, icon: "insert-link", action: atDestination((dir, request, id) => Ops.pasteLinks(dir, request, id), true) })
         }
         entries.push(
             { separator: true },

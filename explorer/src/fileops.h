@@ -62,11 +62,12 @@ public:
 
     Q_INVOKABLE void copy(const QStringList& paths);
     Q_INVOKABLE void cut(const QStringList& paths);
-    Q_INVOKABLE void paste(const QString& directory, const QString& request = {});
+    Q_INVOKABLE void paste(const QString& directory, const QString& request = {}, const QString& directoryId = {});
     Q_INVOKABLE void copyAsPath(const QStringList& paths);
     // Files dropped here (dragged): `action` 1 copy, 2 move, 0 automatic
     // (moved if on the same disk, otherwise copied).
-    Q_INVOKABLE void drop(const QStringList& urls, const QString& directory, int action, const QString& request = {});
+    Q_INVOKABLE void drop(const QStringList& urls, const QString& directory, int action, const QString& request = {},
+        const QString& directoryId = {});
     // The `action` for drop() from the keys held now: Ctrl copies, Shift
     // moves, otherwise automatic. QML's DragEvent carries no modifiers.
     Q_INVOKABLE int dropActionFromModifiers() const;
@@ -74,8 +75,10 @@ public:
     void dropFromDesktop(const QStringList& urls, const QString& directory, int action);
 
     // New: they return the path, to rename it right away.
-    Q_INVOKABLE QString createFolder(const QString& directory, const QString& request = {});
-    Q_INVOKABLE QString createFile(const QString& directory, const QString& templatePath, const QString& request = {});
+    Q_INVOKABLE QString createFolder(
+        const QString& directory, const QString& request = {}, const QString& directoryId = {});
+    Q_INVOKABLE QString createFile(const QString& directory, const QString& templatePath, const QString& request = {},
+        const QString& directoryId = {});
     Q_INVOKABLE QVariantList templates() const; // [{name, icon, path}]
     // The new name, or an error message starting with "!".
     Q_INVOKABLE QString rename(const QString& path, const QString& newName);
@@ -116,7 +119,7 @@ public:
     // (or on the desktop, when that isn't writable); "Paste shortcut" creates
     // here those of the files on the clipboard.
     Q_INVOKABLE void createLinks(const QStringList& paths, const QString& request = {});
-    Q_INVOKABLE void pasteLinks(const QString& directory, const QString& request = {});
+    Q_INVOKABLE void pasteLinks(const QString& directory, const QString& request = {}, const QString& directoryId = {});
     Q_INVOKABLE bool isLink(const QString& path) const;
     Q_INVOKABLE QString linkTarget(const QString& path) const;
 
@@ -150,7 +153,7 @@ signals:
     void conflict(int count, const QString& firstName, const QString& directory);
     // Every matching folder refreshes. Only the initiating view may
     // select or rename the result of its most recent request.
-    void created(const QString& path, bool rename, const QString& request);
+    void created(const QString& path, bool rename, const QString& request, const QString& entryKey);
     void failed(const QString& message);
     void interruptedDeletions(const QStringList& folders);
 
@@ -162,6 +165,7 @@ private:
         QStringList created;
         QStringList trashed; // where they are in the Recycle Bin
         QStringList originals; // and where they came from
+        QHash<QString, QString> entries;
     };
     struct Job;
     struct ReplacementTree;
@@ -187,9 +191,11 @@ private:
             const QString& path, const Conflict& exchanged, const Exchange& checks, const std::atomic_bool& stop) const;
         bool operator==(const Conflict&) const = default;
     };
+    struct Destination;
     struct Transfer {
         QStringList sources;
         QString directory;
+        std::shared_ptr<const Destination> destination;
         bool move = false;
         bool fromDesktop = false;
         std::optional<quint64> cutRevision;
@@ -205,12 +211,12 @@ private:
     void publishJob(int id, bool snapshot = false) const;
     void publishRemoved(int id) const;
     void pushUndo(UndoStep step);
-    void startTransfer(const Transfer& transfer, const QString& policy);
-    void requestTransfer(const Transfer& transfer);
+    void startTransfer(Transfer transfer, const QString& policy);
+    void requestTransfer(Transfer transfer);
     void promptNextConflict();
     void applyUndo(std::shared_ptr<const UndoStep> result);
-    void dropInternal(
-        const QStringList& urls, const QString& directory, int action, bool fromDesktop, const QString& request);
+    void dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop,
+        const QString& request, const QString& directoryId = {});
     void sendShellFileDialog(const QByteArray& action, const QStringList& paths);
     // Compression claims its file up front. Extraction publishes a staged folder on success.
     void runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments, const QString& workingDirectory,
@@ -238,6 +244,7 @@ private:
     QList<std::shared_ptr<UndoStep>> m_pendingTrash;
     int m_pendingCommands = 0;
     quint64 m_clipboardRevision = 0;
+    QSet<quint64> m_pendingCuts;
     QThreadPool m_restorePool;
     QThreadPool m_quickPool;
     std::shared_ptr<std::atomic<quint64>> m_previewGeneration;

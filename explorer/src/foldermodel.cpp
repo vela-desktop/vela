@@ -953,7 +953,7 @@ void FolderModel::cancelArrival()
     m_arrival.clear();
     m_arrived.clear();
     m_arrivalGeneration = 0;
-    m_arrivalEntry = {};
+    m_arrivalEntry.clear();
     m_renameArrival = false;
 }
 
@@ -973,12 +973,11 @@ void FolderModel::finishArrival()
         return;
     }
     const int row = indexOf(m_arrived);
-    if (row < 0 || (m_arrivalEntry.valid() && !m_arrivalEntry.sameEntry(m_items.at(row).identity))) {
+    if (row < 0 || m_arrivalEntry != vela::files::removal::entryKey(m_items.at(row).identity)) {
         cancelArrival();
         return;
     }
     if (m_arrivalsBlocked) {
-        m_arrivalEntry = m_items.at(row).identity;
         return;
     }
     const bool rename = m_renameArrival;
@@ -986,7 +985,8 @@ void FolderModel::finishArrival()
     emit pathAppeared(row, rename);
 }
 
-void FolderModel::receiveArrival(const QString& path, bool rename, const QString& request, bool active)
+void FolderModel::receiveArrival(
+    const QString& path, bool rename, const QString& request, bool active, const QString& entryKey)
 {
     const bool mine = !request.isEmpty() && request == m_arrival;
     if (mine) {
@@ -996,12 +996,13 @@ void FolderModel::receiveArrival(const QString& path, bool rename, const QString
         return;
     }
     m_refresh.start();
-    if (!mine || !active) {
+    if (!mine || !active || entryKey.isEmpty()) {
         return;
     }
     // The existing row may be the item we just replaced. Only select
     // after a fresh listing and after the conflict dialog has closed.
     m_arrived = path;
+    m_arrivalEntry = entryKey;
     m_arrivalGeneration = m_generation->load() + 1;
     m_renameArrival = rename;
 }

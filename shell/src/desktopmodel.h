@@ -154,6 +154,7 @@ private:
         QStringList created; // to remove (to the bin)
         QStringList trashed; // paths in the bin, to put back in place
         QStringList originals;
+        QHash<QString, QString> entries;
     };
 
     void reload();

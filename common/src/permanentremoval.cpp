@@ -468,7 +468,7 @@ std::optional<Candidate> validate(const Target& target, const QString& trashBase
     }
     const QString files = trashBase + QStringLiteral("/files");
     Candidate result { parent, owner->id, { name, *now, {} }, std::nullopt,
-        parent == files || parent.startsWith(files + u'/'), {} };
+        !trashBase.isEmpty() && (parent == files || parent.startsWith(files + u'/')), {} };
     if (target.orphan) {
         if (parent != trashBase + QStringLiteral("/info") || !S_ISREG(now->mode) || !name.endsWith(".trashinfo")
             || name.size() <= 10) {
@@ -483,7 +483,7 @@ std::optional<Candidate> validate(const Target& target, const QString& trashBase
     if (!inventory(dir.get(), result.item, stop)) {
         return std::nullopt;
     }
-    if (parent == files) {
+    if (!trashBase.isEmpty() && parent == files) {
         // Only a direct child has a .trashinfo of its own.
         const QByteArray recordName = name + ".trashinfo";
         if (!target.record) {
@@ -633,6 +633,19 @@ QString directoryKey(const Object& id)
     return QString::number(id.device) + u':' + QString::number(id.inode) + u':' + QString::number(id.birth);
 }
 
+QString entryKey(const Identity& id)
+{
+    if (!id.valid()) {
+        return {};
+    }
+    return directoryKey(id.parent) + u'/' + directoryKey(id.item) + u':' + QString::number(id.change);
+}
+
+QString entryKey(const QString& path)
+{
+    return entryKey(identify(path));
+}
+
 Identity trashRecord(const QString& path)
 {
     const QFileInfo file(path);
@@ -646,6 +659,12 @@ Identity identify(const QString& path, const Object& parent, Listing* listing)
         return {};
     }
     const auto item = inspect(AT_FDCWD, QFile::encodeName(path), listing);
+    return item && !item->mount ? Identity { item->id, parent, item->change } : Identity {};
+}
+
+Identity identify(int fd, const Object& parent)
+{
+    const auto item = fd >= 0 ? inspect(fd, {}) : std::nullopt;
     return item && !item->mount ? Identity { item->id, parent, item->change } : Identity {};
 }
 

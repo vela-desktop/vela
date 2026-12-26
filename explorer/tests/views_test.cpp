@@ -139,20 +139,20 @@ public:
         const QString path = QFileInfo(folder).absolutePath() + QStringLiteral("/disposable");
         return (remove ? QDir().rmdir(path) : QDir().mkpath(path)) ? path : QString();
     }
-    Q_INVOKABLE void createFolder(const QString& path, const QString& request)
+    Q_INVOKABLE void createFolder(const QString& path, const QString& request, const QString& = {})
     {
         emit asked(QStringLiteral("folder"), { path, request });
     }
-    Q_INVOKABLE void createFile(const QString& path, const QString&, const QString& request)
+    Q_INVOKABLE void createFile(const QString& path, const QString&, const QString& request, const QString& = {})
     {
         emit asked(QStringLiteral("file"), { path, request });
     }
     Q_INVOKABLE void newShortcut(const QString& path) { emit asked(QStringLiteral("shortcut"), { path }); }
-    Q_INVOKABLE void pasteLinks(const QString& path, const QString& request)
+    Q_INVOKABLE void pasteLinks(const QString& path, const QString& request, const QString& = {})
     {
         emit asked(QStringLiteral("links"), { path, request });
     }
-    Q_INVOKABLE void paste(const QString& path, const QString& request)
+    Q_INVOKABLE void paste(const QString& path, const QString& request, const QString& = {})
     {
         emit asked(QStringLiteral("paste"), { path, request });
     }
@@ -176,6 +176,10 @@ public:
     Q_INVOKABLE bool isLink(const QString&) const { return false; }
     Q_INVOKABLE bool isArchive(const QString&) const { return false; }
     Q_INVOKABLE void open(const QStringList& paths) { emit asked(QStringLiteral("open"), paths); }
+    Q_INVOKABLE void arrive(const QString& path, bool rename, const QString& request)
+    {
+        emit created(path, rename, request, vela::files::removal::entryKey(path));
+    }
     Q_INVOKABLE bool replaceFixture()
     {
         QSaveFile replacement(folder + QStringLiteral("/file-007.txt"));
@@ -265,7 +269,7 @@ signals:
     void interruptedDeletions(const QStringList& folders);
     void asked(const QString& operation, const QStringList& paths);
     void clipboardChanged();
-    void created(const QString& path, bool rename, const QString& request); // a test makes a file
+    void created(const QString& path, bool rename, const QString& request, const QString& entryKey);
     void jobsChanged();
     void cancelledChanged();
     void previewRequestsChanged();

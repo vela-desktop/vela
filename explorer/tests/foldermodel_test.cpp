@@ -86,9 +86,10 @@ private slots:
         QSignalSpy appeared(&origin, &FolderModel::pathAppeared);
         QSignalSpy foreign(&other, &FolderModel::pathAppeared);
         const auto token = origin.expectArrival();
-        origin.receiveArrival(path, true, token, true);
-        other.receiveArrival(path, true, token, true);
         writeFile(path);
+        const auto entry = vela::files::removal::entryKey(path);
+        origin.receiveArrival(path, true, token, true, entry);
+        other.receiveArrival(path, true, token, true, entry);
         QTRY_COMPARE(origin.count(), 1);
         QTRY_COMPARE(other.count(), 1);
         QCOMPARE(origin.selectedPaths(), QStringList { path });
@@ -97,9 +98,9 @@ private slots:
         QVERIFY(appeared.first().at(1).toBool());
         QCOMPARE(foreign.size(), 0);
         const QString later = dir.filePath(QStringLiteral("later.txt"));
-        origin.receiveArrival(later, true, origin.expectArrival(), true);
-        origin.cancelArrival();
         writeFile(later);
+        origin.receiveArrival(later, true, origin.expectArrival(), true, vela::files::removal::entryKey(later));
+        origin.cancelArrival();
         QTRY_COMPARE(origin.count(), 2);
         QCOMPARE(appeared.size(), 1);
         QCOMPARE(origin.selectedPaths(), QStringList { path });
