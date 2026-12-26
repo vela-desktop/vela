@@ -30,6 +30,6 @@ struct PowerPolicy {
     static PowerPolicy load(bool* shellError = nullptr);
     // An edit runs under the file lock against a fresh copy. A stale
     // Settings view cannot replace a newer preference.
-    bool edit(const QString& key, int value) const;
+    bool edit(const QString& key, int value, PowerPolicy* written = nullptr) const;
     bool operator==(const PowerPolicy&) const = default;
 };

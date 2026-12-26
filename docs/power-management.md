@@ -111,6 +111,14 @@ unchanged effective version first. Abort if this fails. A failed second
 write must leave the previous policy in effect. Serialize concurrent edits
 and re-read both files before publishing a revision.
 
+In 0.3 a read failure sends a versioned `power-disarm` command. It
+revokes suspend permission without changing the last local lock choice
+or screen deadline. A generic reload during a shell restart cannot
+replace those choices with the legacy timeout. On recovery compare
+against the last valid snapshot to distinguish edits from a re-read.
+Settings acknowledges a write only if the resulting policy matches
+the snapshot read back from disk.
+
 On a confirmed desktop without a system battery keep one screen timeout,
 optional lock and manual profiles. Offer one source-independent suspend
 timer, initially off. A temporarily missing battery never converts a laptop
@@ -267,6 +275,13 @@ once. If sleep is unavailable, the screen deadline still applies.
 | Shell reconnects | Continue local lock and screen timing. Reconcile the current generation, blockers and services before arming a fresh suspend interval. |
 | Session reactivates or computer resumes | Discard missed actions. Reconcile source, outputs, lock, inhibitors and service owners. Start fresh intervals behind any required lock. |
 
+Preserve the time of the last release even if the current screen
+timeout is Never. During the five seconds between lock and blanking,
+a later screen deadline replaces the pending blank and leaves the
+session locked. An already overdue deadline keeps the existing grace
+period. A timeout while waiting for permission or presentation stays
+failed across layout changes and unrelated logind refreshes.
+
 ### One request per deadline
 
 The [command socket](../compositor/src/command.c) can coalesce updates
@@ -373,6 +388,10 @@ presentation cannot satisfy coverage. Recheck after hotplug and modeset.
 An output confirmed off needs no wake-up for this check. On re-enable,
 present protected content first, including on the fallback modeset path.
 Keep an unprotected output dark if that fails and retry recovery.
+If initial modesetting leaves the locked session without any output
+in the layout, retry the protected fallback after 100, 200, 400, 800
+and 1600 ms. A new hotplug or VT activation with an empty layout gives
+it a fresh budget. DPMS wake alone cannot recover a missing layout entry.
 
 ## What keeps the computer awake
 
@@ -437,6 +456,12 @@ Keep the file dialog, screenshot and screencast routes intact.
   exactly the affected handles and unwind late successes. On backend
   disconnect clear its aggregate. Reconcile live handles after a
   compositor restart before allowing automatic sleep again.
+  The 0.3 backend records confirmed local paths and flags in a private,
+  atomically replaced file beside the compositor socket in the runtime
+  directory. A backend restart restores them only for the same bus,
+  frontend owner and display. Recheck each client and release on exit.
+  Acknowledge acquisition or close only after recording the change.
+  A fresh probe alone cannot reconstruct another application's request.
 - Routing selects a whole interface. Preserve or explicitly delegate
   Logout (1), User Switch (2), monitor creation, state changes,
   `QueryEndResponse` and session close where supported. Reject unsupported
@@ -487,7 +512,9 @@ rearming after recovery. Cleanup alone never wakes a dark screen.
   its connection and let a replacement rediscover live scopes. Before
   authorizing idle suspend the shell independently checks Vela update
   scopes for this session. A live or unresolved transaction defers it
-  even if the observer is absent for an entire idle interval. Observe
+  even if the observer is absent for an entire idle interval. After
+  failed inventory retries at one, two and four seconds, request a
+  fresh inventory on the next real input or service recovery. Observe
   completion to rearm the full suspend interval. Preserve exit status
   and signal handling. Never pass the connection through privilege
   elevation, the build environment or package-manager children. Exclude
@@ -903,6 +930,8 @@ measurements below. The following checks run without changing host power.
 | [Power policy](../shell/tests/powerpolicy_test.cpp) and [Settings](../tests/functional/test_settings_text.py) | Legacy and fractional durations, concurrent edits, malformed files, requested state, stale acknowledgements and lost connections. |
 | [Controller](../shell/tests/powercontroller_test.cpp) and [deadlines](../compositor/tests/power_test.c) | Two private peers and a deterministic compositor clock. Blockers, new input, query retries and changes to configuration or lock coverage revoke old permissions. |
 | [Sleep](../compositor/tests/sleep_test.c), [locker](../compositor/tests/lock_launcher_test.c) and [SleepGuard](../shell/tests/sleepguard_test.cpp) | A private logind fixture and test lock client cover delay ownership, late unlocks, restart, refusal and reconciliation. |
+| [Display recovery](../compositor/tests/output_recovery_test.c) | Simulated initial modeset failure, recovery without another hotplug, bounded retries and removal of the final panel. Direct KMS testing is still required. |
+| [Portal recovery](../shell/portal/test_portal.py) | A public request survives a backend crash. An unconfirmed request is discarded. Failed persistence cannot acknowledge a release. |
 | [ScreenSaver](../compositor/tests/screensaver_test.c) and [public portal](../tests/functional/portal_integration.py) | Independent cookies, locked timeouts, the distribution frontend, a sandboxed client and delegation to installed GTK and KDE backends. |
 | [Files](../explorer/tests/transfers.cpp) and [updates](updates.md) | Concurrent transfers, cancellation, scope rejection, observer death and a surviving installer fixture. |
 | [Brightness keys](../tests/functional/test_brightness.py) | Simulated devices and multiple headless outputs, two keyboards, removal during repeat, firmware changes, focus and OSD behavior. |

@@ -24,6 +24,7 @@
 namespace {
 
 using Entries = QMap<QByteArray, QByteArray>;
+constexpr int fileLimit = 1024 * 1024;
 
 Entries entries(const QByteArray& bytes, bool* valid = nullptr)
 {
@@ -56,10 +57,19 @@ bool readFile(QByteArray& data)
         ::close(fd);
         return false;
     }
-    constexpr int limit = 1024 * 1024;
-    data = file.read(limit + 1);
-    return file.error() == QFile::NoError && data.size() <= limit && data.size() == status.st_size
+    data = file.read(fileLimit + 1);
+    return file.error() == QFile::NoError && data.size() <= fileLimit && data.size() == status.st_size
         && !data.contains('\0');
+}
+
+bool shellSettingsValid()
+{
+    QSettings settings(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+    const auto path = QFile::encodeName(settings.fileName());
+    struct stat status { };
+    if (::stat(path.constData(), &status) == 0 ? !S_ISREG(status.st_mode) : errno != ENOENT) return false;
+    settings.sync();
+    return settings.status() == QSettings::NoError;
 }
 
 void set(QList<QByteArray>& lines, const QByteArray& name, const QByteArray& value)
@@ -145,23 +155,14 @@ PowerPolicy PowerPolicy::load(bool* shellError)
         return p;
     }
     p = parse(data);
-    QSettings settings(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
-    const auto path = QFile::encodeName(settings.fileName());
-    struct stat status { };
-    if (::stat(path.constData(), &status) == 0 ? !S_ISREG(status.st_mode) : errno != ENOENT) {
+    if (!shellSettingsValid()) {
         if (shellError) *shellError = true;
         p.valid = false;
-    } else {
-        settings.sync();
-        if (settings.status() != QSettings::NoError) {
-            if (shellError) *shellError = true;
-            p.valid = false;
-        }
     }
     return p;
 }
 
-bool PowerPolicy::edit(const QString& key, int value) const
+bool PowerPolicy::edit(const QString& key, int value, PowerPolicy* written) const
 {
     if (!valid || !QDir().mkpath(QFileInfo(path()).absolutePath())) return false;
     QLockFile guard(path() + QStringLiteral(".lock"));
@@ -198,7 +199,10 @@ bool PowerPolicy::edit(const QString& key, int value) const
     } else if (name == "lock-on-idle" && (value == 1 || value == 0)) {
         set(lines, name, value ? "yes" : "no");
     } else if (name == "mark") {
-        if (marked) return true;
+        if (marked) {
+            if (written) *written = *this;
+            return shellSettingsValid();
+        }
     } else if ((name == "screen-off" || name == "screen-off-battery" || name == "screen-off-ac" || name == "suspend"
                    || name == "suspend-battery" || name == "suspend-ac")
         && value >= 0 && value <= 300) {
@@ -208,5 +212,13 @@ bool PowerPolicy::edit(const QString& key, int value) const
     }
     QSaveFile file(path());
     const QByteArray bytes = lines.join('\n') + '\n';
-    return vela::openPrivateFile(file) && file.write(bytes) == bytes.size() && file.commit();
+    if (bytes.size() > fileLimit) return false;
+    const auto next = parse(bytes);
+    // Both files contribute to the policy. A change to the shell file
+    // can still be waiting in the watcher's debounce queue.
+    if (!next.valid || !vela::openPrivateFile(file) || file.write(bytes) != bytes.size() || !shellSettingsValid()
+        || !file.commit())
+        return false;
+    if (written) *written = next;
+    return true;
 }

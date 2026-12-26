@@ -77,6 +77,8 @@ static void due(void)
 
 int main(void)
 {
+    unsetenv("VELA_SCREEN_OFF");
+    unsetenv("VELA_LOCK_ON_IDLE");
     now = VELA_NS_PER_SEC;
     server.loop = wl_event_loop_create();
     wl_list_init(&server.outputs);
@@ -121,6 +123,38 @@ int main(void)
     vela_power_activity(&server, true);
     control(stale);
     assert(calls == 0 && p->phase == IDLE && server.locked);
+
+    // Neither an unrelated logind refresh nor a layout change retries
+    // an expired authorization. No Suspend call has failed in this case.
+    for (int covering = 0; covering < 2; ++covering) {
+        due();
+        if (covering) send_ticket("prepare", stale);
+        now += 10 * VELA_NS_PER_SEC;
+        deadline(p);
+        assert(p->phase == FAILED && !status.failed);
+        status.dirty = true;
+        vela_power_sleep_changed(&server);
+        status.dirty = false;
+        ++status.layout;
+        vela_power_sleep_changed(&server);
+        deadline(p);
+        assert(p->phase == FAILED && !calls);
+        if (covering) {
+            // Guard recovery can happen behind another blocker. The last
+            // release must still start a full new interval.
+            request(&files, "power-job 1", "ok\n");
+            status.guard = false;
+            vela_power_sleep_changed(&server);
+            status.guard = true;
+            vela_power_sleep_changed(&server);
+            assert(p->held);
+            now += VELA_NS_PER_SEC;
+            request(&files, "power-job 0", "ok\n");
+        } else {
+            vela_power_activity(&server, true);
+        }
+        assert(p->phase == IDLE && p->origin == now);
+    }
 
     due();
     send_ticket("prepare", stale);
@@ -185,6 +219,23 @@ int main(void)
     assert(p->held && !p->policy && p->phase == IDLE);
     control(stale);
     assert(calls == 1);
+    // Simulate the shell restarting while one config file is unreadable.
+    lock.idle_timer = wl_event_loop_add_timer(server.loop, deadline, p);
+    assert(lock.idle_timer);
+    control("power-control 1");
+    control("power-policy 1 1 60000 900000 1 0 0 0");
+    assert(!p->held && lock.screen_off_ms == 60000 && !lock.lock_on_idle);
+    vela_power_disconnect(&server, &shell);
+    vela_lock_load_settings(&lock);
+    assert(lock.screen_off_ms == 60000 && !lock.lock_on_idle);
+    control("power-control 1");
+    control("power-disarm 1");
+    assert(p->policy == 1 && !p->source && p->held && !p->suspend_ms);
+    assert(lock.screen_off_ms == 60000 && !lock.lock_on_idle);
+    control("power-policy 2 1 300000 900000 1 0 0 1");
+    control("power-disarm 1");
+    assert(!p->held && lock.screen_off_ms == 300000 && lock.lock_on_idle);
+    wl_event_source_remove(lock.idle_timer);
     vela_power_destroy(p);
     wl_event_loop_destroy(server.loop);
     return 0;

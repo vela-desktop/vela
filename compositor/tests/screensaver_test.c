@@ -5,6 +5,7 @@
 #include "lock.h"
 #include "scene/scene.h"
 #include "server.h"
+#include "util.h"
 
 #undef NDEBUG
 #include <assert.h>
@@ -23,6 +24,7 @@
 static struct vela_server server;
 static sd_bus *service_bus;
 static unsigned idle_resets;
+static int screen_delay;
 
 // Keep a reference to the service connection so we can cut it without
 // disconnecting the clients or stopping the private bus.
@@ -37,7 +39,10 @@ int __wrap_sd_bus_open_user(sd_bus **bus)
 int __real_wl_event_source_timer_update(struct wl_event_source *source, int ms);
 int __wrap_wl_event_source_timer_update(struct wl_event_source *source, int ms)
 {
-    if (server.lock && source == server.lock->idle_timer && ms == server.lock->screen_off_ms) ++idle_resets;
+    if (server.lock && source == server.lock->idle_timer) {
+        screen_delay = ms;
+        if (ms == server.lock->screen_off_ms) ++idle_resets;
+    }
     return __real_wl_event_source_timer_update(source, ms);
 }
 
@@ -95,6 +100,43 @@ static void expire_idle_timer(void)
     assert(wl_event_source_timer_update(server.lock->idle_timer, 1) == 0);
     usleep(3000);
     assert(wl_event_loop_dispatch(server.loop, 0) == 0);
+}
+
+static void test_screen_deadlines(void)
+{
+    struct vela_lock *lock = server.lock;
+    const int duration = lock->screen_off_ms;
+    // On AC, Never suppresses the timer. Dropping the last portal hold
+    // still sets the origin for the next battery interval.
+    vela_lock_screen_timeout(lock, 0, true);
+    lock->portal_idle = true;
+    vela_lock_update_idle_inhibit(lock);
+    lock->screen_origin_ns = vela_now_ns() - 600 * VELA_NS_PER_SEC;
+    const int64_t release = vela_now_ns();
+    lock->portal_idle = false;
+    vela_lock_update_idle_inhibit(lock);
+    assert(!screen_delay && lock->screen_origin_ns >= release);
+    vela_lock_screen_timeout(lock, 300000, false);
+    assert(screen_delay > 299000 && screen_delay <= 300000);
+
+    // The lock has engaged on battery. Plugging in during the five
+    // seconds before DPMS must honor the longer AC timer without unlocking.
+    server.locked = lock->locking = true;
+    lock->screen_origin_ns = vela_now_ns() - 302 * VELA_NS_PER_SEC;
+    assert(wl_event_source_timer_update(lock->idle_timer, 1) == 0);
+    vela_lock_screen_timeout(lock, 600000, false);
+    assert(!lock->locking && server.locked && screen_delay > 297000 && screen_delay <= 298000);
+    usleep(3000);
+    assert(wl_event_loop_dispatch(server.loop, 0) == 0 && !lock->screens_off);
+    // A shorter, already overdue timeout must not extend the grace period.
+    lock->locking = true;
+    assert(wl_event_source_timer_update(lock->idle_timer, 2000) == 0);
+    vela_lock_screen_timeout(lock, 120000, false);
+    assert(lock->locking && screen_delay == 2000);
+    // Editing the current timeout explicitly restarts its interval.
+    vela_lock_screen_timeout(lock, duration, true);
+    assert(!lock->locking && screen_delay == duration && server.locked);
+    server.locked = false;
 }
 
 static void test_clients(sd_bus *steam, sd_bus *sdl)
@@ -220,6 +262,7 @@ int main(int argc, char **argv)
 
     server.lock = vela_lock_create(&server);
     while (!has_owner(steam)) assert(wl_event_loop_dispatch(server.loop, 5) >= 0);
+    test_screen_deadlines();
     test_clients(steam, sdl);
     sd_bus_close_unref(steam);
     while (server.lock->dbus_inhibited) assert(wl_event_loop_dispatch(server.loop, 10) >= 0);

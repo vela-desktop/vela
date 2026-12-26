@@ -69,6 +69,7 @@ public:
     int suspendCalls = 0;
     int inhibitorQueries = 0;
     int probeClosed = 0;
+    bool rejectInventory = false;
     QString ability = QStringLiteral("yes");
     int inventories = 0;
     QString unit;
@@ -106,6 +107,7 @@ public:
         }
         if (method == "ListUnitsByPatterns") {
             ++inventories;
+            if (rejectInventory) return bus.send(request.createErrorReply(QDBusError::Failed, "Unavailable"));
             unit = request.arguments().at(1).toStringList().value(0).replace(u'*', QStringLiteral("build"));
             QList<Unit> jobs;
             if (updating) jobs.append({ unit });
@@ -338,11 +340,22 @@ private slots:
         QTRY_VERIFY(services.inhibitorQueries > queries);
         QCOMPARE(desktop.count("power-policy "), policies);
 
+        // A temporary user manager failure need not change its bus
+        // owner. Real input alone must restart the exhausted inventory.
+        services.rejectInventory = true;
+        QVERIFY(backend.send(removed));
+        QTRY_VERIFY(desktop.ready(true));
+        QTRY_COMPARE_WITH_TIMEOUT(desktop.count("power-retry"), 1, 12000);
+        services.rejectInventory = false;
+        ++desktop.retry;
+        desktop.send("idle", 17);
+        QTRY_VERIFY(desktop.ready(false));
+
         // A vanished service response stops polling after 1, 2 and 4 s.
         // The compositor sends one new generation on actual input.
         services.reject = true;
         QVERIFY(backend.send(cleared));
-        QTRY_COMPARE_WITH_TIMEOUT(desktop.count("power-retry"), 1, 12000);
+        QTRY_COMPARE_WITH_TIMEOUT(desktop.count("power-retry"), 2, 12000);
         QTRY_VERIFY(desktop.ready(true));
         services.reject = false;
         ++desktop.retry;
@@ -361,6 +374,25 @@ private slots:
         QVERIFY(backend.send(services.delayed));
         QTRY_VERIFY((desktop.receive(), desktop.policy.value(4) == "0"));
         QCOMPARE(desktop.count("power-authorize "), 1);
+        QVERIFY(config.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(config.write("power-defaults=unknown\n") > 0);
+        config.close();
+        QTRY_COMPARE(desktop.count("power-disarm "), 1);
+        const int sent = desktop.count("power-policy ");
+        desktop.send("idle", 20);
+        QVERIFY(config.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(config.write("power-defaults=0.3\nscreen-off=5\nsuspend=15\n") > 0);
+        config.close();
+        QTRY_VERIFY(desktop.count("power-policy ") > sent);
+        QTRY_VERIFY(desktop.ready(false));
+        QCOMPARE(desktop.policy.at(7), "2"); // only suspend changed during the read error
+
+        const QString portal = QStringLiteral("org.freedesktop.impl.portal.desktop.vela");
+        for (int i = 1; i <= 2; ++i) {
+            QVERIFY(backend.registerService(portal));
+            QVERIFY(backend.unregisterService(portal));
+            QTRY_COMPARE(services.probeClosed, 2 + i);
+        }
     }
 };
 

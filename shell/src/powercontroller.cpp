@@ -94,6 +94,9 @@ PowerController::PowerController(
     connect(guard, &SleepGuard::handoverChanged, this, &PowerController::sync);
     connect(batteries, &UPowerBatteries::powerChanged, this, &PowerController::sync);
     connect(&m_scopes, &UpdateScope::blockedChanged, this, &PowerController::sync);
+    connect(&m_scopes, &UpdateScope::retriesExhausted, this, [this] {
+        if (!m_state.isEmpty()) m_guard->sendCommand("power-retry");
+    });
     connect(&m_scopes, &UpdateScope::refreshed, this, [this](bool blocked) {
         publish();
         if (!m_waitScope) return;
@@ -164,12 +167,16 @@ void PowerController::refresh()
     if (m_valid && next.valid && m_policy == next) return;
     if (next.valid) {
         const auto current = source();
-        if (m_valid && (current != PowerPolicy::Unknown || m_batteries->powerState().machine == MachineType::Unknown)) {
+        // A temporary read error disarms automation but does not erase
+        // the snapshot against which timer edits must be detected.
+        if (m_havePolicy
+            && (current != PowerPolicy::Unknown || m_batteries->powerState().machine == MachineType::Unknown)) {
             const auto before = m_policy.forSource(current);
             const auto after = next.forSource(current);
             m_restart |= (before.screen != after.screen ? 1 : 0) | (before.suspend != after.suspend ? 2 : 0);
         }
         m_policy = next;
+        m_havePolicy = true;
     }
     m_valid = next.valid;
     m_version = QUuid::createUuid().toString(QUuid::Id128);
@@ -197,11 +204,18 @@ bool PowerController::ready() const
 
 void PowerController::sync()
 {
-    if (!m_state.isEmpty()) {
+    if (!m_state.isEmpty() && !m_valid) {
+        if (m_sent != "disarmed") {
+            m_checking.clear();
+            m_restart = 0;
+            m_sent = "disarmed";
+            m_guard->sendCommand("power-disarm " + QByteArray::number(++m_policyId));
+        }
+    } else if (!m_state.isEmpty()) {
         const auto s = source();
         const auto times = m_policy.forSource(s);
         const int legacy = m_batteries->powerState().machine == MachineType::Unknown ? 4 : 0;
-        const bool block = !m_valid || !m_canSuspend || m_systemBlocked || m_scopes.blocked();
+        const bool block = !m_canSuspend || m_systemBlocked || m_scopes.blocked();
         const QByteArray fields = QByteArray::number(s) + ' '
             + QByteArray::number(PowerPolicy::milliseconds(times.screen)) + ' '
             + QByteArray::number(PowerPolicy::milliseconds(times.suspend)) + ' '
@@ -239,9 +253,12 @@ void PowerController::snapshot(const QJsonObject& message)
         m_attempt = 0;
         m_scopes.reconcile();
         check();
-    } else if (retry && m_attempt >= 3) {
-        m_attempt = 0;
-        check();
+    } else if (retry) {
+        if (m_scopes.unavailable()) m_scopes.reconcile();
+        if (m_attempt >= 3) {
+            m_attempt = 0;
+            check();
+        }
     }
     if (message.value("phase").toString() == QLatin1String("failed")) {
         if (!m_reported)
@@ -361,11 +378,13 @@ void PowerController::accept()
             if (!socket->canReadLine()) return;
             const auto edit = QJsonDocument::fromJson(socket->readLine()).object();
             const auto key = edit.value("key").toString();
-            const bool ok = m_valid && edit.value("revision").toString() == m_version
+            PowerPolicy written;
+            const bool saved = m_valid && edit.value("revision").toString() == m_version
                 && (key != QLatin1String("adopt") || m_batteries->powerState().machine == MachineType::Laptop)
-                && m_policy.edit(key, edit.value("value").toInt(-1));
+                && m_policy.edit(key, edit.value("value").toInt(-1), &written);
             refresh();
             publish();
+            const bool ok = saved && m_valid && m_policy == written;
             const QJsonObject ack { { "ok", ok }, { "id", edit.value("id").toInteger() } };
             socket->write(QJsonDocument(ack).toJson(QJsonDocument::Compact) + '\n');
         });

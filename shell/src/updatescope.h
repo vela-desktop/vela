@@ -23,6 +23,7 @@ public:
 signals:
     void blockedChanged();
     void refreshed(bool blocked);
+    void retriesExhausted();
 
 private slots:
     void unitChanged(const QString& name);

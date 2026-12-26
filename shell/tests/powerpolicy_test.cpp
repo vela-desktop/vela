@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLockFile>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
 #include <sys/stat.h>
@@ -126,8 +127,29 @@ private slots:
         QCOMPARE(PowerPolicy::load().battery.suspend, 0.);
     }
 
+    void shellConfigChangedBeforeEdit()
+    {
+        put("power-defaults=0.3\nsuspend=0\n");
+        const auto initial = PowerPolicy::load();
+        QVERIFY(initial.valid);
+        const auto previous = data();
+        const auto shell = QSettings(QStringLiteral("Vela"), QStringLiteral("vela-shell")).fileName();
+        QVERIFY(QDir().mkpath(shell));
+        QVERIFY(!initial.edit(QStringLiteral("suspend"), 15));
+        QCOMPARE(data(), previous);
+        QVERIFY(QDir().rmdir(shell));
+        QVERIFY(initial.edit(QStringLiteral("suspend"), 15));
+        QCOMPARE(PowerPolicy::load().desktop.suspend, 15.);
+    }
+
     void incompleteOrSpecialFile()
     {
+        const auto full = QByteArray(1024 * 1024 - 1, '#') + '\n';
+        put(full);
+        const auto policy = PowerPolicy::load();
+        QVERIFY(policy.valid);
+        QVERIFY(!policy.edit(QStringLiteral("suspend"), 15));
+        QCOMPARE(data(), full);
         put("power-defaults=0.3\nsuspend=15\nsuspend");
         QVERIFY(!PowerPolicy::load().valid);
         QVERIFY(QFile::remove(PowerPolicy::path()));

@@ -783,10 +783,11 @@ static void sync_idle_inhibit(struct vela_lock *lock, const struct wlr_idle_inhi
     // Rearm the idle timer only on an active -> inactive transition (e.g. a
     // video player closing or unmapping its window). A manually locked
     // screen still needs a deadline when the last inhibitor ends.
-    if (rearm_timer && lock->was_inhibited && !inhibited && !lock->locking && !lock->screens_off && lock->idle_timer
-        && lock->screen_off_ms > 0) {
+    if (rearm_timer && lock->was_inhibited && !inhibited && !lock->locking && !lock->screens_off && lock->idle_timer) {
+        // Even with Never on this source, a later source change counts
+        // the idle interval from the last release.
         lock->screen_origin_ns = vela_now_ns();
-        wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
+        if (lock->screen_off_ms > 0) wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
     }
     const bool changed = lock->was_inhibited != inhibited;
     lock->was_inhibited = inhibited;
@@ -866,9 +867,13 @@ void vela_lock_screen_timeout(struct vela_lock *lock, int ms, bool restart)
         wl_event_source_timer_update(lock->idle_timer, 0);
         return;
     }
-    if (lock->screens_off || lock->locking) return;
+    if (lock->screens_off) return;
     const int64_t previous = (now - lock->screen_origin_ns) / VELA_NS_PER_MS;
     const int elapsed = previous < INT_MAX ? (int)previous : INT_MAX;
+    // Keep an overdue screen's existing grace period. A later deadline
+    // replaces the pending blank, leaving the session locked.
+    if (lock->locking && elapsed >= ms) return;
+    lock->locking = false;
     wl_event_source_timer_update(lock->idle_timer, vela_max(1, ms - elapsed));
 }
 
@@ -877,6 +882,10 @@ void vela_lock_load_settings(struct vela_lock *lock)
     if (!lock->idle_timer) {
         return; // nested or headless nothing turns off
     }
+    // A generic reload may race the shell's restart. The legacy keys
+    // alone cannot reconstruct a previously accepted per-source policy.
+    const bool managed = lock->screen_policy_received || vela_power_managed(lock->server);
+    if (managed && !getenv("VELA_SCREEN_OFF") && !getenv("VELA_LOCK_ON_IDLE")) return;
     struct vela_config settings;
     vela_config_read(&settings);
     const char *minutes = getenv("VELA_SCREEN_OFF");
@@ -897,11 +906,11 @@ void vela_lock_load_settings(struct vela_lock *lock)
     if (!on_idle || !*on_idle) {
         on_idle = vela_config_get(&settings, "lock-on-idle", "");
     }
-    if (!vela_power_managed(lock->server) || getenv("VELA_LOCK_ON_IDLE")) {
+    if (!managed || getenv("VELA_LOCK_ON_IDLE")) {
         lock->lock_on_idle = strcmp(on_idle, "0") != 0 && strcmp(on_idle, "no") != 0;
     }
     vela_config_finish(&settings);
-    if (!vela_power_managed(lock->server) || getenv("VELA_SCREEN_OFF")) {
+    if (!managed || getenv("VELA_SCREEN_OFF")) {
         vela_lock_screen_timeout(lock, ms, lock->screen_off_ms != ms);
     }
 }

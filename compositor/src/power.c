@@ -168,7 +168,8 @@ void vela_power_sleep_changed(struct vela_server *server)
     const struct vela_sleep_status old = p->sleep;
     p->sleep = vela_sleep_status(server);
     const bool held = blocked(p);
-    const bool recovered = (old.pending && !p->sleep.pending) || (!old.eligible && p->sleep.eligible);
+    const bool guard_restored = !old.guard && p->sleep.guard;
+    const bool recovered = (old.pending && !p->sleep.pending) || (!old.eligible && p->sleep.eligible) || guard_restored;
     if ((!old.pending && p->sleep.pending) || (old.eligible && !p->sleep.eligible)) {
         vela_brightness_cancel_keys(server);
     }
@@ -183,7 +184,10 @@ void vela_power_sleep_changed(struct vela_server *server)
         || (p->phase == COVERING && old.generation != p->sleep.generation && !server->locked)) {
         const bool restart = (p->held && !held) || recovered;
         p->held = held;
-        if (p->phase != FAILED || !p->sleep.failed) invalidate(p, restart);
+        // FAILED belongs to this deadline. A timeout before commitment
+        // has no Suspend result, and the previous result can be stale.
+        // An actual guard recovery, input or timer edit permits a retry.
+        if (p->phase != FAILED || guard_restored) invalidate(p, restart);
     }
     publish(p);
 }
@@ -234,6 +238,7 @@ static bool policy(struct vela_power *p, const char *line)
     p->policy = v[0];
     p->source = (int)v[1];
     struct vela_lock *lock = p->server->lock;
+    lock->screen_policy_received = true;
     // Bit 2 permits the single legacy screen control on a machine without
     // inventory. A known laptop between sources retains its last timeout.
     const bool legacy = (v[6] & 4) && (!p->known_source || (v[6] & 1));
@@ -303,7 +308,18 @@ const char *vela_power_command(struct vela_server *server, struct vela_power_pee
         p->retry_on_input = false;
         vela_power_sleep_changed(server);
     } else if (shell && p->control == peer) {
-        if (!strncmp(line, "power-policy ", 13))
+        if (!strncmp(line, "power-disarm ", 13)) {
+            uint64_t id;
+            if (fields(line + 13, &id, 1) && id > p->policy) {
+                // There may be no valid snapshot in a replacement shell.
+                // Leave the local screen deadline and lock choice intact.
+                p->policy = id;
+                p->source = p->suspend_ms = 0;
+                p->shell_blocked = true;
+                if (p->phase != FAILED) invalidate(p, false);
+                vela_power_sleep_changed(server);
+            }
+        } else if (!strncmp(line, "power-policy ", 13))
             policy(p, line + 13);
         else if (!strcmp(line, "power-retry"))
             p->retry_on_input = true;

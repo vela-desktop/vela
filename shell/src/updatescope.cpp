@@ -131,6 +131,8 @@ void UpdateScope::failed()
     setBlocked(true);
     if (m_attempt < 3) {
         m_retry.start(1000 << m_attempt++);
+    } else {
+        emit retriesExhausted();
     }
     emit refreshed(true);
 }

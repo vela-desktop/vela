@@ -101,6 +101,7 @@ struct vela_lock {
     int64_t screen_origin_ns;
     struct wl_event_source *idle_timer; // only in the real session
     int screen_off_ms; // 0: never
+    bool screen_policy_received;
     bool lock_on_idle;
     bool locking; // locked for inactivity, outputs to turn off shortly
     bool screens_off;

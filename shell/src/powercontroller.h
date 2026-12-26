@@ -64,6 +64,7 @@ private:
     int m_attempt = 0;
     int m_restart = 0;
     bool m_valid = false;
+    bool m_havePolicy = false;
     bool m_canSuspend = false;
     bool m_systemBlocked = true;
     bool m_waitScope = false;
