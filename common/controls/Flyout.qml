@@ -3,9 +3,8 @@
 
 import QtQuick
 import QtQuick.Templates as T
-import Vela.Controls
 
-// What a control of Settings opens over the page (Choice's list, the "..."
+// What a control opens over the page (Choice's list, the "..."
 // menu, the cursor size's explanation): its look, and its place
 // (docs/visual-coherence.md §6.14). Under the control it is declared in, or
 // above it where the window has no room below, and always inside the window.

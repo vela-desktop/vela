@@ -131,36 +131,9 @@ void Appearance::setApplicationIconPaths(const QStringList& paths)
 
 void Appearance::watch()
 {
-    // Whoever writes the files replaces them: the directories are watched too.
-    const QString shellConfig = QSettings(QStringLiteral("Vela"), QStringLiteral("vela-shell")).fileName();
-    // The chosen theme and styles and what they inherit too: editing one shows
-    // at once.
-    QStringList paths { shellConfig, wallpaperTintCachePath(), wallpaperColorCachePath(),
-        vela::language::configPath() };
-    // KDE's icon theme and font, in kdeglobals or a Global Theme's defaults.
-    paths += vela::kde::configFiles(QStringLiteral("kdeglobals"));
-    paths += m_watchedThemes;
-    for (const QString& path : std::as_const(paths)) {
-        if (path.isEmpty()) {
-            continue;
-        }
-        const QFileInfo info(path);
-        if (info.exists() && !m_watcher.files().contains(path)) {
-            m_watcher.addPath(path);
-        }
-        if (info.dir().exists() && !m_watcher.directories().contains(info.absolutePath())) {
-            m_watcher.addPath(info.absolutePath());
-        }
-    }
-    // The themes' and styles' directories: a file added, removed or replaced
-    // there (the chosen one may be missing yet) shows at once too.
-    for (int i = 0; i < vela::themes::LayerCount; ++i) {
-        for (const QString& dir : vela::themes::watchedDirectories(vela::themes::Layer(i))) {
-            if (!m_watcher.directories().contains(dir)) {
-                m_watcher.addPath(dir);
-            }
-        }
-    }
+    auto files = vela::kde::configFiles(QStringLiteral("kdeglobals"));
+    files.append(wallpaperTintCachePath());
+    vela::look::watch(m_watcher, files + m_watchedThemes);
     if (!m_watching) {
         m_watching = true;
         connect(&m_watcher, &QFileSystemWatcher::fileChanged, &m_debounce, qOverload<>(&QTimer::start));
@@ -303,50 +276,18 @@ void Appearance::reload()
         m_hiddenMenuEntries = hidden;
         emit hiddenMenuEntriesChanged();
     }
-    const QString key =
-        m_mode == Mode::Shell ? QStringLiteral("appearance/shellTheme") : QStringLiteral("appearance/appTheme");
     Snapshot next;
-    next.light = shell.value(key).toString() == QLatin1String("light");
-    next.chosenAccent = QColor(shell.value(QStringLiteral("appearance/accent")).toString());
-    if (!next.chosenAccent.isValid()) {
-        next.chosenAccent = vela::defaults::accent();
-    }
-    next.accentSource =
-        vela::accent::sourceFromString(shell.value(QStringLiteral("appearance/accentSource")).toString());
-    next.wallpaperColor = cachedWallpaperColor();
+    const QStringList files = next.read(shell, m_mode == Mode::Shell, m_current);
     const QColor tint = cachedWallpaperTint();
     next.mica = micaFromTint(tint, true, next.light);
     next.micaInactive = micaFromTint(tint, false, next.light);
-    const QString path = vela::language::configPath();
-    const vela::conf::Motion motion = vela::conf::motion(vela::conf::read(path));
-    next.animationEffects = motion.effects;
-    next.animationDuration = motion.duration;
     next.iconTheme = configuredIconTheme();
-
-    const auto choice = vela::themes::configured(path);
-    next.loaded = vela::themes::load(choice);
-    const QStringList files = next.loaded.watchedFiles();
     if (files != m_watchedThemes) {
-        for (const QString& file : std::as_const(m_watchedThemes)) {
-            if (!files.contains(file)) {
-                m_watcher.removePath(file);
-            }
-        }
         m_watchedThemes = files;
         if (m_watching) {
             watch();
         }
     }
-    // Reject the package as a unit, retaining the last good layers (or
-    // built-in defaults on startup). Keep following the rejected files
-    // and honor independent changes such as disabling animation.
-    if (next.loaded.complete(choice)) {
-        next.choice = choice;
-    } else {
-        next.loaded = m_current.loaded;
-        next.choice = m_current.choice;
-    }
-    next.theme = next.loaded.merged();
     next.accent =
         vela::accent::userAccent(next.theme, next.light, next.accentSource, next.chosenAccent, next.wallpaperColor)
             .color;

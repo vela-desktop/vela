@@ -171,6 +171,11 @@ target_compile_options(vela-surface-discovery PRIVATE -Wall -Wextra)
 target_include_directories(vela-surface-discovery PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR})
 target_link_libraries(vela-surface-discovery PUBLIC Qt6::Gui PRIVATE PkgConfig::CONTROLS_WAYLAND_CLIENT)
 
+add_library(vela-look STATIC src/looksettings.cpp src/looksettings.h)
+target_compile_options(vela-look PRIVATE -Wall -Wextra)
+target_include_directories(vela-look PRIVATE "${PROJECT_BINARY_DIR}/i18n")
+target_link_libraries(vela-look PUBLIC vela-theme-tokens Qt6::Gui)
+
 qt_add_library(vela-controls STATIC)
 
 set(CONTROLS_QML_FILES
@@ -203,6 +208,8 @@ set(CONTROLS_QML_FILES
     controls/RoundClip.qml
     controls/Shadow.qml
     controls/PanelMotion.qml
+    controls/Choice.qml
+    controls/Flyout.qml
     controls/Dialog.qml
     controls/HoverTip.qml
     controls/MenuStack.qml
@@ -257,6 +264,7 @@ qt_add_qml_module(vela-controls
 target_include_directories(vela-controls PUBLIC src "${PROJECT_BINARY_DIR}/i18n" PRIVATE ${CONTROLS_GENERATED_DIR})
 target_compile_options(vela-controls PRIVATE -Wall -Wextra)
 target_link_libraries(vela-controls PUBLIC
+    vela-look
     vela-color # Style.tonal (appearance.cpp)
     vela-dates # Dates (controls.h)
     vela-rendering

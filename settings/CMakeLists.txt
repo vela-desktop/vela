@@ -93,11 +93,9 @@ set(SETTINGS_QML_FILES
     qml/BrightnessCard.qml
     qml/CardGroup.qml
     qml/LinkCard.qml
-    qml/Choice.qml
     qml/RadioButton.qml
     qml/LevelBar.qml
     qml/MoreMenu.qml
-    qml/Flyout.qml
     qml/BluetoothDevice.qml
     qml/AddDeviceDialog.qml
     qml/StillVisibleCard.qml

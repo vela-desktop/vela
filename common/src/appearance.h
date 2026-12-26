@@ -10,8 +10,7 @@
 #include <QTimer>
 #include <QVariantMap>
 
-#include "accentsource.h"
-#include "themefile.h"
+#include "looksettings.h"
 
 // The look of Vela's interfaces (Vela.Controls' Style): the apps' light or
 // dark mode ("Choose your mode"), accent color (from the wallpaper too:
@@ -138,13 +137,8 @@ private:
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;
     bool m_watching = false;
-    struct Snapshot {
-        bool light = false;
+    struct Snapshot : vela::look::Settings {
         QColor accent;
-        // What the accent rule read (accentsource.h).
-        vela::accent::Source accentSource = vela::accent::Source::Theme;
-        QColor chosenAccent;
-        QColor wallpaperColor;
         QVariantMap tonal;
         QColor tonalSource; // the palette is computed again only when it or the mode change
         QColor otherTonalSource; // the other mode's: the apps' title bars may use it (the shell's sendLook)
@@ -152,11 +146,6 @@ private:
         QColor micaInactive;
         QColor background;
         QColor backgroundInactive;
-        QVariantMap theme;
-        vela::themes::Choice choice { vela::themes::defaultTheme() };
-        vela::themes::Loaded loaded; // the chosen theme and styles; their files are watched
-        bool animationEffects = true;
-        qreal animationDuration = 1.0;
         QString iconTheme;
 
         QColor schemeSource(bool mode) const;
