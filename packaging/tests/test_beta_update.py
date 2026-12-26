@@ -23,6 +23,8 @@ name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
 if name == "curl":
     url = args[-1]
+    with open(os.environ["TEST_CURL_LOG"], "a") as log:
+        log.write(url + "\n")
     if "/attestations/sha256:" in url:
         import base64
         statement = {"predicateType": "https://slsa.dev/provenance/v1",
@@ -157,6 +159,7 @@ class BetaUpdateTests(unittest.TestCase):
         self.assertEqual(original.count("/etc/os-release"), 2)
         self.script.write_text(original.replace("/etc/os-release", str(self.os_release)))
         self.verified = self.root / "verified.json"
+        self.requests = self.root / "curl-requests"
         install_test_verifier(self.script, bindir)
         self.cpuinfo = install_test_cpu_check(self.root)
         shutil.copyfile(ROOT / "packaging/vela-update-state", scripts / "vela-update-state")
@@ -177,6 +180,7 @@ class BetaUpdateTests(unittest.TestCase):
                     "TEST_COMMIT": COMMIT,
                     "TEST_UNEXPECTED_SUDO": str(self.calls),
                     "TEST_VERIFIED": str(self.verified),
+                    "TEST_CURL_LOG": str(self.requests),
                     "TEST_SIGNED_MANIFEST": "0",
                     "TEST_PACKAGE": "vela-0.1.11-1-x86_64.pkg.tar.zst",
                     "TEST_MANIFEST": "SHA256SUMS",
@@ -710,7 +714,10 @@ class BetaUpdateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("docs/hardware.md#older-cpus", result.stderr)
         self.assertNotIn("xperimental", result.stderr)
-        self.assertNotIn("Packaging recipe", result.stdout)
+        self.assertNotIn("Beta packaging recipe", result.stdout)
+        # Only the list of releases: no recipe, checksums or package.
+        for url in self.requests.read_text().splitlines():
+            self.assertIn("/releases?per_page=100&page=", url)
         self.assertFalse(self.verified.exists())
         self.assertFalse(self.calls.exists())
         self.assertEqual(self.read_state("install.json")["error"]["code"], "unsupported")
