@@ -41,7 +41,8 @@ class SystemStatus : public QObject {
     Q_PROPERTY(bool batteryPresent READ batteryPresent NOTIFY batteryChanged)
     Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY batteryChanged)
     Q_PROPERTY(bool batteryCharging READ batteryCharging NOTIFY batteryChanged)
-    // QML translates both labels in the SystemStatus context on language changes.
+    // QML translates both labels in the SystemStatus context on language
+    // changes. Either is empty when the other one says it all.
     Q_PROPERTY(QString powerSourceLabel READ powerSourceLabel NOTIFY batteryChanged)
     Q_PROPERTY(QString batteryStateLabel READ batteryStateLabel NOTIFY batteryChanged)
     // Its icon at its charge (batteryicon.h).

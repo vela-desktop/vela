@@ -62,12 +62,15 @@ void vela_power_json(struct vela_server *server, struct vela_buffer *line)
         ",\"phase\":\"%s\",\"source\":%d,\"jobs\":%u,\"portal\":%s,\"portalIdle\":%u,\"portalSuspend\":%u,"
         "\"idleBlocked\":%s,\"screensaver\":%s,\"guard\":%s,\"eligible\":%s,\"blocked\":%s,\"covered\":%s,"
         "\"pending\":%s,\"preparing\":%s,\"shutdown\":%s,\"lid\":%s,\"external\":%s,\"failed\":%s,\"success\":%s,"
-        "\"retry\":%" PRIu64 "}",
+        "\"retry\":%" PRIu64 ",\"reason\":",
         p->instance, p->revision, p->policy, p->generation, s.layout, s.generation, s.transition, phases[p->phase],
         p->source, p->jobs, boolean(p->portals), p->idle_holds, p->suspend_holds, boolean(server->lock->was_inhibited),
         boolean(server->lock->screensaver_ready), boolean(s.guard), boolean(s.eligible), boolean(s.blocked),
         boolean(s.covered), boolean(s.pending), boolean(s.preparing), boolean(s.shutdown), boolean(server->lid_closed),
         boolean(external), boolean(s.failed), boolean(s.succeeded), p->retry);
+    // An expired deadline has no reply. Never show an earlier refusal for it.
+    vela_buffer_append_json(line, p->phase == FAILED && s.failed ? s.reason : "");
+    vela_buffer_append(line, "}");
 }
 
 static void publish(struct vela_power *p)

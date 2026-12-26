@@ -325,6 +325,8 @@ private Q_SLOTS:
         m_fake->set(acPath, { { QStringLiteral("Online"), false } });
         QTRY_VERIFY(m_fake->holdNext.isEmpty());
         QCOMPARE(power.source, PowerSource::Unknown);
+        // What the desktop shows doesn't blink through "unknown".
+        QCOMPARE(power.shown, PowerSource::PluggedIn);
         QElapsedTimer negotiation;
         negotiation.start();
         m_fake->set(acPath, { { QStringLiteral("Online"), true } });
@@ -350,6 +352,9 @@ private Q_SLOTS:
         QVERIFY(m_fake->bus().send(m_fake->held));
         QTRY_COMPARE(power.battery.state, BatteryReading::State::Charging);
         QCOMPARE(power.source, PowerSource::Unknown);
+        // Readings that keep contradicting each other don't name a source.
+        QCOMPARE(power.shown, PowerSource::Battery);
+        QTRY_COMPARE_WITH_TIMEOUT(power.shown, PowerSource::Unknown, 5000);
     }
 
     void incompleteLineIsReadAgain()

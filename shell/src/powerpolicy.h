@@ -20,6 +20,7 @@ struct PowerPolicy {
     Times batteryDefaults, externalDefaults;
     bool lock = true;
     bool adopted = false;
+    bool offered = true; // the laptop defaults, in Settings
     bool valid = true;
     bool marked = false;
 

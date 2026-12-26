@@ -13,7 +13,8 @@ enum class MachineType { Unknown, Laptop, Desktop };
 
 struct PowerState {
     MachineType machine = MachineType::Unknown;
-    PowerSource source = PowerSource::Unknown;
+    PowerSource source = PowerSource::Unknown; // settled, what the policy follows
+    PowerSource shown = PowerSource::Unknown; // what the desktop says, at once
     BatteryReading battery { .id = QStringLiteral("system"), .name = {}, .system = true, .present = false };
     int packCount = 0;
     bool operator==(const PowerState&) const = default;

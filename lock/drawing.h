@@ -240,7 +240,9 @@ inline void paint(QImage& image, const QImage& background, const QImage& blurred
         // without outline or line.
         const QRectF field(cx - 150, nameY + 60, 300, look.expressive ? 48 : 40);
         QPainterPath fieldPath;
-        if (look.expressive) {
+        if (scene.mode == Mode::Recovery) {
+            // No field: there is nothing to type in yet.
+        } else if (look.expressive) {
             fieldPath.addRoundedRect(field, field.height() / 2, field.height() / 2);
             p.fillPath(fieldPath, look.surfaceContainerHighest);
         } else {
@@ -259,8 +261,12 @@ inline void paint(QImage& image, const QImage& background, const QImage& blurred
         // field's 16 plus the corner's round, Vela's choice).
         const QRectF textBox = look.expressive ? field.adjusted(24, 0, -24, 0) : field.adjusted(14, 0, -14, 0);
         if (scene.mode == Mode::Recovery) {
-            p.setPen(look.expressive ? look.onSurfaceVariant : QColor(255, 255, 255, 210));
-            p.drawText(textBox, Qt::AlignCenter, QCoreApplication::translate("Lock", "Waiting for resume…"));
+            p.setPen(Qt::white);
+            p.drawText(QRectF(0, field.top(), lw, field.height()), Qt::AlignCenter,
+                QCoreApplication::translate("Lock", "Waiting for the system…"));
+            p.setPen(QColor(255, 255, 255, 200));
+            p.drawText(QRectF(0, field.bottom(), lw, 30), Qt::AlignHCenter | Qt::AlignTop,
+                QCoreApplication::translate("Lock", "You can enter your password in a moment."));
         } else if (scene.mode == Mode::Checking) {
             p.setPen(look.expressive ? look.onSurfaceVariant : QColor(255, 255, 255, 170));
             p.drawText(textBox, Qt::AlignVCenter | Qt::AlignLeft, QCoreApplication::translate("Lock", "Signing in…"));

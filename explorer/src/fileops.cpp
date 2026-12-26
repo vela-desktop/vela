@@ -821,8 +821,6 @@ FileOps::FileOps(AppModel* apps, QObject* parent)
     , m_jobModel(new TransferJobsModel(this))
     , m_previewGeneration(std::make_shared<std::atomic<quint64>>(0))
 {
-    connect(m_suspend, &SuspendGuard::unavailable, this,
-        [this] { emit failed(QCoreApplication::translate("Files", "Automatic suspend protection is unavailable.")); });
     m_transferPool.setMaxThreadCount(4);
     m_conflictPool.setMaxThreadCount(1);
     // Recycle Bin, Restore and Undo are renames: one at a time, in the order

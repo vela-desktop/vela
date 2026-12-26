@@ -13,7 +13,10 @@ SuspendGuard::SuspendGuard(QObject* parent)
     m_retry.setSingleShot(true);
     m_timeout.setSingleShot(true);
     connect(&m_retry, &QTimer::timeout, this, &SuspendGuard::acquire);
-    connect(&m_timeout, &QTimer::timeout, this, &SuspendGuard::lost);
+    connect(&m_timeout, &QTimer::timeout, this, [this] {
+        m_unsupported |= m_socket.state() == QLocalSocket::ConnectedState;
+        lost();
+    });
     connect(&m_socket, &QLocalSocket::errorOccurred, this, &SuspendGuard::lost);
     connect(&m_socket, &QLocalSocket::disconnected, this, &SuspendGuard::lost);
     connect(&m_socket, &QLocalSocket::connected, this, [this] {
@@ -36,7 +39,7 @@ SuspendGuard::SuspendGuard(QObject* parent)
         } else if (reply == "ok\n") {
             m_held = true;
             m_committed = false;
-            m_warned = false;
+            m_warned = m_unsupported = false;
             drain();
         } else {
             lost();
@@ -54,10 +57,13 @@ void SuspendGuard::start(QThreadPool& pool, int id, std::function<void()> work)
 {
     m_pending.append({ &pool, id, std::move(work) });
     const auto desktops = qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(u':');
-    if (m_held || (m_warned && !m_committed) || qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")
-        || !desktops.contains(QStringLiteral("Vela"))) {
+    const bool vela = !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") && desktops.contains(QStringLiteral("Vela"));
+    // Ask again even after a compositor that didn't answer, but without
+    // making every operation wait for the same silence.
+    if (!vela || m_held || ((m_warned || m_unsupported) && !m_committed)) {
         drain();
-    } else if (!m_timeout.isActive() && !m_retry.isActive()) {
+    }
+    if (vela && !m_held && !m_timeout.isActive() && !m_retry.isActive()) {
         acquire();
     }
 }
@@ -103,7 +109,9 @@ void SuspendGuard::lost()
     m_socket.abort();
     if (!m_warned && qEnvironmentVariableIsSet("WAYLAND_DISPLAY")) {
         m_warned = true;
-        emit unavailable();
+        // The files are safe and there is nothing to do about it: a dialog
+        // would read as an operation that failed.
+        qWarning("Files: no protection from automatic suspend, trying again");
     }
     // A definite busy reply is stronger than a subsequent socket failure.
     if (!m_committed) {

@@ -322,10 +322,6 @@
         <translation>Annullato</translation>
     </message>
     <message>
-        <source>Automatic suspend protection is unavailable.</source>
-        <translation>La protezione dalla sospensione automatica non è disponibile.</translation>
-    </message>
-    <message>
         <source>“%1” is a program, but it can&apos;t be run. In Properties, turn on “Allow executing as a program”.</source>
         <translation>«%1» è un programma, ma non può essere eseguito. In Proprietà, attiva «Consenti l&apos;esecuzione come programma».</translation>
     </message>

@@ -62,6 +62,14 @@ UPowerBatteries::UPowerBatteries(const QDBusConnection& bus, QObject* parent)
         m_power.source = m_candidate;
         Q_EMIT powerChanged();
     });
+    // A source being checked again keeps its name for a while: "unknown" for
+    // the second a charger takes to settle says nothing true.
+    m_forget.setSingleShot(true);
+    m_forget.setInterval(3000);
+    connect(&m_forget, &QTimer::timeout, this, [this] {
+        m_power.shown = PowerSource::Unknown;
+        Q_EMIT powerChanged();
+    });
     m_recheck.setSingleShot(true);
     connect(&m_recheck, &QTimer::timeout, this, [this] {
         const bool usePacks = upowerProperty(m_devices.value(displayDevice).properties, "Type").toUInt() == Ups;
@@ -319,9 +327,17 @@ void UPowerBatteries::resetDevices()
     if (m_power.battery.present) {
         Q_EMIT removed(m_power.battery.id);
     }
-    m_power.source = PowerSource::Unknown;
+    m_forget.stop();
+    m_power.source = m_power.shown = PowerSource::Unknown;
     m_power.battery = PowerState {}.battery;
     Q_EMIT powerChanged();
+}
+
+void UPowerBatteries::keepShown()
+{
+    if (m_power.shown != PowerSource::Unknown && !m_forget.isActive()) {
+        m_forget.start();
+    }
 }
 
 void UPowerBatteries::invalidateSource()
@@ -329,6 +345,7 @@ void UPowerBatteries::invalidateSource()
     m_settle.stop();
     m_recheck.stop();
     m_candidate = PowerSource::Unknown;
+    keepShown();
     if (m_power.source != PowerSource::Unknown) {
         m_power.source = PowerSource::Unknown;
         Q_EMIT powerChanged();
@@ -414,6 +431,13 @@ void UPowerBatteries::updatePower()
         if (m_candidate != PowerSource::Unknown) {
             m_settle.start();
         }
+    }
+    next.shown = next.source;
+    if (next.shown != PowerSource::Unknown) {
+        m_forget.stop();
+    } else {
+        next.shown = m_power.shown;
+        keepShown();
     }
     if (m_settle.isActive()) {
         next.source = PowerSource::Unknown;

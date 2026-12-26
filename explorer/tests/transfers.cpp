@@ -19,6 +19,7 @@
 #include <QDeadlineTimer>
 #include <QDir>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -3014,8 +3015,8 @@ private slots:
         QVERIFY(!peer->canReadLine());
         QSignalSpy warning(m_ops, &FileOps::failed);
         peer->abort();
-        QTRY_COMPARE(warning.count(), 1);
         QTRY_VERIFY(compositor.hasPendingConnections());
+        QCOMPARE(warning.count(), 0); // nothing failed for the user
         auto* replacement = compositor.nextPendingConnection();
         QTRY_VERIFY(replacement->canReadLine());
         QCOMPARE(replacement->readLine(), "power-job 1\n");
@@ -3025,6 +3026,32 @@ private slots:
         QCOMPARE(replacement->readLine(), "power-job 0\n");
         QVERIFY(QDir(m_dir->path()).entryList({ ".vela-extract-*" }, QDir::Hidden | QDir::Dirs).isEmpty());
         QCOMPARE(m_ops->activeJobCount(), 0);
+    }
+
+    // A compositor from before an update accepts and never answers: only the
+    // first operation waits for it.
+    void silentCompositorDelaysOnce()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            QSKIP("bsdtar not available");
+        }
+        const auto display = qgetenv("WAYLAND_DISPLAY");
+        const auto restore = qScopeGuard([&] { qputenv("WAYLAND_DISPLAY", display); });
+        qputenv("WAYLAND_DISPLAY", "silent-" + QFileInfo(m_dir->path()).fileName().toUtf8());
+        QLocalServer compositor;
+        QVERIFY(compositor.listen(compositor::socketPath()));
+        QSignalSpy failed(m_ops, &FileOps::failed);
+        write(path("one"), "1");
+        write(path("two"), "2");
+        m_ops->compress({ path("one") }, QStringLiteral("tar"));
+        QTRY_VERIFY(QFileInfo::exists(path("one.tar")));
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QElapsedTimer second;
+        second.start();
+        m_ops->compress({ path("two") }, QStringLiteral("tar"));
+        QTRY_VERIFY(QFileInfo::exists(path("two.tar")));
+        QVERIFY2(second.elapsed() < 900, qPrintable(QString::number(second.elapsed())));
+        QCOMPARE(failed.count(), 0);
     }
 
     void archiveDuplicateNames_data()

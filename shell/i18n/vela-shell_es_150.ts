@@ -742,7 +742,7 @@
 <context>
     <name>PowerController</name>
     <message>
-        <source>Automatic suspend failed. The session remains locked if protection started.</source>
+        <source>The computer wasn&apos;t ready to suspend in time.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -1849,6 +1849,14 @@
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
         <translation>menú de inicio todas las aplicaciones letra alfabeto filtro rueda deslizar teclado</translation>
     </message>
+    <message>
+        <source>Suspend after</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>suspend sleep standby idle timeout battery laptop</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>Shell</name>
@@ -2171,10 +2179,6 @@
     </message>
     <message>
         <source>Plugged in</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Power source unknown</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2566,6 +2570,26 @@
     <message>
         <source>Show desktop</source>
         <translation>Mostrar escritorio</translation>
+    </message>
+    <message>
+        <source>Battery</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Energy saver</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Balanced</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Best &amp;performance</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Power &amp;&amp; battery &amp;settings</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

@@ -261,8 +261,11 @@ void PowerController::snapshot(const QJsonObject& message)
         }
     }
     if (message.value("phase").toString() == QLatin1String("failed")) {
-        if (!m_reported)
-            emit failure(tr("Automatic suspend failed. The session remains locked if protection started."));
+        if (!m_reported) {
+            // logind's own words when it refused, as for Start's Sleep.
+            const auto reason = message.value("reason").toString();
+            emit failure(reason.isEmpty() ? tr("The computer wasn't ready to suspend in time.") : reason);
+        }
         m_reported = true;
     } else {
         m_reported = false;
@@ -398,7 +401,7 @@ void PowerController::publish()
     QJsonObject state { { "revision", m_version }, { "source", source() }, { "valid", m_valid },
         { "online", !m_state.isEmpty() }, { "desktop", m_batteries->powerState().machine == MachineType::Desktop },
         { "laptop", m_batteries->powerState().machine == MachineType::Laptop }, { "lock-on-idle", m_policy.lock },
-        { "adopted", m_policy.adopted }, { "newBatteryScreen", m_policy.batteryDefaults.screen },
+        { "adopted", m_policy.adopted }, { "offered", m_policy.offered }, { "newBatteryScreen", m_policy.batteryDefaults.screen },
         { "newAcScreen", m_policy.externalDefaults.screen }, { "newBatterySleep", m_policy.batteryDefaults.suspend },
         { "newAcSleep", m_policy.externalDefaults.suspend }, { "screen-off-battery", m_policy.battery.screen },
         { "screen-off-ac", m_policy.external.screen }, { "screen-off", m_policy.desktop.screen },

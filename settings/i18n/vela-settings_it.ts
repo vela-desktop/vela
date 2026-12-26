@@ -2947,16 +2947,16 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Controlla le impostazioni di alimentazione in vela.conf e vela-shell.conf.</translation>
     </message>
     <message>
-        <source>Wait for the desktop to reconnect and try again.</source>
-        <translation>Attendi che il desktop si riconnetta e riprova.</translation>
+        <source>Wait for the desktop to reconnect. After an update, sign out and in again.</source>
+        <translation>Attendi che il desktop si riconnetta. Dopo un aggiornamento, esci e accedi di nuovo.</translation>
     </message>
     <message>
         <source>Laptop defaults</source>
         <translation>Impostazioni predefinite per portatili</translation>
     </message>
     <message>
-        <source>Screen off and suspend on battery at %1 and %2. Plugged in at %3 and %4.</source>
-        <translation>A batteria, spegnimento dello schermo dopo %1 e sospensione dopo %2. Con alimentazione esterna, dopo %3 e %4.</translation>
+        <source>On battery: %1.</source>
+        <translation>A batteria: %1.</translation>
     </message>
     <message>
         <source>Use laptop defaults</source>
@@ -2975,23 +2975,23 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Sospensione automatica non disponibile</translation>
     </message>
     <message>
-        <source>The desktop cannot confirm protection during sleep.</source>
-        <translation>Il desktop non può confermare la protezione durante la sospensione.</translation>
+        <source>Vela can&apos;t make sure the screen locks before sleep.</source>
+        <translation>Vela non può garantire che lo schermo si blocchi prima della sospensione.</translation>
     </message>
     <message>
-        <source>Only an active local session can suspend automatically.</source>
-        <translation>Solo una sessione locale attiva può sospendere il computer automaticamente.</translation>
+        <source>Only the session in use at this computer can suspend it.</source>
+        <translation>Solo la sessione in uso su questo computer può sospenderlo.</translation>
     </message>
     <message>
-        <source>The desktop needs ScreenSaver and the Inhibit portal.</source>
-        <translation>Il desktop richiede ScreenSaver e il portale Inhibit.</translation>
+        <source>Vela can&apos;t tell when an app, such as a video, needs the computer awake.</source>
+        <translation>Vela non può sapere quando un&apos;app, ad esempio un video, ha bisogno del computer attivo.</translation>
     </message>
     <message>
-        <source>The desktop cannot check for running updates.</source>
-        <translation>Il desktop non può verificare se ci sono aggiornamenti in corso.</translation>
+        <source>Vela can&apos;t tell whether an update is being installed.</source>
+        <translation>Vela non può sapere se è in corso l&apos;installazione di un aggiornamento.</translation>
     </message>
     <message>
-        <source>The system does not allow unattended suspend.</source>
+        <source>The system doesn&apos;t allow suspending without confirmation.</source>
         <translation>Il sistema non consente la sospensione senza conferma.</translation>
     </message>
     <message>
@@ -3029,6 +3029,42 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Optimize your device based on power use and performance</source>
         <translation>Ottimizza il dispositivo in base al consumo di energia e alle prestazioni</translation>
+    </message>
+    <message>
+        <source>Plugged in: %1.</source>
+        <translation>Con alimentazione esterna: %1.</translation>
+    </message>
+    <message>
+        <source>%1 h</source>
+        <translation>%1 h</translation>
+    </message>
+    <message>
+        <source>screen off after %1</source>
+        <translation>schermo spento dopo %1</translation>
+    </message>
+    <message>
+        <source>screen always on</source>
+        <translation>schermo sempre acceso</translation>
+    </message>
+    <message>
+        <source>suspend after %1</source>
+        <translation>sospensione dopo %1</translation>
+    </message>
+    <message>
+        <source>no automatic suspend</source>
+        <translation>nessuna sospensione automatica</translation>
+    </message>
+    <message>
+        <source>In use now</source>
+        <translation>In uso ora</translation>
+    </message>
+    <message>
+        <source>The saved value is back. Try again.</source>
+        <translation>È tornato il valore salvato. Riprova.</translation>
+    </message>
+    <message>
+        <source>No thanks</source>
+        <translation>No, grazie</translation>
     </message>
 </context>
 <context>
@@ -3749,6 +3785,14 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
         <translation>menu start tutte le app lettera alfabeto filtro rotella scorrimento tastiera</translation>
+    </message>
+    <message>
+        <source>Suspend after</source>
+        <translation>Sospendi dopo</translation>
+    </message>
+    <message>
+        <source>suspend sleep standby idle timeout battery laptop</source>
+        <translation>sospendi sospensione standby inattività batteria portatile</translation>
     </message>
 </context>
 <context>
@@ -4569,10 +4613,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Plugged in</source>
         <translation>Alimentazione esterna</translation>
-    </message>
-    <message>
-        <source>Power source unknown</source>
-        <translation>Alimentazione sconosciuta</translation>
     </message>
     <message>
         <source>Charging</source>

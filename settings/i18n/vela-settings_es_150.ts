@@ -2947,7 +2947,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Wait for the desktop to reconnect and try again.</source>
+        <source>Wait for the desktop to reconnect. After an update, sign out and in again.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2955,7 +2955,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Screen off and suspend on battery at %1 and %2. Plugged in at %3 and %4.</source>
+        <source>On battery: %1.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2975,23 +2975,23 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The desktop cannot confirm protection during sleep.</source>
+        <source>Vela can&apos;t make sure the screen locks before sleep.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Only an active local session can suspend automatically.</source>
+        <source>Only the session in use at this computer can suspend it.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The desktop needs ScreenSaver and the Inhibit portal.</source>
+        <source>Vela can&apos;t tell when an app, such as a video, needs the computer awake.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The desktop cannot check for running updates.</source>
+        <source>Vela can&apos;t tell whether an update is being installed.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The system does not allow unattended suspend.</source>
+        <source>The system doesn&apos;t allow suspending without confirmation.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3029,6 +3029,42 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>Optimize your device based on power use and performance</source>
         <translation>Optimiza tu dispositivo según el consumo de energía y el rendimiento</translation>
+    </message>
+    <message>
+        <source>Plugged in: %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 h</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>screen off after %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>screen always on</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>suspend after %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>no automatic suspend</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>In use now</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The saved value is back. Try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No thanks</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -3749,6 +3785,14 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
         <translation>menú de inicio todas las aplicaciones letra alfabeto filtro rueda deslizar teclado</translation>
+    </message>
+    <message>
+        <source>Suspend after</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>suspend sleep standby idle timeout battery laptop</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -4568,10 +4612,6 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Plugged in</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Power source unknown</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

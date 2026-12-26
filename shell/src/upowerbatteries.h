@@ -69,6 +69,7 @@ private:
     void removeDevice(const QString& path);
     void refresh(const QString& path);
     void resetDevices();
+    void keepShown();
     void invalidateSource();
     void updatePower();
 
@@ -81,6 +82,7 @@ private:
     PowerState m_power;
     PowerSource m_candidate = PowerSource::Unknown;
     QTimer m_settle;
+    QTimer m_forget;
     QTimer m_recheck;
     int m_conflicts = 0;
     quint64 m_generation = 0;

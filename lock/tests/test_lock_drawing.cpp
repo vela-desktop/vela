@@ -265,6 +265,33 @@ void testCapsLock()
     check(!anyPixel(paint(defaultLook(), clock), QRect(0, 0, 800, 600), caution, 40), "not on the clock");
 }
 
+// After a resume the lock waits for the system: text, and no field that would
+// ask for a password it can't take yet.
+void testRecoveryHasNoField()
+{
+    const auto accentLine = [](Mode mode) {
+        Scene scene = clockScene();
+        scene.mode = mode;
+        // The field's bottom line, at both ends, clear of any text.
+        const QImage image = paint(defaultLook(), scene);
+        const QRect rows(0, 300, 800, 200);
+        int most = 0;
+        for (int y = rows.top(); y <= rows.bottom(); ++y) {
+            int run = 0;
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor c = image.pixelColor(x, y);
+                const QColor a = defaultLook().accent;
+                run += std::abs(c.red() - a.red()) + std::abs(c.green() - a.green()) + std::abs(c.blue() - a.blue()) < 12;
+            }
+            most = std::max(most, run);
+        }
+        return most;
+    };
+    check(accentLine(Mode::Login) > 250, "the login has a field");
+    // Only the avatar's circle is left, narrower than the field.
+    check(accentLine(Mode::Recovery) < 200, "waiting for the system has none");
+}
+
 // The Caps Lock display (docs/keyboard.md §8.3): a pill at the bottom in
 // the middle, in every mode, the arrow filled when Caps Lock is on.
 void testCapsDisplay()
@@ -444,6 +471,7 @@ int main(int argc, char** argv)
     testSelection();
     testMessage();
     testCapsLock();
+    testRecoveryHasNoField();
     testCapsDisplay();
     testClock();
     testNarrowOutput();

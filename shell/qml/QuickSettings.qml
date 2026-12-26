@@ -47,6 +47,11 @@ Window {
         property: "live"
         value: root.visible
     }
+    Binding {
+        target: Menus
+        property: "quickSettingsOutput"
+        value: root.screen ? root.screen.name : ""
+    }
 
     function open() {
         Menus.notificationCenterOpen = false
@@ -1224,9 +1229,7 @@ Window {
                     subtle: true
                     leftPadding: 10
                     rightPadding: 10
-                    text: qsTranslate("SystemStatus", root.systemStatus.powerSourceLabel)
-                        + (root.systemStatus.batteryPercent >= 0 ? " · " + root.systemStatus.batteryPercent + "%" : "")
-                        + " · " + qsTranslate("SystemStatus", root.systemStatus.batteryStateLabel)
+                    text: Menus.batteryText()
                     onClicked: root.openSettings("power")
                     contentItem: Row {
                         spacing: 8

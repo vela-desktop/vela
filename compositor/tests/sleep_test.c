@@ -274,6 +274,7 @@ int main(int argc, char **argv)
     CHECK(vela_sleep_suspend(&server));
     CHECK(STATUS.pending && !vela_sleep_suspend(&server));
     WAIT(STATUS.failed && !STATUS.pending);
+    CHECK(!strcmp(STATUS.reason, "Refused"));
     CHECK(screen_rearms == 1);
     CHECK(STATUS.guard && !lock.sleep_barrier && calls == 1 && STATUS.transition == id + 1);
     refuse = false;
@@ -297,7 +298,7 @@ int main(int argc, char **argv)
     CHECK(STATUS.pending && lock.sleep_barrier);
     reconcile(sleep);
     WAIT(!STATUS.pending && STATUS.eligible && STATUS.guard);
-    CHECK(STATUS.failed && calls == 3 && !lock.sleep_barrier);
+    CHECK(STATUS.failed && calls == 3 && !lock.sleep_barrier && !STATUS.reason[0]);
 
     // A resume with no corresponding start still invalidates old results.
     uint64_t missed = STATUS.transition;

@@ -284,16 +284,23 @@ QString SystemStatus::batteryIconName() const
     }
     // A full pack can be offline. Only use its charged icon with confirmed line power.
     const bool fullOnAC =
-        m_power.battery.state == BatteryReading::State::FullyCharged && m_power.source == PowerSource::PluggedIn;
+        m_power.battery.state == BatteryReading::State::FullyCharged && m_power.shown == PowerSource::PluggedIn;
     return vela::battery::iconName(percent, batteryCharging() || fullOnAC);
 }
 
+// Only what the other label doesn't already say: "Charging" needs no
+// "Plugged in", and "On battery" no "Discharging".
 QString SystemStatus::powerSourceLabel() const
 {
-    switch (m_power.source) {
+    using State = BatteryReading::State;
+    const State state = m_power.battery.state;
+    switch (m_power.shown) {
     case PowerSource::Battery: return QString::fromLatin1(QT_TR_NOOP("On battery"));
-    case PowerSource::PluggedIn: return QString::fromLatin1(QT_TR_NOOP("Plugged in"));
-    case PowerSource::Unknown: return QString::fromLatin1(QT_TR_NOOP("Power source unknown"));
+    case PowerSource::PluggedIn:
+        return state == State::Charging || state == State::FullyCharged
+            ? QString()
+            : QString::fromLatin1(QT_TR_NOOP("Plugged in"));
+    case PowerSource::Unknown: return {};
     }
     Q_UNREACHABLE();
 }
@@ -301,14 +308,17 @@ QString SystemStatus::powerSourceLabel() const
 QString SystemStatus::batteryStateLabel() const
 {
     using State = BatteryReading::State;
+    const bool onBattery = m_power.shown == PowerSource::Battery;
     switch (m_power.battery.state) {
     case State::Charging: return QString::fromLatin1(QT_TR_NOOP("Charging"));
-    case State::Discharging: return QString::fromLatin1(QT_TR_NOOP("Discharging"));
+    case State::Discharging: return onBattery ? QString() : QString::fromLatin1(QT_TR_NOOP("Discharging"));
     case State::Empty: return QString::fromLatin1(QT_TR_NOOP("Empty"));
-    case State::FullyCharged: return QString::fromLatin1(QT_TR_NOOP("Fully charged"));
+    case State::FullyCharged: return onBattery ? QString() : QString::fromLatin1(QT_TR_NOOP("Fully charged"));
     case State::PendingCharge: return QString::fromLatin1(QT_TR_NOOP("Charging paused"));
-    case State::PendingDischarge: return QString::fromLatin1(QT_TR_NOOP("Discharging paused"));
-    case State::Unknown: return QString::fromLatin1(QT_TR_NOOP("Battery state unknown"));
+    case State::PendingDischarge: return onBattery ? QString() : QString::fromLatin1(QT_TR_NOOP("Discharging paused"));
+    case State::Unknown:
+        return m_power.shown == PowerSource::Unknown ? QString::fromLatin1(QT_TR_NOOP("Battery state unknown"))
+                                                     : QString();
     }
     Q_UNREACHABLE();
 }

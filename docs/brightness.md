@@ -577,7 +577,8 @@ The optional `osd` object in `watch brightness` names the monitor and
 carries the most recent key serial, provisional or confirmed value and
 pending flag. Only a new serial opens the shared volume indicator. Later
 updates correct it in place. A null value means unavailable. A lock
-suppresses the indicator without stopping hardware adjustments.
+suppresses the indicator without stopping hardware adjustments. So does
+Quick Settings open on the same display: its slider already moves.
 
 ## 10. Later
 

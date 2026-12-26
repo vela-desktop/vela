@@ -742,8 +742,8 @@
 <context>
     <name>PowerController</name>
     <message>
-        <source>Automatic suspend failed. The session remains locked if protection started.</source>
-        <translation>Sospensione automatica non riuscita. Se la protezione è stata attivata, la sessione resta bloccata.</translation>
+        <source>The computer wasn&apos;t ready to suspend in time.</source>
+        <translation>Il computer non era pronto per la sospensione in tempo.</translation>
     </message>
 </context>
 <context>
@@ -1849,6 +1849,14 @@
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
         <translation>menu start tutte le app lettera alfabeto filtro rotella scorrimento tastiera</translation>
     </message>
+    <message>
+        <source>Suspend after</source>
+        <translation>Sospendi dopo</translation>
+    </message>
+    <message>
+        <source>suspend sleep standby idle timeout battery laptop</source>
+        <translation>sospendi sospensione standby inattività batteria portatile</translation>
+    </message>
 </context>
 <context>
     <name>Shell</name>
@@ -2172,10 +2180,6 @@
     <message>
         <source>Plugged in</source>
         <translation>Alimentazione esterna</translation>
-    </message>
-    <message>
-        <source>Power source unknown</source>
-        <translation>Alimentazione sconosciuta</translation>
     </message>
     <message>
         <source>Charging</source>
@@ -2566,6 +2570,26 @@
     <message>
         <source>Show desktop</source>
         <translation>Mostra Desktop</translation>
+    </message>
+    <message>
+        <source>Battery</source>
+        <translation>Batteria</translation>
+    </message>
+    <message>
+        <source>&amp;Energy saver</source>
+        <translation>&amp;Risparmio energia</translation>
+    </message>
+    <message>
+        <source>&amp;Balanced</source>
+        <translation>&amp;Bilanciata</translation>
+    </message>
+    <message>
+        <source>Best &amp;performance</source>
+        <translation>&amp;Prestazioni migliori</translation>
+    </message>
+    <message>
+        <source>Power &amp;&amp; battery &amp;settings</source>
+        <translation>&amp;Impostazioni di alimentazione e batteria</translation>
     </message>
 </context>
 <context>

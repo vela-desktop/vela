@@ -14,6 +14,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
   times on battery and when plugged in. Automatic suspend stays off until
   you choose a time or accept the laptop defaults. File transfers, updates
   and applications can keep the computer awake.
+- On a laptop the battery is a button of its own on the taskbar. Click it
+  to change the power mode or open the power settings, or point at it for
+  the charge and the power source.
 - The compositor protects the desktop across sleep and resume even when
   the shell restarts. Display brightness keys show the level on the
   selected monitor and keep that target while held.

@@ -35,6 +35,7 @@ Vela Settings preserves unrelated lines when it updates a key and asks the compo
 | `screen-off` | `10` | Screen timeout in minutes. This is also the fallback for both laptop columns. Fractions are accepted. Zero means Never. |
 | `screen-off-battery`, `screen-off-ac` | `screen-off` | Independent screen timeouts on battery and external power. |
 | `power-defaults` | absent | The first power edit records `legacy`. **Use laptop defaults** records `0.3` and fills missing timers. Neither a missing version nor a missing suspend time enables sleep. |
+| `power-offer` | absent | `no` after **No thanks**: Settings no longer offers the laptop defaults. |
 | `suspend-battery`, `suspend-ac` | `0` | Laptop suspend times in minutes. Adopting [laptop defaults](power-management.md#upgrades-and-first-use) offers 15 and 30 minutes, with screen-off at 5 and 10. Explicit screen times, including zero, take precedence. |
 | `suspend` | `0` | Single automatic suspend time for a confirmed desktop. As on a laptop, zero means Never. Automatic suspend requires a version, an active local session, working protection and inhibitor monitoring. |
 | `lock-on-idle` | `yes` | Lock before turning displays off. |

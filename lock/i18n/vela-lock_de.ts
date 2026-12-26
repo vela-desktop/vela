@@ -4,7 +4,7 @@
 <context>
     <name>Lock</name>
     <message>
-        <source>Waiting for resume…</source>
+        <source>Waiting for the system…</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -30,6 +30,10 @@
     <message>
         <source>The password is incorrect. Try again.</source>
         <translation>Das Passwort ist falsch. Versuche es erneut.</translation>
+    </message>
+    <message>
+        <source>You can enter your password in a moment.</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 </TS>

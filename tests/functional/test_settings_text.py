@@ -59,12 +59,17 @@ class SettingsText(unittest.TestCase):
         def contrast(label):
             return max(max(row) - min(row) for row in label)
 
-        def unavailable(_):
-            # Warning, then a single disabled screen timer. No battery column.
-            battery, plugged = timer_labels(264)
-            return contrast(battery) < 20 and 50 < contrast(plugged) < 140
+        def same(labels):
+            # Permit one level of GPU rounding as for the navigation labels.
+            battery, plugged = labels
+            return all(abs(a - b) <= 1 for a, b in zip(b"".join(battery), b"".join(plugged), strict=True))
 
-        self.vela.wait_for(unavailable, what="disabled timer before the shell's first snapshot")
+        def unavailable(_):
+            # The warning pushes the timers down: both columns stay, disabled,
+            # with their last values.
+            labels = timer_labels(287)
+            return all(50 < contrast(label) < 140 for label in labels) and not same(labels)
+
         state = {
             "revision": "start", "valid": True, "online": True, "desktop": False, "laptop": True,
             "source": 1, "adopted": True, "guard": True, "eligible": True, "inhibition": True,
@@ -91,22 +96,20 @@ class SettingsText(unittest.TestCase):
                              {"key": key, "value": value, "revision": state["revision"], "id": edit})
             if edit == 1:
                 # The requested 10 min must already match the other column,
-                # with both disabled, even if an old snapshot intervenes.
+                # still usable, even if an old snapshot intervenes.
                 publish(state)
 
                 def requested(_):
-                    battery, plugged = timer_labels(214)
-                    # Permit one level of GPU rounding as for the navigation labels.
-                    return 50 < contrast(battery) < 140 and all(
-                        abs(a - b) <= 1 for a, b in zip(b"".join(battery), b"".join(plugged), strict=True))
+                    labels = timer_labels(214)
+                    return all(contrast(label) > 150 for label in labels) and same(labels)
 
-                self.vela.wait_for(requested, what="both disabled timers showing 10 min")
+                self.vela.wait_for(requested, what="both timers showing 10 min")
             if key == "lock-on-idle":
                 # A stale acknowledgement must not complete the current
                 # request. Its timeout should close the old connection.
                 publish({"id": edit - 1, "ok": True})
                 self.assertEqual(requests.readline(), b"")
-                self.vela.wait_for(unavailable, what="disabled timer after a lost edit")
+                self.vela.wait_for(unavailable, what="disabled timers with their last values after a lost edit")
                 self.enterContext(server.accept()[0])  # Settings retries on a new socket.
                 break
             state.update({key: value, "revision": str(edit)})

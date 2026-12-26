@@ -20,9 +20,6 @@ public:
     void start(QThreadPool& pool, int id, std::function<void()> work);
     void cancel(int id);
 
-signals:
-    void unavailable();
-
 private:
     struct Task {
         QThreadPool* pool = nullptr;
@@ -45,4 +42,6 @@ private:
     bool m_held = false;
     bool m_committed = false;
     bool m_warned = false;
+    // The last compositor never answered, as one from before an update.
+    bool m_unsupported = false;
 };

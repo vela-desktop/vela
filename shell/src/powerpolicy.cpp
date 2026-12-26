@@ -26,6 +26,20 @@ namespace {
 using Entries = QMap<QByteArray, QByteArray>;
 constexpr int fileLimit = 1024 * 1024;
 
+// The compositor skips lines without a value (a section, an indented
+// comment), and so does this. Only a power key cut short, as a partial
+// write leaves it, means that a setting may be missing.
+bool truncated(const QByteArray& line)
+{
+    const auto text = line.trimmed();
+    if (text.size() < 2) return false;
+    for (const QByteArrayView key : { "power-defaults", "power-offer", "screen-off-battery", "screen-off-ac",
+             "suspend-battery", "suspend-ac", "lock-on-idle", "spegni-schermo", "blocca" }) {
+        if (key.startsWith(text)) return true;
+    }
+    return false;
+}
+
 Entries entries(const QByteArray& bytes, bool* valid = nullptr)
 {
     Entries result;
@@ -34,7 +48,7 @@ Entries entries(const QByteArray& bytes, bool* valid = nullptr)
         const auto eq = line.indexOf('=');
         if (line.startsWith('#') || line.trimmed().isEmpty()) continue;
         if (eq <= 0) {
-            if (valid) *valid = false;
+            if (valid && truncated(line)) *valid = false;
             continue;
         }
         auto key = line.left(eq);
@@ -107,6 +121,9 @@ PowerPolicy PowerPolicy::parse(const QByteArray& bytes)
     const QByteArray version = values.value("power-defaults");
     result.marked = values.contains("power-defaults");
     result.adopted = version == "0.3";
+    // Offered until accepted, declined or answered by choosing a suspend time.
+    result.offered = !result.adopted && values.value("power-offer") != "no"
+        && !(result.marked && (values.contains("suspend-battery") || values.contains("suspend-ac")));
     if (result.marked && !result.adopted && version != "legacy") result.valid = false;
     const auto duration = [&](const QByteArray& key, double fallback) {
         if (!values.contains(key)) return fallback;
@@ -195,7 +212,8 @@ bool PowerPolicy::edit(const QString& key, int value, PowerPolicy* written) cons
         }
         initial("suspend-battery", "15");
         initial("suspend-ac", "30");
-        initial("automatic-saver", "yes");
+    } else if (name == "decline") {
+        set(lines, "power-offer", "no");
     } else if (name == "lock-on-idle" && (value == 1 || value == 0)) {
         set(lines, name, value ? "yes" : "no");
     } else if (name == "mark") {

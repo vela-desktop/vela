@@ -202,6 +202,7 @@ Window {
     SettingsSearch {
         id: settingsSearch
         catalog: Catalog
+        pages: root.pages
         query: search.text
     }
 
@@ -356,6 +357,7 @@ Window {
             id: header
             y: 20
             crumbs: root.crumbs
+            maximumWidth: content.width - 24
             onNavigate: name => root.navigate(name)
         }
 

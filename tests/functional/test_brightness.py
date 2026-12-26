@@ -17,7 +17,7 @@ import time
 import unittest
 
 import test_shell
-from harness import BUILD, Image, Session, TimeoutError
+from harness import BUILD, Image, Session, TIME_SCALE, TimeoutError
 import builtins
 
 # The LG of §3 on the first output, the Mi on the second (test-output add).
@@ -672,6 +672,25 @@ class QuickSettings(test_shell.RealShell):
             self.assertEqual(sum(layer["mapped"] and layer["namespace"] == "vela-volume-osd"
                                  for layer in state["layers"]), 1)
             self.check_desktop()
+
+    def test_a_key_moves_the_open_panels_slider_without_the_osd(self):
+        wait_brightness(self.vela, lambda o: o.get("HEADLESS-1", {}).get("state") == "ready", "ready")
+        with self.vela.input_session() as send:
+            send("move", 400, 400, "key", "super+a")
+            self.vela.wait_for(lambda s: self.mapped(s, self.QS), what="Quick Settings")
+            before = outputs(self.vela)["HEADLESS-1"]["value"]
+            send("key", "XF86MonBrightnessDown")
+            wait_brightness(self.vela, lambda o: o["HEADLESS-1"]["value"] < before, "lower after the key")
+            deadline = time.monotonic() + 0.6 * TIME_SCALE
+            while time.monotonic() < deadline:
+                state = self.vela.state()
+                self.assertFalse(self.mapped(state, "vela-volume-osd"), "the panel's slider already shows it")
+                self.assertTrue(self.mapped(state, self.QS))
+            # Closed, the display comes back.
+            send("key", "Escape")
+            self.vela.wait_for(lambda s: not self.mapped(s, self.QS), what="Quick Settings closed")
+            send("key", "XF86MonBrightnessDown")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-volume-osd"), what="the brightness display")
 
     def test_the_slider_moves_the_display(self):
         wait_brightness(self.vela, lambda o: o.get("HEADLESS-1", {}).get("state") == "ready", "ready")

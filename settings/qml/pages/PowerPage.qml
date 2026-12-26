@@ -14,26 +14,39 @@ Page {
     readonly property var editor: PowerPanel
     readonly property var policy: page.editor.state
     readonly property bool laptop: page.policy.laptop ?? page.systemStatus.batteryPresent
-    readonly property bool editable: !!page.policy.valid && !page.editor.pending
+    readonly property bool editable: !!page.policy.valid
+    // A suspend timer this machine can use is on.
+    readonly property bool suspends: (page.laptop ? ["suspend-battery", "suspend-ac"] : ["suspend"])
+        .some(key => page.policy[key] > 0)
     readonly property var prefs: Prefs
     readonly property var minutes: [1, 2, 3, 5, 10, 15, 20, 25, 30, 45, 60, 120, 180, 240, 300, 0]
     function label(m) {
         if (!m) return qsTr("Never")
+        if (m % 60 === 0) return qsTr("%1 h").arg(m / 60)
         return qsTr("%1 min").arg(m.toLocaleString(Qt.locale(), "g", 12))
     }
+    function offer(screen, suspend) {
+        return (screen ? qsTr("screen off after %1").arg(page.label(screen)) : qsTr("screen always on")) + ", "
+            + (suspend ? qsTr("suspend after %1").arg(page.label(suspend)) : qsTr("no automatic suspend"))
+    }
+    Component.onDestruction: page.editor.clearError()
     component Duration: Choice {
         id: duration
         required property string setting
         required property string action
         property string sourceName: ""
+        property bool inUse: false
+        readonly property bool known: page.policy[duration.setting] !== undefined
         readonly property real value: page.policy[duration.setting] ?? 0
         readonly property var options: page.minutes.includes(duration.value) ? page.minutes
-            : page.minutes.concat([duration.value])
+            : page.minutes.concat([duration.value]).sort((a, b) => (a || Infinity) - (b || Infinity))
         objectName: duration.setting
         Accessible.name: duration.sourceName ? duration.action + " · " + duration.sourceName : duration.action
+        Accessible.description: duration.inUse ? qsTr("In use now") : ""
         usable: page.editable
         model: duration.options.map(m => page.label(m))
-        currentIndex: duration.options.indexOf(duration.value)
+        currentIndex: duration.known ? duration.options.indexOf(duration.value) : -1
+        displayText: duration.known ? duration.currentText : "—"
         onChosen: index => page.editor.setValue(duration.setting, duration.options[index])
     }
 
@@ -80,6 +93,7 @@ Page {
                     setting: timerRow.setting + "-battery"
                     action: timerRow.title
                     sourceName: qsTr("On battery")
+                    inUse: page.policy.source === 1
                 }
             }
             Column {
@@ -95,6 +109,7 @@ Page {
                     setting: timerRow.setting + (page.laptop ? "-ac" : "")
                     action: timerRow.title
                     sourceName: page.laptop ? qsTr("Plugged in") : ""
+                    inUse: page.laptop && page.policy.source === 2
                 }
             }
         }
@@ -106,33 +121,52 @@ Page {
         visible: page.systemStatus.batteryPresent
         icon: page.systemStatus.batteryIconName
         title: qsTr("Battery")
-        description: qsTranslate("SystemStatus", page.systemStatus.powerSourceLabel)
-            + (page.systemStatus.batteryPercent >= 0 ? " · " + page.systemStatus.batteryPercent + "%" : "")
-            + " · " + qsTranslate("SystemStatus", page.systemStatus.batteryStateLabel)
+        // Either label is empty when the other says it all (systemstatus.h).
+        description: [page.systemStatus.powerSourceLabel
+                ? qsTranslate("SystemStatus", page.systemStatus.powerSourceLabel) : "",
+            page.systemStatus.batteryPercent >= 0 ? page.systemStatus.batteryPercent + "%" : "",
+            page.systemStatus.batteryStateLabel
+                ? qsTranslate("SystemStatus", page.systemStatus.batteryStateLabel) : ""]
+            .filter(text => text !== "").join(" · ")
         minimumHeight: 80
     }
 
     CardGroup {
         title: qsTr("Power")
         Card {
-            visible: page.editor.error || !page.policy.valid || !page.policy.online
+            objectName: "powerWarning"
+            visible: page.editor.error || page.editor.lost
+                || (page.policy.valid !== undefined && (!page.policy.valid || !page.policy.online))
             icon: "dialog-warning"
             title: page.editor.error ? qsTr("Could not save your change") : qsTr("Power settings unavailable")
-            description: page.policy.revision && !page.policy.valid
-                ? qsTr("Check the power settings in vela.conf and vela-shell.conf.")
-                : qsTr("Wait for the desktop to reconnect and try again.")
+            description: page.editor.lost || (page.policy.valid && !page.policy.online)
+                ? qsTr("Wait for the desktop to reconnect. After an update, sign out and in again.")
+                : !page.policy.valid ? qsTr("Check the power settings in vela.conf and vela-shell.conf.")
+                : qsTr("The saved value is back. Try again.")
         }
         PowerCard {
-            visible: page.laptop && !!page.policy.valid && !page.policy.adopted
+            objectName: "laptopDefaults"
+            visible: page.laptop && !!page.policy.valid && !!page.policy.offered
+                && !page.policy.adopt && !page.policy.decline
             icon: "battery-profile-balanced"
             title: qsTr("Laptop defaults")
-            description: qsTr("Screen off and suspend on battery at %1 and %2. Plugged in at %3 and %4.")
-                .arg(page.label(page.policy.newBatteryScreen)).arg(page.label(page.policy.newBatterySleep))
-                .arg(page.label(page.policy.newAcScreen)).arg(page.label(page.policy.newAcSleep))
-            controls: Button {
-                enabled: page.editable
-                text: qsTr("Use laptop defaults")
-                onClicked: page.editor.setValue("adopt", 1)
+            descriptionLines: 5
+            description: qsTr("On battery: %1.").arg(page.offer(page.policy.newBatteryScreen, page.policy.newBatterySleep))
+                + "\n" + qsTr("Plugged in: %1.").arg(page.offer(page.policy.newAcScreen, page.policy.newAcSleep))
+            controls: Row {
+                spacing: 8
+                Button {
+                    objectName: "declineDefaults"
+                    enabled: page.editable
+                    text: qsTr("No thanks")
+                    onClicked: page.editor.setValue("decline", 1)
+                }
+                Button {
+                    objectName: "adoptDefaults"
+                    enabled: page.editable
+                    text: qsTr("Use laptop defaults")
+                    onClicked: page.editor.setValue("adopt", 1)
+                }
             }
         }
         TimerRow {
@@ -147,23 +181,24 @@ Page {
             visible: page.laptop || !!page.policy.desktop
         }
         Card {
-            visible: !!page.policy.online && (!page.policy.guard || !page.policy.eligible
+            objectName: "suspendUnavailable"
+            visible: !!page.policy.online && page.suspends && (!page.policy.guard || !page.policy.eligible
                 || !page.policy.canSuspend || !page.policy.inhibition || !!page.policy.updatesUnavailable)
             icon: "dialog-information"
             title: qsTr("Automatic suspend unavailable")
-            description: !page.policy.guard ? qsTr("The desktop cannot confirm protection during sleep.")
-                : !page.policy.eligible ? qsTr("Only an active local session can suspend automatically.")
-                : !page.policy.inhibition ? qsTr("The desktop needs ScreenSaver and the Inhibit portal.")
-                : page.policy.updatesUnavailable ? qsTr("The desktop cannot check for running updates.")
-                : qsTr("The system does not allow unattended suspend.")
+            description: !page.policy.guard ? qsTr("Vela can't make sure the screen locks before sleep.")
+                : !page.policy.eligible ? qsTr("Only the session in use at this computer can suspend it.")
+                : !page.policy.inhibition ? qsTr("Vela can't tell when an app, such as a video, needs the computer awake.")
+                : page.policy.updatesUnavailable ? qsTr("Vela can't tell whether an update is being installed.")
+                : qsTr("The system doesn't allow suspending without confirmation.")
         }
-        PowerCard {
-            id: idleLock
+        Card {
             icon: "system-lock-screen"
             title: qsTr("Lock the screen when it turns off")
+            titleLines: 2
             description: qsTr("You'll need your password to get back in")
-            controls: Switch {
-                Accessible.name: idleLock.title
+            trailing: Switch {
+                objectName: "lockOnIdle"
                 enabled: page.editable
                 checked: page.policy["lock-on-idle"] ?? page.prefs.lockOnIdle
                 onToggled: page.editor.setValue("lock-on-idle", checked ? 1 : 0)

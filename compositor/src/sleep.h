@@ -22,6 +22,7 @@ struct vela_sleep_status {
     bool shutdown;
     bool succeeded;
     bool failed;
+    char reason[160]; // why the last request failed, logind's words or empty
     uint64_t transition;
     uint64_t layout;
     uint64_t generation; // lock generation

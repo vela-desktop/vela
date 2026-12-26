@@ -479,7 +479,7 @@ private slots:
         QTRY_COMPARE(status.batteryStateLabel(), QStringLiteral("Empty"));
         QCOMPARE(status.batteryPercent(), 0);
         update(0, -1);
-        QTRY_COMPARE(status.batteryStateLabel(), QStringLiteral("Battery state unknown"));
+        QTRY_COMPARE(status.batteryStateLabel(), QString()); // "Plugged in" is what is known
         QVERIFY(status.batteryPresent());
         QCOMPARE(status.batteryPercent(), -1);
         QVERIFY(status.batteryIconName().contains(QStringLiteral("battery-missing")));
@@ -493,9 +493,9 @@ private slots:
         fake->pluggedIn = false;
         vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
         SystemStatus status(&bluetooth);
-        QCOMPARE(status.powerSourceLabel(), QStringLiteral("Power source unknown"));
+        QCOMPARE(status.powerSourceLabel(), QString());
         QTRY_COMPARE(status.powerSourceLabel(), QStringLiteral("On battery"));
-        QCOMPARE(status.batteryStateLabel(), QStringLiteral("Fully charged"));
+        QCOMPARE(status.batteryStateLabel(), QString());
         QVERIFY(!status.batteryCharging());
         QVERIFY(!status.batteryIconName().contains(QStringLiteral("-charging")));
     }

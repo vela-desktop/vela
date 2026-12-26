@@ -1180,11 +1180,10 @@ class HostIsolation(RealShell):
             time.sleep(0.1)
 
 
-class HostIsolationControl(RealShell):
-    """The other side of HostIsolation.test_a_new_session_shows_no_notification,
-    on any machine: given a system bus whose UPower has a mouse at 10%
-    (fake_upower.py), the same shell does show a notification, so finding
-    none in an isolated session means the host's bus didn't reach it."""
+class FakePower(RealShell):
+    """The real shell with a system bus of its own, and fake_upower.py on it."""
+
+    fake_arguments = ()
 
     @classmethod
     def setUpClass(cls):
@@ -1200,17 +1199,63 @@ class HostIsolationControl(RealShell):
         bus = PrivateBus()
         address = bus.start()
         self.addCleanup(bus.stop)
-        fake = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                                              "fake_upower.py"), address],
-                                stdout=subprocess.PIPE, start_new_session=True)
-        self.addCleanup(fake.stdout.close)
-        self.addCleanup(harness.stop_process_group, fake)
-        self.assertEqual(fake.stdout.readline().strip(), b"ready")
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_upower.py")
+        self.fake = subprocess.Popen([sys.executable, script, address, *self.fake_arguments],
+                                     stdout=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(self.fake.stdout.close)
+        self.addCleanup(harness.stop_process_group, self.fake)
+        self.assertEqual(self.fake.stdout.readline().strip(), b"ready")
         self.shell_env = {"DBUS_SYSTEM_BUS_ADDRESS": address}
+
+
+class HostIsolationControl(FakePower):
+    """The other side of HostIsolation.test_a_new_session_shows_no_notification,
+    on any machine: given a system bus whose UPower has a mouse at 10%
+    (fake_upower.py), the same shell does show a notification, so finding
+    none in an isolated session means the host's bus didn't reach it."""
 
     def test_a_low_battery_on_the_system_bus_shows_a_notification(self):
         self.vela.wait_for(lambda s: self.mapped(s, "vela-notifications"), timeout=8,
                            what="the fake mouse's low battery notification")
+
+
+class BatteryMenu(FakePower):
+    """The battery on the taskbar is a button of its own, between the system
+    icons and the clock: its menu picks the power mode (docs/taskbar.md §3)."""
+
+    fake_arguments = ("laptop",)
+    PANELS = ("vela-context-menu", "vela-quick-settings", "vela-notification-center")
+
+    def opened(self):
+        state = self.vela.state()
+        return next((name for name in self.PANELS if self.mapped(state, name)), None)
+
+    def test_a_click_picks_the_power_mode(self):
+        output = self.vela.state()["outputs"][0]
+        y = output["y"] + output["h"] - 24
+        with self.vela.input_session() as send:
+            seen, battery = [], None
+            for x in range(output["x"] + output["w"] - 40, output["x"] + output["w"] - 280, -16):
+                send("move", x, y, "click")
+                self.vela.wait_for(lambda _: self.opened(), what=f"a panel from the click at {x}")
+                seen.append(self.opened())
+                if seen[-1] == "vela-context-menu":
+                    battery = x
+                    break
+                send("key", "Escape")
+                self.vela.wait_for(lambda _: not self.opened(), what="the panel closed")
+            self.assertIsNotNone(battery, f"no battery button: {seen}")
+            self.assertNotIn("vela-quick-settings", seen, "the battery is right of the system icons")
+            send("key", "e")
+            self.assertEqual(self.fake.stdout.readline().strip(), b"profile power-saver")
+            self.vela.wait_for(lambda _: not self.opened(), what="the menu closed")
+            # The other click opens the same menu.
+            send("click", "right")
+            self.vela.wait_for(lambda _: self.opened() == "vela-context-menu", what="the menu from a right click")
+            send("key", "p")
+            self.assertEqual(self.fake.stdout.readline().strip(), b"profile performance")
+        self.check_desktop()
+
 
 class StartLetters(RealShell):
     """A letter of Start's All apps keeps only its apps (docs/start-menu.md

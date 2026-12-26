@@ -89,6 +89,7 @@ the shell. It accepts a new pair of timers only with a complete policy.
 | An explicit defaults version in `vela.conf` | Use that version, even after subsequent edits. Only stored values can enable automation. |
 | Provisioning a confirmed new laptop user, or choosing **Use laptop defaults** in Power | Initialize the values above. In Power show the proposed changes before applying them. |
 | No version, including no files or only battery preferences in `vela-shell.conf` | Keep legacy behavior. Screen timeout ten minutes, automatic suspend and automatic saving off. Offer the 0.3 choice in Power. |
+| **No thanks** in the offer, or a suspend time already chosen | Stop offering. `power-offer=no` records the refusal and changes no timer. |
 | Unreadable or partial file, or invalid version | Keep the last valid local settings, disarm new automation and report the error. Retry on reload. With no valid snapshot use the legacy screen and lock defaults. |
 
 An upgrade that never changed a preference can look identical to a fresh
@@ -96,8 +97,10 @@ login. A package upgrade, an empty directory or a profile stored only by
 the provider cannot establish first use. Until a setup path can positively
 identify a new user, Power is the explicit way to select the 0.3 defaults.
 Never enable automation just because a preference disappeared. On adoption
-store both suspend durations and the automatic saver switch explicitly
-with the defaults version in one atomic `vela.conf` update. Missing or
+store both suspend durations explicitly with the defaults version in
+one atomic `vela.conf` update. Accepting the offer sets only what it names:
+automatic saving needs its own choice when P1 adds it, not a value stored
+ahead of the feature. Missing or
 invalid automation keys mean off, including on 0.3. Never infer a new
 opt-in from the loss of `vela-shell.conf`.
 
@@ -111,13 +114,21 @@ unchanged effective version first. Abort if this fails. A failed second
 write must leave the previous policy in effect. Serialize concurrent edits
 and re-read both files before publishing a revision.
 
+A line without a value, such as a section header or an indented comment,
+is skipped as in the compositor. Only a power key cut short counts as a
+partial file, because the setting it carried may be missing.
+
 In 0.3 a read failure sends a versioned `power-disarm` command. It
 revokes suspend permission without changing the last local lock choice
 or screen deadline. A generic reload during a shell restart cannot
 replace those choices with the legacy timeout. On recovery compare
 against the last valid snapshot to distinguish edits from a re-read.
 Settings acknowledges a write only if the resulting policy matches
-the snapshot read back from disk.
+the snapshot read back from disk. Settings sends one edit at a time and
+queues those made meanwhile, keeping only the last for each setting. The
+controls stay usable and show the requested values. A refusal drops the
+queue and returns to the saved values. When the shell goes away the page
+keeps the last known values, disabled: an empty control read as **Never**.
 
 On a confirmed desktop without a system battery keep one screen timeout,
 optional lock and manual profiles. Offer one source-independent suspend
@@ -239,7 +250,11 @@ Subscribe before requesting the initial values. Reconcile on owner,
 device and property changes and on resume. Any source change immediately
 invalidates uncommitted idle authorization. During USB-C negotiation
 wait for one second of stability before selecting the new column.
-Show confirmed battery readings as they arrive. If the source is unknown,
+Show confirmed battery readings as they arrive. Policy uses the settled
+source. Labels keep the previous one for up to three seconds, so plugging
+in a charger doesn't flash an unknown source, and then show the battery
+state alone. Each label omits what the other already says: **80% · Charging**,
+**On battery · 80%**. If the source is unknown,
 preserve the existing screen policy, defer laptop automatic suspend,
 disarm source-specific actions and release source-dependent profile
 requests. Retry on service recovery. A confirmed desktop's explicit
@@ -314,7 +329,8 @@ Logind remains authoritative for concurrent system requests and blockers.
 Never override inhibitors or show an authorization prompt for automation.
 On a definite queue failure or refusal with no observed system transition,
 retain the delay, end preparation and allow fresh authentication behind
-the lock. Report one reason. Retry only after new activity or a relevant
+the lock. Report one reason: logind's own message when it refuses,
+and that the computer wasn't ready in time otherwise. Retry only after new activity or a relevant
 capability change. An observed external transition always takes precedence
 over a local failure. For an ambiguous timeout or lost reply, reconcile
 the compositor's local transition ID with logind's current preparation
@@ -481,8 +497,10 @@ request alive across shell restarts and avoids a machine-wide sleep
 block. Close on disconnect, mark descriptors close-on-exec and reacquire
 active requests after compositor recovery.
 If sleep is already committed, defer new work until recovery and acquire
-again before starting it. If protection is unavailable, expose the loss
-and preserve the existing operation's error and cancellation paths.
+again before starting it. If protection is unavailable, log the loss and
+carry on without a dialog, which would read as a failed operation. A
+compositor that accepts and never answers, such as one from before an
+update, delays only the first operation. Preserve the existing operation's error and cancellation paths.
 Never restart a job to retry inhibition. Reconcile live producers before
 rearming after recovery. Cleanup alone never wakes a dark screen.
 

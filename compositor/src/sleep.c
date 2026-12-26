@@ -210,6 +210,7 @@ static void begin(struct vela_sleep *sleep)
     sleep->probes = 0;
     s->pending = true;
     s->failed = s->succeeded = false;
+    s->reason[0] = '\0';
     sleep->gap_before = clock_gap(true);
     vela_lock_sleep_barrier(sleep->server->lock, true, false);
     vela_sleep_lock_changed(sleep->server);
@@ -826,6 +827,11 @@ static int suspend_reply(sd_bus_message *message, void *data, sd_bus_error *erro
     if (!sd_bus_message_is_method_error(message, SD_BUS_ERROR_NO_REPLY)
         && !sd_bus_message_is_method_error(message, SD_BUS_ERROR_DISCONNECTED)
         && !sd_bus_message_is_method_error(message, SD_BUS_ERROR_TIMEOUT)) {
+        const sd_bus_error *refusal = sd_bus_message_get_error(message);
+        if (refusal && refusal->message) {
+            snprintf(sleep->state.reason, sizeof(sleep->state.reason), "%s", refusal->message);
+        }
+        wlr_log(WLR_ERROR, "Sleep: logind refused to suspend: %s", sleep->state.reason);
         finish(sleep, false);
     } else {
         // Reconcile rather than issuing another call after a lost reply.
