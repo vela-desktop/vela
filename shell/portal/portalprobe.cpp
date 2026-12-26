@@ -63,10 +63,17 @@ void PortalProbe::probe()
         auto close = QDBusMessage::createMethodCall(frontend, reply.isError() ? expected : reply.value().path(),
             QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Close"));
         close.setAutoStartService(false);
-        bus.send(close);
-        m_probing = false;
-        const bool repeat = m_again && m_active;
-        m_again = false;
-        if (repeat) probe();
+        auto* closing = new QDBusPendingCallWatcher(bus.asyncCall(close, 3000), this);
+        connect(closing, &QDBusPendingCallWatcher::finished, this, [this, closing, acquired = !reply.isError()] {
+            closing->deleteLater();
+            // A successful round trip proves recovery. Permit a later
+            // independent crash to trigger a new probe, without looping
+            // if activation or Close itself repeatedly kills the backend.
+            if (acquired && !closing->isError() && !m_again) m_restarted = false;
+            m_probing = false;
+            const bool repeat = m_again && m_active;
+            m_again = false;
+            if (repeat) probe();
+        });
     });
 }

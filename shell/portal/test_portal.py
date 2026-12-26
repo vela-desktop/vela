@@ -4,7 +4,9 @@
 
 """Exercise the private implementation and public Inhibit routes on an isolated bus."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import shutil
@@ -12,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -76,6 +79,48 @@ def portal(public=False):
 
 
 class Probe(unittest.TestCase):
+    def test_backend_restart_preserves_public_request_until_close(self):
+        with portal(public=True) as (private, client), socket.socket(socket.AF_UNIX) as server:
+            server.settimeout(4)
+            server.bind(private.env["XDG_RUNTIME_DIR"] + "/vela-wayland-portal.sock")
+            server.listen()
+            env = dict(private.env, DBUS_SESSION_BUS_ADDRESS=private.address, WAYLAND_DISPLAY="wayland-portal",
+                       XDG_CURRENT_DESKTOP="Vela")
+            process = subprocess.Popen([BINARY], env=env)
+            try:
+                deadline = time.monotonic() + 4
+                while not client.name_has_owner(BACKEND):
+                    self.assertIsNone(process.poll())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.01)
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    request = pool.submit(invoke, client, FRONTEND, DESKTOP, PUBLIC + "Inhibit", "Inhibit",
+                                          "sua{sv}", "", 12, {"handle_token": "presentation"})
+                    peer = self.enterContext(server.accept()[0])
+                    peer.settimeout(4)
+                    self.assertEqual(peer.recv(100), b"power-portal 12\n")
+                    peer.sendall(b"ok\n")
+                    path = request.result(timeout=4)
+                    # The next round trip proves the first acknowledgement
+                    # has been processed. Leave this second request pending.
+                    client.call_async(FRONTEND, DESKTOP, PUBLIC + "Inhibit", "Inhibit", "sua{sv}",
+                                      ("", 4, {"handle_token": "pending"}), None, None)
+                    self.assertEqual(peer.recv(100), b"power-portal 12\n")
+            finally:
+                process.kill()
+                process.wait(timeout=5)
+
+            # Reactivate only the backend. The existing public handle must
+            # remain closable, and the unconfirmed request must not survive.
+            client.start_service_by_name(BACKEND)
+            with server.accept()[0] as peer:
+                peer.settimeout(4)
+                self.assertEqual(peer.recv(100), b"power-portal 12\n")
+                peer.sendall(b"ok\n")
+                invoke(client, FRONTEND, path, PUBLIC + "Request", "Close")
+                self.assertEqual(peer.recv(100), b"power-portal 0\n")
+                peer.sendall(b"ok\n")
+
     def test_route_probe_releases_while_the_shell_is_alive(self):
         with portal(public=True) as (private, client), socket.socket(socket.AF_UNIX) as server:
             server.settimeout(4)
@@ -123,6 +168,33 @@ class Backend(unittest.TestCase):
     def send(self, key, flags):
         self.frontend.call_async(BACKEND, DESKTOP, IMPL + "Inhibit", "Inhibit", "ossua{sv}",
                                  (self.path + key, "app", "", flags, {}), None, None)
+
+    def test_same_flags_close_requires_durable_release(self):
+        self.send("first", 4)
+        peer = self.connect()
+        self.assertEqual(peer.recv(100), b"power-portal 4\n")
+        peer.sendall(b"ok\n")
+        self.send("second", 4)
+        self.assertEqual(peer.recv(100), b"power-portal 4\n")
+        peer.sendall(b"ok\n")
+        state = Path(self.private.env["XDG_RUNTIME_DIR"]) / "vela-wayland-portal.sock.inhibit"
+        deadline = time.monotonic() + 3
+        while not state.exists() or len(json.loads(state.read_bytes())["requests"]) != 2:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        backup = state.with_suffix(".backup")
+        state.rename(backup)
+        state.mkdir()
+        with self.assertRaisesRegex(dbus.DBusException, "Could not record release"):
+            invoke(self.frontend, BACKEND, self.path + "first", IMPL + "Request", "Close")
+        state.rmdir()
+        backup.rename(state)
+        invoke(self.frontend, BACKEND, self.path + "first", IMPL + "Request", "Close")
+        self.assertEqual(json.loads(state.read_bytes())["requests"], {self.path + "second": 4})
+        invoke(self.frontend, BACKEND, self.path + "second", IMPL + "Request", "Close")
+        self.assertEqual(peer.recv(100), b"power-portal 0\n")
+        peer.sendall(b"ok\n")
+        self.assertFalse(state.exists())
 
     def test_busy_rejects_a_pending_acquisition_without_leaking_a_hold(self):
         self.send("attempt", 4)

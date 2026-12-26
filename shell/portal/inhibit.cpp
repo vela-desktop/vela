@@ -5,6 +5,7 @@
 // public requests. Their union owns a single compositor connection, which
 // is also the proof that this session actually routes Inhibit here.
 #include "compositorsocket.h"
+#include "../../common/privatefile.h"
 
 #include <QCoreApplication>
 #include <QDBusConnectionInterface>
@@ -13,7 +14,11 @@
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QDBusVirtualObject>
+#include <QFile>
+#include <QFileInfo>
 #include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTimer>
 #include <algorithm>
 #include <functional>
@@ -31,6 +36,7 @@ constexpr QLatin1StringView session("org.freedesktop.impl.portal.Session");
 constexpr QLatin1StringView closeMethod("Close");
 constexpr uint local = 4 | 8;
 constexpr int limit = 1024;
+constexpr int snapshotLimit = 1024 * 1024;
 
 struct Handle {
     quint64 serial = 0;
@@ -90,13 +96,23 @@ public:
         }
         connect(&owners, &QDBusServiceWatcher::serviceOwnerChanged, this, &Portal::ownerChanged);
         owner = bus.interface()->serviceOwner(frontend).value();
+        const QDBusReply<QString> id = bus.interface()->call(QStringLiteral("GetId"));
+        if (!id.isValid() || id.value().isEmpty()) return false;
+        busId = id.value();
         bus.connect({}, QStringLiteral("/org/freedesktop/DBus/Local"), QStringLiteral("org.freedesktop.DBus.Local"),
             QStringLiteral("Disconnected"), qApp, SLOT(quit()));
         objects.close = [this](const QDBusMessage& call) {
             if (!authorized(call)) return;
             const QString key = call.interface() == session ? monitors.value(call.path()) : call.path();
-            if (!handles.contains(key)) {
+            const auto it = handles.constFind(key);
+            if (it == handles.cend()) {
                 fail(call, QStringLiteral("Unknown handle"));
+                return;
+            }
+            // Never acknowledge Close while the next backend would
+            // restore this request. A failed write keeps the hold live.
+            if (!it->delegated() && it->pending.type() != QDBusMessage::MethodCallMessage && !save(0, key)) {
+                fail(call, QStringLiteral("Could not record release"));
                 return;
             }
             release(key);
@@ -112,10 +128,15 @@ public:
         connect(&socket, &QLocalSocket::readyRead, this, &Portal::receive);
         connect(&socket, &QLocalSocket::disconnected, this, &Portal::lost);
         connect(&socket, &QLocalSocket::errorOccurred, this, &Portal::lost);
-        return bus.registerObject(
-                   desktop, this, QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals)
-            && bus.registerVirtualObject(requests, &objects, QDBusConnection::SubPath)
-            && bus.registerVirtualObject(sessions, &objects, QDBusConnection::SubPath) && bus.registerService(backend);
+        if (!restore()
+            || !bus.registerObject(
+                desktop, this, QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals)
+            || !bus.registerVirtualObject(requests, &objects, QDBusConnection::SubPath)
+            || !bus.registerVirtualObject(sessions, &objects, QDBusConnection::SubPath)
+            || !bus.registerService(backend))
+            return false;
+        sync();
+        return true;
     }
 
 signals:
@@ -193,6 +214,48 @@ private slots:
     }
 
 private:
+    // The frontend keeps public requests across a backend crash. Journal
+    // only accepted local paths and flags in the display's runtime directory.
+    // Unique names are meaningful only on the same bus and frontend instance.
+    bool save(quint64 through, const QString& closing = {})
+    {
+        QJsonObject entries;
+        for (auto it = handles.cbegin(); it != handles.cend(); ++it) {
+            if (it.key() == closing || it->delegated()
+                || (it->serial > through && it->pending.type() == QDBusMessage::MethodCallMessage))
+                continue;
+            entries.insert(it.key(), int(it->flags));
+        }
+        if (entries.isEmpty()) return !QFile::exists(journal) || QFile::remove(journal);
+        const QJsonObject state { { "bus", busId }, { "owner", owner }, { "requests", entries } };
+        const QByteArray bytes = QJsonDocument(state).toJson(QJsonDocument::Compact);
+        QSaveFile file(journal);
+        return bytes.size() <= snapshotLimit && vela::openPrivateFile(file) && file.write(bytes) == bytes.size()
+            && file.commit();
+    }
+
+    bool restore()
+    {
+        if (owner.isEmpty() || !QFile::exists(journal)) return true;
+        QFile file(journal);
+        if (!QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly)) return false;
+        const auto bytes = file.read(snapshotLimit + 1);
+        if (bytes.size() > snapshotLimit || file.error() != QFile::NoError) return false;
+        const auto state = QJsonDocument::fromJson(bytes).object();
+        if (!state.value("bus").isString() || !state.value("owner").isString() || !state.value("requests").isObject())
+            return false;
+        if (state.value("bus").toString() != busId || state.value("owner").toString() != owner) return true;
+        const auto entries = state.value("requests").toObject();
+        for (auto it = entries.begin(); it != entries.end(); ++it) {
+            const uint flags = it.value().toInt();
+            // add() watches the original client and checks NameHasOwner
+            // so clients that exited during downtime also release the hold.
+            if (!flags || (flags & ~local) || !add({}, it.key(), flags, {})) return false;
+        }
+        routed = !handles.isEmpty();
+        return true;
+    }
+
     bool authorized(const QDBusMessage& call)
     {
         if (!owner.isEmpty() && call.service() == owner) return true;
@@ -246,6 +309,7 @@ private:
     {
         if (name == frontend) {
             if (!owner.isEmpty() && owner != next) {
+                if (routed) QFile::remove(journal);
                 routed = false;
                 socket.abort();
                 // release() removes entries and can resynchronize the socket.
@@ -266,9 +330,17 @@ private:
             }
         } else if (next.isEmpty()) {
             const auto keys = handles.keys();
+            bool localRemoved = false;
             for (const auto& key : keys) {
-                if (handles.value(key).client == name) release(key);
+                const auto handle = handles.value(key);
+                if (handle.client == name) {
+                    localRemoved |= !handle.delegated();
+                    release(key);
+                }
             }
+            // A stale entry for a disconnected client is harmless on
+            // recovery. NameHasOwner will drop it on the next activation.
+            if (localRemoved && !save(0)) qWarning("Vela portal: could not record client exit");
         }
     }
 
@@ -364,15 +436,19 @@ private:
 
     void complete(quint64 through, bool ok)
     {
+        // Write before acknowledging. Never restore additions still waiting
+        // for the next socket round trip or acquisitions refused as busy.
+        bool saved = false;
         QStringList failed;
         for (auto it = handles.begin(); it != handles.end(); ++it) {
             if (it->delegated() || it->serial > through || it->pending.type() != QDBusMessage::MethodCallMessage)
                 continue;
             const auto call = it->pending;
+            if (ok && !saved) saved = ok = save(through);
             it->pending = {};
-            if (ok)
+            if (ok) {
                 bus.send(call.createReply());
-            else {
+            } else {
                 fail(call, QStringLiteral("Inhibition unavailable"));
                 failed.append(it.key());
             }
@@ -416,6 +492,8 @@ private:
     QHash<QString, Handle> handles;
     QHash<QString, QString> monitors;
     const QString path = compositor::socketPath();
+    const QString journal = path + QStringLiteral(".inhibit");
+    QString busId;
     QLocalSocket socket;
     QTimer retry, timeout;
     bool routed = false, registered = false, waiting = false;
