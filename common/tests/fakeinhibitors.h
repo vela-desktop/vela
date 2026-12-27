@@ -53,7 +53,8 @@ public:
 
     void answer()
     {
-        for (const QDBusMessage& call : std::exchange(m_waiting, {})) {
+        const auto waiting = std::exchange(m_waiting, {});
+        for (const QDBusMessage& call : waiting) {
             grant(call);
         }
     }
@@ -66,7 +67,8 @@ public:
             return false;
         }
         QStringList request;
-        for (const QVariant& argument : call.arguments()) {
+        const QVariantList arguments = call.arguments();
+        for (const QVariant& argument : arguments) {
             request << argument.toString();
         }
         requests << request;
