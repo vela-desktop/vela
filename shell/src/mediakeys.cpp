@@ -66,32 +66,30 @@ void MediaKeys::press(const QString& key)
 void MediaKeys::findPlayer()
 {
     const auto listed = [this](const QDBusPendingReply<QStringList>& reply) {
-        const auto players = std::make_shared<QList<Player>>();
-        const QStringList names = reply.isError() ? QStringList() : reply.value();
-        for (const QString& name : names) {
-            if (name.startsWith(mprisPrefix)) {
-                players->append(Player { name, {}, {} });
-            }
-        }
-        if (players->isEmpty()) {
+        QStringList names = reply.isError() ? QStringList() : reply.value();
+        names.removeIf([](const QString& name) { return !name.startsWith(mprisPrefix); });
+        if (names.isEmpty()) {
             send({});
             return;
         }
-        const auto left = std::make_shared<qsizetype>(players->size() * 2);
+        const auto players = std::make_shared<QList<Player>>(names.size());
+        const auto left = std::make_shared<qsizetype>(names.size() * 2); // two answers each
         const auto answered = [this, players, left] {
             if (--*left == 0) {
                 send(target(*players));
             }
         };
-        for (qsizetype i = 0; i < players->size(); ++i) {
+        for (qsizetype i = 0; i < names.size(); ++i) {
+            const QString& name = names.at(i);
+            (*players)[i].name = name;
             const auto owned = [players, answered, i](const QDBusPendingReply<QString>& owner) {
                 (*players)[i].owner = owner.isError() ? QString() : owner.value();
                 answered();
             };
-            vela::dbus::call(QDBusConnection::sessionBus(),
-                busCall(QStringLiteral("GetNameOwner"), { players->at(i).name }), this, owned);
-            QDBusMessage get = vela::dbus::propertiesCall(players->at(i).name, mprisPath, QStringLiteral("Get"),
-                { playerInterface, QStringLiteral("PlaybackStatus") });
+            vela::dbus::call(
+                QDBusConnection::sessionBus(), busCall(QStringLiteral("GetNameOwner"), { name }), this, owned);
+            QDBusMessage get = vela::dbus::propertiesCall(
+                name, mprisPath, QStringLiteral("Get"), { playerInterface, QStringLiteral("PlaybackStatus") });
             get.setAutoStartService(false); // one that has just quit stays so
             const auto told = [players, answered, i](const QDBusPendingReply<QDBusVariant>& status) {
                 (*players)[i].status = status.isError() ? QString() : status.value().variant().toString();
