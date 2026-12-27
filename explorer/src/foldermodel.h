@@ -149,8 +149,8 @@ signals:
     void viewChanged();
     void selectionChanged();
     void currentIndexChanged();
-    // The awaited entry (selectPath) appeared: the view goes there and, if
-    // asked, has it renamed.
+    // Reveal an entry after the last batch. A completed file operation
+    // can also request inline editing.
     void pathAppeared(int row, bool rename);
     void entryRetiring(const QString& path);
 
@@ -167,7 +167,6 @@ private:
     void mergeSortedBatch(QList<Entry> shown);
     void removeAt(int row);
     void resort(); // order or filter changed: everything is redone, keeping the selection
-    void checkPending(int row);
     void readClipboard(); // cut files are shown faded
     bool lessThan(const Entry& a, const Entry& b) const;
     void emitSelection(const QSet<int>& changed);

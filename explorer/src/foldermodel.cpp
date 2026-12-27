@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <utility>
 
 namespace {
 
@@ -442,13 +443,18 @@ void FolderModel::receive(quint64 generation, const QString& directory, QList<En
         insertBatch(std::move(entries));
     }
     if (finished && generation == m_generation->load()) {
-        m_pendingSelect.clear();
         m_loading = false;
         if (m_refreshAfterLoad) {
             m_refreshAfterLoad = false;
             scheduleRefresh();
         }
-        finishArrival();
+        // Later batches can sort ahead of a requested child. Reveal it
+        // once at its final row unless a newer choice cancelled the visit.
+        if (!m_pendingSelect.isEmpty()) {
+            selectPath(std::exchange(m_pendingSelect, {}));
+        } else {
+            finishArrival();
+        }
         emit loadingChanged();
     }
 }
@@ -496,9 +502,6 @@ void FolderModel::insertBatch(QList<Entry> entries)
         m_items = std::move(shown);
         endInsertRows();
         emit countChanged();
-        for (int row = 0; row < m_items.size() && !m_pendingSelect.isEmpty(); ++row) {
-            checkPending(row);
-        }
         return;
     }
     if (shown.size() <= 32) {
@@ -565,9 +568,6 @@ void FolderModel::mergeSortedBatch(QList<Entry> shown)
         ++m_selectionVersion;
         emit selectionChanged();
         emit currentIndexChanged();
-        for (int row = 0; row < m_items.size() && !m_pendingSelect.isEmpty(); ++row) {
-            checkPending(row);
-        }
         return;
     }
 
@@ -600,14 +600,6 @@ void FolderModel::mergeSortedBatch(QList<Entry> shown)
         ++m_selectionVersion;
         emit selectionChanged();
     }
-    // Final rows: each run is shifted down by the runs before it.
-    qsizetype shift = 0;
-    for (const Run& run : std::as_const(runs)) {
-        for (qsizetype k = 0; k < run.count && !m_pendingSelect.isEmpty(); ++k) {
-            checkPending(int(run.at + shift + k));
-        }
-        shift += run.count;
-    }
 }
 
 void FolderModel::insertSorted(const Entry& entry)
@@ -635,7 +627,6 @@ void FolderModel::insertSorted(const Entry& entry)
         emit currentIndexChanged();
     }
     emit countChanged();
-    checkPending(row);
 }
 
 void FolderModel::removeAt(int row)
@@ -1099,21 +1090,24 @@ void FolderModel::receiveArrival(
 void FolderModel::selectPath(const QString& path)
 {
     cancelArrival();
-    const int row = indexOf(path);
+    const int row = m_loading ? -1 : indexOf(path);
     if (row >= 0) {
         select(row);
         emit pathAppeared(row, false);
-    } else if (m_loading) {
-        m_pendingSelect = path;
+        return;
     }
-}
 
-void FolderModel::checkPending(int row)
-{
-    if (!m_pendingSelect.isEmpty() && m_items.at(row).path == m_pendingSelect) {
-        m_pendingSelect.clear();
-        select(row);
-        emit pathAppeared(row, false);
+    // A refresh retains its rows. Shortcuts must not act on the old
+    // selection while the new location is pending or unavailable.
+    // Moving just the cursor does not edit an empty selection.
+    if (!m_selected.isEmpty()) {
+        select(-1);
+    } else {
+        setRangeAnchor(-1);
+        setCurrentIndex(-1);
+    }
+    if (m_loading) {
+        m_pendingSelect = path;
     }
 }
 

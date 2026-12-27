@@ -113,9 +113,15 @@ cases. Check the skipped count as well as CTest's status.
 [Conflict tests](../explorer/tests/tst_conflicts.qml) exercise real menus
 and delayed commands. The [rename tests](../explorer/tests/tst_rename.qml)
 cover retries and replacement. The [layout tests](../explorer/tests/tst_renamelayout.qml)
-insert one file above the selected row, then interleave 70 more entries
-while an editor has focus. Check
-that the draft stays on the same row through a model reset in Details and
+check the requested child is visible after the last batch, insert one file
+above it, then interleave 70 more entries while an editor has focus.
+A slow scan can return the requested child before entries that sort
+ahead of it. Keep showing each batch, then reveal the final row unless
+the user has already chosen something else. On a same-folder refresh,
+verify that Delete and F2 cannot act on the former selection while a
+new location is pending or unavailable.
+
+Check that the draft stays on the same row through a model reset in Details and
 all three icon sizes. Verify one submission on Enter or a click elsewhere,
 none on a refresh or Escape, and the same target after a retry.
 After a [paste](../explorer/tests/tst_tabarrivals.qml), wait for the model

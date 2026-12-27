@@ -442,6 +442,23 @@ private slots:
         QTRY_VERIFY(!model.loading() && model.count() == 1);
         if (manual) {
             model.select(0);
+        } else {
+            // A missing child in an empty selection changes no choice.
+            const auto version = model.selectionVersion();
+            model.selectPath(first);
+            QCOMPARE(model.selectionVersion(), version);
+            // Ctrl+Home can move just the cursor. Retiring it is not
+            // an edit of the selected paths, even during a refresh.
+            model.setCurrentIndex(0);
+            model.selectPath(first);
+            QCOMPARE(model.currentIndex(), -1);
+            QCOMPARE(model.selectionVersion(), version);
+            model.setCurrentIndex(0);
+            model.reload();
+            model.selectPath(first);
+            QCOMPARE(model.currentIndex(), -1);
+            QCOMPARE(model.selectionVersion(), version);
+            QTRY_VERIFY(!model.loading());
         }
         writeFile(first);
         model.reload();
@@ -456,6 +473,44 @@ private slots:
         QTRY_VERIFY(!model.loading() && model.count() == 2);
         QCOMPARE(appeared.count(), 1);
         QCOMPARE(model.selectedPaths(), QStringList { first });
+    }
+
+    void revealAfterListing_data()
+    {
+        QTest::addColumn<bool>("manual");
+        QTest::newRow("final row") << false;
+        QTest::newRow("explicit choice") << true;
+    }
+
+    void revealAfterListing()
+    {
+        QFETCH(bool, manual);
+        QTemporaryDir root;
+        const QString first = root.filePath(QStringLiteral("a"));
+        const QString target = root.filePath(QStringLiteral("z"));
+        writeFile(first);
+        writeFile(target);
+
+        FolderModel model;
+        QSignalSpy appeared(&model, &FolderModel::pathAppeared);
+        connect(&model, &FolderModel::pathAppeared, &model, [&](int row, bool rename) {
+            QVERIFY(!model.loading());
+            QCOMPARE(model.count(), 2);
+            QCOMPARE(row, 1);
+            QVERIFY(!rename);
+        });
+        // Act on a published row before the visit finishes. This also
+        // exercises cancellation when the directory fits in one batch.
+        connect(&model, &FolderModel::countChanged, &model, [&] {
+            if (manual && model.loading() && model.indexOf(first) >= 0) {
+                model.select(model.indexOf(first));
+            }
+        });
+        model.setPath(root.path());
+        model.selectPath(target);
+        QTRY_VERIFY(!model.loading() && model.count() == 2);
+        QCOMPARE(model.selectedPaths(), QStringList { manual ? first : target });
+        QCOMPARE(appeared.count(), manual ? 0 : 1);
     }
 
     void rangeFollowsTheOriginalEntry()

@@ -42,13 +42,22 @@ Item {
             // current item and the visible row must still be the same file.
             const viewport = findChild(page, "folderContent").item.viewport
             tryVerify(() => viewport.currentItem?.path === path)
+            tryVerify(() => {
+                const item = viewport.itemAtIndex(60)
+                return item && item.y >= viewport.contentY
+                    && item.y + item.height <= viewport.contentY + viewport.height
+            })
+            compare(viewport.currentItem, viewport.itemAtIndex(60))
             verify(Ops.insertBeforeRename())
             page.model.reload()
             tryVerify(() => !page.model.loading && page.model.count === 71)
             compare(page.model.indexOf(path), 61)
             compare(page.model.selectedPaths(), [path])
-            tryVerify(() => viewport.currentIndex === 61 && viewport.currentItem?.index === 61
-                && viewport.currentItem.path === path && viewport.currentItem === viewport.itemAtIndex(61))
+            tryCompare(viewport, "currentIndex", 61)
+            tryVerify(() => viewport.currentItem?.index === 61)
+            compare(viewport.currentItem.path, path)
+            tryVerify(() => !!viewport.itemAtIndex(61))
+            compare(viewport.currentItem, viewport.itemAtIndex(61))
             asked.clear()
             keyClick(Qt.Key_F2)
             tryVerify(() => win.activeFocusItem?.selectedText === "f120")
@@ -86,6 +95,35 @@ Item {
             keyClick(Qt.Key_Escape)
             compare(page.renamingPath, "")
             compare(asked.count, 1)
+        }
+
+        function test_reveal_during_refresh() {
+            const page = win.current
+            const first = TestFolder + "/file-001.txt"
+            const target = TestFolder + "/file-299.txt"
+            page.navigate(TestFolder, first)
+            tryVerify(() => !page.model.loading && page.model.selectionCount === 1)
+            compare(page.model.selectedPaths(), [first])
+            asked.clear()
+
+            // Open File Location can stay in the same folder. Until the
+            // refresh finishes, shortcuts must not act on the old link.
+            page.model.reload()
+            page.navigate(TestFolder, target)
+            verify(page.model.loading)
+            page.deleteSelection(false)
+            compare(asked.count, 0)
+            page.renameSelection()
+            compare(page.renamingPath, "")
+            compare(page.model.currentIndex, -1)
+            tryVerify(() => !page.model.loading)
+            compare(page.model.selectedPaths(), [target])
+
+            page.navigate(TestFolder, TestFolder + "/missing.txt")
+            compare(page.model.selectedPaths(), [])
+            compare(page.model.currentIndex, -1)
+            page.deleteSelection(false)
+            compare(asked.count, 0)
         }
 
         function test_rename_scrolled_column() {
