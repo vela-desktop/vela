@@ -124,6 +124,103 @@ Item {
             return [ { tag: "Details", item: details }, { tag: "Icons", item: icons } ]
         }
 
+        function test_selection_band_insert_data() {
+            return test_selection_band_data().concat([{ tag: "two columns", item: icons, wide: true }])
+        }
+
+        function test_selection_band_insert(data) {
+            const view = data.item
+            const items = flickable(view)
+            const width = view.width
+            if (data.wide) view.width = 600
+            view.visible = true
+            try {
+                folder.sortBy(0, false)
+                folder.path = Ops.renameBatch(false)
+                tryVerify(() => !folder.loading && folder.count === 70)
+                waitForPolish(items)
+                items.positionViewAtEnd()
+                items.forceLayout()
+                verify(Ops.insertBeforeRename())
+                folder.reload()
+                tryVerify(() => !folder.loading && folder.count === 71)
+                waitForPolish(items)
+                items.forceLayout()
+                items.contentY = items.originY + items.contentHeight - items.height + items.bottomMargin
+                items.forceLayout()
+                // An insert before the viewport can move its origin. Match
+                // the row under the pointer, not a row counted from y = 0.
+                const x = 40
+                const y = items.height - 16
+                const dest = y - 50
+                const row = items.indexAt(x + items.contentX, dest + items.contentY)
+                compare(items.indexAt(x + items.contentX, y + items.contentY), -1)
+                verify(row >= 0)
+                mousePress(items, x, y, Qt.LeftButton)
+                mouseMove(items, 88, dest, 20, Qt.LeftButton)
+                mouseRelease(items, 88, dest, Qt.LeftButton)
+                const expected = []
+                const columns = view === icons ? view.columns : 1
+                compare(columns, data.wide ? 2 : 1)
+                for (let i = row; i < folder.count; i += columns) expected.push(i)
+                compare(folder.selectedRows(), expected)
+                dragToEnds(view, items)
+
+                // A reset in the same folder keeps the scroll position
+                // relative to the beginning, even if the origin moves back.
+                items.contentY = items.originY + 320
+                items.forceLayout()
+                const offset = items.contentY - items.originY
+                verify(offset > 0)
+                folder.sortBy(0, true)
+                folder.sortBy(0, false)
+                wait(0)
+                tryVerify(() => Math.abs(items.contentY - items.originY - offset) <= 1)
+            } finally {
+                waitForRendering(view)
+                // A new folder cancels the previous folder's queued restore.
+                folder.sortBy(0, true)
+                folder.path = TestFolder
+                folder.sortBy(0, false)
+                tryVerify(() => !folder.loading && folder.count === 300)
+                tryVerify(() => items.atYBeginning)
+                view.visible = false
+                view.width = width
+            }
+        }
+
+        function dragToEnds(view, items) {
+            const bar = view.children.find(child => child.flickable === items && child.scrollBy)
+            verify(bar && bar.visible)
+            items.positionViewAtBeginning()
+            items.forceLayout()
+            const x = bar.width / 2
+            mousePress(bar, x, 8)
+            mouseMove(bar, x, bar.height - 1, 20, Qt.LeftButton)
+            mouseRelease(bar, x, bar.height - 1)
+            tryVerify(() => items.atYEnd)
+            mousePress(bar, x, bar.height - 8)
+            mouseMove(bar, x, 1, 20, Qt.LeftButton)
+            mouseRelease(bar, x, 1)
+            tryVerify(() => items.atYBeginning)
+        }
+
+        function test_scrollbar_ends_data() { return test_selection_band_data() }
+
+        function test_scrollbar_ends(data) {
+            const view = data.item
+            const items = flickable(view)
+            view.visible = true
+            try {
+                waitForPolish(items)
+                // The minimum thumb height exceeds a page's fraction of this folder.
+                dragToEnds(view, items)
+            } finally {
+                items.positionViewAtBeginning()
+                view.visible = false
+            }
+        }
+
         function test_selection_band(data) {
             const view = data.item
             const items = flickable(view)

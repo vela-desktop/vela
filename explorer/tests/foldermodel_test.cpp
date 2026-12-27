@@ -541,6 +541,76 @@ private slots:
         QVERIFY(model.data(model.index(0), FolderModel::CutRole).toBool());
     }
 
+    void shiftCurrentAfterRowChanges()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto first = directory.filePath(QStringLiteral("a"));
+        const auto current = directory.filePath(QStringLiteral("b"));
+        writeFile(current);
+        FolderModel model;
+        model.setPath(directory.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 1);
+        model.select(0);
+        QStringList events;
+        connect(&model, &QAbstractItemModel::rowsInserted, &model, [&] { events.append(QStringLiteral("insert")); });
+        connect(&model, &QAbstractItemModel::rowsRemoved, &model, [&] { events.append(QStringLiteral("remove")); });
+        connect(&model, &FolderModel::currentIndexChanged, &model, [&] {
+            events.append(QStringLiteral("current"));
+            QCOMPARE(model.pathAt(model.currentIndex()), current);
+        });
+
+        writeFile(first);
+        model.reload();
+        QTRY_VERIFY(!model.loading() && model.count() == 2);
+        QCOMPARE(events, (QStringList { QStringLiteral("insert"), QStringLiteral("current") }));
+        QCOMPARE(model.currentIndex(), 1);
+        QCOMPARE(model.selectedPaths(), QStringList { current });
+
+        events.clear();
+        QVERIFY(QFile::remove(first));
+        model.reload();
+        QTRY_VERIFY(!model.loading() && model.count() == 1);
+        QCOMPARE(events, (QStringList { QStringLiteral("remove"), QStringLiteral("current") }));
+        QCOMPARE(model.currentIndex(), 0);
+        QCOMPARE(model.selectedPaths(), QStringList { current });
+    }
+
+    void removeCurrentRow()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto first = directory.filePath(QStringLiteral("a"));
+        const auto middle = directory.filePath(QStringLiteral("b"));
+        const auto last = directory.filePath(QStringLiteral("c"));
+        writeFile(first);
+        writeFile(middle);
+        writeFile(last);
+        FolderModel model;
+        model.setPath(directory.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 3);
+        QSignalSpy current(&model, &FolderModel::currentIndexChanged);
+        QSignalSpy retired(&model, &FolderModel::entryRetiring);
+        // Keep the successor, then fall back to the previous row, then none.
+        for (const auto& path : { middle, last, first }) {
+            model.select(model.indexOf(path));
+            current.clear();
+            retired.clear();
+            const int remaining = model.count() - 1;
+            QVERIFY(QFile::remove(path));
+            model.reload();
+            QTRY_VERIFY(!model.loading() && model.count() == remaining);
+            QCOMPARE(retired.size(), 1);
+            QCOMPARE(retired.constFirst().constFirst().toString(), path);
+            QCOMPARE(current.size(), 1);
+            QCOMPARE(model.currentIndex(), remaining - 1);
+            if (remaining > 0) {
+                QCOMPARE(model.pathAt(model.currentIndex()), remaining == 2 ? last : first);
+            }
+            QVERIFY(model.selectedPaths().isEmpty());
+        }
+    }
+
     void incrementalMergeBatchPreservesOrderAndSelection()
     {
         QTemporaryDir folder;

@@ -8,6 +8,11 @@ Item {
     width: 900
     height: 600
 
+    SignalSpy { id: resets; signalName: "modelReset" }
+    SignalSpy { id: appeared; signalName: "pathAppeared" }
+    SignalSpy { id: refreshed; signalName: "loadingChanged" }
+    SignalSpy { id: otherRefresh; signalName: "loadingChanged" }
+
     TabTestCase {
         name: "FilesTabArrivals"
 
@@ -53,14 +58,30 @@ Item {
             tryVerify(() => c.model.selectedPaths()[0] === second)
             if (data.tag === "conflict")
                 findChild(win, "fileConflict").close("keep")
+            if (data.tag === "switch") {
+                otherRefresh.target = a.model
+                otherRefresh.clear()
+            }
+            appeared.target = c.model
+            appeared.clear()
+            refreshed.target = c.model
+            refreshed.clear()
             Ops.arrive(result, data.tag === "rename", request)
             if (data.tag === "conflict")
                 tryVerify(() => !win.inputBlocked)
             const selected = ["active", "rename", "replace", "reorder", "earlier", "conflict"].includes(data.tag)
             compare(a.model.selectedPaths(), [first])
-            if (data.tag === "replace")
-                wait(450)
-            tryVerify(() => c.model.selectedPaths()[0] === (selected ? result : second), 1500)
+            // Closing a conflict during a refresh requires a second listing.
+            // Wait for the model to confirm the arrival before reading the row.
+            if (selected) {
+                tryCompare(appeared, "count", 1)
+                compare(appeared.signalArguments[0][0], c.model.indexOf(result))
+                compare(appeared.signalArguments[0][1], data.tag === "rename")
+            } else {
+                tryVerify(() => refreshed.count >= 2 && !c.model.loading)
+                compare(appeared.count, 0)
+            }
+            compare(c.model.selectedPaths(), [selected ? result : second])
             compare(c.renamingPath, data.tag === "rename" ? result : "")
             if (data.tag === "switch") {
                 compare(a.renamingPath, first)
@@ -72,14 +93,55 @@ Item {
             if (data.tag === "rename")
                 c.cancelRename()
             if (data.tag === "switch") {
-                wait(350) // A filesystem refresh must leave the other editor alone.
+                tryVerify(() => otherRefresh.count >= 2 && !a.model.loading)
+                otherRefresh.target = null
                 compare(a.renamingPath, first)
                 a.cancelRename()
             }
             // Replaying the same notification cannot steal the selection.
             c.model.select(c.model.indexOf(second))
+            appeared.clear()
+            refreshed.clear()
             Ops.arrive(result, false, request)
+            tryVerify(() => refreshed.count >= 2 && !c.model.loading)
+            compare(appeared.count, 0)
             compare(c.model.selectedPaths(), [second])
+            appeared.target = null
+            refreshed.target = null
+        }
+
+        function test_arrival_after_merge_data() {
+            return ["details", "large", "medium", "small"].map(tag => ({ tag }))
+        }
+
+        function test_arrival_after_merge(row) {
+            const directory = Ops.renameBatch(false)
+            verify(directory)
+            const page = c
+            win.setViewMode(directory, row.tag)
+            page.navigate(directory)
+            tryVerify(() => !page.model.loading && page.model.count === 70)
+            const viewport = findChild(page, "folderContent").item.viewport
+            waitForPolish(viewport)
+            viewport.positionViewAtBeginning()
+            page.model.select(0)
+            const request = page.model.expectArrival()
+            const path = directory + "/f139.txt"
+            verify(request)
+            resets.target = page.model
+            resets.clear()
+            compare(Ops.renameBatch(true), directory)
+            Ops.arrive(path, false, request)
+            page.model.reload()
+            tryVerify(() => !page.model.loading && page.model.count === 140)
+            compare(resets.count, 1)
+            resets.target = null
+            wait(0)
+            waitForPolish(viewport)
+            compare(page.model.selectedPaths(), [path])
+            const current = viewport.itemAtIndex(page.model.indexOf(path))
+            verify(current && current.y >= viewport.contentY
+                && current.y + current.height <= viewport.contentY + viewport.height)
         }
 
         function test_arrival_replaced_after_notification() {
@@ -90,9 +152,11 @@ Item {
             c.createFolder()
             compare(asked.count, 1)
             const request = asked.signalArguments[0][1][1]
+            const oldKey = c.model.listedKey(result)
+            verify(oldKey)
             Ops.arrive(result, true, request)
             verify(Ops.replaceFixture())
-            wait(500)
+            tryVerify(() => !c.model.loading && !!c.model.listedKey(result) && c.model.listedKey(result) !== oldKey)
             compare(c.renamingPath, "")
             compare(c.model.selectedPaths(), [selected])
         }

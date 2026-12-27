@@ -73,6 +73,7 @@ set(FILES_QML_FILES
     qml/AddressBar.qml
     qml/CommandBar.qml
     qml/SelectionBand.qml
+    qml/ViewPosition.qml
     qml/DetailsView.qml
     qml/IconView.qml
     qml/HomePage.qml
@@ -166,7 +167,7 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME files-navigation-expressive
         COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_navigation.qml
         TIMEOUT 45 ENVIRONMENT "VELA_TEST_THEME=expressive")
-    foreach(suite IN ITEMS conflicts rename)
+    foreach(suite IN ITEMS conflicts rename renamelayout)
         vela_add_qt_test(NAME files-${suite}-expressive
             COMMAND vela-files-views-test -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_${suite}.qml"
             TIMEOUT 30 ENVIRONMENT "VELA_TEST_THEME=expressive" "VELA_TEST_ANIMATION_EFFECTS=no")

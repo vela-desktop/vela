@@ -253,6 +253,15 @@ public:
         return m_batch->path();
     }
 
+    Q_INVOKABLE bool insertBeforeRename()
+    {
+        if (!m_batch || !m_batch->isValid()) {
+            return false;
+        }
+        QFile file(m_batch->filePath(QStringLiteral("a.txt")));
+        return file.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+    }
+
     Q_INVOKABLE bool replaceFixture()
     {
         QSaveFile replacement(folder + QStringLiteral("/file-007.txt"));

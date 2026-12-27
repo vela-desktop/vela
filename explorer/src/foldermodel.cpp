@@ -623,11 +623,17 @@ void FolderModel::insertSorted(const Entry& entry)
         shifted.insert(r >= row ? r + 1 : r);
     }
     m_selected = shifted;
-    if (m_current >= row) {
+    // Notify the bound ListView or GridView only after it has moved the
+    // old rows. Otherwise it can create a second delegate for the current
+    // path at the next index, and anchor a rename to the wrong file.
+    const bool shiftedCurrent = m_current >= row;
+    if (shiftedCurrent) {
         ++m_current;
-        emit currentIndexChanged();
     }
     endInsertRows();
+    if (shiftedCurrent) {
+        emit currentIndexChanged();
+    }
     emit countChanged();
     checkPending(row);
 }
@@ -647,14 +653,16 @@ void FolderModel::removeAt(int row)
         }
     }
     m_selected = shifted;
+    const bool affectedCurrent = m_current >= row;
     if (m_current == row) {
         m_current = std::min(row, int(m_items.size()) - 1);
-        emit currentIndexChanged();
     } else if (m_current > row) {
         --m_current;
-        emit currentIndexChanged();
     }
     endRemoveRows();
+    if (affectedCurrent) {
+        emit currentIndexChanged();
+    }
     emit countChanged();
     if (selectionLost) {
         ++m_selectionVersion;

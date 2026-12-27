@@ -743,8 +743,8 @@ PageLayout {
 
         Component { id: homeComponent; HomePage { tab: page } }
         Component { id: thisPcComponent; ThisPcPage { tab: page } }
-        Component { id: detailsComponent; DetailsView { tab: page; model: folder } }
-        Component { id: iconComponent; IconView { tab: page; model: folder; mode: page.viewMode } }
+        Component { id: detailsComponent; DetailsView { tab: page; operations: Ops; model: folder } }
+        Component { id: iconComponent; IconView { tab: page; operations: Ops; model: folder; mode: page.viewMode } }
 
         StatusBar {
             id: statusBar

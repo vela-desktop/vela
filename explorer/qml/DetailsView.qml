@@ -12,6 +12,7 @@ import Vela.Controls
 Item {
     id: view
     property var tab
+    property var operations: null
     property var model: tab.model
     readonly property int rowHeight: 32
     readonly property bool searching: model.search !== ""
@@ -80,10 +81,10 @@ Item {
         if (!item) return Qt.rect(0, 0, 0, 0)
         return Qt.rect(columnX(0) + 26, item.y - list.contentY, nameWidth - 30, item.height)
     }
-    function ensureVisible(row) { list.positionViewAtIndex(row, ListView.Contain) }
-    function rowRect(row) {
-        const p = list.contentItem.mapToItem(view, 0, row * rowHeight)
-        return Qt.rect(p.x, p.y, list.width, rowHeight)
+    function ensureVisible(row) {
+        if (row < 0) return
+        position.pending = false
+        list.positionViewAtIndex(row, ListView.Contain)
     }
 
     // The header.
@@ -170,35 +171,8 @@ Item {
             onSideways: distance => view.scrollHorizontalBy(distance)
         }
 
-        // Keep vertical scroll steady across bulk batch merges in the same folder/search.
-        property real savedContentY: 0
-        property string savedPath: ""
-        property string savedSearch: ""
-        Connections {
-            target: view.model
-            function onModelAboutToBeReset() {
-                list.savedContentY = list.contentY
-                list.savedPath = view.model.path
-                list.savedSearch = view.model.search
-            }
-            function onModelReset() {
-                if (view.model.path === list.savedPath && view.model.search === list.savedSearch) {
-                    const target = list.savedContentY
-                    Qt.callLater(() => {
-                        if (!view.model || view.model.path !== list.savedPath || view.model.search !== list.savedSearch) return
-                        list.forceLayout()
-                        if (view.tab.renamingPath) {
-                            view.ensureVisible(view.model.indexOf(view.tab.renamingPath))
-                            return
-                        }
-                        const max = Math.max(0, view.model.count * view.rowHeight - list.height + list.bottomMargin)
-                        list.contentY = Math.max(0, Math.min(max, target))
-                    })
-                }
-            }
-        }
+        ViewPosition { id: position; fileView: view }
 
-        // The empty space: click, right button, rubber band, dropped files.
         SelectionBand {
             viewport: list
             folder: view.model
@@ -308,7 +282,11 @@ Item {
                 Drag.proposedAction: Qt.MoveAction
                 Drag.mimeData: ({ "text/uri-list": view.tab.dragUrls(row.index).join("\r\n") })
                 Drag.imageSource: Theme.fileIcons + encodeURIComponent(row.iconName)
-                Drag.imageSourceSize: Qt.size(32, 32)
+                Component.onCompleted: {
+                    // Qt 6.7 uses the image provider's natural size.
+                    if ("imageSourceSize" in proxy.Drag)
+                        proxy.Drag.imageSourceSize = Qt.size(32, 32)
+                }
             }
             MouseArea {
                 id: rowMouse
@@ -334,15 +312,15 @@ Item {
             DropArea {
                 id: rowDrop
                 anchors.fill: parent
-                enabled: row.isDir
+                enabled: !!view.operations && row.isDir
                 onEntered: drag => {
                     if (!drag.hasUrls || drag.urls.map(u => u.toString()).indexOf(row.url) >= 0) drag.accepted = false
                 }
                 onDropped: drop => {
                     const urls = drop.urls.map(u => u.toString())
                     if (urls.indexOf(row.url) >= 0) return
-                    const act = Ops.dropActionFromModifiers()
-                    Ops.drop(urls, row.path, act)
+                    const act = view.operations.dropActionFromModifiers()
+                    view.operations.drop(urls, row.path, act)
                     drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                 }
             }
@@ -414,11 +392,12 @@ Item {
 
     // Files dropped in the folder's space.
     DropArea {
+        enabled: !!view.operations
         anchors.fill: list
         z: -2
         onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
         onDropped: drop => {
-            const act = Ops.dropActionFromModifiers()
+            const act = view.operations.dropActionFromModifiers()
             view.tab.dropHere(drop.urls.map(u => u.toString()), act)
             drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
         }

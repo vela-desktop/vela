@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
@@ -9,6 +11,7 @@ import Vela.Controls
 Item {
     id: view
     property var tab
+    property var operations: null
     property var model: tab.model
     property string mode: "large" // large, medium, small
 
@@ -39,7 +42,11 @@ Item {
                        item.y - grid.contentY + (compact ? 2 : iconSize + 10),
                        item.width - (compact ? 34 : 8), 0)
     }
-    function ensureVisible(row) { grid.positionViewAtIndex(row, GridView.Contain) }
+    function ensureVisible(row) {
+        if (row < 0) return
+        position.pending = false
+        grid.positionViewAtIndex(row, GridView.Contain)
+    }
 
     GridView {
         id: grid
@@ -63,34 +70,7 @@ Item {
         currentIndex: view.model.currentIndex
         highlightFollowsCurrentItem: false
 
-        // Keep vertical scroll steady across bulk batch merges in the same folder/search.
-        property real savedContentY: 0
-        property string savedPath: ""
-        property string savedSearch: ""
-        Connections {
-            target: view.model
-            function onModelAboutToBeReset() {
-                grid.savedContentY = grid.contentY
-                grid.savedPath = view.model.path
-                grid.savedSearch = view.model.search
-            }
-            function onModelReset() {
-                if (view.model.path === grid.savedPath && view.model.search === grid.savedSearch) {
-                    const target = grid.savedContentY
-                    Qt.callLater(() => {
-                        if (!view.model || view.model.path !== grid.savedPath || view.model.search !== grid.savedSearch) return
-                        grid.forceLayout()
-                        if (view.tab.renamingPath) {
-                            view.ensureVisible(view.model.indexOf(view.tab.renamingPath))
-                            return
-                        }
-                        const rows = Math.ceil(view.model.count / Math.max(1, view.columns))
-                        const max = Math.max(0, rows * view.cellHeight - grid.height + grid.bottomMargin)
-                        grid.contentY = Math.max(0, Math.min(max, target))
-                    })
-                }
-            }
-        }
+        ViewPosition { id: position; fileView: view }
 
         SelectionBand {
             viewport: grid
@@ -188,7 +168,11 @@ Item {
                 Drag.proposedAction: Qt.MoveAction
                 Drag.mimeData: ({ "text/uri-list": view.tab.dragUrls(cell.index).join("\r\n") })
                 Drag.imageSource: Theme.fileIcons + encodeURIComponent(cell.iconName)
-                Drag.imageSourceSize: Qt.size(48, 48)
+                Component.onCompleted: {
+                    // Qt 6.7 uses the image provider's natural size.
+                    if ("imageSourceSize" in proxy.Drag)
+                        proxy.Drag.imageSourceSize = Qt.size(48, 48)
+                }
             }
             MouseArea {
                 id: cellMouse
@@ -213,15 +197,15 @@ Item {
             DropArea {
                 id: cellDrop
                 anchors.fill: parent
-                enabled: cell.isDir
+                enabled: !!view.operations && cell.isDir
                 onEntered: drag => {
                     if (!drag.hasUrls || drag.urls.map(u => u.toString()).indexOf(cell.url) >= 0) drag.accepted = false
                 }
                 onDropped: drop => {
                     const urls = drop.urls.map(u => u.toString())
                     if (urls.indexOf(cell.url) >= 0) return
-                    const act = Ops.dropActionFromModifiers()
-                    Ops.drop(urls, cell.path, act)
+                    const act = view.operations.dropActionFromModifiers()
+                    view.operations.drop(urls, cell.path, act)
                     drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                 }
             }
@@ -248,11 +232,12 @@ Item {
     }
 
     DropArea {
+        enabled: !!view.operations
         anchors.fill: grid
         z: -2
         onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
         onDropped: drop => {
-            const act = Ops.dropActionFromModifiers()
+            const act = view.operations.dropActionFromModifiers()
             view.tab.dropHere(drop.urls.map(u => u.toString()), act)
             drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
         }
