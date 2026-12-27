@@ -54,6 +54,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
   first open. Menus and choices resize when the font changes. Both existing
   looks remain available.
 
+- Scrolling with the mouse wheel reaches the end of lists with uneven
+  rows, even when the last row is taller than expected.
+
 - Compressing files on the desktop now opens a Files progress window.
   Canceling leaves an unrelated save alone. Undo uses the completed
   archive's actual name. A restore that keeps its Recycle Bin record

@@ -1245,6 +1245,16 @@ notches from 504.25 px stopped at 718 px instead of 720 px.
 [The regression test](../common/tests/tst_wheelscroll.qml) checks both
 directions, a burst of ten notches and the scroll bar during movement.
 
+A `ListView` estimates the size of rows it has yet to show. If the estimate
+grows during a wheel movement, Qt can stop a few pixels short of the end.
+`WheelScroll` keeps the distance the user requested. Once the list reaches
+the estimated limit it can finish that distance within the updated bounds.
+It never jumps a whole viewport or overrides snapping or highlight ranges.
+Changing the model, resizing the view, dragging or setting a new position
+at the end of the flick cancels the correction. [The list tests](../common/tests/tst_wheellimits.qml)
+cover both axes and directions, partial movements and input from a handler
+that runs while the view is stopping.
+
 | Property | For |
 |---|---|
 | `area` | an item beside or around the view where the wheel scrolls it too: Start's alphabet, Files' header |
