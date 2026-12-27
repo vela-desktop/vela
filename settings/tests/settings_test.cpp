@@ -49,6 +49,10 @@ public slots:
         }
         prefs->setParent(engine);
         engine->rootContext()->setContextProperty(QStringLiteral("Prefs"), prefs);
+        auto* sources = prefs->property("windowSources").value<QObject*>();
+        for (const auto* name : { "Router", "About", "Catalog", "Audio" }) {
+            engine->rootContext()->setContextProperty(QString::fromLatin1(name), sources);
+        }
     }
 };
 

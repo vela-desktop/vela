@@ -8,6 +8,29 @@ import QtQuick
 // Personalization's pieces read and call, with made-up themes and styles,
 // and the changes they asked for in `calls`. A test's init() calls reset().
 QtObject {
+    // Window requests on a private test engine. No provider is contacted.
+    property bool secretBackendChoiceNeeded: false
+    property string secretBackend: ""
+    readonly property string activeSecretBackend: "gnome"
+    function isSecretBackendInstalled(name) { return name === "kwallet" || name === "gnome" }
+    function reload() {}
+    property QtObject windowSources: QtObject {
+        property string initialPage: "home"
+        signal pageRequested(string page)
+        readonly property string userName: "Ada"
+        readonly property var devices: []
+        readonly property var entries: []
+        readonly property var pages: {
+            const out = {}
+            for (const id of ["home", "system", "bluetooth", "network", "personalization",
+                              "apps", "time-language", "keyboard", "accessibility"]) {
+                // A leaf with no services. Only the surrounding window is under test.
+                out[id] = { title: id, parent: "", file: "LevelBar.qml", icon: "" }
+            }
+            return out
+        }
+    }
+
     // Colors.
     property color accent: "#0078d4"
     // "theme", "wallpaper" or "chosen" (appearance/accentSource).

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Window
 import Vela.Controls
@@ -109,7 +111,9 @@ AppWindow {
 
     // Themes and styles apply at a click: what changed, with Undo (UndoBar).
     function offerUndo(text, undo) {
-        undoBar.offer(text, undo)
+        undoBar.active = true
+        const bar = undoBar.item as UndoBar
+        bar.offer(text, undo)
     }
 
     // What the page opened by navigate() should show (open, scroll to, focus):
@@ -150,16 +154,17 @@ AppWindow {
     function showCredentialSetup() {
         root.preferences.reload()
         root.navigate("system")
-        if (root.preferences.secretBackendChoiceNeeded) {
-            credentialSetupDialog.open()
-        }
+        root.promptIfNeeded()
     }
 
-    Component.onCompleted: {
-        if (Router.initialPage === "credential-setup" && root.preferences.secretBackendChoiceNeeded) {
-            credentialSetupDialog.open()
-        }
+    function promptIfNeeded() {
+        if (!root.preferences.secretBackendChoiceNeeded) return
+        if (!credentialSetupDialog)
+            credentialSetupDialog = setupComponent.createObject(root.contentItem)
+        credentialSetupDialog.open()
     }
+
+    Component.onCompleted: if (Router.initialPage === "credential-setup") root.promptIfNeeded()
 
     Connections {
         target: Router
@@ -187,6 +192,9 @@ AppWindow {
     // --- navigation on the left ---
     Item {
         id: nav
+        // Accessibility actions can reach both panes through a modal scrim.
+        // Re-enable them as soon as the prompt hides, before it restores focus.
+        enabled: !root.credentialSetupDialog?.visible
         x: 0
         y: 0
         width: 296
@@ -323,6 +331,7 @@ AppWindow {
     // --- the page ---
     PageLayout {
         id: content
+        enabled: !root.credentialSetupDialog?.visible
         anchors { left: nav.right; top: parent.top; bottom: parent.bottom; right: parent.right; leftMargin: 20 }
 
         header: PageHeader {
@@ -365,12 +374,15 @@ AppWindow {
             }
         }
 
-        overlay: UndoBar {
+        overlay: Loader {
             id: undoBar
-            maximumWidth: Math.min(560, pageLoader.width - 32)
-            width: implicitWidth
-            height: implicitHeight
+            active: false
             anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Theme.pageInset }
+            sourceComponent: UndoBar {
+                maximumWidth: Math.min(560, pageLoader.width - 32)
+                width: implicitWidth
+                height: implicitHeight
+            }
         }
     }
     MenuStack {
@@ -382,24 +394,26 @@ AppWindow {
     // TEMPORARY until Vela Secrets: explicit provider selection on every
     // login while both providers are installed and secret-backend is unset.
     // Neither Enter nor dismissing this dialog silently chooses one.
-    Dialog {
-        id: credentialSetupDialog
-        objectName: "credentialSetupDialog"
-        parent: root.contentItem
-        dialogWidth: 560
-        title: qsTr("Choose your password manager")
-        text: qsTr("Both KWallet and GNOME's password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.")
-            .arg(root.preferences.activeSecretBackend === "gnome" ? qsTr("GNOME Keyring or oo7") : qsTr("KWallet"))
-        buttons: [
-            { text: qsTr("KWallet (KDE)"), value: "kwallet", enabled: root.preferences.isSecretBackendInstalled("kwallet") },
-            { text: qsTr("GNOME (Keyring/oo7)"), value: "gnome", enabled: root.preferences.isSecretBackendInstalled("gnome") },
-            { text: qsTr("Decide later"), value: "cancel" }
-        ]
-        onChosen: value => {
-            if (value === "kwallet" || value === "gnome") {
-                root.preferences.secretBackend = value
-                // Failed writes are reported by the visible Settings page;
-                // no persisted key means the prompt returns on next login.
+    property Dialog credentialSetupDialog
+    Component {
+        id: setupComponent
+        Dialog {
+            objectName: "credentialSetupDialog"
+            dialogWidth: 560
+            title: qsTr("Choose your password manager")
+            text: qsTr("Both KWallet and GNOME's password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.")
+                .arg(root.preferences.activeSecretBackend === "gnome" ? qsTr("GNOME Keyring or oo7") : qsTr("KWallet"))
+            buttons: [
+                { text: qsTr("KWallet (KDE)"), value: "kwallet", enabled: root.preferences.isSecretBackendInstalled("kwallet") },
+                { text: qsTr("GNOME (Keyring/oo7)"), value: "gnome", enabled: root.preferences.isSecretBackendInstalled("gnome") },
+                { text: qsTr("Decide later"), value: "cancel" }
+            ]
+            onChosen: value => {
+                if (value === "kwallet" || value === "gnome") {
+                    root.preferences.secretBackend = value
+                    // Failed writes are reported by the visible Settings page;
+                    // no persisted key means the prompt returns on next login.
+                }
             }
         }
     }
