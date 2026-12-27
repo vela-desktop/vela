@@ -36,7 +36,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include <pipewire/pipewire.h>
+#include "command-input.h"
 #include <spa/param/audio/format-utils.h>
 #include <spa/param/video/format-utils.h>
 #include <spa/utils/result.h>
@@ -58,8 +58,6 @@ struct fake {
     // Recording: the peaks since the last report.
     float peaks[MAX_CHANNELS];
     unsigned frames;
-    char input[256];
-    size_t input_length;
 };
 
 static void report_ready(struct fake* fake)
@@ -164,8 +162,9 @@ static const struct pw_stream_events stream_events = {
     .process = on_process,
 };
 
-static void command(struct fake* fake, const char* line)
+static void command(void* data, const char* line)
 {
+    struct fake* fake = data;
     if (strcmp(line, "pause") == 0) {
         pw_stream_set_active(fake->stream, false);
     } else if (strcmp(line, "resume") == 0) {
@@ -175,41 +174,6 @@ static void command(struct fake* fake, const char* line)
     } else if (line[0]) {
         fprintf(stderr, "vela-audio-fake-stream: unknown command '%s'\n", line);
     }
-}
-
-static void on_stdin(void* data, int fd, uint32_t mask)
-{
-    struct fake* fake = data;
-    if (mask & (SPA_IO_ERR | SPA_IO_HUP) && !(mask & SPA_IO_IN)) {
-        pw_main_loop_quit(fake->loop);
-        return;
-    }
-    const ssize_t n = read(fd, fake->input + fake->input_length, sizeof(fake->input) - 1 - fake->input_length);
-    if (n <= 0) {
-        if (n == 0 || (errno != EINTR && errno != EAGAIN)) {
-            pw_main_loop_quit(fake->loop);
-        }
-        return;
-    }
-    fake->input_length += (size_t)n;
-    fake->input[fake->input_length] = '\0';
-    char* start = fake->input;
-    for (char* end; (end = strchr(start, '\n'));) {
-        *end = '\0';
-        command(fake, start);
-        start = end + 1;
-    }
-    fake->input_length = strlen(start);
-    memmove(fake->input, start, fake->input_length + 1);
-    if (fake->input_length == sizeof(fake->input) - 1) {
-        fake->input_length = 0; // a line that long is no command
-    }
-}
-
-static void on_signal(void* data, int signal)
-{
-    (void)signal;
-    pw_main_loop_quit(((struct fake*)data)->loop);
 }
 
 static void usage(void)
@@ -284,10 +248,11 @@ int main(int argc, char** argv)
         return 1;
     }
     struct pw_loop* loop = pw_main_loop_get_loop(fake.loop);
+    struct command_input input = { .loop = fake.loop, .command = command, .data = &fake };
     struct spa_source* sources[] = {
-        pw_loop_add_signal(loop, SIGINT, on_signal, &fake),
-        pw_loop_add_signal(loop, SIGTERM, on_signal, &fake),
-        pw_loop_add_io(loop, STDIN_FILENO, SPA_IO_IN | SPA_IO_ERR | SPA_IO_HUP, false, on_stdin, &fake),
+        pw_loop_add_signal(loop, SIGINT, on_signal, fake.loop),
+        pw_loop_add_signal(loop, SIGTERM, on_signal, fake.loop),
+        pw_loop_add_io(loop, STDIN_FILENO, SPA_IO_IN | SPA_IO_ERR | SPA_IO_HUP, false, on_stdin, &input),
     };
 
     fake.stream = pw_stream_new_simple(loop, "vela-audio-fake-stream", props, &stream_events, &fake);

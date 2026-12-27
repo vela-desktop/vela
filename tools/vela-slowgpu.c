@@ -40,9 +40,8 @@
 #include <vulkan/vulkan.h>
 #include <wayland-client.h>
 #include <drm_fourcc.h>
-#include <xf86drm.h>
 
-#include "linux-dmabuf-v1-client-protocol.h"
+#include "dmabuf-feedback.h"
 #include "linux-drm-syncobj-v1-client-protocol.h"
 #include "presentation-time-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
@@ -73,8 +72,6 @@ static struct xdg_surface* xdgSurface;
 static struct xdg_toplevel* toplevel;
 static int wantFullscreen;
 
-static dev_t mainDevice;
-static int haveMainDevice;
 static int configured;
 static int frameDue = 1;
 static int running = 1;
@@ -191,28 +188,6 @@ static void onGlobal(void* data, struct wl_registry* registry, uint32_t name, co
 
 static void onGlobalRemove(void* data, struct wl_registry* registry, uint32_t name) { }
 static const struct wl_registry_listener registryListener = { onGlobal, onGlobalRemove };
-
-// Of the dmabuf feedback only the compositor's main device is needed: buffers
-// are allocated there, and the GPU work runs there.
-static void onFeedbackDone(void* data, struct zwp_linux_dmabuf_feedback_v1* feedback) { }
-static void onFormatTable(void* data, struct zwp_linux_dmabuf_feedback_v1* feedback, int32_t fd, uint32_t size)
-{
-    close(fd);
-}
-static void onMainDevice(void* data, struct zwp_linux_dmabuf_feedback_v1* feedback, struct wl_array* device)
-{
-    if (device->size == sizeof(dev_t)) {
-        memcpy(&mainDevice, device->data, sizeof(dev_t));
-        haveMainDevice = 1;
-    }
-}
-static void onTrancheDone(void* data, struct zwp_linux_dmabuf_feedback_v1* feedback) { }
-static void onTrancheTarget(void* data, struct zwp_linux_dmabuf_feedback_v1* feedback, struct wl_array* device) { }
-static void onTrancheFormats(void* data, struct zwp_linux_dmabuf_feedback_v1* feedback, struct wl_array* indices) { }
-static void onTrancheFlags(void* data, struct zwp_linux_dmabuf_feedback_v1* feedback, uint32_t flags) { }
-static const struct zwp_linux_dmabuf_feedback_v1_listener feedbackListener = {
-    onFeedbackDone, onFormatTable, onMainDevice, onTrancheDone, onTrancheTarget, onTrancheFormats, onTrancheFlags,
-};
 
 static void onBufferRelease(void* data, struct wl_buffer* wl)
 {
@@ -989,15 +964,16 @@ int main(int argc, char* argv[])
         die("the compositor doesn't offer linux-drm-syncobj-v1");
     }
     if (jsonOutput && !contention && !presentation) die("presentation-time is required for visible producer evidence");
+    struct dmabuf_device mainDevice = { 0 };
     struct zwp_linux_dmabuf_feedback_v1* feedback = zwp_linux_dmabuf_v1_get_default_feedback(dmabufManager);
-    zwp_linux_dmabuf_feedback_v1_add_listener(feedback, &feedbackListener, NULL);
+    zwp_linux_dmabuf_feedback_v1_add_listener(feedback, &feedbackListener, &mainDevice);
     wl_display_roundtrip(display);
     zwp_linux_dmabuf_feedback_v1_destroy(feedback);
-    if (!haveMainDevice) {
+    if (!mainDevice.found) {
         die("the dmabuf feedback doesn't name the device");
     }
-    drmDevice* drm = NULL;
-    if (drmGetDeviceFromDevId(mainDevice, 0, &drm) || !(drm->available_nodes & (1 << DRM_NODE_RENDER))) {
+    drmDevice *drm = renderDevice(mainDevice);
+    if (!drm) {
         die("the compositor's render node wasn't found");
     }
     drmFd = open(drm->nodes[DRM_NODE_RENDER], O_RDWR | O_CLOEXEC);

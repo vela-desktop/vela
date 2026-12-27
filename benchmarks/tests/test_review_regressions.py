@@ -104,13 +104,8 @@ class ReviewCLI(unittest.TestCase):
 
 class ReviewEvidence(unittest.TestCase):
     def test_animation_deadline_covers_1800_frames_at_30_hz_without_shortening_work(self):
-        from vela_bench.platform_workloads import resource_animation_timeout,SPEC
-        self.assertEqual(SPEC['active_animation_frames'],1800)
-        self.assertEqual(resource_animation_timeout({'mode':{'refresh_mhz':30000}}),80)
-        self.assertEqual(resource_animation_timeout({'mode':{'refresh_mhz':60000}}),50)
-        for refresh in (0,True,10000):
-            with self.subTest(refresh=refresh),self.assertRaises(BenchError):
-                resource_animation_timeout({'mode':{'refresh_mhz':refresh}})
+        from test_platform_workloads import check_animation_deadline
+        check_animation_deadline(self)
 
     def test_p0_capture_markers_are_recomputed_from_the_hashed_original_png(self):
         from test_calibration import samples

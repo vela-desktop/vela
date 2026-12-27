@@ -48,9 +48,8 @@
 #include <unistd.h>
 #include <wayland-client.h>
 #include <drm_fourcc.h>
-#include <xf86drm.h>
 
-#include "linux-dmabuf-v1-client-protocol.h"
+#include "dmabuf-feedback.h"
 #include "linux-drm-syncobj-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
@@ -67,8 +66,6 @@ static struct wl_seat *seat;
 static struct wl_keyboard *keyboard;
 static struct wl_surface *watchedSurface; // whose keyboard focus is tracked
 static bool keyboardEntered;
-static dev_t mainDevice;
-static int haveMainDevice;
 
 struct role {
     const char *name;
@@ -107,42 +104,6 @@ static void onGlobalRemove(void *data, struct wl_registry *registry, uint32_t na
 {
 }
 static const struct wl_registry_listener registryListener = { onGlobal, onGlobalRemove };
-
-static void onFeedbackDone(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback)
-{
-}
-static void onFormatTable(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, int32_t fd, uint32_t size)
-{
-    close(fd);
-}
-static void onMainDevice(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, struct wl_array *device)
-{
-    if (device->size == sizeof(dev_t)) {
-        memcpy(&mainDevice, device->data, sizeof(dev_t));
-        haveMainDevice = 1;
-    }
-}
-static void onTrancheDone(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback)
-{
-}
-static void onTrancheDevice(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, struct wl_array *device)
-{
-}
-static void onTrancheFormats(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, struct wl_array *indices)
-{
-}
-static void onTrancheFlags(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, uint32_t flags)
-{
-}
-static const struct zwp_linux_dmabuf_feedback_v1_listener feedbackListener = {
-    onFeedbackDone,
-    onFormatTable,
-    onMainDevice,
-    onTrancheDone,
-    onTrancheDevice,
-    onTrancheFormats,
-    onTrancheFlags,
-};
 
 // LayerShellQt's QWaylandLayerSurface: ack_configure first thing.
 static void onConfigure(
@@ -375,13 +336,13 @@ int main(int argc, char *argv[])
             die("--keyboard: the seat has no keyboard");
         }
     }
+    struct dmabuf_device mainDevice = { 0 };
     struct zwp_linux_dmabuf_feedback_v1 *feedback = zwp_linux_dmabuf_v1_get_default_feedback(dmabufManager);
-    zwp_linux_dmabuf_feedback_v1_add_listener(feedback, &feedbackListener, NULL);
+    zwp_linux_dmabuf_feedback_v1_add_listener(feedback, &feedbackListener, &mainDevice);
     roundtrip();
     zwp_linux_dmabuf_feedback_v1_destroy(feedback);
-    drmDevice *device = NULL;
-    if (!haveMainDevice || drmGetDeviceFromDevId(mainDevice, 0, &device)
-        || !(device->available_nodes & (1 << DRM_NODE_RENDER))) {
+    drmDevice *device = renderDevice(mainDevice);
+    if (!device) {
         errno = ENODEV;
         die("the compositor's render node wasn't found");
     }

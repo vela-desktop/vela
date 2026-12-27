@@ -384,6 +384,16 @@ class ResourceAccounting(unittest.TestCase):
                 snapshot(1001,proc=proc,cgroup=root/'cg')
 
 
+def check_animation_deadline(case):
+    from vela_bench.platform_workloads import resource_animation_timeout,SPEC
+    case.assertEqual(SPEC['active_animation_frames'],1800)
+    case.assertEqual(resource_animation_timeout({'mode':{'refresh_mhz':30000}}),80)
+    case.assertEqual(resource_animation_timeout({'mode':{'refresh_mhz':60000}}),50)
+    for refresh in (0,True,10000):
+        with case.subTest(refresh=refresh),case.assertRaises(BenchError):
+            resource_animation_timeout({'mode':{'refresh_mhz':refresh}})
+
+
 class PlatformControls(unittest.TestCase):
     def test_preflight_refuses_old_pattern_and_input_tools(self):
         from unittest.mock import Mock
@@ -420,13 +430,7 @@ class PlatformControls(unittest.TestCase):
             self.assertTrue(result["scale1_restored"])
 
     def test_animation_deadline_covers_1800_frames_at_30_hz_without_shortening_work(self):
-        from vela_bench.platform_workloads import resource_animation_timeout,SPEC
-        self.assertEqual(SPEC['active_animation_frames'],1800)
-        self.assertEqual(resource_animation_timeout({'mode':{'refresh_mhz':30000}}),80)
-        self.assertEqual(resource_animation_timeout({'mode':{'refresh_mhz':60000}}),50)
-        for refresh in (0,True,10000):
-            with self.subTest(refresh=refresh),self.assertRaises(BenchError):
-                resource_animation_timeout({'mode':{'refresh_mhz':refresh}})
+        check_animation_deadline(self)
 
     def test_pattern_cannot_pass_when_exclusions_remove_all_pixels(self):
         from vela_bench.pixels import png_bytes

@@ -45,9 +45,8 @@
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
-#include <xf86drm.h>
 
-#include "linux-dmabuf-v1-client-protocol.h"
+#include "dmabuf-feedback.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -55,9 +54,7 @@ static struct wl_compositor* compositor;
 static struct wl_shm* shm;
 static struct xdg_wm_base* wmBase;
 static struct wp_viewporter* viewporter;
-static struct zwp_linux_dmabuf_v1* dmabufManager;
-static dev_t mainDevice;
-static int haveMainDevice;
+static struct zwp_linux_dmabuf_v1 *dmabufManager;
 
 static struct wl_surface* surface;
 static int configured;
@@ -184,10 +181,10 @@ static void shmBuffer(struct buffer* b)
 
 // A linear dmabuf claiming WIDTH x HEIGHT, backed by a GBM buffer with at
 // least the bytes that layout needs.
-static void dmabufBuffer(struct buffer* b)
+static void dmabufBuffer(struct buffer *b, struct dmabuf_device mainDevice)
 {
-    drmDevice* drm = NULL;
-    if (!haveMainDevice || drmGetDeviceFromDevId(mainDevice, 0, &drm) || !(drm->available_nodes & (1 << DRM_NODE_RENDER))) {
+    drmDevice *drm = renderDevice(mainDevice);
+    if (!drm) {
         die("the compositor's render node wasn't found");
     }
     int drmFd = open(drm->nodes[DRM_NODE_RENDER], O_RDWR | O_CLOEXEC);
@@ -210,26 +207,6 @@ static void dmabufBuffer(struct buffer* b)
     zwp_linux_buffer_params_v1_destroy(params);
     wl_buffer_add_listener(b->wl, &bufferListener, b);
 }
-
-static void onFeedbackDone(void* data, struct zwp_linux_dmabuf_feedback_v1* f) { }
-static void onFormatTable(void* data, struct zwp_linux_dmabuf_feedback_v1* f, int32_t fd, uint32_t size)
-{
-    close(fd);
-}
-static void onMainDevice(void* data, struct zwp_linux_dmabuf_feedback_v1* f, struct wl_array* device)
-{
-    if (device->size == sizeof(dev_t)) {
-        memcpy(&mainDevice, device->data, sizeof(dev_t));
-        haveMainDevice = 1;
-    }
-}
-static void onTrancheDone(void* data, struct zwp_linux_dmabuf_feedback_v1* f) { }
-static void onTrancheDevice(void* data, struct zwp_linux_dmabuf_feedback_v1* f, struct wl_array* device) { }
-static void onTrancheFormats(void* data, struct zwp_linux_dmabuf_feedback_v1* f, struct wl_array* indices) { }
-static void onTrancheFlags(void* data, struct zwp_linux_dmabuf_feedback_v1* f, uint32_t flags) { }
-static const struct zwp_linux_dmabuf_feedback_v1_listener feedbackListener = {
-    onFeedbackDone, onFormatTable, onMainDevice, onTrancheDone, onTrancheDevice, onTrancheFormats, onTrancheFlags,
-};
 
 static void onPing(void* data, struct xdg_wm_base* base, uint32_t serial)
 {
@@ -325,11 +302,12 @@ int main(int argc, char** argv)
         die("missing wl_compositor, wl_shm, xdg_wm_base, wp_viewporter or linux-dmabuf v4");
     }
     if (dmabuf) {
+        struct dmabuf_device mainDevice = { 0 };
         struct zwp_linux_dmabuf_feedback_v1* feedback = zwp_linux_dmabuf_v1_get_default_feedback(dmabufManager);
-        zwp_linux_dmabuf_feedback_v1_add_listener(feedback, &feedbackListener, NULL);
+        zwp_linux_dmabuf_feedback_v1_add_listener(feedback, &feedbackListener, &mainDevice);
         wl_display_roundtrip(display);
         zwp_linux_dmabuf_feedback_v1_destroy(feedback);
-        dmabufBuffer(&buffers[0]);
+        dmabufBuffer(&buffers[0], mainDevice);
     } else {
         shmBuffer(&buffers[0]);
         if (nextAfterMs >= 0 || everyFrame) shmBuffer(&buffers[1]);
