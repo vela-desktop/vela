@@ -81,22 +81,18 @@ Flickable {
                     x: 44
                     y: (52 - height) / 2
                     width: parent.width - 56
-                    Text {
+                    BodyText {
                         objectName: "deviceName"
                         width: parent.width
                         text: device.modelData.name
                         textFormat: Text.PlainText
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         elide: Text.ElideRight
                     }
-                    Text {
+                    CaptionText {
                         objectName: "state"
                         width: parent.width
                         text: DeviceState.description(device.modelData)
                         textFormat: Text.PlainText
-                        color: Theme.textSecondary
-                        font.pixelSize: Theme.fontCaption
                         elide: Text.ElideRight
                     }
                 }

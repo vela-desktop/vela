@@ -30,7 +30,7 @@ Page {
     }
 
     CardGroup {
-        title: qsTr("Keyboard layout")
+        title: qsTranslate("SettingsCatalog", "Keyboard layout")
         Card {
             objectName: "layoutSource"
             icon: "input-keyboard"
@@ -196,22 +196,20 @@ Page {
                         }
                     }
                 }
-                Text {
+                BodyText {
                     visible: layoutList.count === 0
                     anchors.centerIn: parent
                     text: qsTr("No layout found")
                     color: Theme.textSecondary
-                    font.pixelSize: Theme.fontBody
                 }
             }
-            Text {
+            BodyText {
                 visible: addDialog.selected === null
                 width: parent.width
                 height: 120
                 text: addDialog.failed ? qsTr("This layout can't be loaded. Choose another one.")
                     : qsTr("Choose a layout to see its keys and try it.")
                 color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
                 wrapMode: Text.Wrap
@@ -268,25 +266,22 @@ Page {
         Keys.onRightPressed: if (count > 0 && !open) expandRequested()
         Keys.onLeftPressed: if (open) expandRequested()
         contentItem: Item {
-            Text {
+            BodyText {
                 x: row.indent + 4
                 width: parent.width - x - (expander.visible ? expander.width + 8 : 0) - addedLabel.width - 8
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.label
                 textFormat: Text.PlainText
                 color: row.highlighted && !row.expressive ? "white" : row.added ? Theme.textSecondary : Theme.text
-                font.pixelSize: Theme.fontBody
                 elide: Text.ElideRight
             }
-            Text {
+            CaptionText {
                 id: addedLabel
                 anchors.right: expander.visible ? expander.left : parent.right
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 visible: row.added
                 text: visible ? qsTr("Added") : ""
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontCaption
             }
             Button {
                 id: expander

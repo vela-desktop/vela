@@ -88,7 +88,7 @@ ListView {
         border.width: selected ? 2 : 1
         border.color: selected ? Theme.accent : Theme.stroke
 
-        Text {
+        BodyText {
             id: body
             visible: card.modelData.kind === "text"
             x: 12
@@ -96,8 +96,6 @@ ListView {
             width: parent.width - 56
             text: card.modelData.text
             textFormat: Text.PlainText
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.WrapAnywhere
             maximumLineCount: 4
             elide: Text.ElideRight

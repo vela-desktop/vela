@@ -290,7 +290,7 @@ Page {
         }
         Card {
             icon: "redshift-status-on"
-            title: qsTr("Night light")
+            title: qsTranslate("SettingsCatalog", "Night light")
             description: qsTr("Use warmer colors to help you sleep")
             clickable: true
             chevron: true
@@ -373,7 +373,7 @@ Page {
             visible: page.refreshRates.some(r => r > 0)
             enabled: Displays.available && !Displays.pending
             icon: "chronometer"
-            title: qsTr("Refresh rate")
+            title: qsTranslate("SettingsCatalog", "Refresh rate")
             description: qsTr("A higher refresh rate makes motion smoother, but uses more power")
             trailing: Choice {
                 model: page.refreshRates.map(r => ({ text: (Math.round(r * 100) / 100).toLocaleString(Qt.locale(), "f", r % 1 < 0.005 || r % 1 > 0.995 ? 0 : 2) + " Hz" }))
@@ -443,7 +443,7 @@ Page {
         title: qsTr("Related settings")
         Card {
             icon: "preferences-desktop-wallpaper"
-            title: qsTr("Background")
+            title: qsTranslate("SettingsCatalog", "Background")
             clickable: true
             chevron: true
             onClicked: root.navigate("background")
@@ -456,11 +456,9 @@ Page {
         title: qsTr("Keep these display settings?")
         buttons: [{ text: qsTr("Keep changes"), accent: true, value: "keep" }, { text: qsTr("Revert"), value: "cancel" }]
         onChosen: value => value === "keep" ? Displays.confirm() : Displays.revert()
-        Text {
+        BodyText {
             width: parent.width
             text: qsTr("Reverting to the previous display settings in ") + Displays.secondsRemaining + qsTr(" seconds.")
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
     }

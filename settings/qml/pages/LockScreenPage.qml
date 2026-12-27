@@ -72,12 +72,10 @@ Page {
                 width: parent.width - x
                 spacing: 8
                 visible: page.invalidPhoto || page.pendingPhoto || page.prefs.lockWallpaper !== ""
-                Text {
+                CaptionText {
                     width: parent.width
                     visible: page.invalidPhoto
                     text: qsTr("Couldn't open this picture. Choose another file.")
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontCaption
                     wrapMode: Text.Wrap
                 }
                 Button {

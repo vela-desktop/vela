@@ -319,12 +319,11 @@ Window {
             color: Theme.popup
             border.width: 1
             border.color: Theme.stroke
-            Text {
+            CaptionText {
                 id: valueText
                 anchors.centerIn: parent
                 text: Math.round(slider.value * 100)
                 color: Theme.text
-                font.pixelSize: Theme.fontCaption
             }
         }
         WheelHandler {
@@ -376,13 +375,11 @@ Window {
         width: parent.width
         spacing: 0
 
-        Text {
+        CaptionText {
             visible: brightnessRow.showLabel
             x: 8
             width: parent.width - 16
             text: brightnessRow.output.label
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontCaption
             elide: Text.ElideRight
         }
         SliderRow {
@@ -396,15 +393,13 @@ Window {
             onWheeled: direction => Brightness.step(brightnessRow.output.name, direction)
             onDetailsClicked: brightnessRow.detailsClicked()
         }
-        Text {
+        CaptionText {
             visible: text !== ""
             x: 38
             width: parent.width - 38
             bottomPadding: 4
             text: brightnessRow.output.locked ? qsTr("This display isn't responding")
                 : brightnessRow.output.refused ? qsTr("The display didn't accept the change") : ""
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontCaption
             wrapMode: Text.WordWrap
         }
     }
@@ -463,14 +458,12 @@ Window {
             font.pixelSize: Theme.fontCaption
         }
         contentItem: Item {
-            Text {
+            CaptionText {
                 id: chooserLabel
                 x: 8
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - 28
                 text: chooser.text
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontCaption
                 elide: Text.ElideRight
             }
             Chevron {
@@ -504,11 +497,10 @@ Window {
             color: link.down ? Theme.subtlePressed : link.hovered ? Theme.subtleHover : Theme.subtleRest
             FocusRing { visible: link.visualFocus }
         }
-        contentItem: Text {
+        contentItem: BodyText {
             text: link.text
             color: Theme.link
             opacity: link.down ? 0.8 : 1
-            font.pixelSize: Theme.fontBody
         }
         onClicked: root.openSettings(link.target)
     }
@@ -582,7 +574,7 @@ Window {
                         Tile {
                             visible: Status.wifiAvailable
                             icon: Status.wifiEnabled ? "network-wireless" : "network-wireless-disconnected"
-                            label: Status.networkWireless && Status.networkName !== "" ? Status.networkName : qsTr("Wi-Fi")
+                            label: Status.networkWireless && Status.networkName !== "" ? Status.networkName : qsTranslate("SettingsCatalog", "Wi-Fi")
                             checked: Status.wifiEnabled
                             split: Network.available
                             onToggled: Status.setWifiEnabled(!Status.wifiEnabled)
@@ -606,7 +598,7 @@ Window {
                             objectName: "bluetoothTile"
                             visible: Bluetooth.available || Bluetooth.platformBlocked
                             icon: Bluetooth.powered ? "network-bluetooth" : "network-bluetooth-inactive"
-                            label: qsTr("Bluetooth")
+                            label: qsTranslate("SettingsCatalog", "Bluetooth")
                             checked: Bluetooth.powered
                             split: Bluetooth.available
                             onToggled: Bluetooth.setPowered(!Bluetooth.powered)
@@ -630,14 +622,14 @@ Window {
                         }
                         Tile {
                             icon: "redshift-status-on"
-                            label: qsTr("Night light")
+                            label: qsTranslate("SettingsCatalog", "Night light")
                             checked: Access.nightLight
                             onToggled: Access.nightLight = !Access.nightLight
                             onContextMenu: root.openSettings("night-light-settings")
                         }
                         Tile {
                             icon: "preferences-desktop-accessibility"
-                            label: qsTr("Accessibility")
+                            label: qsTranslate("SettingsCatalog", "Accessibility")
                             checked: Access.magnifier || Access.colorFilter || Access.stickyKeys
                             menu: true
                             onDetails: root.showPage("accessibility")
@@ -691,15 +683,15 @@ Window {
                         + (networksView.visible ? Math.min(networks.finalHeight, 340) - networksView.height : 0)
 
                     PageHeader {
-                        title: qsTr("Wi-Fi")
+                        title: qsTranslate("SettingsCatalog", "Wi-Fi")
                         Switch {
                             showLabel: false
                             checked: Status.wifiEnabled
-                            Accessible.name: qsTr("Wi-Fi")
+                            Accessible.name: qsTranslate("SettingsCatalog", "Wi-Fi")
                             onToggled: Status.setWifiEnabled(checked)
                         }
                     }
-                    Text {
+                    BodyText {
                         visible: !Status.wifiEnabled || Network.wifiNetworks.length === 0
                         width: parent.width
                         topPadding: 8
@@ -707,7 +699,6 @@ Window {
                         text: !Status.wifiEnabled ? qsTr("Wi-Fi is turned off.")
                             : Network.scanning ? qsTr("Looking for networks...") : qsTr("No networks found.")
                         color: Theme.textSecondary
-                        font.pixelSize: Theme.fontBody
                         wrapMode: Text.WordWrap
                     }
                     Flickable {
@@ -783,19 +774,15 @@ Window {
                                         x: 44
                                         y: (52 - height) / 2
                                         width: parent.width - 56
-                                        Text {
+                                        BodyText {
                                             width: parent.width
                                             text: net.modelData.ssid
-                                            color: Theme.text
-                                            font.pixelSize: Theme.fontBody
                                             elide: Text.ElideRight
                                         }
-                                        Text {
+                                        CaptionText {
                                             text: net.busy ? qsTr("Connecting...")
                                                 : net.modelData.active ? (net.modelData.secure ? qsTr("Connected, secured") : qsTr("Connected"))
                                                 : net.modelData.secure ? qsTr("Secured") : qsTr("Open")
-                                            color: Theme.textSecondary
-                                            font.pixelSize: Theme.fontCaption
                                         }
                                     }
 
@@ -833,20 +820,17 @@ Window {
                                                     onAccepted: net.activate()
                                                     mapToScreen: (x, y) => root.screenPoint(passwordField, x, y)
                                                 }
-                                                Text {
+                                                CaptionText {
                                                     anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
                                                     visible: passwordField.text === ""
                                                     text: qsTr("Enter the network security key")
-                                                    color: Theme.textSecondary
-                                                    font.pixelSize: Theme.fontCaption
                                                 }
                                             }
-                                            Text {
+                                            CaptionText {
                                                 visible: wifiPage.connecting === net.modelData.ssid && Network.connectResult !== "" && Network.connectResult !== "ok"
                                                 width: parent.width
                                                 text: Network.connectResult
                                                 color: Theme.light ? "#c42b1c" : "#ff99a4"
-                                                font.pixelSize: Theme.fontCaption
                                                 wrapMode: Text.WordWrap
                                             }
                                             Button {
@@ -889,22 +873,21 @@ Window {
                         + (devicesView.visible ? devicesView.finalHeight - devicesView.height : 0)
 
                     PageHeader {
-                        title: qsTr("Bluetooth")
+                        title: qsTranslate("SettingsCatalog", "Bluetooth")
                         Switch {
                             showLabel: false
                             checked: Bluetooth.powered
-                            Accessible.name: qsTr("Bluetooth")
+                            Accessible.name: qsTranslate("SettingsCatalog", "Bluetooth")
                             onToggled: Bluetooth.setPowered(checked)
                         }
                     }
-                    Text {
+                    BodyText {
                         visible: !bluetoothPage.listed
                         width: parent.width
                         topPadding: 8
                         bottomPadding: 8
                         text: !Bluetooth.powered ? qsTr("Bluetooth is turned off.") : qsTr("No paired devices.")
                         color: Theme.textSecondary
-                        font.pixelSize: Theme.fontBody
                         wrapMode: Text.WordWrap
                     }
                     BluetoothDevices {
@@ -914,14 +897,13 @@ Window {
                     }
                     // A refusal that isn't a device's own (the screen locked,
                     // another session in front...).
-                    Text {
+                    CaptionText {
                         objectName: "bluetoothError"
                         visible: text !== ""
                         width: parent.width
                         text: Bluetooth.error
                         textFormat: Text.PlainText
                         color: Theme.critical
-                        font.pixelSize: Theme.fontCaption
                         wrapMode: Text.WordWrap
                     }
                     Item { width: 1; height: 4 }
@@ -985,13 +967,11 @@ Window {
                                         name: output.modelData.icon
                                         size: 18
                                     }
-                                    Text {
+                                    BodyText {
                                         x: 44
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: parent.width - 56 - (battery.visible ? battery.width + 8 : 0)
                                         text: output.modelData.description
-                                        color: Theme.text
-                                        font.pixelSize: Theme.fontBody
                                         elide: Text.ElideRight
                                     }
                                     // A Bluetooth headset's charge, when it
@@ -1005,31 +985,25 @@ Window {
                                             name: output.modelData.batteryIcon
                                             size: 16
                                         }
-                                        Text {
+                                        CaptionText {
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: output.modelData.battery + "%"
-                                            color: Theme.textSecondary
-                                            font.pixelSize: Theme.fontCaption
                                         }
                                     }
                                 }
                             }
 
                             Item { width: 1; height: 12 }
-                            Text {
-                                text: qsTr("Volume mixer")
-                                color: Theme.text
-                                font.pixelSize: Theme.fontBody
+                            BodyText {
+                                text: qsTranslate("SettingsCatalog", "Volume mixer")
                                 font.weight: Font.DemiBold
                                 bottomPadding: 4
                             }
                             // The output's volume first, then the apps'.
-                            Text {
+                            CaptionText {
                                 text: (Audio.outputs.find(o => o.isDefault) || { description: qsTr("Speakers") }).description
                                 width: parent.width
                                 leftPadding: 48
-                                color: Theme.textSecondary
-                                font.pixelSize: Theme.fontCaption
                                 elide: Text.ElideRight
                             }
                             SliderRow {
@@ -1052,13 +1026,11 @@ Window {
                                     Item {
                                         width: parent.width
                                         height: 20
-                                        Text {
+                                        CaptionText {
                                             x: 48
                                             anchors.verticalCenter: parent.verticalCenter
                                             width: parent.width - 48 - appOutput.width - 12
                                             text: app.modelData.name
-                                            color: Theme.textSecondary
-                                            font.pixelSize: Theme.fontCaption
                                             elide: Text.ElideRight
                                         }
                                         DeviceChooser {
@@ -1108,14 +1080,12 @@ Window {
                                     }
                                 }
                             }
-                            Text {
+                            CaptionText {
                                 visible: Audio.apps.length === 0
                                 width: parent.width
                                 topPadding: 8
                                 leftPadding: 48
                                 text: qsTr("No apps are playing sound.")
-                                color: Theme.textSecondary
-                                font.pixelSize: Theme.fontCaption
                                 wrapMode: Text.WordWrap
                             }
                         }
@@ -1163,13 +1133,13 @@ Window {
                     width: parent.width - 32
                     spacing: 4
 
-                    PageHeader { title: qsTr("Accessibility") }
+                    PageHeader { title: qsTranslate("SettingsCatalog", "Accessibility") }
                     Item { width: 1; height: 4 }
                     Repeater {
                         model: [
-                            { icon: "zoom-in", text: qsTr("Magnifier"), key: "magnifier" },
-                            { icon: "preferences-desktop-color", text: qsTr("Color filters"), key: "colorFilter" },
-                            { icon: "input-keyboard", text: qsTr("Sticky keys"), key: "stickyKeys" }
+                            { icon: "zoom-in", text: qsTranslate("SettingsCatalog", "Magnifier"), key: "magnifier" },
+                            { icon: "preferences-desktop-color", text: qsTranslate("SettingsCatalog", "Color filters"), key: "colorFilter" },
+                            { icon: "input-keyboard", text: qsTranslate("SettingsCatalog", "Sticky keys"), key: "stickyKeys" }
                         ]
                         delegate: ListItem {
                             id: option
@@ -1186,12 +1156,10 @@ Window {
                                 name: option.modelData.icon
                                 size: 18
                             }
-                            Text {
+                            BodyText {
                                 x: 44
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: option.modelData.text
-                                color: Theme.text
-                                font.pixelSize: Theme.fontBody
                             }
                             Switch {
                                 anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
@@ -1244,12 +1212,11 @@ Window {
                             name: root.systemStatus.batteryIconName
                             size: 18
                         }
-                        Text {
+                        CaptionText {
                             anchors.verticalCenter: parent.verticalCenter
                             width: batteryButton.availableWidth - 18 - parent.spacing
                             text: batteryButton.text
                             color: Theme.text
-                            font.pixelSize: Theme.fontCaption
                             wrapMode: Text.Wrap
                             maximumLineCount: 2
                             elide: Text.ElideRight

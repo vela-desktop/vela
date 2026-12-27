@@ -14,9 +14,7 @@ import Vela.Controls
 Window {
     id: root
     visible: false
-    // The dialog with room for its shadow around it (docs/visual-coherence.md
-    // §6.9).
-    readonly property real room: shadow.reach
+    readonly property real room: motion.room
     width: room + motion.width + room
     height: room + motion.height + room
     color: "transparent"
@@ -189,13 +187,11 @@ Window {
             name: choice.icon.name
             size: 24
         }
-        Text {
+        BodyText {
             x: 44
             width: parent.width - 52
             anchors.verticalCenter: parent.verticalCenter
             text: choice.text
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             elide: Text.ElideRight
         }
     }
@@ -206,34 +202,18 @@ Window {
         onOutside: root.close()
     }
 
-    // It grows in from 1.05, like Windows 11's dialogs, and fades out; its
-    // size is the page's.
-    PanelMotion {
+    OverlayMotion {
         id: motion
-        x: root.room
-        y: root.room
+        surface: panel
         width: root.mode === "openWith" ? 440 : root.mode === "shortcut" ? 500 : 420
         height: (root.mode === "share" ? share.height : root.mode === "openWith" ? openWith.height : shortcut.height) + 48
-        scaleFrom: 1.05
-        duration: Theme.normal
         onClosed: {
             root.visible = false
             root.mode = ""
         }
 
-        Shadow {
-            id: shadow
-            target: panel
-            depth: Theme.shadow.dialog
-        }
-
-        Rectangle {
+        OverlaySurface {
             id: panel
-            anchors.fill: parent
-            radius: Theme.radiusOverlay
-            color: Theme.dialog
-            border.width: 1
-            border.color: Theme.stroke
             focus: true
             Keys.onEscapePressed: root.close()
 
@@ -274,12 +254,10 @@ Window {
                         size: 32
                         source: root.paths.length === 1 ? Theme.fileIcons + encodeURIComponent(FileActions.iconFor(root.paths[0])) : Theme.icons + "document-multiple"
                     }
-                    Text {
+                    BodyText {
                         anchors.verticalCenter: parent.verticalCenter
                         width: share.width - 42
                         text: root.paths.length === 1 ? root.paths[0].substring(root.paths[0].lastIndexOf("/") + 1) : root.paths.length + qsTr(" items")
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         elide: Text.ElideMiddle
                     }
                 }
@@ -313,12 +291,11 @@ Window {
                                 name: "smartphone"
                                 size: 32
                             }
-                            Text {
+                            CaptionText {
                                 anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 12 }
                                 width: parent.width - 12
                                 text: device.modelData.name
                                 color: Theme.text
-                                font.pixelSize: Theme.fontCaption
                                 horizontalAlignment: Text.AlignHCenter
                                 elide: Text.ElideRight
                             }
@@ -446,10 +423,8 @@ Window {
                     visible: root.step === 0
                     text: qsTr("You can create shortcuts to files, folders and programs, on this computer or on a network, and to Internet addresses.")
                 }
-                Text {
+                BodyText {
                     text: root.step === 0 ? qsTr("Type the location of the item:") : qsTr("Type a name for this shortcut:")
-                    color: Theme.text
-                    font.pixelSize: Theme.fontBody
                 }
                 MenuTextBox {
                     id: targetField
@@ -465,12 +440,11 @@ Window {
                     mapToScreen: (x, y) => root.screenPoint(nameField, x, y)
                     onAccepted: root.shortcutNext()
                 }
-                Text {
+                CaptionText {
                     visible: root.error !== ""
                     width: parent.width
                     text: root.error
                     color: Theme.light ? "#c42b1c" : "#ff99a4"
-                    font.pixelSize: Theme.fontCaption
                     wrapMode: Text.WordWrap
                 }
                 Item { width: 1; height: 8 }

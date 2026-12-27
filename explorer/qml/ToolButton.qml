@@ -75,12 +75,11 @@ T.ToolButton {
                 name: button.icon.name
                 size: button.icon.width
             }
-            Text {
+            BodyText {
                 visible: button.text !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 text: button.text
                 color: button.expressive && button.checked ? Theme.secondaryContainerText : Theme.text
-                font.pixelSize: Theme.fontBody
                 font.weight: button.expressive ? Font.Medium : Font.Normal
             }
             Chevron {

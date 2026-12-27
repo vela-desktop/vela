@@ -144,12 +144,10 @@ Window {
                             y: 24
                             width: parent.width - 48
                             spacing: 12
-                            Text {
+                            CaptionText {
                                 textFormat: Text.PlainText
                                 width: parent.width
                                 text: window.title
-                                color: Theme.textSecondary
-                                font.pixelSize: Theme.fontCaption
                             }
                             Text {
                                 textFormat: Text.PlainText
@@ -193,23 +191,21 @@ Window {
                                     font.weight: Font.DemiBold
                                     elide: Text.ElideRight
                                 }
-                                Text {
+                                BodyText {
                                     textFormat: Text.PlainText
                                     width: parent.width
                                     text: Request.message
                                     visible: text !== ""
                                     color: Theme.textSecondary
-                                    font.pixelSize: Theme.fontBody
                                     wrapMode: Text.Wrap
                                 }
                                 // "Show more details"
-                                Text {
+                                BodyText {
                                     textFormat: Text.PlainText
                                     id: detailsLink
                                     topPadding: 4
                                     text: window.showDetails ? qsTr("Hide details") : qsTr("Show more details")
                                     color: Theme.link
-                                    font.pixelSize: Theme.fontBody
                                     font.underline: detailsMouse.containsMouse || activeFocus
                                     activeFocusOnTab: true
                                     Accessible.role: Accessible.Link
@@ -239,13 +235,11 @@ Window {
                                         spacing: 2
                                         Repeater {
                                             model: [{ key: qsTr("Action"), value: Request.actionId }].concat(Request.details)
-                                            Text {
+                                            CaptionText {
                                                 required property var modelData
                                                 width: parent.width
                                                 text: modelData.key + ": " + modelData.value
                                                 textFormat: Text.PlainText
-                                                color: Theme.textSecondary
-                                                font.pixelSize: Theme.fontCaption
                                                 wrapMode: Text.WrapAnywhere
                                             }
                                         }
@@ -273,14 +267,12 @@ Window {
                             width: parent.width - 48
                             spacing: 12
 
-                            Text {
+                            BodyText {
                                 textFormat: Text.PlainText
                                 width: parent.width
                                 text: window.selectedIdentity && window.selectedIdentity.uid === Request.currentUid
                                       ? qsTr("To continue, enter your password.")
                                       : qsTr("To continue, enter an administrator's password.")
-                                color: Theme.text
-                                font.pixelSize: Theme.fontBody
                                 wrapMode: Text.Wrap
                             }
 
@@ -361,19 +353,15 @@ Window {
                                                 }
                                                 Column {
                                                     anchors.verticalCenter: parent.verticalCenter
-                                                    Text {
+                                                    BodyText {
                                                         textFormat: Text.PlainText
                                                         text: tile.modelData.name
-                                                        color: Theme.text
-                                                        font.pixelSize: Theme.fontBody
                                                         font.weight: Font.DemiBold
                                                     }
-                                                    Text {
+                                                    CaptionText {
                                                         textFormat: Text.PlainText
                                                         text: tile.modelData.login
                                                         visible: text !== tile.modelData.name
-                                                        color: Theme.textSecondary
-                                                        font.pixelSize: Theme.fontCaption
                                                     }
                                                 }
                                             }
@@ -391,14 +379,12 @@ Window {
 
                             // PAM's question: usually "Password:", and then the
                             // field's placeholder is enough.
-                            Text {
+                            BodyText {
                                 textFormat: Text.PlainText
                                 readonly property bool plainPassword: /^\s*(password|passwor[dt]|parola d'ordine)\s*:?\s*$/i.test(Request.promptText)
                                 width: parent.width
                                 visible: Request.promptText !== "" && (Request.echo || !plainPassword)
                                 text: Request.promptText
-                                color: Theme.text
-                                font.pixelSize: Theme.fontBody
                                 wrapMode: Text.Wrap
                             }
 
@@ -453,33 +439,29 @@ Window {
                                 }
                             }
 
-                            Text {
+                            CaptionText {
                                 textFormat: Text.PlainText
                                 width: parent.width
                                 // The keyboard's real state (capslock.h).
                                 visible: Request.capsLock && !Request.echo && field.activeFocus
                                 text: qsTr("Caps Lock is on.")
                                 color: Theme.caution
-                                font.pixelSize: Theme.fontCaption
                             }
-                            Text {
+                            CaptionText {
                                 textFormat: Text.PlainText
                                 objectName: "info"
                                 width: parent.width
                                 visible: text !== ""
                                 text: Request.infoText
-                                color: Theme.textSecondary
-                                font.pixelSize: Theme.fontCaption
                                 wrapMode: Text.Wrap
                             }
-                            Text {
+                            CaptionText {
                                 textFormat: Text.PlainText
                                 objectName: "error"
                                 width: parent.width
                                 visible: text !== ""
                                 text: Request.errorText
                                 color: Theme.critical
-                                font.pixelSize: Theme.fontCaption
                                 wrapMode: Text.Wrap
                                 Accessible.role: Accessible.AlertMessage
                             }

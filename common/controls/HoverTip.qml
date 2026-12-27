@@ -57,14 +57,13 @@ Rectangle {
     border.width: expressive ? 0 : 1
     border.color: Theme.stroke
 
-    Text {
+    CaptionText {
         id: label
         anchors.centerIn: parent
         width: Math.min(Math.ceil(implicitWidth), tip.widest - 16)
         text: tip.text
         wrapMode: Text.Wrap
         color: tip.expressive ? Theme.inverseSurfaceText : Theme.text
-        font.pixelSize: Theme.fontCaption
     }
     Timer {
         id: delay

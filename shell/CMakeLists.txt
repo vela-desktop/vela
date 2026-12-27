@@ -167,6 +167,7 @@ set(VELA_QML_FILES
     qml/GlassEdge.qml
     qml/startkeys.js
     qml/AppTile.qml
+    qml/LauncherRow.qml
     qml/ResultRow.qml
     qml/AppRow.qml
     qml/Alphabet.qml
@@ -183,6 +184,9 @@ set(VELA_QML_FILES
     qml/MenuTextField.qml
     qml/MenuTextBox.qml
     qml/TextMenu.qml
+    qml/DialogTab.qml
+    qml/OverlayMotion.qml
+    qml/OverlaySurface.qml
     qml/ConfirmDialog.qml
     qml/BluetoothDialog.qml
     qml/BluetoothDevices.qml

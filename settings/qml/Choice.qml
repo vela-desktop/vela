@@ -63,13 +63,11 @@ C.ComboBox {
         }
         FocusRing { visible: combo.expressive && combo.visualFocus; expressive: true }
     }
-    contentItem: Text {
+    contentItem: BodyText {
         leftPadding: combo.expressive ? 16 : 11
         rightPadding: 32
         text: combo.displayText
         textFormat: Text.PlainText
-        color: Theme.text
-        font.pixelSize: Theme.fontBody
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
     }
@@ -108,13 +106,12 @@ C.ComboBox {
                 color: Theme.accentFill
             }
         }
-        contentItem: Text {
+        contentItem: BodyText {
             leftPadding: 8
             text: typeof entry.modelData === "object" ? entry.modelData.text : entry.modelData
             textFormat: Text.PlainText
             color: combo.expressive && entry.chosen ? Theme.tertiaryContainerText : Theme.text
             font.weight: combo.expressive && entry.chosen ? Theme.weightLabel : Font.Normal
-            font.pixelSize: Theme.fontBody
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }

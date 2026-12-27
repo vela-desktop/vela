@@ -21,7 +21,7 @@ Page {
     CardGroup {
         Card {
             icon: "redshift-status-on"
-            title: qsTr("Night light")
+            title: qsTranslate("SettingsCatalog", "Night light")
             description: qsTr("Warmer colors in the evening, to ease eye strain and help you sleep")
             trailing: Button {
                 text: Prefs.nightLight ? qsTr("Turn off now") : qsTr("Turn on now")
@@ -34,12 +34,10 @@ Page {
             description: qsTr("Lower is warmer; 6500 K is the screen's normal white")
             trailing: Row {
                 spacing: 12
-                Text {
+                BodyText {
                     anchors.verticalCenter: parent.verticalCenter
                     // Where the knob is, also during a drag (the value changes on release).
                     text: qsTr("%1 K").arg(Math.round(temperature.valueAt(temperature.position) / 100) * 100)
-                    color: Theme.text
-                    font.pixelSize: Theme.fontBody
                 }
                 Slider {
                     id: temperature
@@ -90,22 +88,18 @@ Page {
                     visible: Prefs.nightSchedule === "hours"
                     x: 32
                     spacing: 12
-                    Text {
+                    BodyText {
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Turn on")
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                     }
                     Choice {
                         model: page.times
                         currentIndex: Math.max(0, page.times.indexOf(Prefs.nightFrom))
                         onChosen: index => Prefs.nightFrom = page.times[index]
                     }
-                    Text {
+                    BodyText {
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Turn off")
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                     }
                     Choice {
                         model: page.times

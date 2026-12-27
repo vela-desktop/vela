@@ -82,7 +82,7 @@ FocusScope {
                 font.weight: Font.DemiBold
             }
         }
-        Text {
+        BodyText {
             objectName: "prompt"
             width: parent.width
             text: {
@@ -98,8 +98,6 @@ FocusScope {
                 return ""
             }
             textFormat: Text.PlainText
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
         Text {
@@ -115,12 +113,11 @@ FocusScope {
             Accessible.role: Accessible.StaticText
             Accessible.name: qsTr("Code %1").arg(view.code.split("").join(" "))
         }
-        Text {
+        BodyText {
             objectName: "entered"
             visible: view.kind === "show-passkey" && (view.question.entered || 0) > 0
             text: qsTr("%1 of 6 digits typed").arg(view.question.entered || 0)
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
         }
         TextBox {
             id: field
@@ -134,12 +131,10 @@ FocusScope {
             inputMethodHints: view.kind === "enter-passkey" ? Qt.ImhDigitsOnly : Qt.ImhNoPredictiveText
             Accessible.name: view.kind === "enter-passkey" ? qsTr("Code") : qsTr("PIN")
         }
-        Text {
+        CaptionText {
             objectName: "timeLeft"
             visible: view.secondsLeft >= 0 && view.secondsLeft < 15
             text: qsTr("Time left: %1 s").arg(view.secondsLeft)
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontCaption
         }
         Row {
             spacing: 8

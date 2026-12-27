@@ -194,11 +194,10 @@ Window {
                                 Icon {
                                     name: card.modelData.icon
                                 }
-                                Text {
+                                CaptionText {
                                     width: parent.width - 24
                                     text: card.modelData.title
                                     color: Theme.text
-                                    font.pixelSize: Theme.fontCaption
                                     elide: Text.ElideRight
                                 }
                             }

@@ -117,7 +117,7 @@ Card {
         Button {
             objectName: "action"
             visible: card.available
-            text: card.hasUpdate ? qsTr("Install now") : qsTr("Check for updates")
+            text: card.hasUpdate ? qsTr("Install now") : qsTranslate("SettingsCatalog", "Check for updates")
             accent: card.hasUpdate
             usable: !Updates.busy
             onClicked: card.hasUpdate ? Updates.install({}) : Updates.check()
@@ -130,7 +130,7 @@ Card {
             || card.showNextCheck || card.showNetworkWait || Updates.error !== ""
         spacing: 8
 
-        Text {
+        CaptionText {
             objectName: "nextCheck"
             visible: card.showNextCheck || card.showNetworkWait
             width: parent.width
@@ -139,18 +139,15 @@ Card {
                 : card.showNextCheck ? qsTr("Next automatic check: %1").arg(
                     Qt.formatDateTime(Updates.nextCheck, Dates.numericTime)) : ""
             textFormat: Text.PlainText
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontCaption
             wrapMode: Text.Wrap
         }
-        Text {
+        BodyText {
             objectName: "relogin"
             visible: card.showRelogin
             width: parent.width
             text: qsTr("Sign out to finish updating. Until then, the version you signed in with keeps running.")
             textFormat: Text.PlainText
             color: Theme.caution
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
         Failure {
@@ -165,14 +162,13 @@ Card {
             heading: qsTr("The last update didn't finish: %1").arg(Updates.installError.reason)
             message: Updates.installError.message || ""
         }
-        Text {
+        BodyText {
             objectName: "error"
             visible: text !== ""
             width: parent.width
             text: Updates.error
             textFormat: Text.PlainText
             color: Theme.critical
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
     }
@@ -183,21 +179,18 @@ Card {
         property string message
         width: parent.width
         spacing: 2
-        Text {
+        BodyText {
             width: parent.width
             text: parent.heading
             textFormat: Text.PlainText
             color: Theme.critical
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
-        Text {
+        CaptionText {
             visible: text !== ""
             width: parent.width
             text: parent.message
             textFormat: Text.PlainText
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontCaption
             wrapMode: Text.Wrap
         }
     }

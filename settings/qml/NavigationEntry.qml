@@ -40,13 +40,12 @@ Fill {
         size: 16
         source: Theme.fileIcons + encodeURIComponent(entry.icon)
     }
-    Text {
+    BodyText {
         objectName: "title"
         x: 48
         anchors.verticalCenter: parent.verticalCenter
         text: entry.title
         color: entry.expressive && entry.selected ? Theme.secondaryContainerText : Theme.text
-        font.pixelSize: Theme.fontBody
         font.weight: entry.expressive && entry.selected ? Theme.weightLabel : Font.Normal
     }
     MouseArea {

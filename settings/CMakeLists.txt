@@ -94,6 +94,7 @@ set(SETTINGS_QML_FILES
     qml/BrightnessCard.qml
     qml/CardGroup.qml
     qml/LinkCard.qml
+    qml/PageLink.qml
     qml/TouchChoice.qml
     qml/TouchLink.qml
     qml/TouchOptions.qml

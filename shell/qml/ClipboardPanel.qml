@@ -157,18 +157,15 @@ Window {
                     visible: !Clip.enabled
                     width: parent.width
                     spacing: 12
-                    Text {
+                    BodyText {
                         width: parent.width
                         text: qsTr("Clipboard history")
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         font.weight: Font.DemiBold
                     }
-                    Text {
+                    BodyText {
                         width: parent.width
                         text: qsTr("You can't see your clipboard history. Turn it on to find what you copy here and paste it again.")
                         color: Theme.textSecondary
-                        font.pixelSize: Theme.fontBody
                         wrapMode: Text.WordWrap
                     }
                     Button {
@@ -177,12 +174,11 @@ Window {
                         onClicked: Clip.enabled = true
                     }
                 }
-                Text {
+                BodyText {
                     visible: Clip.enabled && root.history.length === 0
                     width: parent.width
                     text: qsTr("There's nothing here. When you copy something, you'll find it here to paste it again.")
                     color: Theme.textSecondary
-                    font.pixelSize: Theme.fontBody
                     wrapMode: Text.WordWrap
                 }
 

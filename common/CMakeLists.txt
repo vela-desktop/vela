@@ -178,7 +178,10 @@ target_link_libraries(vela-touchscreen PUBLIC Qt6::Gui PRIVATE Qt6::WaylandClien
 qt_add_library(vela-controls STATIC)
 
 set(CONTROLS_QML_FILES
+    controls/ServiceMenu.qml
     controls/Theme.qml
+    controls/BodyText.qml
+    controls/CaptionText.qml
     controls/TonalSurface.qml
     controls/Fill.qml
     controls/Eased.qml
@@ -205,7 +208,7 @@ foreach(file IN LISTS CONTROLS_QML_FILES)
     get_filename_component(name ${file} NAME)
     set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS ${name})
 endforeach()
-set_source_files_properties(controls/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(controls/Theme.qml controls/ServiceMenu.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(vela-controls
     URI Vela.Controls

@@ -12,9 +12,7 @@ import Vela.Controls
 Window {
     id: root
     visible: false
-    // The dialog with room for its shadow around it (docs/visual-coherence.md
-    // §6.9).
-    readonly property real room: shadow.reach
+    readonly property real room: motion.room
     width: room + 440 + room
     height: room + 600 + room
     color: "transparent"
@@ -145,40 +143,23 @@ Window {
         onOutside: root.close()
     }
 
-    // It grows in from 1.05, like Windows 11's dialogs, and fades out.
-    PanelMotion {
+    OverlayMotion {
         id: motion
-        x: root.room
-        y: root.room
+        surface: panel
         width: 440
         height: 600
-        scaleFrom: 1.05
-        duration: Theme.normal
         onClosed: root.visible = false
 
-        Shadow {
-            id: shadow
-            target: panel
-            depth: Theme.shadow.dialog
-        }
-
-        Rectangle {
+        OverlaySurface {
             id: panel
-            anchors.fill: parent
-            radius: Theme.radiusOverlay
-            color: Theme.dialog
-            border.width: 1
-            border.color: Theme.stroke
             focus: true
             Keys.onEscapePressed: root.close()
             Keys.onReturnPressed: { root.apply(); root.close() }
 
-            Text {
+            BodyText {
                 x: 24
                 y: 16
                 text: qsTr("Properties - ") + (root.info.name || "")
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
                 font.weight: Font.DemiBold
                 width: parent.width - 48
                 elide: Text.ElideMiddle
@@ -191,31 +172,10 @@ Window {
                 spacing: 4
                 Repeater {
                     model: root.single ? [qsTr("General"), qsTr("Permissions"), qsTr("Details")] : [qsTr("General")]
-                    delegate: Item {
-                        required property string modelData
-                        required property int index
-                        width: tabLabel.implicitWidth + 24
+                    delegate: DialogTab {
+                        current: root.tab
+                        onClicked: root.tab = index
                         height: 34
-                        Text {
-                            id: tabLabel
-                            anchors.centerIn: parent
-                            text: parent.modelData
-                            color: root.tab === parent.index ? Theme.text : Theme.textSecondary
-                            font.pixelSize: Theme.fontBody
-                            font.weight: root.tab === parent.index ? Font.DemiBold : Font.Normal
-                        }
-                        Rectangle {
-                            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
-                            width: 20
-                            height: 3
-                            radius: 1.5
-                            color: Theme.accent
-                            visible: root.tab === parent.index
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: root.tab = parent.index
-                        }
                     }
                 }
             }
@@ -265,12 +225,10 @@ Window {
                             anchors.verticalCenter: parent.verticalCenter
                             name: root.defaultAppIcon
                         }
-                        Text {
+                        BodyText {
                             width: 150
                             anchors.verticalCenter: parent.verticalCenter
                             text: root.defaultApp
-                            color: Theme.text
-                            font.pixelSize: Theme.fontBody
                             elide: Text.ElideRight
                         }
                         Button {
@@ -350,10 +308,9 @@ Window {
                 Row { Label { text: qsTr("Owner:") } Value { text: root.info.owner || "" } }
                 Row { Label { text: qsTr("Group:") } Value { text: root.info.group || "" } }
                 Line {}
-                Text {
+                BodyText {
                     text: root.info.mine ? qsTr("Who can do what:") : qsTr("Only the owner can change the permissions.")
                     color: Theme.textSecondary
-                    font.pixelSize: Theme.fontBody
                 }
                 Repeater {
                     model: [{ who: qsTr("Owner"), shift: 6 }, { who: qsTr("Group"), shift: 3 }, { who: qsTr("Others"), shift: 0 }]

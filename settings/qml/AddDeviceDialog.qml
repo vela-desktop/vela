@@ -72,16 +72,15 @@ Dialog {
             onAnswered: (response, value) => Bluetooth.answer(Bluetooth.question.id, response, value)
         }
 
-        Text {
+        BodyText {
             visible: !dialog.asking
             width: parent.width
             text: qsTr("Make sure your device is turned on and discoverable. Select it below to add it.")
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
         // What BlueZ says, never what was asked for (§6.6, rule 2).
-        Text {
+        BodyText {
             objectName: "visibility"
             visible: !dialog.asking && text !== ""
             width: parent.width
@@ -91,17 +90,15 @@ Dialog {
                     ? qsTr("Another app is searching for devices, so this PC isn't made visible. Pairing from this PC still works.")
                     : ""
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
-        Text {
+        BodyText {
             objectName: "wait"
             visible: !dialog.asking && dialog.pairingDevice !== undefined
             width: parent.width
             textFormat: Text.PlainText
             text: dialog.pairingDevice ? qsTr("Wait for %1 to finish pairing.").arg(dialog.pairingDevice.name) : ""
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
 
@@ -144,34 +141,30 @@ Dialog {
                             x: 44
                             width: parent.width - x
                             anchors.verticalCenter: parent.verticalCenter
-                            Text {
+                            BodyText {
                                 objectName: "candidateName"
                                 width: parent.width
                                 text: candidate.modelData.name
                                 textFormat: Text.PlainText
-                                color: Theme.text
-                                font.pixelSize: Theme.fontBody
                                 elide: Text.ElideRight
                             }
-                            Text {
+                            CaptionText {
                                 width: parent.width
                                 visible: text !== ""
                                 text: DeviceState.state(candidate.modelData)
                                 textFormat: Text.PlainText
                                 color: candidate.modelData.message && !candidate.modelData.operation ? Theme.critical : Theme.textSecondary
-                                font.pixelSize: Theme.fontCaption
                                 wrapMode: Text.Wrap
                             }
                         }
                     }
                 }
             }
-            Text {
+            BodyText {
                 visible: found.count === 0
                 anchors.centerIn: parent
                 text: Bluetooth.searching ? qsTr("Looking for devices...") : qsTr("No devices found")
                 color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
             }
         }
 
@@ -182,14 +175,13 @@ Dialog {
             onClicked: Bluetooth.startSearch()
         }
 
-        Text {
+        BodyText {
             objectName: "error"
             visible: text !== ""
             width: parent.width
             text: Bluetooth.error
             textFormat: Text.PlainText
             color: Theme.critical
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
     }

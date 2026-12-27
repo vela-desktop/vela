@@ -29,10 +29,8 @@ Flickable {
         width: page.width - 48
         spacing: 8
 
-        Text {
+        BodyText {
             text: qsTr("Folders")
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             font.weight: Font.DemiBold
             bottomPadding: 4
         }
@@ -56,13 +54,11 @@ Flickable {
                         size: 36
                         source: Theme.fileIcons + encodeURIComponent(folder.modelData.icon)
                     }
-                    Text {
+                    BodyText {
                         x: 56
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width - 60
                         text: folder.modelData.name
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         elide: Text.ElideRight
                     }
                     OpenArea {
@@ -78,10 +74,8 @@ Flickable {
             }
         }
 
-        Text {
+        BodyText {
             text: qsTr("Devices and drives")
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             font.weight: Font.DemiBold
             topPadding: 20
             bottomPadding: 4
@@ -119,11 +113,9 @@ Flickable {
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width - 72
                         spacing: 4
-                        Text {
+                        BodyText {
                             width: parent.width
                             text: drive.modelData.name + (drive.mounted && drive.modelData.path !== "/" ? "  (" + drive.modelData.path + ")" : "")
-                            color: Theme.text
-                            font.pixelSize: Theme.fontBody
                             elide: Text.ElideRight
                         }
                         Rectangle {
@@ -141,12 +133,10 @@ Flickable {
                                 color: drive.used > 0.9 ? "#d13438" : Theme.accentFill
                             }
                         }
-                        Text {
+                        CaptionText {
                             text: drive.mounting ? qsTr("Opening...")
                                 : !drive.mounted ? qsTr("%1, not opened yet").arg(Ops.formatSize(drive.modelData.total))
                                 : qsTr("%1 free of %2").arg(Ops.formatSize(drive.modelData.free)).arg(Ops.formatSize(drive.modelData.total))
-                            color: Theme.textSecondary
-                            font.pixelSize: Theme.fontCaption
                         }
                     }
                     OpenArea {

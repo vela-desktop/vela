@@ -21,11 +21,10 @@ Page {
             placeholderText: qsTr("Search apps")
             onTextChanged: page.apps.query = text
         }
-        Text {
+        BodyText {
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
             text: page.apps.count + (page.apps.count === 1 ? qsTr(" app found") : qsTr(" apps found"))
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
         }
     }
 
@@ -61,11 +60,9 @@ Page {
         title: qsTr("Uninstall ") + appName
         buttons: [{ text: qsTr("Uninstall"), accent: true, value: "ok" }, { text: qsTr("Cancel"), value: "cancel" }]
         onChosen: value => { if (value === "ok") System.uninstall(page.apps.desktopFile(appId)) }
-        Text {
+        BodyText {
             width: parent.width
             text: qsTr("This app and its related info will be uninstalled. You may be asked for your password.")
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
     }

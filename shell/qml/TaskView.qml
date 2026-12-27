@@ -222,12 +222,11 @@ Window {
                     return []
                 }
 
-                Text {
+                BodyText {
                     visible: root.shownWindows.length === 0
                     anchors.centerIn: parent
                     text: qsTr("No open windows on this desktop")
                     color: Theme.textSecondary
-                    font.pixelSize: Theme.fontBody
                 }
 
                 Repeater {
@@ -270,11 +269,10 @@ Window {
                                 Icon {
                                     name: card.modelData.icon
                                 }
-                                Text {
+                                CaptionText {
                                     width: parent.width - 24
                                     text: card.modelData.title
                                     color: Theme.text
-                                    font.pixelSize: Theme.fontCaption
                                     elide: Text.ElideRight
                                 }
                             }
@@ -500,13 +498,11 @@ Window {
                             Item {
                                 width: desktops.cardWidth
                                 height: 24
-                                Text {
+                                BodyText {
                                     visible: root.renaming !== desk.index
                                     anchors.centerIn: parent
                                     width: parent.width
                                     text: Desktops.names[desk.index] || ""
-                                    color: Theme.text
-                                    font.pixelSize: Theme.fontBody
                                     font.weight: desk.current ? Font.DemiBold : Font.Normal
                                     horizontalAlignment: Text.AlignHCenter
                                     elide: Text.ElideRight
@@ -581,12 +577,10 @@ Window {
                                 onDropped: drag => Desktops.moveWindowToNew(drag.source.windowId)
                             }
                         }
-                        Text {
+                        BodyText {
                             width: desktops.cardWidth
                             height: 24
                             text: qsTr("New desktop")
-                            color: Theme.text
-                            font.pixelSize: Theme.fontBody
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }

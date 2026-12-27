@@ -223,7 +223,6 @@ Window {
     property int pinnedSelection: -1
     property int footerSelection: -1
     property bool selecting: false
-    readonly property bool selectionShown: selecting || part === "results"
     onPinnedChanged: {
         pinnedSelection = Math.min(pinnedSelection, pinned.length - 1)
         if (part === "pins" && pinnedSelection < 0)
@@ -353,12 +352,10 @@ Window {
             width: 16
             height: 16
         }
-        Text {
+        BodyText {
             x: 36
             anchors.verticalCenter: parent.verticalCenter
             text: entry.text
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
         }
     }
 
@@ -763,12 +760,11 @@ Window {
                 border.width: search.activeFocus && !root.expressive ? 1 : 0
                 border.color: Theme.accent
 
-                Text {
+                BodyText {
                     anchors { left: parent.left; leftMargin: searchBox.textMargin; verticalCenter: parent.verticalCenter }
                     visible: search.text.length === 0
                     text: Results.searchesSettings ? qsTr("Search apps, settings and windows") : qsTr("Search apps and windows")
                     color: Theme.textSecondary
-                    font.pixelSize: Theme.fontBody
                 }
 
                 MenuTextField {
@@ -789,15 +785,13 @@ Window {
                 }
             }
 
-            Text {
+            BodyText {
                 id: sectionTitle
                 anchors { top: searchBox.bottom; left: parent.left; topMargin: 20; leftMargin: 32 }
                 visible: !root.searching
                 // "All apps" once the pinned apps have scrolled away.
                 text: root.showPinned && (!grid.headerItem || grid.contentY < grid.headerItem.y + grid.headerItem.height - 40)
                     ? qsTr("Pinned") : qsTr("All apps")
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
                 font.weight: root.expressive ? Theme.weightEmphasis : Font.DemiBold
 
                 // With the chip, the title lets go of the letter too.
@@ -825,11 +819,10 @@ Window {
                     id: chipRow
                     anchors.centerIn: parent
                     spacing: 6
-                    Text {
+                    CaptionText {
                         anchors.verticalCenter: parent.verticalCenter
                         text: Apps.letter
                         color: Theme.accentText
-                        font.pixelSize: Theme.fontCaption
                         font.weight: Font.Bold
                     }
                     Icon {
@@ -1028,22 +1021,19 @@ Window {
                             }
                         }
                     }
-                    Text {
+                    BodyText {
                         id: allTitle
                         anchors { top: pinnedArea.bottom; topMargin: 16; left: parent.left; leftMargin: 12 }
                         text: qsTr("All apps")
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         font.weight: root.expressive ? Theme.weightEmphasis : Font.DemiBold
                     }
                 }
 
-                Text {
+                BodyText {
                     anchors.centerIn: parent
                     visible: grid.count === 0
                     text: qsTr("No apps found")
                     color: Theme.textSecondary
-                    font.pixelSize: Theme.fontBody
                 }
             }
 
@@ -1150,12 +1140,11 @@ Window {
                     }
                 }
 
-                Text {
+                BodyText {
                     anchors.centerIn: parent
                     visible: results.count === 0
                     text: qsTr("No results")
                     color: Theme.textSecondary
-                    font.pixelSize: Theme.fontBody
                 }
             }
 
@@ -1180,12 +1169,10 @@ Window {
                 color: Theme.popup
                 border.width: 1
                 border.color: Theme.stroke
-                Text {
+                BodyText {
                     id: noticeText
                     anchors { fill: parent; margins: 12 }
                     text: notice.text
-                    color: Theme.text
-                    font.pixelSize: Theme.fontBody
                     wrapMode: Text.Wrap
                     verticalAlignment: Text.AlignVCenter
                 }
@@ -1227,22 +1214,19 @@ Window {
                         color: root.expressive ? Theme.primaryContainer : Theme.accent
                         Accessible.role: Accessible.StaticText
                         Accessible.name: Shell.userName
-                        Text {
+                        BodyText {
                             anchors.centerIn: parent
                             text: Shell.userInitial
                             color: root.expressive ? Theme.primaryContainerText : "white"
-                            font.pixelSize: Theme.fontBody
                             font.weight: Font.DemiBold
                         }
                     }
-                    Text {
+                    BodyText {
                         objectName: "startUserName"
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.min(implicitWidth, root.nameWidth)
                         visible: width >= 24
                         text: Shell.userName
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         elide: Text.ElideRight
                     }
                 }
@@ -1276,12 +1260,11 @@ Window {
                         border.width: 1
                         border.color: Theme.stroke
                         z: 2
-                        Text {
+                        CaptionText {
                             id: tipText
                             anchors.centerIn: parent
                             text: footerButton.Accessible.name
                             color: Theme.text
-                            font.pixelSize: Theme.fontCaption
                         }
                     }
                     Timer {

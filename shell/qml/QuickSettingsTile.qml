@@ -179,13 +179,12 @@ Item {
             onTapped: tile.contextMenu()
         }
     }
-    Text {
+    CaptionText {
         visible: !tile.expressive
         anchors { top: face.bottom; topMargin: 6; horizontalCenter: parent.horizontalCenter }
         width: parent.width
         text: tile.label
         color: Theme.text
-        font.pixelSize: Theme.fontCaption
         horizontalAlignment: Text.AlignHCenter
         elide: Text.ElideRight
     }

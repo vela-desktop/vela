@@ -236,18 +236,14 @@ Window {
             Column {
                 anchors.verticalCenter: parent.verticalCenter
                 width: nav.width - 32 - 64 - 14
-                Text {
+                BodyText {
                     width: parent.width
                     text: About.userName
-                    color: Theme.text
-                    font.pixelSize: Theme.fontBody
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
-                Text {
+                CaptionText {
                     text: qsTr("Local account")
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontCaption
                 }
             }
         }
@@ -327,13 +323,11 @@ Window {
                             size: 16
                             source: Theme.fileIcons + encodeURIComponent(root.pages[result.modelData.page].icon)
                         }
-                        Text {
+                        BodyText {
                             x: 38
                             width: parent.width - 46
                             anchors.verticalCenter: parent.verticalCenter
                             text: result.modelData.text
-                            color: Theme.text
-                            font.pixelSize: Theme.fontBody
                             elide: Text.ElideRight
                         }
                         MouseArea {

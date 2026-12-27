@@ -153,12 +153,10 @@ Page {
                     value: page.endpoint ? page.endpoint.volume : 0
                     onMoved: Audio.setVolume(page.selected.kind, page.endpoint.name, value)
                 }
-                Text {
+                BodyText {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 32
                     text: page.endpoint ? Math.round(page.endpoint.volume * 100) : ""
-                    color: Theme.text
-                    font.pixelSize: Theme.fontBody
                     horizontalAlignment: Text.AlignRight
                 }
             }
@@ -170,11 +168,9 @@ Page {
             description: page.endpoint && page.endpoint.volume <= 0 ? qsTr("Turn the volume up to change the balance.") : ""
             trailing: Row {
                 spacing: 8
-                Text {
+                CaptionText {
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Left")
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontCaption
                 }
                 Slider {
                     anchors.verticalCenter: parent.verticalCenter
@@ -194,11 +190,9 @@ Page {
                     onMoved: apply(value)
                     onReleased: balance => apply(balance)
                 }
-                Text {
+                CaptionText {
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Right")
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontCaption
                 }
             }
         }
@@ -237,11 +231,9 @@ Page {
             .concat(endpoint.formats.map(f => ({ text: qsTr("%1 bit").arg(f.bits), name: f.name }))) : []
         visible: endpoint !== undefined && endpoint.canFormat
         title: qsTr("Format")
-        Text {
+        CaptionText {
             width: parent.width
             text: qsTr("Changing the sample rate or format stops sound for about a second.")
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontCaption
             wrapMode: Text.Wrap
             bottomPadding: 4
         }
@@ -263,7 +255,7 @@ Page {
         }
         Card {
             icon: "chronometer"
-            title: qsTr("Sample rate")
+            title: qsTranslate("SettingsCatalog", "Sample rate")
             description: formatGroup.endpoint && formatGroup.endpoint.rateError
                 ? qsTr("Couldn't apply the sample rate. Please try again.")
                 : qsTr("Following the system, it changes with what plays")
@@ -299,11 +291,9 @@ Page {
         Column {
             width: parent.width
             spacing: 12
-            Text {
+            BodyText {
                 width: parent.width
                 text: qsTr("Leave it empty to use the device's own name. Other apps show the new name after you sign in again.")
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
                 wrapMode: Text.Wrap
             }
             TextBox {

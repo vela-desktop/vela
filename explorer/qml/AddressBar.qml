@@ -118,11 +118,9 @@ Item {
                                     size: 16
                                     source: crumb.modelData.icon ? Theme.fileIcons + crumb.modelData.icon : ""
                                 }
-                                Text {
+                                BodyText {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: crumb.modelData.label
-                                    color: Theme.text
-                                    font.pixelSize: Theme.fontBody
                                 }
                             }
                             MouseArea {
@@ -133,16 +131,10 @@ Item {
                                 onClicked: mouse => mouse.button === Qt.MiddleButton ? bar.tab.openInNewTab(crumb.modelData.location)
                                                                                      : bar.tab.navigate(crumb.modelData.location)
                             }
-                            DropArea {
+                            FileDrop {
                                 id: crumbDrop
-                                anchors.fill: parent
                                 enabled: crumb.modelData.location.startsWith("/")
-                                onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
-                                onDropped: drop => {
-                                    const act = Ops.dropActionFromModifiers()
-                                    Ops.drop(drop.urls.map(u => u.toString()), crumb.modelData.location, act)
-                                    drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-                                }
+                                destination: crumb.modelData.location
                             }
                         }
                         // The arrow: this piece's subfolders.
@@ -224,12 +216,11 @@ Item {
             hoverEnabled: true
             onClicked: search.forceActiveFocus()
         }
-        Text {
+        BodyText {
             visible: search.text === ""
             anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 32 }
             text: qsTr("Search %1").arg(bar.tab.title)
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
             elide: Text.ElideRight
         }
         TextInput {

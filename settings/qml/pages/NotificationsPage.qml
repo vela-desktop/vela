@@ -10,12 +10,12 @@ Page {
     CardGroup {
         Card {
             icon: "preferences-desktop-notification"
-            title: qsTr("Notifications")
+            title: qsTranslate("SettingsCatalog", "Notifications")
             description: qsTr("Alerts from apps and the system, in the bottom-right corner and in the notification center (Win+N)")
         }
         Card {
             icon: "notifications-disabled"
-            title: qsTr("Do not disturb")
+            title: qsTranslate("SettingsCatalog", "Do not disturb")
             description: qsTr("Notifications go straight to the notification center, without popping up")
             trailing: Switch {
                 checked: Prefs.doNotDisturb
@@ -34,7 +34,7 @@ Page {
         }
         Card {
             icon: "preferences-desktop-notification"
-            title: qsTr("Show the number of notifications")
+            title: qsTranslate("SettingsCatalog", "Show the number of notifications")
             description: qsTr("Next to the taskbar's clock. With Do not disturb on, its bell shows anyway")
             trailing: Switch {
                 objectName: "notificationCount"

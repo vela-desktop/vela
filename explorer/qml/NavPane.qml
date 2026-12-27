@@ -61,14 +61,13 @@ Flickable {
             size: 16
             source: Theme.fileIcons + encodeURIComponent(entry.icon)
         }
-        Text {
+        BodyText {
             objectName: "label"
             x: 38 + entry.indent
             width: parent.width - x - (entry.pinned ? 28 : 8)
             anchors.verticalCenter: parent.verticalCenter
             text: entry.label
             color: entry.expressive && entry.selected ? Theme.secondaryContainerText : Theme.text
-            font.pixelSize: Theme.fontBody
             font.weight: entry.expressive && entry.selected ? Theme.weightLabel : Font.Normal
             elide: Text.ElideRight
         }
@@ -101,16 +100,10 @@ Flickable {
                 }
             }
         }
-        DropArea {
+        FileDrop {
             id: drop
-            anchors.fill: parent
             enabled: entry.droppable
-            onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
-            onDropped: drop => {
-                const act = Ops.dropActionFromModifiers()
-                Ops.drop(drop.urls.map(u => u.toString()), entry.location, act)
-                drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-            }
+            destination: entry.location
         }
     }
 

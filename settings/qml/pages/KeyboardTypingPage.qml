@@ -61,7 +61,7 @@ Page {
         title: qsTr("Keys")
         Card {
             icon: "input-keyboard"
-            title: qsTr("Caps Lock key")
+            title: qsTranslate("SettingsCatalog", "Caps Lock key")
             description: Prefs.composeKey === "caps" ? qsTr("Used as the Compose key")
                 : Prefs.capsKey === "custom" ? qsTr("An option in vela.conf changes this key")
                 : ""
@@ -76,7 +76,7 @@ Page {
         }
         Card {
             icon: "input-keyboard"
-            title: qsTr("Compose key")
+            title: qsTranslate("SettingsCatalog", "Compose key")
             description: Prefs.composeKey === "ralt" && page.altGrInUse
                 ? qsTr("Your layout types characters with AltGr, which is Right Alt: they need another AltGr key now.")
                 : qsTr("Press it, then two keys, to type a character such as é or ©")
@@ -127,7 +127,7 @@ Page {
         }
         Card {
             icon: "input-keyboard"
-            title: qsTr("Show Caps Lock on screen")
+            title: qsTranslate("SettingsCatalog", "Show Caps Lock on screen")
             description: qsTr("For a moment, each time Caps Lock turns on or off")
             trailing: Switch {
                 objectName: "capsLockOsd"

@@ -74,10 +74,6 @@ Item {
         return c
     }
     function ensureVisible(row) { list.positionViewAtIndex(row, ListView.Contain) }
-    function rowRect(row) {
-        const p = list.contentItem.mapToItem(view, 0, row * rowHeight)
-        return Qt.rect(p.x, p.y, list.width, rowHeight)
-    }
 
     // The header.
     Item {
@@ -101,13 +97,11 @@ Item {
                     radius: Theme.radius
                     color: headerMouse.containsMouse && column.modelData.key >= 0 ? Theme.hoverLayer : Theme.restLayer
                 }
-                Text {
+                CaptionText {
                     x: 8
                     width: parent.width - 28
                     anchors.verticalCenter: parent.verticalCenter
                     text: column.modelData.title
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontCaption
                     elide: Text.ElideRight
                 }
                 Text {
@@ -321,15 +315,13 @@ Item {
                 cut: row.isCut
                 link: row.isLink
             }
-            Text {
+            BodyText {
                 visible: view.tab.renamingPath !== row.path
                 x: view.columnX(0) + 30
                 width: view.nameWidth - 34
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.name
-                color: Theme.text
                 opacity: row.isCut ? 0.6 : 1
-                font.pixelSize: Theme.fontBody
                 elide: Text.ElideRight
             }
             Loader {
@@ -373,20 +365,11 @@ Item {
                 dragIconSize: 32
             }
             // Folders accept dragged files (even when selected, unless the drag contains this folder itself).
-            DropArea {
+            FileDrop {
                 id: rowDrop
-                anchors.fill: parent
                 enabled: row.isDir
-                onEntered: drag => {
-                    if (!drag.hasUrls || drag.urls.map(u => u.toString()).indexOf(row.url) >= 0) drag.accepted = false
-                }
-                onDropped: drop => {
-                    const urls = drop.urls.map(u => u.toString())
-                    if (urls.indexOf(row.url) >= 0) return
-                    const act = Ops.dropActionFromModifiers()
-                    Ops.drop(urls, row.path, act)
-                    drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-                }
+                destination: row.path
+                excludeUrl: row.url
             }
         }
 
@@ -399,13 +382,12 @@ Item {
             border.color: Theme.accent
         }
 
-        Text {
+        BodyText {
             visible: view.model.count === 0 && !view.model.loading
             anchors.horizontalCenter: parent.horizontalCenter
             y: 24
             text: view.searching ? qsTr("No items match your search.") : view.model.exists ? qsTr("This folder is empty.") : qsTr("Can't find this folder.")
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
         }
     }
 
@@ -481,14 +463,10 @@ Item {
     }
 
     // Files dropped in the folder's space.
-    DropArea {
+    FileDrop {
         anchors.fill: list
         z: -2
-        onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
-        onDropped: drop => {
-            const act = Ops.dropActionFromModifiers()
-            Ops.drop(drop.urls.map(u => u.toString()), view.tab.location, act)
-            drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-        }
+        destination: view.tab.location
+        writable: view.tab.writable
     }
 }

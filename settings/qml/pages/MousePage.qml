@@ -65,19 +65,15 @@ Page {
 
     CardGroup {
         title: qsTr("Related settings")
-        LinkCard {
+        PageLink {
             visible: page.prefs.hasTouchpad
-            icon: "input-touchpad"
-            title: qsTr("Touchpad")
+            destination: "touchpad"
             description: qsTr("Taps, gestures, scrolling")
-            onClicked: root.navigate("touchpad")
         }
         TouchLink {}
-        LinkCard {
-            icon: "preferences-desktop-accessibility"
-            title: qsTr("Accessibility")
+        PageLink {
+            destination: "accessibility"
             description: qsTr("Magnifier, color filters, sticky keys")
-            onClicked: root.navigate("accessibility")
         }
     }
 }

@@ -25,7 +25,7 @@ Card {
     }
 
     icon: "start-here|start-here-kde"
-    title: qsTr("Start button icon")
+    title: qsTranslate("SettingsCatalog", "Start button icon")
     description: Prefs.startIcon === "distribution" ? qsTr("The logo of %1").arg(Prefs.distributionName)
         : Prefs.startIcon === "picture" ? qsTr("Your picture: %1").arg(pictureName)
         : qsTr("Vela's sail, in the accent color")

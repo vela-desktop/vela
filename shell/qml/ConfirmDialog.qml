@@ -17,9 +17,7 @@ Window {
     visible: false
     readonly property bool expressive: Theme.expressive
     readonly property int panelHeight: expressive ? 200 : 170
-    // The dialog with room for its shadow around it (docs/visual-coherence.md
-    // §6.9).
-    readonly property real room: shadow.reach
+    readonly property real room: motion.room
     width: room + 420 + room
     height: room + panelHeight + room
     color: "transparent"
@@ -64,32 +62,17 @@ Window {
         onOutside: root.answer(false)
     }
 
-    // It grows in from 1.05, like Windows 11's dialogs, and fades out.
-    PanelMotion {
+    OverlayMotion {
         id: motion
-        x: root.room
-        y: root.room
+        surface: panel
         width: 420
         height: root.panelHeight
-        scaleFrom: 1.05
-        duration: Theme.normal
         onClosed: root.visible = false
 
-        Shadow {
-            id: shadow
-            target: panel
-            depth: Theme.shadow.dialog
-            radius: panel.radius
-        }
-
-        Rectangle {
+        OverlaySurface {
             id: panel
             objectName: "confirmPanel"
-            anchors.fill: parent
-            radius: root.expressive ? Theme.shapeExtraLarge : Theme.radiusOverlay
-            color: Theme.dialog
-            border.width: root.expressive ? 0 : 1
-            border.color: Theme.stroke
+            expressive: root.expressive
             focus: true
             Keys.onEscapePressed: root.answer(false)
             Keys.onReturnPressed: root.answer(true)
@@ -107,7 +90,7 @@ Window {
                 font.weight: root.expressive ? Font.Normal : Font.DemiBold
                 elide: root.expressive ? Text.ElideRight : Text.ElideNone
             }
-            Text {
+            BodyText {
                 objectName: "confirmText"
                 x: 24
                 // M3: 16 between the headline and the body.
@@ -115,7 +98,6 @@ Window {
                 width: parent.width - 48
                 text: root.text
                 color: root.expressive ? Theme.textSecondary : Theme.text
-                font.pixelSize: Theme.fontBody
                 wrapMode: Text.Wrap
             }
 

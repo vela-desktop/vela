@@ -37,13 +37,11 @@ Flickable {
             size: 16
             source: Theme.fileIcons + encodeURIComponent(row.modelData.icon)
         }
-        Text {
+        BodyText {
             x: 34
             width: parent.width * 0.38
             anchors.verticalCenter: parent.verticalCenter
             text: row.modelData.name
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             elide: Text.ElideRight
         }
         Text {
@@ -95,10 +93,8 @@ Flickable {
         width: page.width - 48
         spacing: 8
 
-        Text {
+        BodyText {
             text: qsTr("Quick access")
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             font.weight: Font.DemiBold
             bottomPadding: 4
         }
@@ -126,18 +122,14 @@ Flickable {
                         x: 60
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width - 66
-                        Text {
+                        BodyText {
                             width: parent.width
                             text: tile.modelData.name
-                            color: Theme.text
-                            font.pixelSize: Theme.fontBody
                             elide: Text.ElideRight
                         }
-                        Text {
+                        CaptionText {
                             width: parent.width
                             text: qsTr("Pinned")
-                            color: Theme.textSecondary
-                            font.pixelSize: Theme.fontCaption
                         }
                     }
                     OpenArea {
@@ -159,51 +151,39 @@ Flickable {
                             ], p.x, p.y)
                         }
                     }
-                    DropArea {
-                        anchors.fill: parent
-                        onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
-                        onDropped: drop => {
-                            const act = Ops.dropActionFromModifiers()
-                            Ops.drop(drop.urls.map(u => u.toString()), tile.modelData.path, act)
-                            drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-                        }
+                    FileDrop {
+                        destination: tile.modelData.path
                     }
                 }
             }
         }
 
-        Text {
+        BodyText {
             text: qsTr("Favorites")
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             font.weight: Font.DemiBold
             topPadding: 20
             bottomPadding: 4
         }
-        Text {
+        BodyText {
             visible: page.favorites.length === 0
             text: qsTr("After you've added some files to Favorites, we'll show them here.")
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
         }
         Repeater {
             model: page.favorites
             delegate: FileRow {}
         }
 
-        Text {
+        BodyText {
             text: qsTr("Recent")
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             font.weight: Font.DemiBold
             topPadding: 20
             bottomPadding: 4
         }
-        Text {
+        BodyText {
             visible: page.recent.length === 0
             text: qsTr("Files you've opened recently will show up here.")
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
         }
         Repeater {
             model: page.recent

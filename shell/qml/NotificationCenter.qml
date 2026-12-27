@@ -140,26 +140,22 @@ Window {
                     y: 10
                     width: parent.width - 32
                     height: 36 + (silencedWhileSharing.visible ? silencedWhileSharing.height + 2 : 0)
-                    Text {
+                    BodyText {
                         anchors.verticalCenter: headerButtons.verticalCenter
-                        text: qsTr("Notifications")
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
+                        text: qsTranslate("SettingsCatalog", "Notifications")
                         font.weight: Styles.notifications.expressive ? Theme.weightEmphasis : Font.DemiBold
                     }
                     // Held back by the rule, not by the user's switch
                     // (docs/screen-sharing.md §7): under the title and the
                     // buttons, all the width, so a long translation never
                     // runs under them.
-                    Text {
+                    CaptionText {
                         id: silencedWhileSharing
                         objectName: "silencedWhileSharing"
                         y: 32
                         width: parent.width
                         visible: Notifications.automaticDoNotDisturb && !Notifications.doNotDisturb
                         text: qsTr("Silenced while your screen is shared")
-                        color: Theme.textSecondary
-                        font.pixelSize: Theme.fontCaption
                         wrapMode: Text.Wrap
                     }
                     Row {
@@ -176,7 +172,7 @@ Window {
                             accent: Notifications.doNotDisturb
                             toggle: true
                             on: Notifications.doNotDisturb
-                            Accessible.name: qsTr("Do not disturb")
+                            Accessible.name: qsTranslate("SettingsCatalog", "Do not disturb")
                             onClicked: Notifications.doNotDisturb = !Notifications.doNotDisturb
                         }
                         SmallButton {
@@ -227,30 +223,26 @@ Window {
                     // Today, in full ("Saturday, October 4"), like Windows:
                     // again at each opening (root.month), after midnight
                     // too, and when the language changes (Qt.uiLanguage).
-                    Text {
+                    BodyText {
                         text: {
                             root.month
                             Qt.uiLanguage
                             const s = Qt.locale().toString(Shell.now(), Dates.fullDayMonth)
                             return s.charAt(0).toUpperCase() + s.slice(1)
                         }
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         font.weight: Font.DemiBold
                     }
 
                     Item {
                         width: parent.width
                         height: 28
-                        Text {
+                        BodyText {
                             anchors.verticalCenter: parent.verticalCenter
                             text: {
                                 Qt.uiLanguage
                                 const s = Qt.locale().toString(root.month, Dates.monthYear)
                                 return s.charAt(0).toUpperCase() + s.slice(1)
                             }
-                            color: Theme.text
-                            font.pixelSize: Theme.fontBody
                         }
                         Row {
                             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
@@ -297,20 +289,18 @@ Window {
                                 const two = names.map(name => name.substring(0, 2))
                                 return new Set(two).size === 7 ? two : names
                             }
-                            delegate: Text {
+                            delegate: CaptionText {
                                 required property string modelData
                                 width: days.cell
                                 height: 28
                                 text: modelData
-                                color: Theme.textSecondary
-                                font.pixelSize: Theme.fontCaption
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                             }
                         }
                         Repeater {
                             model: 42
-                            delegate: Text {
+                            delegate: CaptionText {
                                 id: dayNumber
                                 required property int index
                                 readonly property date day: new Date(root.month.getFullYear(), root.month.getMonth(), index - days.offset + 1)
@@ -330,7 +320,6 @@ Window {
                                         : inMonth ? Theme.text : Theme.textSecondary
                                     return Qt.rgba(ink.r, ink.g, ink.b, ink.a * (inMonth || today ? 1 : 0.5))
                                 }
-                                font.pixelSize: Theme.fontCaption
                                 Loader {
                                     id: highlight
                                     anchors.centerIn: parent

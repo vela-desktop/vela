@@ -15,7 +15,7 @@ Page {
     CardGroup {
         Card {
             icon: "preferences-desktop-theme"
-            title: qsTr("Choose your mode")
+            title: qsTranslate("SettingsCatalog", "Choose your mode")
             description: qsTr("Change the colors of Vela and your apps (light or dark)")
             trailing: Choice {
                 model: [qsTr("Light"), qsTr("Dark"), qsTr("Custom")]

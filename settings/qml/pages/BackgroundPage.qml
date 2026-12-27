@@ -65,10 +65,8 @@ Page {
             contentItem: Column {
                 width: parent.width
                 spacing: 8
-                Text {
+                CaptionText {
                     text: qsTr("Recent images")
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontCaption
                     leftPadding: 36
                 }
                 Flow {

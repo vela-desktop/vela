@@ -31,7 +31,7 @@ Page {
         title: qsTr("Related settings")
         Card {
             icon: "accessories-screenshot"
-            title: qsTr("Snipping Tool")
+            title: qsTranslate("SettingsCatalog", "Snipping Tool")
             description: qsTr("Win+Shift+S or Print Screen: a rectangle, a window or the full screen, copied to the clipboard and saved in Pictures > Screenshot")
         }
     }

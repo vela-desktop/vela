@@ -80,13 +80,12 @@ Item {
         id: row
         anchors { left: parent.left; leftMargin: 16; right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
         spacing: 12
-        Text {
+        BodyText {
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width - undoButton.width - closeButton.width - 2 * parent.spacing
             text: bar.text
             textFormat: Text.PlainText
             color: bar.expressive ? Theme.inverseSurfaceText : Theme.text
-            font.pixelSize: Theme.fontBody
             elide: Text.ElideRight
         }
         Button {

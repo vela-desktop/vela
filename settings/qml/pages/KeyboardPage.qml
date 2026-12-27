@@ -7,26 +7,20 @@ import Vela.Controls
 // Keyboard: the section's pages (docs/keyboard.md §4).
 Page {
     CardGroup {
-        LinkCard {
+        PageLink {
             objectName: "layoutsLink"
-            icon: "input-keyboard"
-            title: qsTr("Layouts")
+            destination: "keyboard-layouts"
             description: qsTr("The keyboard layouts you type with, and Win+Space between them")
-            onClicked: root.navigate("keyboard-layouts")
         }
-        LinkCard {
+        PageLink {
             objectName: "typingLink"
-            icon: "edit-entry"
-            title: qsTr("Typing")
+            destination: "keyboard-typing"
             description: qsTr("Key repeat, Caps Lock, Compose and the keypad")
-            onClicked: root.navigate("keyboard-typing")
         }
-        LinkCard {
+        PageLink {
             objectName: "shortcutsLink"
-            icon: "preferences-desktop-keyboard-shortcuts"
-            title: qsTr("Custom shortcuts")
+            destination: "keyboard-shortcuts"
             description: qsTr("Your own key combinations to open apps, commands, links and files")
-            onClicked: root.navigate("keyboard-shortcuts")
         }
     }
 }

@@ -11,9 +11,7 @@ import Vela.Controls
 Window {
     id: root
     visible: false
-    // The dialog with room for its shadow around it (docs/visual-coherence.md
-    // §6.9).
-    readonly property real room: shadow.reach
+    readonly property real room: motion.room
     width: room + 760 + room
     height: room + 540 + room
     color: "transparent"
@@ -115,30 +113,15 @@ Window {
         panels: [panel]
     }
 
-    // It grows in from 1.05, like Windows 11's dialogs, and fades out.
-    PanelMotion {
+    OverlayMotion {
         id: motion
-        x: root.room
-        y: root.room
+        surface: panel
         width: 760
         height: 540
-        scaleFrom: 1.05
-        duration: Theme.normal
         onClosed: root.visible = false
 
-        Shadow {
-            id: shadow
-            target: panel
-            depth: Theme.shadow.dialog
-        }
-
-        Rectangle {
+        OverlaySurface {
             id: panel
-            anchors.fill: parent
-            radius: Theme.radiusOverlay
-            color: Theme.dialog
-            border.width: 1
-            border.color: Theme.stroke
             focus: true
             Keys.onEscapePressed: root.answer("")
             Keys.onReturnPressed: if (root.selected !== "") root.answer(root.selected)
@@ -153,12 +136,11 @@ Window {
                 font.pixelSize: Theme.fontBody + 4
                 font.weight: Font.DemiBold
             }
-            Text {
+            BodyText {
                 x: 24
                 y: 50
                 text: qsTr("An app wants to see your screen. It will only see what you choose here.")
                 color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
             }
 
             // The two tabs, underlined like in Windows 11.
@@ -168,36 +150,15 @@ Window {
                 spacing: 4
                 Repeater {
                     model: [qsTr("Full screen"), qsTr("Window")]
-                    delegate: Item {
-                        required property string modelData
-                        required property int index
-                        width: label.implicitWidth + 24
+                    delegate: DialogTab {
+                        current: root.tab
+                        onClicked: root.tab = index
                         height: 36
+                        hoverEnabled: true
                         Fill {
+                            z: -1
                             anchors.fill: parent
-                            color: tabMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
-                        }
-                        Text {
-                            id: label
-                            anchors.centerIn: parent
-                            text: parent.modelData
-                            color: root.tab === parent.index ? Theme.text : Theme.textSecondary
-                            font.pixelSize: Theme.fontBody
-                            font.weight: root.tab === parent.index ? Font.DemiBold : Font.Normal
-                        }
-                        Rectangle {
-                            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
-                            width: 20
-                            height: 3
-                            radius: 1.5
-                            color: Theme.accent
-                            visible: root.tab === parent.index
-                        }
-                        MouseArea {
-                            id: tabMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            onClicked: root.tab = parent.index
+                            color: parent.containsMouse ? Theme.subtleHover : Theme.subtleRest
                         }
                     }
                 }
@@ -267,11 +228,10 @@ Window {
                         Icon {
                             name: card.icon
                         }
-                        Text {
+                        CaptionText {
                             width: parent.width - 24
                             text: card.title
                             color: Theme.text
-                            font.pixelSize: Theme.fontCaption
                             elide: Text.ElideRight
                         }
                     }
@@ -285,12 +245,11 @@ Window {
                     }
                 }
 
-                Text {
+                BodyText {
                     anchors.centerIn: parent
                     visible: grid.count === 0
                     text: root.tab === 0 ? qsTr("No screens") : qsTr("No open windows")
                     color: Theme.textSecondary
-                    font.pixelSize: Theme.fontBody
                 }
             }
 

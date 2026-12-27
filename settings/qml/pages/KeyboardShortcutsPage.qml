@@ -107,10 +107,8 @@ Page {
             width: parent.width
             spacing: 8
 
-            Text {
+            BodyText {
                 text: qsTr("What it does")
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
                 font.weight: Theme.weightEmphasis
             }
             Row {
@@ -174,11 +172,9 @@ Page {
                                 name: appRow.modelData.icon
                                 size: 20
                             }
-                            Text {
+                            BodyText {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: appRow.modelData.name
-                                color: Theme.text
-                                font.pixelSize: Theme.fontBody
                             }
                         }
                     }
@@ -204,21 +200,18 @@ Page {
                     onClicked: fileDialog.open()
                 }
             }
-            Text {
+            CaptionText {
                 objectName: "targetProblem"
                 visible: editor.kind !== "app" && targetField.text !== "" && editor.problem !== ""
                 width: parent.width
                 text: editor.problem
                 color: Theme.critical
-                font.pixelSize: Theme.fontCaption
                 wrapMode: Text.Wrap
             }
 
             Item { width: 1; height: 8 }
-            Text {
+            BodyText {
                 text: qsTr("The combination")
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
                 font.weight: Theme.weightEmphasis
             }
             Row {
@@ -230,32 +223,28 @@ Page {
                     accent: recorder.active
                     onClicked: recorder.active ? recorder.stop() : recorder.start()
                 }
-                Text {
+                BodyText {
                     objectName: "comboLabel"
                     anchors.verticalCenter: parent.verticalCenter
                     text: editor.recorded ? editor.recorded.label : qsTr("Not set")
                     color: editor.recorded && editor.recorded.state === "refused" ? Theme.textSecondary : Theme.text
-                    font.pixelSize: Theme.fontBody
                     font.weight: Theme.weightEmphasis
                     font.strikeout: editor.recorded !== null && editor.recorded.state === "refused"
                 }
             }
-            Text {
+            CaptionText {
                 objectName: "comboRefused"
                 visible: editor.recorded !== null && editor.recorded.state === "refused"
                 width: parent.width
                 text: editor.recorded ? editor.recorded.reason || "" : ""
                 color: Theme.critical
-                font.pixelSize: Theme.fontCaption
                 wrapMode: Text.Wrap
             }
-            Text {
+            CaptionText {
                 objectName: "comboReplaces"
                 visible: editor.replaces
                 width: parent.width
                 text: qsTr("Another of your shortcuts has this combination: saving replaces it.")
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontCaption
                 wrapMode: Text.Wrap
             }
             // Apps use the combinations without Win: the warning stays
@@ -269,12 +258,11 @@ Page {
                 color: Qt.rgba(Theme.caution.r, Theme.caution.g, Theme.caution.b, 0.14)
                 border.width: 1
                 border.color: Theme.caution
-                Text {
+                CaptionText {
                     id: warningText
                     anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 10 }
                     text: qsTr("Apps use combinations without Win, such as Ctrl+Alt+T or Ctrl+Shift+Esc. This one will reach no app any more, in any window.")
                     color: Theme.text
-                    font.pixelSize: Theme.fontCaption
                     wrapMode: Text.Wrap
                 }
             }

@@ -15,11 +15,9 @@ Column {
     width: parent ? parent.width : 0
     spacing: 0
 
-    Text {
+    BodyText {
         visible: group.title !== ""
         text: group.title
-        color: Theme.text
-        font.pixelSize: Theme.fontBody
         font.weight: Theme.weightEmphasis
         topPadding: 20
         bottomPadding: 8

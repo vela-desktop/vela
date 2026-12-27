@@ -76,6 +76,7 @@ set(FILES_QML_FILES
     qml/DetailsView.qml
     qml/IconView.qml
     qml/FileItemArea.qml
+    qml/FileDrop.qml
     qml/OpenArea.qml
     qml/TouchScroll.qml
     qml/HomePage.qml

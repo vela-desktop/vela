@@ -22,7 +22,7 @@ Page {
     CardGroup {
         Card {
             icon: "input-touchpad"
-            title: qsTr("Touchpad")
+            title: qsTranslate("SettingsCatalog", "Touchpad")
             trailing: Switch {
                 checked: Prefs.touchpad
                 onToggled: Prefs.touchpad = checked

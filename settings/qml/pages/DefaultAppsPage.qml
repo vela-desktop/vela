@@ -19,11 +19,10 @@ Page {
         return DefaultApps.apps(appFilter.text)
     }
 
-    Text {
+    BodyText {
         width: parent.width
         text: qsTr("Choose the apps that open web pages, mail, music, videos, photos, PDFs and other files. Your choices apply to every app.")
         color: Theme.textSecondary
-        font.pixelSize: Theme.fontBody
         wrapMode: Text.Wrap
         bottomPadding: 8
     }

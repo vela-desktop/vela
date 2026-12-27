@@ -12,7 +12,7 @@ import Vela.Controls
 Page {
     Component.onCompleted: Apps.ensureLoaded()
     CardGroup {
-        title: qsTr("Start")
+        title: qsTranslate("SettingsCatalog", "Start")
         StartIconCard {}
         Card {
             icon: "pin"
@@ -28,7 +28,7 @@ Page {
 
     // The ids of shell/src/startshortcuts.h, in their order.
     CardGroup {
-        title: qsTr("Shortcuts beside Power")
+        title: qsTranslate("SettingsCatalog", "Shortcuts beside Power")
         Repeater {
             model: [
                 { id: "settings", icon: "preferences-system", title: qsTr("Settings") },
@@ -110,7 +110,7 @@ Page {
 
     // "Hide from Start" in an app's menu puts it here.
     CardGroup {
-        title: qsTr("Hidden apps")
+        title: qsTranslate("SettingsCatalog", "Hidden apps")
         Card {
             visible: Prefs.startHidden.length === 0
             icon: "view-hidden"
@@ -140,7 +140,7 @@ Page {
         title: qsTr("Search")
         Card {
             icon: "view-history"
-            title: qsTr("Remember which apps I use")
+            title: qsTranslate("SettingsCatalog", "Remember which apps I use")
             description: qsTr("Among equal matches, the apps you open most come first. Kept on this computer only")
             trailing: Switch {
                 objectName: "rememberAppUsage"

@@ -125,14 +125,13 @@ Item {
                         font.weight: dialog.expressive ? Font.Normal : Font.DemiBold
                         wrapMode: Text.Wrap
                     }
-                    Text {
+                    BodyText {
                         objectName: "text"
                         width: parent.width
                         text: dialog.text
                         visible: text !== ""
                         // M3: the supporting text in on surface variant.
                         color: dialog.expressive ? Theme.textSecondary : Theme.text
-                        font.pixelSize: Theme.fontBody
                         wrapMode: Text.Wrap
                     }
                     Item {

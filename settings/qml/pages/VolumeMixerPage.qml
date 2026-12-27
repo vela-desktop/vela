@@ -61,12 +61,10 @@ Page {
                 value: system.device ? system.device.volume : 0
                 onMoved: Audio.setVolume(system.kind, system.device.name, value)
             }
-            Text {
+            BodyText {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 32
                 text: system.device ? Math.round(system.device.volume * 100) : ""
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
                 horizontalAlignment: Text.AlignRight
             }
         }
@@ -144,12 +142,10 @@ Page {
                             level: appLevel.level
                         }
                     }
-                    Text {
+                    BodyText {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 32
                         text: Math.round(app.modelData.volume * 100)
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         horizontalAlignment: Text.AlignRight
                     }
                 }
@@ -161,11 +157,9 @@ Page {
                     Row {
                         visible: app.modelData.playing
                         spacing: 8
-                        Text {
+                        CaptionText {
                             anchors.verticalCenter: parent.verticalCenter
                             text: qsTr("Output device")
-                            color: Theme.textSecondary
-                            font.pixelSize: Theme.fontCaption
                         }
                         Choice {
                             Accessible.name: qsTr("Output device")
@@ -177,11 +171,9 @@ Page {
                     Row {
                         visible: app.modelData.recording
                         spacing: 8
-                        Text {
+                        CaptionText {
                             anchors.verticalCenter: parent.verticalCenter
                             text: qsTr("Input device")
-                            color: Theme.textSecondary
-                            font.pixelSize: Theme.fontCaption
                         }
                         Choice {
                             Accessible.name: qsTr("Input device")

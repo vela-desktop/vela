@@ -79,7 +79,7 @@ Window {
             border.width: root.expressive ? 0 : 1
             border.color: Theme.stroke
 
-            Text {
+            CaptionText {
                 id: label
                 x: root.expressive ? 8 : 10
                 // Expressive: a caption line (15) and 4.5 above and below
@@ -88,7 +88,6 @@ Window {
                 width: Math.min(implicitWidth, 360)
                 text: root.text
                 color: root.expressive ? Theme.inverseSurfaceText : Theme.text
-                font.pixelSize: Theme.fontCaption
                 wrapMode: Text.Wrap
                 lineHeight: 1.15
             }

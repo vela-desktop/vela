@@ -91,14 +91,12 @@ Page {
                 bottomPadding: 12
                 Repeater {
                     model: page.resolved.problems
-                    Text {
+                    CaptionText {
                         required property var modelData
                         width: parent.width
                         text: page.describe(modelData)
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
-                        color: Theme.textSecondary
-                        font.pixelSize: Theme.fontCaption
                     }
                 }
             }

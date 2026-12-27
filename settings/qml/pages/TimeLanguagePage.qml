@@ -11,7 +11,7 @@ Page {
     CardGroup {
         LinkCard {
             icon: "preferences-system-time"
-            title: qsTr("Date & time")
+            title: qsTranslate("SettingsCatalog", "Date & time")
             description: qsTr("Time zone, automatic clock settings, time format")
             onClicked: root.navigate("datetime")
         }

@@ -28,11 +28,10 @@ Page {
                 font.pixelSize: Theme.fontSubtitle
                 font.weight: Font.DemiBold
             }
-            Text {
+            BodyText {
                 text: About.model
                 visible: text !== ""
                 color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
             }
         }
         Button {
@@ -69,18 +68,15 @@ Page {
                 delegate: Row {
                     required property var modelData
                     width: parent.width
-                    Text {
+                    BodyText {
                         width: 200
                         leftPadding: 36
                         text: modelData.label
                         color: Theme.textSecondary
-                        font.pixelSize: Theme.fontBody
                     }
-                    Text {
+                    BodyText {
                         width: parent.width - 200
                         text: modelData.value
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         wrapMode: Text.Wrap
                     }
                 }
@@ -133,7 +129,7 @@ Page {
             clickable: installed
             chevron: installed
             icon: "tools-report-bug"
-            title: qsTr("Report a problem")
+            title: qsTranslate("SettingsCatalog", "Report a problem")
             description: !installed ? qsTr("Vela Report isn't installed")
                 : failed ? qsTr("Couldn't open Vela Report. Run vela-report in a terminal to create the report.")
                          : qsTr("Create a diagnostic report to send to Vela's developers")
@@ -161,11 +157,9 @@ Page {
         Column {
             width: parent.width
             spacing: 12
-            Text {
+            BodyText {
                 width: parent.width
                 text: qsTr("Your PC's current name is ") + About.hostname + qsTr(". You can use letters, numbers and hyphens.")
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
                 wrapMode: Text.Wrap
             }
             TextBox {
@@ -188,11 +182,9 @@ Page {
         parent: root.contentItem
         title: qsTr("Couldn't rename the PC")
         buttons: [{ text: qsTr("Close"), value: "cancel" }]
-        Text {
+        BodyText {
             id: errorText
             width: parent.width
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
     }

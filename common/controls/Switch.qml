@@ -92,12 +92,10 @@ T.Switch {
         visible: control.showLabel
         implicitWidth: control.showLabel ? Math.max(onMetrics.width, offMetrics.width) : 0
         implicitHeight: label.implicitHeight
-        Text {
+        BodyText {
             id: label
             anchors.fill: parent
             text: control.checked ? qsTr("On") : qsTr("Off")
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             verticalAlignment: Text.AlignVCenter
             horizontalAlignment: Text.AlignRight
         }

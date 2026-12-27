@@ -20,7 +20,7 @@ Window {
     visible: false
     // The pill with room for its shadow around it, cut where the window
     // meets the taskbar: the pill rests 12 units from it (VolumeOsd.qml).
-    readonly property real room: shadow.reach
+    readonly property real room: motion.room
     readonly property bool fromTop: Styles.taskbar.position === "top"
     width: room + motion.width + room
     height: room + motion.height + 12
@@ -77,9 +77,9 @@ Window {
     }
 
     // It rises 12 units, and leaves the same way.
-    PanelMotion {
+    OverlayMotion {
         id: motion
-        x: root.room
+        surface: pill
         y: root.fromTop ? 12 : root.room
         width: Math.max(180, row.implicitWidth + 40)
         height: 52
@@ -87,20 +87,10 @@ Window {
         onClosed: root.visible = false
         onVisibleAreaChanged: Effects.setBlur(root, [visibleArea])
 
-        Shadow {
-            id: shadow
-            target: pill
-            radius: pill.radius
-        }
-
-        Rectangle {
+        OverlaySurface {
             id: pill
             objectName: "capsLockPill"
-            anchors.fill: parent
-            radius: root.expressive ? height / 2 : Theme.radiusOverlay
-            color: Theme.surface
-            border.width: root.expressive ? 0 : 1
-            border.color: Theme.stroke
+            osd: true
             Accessible.role: Accessible.AlertMessage
             Accessible.name: label.text
 
@@ -114,13 +104,11 @@ Window {
                     size: 18
                     name: root.capsOn ? "keyboard-caps-locked" : "keyboard-caps-disabled"
                 }
-                Text {
+                BodyText {
                     id: label
                     objectName: "capsLockLabel"
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.capsOn ? qsTr("Caps Lock on") : qsTr("Caps Lock off")
-                    color: Theme.text
-                    font.pixelSize: Theme.fontBody
                 }
             }
         }

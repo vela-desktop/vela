@@ -156,14 +156,13 @@ Item {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 WheelScroll {}
-                Text {
+                CaptionText {
                     id: textView
                     width: parent.width - 14 // room for the scroll bar
                     text: peek.result && peek.result.text !== undefined ? peek.result.text : ""
                     textFormat: Text.PlainText
                     color: Theme.text
                     font.family: "monospace"
-                    font.pixelSize: Theme.fontCaption
                     wrapMode: Text.WrapAnywhere
                 }
             }
@@ -197,7 +196,7 @@ Item {
                     size: 128
                     source: peek.result ? Theme.fileIcons + encodeURIComponent(peek.result.icon) : ""
                 }
-                Text {
+                BodyText {
                     anchors.horizontalCenter: parent.horizontalCenter
                     visible: peek.kind === "folder" && !!peek.result
                     text: visible && peek.result
@@ -206,7 +205,6 @@ Item {
                             : qsTr("%n item(s)", "", peek.result.items))
                         : ""
                     color: Theme.textSecondary
-                    font.pixelSize: Theme.fontBody
                 }
             }
         }
@@ -216,15 +214,13 @@ Item {
             anchors { right: parent.right; bottom: parent.bottom; margins: 6 }
             visible: peek.kind === "pdf" && peek.pages > 1
             ToolButton { icon.name: "go-previous"; tooltip: qsTr("Previous page (Page Up)"); usable: peek.page > 0; onClicked: peek.pageBy(-1); width: 36 }
-            Text {
+            CaptionText {
                 anchors.verticalCenter: parent.verticalCenter
                 text: (peek.page + 1) + " / " + peek.pages
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontCaption
             }
             ToolButton { icon.name: "go-next"; tooltip: qsTr("Next page (Page Down)"); usable: peek.page < peek.pages - 1; onClicked: peek.pageBy(1); width: 36 }
         }
-        Text {
+        CaptionText {
             id: meta
             anchors { left: parent.left; right: pager.visible ? pager.left : parent.right; bottom: parent.bottom; margins: 12 }
             text: {
@@ -237,8 +233,6 @@ Item {
                 if (r.truncated) parts.push(qsTr("first 64 KB"))
                 return parts.join("  ·  ")
             }
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontCaption
             elide: Text.ElideRight
         }
     }

@@ -13,7 +13,7 @@ Window {
     visible: false
     // The pill with room for its shadow around it (docs/visual-coherence.md
     // §6.9).
-    readonly property real room: shadow.reach
+    readonly property real room: motion.room
     width: room + motion.width + room
     height: room + motion.height + room
     color: "transparent"
@@ -45,29 +45,18 @@ Window {
     Timer { id: hideTimer; interval: 900; onTriggered: motion.close() }
 
     // It only fades.
-    PanelMotion {
+    OverlayMotion {
         id: motion
-        x: root.room
-        y: root.room
+        surface: pill
         width: label.implicitWidth + 64
         height: 64
         onClosed: root.visible = false
         onVisibleAreaChanged: Effects.setBlur(root, [visibleArea], Theme.expressive ? pill.radius : 0)
 
-        Shadow {
-            id: shadow
-            target: pill
-            radius: pill.radius
-        }
-
-        Rectangle {
+        OverlaySurface {
             id: pill
             objectName: "desktopPill"
-            anchors.fill: parent
-            radius: root.expressive ? height / 2 : Theme.radiusOverlay
-            color: Theme.surface
-            border.width: root.expressive ? 0 : 1
-            border.color: Theme.stroke
+            osd: true
             Text {
                 id: label
                 anchors.centerIn: parent

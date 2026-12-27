@@ -124,7 +124,7 @@ Card {
         Button {
             visible: card.overridden
             anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("Themes")
+            text: qsTranslate("SettingsCatalog", "Themes")
             onClicked: root.navigate("themes")
         },
         Rectangle {
@@ -145,11 +145,9 @@ Card {
             x: 36
             width: parent.width - 36
             height: 40
-            Text {
+            BodyText {
                 anchors { left: parent.left; verticalCenter: parent.verticalCenter }
                 text: qsTr("Source")
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
             }
             Row {
                 anchors { right: parent.right; verticalCenter: parent.verticalCenter }
@@ -167,13 +165,11 @@ Card {
                     Accessible.role: Accessible.Graphic
                     Accessible.name: visible ? qsTr("Wallpaper color: %1").arg(card.colorName(card.wallpaperColor)) : ""
                 }
-                Text {
+                CaptionText {
                     objectName: "accentNoWallpaperColor"
                     anchors.verticalCenter: parent.verticalCenter
                     visible: card.wallpaperColor === ""
                     text: qsTr("No color in the wallpaper")
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontCaption
                 }
                 Choice {
                     objectName: "accentSource"
@@ -194,10 +190,8 @@ Card {
             spacing: 8
             enabled: card.chosenInUse
             opacity: enabled ? 1 : 0.45
-            Text {
+            CaptionText {
                 text: qsTr("Colors")
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontCaption
                 leftPadding: 36
             }
             // Windows 11's palette as one group of choices: Tab stops on the color
@@ -302,16 +296,12 @@ Card {
                     }
                     Column {
                         anchors.verticalCenter: parent.verticalCenter
-                        Text {
-                            text: qsTr("Custom color")
-                            color: Theme.text
-                            font.pixelSize: Theme.fontBody
+                        BodyText {
+                            text: qsTranslate("SettingsCatalog", "Custom color")
                         }
-                        Text {
+                        CaptionText {
                             visible: swatches.noneChosen
                             text: Prefs.accent.toString().toUpperCase()
-                            color: Theme.textSecondary
-                            font.pixelSize: Theme.fontCaption
                         }
                     }
                 }

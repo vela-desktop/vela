@@ -253,20 +253,11 @@ Item {
                 scroll: touchScroll
                 dragIconSize: 48
             }
-            DropArea {
+            FileDrop {
                 id: cellDrop
-                anchors.fill: parent
                 enabled: cell.isDir
-                onEntered: drag => {
-                    if (!drag.hasUrls || drag.urls.map(u => u.toString()).indexOf(cell.url) >= 0) drag.accepted = false
-                }
-                onDropped: drop => {
-                    const urls = drop.urls.map(u => u.toString())
-                    if (urls.indexOf(cell.url) >= 0) return
-                    const act = Ops.dropActionFromModifiers()
-                    Ops.drop(urls, cell.path, act)
-                    drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-                }
+                destination: cell.path
+                excludeUrl: cell.url
             }
         }
 
@@ -279,13 +270,12 @@ Item {
             border.color: Theme.accent
         }
 
-        Text {
+        BodyText {
             visible: view.model.count === 0 && !view.model.loading
             anchors.horizontalCenter: parent.horizontalCenter
             y: 24
             text: view.model.search !== "" ? qsTr("No items match your search.") : view.model.exists ? qsTr("This folder is empty.") : qsTr("Can't find this folder.")
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
         }
     }
 
@@ -308,14 +298,10 @@ Item {
         onWheel: event => view.tab.zoom(event.angleDelta.y > 0 ? 1 : -1)
     }
 
-    DropArea {
+    FileDrop {
         anchors.fill: grid
         z: -2
-        onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
-        onDropped: drop => {
-            const act = Ops.dropActionFromModifiers()
-            Ops.drop(drop.urls.map(u => u.toString()), view.tab.location, act)
-            drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-        }
+        destination: view.tab.location
+        writable: view.tab.writable
     }
 }

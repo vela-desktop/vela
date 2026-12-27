@@ -229,12 +229,11 @@ Window {
                 anchors.verticalCenter: parent.verticalCenter
                 name: card.icon
             }
-            Text {
+            CaptionText {
                 width: header.width - 24
                 anchors.verticalCenter: parent.verticalCenter
                 text: card.title
                 color: Theme.text
-                font.pixelSize: Theme.fontCaption
                 elide: Text.ElideRight
             }
         }
@@ -336,7 +335,7 @@ Window {
                 onHoveredChanged: Menus.previewHovered = hovered
             }
 
-            Text {
+            CaptionText {
                 id: attentionTitle
                 visible: root.attentionLabel !== ""
                 x: 10
@@ -344,7 +343,6 @@ Window {
                 width: parent.width - 20
                 text: root.attentionLabel
                 elide: Text.ElideRight
-                font.pixelSize: Theme.fontCaption
                 color: Theme.text
             }
             Flickable {

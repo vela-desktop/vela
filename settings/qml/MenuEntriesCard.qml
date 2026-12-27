@@ -80,13 +80,11 @@ Column {
                         visible: !!row.modelData.icon
                         name: row.modelData.icon || ""
                     }
-                    Text {
+                    BodyText {
                         x: 58 + (entryIcon.visible ? 28 : 0)
                         width: toggle.x - x - 16
                         anchors.verticalCenter: parent.verticalCenter
                         text: row.modelData.text
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         elide: Text.ElideRight
                     }
                     Switch {

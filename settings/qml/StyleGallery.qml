@@ -154,13 +154,11 @@ Column {
     Item {
         width: parent.width
         height: Math.max(ownStyles.height, openFolder.height)
-        Text {
+        CaptionText {
             id: ownStyles
             anchors { left: parent.left; right: openFolder.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
             text: qsTr("Your own styles: a file in ~/.config/vela/themes/%1/<name>.conf appears here").arg(gallery.surface)
             textFormat: Text.PlainText
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontCaption
             wrapMode: Text.Wrap
         }
         Button {
