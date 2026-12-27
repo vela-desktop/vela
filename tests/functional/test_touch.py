@@ -646,6 +646,17 @@ class Touch(TouchSession):
         self.assertIn("vela-pattern: touch-motion 0 120.0 60.0", lines(self.log(log)))
         self.vela.touch("screen", "up", 0)
 
+    def test_first_touchscreen_preserves_focus_for_the_first_keyboard(self):
+        window, log = self.pattern("--log-touch", "--log-keys")
+        add_screen(self.vela, log)
+        self.wait_log(log, lambda text: "keyboard-enter" in text, "focus before a keyboard is connected")
+        # Each invocation connects a new keyboard, sends its first key and disconnects.
+        for key, code in (("a", 30), ("b", 48)):
+            self.vela.input("key", key)
+            self.wait_log(log, lambda text: f"key {code} 1" in text, f"the first {key} in the focused window")
+        self.assertEqual(self.log(log).count("keyboard-enter"), 1)
+        self.assertEqual(self.vela.state()["focused"], window)
+
     def test_touchscreen_back_after_its_removal(self):
         # The app gets a new wl_touch when the capability comes back.
         window, log = self.pattern("--log-touch")

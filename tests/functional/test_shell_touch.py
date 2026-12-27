@@ -6,9 +6,9 @@
 import os
 import time
 
-from harness import TIME_SCALE
+from harness import TIME_SCALE, tool
 import test_shell
-from test_touch import BUTTON, device_point
+from test_touch import BUTTON, add_screen, device_point
 
 
 class TouchShell(test_shell.RealShell):
@@ -214,6 +214,28 @@ class TouchShell(test_shell.RealShell):
     def panel_on(self, name, output):
         self.vela.wait_for(lambda s: self.layer(s, name) and self.layer(s, name)["output"] == output
                            and s["focusedLayer"] == name, what=f"{name} focused on {output}")
+
+    def test_tapping_an_app_closes_panels_before_the_first_keyboard(self):
+        self.config("touchscreen-edge-top=quick-settings")
+        log = self.vela.next_client_log()
+        window = self.vela.open_focused(command=[tool("vela-pattern"), "--log-touch", "1500", "800"])
+        x, y, _, _ = self.vela.wait_still(window)
+        add_screen(self.vela, log)
+        self.vela.wait_for_log(".get_touch(")
+        for panel, edge in (("vela-start-menu", (0.5, 1)), ("vela-quick-settings", (0.5, 0)),
+                            ("vela-notification-center", (1, 0.5))):
+            with self.subTest(panel=panel):
+                self.edge(*edge)
+                self.panel_on(panel, "HEADLESS-1")
+                self.touch_at(x + 80, y + 110)
+                self.vela.wait_for(lambda s: s["focused"] == window and not self.mapped(s, panel),
+                                   what=f"{panel} dismissed by a tap on the window")
+        # The first keyboard connected later can still dismiss a panel.
+        self.edge(0.5, 1)
+        self.panel_on("vela-start-menu", "HEADLESS-1")
+        self.vela.input("key", "Escape")
+        self.vela.wait_for(lambda s: not self.mapped(s, "vela-start-menu"), what="Start closed by Escape")
+        self.check_desktop()
 
     def check_panel(self, name, key, x, y):
         self.vela.open_focused()

@@ -37,6 +37,7 @@
 #include <string.h>
 #include <wlr/config.h>
 #include <wlr/backend/wayland.h>
+#include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
@@ -475,11 +476,22 @@ void vela_input_update_capabilities(struct vela_input *input)
     // capability on a touch hotplug would also dismiss the focused panel.
     struct wlr_seat *seat = input->server->seat;
     uint32_t caps = WL_SEAT_CAPABILITY_POINTER | (seat->capabilities & WL_SEAT_CAPABILITY_KEYBOARD);
-    if (!wl_list_empty(&input->keyboards)) {
-        caps |= WL_SEAT_CAPABILITY_KEYBOARD;
-    }
     if (vela_touch_has_touchscreen(input->touch)) {
         caps |= WL_SEAT_CAPABILITY_TOUCH;
+        // Qt panels need wl_keyboard.leave when a tap moves focus. With
+        // no keyboard object wlroots would skip the initial enter for
+        // clients already focused when the touchscreen is plugged in.
+        if (wl_list_empty(&input->keyboards) && !input->focus_keyboard) {
+            static const struct wlr_keyboard_impl impl = { .name = "Vela focus" };
+            input->focus_keyboard = VELA_NEW(struct wlr_keyboard);
+            wlr_keyboard_init(input->focus_keyboard, &impl, impl.name);
+        }
+    }
+    if (wl_list_empty(&input->keyboards) && input->focus_keyboard) {
+        wlr_seat_set_keyboard(seat, input->focus_keyboard);
+    }
+    if (wlr_seat_get_keyboard(seat)) {
+        caps |= WL_SEAT_CAPABILITY_KEYBOARD;
     }
     wlr_seat_set_capabilities(seat, caps);
 }
@@ -1592,6 +1604,10 @@ void vela_input_destroy(struct vela_input *input)
     struct vela_keyboard *keyboard, *next_keyboard;
     wl_list_for_each_safe (keyboard, next_keyboard, &input->keyboards, link) {
         vela_keyboard_destroy(keyboard);
+    }
+    if (input->focus_keyboard) {
+        wlr_keyboard_finish(input->focus_keyboard);
+        free(input->focus_keyboard);
     }
     struct vela_pointer *pointer, *next_pointer;
     wl_list_for_each_safe (pointer, next_pointer, &input->pointers, link) {

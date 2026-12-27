@@ -168,6 +168,14 @@ arrive through `wlr_cursor` with the transform applied. The seat advertises
 `WL_SEAT_CAPABILITY_TOUCH` while at least one touch device exists. Tablets do
 not change the capabilities until step 3: the pen is a pointer.
 
+The first touchscreen also enables keyboard focus. Without a keyboard,
+Vela gives wlroots a keyboard object with no keymap or keys so a client
+that already has focus receives `wl_keyboard.enter` when it binds. Tapping
+an app then sends the previous panel `wl_keyboard.leave`, which lets Qt
+close Start, Quick Settings or Notification Center. A connected keyboard
+takes over without a focus change. The seat keeps this capability across
+unplug.
+
 `touchscreen=no` in `vela.conf` disables input from touchscreens and pens
 while keeping the devices detected (§5.10). A disabled or unmapped device
 cannot wake an idle screen. A mapped device can wake its display, which

@@ -698,6 +698,9 @@ void vela_keyboard_destroy(struct vela_keyboard *keyboard)
         && !wl_list_empty(&input->keyboards)) {
         struct vela_keyboard *next = wl_container_of(input->keyboards.next, next, link);
         wlr_seat_set_keyboard(seat, next->wlr);
+    } else if (seat && input->touch && wl_list_empty(&input->keyboards)) {
+        // A touch-only seat keeps sending focus to newly bound clients.
+        vela_input_update_capabilities(input);
     }
     free(keyboard->handled);
     free(keyboard);

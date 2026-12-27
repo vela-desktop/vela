@@ -77,6 +77,7 @@ struct vela_input {
     struct wl_list pointers; // vela_pointer.link
     struct wl_list lid_switches;
     struct wl_list keyboards; // vela_keyboard.link
+    struct wlr_keyboard *focus_keyboard; // no keys, for focus on a touch-only seat
     struct vela_touch *touch; // touchscreens and pens (touch.h)
 
     // From vela.conf.
@@ -208,8 +209,8 @@ void vela_input_set_cursor_name(struct vela_server *server, const char *name);
 const struct vela_cursor_config *vela_input_cursor(const struct vela_input *input);
 void vela_input_set_cursor_surface(struct vela_server *server, struct wlr_surface *surface, int32_t x, int32_t y);
 
-// The seat's capabilities as the devices are now: the pointer always, the
-// keyboard and touch while there are such devices.
+// The pointer always, touch while a touchscreen is present, and keyboard
+// focus from the first keyboard or touchscreen onwards.
 void vela_input_update_capabilities(struct vela_input *input);
 // Hides the cursor (a touch, the pen tip) until vela_input_show_cursor() (a
 // real mouse moved, the pen hovers).
