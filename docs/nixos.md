@@ -132,8 +132,9 @@ rest of the system. A flake that uses the package without the module needs
   `.name-wrapped` and starts it through a wrapper that sets variables. Vela
   recognizes its own programs by the path of their executable, and the apps it
   starts would inherit those variables. A `qt.conf` next to the programs tells Qt
-  where its plugins and QML modules are instead. The build starts Settings and
-  Files to check it.
+  where its plugins and QML modules are instead. The install check runs
+  Settings and Files on a private Xvfb display with Mesa's CPU Vulkan driver
+  and verifies both the executable paths and the Vulkan scene graphs.
 - [`packaging/nix/nested.nix`](../packaging/nix/nested.nix) runs the installed
   programs through `scripts/private-session.py`, like
   [`run-nested.sh`](development.md#run-vela-nested).

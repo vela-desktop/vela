@@ -345,6 +345,24 @@ if [ "$current" = 1 ] && [ "$force" = 0 ]; then
 fi
 echo ":: Vela Beta ${status}: $tag ($latestFull)"
 if [ "$check" = 1 ]; then exit 0; fi
+# Beta packages are x86-64-v3 binaries and this channel never compiles: on an
+# older CPU the installed session would refuse to start.
+# The CPU preflight: installed, or in the checkout this script runs from.
+CPU_CHECK=""
+for candidate in "$(dirname "$0")/../session/vela-cpu-check" \
+    /usr/lib/vela/vela-cpu-check /usr/libexec/vela/vela-cpu-check; do
+    if [ -f "$candidate" ]; then
+        CPU_CHECK="$candidate"
+        break
+    fi
+done
+[ -n "$CPU_CHECK" ] || fail missing-tool "vela-cpu-check is missing"
+cpu_status=0
+cpu_reason=$(sh "$CPU_CHECK" --level x86-64-v3 2>&1) || cpu_status=$?
+# 3, unreadable features, is left to the session's own check.
+if [ "$cpu_status" = 1 ]; then
+    fail unsupported "Beta packages don't run on this CPU, whose architecture is old and not supported: ${cpu_reason#vela-session: }. Vela can be compiled for it instead: $BASE/blob/main/docs/hardware.md#older-cpus"
+fi
 # Beta installs attested binaries, not a local build. Display the packaging
 # source from the exact release commit for transparency, without confusing it
 # with verification of the downloaded binary (which happens separately).
@@ -381,7 +399,8 @@ showBetaRecipeContent() {
 showBetaRecipe() {
     if [ -t 0 ] && [ -t 1 ] && command -v less >/dev/null 2>&1; then
         printf '\n%s\n' ":: Reviewing the package recipe (read-only). Scroll with arrows/PageUp/PageDown; press q to close and continue."
-        showBetaRecipeContent | LESS='' LESSSECURE=1 less -R -X -P 'Vela Update | arrows/PgUp/PgDn: scroll | q: close and continue'
+        # less treats colons as prompt syntax and truncates long prompts from the left.
+        showBetaRecipeContent | LESS='' LESSSECURE=1 less -R -X -P 'Scroll with arrows or PgUp/PgDn | [q] Close and continue'
         printf '%s\n' ":: Recipe preview closed; continuing update."
     else
         showBetaRecipeContent

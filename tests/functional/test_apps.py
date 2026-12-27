@@ -4,11 +4,15 @@
 """Settings and Files on a live Wayland session."""
 
 import os
+import re
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 from harness import BUILD, TIME_SCALE, PrivateBus, Session
+from test_session import child_compositor
 
 FILES = os.path.join(BUILD, "explorer", "vela-files")
 SETTINGS = os.path.join(BUILD, "settings", "vela-settings")
@@ -32,6 +36,142 @@ class Logout(unittest.TestCase):
                 # Qt may report a failed connection with a nonzero exit code.
                 self.assertGreaterEqual(client.wait(timeout=10 * TIME_SCALE), 0, client.args)
             self.assertEqual(vela.process.wait(timeout=15 * TIME_SCALE), 0)
+
+
+@unittest.skipUnless(os.path.exists(SETTINGS) and os.path.exists(FILES), "Desktop apps not built")
+class Vulkan(unittest.TestCase):
+    def test_apps_use_vulkan_even_with_a_different_qt_default(self):
+        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_FORCE_STDERR_LOGGING="1",
+                       QSG_RHI_BACKEND="opengl", QT_QUICK_BACKEND="software", PIPEWIRE_REMOTE="vela-nonexistent")
+            for command in ([FILES, env["HOME"]], [SETTINGS, "--page", "personalization"]):
+                with self.subTest(program=os.path.basename(command[0])):
+                    path = vela.next_client_log()
+                    vela.open_window(command=command, env=env, timeout=15)
+                    with open(path, encoding="utf-8", errors="replace") as log:
+                        self.assertIn(f"{os.path.basename(command[0])}: Qt Quick renders with Vulkan", log.read())
+
+
+@unittest.skipUnless(os.path.exists(SETTINGS) and os.path.exists(FILES), "Desktop apps not built")
+class DarkScreens(unittest.TestCase):
+    """With every screen off no surface gets a frame callback. A FIFO present
+    would wait for one, and the whole app with it (docs/development.md, "Debugging rendering")."""
+
+    def test_files_keeps_working_while_the_screens_are_off(self):
+        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            directory = os.path.join(vela.directory, "Changing")
+            os.makedirs(directory)
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland")
+            window = vela.open_window(command=[FILES, directory], env=env, timeout=15)
+            client = vela.clients[-1]
+            vela.wait_still(window)
+            vela.command(f"window {window} maximize")
+            vela.wait_still(window)
+            vela.command("test-power off")
+            # The listing changes and asks for frames nobody will show.
+            for i in range(20):
+                with open(os.path.join(directory, f"{i}.txt"), "w", encoding="utf-8"):
+                    pass
+                time.sleep(0.05)
+            vela.command(f"window {window} close")
+            self.assertEqual(client.wait(timeout=5 * TIME_SCALE), 0)
+
+
+class Recovery(unittest.TestCase):
+    """The same process and window after the compositor restarts.
+
+    A Vulkan swapchain left on the old display crashes the app, or leaves
+    a window that never draws again (docs/vulkan-device-loss.md)."""
+
+    def exercise(self, command, unplug=False, maximize=False, dialog=False):
+        with PrivateBus() as bus, Session(size="1920x1080@120", supervise=True,
+                                         env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_WAYLAND_RECONNECT="1", WAYLAND_DEBUG="client",
+                       PIPEWIRE_REMOTE="vela-nonexistent")
+            if dialog:
+                # The in-process Qt Quick fallback owns a second Vulkan window.
+                env["QT_NO_XDG_DESKTOP_PORTAL"] = "1"
+            path = vela.next_client_log()
+            if command[0] == FILES:
+                directory = os.path.join(vela.directory, "Before the restart")
+                os.makedirs(directory)
+                command = [FILES, directory]
+            first = vela.open_window(command=command, env=env, timeout=15)
+            client = vela.clients[-1]
+            normal = vela.wait_still(first)
+
+            def trace():
+                with open(path, encoding="utf-8", errors="replace") as log:
+                    return log.read()
+
+            # Losing an output on a healthy display keeps the window.
+            vela.command("test-output add 1920x1080")
+            vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
+            vela.command("test-output remove HEADLESS-2")
+            vela.wait_for(lambda s: len(s["outputs"]) == 1, what="the extra output gone")
+            self.assertTrue(vela.state().has(first))
+            if maximize:
+                vela.command(f"window {first} maximize")
+                vela.wait_for(lambda s: s.window(first)["maximized"], what="the maximized app")
+                vela.wait_still(first)
+            if dialog:
+                # Background > Choose a photo > Browse photos in a fresh profile.
+                x, y, width, _ = normal
+                with vela.input_session() as send:
+                    send("move", x + width - 104, y + 548, "sleep", 80, "click", "left")
+                    current = vela.wait_for(lambda s: len(s.windows) == 2 and s["focused"], what="the Qt file dialog")
+                    vela.wait_still(current["focused"])
+            if unplug:
+                # QtWayland then has only a placeholder screen to remove.
+                mark = len(trace())
+                vela.command("test-output remove HEADLESS-1")
+                vela.wait_for(lambda s: not s["outputs"], what="no remaining outputs")
+                vela.wait_for(lambda _: ".global_remove(" in trace()[mark:], read_state=False,
+                              what="the last output removed in the app")
+
+            mark = len(trace())
+            child = child_compositor(vela.process.pid)
+            self.assertIsNotNone(child)
+            self.assertGreater(child, 1)
+            os.kill(child, signal.SIGKILL)  # only this disposable supervisor's child
+            vela.wait_for_log("vela-supervise: restarting it")
+
+            def back(state):
+                self.assertIsNone(client.poll(), trace()[-1800:])
+                return len(state.windows) == 1
+
+            window = vela.wait_for(back, timeout=15, reconnect=True, what="the same app after recovery").windows[0]
+
+            def buffers():
+                after = trace()[mark:].rsplit("Attempting wayland reconnect", 1)[-1]
+                return len(re.findall(r"wl_surface[#@]\d+\.attach\(wl_buffer", after))
+
+            vela.wait_for(lambda _: buffers(), read_state=False, what="a buffer on the new display")
+            self.assertEqual(window["maximized"], maximize)
+            if command[0] == FILES:
+                self.assertIn("Before the restart", window["title"])
+            else:
+                vela.wait_for(lambda _: ".get_background_effect(" in trace()[mark:], read_state=False,
+                              what="the background effect on the new display")
+            # Still drawing: hover changes the navigation pane.
+            x, y, _, height = vela.wait_still(window["id"])
+            drawn = buffers()
+            vela.input("move", x + 60, y + height // 2, "sleep", 200, "move", x + 60, y + 200, "sleep", 200)
+            vela.wait_for(lambda _: buffers() > drawn, read_state=False, what="a new frame after input")
+            vela.close_window(window["id"])
+            self.assertEqual(client.wait(timeout=10 * TIME_SCALE), 0)
+
+    def test_files(self):
+        self.exercise([FILES])
+
+    def test_files_without_screens(self):
+        self.exercise([FILES], unplug=True)
+
+    def test_settings_maximized(self):
+        self.exercise([SETTINGS, "--page", "display"], maximize=True)
+
+    def test_settings_file_dialog(self):
+        self.exercise([SETTINGS, "--page", "background"], dialog=True)
 
 
 @unittest.skipUnless(os.path.exists(RECORDER), "Settings tests not built (VELA_BUILD_SHELL=OFF)")

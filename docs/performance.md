@@ -128,7 +128,8 @@ cmake --build build-cpu-v3 --parallel
 cmake --build build-cpu-znver5 --parallel
 ```
 
-The generic target is **measurement-only and unsupported for normal use**.
+The generic target is for measurements and for local builds on
+[older CPUs](hardware.md#older-cpus), which are not supported.
 The `znver5` target requires a supporting compiler (for example GCC 14 or
 newer) **and** a Zen 5 CPU; CMake validates compiler acceptance, not whether
 the machine running the resulting executable supports its instruction set.
@@ -138,7 +139,8 @@ On Arch local package builds, set
 only on `makepkg.conf` CFLAGS: Vela deliberately applies its CPU target last.
 `vela-update` passes the same variable to the local Experimental build on
 Arch, Fedora and Ubuntu (`VELA_CPU_TARGET=znver5 vela-update`); unset or
-empty means `x86-64-v3`.
+empty means `x86-64-v3`, or a lower level on a CPU without it, after a
+[confirmation](updates.md#cpus-below-x86-64-v3).
 
 Measure the `vela-scene-diff-bench` executable **from each build directory**
 (method in [scene-diff-benchmark.md](scene-diff-benchmark.md)); a microbenchmark

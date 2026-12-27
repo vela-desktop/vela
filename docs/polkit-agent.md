@@ -151,6 +151,11 @@ identities, cancellable)`:
   - Cancelled while waiting: it is just removed from the queue.
 - **The prompt crashes or closes its pipe:** this counts as "No" for the
   current request. A crashing UI never leaves polkitd waiting.
+- **The compositor restarts:** the agent ends with it, so the prompt doesn't
+  reconnect to the new one as Vela's apps do
+  ([Qt Quick windows across a restart](vulkan-device-loss.md#qt-quick-windows-across-a-restart)).
+  It exits when its Wayland connection breaks and the request counts as "No".
+  The new compositor starts a new agent, and the program has to ask again.
 - A request withdrawn by polkit completes with `G_IO_ERROR_CANCELLED` (GTask
   does that for a cancelled `GCancellable`); polkitd doesn't look at the
   answer to a request it withdrew.
@@ -230,14 +235,15 @@ is on screen.
     created on the wrong guess disappears within a frame or two, while it is
     still almost transparent.
   - If that output goes (unplugged, disabled in Settings or by closing the
-    lid, or a monitor that disconnects when it turns off), the same dialog shows again on an output that is left, or on
-    the first one to come back. The request stays open and what was typed
-    stays in the field.
+    lid, or a monitor that disconnects when it turns off), the same dialog
+    shows again on an output that is left, or on the first one to come back.
+    The request stays open and what was typed stays in the field.
     Until it is back the keyboard goes to nobody and the shortcuts stay off
     (`vela_focus_modal_hold`): the keys of a password must not reach the window
-    underneath. What is typed meanwhile is lost. The keyboard returns to the
-    windows if the prompt ends, or if it has had an output for 2 seconds and
-    didn't show the dialog. While there is no output there is no limit.
+    underneath. What is typed meanwhile is lost. An overlay that opens
+    meanwhile gets the keyboard only after the dialog. The keyboard returns to
+    the windows if the prompt ends, or if it has had an output for 2 seconds
+    and didn't show the dialog. While there is no output there is no limit.
 - **Animation.** The veils fade in, and the dialog fades in and grows
   slightly, using the shell's curves and durations. Both fade out on `done`,
   `cancel` or "No", and the process exits only once the fade is over.
@@ -432,7 +438,8 @@ None of them uses polkitd or PAM.
   Alt+Tab) and back on afterwards, a keyboard Move ended by the dialog and
   refused under it, dialog under the pointer and veils on the other outputs,
   the dialog's output unplugged or disabled with another one left, or unplugged
-  with none, and no window getting keys until it is back.
+  with none, and no window getting keys until it is back, Vulkan whatever Qt's
+  default is, and a clean exit without an answer when the compositor crashes.
 - **Whole agent (functional, `test_polkit.py`).** The compositor starts the
   real `vela-polkit-agent` (`VELA_POLKIT_AGENT`), which registers with
   `fake_polkitd.py` on a private bus given as `DBUS_SYSTEM_BUS_ADDRESS`.
@@ -443,7 +450,8 @@ None of them uses polkitd or PAM.
   dialog counting as "No" with the agent going on, two requests queued,
   restarted after a crash, not restarted when another agent owns the
   session, registered again (once, by the same process) when polkitd
-  restarts, test mode refused against an authority that isn't the fake.
+  restarts, a request open while the compositor crashes and the next one after
+  it, test mode refused against an authority that isn't the fake.
 - The whole agent also ran under AddressSanitizer and UBSan through the
   functional tests: no reports.
 - **By hand, by the user** (with the correct password only):

@@ -149,7 +149,7 @@ To set an option when configuring a build, use `-DNAME=VALUE` (for example,
 | `VELA_BUILD_REPORT` | `ON` | Install the standalone diagnostic reporter; requires Python 3.13 or newer. |
 | `VELA_REPORT_GUI` | Same as `VELA_BUILD_SHELL` | Build the ordinary Qt Widgets reporting window, also usable in other desktops. |
 | `VELA_WLROOTS` | `wlroots-0.20` | pkg-config name used for wlroots. Only wlroots 0.20 is supported. |
-| `VELA_CPU_TARGET` | `x86-64-v3` | x86-64 ISA/codegen baseline; optional local override such as `native` or `znver5` for single-machine builds. The installed `vela-session` performs a v3 CPU preflight before launching the compositor. |
+| `VELA_CPU_TARGET` | `x86-64-v3` | x86-64 ISA/codegen baseline; optional local override such as `native` or `znver5` for single-machine builds. `x86-64-v2` and `x86-64` build for [older CPUs](hardware.md#older-cpus), which are not supported. The installed `vela-session` checks the CPU for the level of the build before launching the compositor. |
 
 For example:
 
@@ -791,6 +791,34 @@ Every control and piece takes the theme's `controls-variant`: under `expressive`
 A control goes into `Vela.Controls` only when two programs use it; otherwise it stays with its program, built on Templates and `Fill`: Files' `ToolButton`, the shell's `CheckBox` and `MenuTextBox` (a `TextBox` with the right-click menu of `TextMenu`), Settings' `RadioButton` and `Flyout`. Every shell panel is a `PanelMotion` holding its `Shadow` and its panel, in a window that leaves the shadow's `reach` around it; the shell's `ShadowRoom` makes a press in that room a press outside. A state color (hover, press, checked, selected) belongs to a `Fill`, and every duration is a `Theme` token: `scripts/check-qml-motion.py` (ctest `qml-motion`) fails on what doesn't, and a line that differs on purpose says why with a `// motion:` comment. A recycled delegate (`reuseItems`) sets its `Fill`'s `animated` to false when pooled and back to true when reused. The pieces are tested with Qt Quick Test (`common/tests`, ctest `controls` and `controls-no-effects`); the programs' own controls with the same runner (`shell/tests`, `settings/tests`) and Files' views with their own (`explorer/tests`, ctest `files-views`). Each suite's `tests/expressive/` folder holds the expressive look's tests, run under an expressive test theme by the `*-expressive` entries ([testing](testing.md)).
 
 ## Debugging rendering
+
+The shell, Files, Settings and the polkit prompt call
+`vela::rendering::selectVulkan()` after creating the application and before
+constructing a window. On scene graph initialization `requireVulkan()` checks
+the actual renderer on the render thread. Look for
+`vela-files: Qt Quick renders with Vulkan` in the client log. The choice is
+local to the process. A desktop style, a Qt environment override or a different
+default on another desktop must never silently select software rendering. The
+Qt Quick unit tests run in separate offscreen processes. The lock screen and
+the problem reporter draw on the CPU.
+
+`selectVulkan()` also asks for a swap interval of 0, which Qt turns into mailbox
+presentation. A covered surface, or one on a dark output, gets no frame
+callbacks, and a FIFO present waits for one: with the screens off, a change in
+the open folder stopped a maximized Files until they were back, and unplugging
+a monitor while its veil faded in stopped the prompt for good. Rendering still follows the display. On an RX 9070 XT (Mesa 26.3.3)
+scrolling Files kept 60, 144 and 240 frames per second; frames later than one
+and a half periods went from none to 1.0% at 144 Hz and 1.5% at 240 Hz.
+
+Every program is linked with `--as-needed`, because Qt's CMake targets put
+OpenGL on the link line of whatever uses them. The `*-qt-imports` tests fail if
+one of Vela's Qt programs needs an OpenGL library directly. Qt can still load
+one for itself, so its presence in `ldd` doesn't identify the renderer: the log
+line above does.
+
+Files and Settings also call `vela::controls::recoverAfterReconnect()` before
+showing their window, to survive a
+[compositor restart](vulkan-device-loss.md#qt-quick-windows-across-a-restart).
 
 `SIGUSR1` forces a full redraw for damage-tracking diagnostics. The real
 compositor is named `vela-compositor`; its session supervisor is named
