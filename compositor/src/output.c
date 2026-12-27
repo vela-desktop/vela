@@ -716,7 +716,13 @@ void vela_output_set_powered(struct vela_output *output, bool on)
 static void on_frame_event(struct vela_output *output);
 static void on_frame(struct vela_output *output);
 static void arm_virtual_vblank(struct vela_output *output);
-static void collect_costs(struct vela_output *output);
+struct presentation {
+    uint32_t seq;
+    int64_t when;
+    int64_t refresh;
+};
+
+static void collect_costs(struct vela_output *output, const struct presentation *present);
 
 static void handle_idle_frame(void *data)
 {
@@ -762,9 +768,12 @@ static void handle_present(struct wl_listener *listener, void *data)
     const struct wlr_output_event_present *event = data;
     vela_sleep_presented(output, event->commit_seq, event->presented);
     if (event->presented) {
-        vela_frame_clock_presented(&output->clock, event->commit_seq, vela_timespec_ns(&event->when), event->refresh);
+        const struct presentation present = { event->commit_seq, vela_timespec_ns(&event->when), event->refresh };
+        collect_costs(output, &present);
+    } else {
+        vela_frame_clock_reset_reduction(&output->clock);
+        collect_costs(output, NULL);
     }
-    collect_costs(output);
 }
 
 static void arm_latch(struct vela_output *output, int64_t when)
@@ -792,7 +801,7 @@ static void on_frame_event(struct vela_output *output)
         || (!output->frame_requested && !output->animation_requested && !output->wlr->needs_frame)) {
         return; // already planned, or nothing to do
     }
-    collect_costs(output);
+    collect_costs(output, NULL);
     // Tearing (a fullscreen game asking for it), or VRR with a game in direct
     // scanout: its frame goes on screen as soon as it arrives, not at the best
     // moment before a vblank that with VRR isn't fixed.
@@ -846,7 +855,7 @@ static bool vrr_state(struct vela_output *output, struct wlr_output_state *state
     return true;
 }
 
-static void log_stats(struct vela_output *output, int64_t now)
+static void log_stats(struct vela_output *output, int64_t now, int64_t margin)
 {
     // VELA_STATS=1: statistics even without the verbose log.
     bool requested = vela_env_flag("VELA_STATS");
@@ -858,7 +867,7 @@ static void log_stats(struct vela_output *output, int64_t now)
         "%s: %.2f fps (period %.3f ms, latency %d vblank); cost %.3f ms + margin %.3f ms; "
         "draw to light %.3f ms; prediction error mean %.3f ms, max %.3f ms; missed vblanks %d",
         output->wlr->name, stats.fps, vela_frame_clock_period(&output->clock) / 1e6, output->clock.latency_frames,
-        stats.cost_ms, stats.margin_ms, stats.latency_ms, stats.error_mean_ms, stats.error_max_ms, stats.missed);
+        stats.cost_ms, margin / 1e6, stats.latency_ms, stats.error_mean_ms, stats.error_max_ms, stats.missed);
     if (requested && output->breakdown_count > 0) {
         const double n = output->breakdown_count;
         const double *sum = output->breakdown_sum;
@@ -913,6 +922,9 @@ static void on_frame(struct vela_output *output)
     bool rendered = vela_output_frame_render(output->frame, area.x, area.y, vrr_change ? &vrr : NULL);
     wlr_output_state_finish(&vrr);
     output->drawing = false;
+    if (!rendered && output->frame->commit_failed) {
+        vela_frame_clock_reset_reduction(&output->clock);
+    }
     output->empty_until = rendered ? 0 : plan.deadline;
     if (!rendered && (output->frame_requested || output->animation_requested)) {
         request_frame(output); // nothing delivered: no vblank will ask
@@ -939,7 +951,13 @@ static void on_frame(struct vela_output *output)
         }
         const struct vela_frame_delivered *delivered = &output->frame->delivered;
         struct vela_delivery delivery = {
-            output->wlr->commit_seq, plan.start, now, vela_now_ns(), delivered->point, delivered->timing_slot,
+            output->wlr->commit_seq,
+            plan.start,
+            now,
+            vela_now_ns(),
+            delivered->point,
+            delivered->timing_slot,
+            plan.reference_budget,
         };
         vela_frame_clock_committed(&output->clock, output->wlr->commit_seq, plan.start, plan.present);
         if (output->delivery_count == VELA_OUTPUT_DELIVERIES) {
@@ -962,24 +980,25 @@ static void on_frame(struct vela_output *output)
         clock_gettime(CLOCK_MONOTONIC, &when);
         vela_output_frame_send_frame_done(output->frame, &when);
     }
-    log_stats(output, now);
+    log_stats(output, now, plan.margin);
 }
 
 // When the frame was ready: commit done and GPU finished. false if not known
 // yet.
-static bool ready_time(struct vela_output *output, const struct vela_delivery *delivery, int64_t *when)
+static bool ready_time(
+    struct vela_output *output, const struct vela_delivery *delivery, int64_t *when, struct vela_gpu_timing *timing)
 {
+    timing->absolute = false;
     if (delivery->point == 0) {
         *when = delivery->committed_at;
         return true;
     }
     struct vela_renderer *renderer = output->server->renderer;
-    struct vela_gpu_timing timing;
-    if (vela_renderer_read_timing(renderer, delivery->timing_slot, delivery->point, &timing)) {
+    if (vela_renderer_read_timing(renderer, delivery->timing_slot, delivery->point, timing)) {
         // Without calibrated timestamps only how long the GPU worked is known:
         // it's assumed to have started at the commit.
-        *when = timing.absolute ? (delivery->committed_at > timing.end_ns ? delivery->committed_at : timing.end_ns)
-                                : delivery->committed_at + timing.end_ns;
+        *when = timing->absolute ? (delivery->committed_at > timing->end_ns ? delivery->committed_at : timing->end_ns)
+                                 : delivery->committed_at + timing->end_ns;
         return true;
     }
     if (delivery->point <= vela_renderer_completed(renderer)) {
@@ -998,21 +1017,29 @@ static void breakdown_add(struct vela_output *output, int i, double ms)
 }
 
 // The cost of frames already delivered, as soon as the GPU has finished them.
-static void collect_costs(struct vela_output *output)
+static void collect_costs(struct vela_output *output, const struct presentation *present)
 {
+    int64_t costs[VELA_OUTPUT_DELIVERIES];
+    int count = 0;
     int64_t now = vela_now_ns();
+    int64_t slack = 0;
     int kept = 0;
     for (int i = 0; i < output->delivery_count; ++i) {
         const struct vela_delivery *delivery = &output->deliveries[i];
         int64_t ready = 0;
-        if (ready_time(output, delivery, &ready)) {
-            vela_frame_clock_add_cost(&output->clock, now, ready - delivery->start);
+        struct vela_gpu_timing timing;
+        if (ready_time(output, delivery, &ready, &timing)) {
+            int64_t cost = ready - delivery->start;
+            costs[count++] = cost;
+            // Compare with this delivery's unreduced budget so the clock
+            // doesn't chase its own adjustments. Estimates only inform cost.
+            if (present && delivery->seq == present->seq && delivery->reference_budget > 0 && timing.absolute
+                && timing.start_ns >= delivery->start && timing.end_ns >= timing.start_ns) {
+                slack = delivery->reference_budget - cost;
+            }
             breakdown_add(output, 0, (double)(delivery->woke_at - delivery->start) / 1e6);
             breakdown_add(output, 1, (double)(delivery->committed_at - delivery->woke_at) / 1e6);
-            struct vela_gpu_timing timing;
-            if (delivery->point
-                && vela_renderer_read_timing(output->server->renderer, delivery->timing_slot, delivery->point, &timing)
-                && timing.absolute) {
+            if (timing.absolute) {
                 breakdown_add(output, 2, (double)(timing.start_ns - delivery->committed_at) / 1e6);
                 breakdown_add(output, 3, (double)(timing.end_ns - timing.start_ns) / 1e6);
             }
@@ -1025,6 +1052,14 @@ static void collect_costs(struct vela_output *output)
         output->deliveries[kept++] = *delivery;
     }
     output->delivery_count = kept;
+    // Classify a miss with the previous cost history. Including the
+    // overrun itself can make a slow frame look like backend latency.
+    if (present) {
+        vela_frame_clock_presented(&output->clock, present->seq, present->when, present->refresh, slack);
+    }
+    for (int i = 0; i < count; ++i) {
+        vela_frame_clock_add_cost(&output->clock, now, costs[i]);
+    }
 }
 
 // ------------------------------------------------------------ virtual vblank --
@@ -1097,7 +1132,8 @@ static int handle_virtual_vblank(int fd, uint32_t mask, void *data)
         // and GPU finished. If it isn't yet, the previous one stays on screen
         // and we try again at the next beat (missed vblank).
         int64_t ready = 0;
-        if (!ready_time(output, &output->awaiting, &ready)) {
+        struct vela_gpu_timing timing;
+        if (!ready_time(output, &output->awaiting, &ready, &timing)) {
             arm_virtual_vblank(output);
             return 0;
         }
@@ -1108,9 +1144,9 @@ static int handle_virtual_vblank(int fd, uint32_t mask, void *data)
             arm_virtual_vblank(output);
             return 0;
         }
-        vela_frame_clock_presented(&output->clock, output->awaiting.seq, shown_at, period);
+        const struct presentation present = { output->awaiting.seq, shown_at, period };
+        collect_costs(output, &present);
         output->awaiting_present = false;
-        collect_costs(output);
     }
     // Like DRM's "frame" event at the vblank after a delivery.
     on_frame_event(output);

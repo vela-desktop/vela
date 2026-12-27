@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- On displays that consistently finish frames on time, Vela can pick up
+  input up to a quarter of a millisecond later for the same refresh.
+  After a pause or a late frame it returns to the full safety margin.
+
 - Vela keeps a window's title within reach after a move, a restore or a
   monitor change. It also brings back Wine and Proton games that disappear
   when leaving fullscreen because their saved position is off screen.
