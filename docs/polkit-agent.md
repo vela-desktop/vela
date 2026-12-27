@@ -252,10 +252,11 @@ is on screen.
       back. Every change starts the 2 seconds again, also with an output there
       all along. While there is no output there is no limit.
     - An overlay that opens meanwhile and asks for the keyboard gets it after
-      the dialog. A panel that had it before the dialog gets it back once that
-      overlay closes, before or after the dialog's return.
+      the dialog; of several, only the last. A panel that had the keyboard
+      before the dialog gets it back after both.
     - If the 2 seconds pass, that overlay gets the keyboard without the dialog.
-      The dialog still takes it if it comes back later.
+      The dialog still takes it if it comes back later, and then the panel from
+      before is forgotten.
 - **Animation.** The veils fade in, and the dialog fades in and grows
   slightly, using the shell's curves and durations. Both fade out on `done`,
   `cancel` or "No", and the process exits only once the fade is over.

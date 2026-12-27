@@ -477,16 +477,17 @@ void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *lay
     }
     // Before that not even another client's overlay: the keys are for the
     // dialog. One that asks for them gets them afterwards, before the panel
-    // the dialog took them from: it can close first.
+    // the dialog took them from: it can close first. A modal one doesn't need
+    // the place, vela_focus_refocus finds it.
+    struct vela_layer_surface *modal = vela_focus_modal_layer(server);
     if (vela_focus_modal_held(server)) {
-        if (layer->wlr->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
+        if (layer != modal && layer->wlr->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
             server->deferred_layer = layer;
         }
         return;
     }
     // A panel opening while the polkit dialog waits doesn't take its
     // keyboard (another "overlay" surface does: shown last, it is on top).
-    struct vela_layer_surface *modal = vela_focus_modal_layer(server);
     if (modal && modal != layer && layer->wlr->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
         return;
     }
@@ -510,8 +511,8 @@ void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *lay
         server->previous_layer = server->focused_layer;
     }
     server->focused_layer = layer;
-    if (server->deferred_layer == layer) {
-        server->deferred_layer = NULL;
+    if (layer != modal) {
+        server->deferred_layer = NULL; // it, or one shown after it
     }
     // The real shell surface is now mapped: its normal layer/focus policy
     // owns the taskbar, with no speculative deadline.

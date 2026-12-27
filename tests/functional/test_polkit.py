@@ -642,7 +642,24 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
         self.lose_the_dialog(spare=True)
         self.open_panel("overlay", "--overlay")
         self.assertIsNone(self.vela.state()["focusedLayer"])
+        self.renew()
         self.keyboard_after_the_dialog("overlay")
+
+    def test_the_overlay_waiting_does_not_pass_a_newer_one(self):
+        self.lose_the_dialog(spare=True)
+        self.open_panel("overlay", "--overlay")
+        self.renew()
+        self.resume()
+        self.vela.wait_for(dialog_shown, what="the dialog back")
+        self.open_panel("newer", "--overlay")
+        self.vela.wait_for(lambda s: s["focusedLayer"] == "newer", what="the newer overlay with the keyboard")
+        self.prompt.send("done")
+        self.assertEqual(self.prompt.wait_exit(), 0)
+        panel = self.open_panel("start")
+        self.vela.wait_for(lambda s: s["focusedLayer"] == "start", what="the panel with the keyboard")
+        self.close_panel(panel, "start")
+        self.vela.wait_for(lambda s: s["focusedLayer"] is not None, what="an overlay with the keyboard")
+        self.assertEqual(self.vela.state()["focusedLayer"], "newer")
 
     def test_an_overlay_gets_the_keyboard_if_the_dialog_does_not_return(self):
         self.lose_the_dialog(spare=True)
@@ -662,12 +679,14 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
         overlay = self.open_panel("overlay", "--overlay")
         self.assertIsNone(self.vela.state()["focusedLayer"])
         self.close_panel(overlay, "overlay")
+        self.renew()
         self.keyboard_after_the_dialog("start")
 
     def test_the_panel_gets_the_keyboard_after_the_overlay(self):
         self.lose_the_dialog_over_a_panel()
         self.renew()
         overlay = self.open_panel("overlay", "--overlay")
+        self.renew()
         self.keyboard_after_the_dialog("overlay")
         self.close_panel(overlay, "overlay")
         self.vela.wait_for(lambda s: s["focusedLayer"] == "start", what="the panel with the keyboard again")
