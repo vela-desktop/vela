@@ -5,6 +5,9 @@
 #include "processenvironment.h"
 
 #include <QCoreApplication>
+#include <QGuiApplication>
+#include <QLibraryInfo>
+#include <QPlatformSurfaceEvent>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 #include <QSurfaceFormat>
@@ -15,6 +18,37 @@ namespace {
 
 std::once_flag textOnce;
 std::once_flag antialiasingOnce;
+
+#if QT_VERSION < QT_VERSION_CHECK(6, 9, 0)
+// QtWayland 6.7 and 6.8 reset the platform surface inside hide(), before
+// QWindow sends SurfaceAboutToBeDestroyed. Send it at the visible change
+// so Qt Quick releases its swapchain before Mesa retires the event queue.
+// Watch each showing, including Qt's own dialogs and shell layer windows.
+class WaylandSurfaceFilter final : public QObject {
+public:
+    using QObject::QObject;
+
+    bool eventFilter(QObject* object, QEvent* event) override
+    {
+        if (event->type() != QEvent::Show) {
+            return false;
+        }
+        auto* window = qobject_cast<QQuickWindow*>(object);
+        if (window && window->surfaceType() == QSurface::VulkanSurface) {
+            connect(
+                window, &QWindow::visibleChanged, window,
+                [window](bool visible) {
+                    if (!visible && window->handle()) {
+                        QPlatformSurfaceEvent retiring(QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed);
+                        QCoreApplication::sendEvent(window, &retiring);
+                    }
+                },
+                Qt::SingleShotConnection);
+        }
+        return false;
+    }
+};
+#endif
 
 } // namespace
 
@@ -63,6 +97,12 @@ void selectVulkan()
     QSurfaceFormat format = QSurfaceFormat::defaultFormat();
     format.setSwapInterval(0);
     QSurfaceFormat::setDefaultFormat(format);
+#if QT_VERSION < QT_VERSION_CHECK(6, 9, 0)
+    if (QLibraryInfo::version() < QVersionNumber(6, 9)
+        && QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))) {
+        qGuiApp->installEventFilter(new WaylandSurfaceFilter(qGuiApp));
+    }
+#endif
 }
 
 void requireVulkan(QQuickWindow* window)

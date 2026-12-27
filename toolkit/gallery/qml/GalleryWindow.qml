@@ -5,6 +5,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Vela.Controls
+import Vela.Gallery
 
 AppWindow {
     id: win
@@ -187,7 +188,10 @@ AppWindow {
                     icon.name: win.sourceShown ? "view-preview" : "text-x-script"
                     text: win.compact ? "" : tooltip
                     tooltip: win.sourceShown ? qsTr("Example") : qsTr("Source")
-                    onClicked: win.sourceShown = !win.sourceShown
+                    onClicked: {
+                        win.sourceShown = !win.sourceShown
+                        if (!win.sourceShown) win.focusExample()
+                    }
                 }
                 ToolButton {
                     objectName: "reset"

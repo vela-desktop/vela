@@ -221,6 +221,54 @@ private slots:
         QCOMPARE(lost.size(), 2);
     }
 
+    void transientSurface()
+    {
+        // Qt Quick dialogs and shell panels can create a second window
+        // outside Application::loadWindow. Its platform surface has the
+        // same Vulkan lifetime, even without a registered toolkit root.
+        QQuickWindow parent;
+        parent.resize(440, 320);
+        Presentation first(&parent);
+        parent.show();
+        QTRY_VERIFY(parent.isExposed() && first.swapped);
+        QQuickWindow dialog;
+        dialog.setTransientParent(&parent);
+        dialog.resize(260, 140);
+        for (int i = 0; i < 3; ++i) {
+            Presentation frame(&dialog);
+            dialog.show();
+            QTRY_VERIFY(dialog.isExposed() && frame.swapped);
+            QCOMPARE(dialog.surfaceType(), QSurface::VulkanSurface);
+            if (i == 0) {
+                dialog.hide();
+            } else {
+                if (i == 1) {
+                    // A veto must leave this surface alive until a later
+                    // accepted close retires the swapchain.
+                    class Veto final : public QObject {
+                        bool eventFilter(QObject*, QEvent* event) override
+                        {
+                            if (event->type() != QEvent::Close) {
+                                return false;
+                            }
+                            event->ignore();
+                            return true;
+                        }
+                    } veto;
+                    dialog.installEventFilter(&veto);
+                    QVERIFY(!dialog.close());
+                    QVERIFY(dialog.isExposed());
+                    Presentation again(&dialog);
+                    dialog.update();
+                    QTRY_VERIFY(again.swapped);
+                    dialog.removeEventFilter(&veto);
+                }
+                QVERIFY(dialog.close());
+            }
+        }
+        QVERIFY(parent.close());
+    }
+
     void discovery()
     {
         // This case runs under Vela through test_apps. Other cases only

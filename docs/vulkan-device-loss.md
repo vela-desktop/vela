@@ -70,6 +70,16 @@ surviving visible roots with the active one last. An ordinary monitor
 removal keeps the platform windows. A hidden window can remain a live
 document, so discard the document only on an accepted close.
 
+QtWayland 6.7 and 6.8 can release the surface during hide before
+Qt Quick has retired its swapchain. On Mesa this could abort even a
+normal close. On those versions [the rendering policy](../common/src/renderingpolicy.cpp)
+sends the platform surface retirement event at the start of the hide.
+It covers secondary Qt Quick windows as well as application roots.
+A refused close keeps the surface. Qt 6.9 and newer use their normal
+event order. The [window test](../common/tests/windows_test.cpp) checks
+a fresh frame after hide and show, a refused close and reopening after
+an accepted close. Run it under Vela through `test_apps.WindowEffects`.
+
 A transient in-process Qt file dialog owns a second Vulkan surface.
 Cancel it through its normal close path before destroying the parent.
 Restoring only its platform window can leave an unresponsive dialog.

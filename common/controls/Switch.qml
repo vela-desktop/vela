@@ -12,6 +12,7 @@ import QtQuick.Templates as T
 // off, where it jumps.
 T.Switch {
     id: control
+    Accessible.onToggleAction: requestToggle()
     property string styleVariant: Theme.controlsVariant
     readonly property bool expressive: styleVariant === "expressive"
     property bool showLabel: !expressive

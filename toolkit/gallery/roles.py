@@ -49,7 +49,7 @@ def units(kind, name, binding):
     if bounds:
         return f"{bounds[1]}–{bounds[2]} logical px"
     if kind == "int":
-        if name in {"fast", "normal", "slow", "long", "attentionPulseInterval"}:
+        if name in {"fast", "normal", "slow", "longDuration", "attentionPulseInterval"}:
             return "ms, base × policy" if name != "attentionPulseInterval" else "ms, fixed"
         if name.startswith("weight"):
             return "Qt font weight"

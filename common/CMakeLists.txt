@@ -217,6 +217,11 @@ set(CONTROLS_QML_FILES
     controls/NavigationRow.qml
     controls/NavigationShortcuts.qml
     controls/WheelScroll.qml)
+# RectangularShadow joined QtQuick.Effects in Qt 6.9. On older Qt,
+# supply the same subset used by Shadow and the authentication dialog.
+if(Qt6_VERSION VERSION_LESS 6.9)
+    list(APPEND CONTROLS_QML_FILES controls/compat/RectangularShadow.qml)
+endif()
 foreach(file IN LISTS CONTROLS_QML_FILES)
     get_filename_component(name ${file} NAME)
     set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS ${name})

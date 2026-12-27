@@ -353,7 +353,7 @@ AppWindow {
             ParallelAnimation {
                 id: enter
                 NumberAnimation { target: pageLoader.item; property: "opacity"; to: 1; duration: Theme.normal }
-                Eased { target: slide; property: "y"; to: 0; duration: Theme.long }
+                Eased { target: slide; property: "y"; to: 0; duration: Theme.longDuration }
             }
         }
 

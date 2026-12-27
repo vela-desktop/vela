@@ -370,6 +370,14 @@ class WindowEffects(unittest.TestCase):
             self.assertEqual(result.stderr.count(".watch_toplevel("), 2)
             self.assertEqual(result.stderr.count(".get_background_effect("), 4)
 
+    def test_transient_window_reopens_with_vulkan(self):
+        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland")
+            result = subprocess.run([WINDOWS, "transientSurface"], env=env, timeout=40 * TIME_SCALE,
+                                    capture_output=True, encoding="utf-8", errors="replace")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr[-3500:])
+            self.assertNotRegex(result.stderr, r"queue .* destroyed while proxies still attached")
+
     def test_multiple_toplevels_revoke_and_restore_blur(self):
         with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
             env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", WAYLAND_DEBUG="client")

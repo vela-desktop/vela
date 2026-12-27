@@ -88,11 +88,11 @@ Item {
         objectName: "indicator"
         readonly property bool expressive: Theme.expressive
         readonly property real thick: expressive ? 4 : 3
-        readonly property real long: root.active ? (expressive ? 24 : 16) : root.running ? (expressive ? 8 : 6) : 0
+        readonly property real lengthAlong: root.active ? (expressive ? 24 : 16) : root.running ? (expressive ? 8 : 6) : 0
         x: root.edge === "left" ? 2 : root.edge === "right" ? parent.width - width - 2 : Math.round((parent.width - width) / 2)
         y: root.edge === "top" ? 2 : root.edge === "bottom" ? parent.height - height - 2 : Math.round((parent.height - height) / 2)
-        width: root.vertical ? thick : long
-        height: root.vertical ? long : thick
+        width: root.vertical ? thick : lengthAlong
+        height: root.vertical ? lengthAlong : thick
         radius: (root.vertical ? width : height) / 2
         color: root.active ? (expressive ? Theme.primary : Theme.accent) : (expressive ? Theme.outline : Theme.textSecondary)
         opacity: root.progressValue < 0 && (root.active || root.running) ? 1 : 0

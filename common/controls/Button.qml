@@ -13,6 +13,7 @@ import QtQuick.Templates as T
 // activates it too, like Space.
 T.Button {
     id: control
+    Accessible.name: text
     property bool accent: false
     property bool subtle: false
     property alias usable: control.enabled

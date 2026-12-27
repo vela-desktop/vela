@@ -8,6 +8,14 @@ For renderer design and frame scheduling, see [renderer.md](renderer.md). For th
 
 Vela requires CMake 3.22 or newer, Ninja, a C17 and C++20 compiler, wlroots 0.20, Qt 6.7 or newer with its Linguist tools, LayerShellQt, Vulkan headers and loader, `glslc`, GBM, libdrm, FreeType, HarfBuzz, Fontconfig and PAM. librsvg is optional (app icons in the title bar). The development tools and tests also need zlib, GoogleTest and Python 3.13 or newer. Distribution package lists are below in [distribution dependencies](#distribution-dependencies).
 
+The [standalone toolkit](ui-toolkit.md) and Files support Qt 6.7.
+Building the shell and authentication prompt also needs LayerShellQt
+with `Window::setScreen()` and `Window::setWantsToBeOnActiveScreen()`.
+These APIs select a specific monitor or let the compositor place the
+dialog. LayerShellQt 6.2.1 and 6.3.4 lack them. We verified the
+desktop with LayerShellQt 6.7.5 and Qt 6.11.2, and with LayerShellQt
+6.8.4 and Qt 6.12.1. Use matching Qt and LayerShellQt packages.
+
 ## Distribution dependencies
 
 These packages are for **building Vela from source**, not the runtime requirements of the [user installer](installation.md). Arch `vela-git` deliberately installs Core and Desktop together: Konsole, Breeze icons, `xdg-desktop-portal` and the wlr screen-capture backend are default dependencies. `xdg-desktop-portal-gtk` is installed for generic application portals, while `xdg-desktop-portal-kde` and Plasma Workspace are not required; an already installed KDE portal remains an optional fallback if GTK is missing. Optional extras include KDE Connect, BlueZ for native Bluetooth management, and Bluedevil plus BlueZ OBEX for file sending from Files. `vela-update --build` installs `base-devel` through pacman only when a local build is required; makepkg installs the selected PKGBUILD's other build dependencies. `git`, `curl`, `sudo` and `util-linux` are runtime dependencies of the updater. On unattended local builds pacman and makepkg use `--noconfirm` (sudo must already allow authentication without interaction). The Arch advisory after a Qt upgrade remains until the [package upgrade checks](qt-private-api.md) pass. Check that the distribution's LayerShellQt matches Qt before trying a local rebuild with `vela-update --force --build`.
