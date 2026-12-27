@@ -4208,7 +4208,7 @@ private slots:
             return QDir(m_dir->path()).entryInfoList({ ".vela-extract-*" }, QDir::Hidden | QDir::Dirs);
         };
         QTRY_COMPARE(stages().size(), 1);
-        const auto stage = stages().first().absoluteFilePath();
+        const auto stage = stages().constFirst().absoluteFilePath();
         QTRY_VERIFY(QFileInfo(stage + "/contents").isDir());
         struct stat info { };
         QCOMPARE(::lstat(QFile::encodeName(stage).constData(), &info), 0);
