@@ -20,6 +20,7 @@
 //        vela-x11 --urgency XID on|off
 //        vela-x11 --state XID below|skip-taskbar on|off
 //        vela-x11 --override-redirect XID on|off
+//        vela-x11 --decorations XID on|off (Motif window decorations)
 //        vela-x11 --set-wine-style XID HEX
 //        vela-x11 --delete-wine-style XID
 //        vela-x11 --geometry XID (root-relative X11 x y width height)
@@ -202,7 +203,7 @@ int main(int argc, char** argv)
     int control = (argc == 4
                       && (!strcmp(argv[1], "--fullscreen") || !strcmp(argv[1], "--set-wine-style")
                           || !strcmp(argv[1], "--override-redirect") || !strcmp(argv[1], "--urgency")
-                          || !strcmp(argv[1], "--map")))
+                          || !strcmp(argv[1], "--map") || !strcmp(argv[1], "--decorations")))
         || (argc == 5
             && (!strcmp(argv[1], "--state") || !strcmp(argv[1], "--move") || !strcmp(argv[1], "--drag-move")
                 || !strcmp(argv[1], "--drag-resize")))
@@ -348,6 +349,16 @@ int main(int argc, char** argv)
                 atom(connection, "_WINE_HWND_STYLE"), XCB_ATOM_CARDINAL, 32, 1, &style);
         } else if (!strcmp(argv[1], "--delete-wine-style")) {
             cookie = xcb_delete_property_checked(connection, target, atom(connection, "_WINE_HWND_STYLE"));
+        } else if (!strcmp(argv[1], "--decorations")) {
+            if (strcmp(argv[3], "on") && strcmp(argv[3], "off")) {
+                fprintf(stderr, "vela-x11: expected on or off\n");
+                xcb_disconnect(connection);
+                return 2;
+            }
+            const xcb_atom_t motif = atom(connection, "_MOTIF_WM_HINTS");
+            // MWM_HINTS_DECORATIONS, with MWM_DECOR_ALL or no decorations.
+            const uint32_t hints[5] = { 1u << 1, 0, !strcmp(argv[3], "on") };
+            cookie = xcb_change_property_checked(connection, XCB_PROP_MODE_REPLACE, target, motif, motif, 32, 5, hints);
         } else if (!strcmp(argv[1], "--activate")) {
             xcb_client_message_event_t event = { 0 };
             event.response_type = XCB_CLIENT_MESSAGE;

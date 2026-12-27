@@ -651,6 +651,91 @@ struct wlr_fbox vela_view_fit_frame(
     return frame;
 }
 
+// A free window can straddle outputs or hang over an edge. Keep one usable
+// patch of the title on any single output. For client decorations the top
+// strip of the visible geometry is our best estimate (exclude shadow margins).
+static struct wlr_fbox reachable_frame(struct vela_view *view, struct wlr_fbox frame)
+{
+    if (wlr_fbox_empty(&frame)) {
+        return frame;
+    }
+    double left = 0;
+    double right = frame.width;
+    if (view->decoration) {
+        // Exclude the icon hit area and the three caption buttons. Very
+        // narrow windows may have no title text area, so allow Super+drag.
+        double title_start = VELA_DECORATION_ICON_X + VELA_DECORATION_ICON_SIZE + 6;
+        double title_end = frame.width - 3 * VELA_DECORATION_BUTTON_WIDTH;
+        if (title_end > title_start) {
+            left = title_start;
+            right = title_end;
+        }
+    }
+    struct wlr_fbox best = frame;
+    double distance = INFINITY;
+    struct vela_output *output;
+    wl_list_for_each(output, &view->server->outputs, link)
+    {
+        const struct wlr_box area = output->usable;
+        if (!output->wlr->enabled || wlr_box_empty(&area)
+            || !wlr_output_layout_get(view->server->output_layout, output->wlr)) {
+            continue;
+        }
+        // One title height wide and half as tall, capped on tiny windows
+        // and outputs. Repair only the offending axis, without resizing.
+        double width = fmin(VELA_DECORATION_HEIGHT, fmin(right - left, area.width));
+        double bar = fmin(VELA_DECORATION_HEIGHT, frame.height);
+        double height = fmin(VELA_DECORATION_HEIGHT / 2, fmin(bar, area.height));
+        double x = vela_clampd(frame.x, area.x + width - right, area.x + (double)area.width - width - left);
+        double y = frame.y;
+        if (y + bar < area.y + height) {
+            y = area.y;
+        } else if (y > area.y + (double)area.height - height) {
+            y = area.y + fmax(0, area.height - bar);
+        }
+        if (x == frame.x && y == frame.y) {
+            return frame;
+        }
+        double d = hypot(x - frame.x, y - frame.y);
+        if (d < distance) {
+            distance = d;
+            best.x = x;
+            best.y = y;
+        }
+    }
+    return best;
+}
+
+void vela_view_ensure_reachable(struct vela_view *view)
+{
+    if (!view->mapped || wl_list_empty(&view->link) || view->maximized || view->fullscreen
+        || !vela_snap_is_none(view->snap) || view->server->grabbed == view) {
+        return;
+    }
+    struct wlr_fbox frame = vela_view_exact_frame(view);
+    struct wlr_box geometry = vela_view_geometry(view);
+    if (view->animating) {
+        frame.x = view->target_x + geometry.x;
+        frame.y = view->target_y + geometry.y;
+    }
+    struct wlr_fbox next = reachable_frame(view, frame);
+    if (next.x == frame.x && next.y == frame.y) {
+        return;
+    }
+    struct vela_node *node = &view->tree->node;
+    if (view->animating) {
+        // Move the current animation frame along with its destination.
+        view->target_x = next.x - geometry.x;
+        view->target_y = next.y - geometry.y;
+    }
+    vela_node_set_position(node, node->x + (next.x - frame.x), node->y + (next.y - frame.y));
+    vela_view_sync_x11(view);
+    vela_view_update_taskbar_output(view);
+    // The correction itself can overlap a fullscreen game on another output
+    // even if the last pointer motion left that output entirely clear.
+    vela_fullscreen_restack(view->server);
+}
+
 void vela_view_save_restore(struct vela_view *view)
 {
     if (!view->mapped || view->maximized || view->fullscreen || !vela_snap_is_none(view->snap)) {
@@ -680,7 +765,7 @@ struct wlr_fbox vela_view_restore_box(struct vela_view *view)
                 || !vela_output_at(view->server, saved.x + saved.width / 2.0, saved.y + saved.height / 2.0))) {
             return vela_view_fit_frame(view, output, saved);
         }
-        return saved;
+        return reachable_frame(view, saved);
     }
     struct vela_output *output = vela_view_output(view);
     if (!output) {
@@ -828,6 +913,9 @@ void vela_view_update_decoration(struct vela_view *view)
             vela_view_keep_in_place(view);
         } else if (!vela_snap_is_none(view->snap) && output) {
             vela_view_apply_snap(view, output);
+        } else {
+            // A late server-side bar appears above the existing surface.
+            vela_view_ensure_reachable(view);
         }
     }
 }
@@ -1584,6 +1672,7 @@ void vela_view_set_minimized(struct vela_view *view, bool on)
     }
     if (!on) {
         view->restored_fullscreen_ns = view->fullscreen ? vela_now_ns() : 0;
+        vela_view_ensure_reachable(view);
         // The real window shows again at the end of the flight
         // (finish_restore); meanwhile it already gets the keyboard.
         vela_focus_view(server, view);
@@ -1634,7 +1723,7 @@ static void move_to_output(struct vela_view *view, struct vela_output *output, s
 {
     struct wlr_box geometry = vela_view_geometry(view);
     if (view->fullscreen || view->maximized || !vela_snap_is_none(view->snap)) {
-        if (!wlr_fbox_empty(&view->restore)) {
+        if (!wlr_fbox_empty(&view->restore) && !wlr_box_empty(&normal)) {
             view->restore.x = normal.x;
             view->restore.y = normal.y;
         }
@@ -1957,7 +2046,8 @@ static void handle_commit(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, commit);
     struct wlr_xdg_toplevel *xdg = view->xdg;
-    if (view->size_pending) {
+    bool pending = view->size_pending;
+    if (pending) {
         update_size_request(view);
     }
     if (xdg->base->initial_commit) {
@@ -1981,6 +2071,11 @@ static void handle_commit(struct wl_listener *listener, void *data)
         return;
     }
     vela_view_committed(view);
+    if (pending && !view->size_pending) {
+        // The client may have kept a smaller width than the one the user
+        // moved while waiting for this configure. Use the committed frame.
+        vela_view_ensure_reachable(view);
+    }
 }
 
 // The app is about to remove its content with a null buffer (window hidden):
@@ -2370,6 +2465,14 @@ void vela_view_rescue(struct vela_view *view, const char *from, int old_x, int o
     struct wlr_box to = vela_output_box(target);
     normal.x += to.x;
     normal.y += to.y;
+    // Applying a new usable area and rebasing the layout can temporarily
+    // strand the fixed frame outside both layouts. If its floating center
+    // already belongs to the target, keep the translated restore position.
+    const struct wlr_fbox saved = view->restore;
+    if (!from && (view->maximized || view->fullscreen || !vela_snap_is_none(view->snap)) && !wlr_fbox_empty(&saved)
+        && vela_output_at(server, saved.x + saved.width / 2, saved.y + saved.height / 2) == target) {
+        normal = (struct wlr_box) { 0 };
+    }
     move_to_output(view, target, normal);
 }
 
@@ -2413,6 +2516,8 @@ void vela_views_check_outputs(struct vela_server *server)
         view_output_point(view, &cx, &cy);
         struct vela_output *current = vela_output_at(server, cx, cy);
         if (current) {
+            // The center can survive even when the title's output is gone.
+            vela_view_ensure_reachable(view);
             // Wait for the complete layout. Per-head commits can overlap
             // another output before its windows have moved. Compare with
             // the last request so a rollback also supersedes an unacked size.

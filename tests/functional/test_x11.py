@@ -177,6 +177,19 @@ class X11(unittest.TestCase):
         self.assertEqual((state.window(view_id)["x"], state.window(view_id)["y"]), (0, 1080))
         self.assertEqual(self.x11_geometry(xid), (0, 1080, 1920, 1080))
 
+    def test_x11_title_added_after_move(self):
+        window, xid = self.open_x11_xid("decorations", 400, 300)
+        self.x11_control("--decorations", xid, "off")
+        self.vela.wait_for(lambda s: s.window(window)["h"] == 300, what="X11 title hidden")
+        x, y, w, h = self.vela.wait_still(window)
+        self.vela.input("move", x + 150, y + 100, "keydown", "super", "down",
+                        "move", x + 150, 100, "up", "keyup", "super")
+        self.assertEqual(self.vela.wait_still(window), (x, 0, w, h))
+        self.x11_control("--decorations", xid, "on")
+        self.vela.wait_for(lambda s: s.window(window)["h"] == h + 32, what="X11 title added")
+        self.assertEqual(self.vela.wait_still(window), (x, 0, w, h + 32))
+        self.assertEqual(self.x11_geometry(xid), (x, 32, w, h))
+
     def test_wine_popup_to_decorated_restores_fullscreen(self):
         # Wine can toggle a Windows fullscreen popup into a normal decorated
         # window without sending an EWMH fullscreen request or X11 resize.

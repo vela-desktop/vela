@@ -10,6 +10,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Vela keeps a window's title within reach after a move, a restore or a
+  monitor change.
 - In **System → Power & battery**, set separate screen-off and suspend
   times on battery and when plugged in. Automatic suspend stays off until
   you choose a time or accept the laptop defaults. File transfers, updates
