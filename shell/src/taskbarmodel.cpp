@@ -339,6 +339,11 @@ void TaskbarModel::rebuild()
     emit itemsChanged();
 }
 
+quint64 TaskbarModel::activationCount() const
+{
+    return ForeignToplevel::activationCount();
+}
+
 QStringList TaskbarModel::appIds(int row) const
 {
     QStringList out;

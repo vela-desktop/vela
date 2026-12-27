@@ -25,6 +25,7 @@ Item {
         property bool isTrash: false
         property bool writable: false
         property string location: TestFolder
+        readonly property alias quickPeekVisible: peek.visible
         function focusView() {}
         function dragUrls(row) { return [] }
         function zoom(step) {}
@@ -140,7 +141,29 @@ Item {
             compare(content.x, 0)
         }
 
+        function test_finger_pans_a_zoomed_image_without_scrolling_the_folder() {
+            const list = listOf(details)
+            list.contentY = 300
+            const x = box.width / 2, y = box.height / 2
+            mouseWheel(box, x, y, 0, 480)
+            verify(box.zoom > 1.5)
+            const start = content.y
+            const f = touchEvent(box)
+            f.press(0, box, x, y).commit()
+            for (let d = 5; d <= 100; d += 5) {
+                f.move(0, box, x, y - d).commit()
+                wait(15)
+            }
+            f.release(0, box, x, y - 100).commit()
+            compare(list.contentY, 300)
+            verify(!list.flicking)
+            fuzzyCompare(content.y - start, -100, 1)
+            list.contentY = 0
+        }
+
         function test_pinch_zooms() {
+            const list = listOf(details)
+            list.contentY = 300
             const y = box.height / 2, cx = box.width / 2
             const touch = touchEvent(box)
             touch.press(0, box, cx - 40, y).press(1, box, cx + 40, y).commit()
@@ -148,8 +171,16 @@ Item {
                 touch.move(0, box, cx - d, y).move(1, box, cx + d, y).commit()
                 wait(10)
             }
-            touch.release(0, box, cx - 160, y).release(1, box, cx + 160, y).commit()
+            touch.release(0, box, cx - 160, y).stationary(1).commit()
+            for (let d = 10; d <= 100; d += 10) {
+                touch.move(1, box, cx + 160, y - d).commit()
+                wait(10)
+            }
+            touch.release(1, box, cx + 160, y - 100).commit()
             verify(box.zoom > 1.5, "zoom after spreading two fingers: " + box.zoom)
+            compare(list.contentY, 300)
+            verify(!list.flicking)
+            list.contentY = 0
         }
 
         function test_pdf_goes_page_by_page() {

@@ -14,6 +14,8 @@ These packages are for **building Vela from source**, not the runtime requiremen
 
 The Fedora and Ubuntu development lists include private Qt headers for the RHI glyph test. Production builds with `VELA_BUILD_TOOLS=OFF` use public Qt headers only. Keep the development lists synchronized with CI.
 
+Install the `libudev` development files for automatic matching of built-in touchscreens and pens to laptop panels. CMake warns if they are missing. That build treats all physical digitizers as external devices and uses the [single-output or configured mapping](touch.md#52-which-output-a-device-belongs-to).
+
 For manual source installations, build dependencies alone are insufficient:
 install the runtime portal backends separately, especially
 `xdg-desktop-portal-wlr` for screen sharing and screenshots. See the
@@ -360,7 +362,7 @@ caffeine status
 
 `state` returns the compositor's visible state as JSON and is the primary assertion surface used by the functional test harness. `watch capture` keeps the connection open and sends who captures the screen after every change, and `test-shell <pid>` names the real shell a test started itself (headless only); see [screen sharing](screen-sharing.md) §4.
 
-The socket accepts only processes of the same user outside a sandbox. `test-output`, `test-power`, `test-shell` and `test-title-line-box` are refused unless the compositor runs headless with `VELA_TEST_COMMANDS=1`, which the functional harness sets; see the [security model](security-model.md#command-socket).
+The socket accepts only processes of the same user outside a sandbox. `test-output`, `test-power`, `test-shell`, `test-title-line-box`, [`test-touch` and `test-pen`](touch.md#10-tests) require the headless backend with `VELA_TEST_COMMANDS=1`, which the functional harness sets. See the [security model](security-model.md#command-socket).
 
 ### Release promo recordings
 
