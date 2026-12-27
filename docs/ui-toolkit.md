@@ -670,7 +670,7 @@ selection, composition or echo mode changes.
 
 #### Touch, pen and the on-screen keyboard
 
-Use the [touch and pen plan](https://github.com/vela-desktop/vela/pull/94)
+Use the [touch and pen guide](touch.md)
 for device handling and gestures. In the native Qt path, a long press
 opens the same menu as a right click. Try Files, Start, the taskbar
 and a desktop icon. Lifting the finger must leave the menu open without

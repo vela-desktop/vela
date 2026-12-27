@@ -58,7 +58,8 @@ static void stale_unlock(struct vela_server *server, struct vela_lock *lock)
 int main(void)
 {
     unsetenv("VELA_SCREEN_OFF");
-    struct vela_server server = { .display = wl_display_create(), .runtime_dir_fd = -1 };
+    struct vela_input input = { 0 };
+    struct vela_server server = { .display = wl_display_create(), .runtime_dir_fd = -1, .input = &input };
     assert(server.display);
     server.loop = wl_display_get_event_loop(server.display);
     server.scene = vela_scene_create();

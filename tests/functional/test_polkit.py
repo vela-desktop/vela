@@ -586,6 +586,23 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
         self.vela.input("key", "super+ctrl+d", "sleep", "40")
         self.vela.wait_for(lambda s: s["workspaces"] == desktops + 1, what="a new desktop")
 
+    def test_touch_shortcuts_stay_off_while_the_dialog_moves(self):
+        shell = self.vela.fake_shell()
+
+        def swipe_from_left():
+            self.vela.touch("screen", "down", 0, 0, 0.5)
+            self.vela.touch("screen", "move", 0, 0.15, 0.5)
+            self.vela.touch("screen", "up", 0)
+            shell.barrier()
+            return shell.received("task-view")
+
+        self.lose_the_dialog(spare=True)
+        self.vela.touch("add", "screen")
+        self.assertEqual(swipe_from_left(), [])
+        self.resume()
+        self.answer()
+        self.assertEqual(swipe_from_left(), ["task-view"])
+
     def open_panel(self, name, *options):
         panel = subprocess.Popen([tool("vela-panel"), "menu", "--namespace", name, *options],
                                  env=self.vela.client_env, stdin=subprocess.PIPE, stderr=self.vela.log)

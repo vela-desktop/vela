@@ -11,6 +11,7 @@ import Vela.Controls
 // pointer move must not copy the old Ctrl selection onto different files.
 MouseArea {
     id: area
+    required property TouchScroll scroll
     required property Flickable viewport
     required property var folder
     required property var tab
@@ -75,6 +76,8 @@ MouseArea {
     }
     onPressed: mouse => {
         stopBand()
+        // The finger can still scroll or hold. Only a completed tap clears.
+        if (scroll.touch.touching) return
         tab.focusView()
         if (mouse.button !== Qt.LeftButton) return
         start = Qt.point(mouse.x, mouse.y + viewport.contentY)
@@ -95,7 +98,13 @@ MouseArea {
     onReleased: stopBand()
     onCanceled: stopBand()
     onClicked: mouse => {
-        if (mouse.button === Qt.RightButton) {
+        scroll.touch.previousTap = null
+        if (scroll.touch.touching) {
+            if (scroll.stopping || scroll.touch.moved) return
+            tab.focusView()
+            if (!scroll.touch.held()) folder.clearSelection()
+        }
+        if (mouse.button === Qt.RightButton || scroll.touch.held()) {
             const p = mapToItem(null, mouse.x, mouse.y)
             tab.backgroundMenu(p.x, p.y)
         }

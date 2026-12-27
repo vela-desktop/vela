@@ -76,6 +76,9 @@ set(FILES_QML_FILES
     qml/ViewPosition.qml
     qml/DetailsView.qml
     qml/IconView.qml
+    qml/FileItemArea.qml
+    qml/OpenArea.qml
+    qml/TouchScroll.qml
     qml/HomePage.qml
     qml/ThisPcPage.qml
     qml/StatusBar.qml

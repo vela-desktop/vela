@@ -60,7 +60,7 @@ Item {
         cellHeight: view.cellHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        interactive: false // dragging selects
+        interactive: false // TouchScroll handles fingers, mouse drags select
         WheelScroll {
             area: view
             zooms: true
@@ -73,6 +73,7 @@ Item {
         ViewPosition { id: position; fileView: view }
 
         SelectionBand {
+            scroll: touchScroll
             viewport: grid
             folder: view.model
             tab: view.tab
@@ -160,39 +161,13 @@ Item {
                 maximumLineCount: cell.small ? 1 : 2
                 elide: cell.small ? Text.ElideRight : Text.ElideMiddle
             }
-            Item {
-                id: proxy
-                Drag.active: cellMouse.drag.active
-                Drag.dragType: Drag.Automatic
-                Drag.supportedActions: Qt.CopyAction | Qt.MoveAction | Qt.LinkAction
-                Drag.proposedAction: Qt.MoveAction
-                Drag.mimeData: ({ "text/uri-list": view.tab.dragUrls(cell.index).join("\r\n") })
-                Drag.imageSource: Theme.fileIcons + encodeURIComponent(cell.iconName)
-                Component.onCompleted: {
-                    // Qt 6.7 uses the image provider's natural size.
-                    if ("imageSourceSize" in proxy.Drag)
-                        proxy.Drag.imageSourceSize = Qt.size(48, 48)
-                }
-            }
-            MouseArea {
+            FileItemArea {
                 id: cellMouse
                 anchors { fill: parent; margins: 2 }
-                hoverEnabled: true
-                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-                drag.target: proxy
-                drag.threshold: 8
-                onPressed: mouse => view.tab.pressItem(cell.index, mouse.button, mouse.modifiers)
-                onReleased: mouse => { proxy.x = 0; proxy.y = 0; view.tab.releaseItem(cell.index, mouse.button, mouse.modifiers) }
-                onCanceled: { proxy.x = 0; proxy.y = 0 }
-                onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) view.tab.activate(cell.index) }
-                onClicked: mouse => {
-                    if (mouse.button === Qt.RightButton) {
-                        const p = mapToItem(null, mouse.x, mouse.y)
-                        view.tab.itemMenu(cell.index, p.x, p.y)
-                    } else if (mouse.button === Qt.MiddleButton && cell.isDir) {
-                        view.tab.openInNewTab(cell.path)
-                    }
-                }
+                tab: view.tab
+                entry: cell
+                scroll: touchScroll
+                dragIconSize: 48
             }
             DropArea {
                 id: cellDrop
@@ -218,6 +193,12 @@ Item {
         anchors { left: grid.left; right: grid.right; top: grid.top; margins: Theme.pageInset }
     }
 
+    TouchScroll {
+        id: touchScroll
+        viewport: grid
+        enabled: !view.tab.quickPeekVisible
+        bars: [scrollBar]
+    }
     ScrollBar {
         id: scrollBar
         flickable: grid

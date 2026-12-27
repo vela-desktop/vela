@@ -23,7 +23,10 @@ T.ItemDelegate {
     readonly property alias radius: surface.radius
     readonly property alias color: surface.color
     property string pressedDestination
+    property string spaceDestination
     property bool hasMenu: false
+    property TouchPress touch
+    signal holdMenu(point position)
     signal activated()
     signal keyboardMenu()
 
@@ -36,25 +39,43 @@ T.ItemDelegate {
     bottomPadding: 0
     spacing: 16
     focusPolicy: Qt.TabFocus
-    hoverEnabled: true
+    // A synthesized mouse move during a touch can leave ItemDelegate
+    // hovered after release, even with the pointer outside this pane.
+    hoverEnabled: !touch?.touching
 
     Accessible.role: Accessible.ListItem
     Accessible.name: text
     Accessible.selectable: true
     Accessible.selected: selected
     Accessible.onPressAction: if (visible && enabled) activated()
-    onActiveFocusChanged: if (activeFocus && pane) pane.remember(row)
+    onActiveFocusChanged: {
+        if (!activeFocus) spaceDestination = ""
+        else if (pane) pane.remember(row)
+    }
     onDestinationChanged: if (activeFocus && pane) Qt.callLater(pane.restore)
     onPressed: pressedDestination = destination
     onCanceled: pressedDestination = ""
     onClicked: {
         const current = !pressedDestination || pressedDestination === destination
         pressedDestination = ""
-        if (current && enabled) activated()
+        if (!current || !enabled) return
+        // Only the click can belong to a pending touch. Keyboard and
+        // accessibility actions can arrive while a finger is still down.
+        if (touch && touch.touching) {
+            if (touch.moved) return
+            if (touch.held()) {
+                if (hasMenu) holdMenu(touch.position)
+                return
+            }
+        }
+        activated()
     }
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             if (!event.isAutoRepeat && enabled) activated()
+        } else if (event.key === Qt.Key_Space && touch?.touching) {
+            // ItemDelegate would fold Space into the held pointer's click.
+            if (!event.isAutoRepeat) spaceDestination = destination
         } else if (hasMenu && (event.key === Qt.Key_Menu
                     || (event.key === Qt.Key_F10 && event.modifiers === Qt.ShiftModifier))) {
             if (!event.isAutoRepeat) keyboardMenu()
@@ -64,6 +85,15 @@ T.ItemDelegate {
             return
         }
         event.accepted = true
+    }
+
+    Keys.onReleased: event => {
+        if (event.key !== Qt.Key_Space || !spaceDestination) return
+        event.accepted = true
+        if (event.isAutoRepeat) return
+        const current = spaceDestination === destination
+        spaceDestination = ""
+        if (current && enabled) activated()
     }
 
     background: Fill {

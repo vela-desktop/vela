@@ -56,6 +56,11 @@ class Appearance : public QObject {
     // is rounded, glass from 4%).
     Q_PROPERTY(QStringList chosenStyles READ chosenStyles NOTIFY changed)
     Q_PROPERTY(bool animationEffects READ animationEffects NOTIFY changed)
+    // The same file watcher serves the native controls' tap settings.
+    // Zero disables the press-and-hold shortcut, not taps.
+    Q_PROPERTY(int touchHoldTime READ touchHoldTime NOTIFY touchChanged)
+    Q_PROPERTY(int touchDoubleTapTime READ touchDoubleTapTime NOTIFY touchChanged)
+    Q_PROPERTY(int touchTolerance READ touchTolerance NOTIFY touchChanged)
     // animation-duration in vela.conf as a factor: 1 is Vela's durations.
     Q_PROPERTY(qreal animationDuration READ animationDuration NOTIFY changed)
     Q_PROPERTY(int iconRevision READ iconRevision NOTIFY iconRevisionChanged)
@@ -105,6 +110,9 @@ public:
     QColor micaInactive() const { return m_current.micaInactive; }
     bool animationEffects() const { return m_current.animationEffects; }
     qreal animationDuration() const { return m_current.animationDuration; }
+    int touchHoldTime() const { return m_touchHoldTime; }
+    int touchDoubleTapTime() const { return m_touchDoubleTapTime; }
+    int touchTolerance() const { return m_touchTolerance; }
     int iconRevision() const { return m_iconRevision; }
     // Called when the exported icon directories or their contents change.
     void setApplicationIconPaths(const QStringList& paths);
@@ -139,6 +147,7 @@ public:
 
 signals:
     void changed();
+    void touchChanged();
     // Text painted into images needs a repaint after the family is applied.
     void systemFontChanged();
     // Shell previews in apps also follow edits made outside Settings.
@@ -188,6 +197,9 @@ private:
     quint64 m_generation = 0;
     QStringList m_watchedThemes;
     QTimer m_iconRefresh;
+    int m_touchHoldTime = 0;
+    int m_touchDoubleTapTime = 0;
+    int m_touchTolerance = 0;
     QString m_iconMode = QStringLiteral("d/");
     QString m_publishedIconTheme;
     QStringList m_addedIconPaths;

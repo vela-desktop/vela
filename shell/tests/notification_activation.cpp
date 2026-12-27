@@ -97,7 +97,7 @@ private slots:
     void init()
     {
         m_server = std::make_unique<NotificationServer>();
-        m_server->setActivator([this](const QString& sender, QWindow*, std::function<void(const QString&)> done) {
+        m_server->setActivator([this](const QString& sender, QWindow*, int, std::function<void(const QString&)> done) {
             m_sender = sender;
             m_done = std::move(done);
         });
@@ -267,7 +267,7 @@ private slots:
         QVERIFY(compositor.listen(compositor::socketPath()));
         NotificationActivation activation;
         int told = 0;
-        activation.prepare(m_app->bus.baseService(), nullptr, [&](const QString& token) {
+        activation.prepare(m_app->bus.baseService(), nullptr, -1, [&](const QString& token) {
             QVERIFY(token.isEmpty()); // no Wayland here
             ++told;
         });
@@ -303,7 +303,7 @@ private slots:
         clock.start();
         const bool silent = listening && sender.isEmpty();
         activation.prepare(
-            sender.isEmpty() ? m_app->bus.baseService() : sender, nullptr, [&](const QString&) { ++told; });
+            sender.isEmpty() ? m_app->bus.baseService() : sender, nullptr, -1, [&](const QString&) { ++told; });
         QTRY_COMPARE(told, 1);
         QCOMPARE(clock.elapsed() >= NotificationActivation::timeoutMs, silent); // only silence takes the whole time
         QTest::qWait(NotificationActivation::timeoutMs + 100);
@@ -315,7 +315,7 @@ private slots:
         int told = 0;
         {
             NotificationActivation activation;
-            activation.prepare(m_app->bus.baseService(), nullptr, [&](const QString&) { ++told; });
+            activation.prepare(m_app->bus.baseService(), nullptr, -1, [&](const QString&) { ++told; });
         }
         QTest::qWait(50);
         QCOMPARE(told, 0);

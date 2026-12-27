@@ -1,20 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
 // Task View (Win+Tab, or the taskbar button), like Windows 11: the current
 // desktop's windows on top, with previews; the desktops and "New desktop" at
 // the bottom. Hovering a desktop shows its windows; a window dragged onto a
-// desktop moves there. Right button: the menus of docs/renderer.md §14.10.
+// desktop moves there. Right-click or hold for the menus of docs/renderer.md §14.10.
 Window {
     id: root
     visible: false
     color: "transparent"
 
-    // The desktop whose windows are shown: the current one, or the one under
-    // the mouse.
+    // The current desktop or the one previewed with a hover or a hold.
     property string shownKey
     readonly property int shown: shownKey && Desktops.keys.includes(shownKey)
         ? Desktops.keys.indexOf(shownKey) : Desktops.current
@@ -24,7 +25,8 @@ Window {
     property string dragging: "" // the window being dragged
 
     function open() {
-        if (visible) {
+        const target = Menus.targetScreen()
+        if (visible && Menus.onScreen(root, target)) {
             close()
             return
         }
@@ -32,7 +34,7 @@ Window {
         Menus.taskViewOpen = true
         refresh()
         Capture.capture(windows.map(w => w.id))
-        Menus.placeOnTargetScreen(root)
+        Menus.placeOnTargetScreen(root, target)
         visible = true
         motion.open()
         content.forceActiveFocus()
@@ -48,7 +50,7 @@ Window {
     onWidthChanged: updateBlur()
     onHeightChanged: updateBlur()
     function close() {
-        motion.close()
+        motion.close(!visible)
         renaming = ""
         peek.stop()
         // The desktop chosen here arrives a moment later: no name in the
@@ -94,6 +96,9 @@ Window {
             root.revision++
         }
     }
+    // Removing a display can hide the layer without a focus change.
+    // Reset the toggle so one swipe reopens it on the remaining display.
+    onVisibleChanged: if (!visible && motion.opened) close()
     onActiveChanged: {
         if (!active && visible && !Menus.isOpen) {
             close()
@@ -339,27 +344,37 @@ Window {
                             HoverHandler { id: hover }
                             MouseArea {
                                 id: cardMouse
+                                TouchPress { id: cardTouch }
                                 property bool dragged: false
                                 anchors.fill: parent
                                 z: -1
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 drag.target: frame
-                                drag.threshold: 8
+                                drag.threshold: cardTouch.touching ? cardTouch.tolerance : 8
                                 onPressed: mouse => {
                                     dragged = false
                                     if (mouse.button === Qt.LeftButton) root.dragging = card.modelData.id
                                 }
                                 onPositionChanged: if (drag.active) dragged = true
-                                onReleased: {
-                                    if (dragged && frame.Drag.target !== null) {
-                                        frame.Drag.drop()
-                                    }
+                                function resetDrag() {
                                     frame.x = 0
                                     frame.y = 0
                                     root.dragging = ""
                                 }
+                                onCanceled: {
+                                    // A system swipe takes the fingers back without a drop.
+                                    dragged = false
+                                    resetDrag()
+                                }
+                                onReleased: {
+                                    if (dragged && frame.Drag.target !== null) {
+                                        frame.Drag.drop()
+                                    }
+                                    resetDrag()
+                                }
                                 onClicked: mouse => {
-                                    if (mouse.button === Qt.RightButton) {
+                                    if (cardTouch.touching && (dragged || cardTouch.moved)) return
+                                    if (mouse.button === Qt.RightButton || cardTouch.held()) {
                                         root.openMenu(root.windowMenu(card.modelData), frame, mouse.x, mouse.y)
                                     } else if (!dragged) {
                                         root.activate(card.modelData.id)
@@ -465,12 +480,19 @@ Window {
                                 }
                                 MouseArea {
                                     anchors.fill: parent
+                                    TouchPress { id: deskTouch }
                                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                                     property string target
                                     onPressed: target = desk.key
                                     onClicked: mouse => {
                                         if (target !== desk.key || !target) return
-                                        if (mouse.button === Qt.RightButton) {
+                                        if (deskTouch.touching && deskTouch.moved) return
+                                        const held = deskTouch.held()
+                                        if (held) {
+                                            peek.stop()
+                                            root.shownKey = target
+                                        }
+                                        if (mouse.button === Qt.RightButton || held) {
                                             root.openMenu(actions.desktopMenu(target), parent, mouse.x, mouse.y)
                                         } else {
                                             Desktops.switchTo(target)

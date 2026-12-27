@@ -18,6 +18,11 @@ quint64 activationCounter = 0;
 
 // ------------------------------------------------------- ForeignToplevel --
 
+quint64 ForeignToplevel::activationCount()
+{
+    return activationCounter;
+}
+
 ForeignToplevel::ForeignToplevel(::zwlr_foreign_toplevel_handle_v1* handle, QObject* parent)
     : QObject(parent)
 {

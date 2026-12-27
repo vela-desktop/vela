@@ -103,6 +103,7 @@ Page {
 
     CardGroup {
         title: qsTr("Interaction")
+        TouchLink { accessibility: true }
         SwitchRow {
             icon: "input-keyboard"
             title: qsTr("Sticky keys")

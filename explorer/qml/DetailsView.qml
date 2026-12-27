@@ -89,7 +89,7 @@ Item {
 
     // The header.
     Item {
-        id: header
+        id: columnHeaders
         width: parent.width
         height: 32
         clip: true
@@ -101,7 +101,7 @@ Item {
                 required property int index
                 x: view.columnX(index)
                 width: view.columnWidth(modelData.key)
-                height: header.height
+                height: columnHeaders.height
                 // The border's handle reaches into the next column: above it.
                 z: view.columns.length - index
                 Fill {
@@ -153,7 +153,7 @@ Item {
 
     ListView {
         id: list
-        anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom }
+        anchors { left: parent.left; right: parent.right; top: columnHeaders.bottom; bottom: parent.bottom }
         model: view.model
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -163,7 +163,7 @@ Item {
         highlightFollowsCurrentItem: false
         rightMargin: 8
         bottomMargin: 24
-        interactive: false // dragging selects; scrolling is by wheel and scroll bar
+        interactive: false // TouchScroll handles fingers, mouse drags select
         WheelScroll {
             area: view
             zooms: true
@@ -174,6 +174,7 @@ Item {
         ViewPosition { id: position; fileView: view }
 
         SelectionBand {
+            scroll: touchScroll
             viewport: list
             folder: view.model
             tab: view.tab
@@ -272,41 +273,13 @@ Item {
                 }
             }
 
-            // Dragging toward other apps (or another folder): the selected
-            // files.
-            Item {
-                id: proxy
-                Drag.active: rowMouse.drag.active
-                Drag.dragType: Drag.Automatic
-                Drag.supportedActions: Qt.CopyAction | Qt.MoveAction | Qt.LinkAction
-                Drag.proposedAction: Qt.MoveAction
-                Drag.mimeData: ({ "text/uri-list": view.tab.dragUrls(row.index).join("\r\n") })
-                Drag.imageSource: Theme.fileIcons + encodeURIComponent(row.iconName)
-                Component.onCompleted: {
-                    // Qt 6.7 uses the image provider's natural size.
-                    if ("imageSourceSize" in proxy.Drag)
-                        proxy.Drag.imageSourceSize = Qt.size(32, 32)
-                }
-            }
-            MouseArea {
+            FileItemArea {
                 id: rowMouse
                 anchors.fill: parent
-                hoverEnabled: true
-                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-                drag.target: proxy
-                drag.threshold: 8
-                onPressed: mouse => view.tab.pressItem(row.index, mouse.button, mouse.modifiers)
-                onReleased: mouse => { proxy.x = 0; proxy.y = 0; view.tab.releaseItem(row.index, mouse.button, mouse.modifiers) }
-                onCanceled: { proxy.x = 0; proxy.y = 0 }
-                onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) view.tab.activate(row.index) }
-                onClicked: mouse => {
-                    if (mouse.button === Qt.RightButton) {
-                        const p = mapToItem(null, mouse.x, mouse.y)
-                        view.tab.itemMenu(row.index, p.x, p.y)
-                    } else if (mouse.button === Qt.MiddleButton && row.isDir) {
-                        view.tab.openInNewTab(row.path)
-                    }
-                }
+                tab: view.tab
+                entry: row
+                scroll: touchScroll
+                dragIconSize: 32
             }
             // Folders accept dragged files (even when selected, unless the drag contains this folder itself).
             DropArea {
@@ -333,6 +306,13 @@ Item {
         anchors { left: list.left; right: list.right; top: list.top; margins: Theme.pageInset }
     }
 
+    TouchScroll {
+        id: touchScroll
+        viewport: list
+        enabled: !view.tab.quickPeekVisible
+        bars: [scrollBar, hScrollBar]
+        onSideways: distance => view.scrollHorizontalBy(distance)
+    }
     ScrollBar {
         id: scrollBar
         flickable: list

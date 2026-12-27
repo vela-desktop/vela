@@ -28,7 +28,12 @@ Item {
         function viewModeFor(location) { return "details" }
         function confirm(title, text, yes, action) { question = title; confirmed = action }
     }
-    TabPage { id: page; anchors.fill: parent; win: win }
+    QtObject {
+        id: menu
+        property var entries: []
+        function open(items, x, y, options) { entries = items }
+    }
+    TabPage { id: page; anchors.fill: parent; win: win; menus: menu }
     // Also cross the signal boundary used by the shell and NavPane.
     signal openRequested(var entries)
     onOpenRequested: entries => stack.open(entries, 10, 10, { keyboard: true })
@@ -48,6 +53,7 @@ Item {
             tryVerify(() => page.model !== null && page.model.count === 300, 5000)
             page.model.select(page.model.indexOf(first))
             win.confirmed = null
+            menu.entries = []
             asked.clear()
         }
         function cleanup() {
@@ -125,6 +131,24 @@ Item {
             Ops.undoToken = "latest"
             keyClick(Qt.Key_Z, Qt.ControlModifier)
             compare(asked.signalArguments[asked.count - 1][1], ["latest"])
+        }
+
+        function test_touch_hold_keeps_the_whole_selection() {
+            const fill = findChild(page, "rowFill")
+            verify(fill)
+            const row = fill.parent.index
+            page.model.selectRows([row, row + 1, row + 2], false)
+            const selected = page.model.selectedPaths()
+            compare(selected.length, 3)
+            const f = touchEvent(fill)
+            f.press(0, fill, 60, 16).commit()
+            wait(600)
+            compare(menu.entries.length, 0)
+            f.release(0, fill, 60, 16).commit()
+            compare(page.model.selectedPaths(), selected)
+            menu.entries.find(e => e.text === "&Open").action()
+            compare(asked.count, 1)
+            compare(asked.signalArguments[0][1], selected)
         }
 
         function test_open_keeps_its_file() {

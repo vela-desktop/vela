@@ -11,6 +11,7 @@
 #include "scheme.h"
 #include "systemfont.h"
 #include "themefile.h"
+#include "touch_config.h"
 #include "velaconf.h"
 #include "windowmaterial.h"
 
@@ -23,6 +24,7 @@
 #include <QPointer>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSettings>
 
@@ -321,7 +323,28 @@ void Appearance::reload()
     next.mica = micaFromTint(tint, true, next.light);
     next.micaInactive = micaFromTint(tint, false, next.light);
     const QString path = vela::language::configPath();
-    const vela::conf::Motion motion = vela::conf::motion(vela::conf::read(path));
+    const auto config = vela::conf::read(path);
+    const vela::conf::Motion motion = vela::conf::motion(config);
+    const int holdTime = vela::conf::flag(config, QStringLiteral("touch-hold"), true)
+        ? vela_touch_hold_time(config.value(QStringLiteral("touch-hold-time")).toUtf8().constData())
+        : 0;
+    const int doubleTapTime =
+        vela_touch_double_tap_time(config.value(QStringLiteral("touch-double-tap-time")).toUtf8().constData());
+    const int tolerance = vela_touch_tolerance(config.value(QStringLiteral("touch-tolerance")).toUtf8().constData());
+    const bool inputChanged =
+        holdTime != m_touchHoldTime || doubleTapTime != m_touchDoubleTapTime || tolerance != m_touchTolerance;
+    m_touchHoldTime = holdTime;
+    m_touchDoubleTapTime = doubleTapTime;
+    m_touchTolerance = tolerance;
+    // Touch settings do not invalidate the palette. Notify after publishing
+    // both, unless a synchronous reload has already superseded these values.
+    const auto notifyTouch =
+        qScopeGuard([guard = QPointer<Appearance>(this), inputChanged, holdTime, doubleTapTime, tolerance] {
+            if (inputChanged && guard && guard->touchHoldTime() == holdTime
+                && guard->touchDoubleTapTime() == doubleTapTime && guard->touchTolerance() == tolerance) {
+                emit guard->touchChanged();
+            }
+        });
     next.animationEffects = motion.effects;
     next.animationDuration = motion.duration;
     next.iconTheme = configuredIconTheme();

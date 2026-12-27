@@ -42,9 +42,14 @@ Window {
     onHeightChanged: updateBlur()
     Component.onCompleted: updateBlur()
 
-    // Mouse over: they don't expire while being read.
+    // Keep reading while either device is still here. A mouse leaving
+    // during a touch must not restart the timer, or vice versa.
+    property bool touching: false // NotificationActivation watches the whole window
+    readonly property bool reading: visible && (hover.hovered || touching)
+    onReadingChanged: Notifications.setHovered(reading)
     HoverHandler {
-        onHoveredChanged: Notifications.setHovered(hovered)
+        id: hover
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
     }
 
     Column {
@@ -78,7 +83,7 @@ Window {
                     hasDefaultAction: slot.model.hasDefaultAction
                     critical: slot.model.critical
                     leaving: slot.model.leaving
-                    onInvoked: key => Notifications.invoke(notificationId, key, root)
+                    onInvoked: (key, contactId) => Notifications.invoke(notificationId, key, root, contactId)
                     onDismissed: Notifications.dismiss(notificationId)
                     onLinkActivated: link => System.openUrl(link)
                     onGone: close.start()

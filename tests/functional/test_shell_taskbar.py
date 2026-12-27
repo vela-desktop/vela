@@ -410,8 +410,7 @@ class TrayDrawer(test_shell.RealShell):
     def test_an_icon_dragged_into_the_drawer_and_back(self):
         self.fake_item()
         x, y = self.wait_magenta(self.bar_region, "the chosen icon on the taskbar")
-        # One virtual keyboard for the whole scene: a new one would take the
-        # keyboard from the drawer, which then closes.
+        # Use the same input devices to drag the icon out and back.
         with self.input_session() as send:
             # Off the taskbar, towards the screen: into the drawer.
             ax, ay = self.away
@@ -518,6 +517,93 @@ class TaskbarEdges(test_shell.RealShell):
             self.move_to(position)
         time_end, date_end = self.line_ends()
         self.assertLessEqual(abs(time_end - date_end), 2, "the time still ends with the date")
+
+    def test_only_left_click_on_the_strip_shows_the_desktop(self):
+        app = self.vela.open_focused(420, 290)
+        self.move_to("bottom")
+        menu = "vela-context-menu"
+        with self.input_session() as send:
+            send("move", 1916, 1056, "sleep", 100, "click", "right")
+            state = self.vela.wait_for(lambda s: self.mapped(s, menu) or s.window(app)["minimized"],
+                                       what="the taskbar menu on right-click")
+            self.assertFalse(state.window(app)["minimized"])
+            self.assertTrue(self.mapped(state, menu))
+            send("key", "Escape")
+            self.vela.wait_for(lambda s: not self.mapped(s, menu), what="the menu closed")
+            send("click", "middle", "sleep", 300)
+            self.assertFalse(self.vela.state().window(app)["minimized"])
+            send("click", "left")
+            self.vela.wait_for(lambda s: s.window(app)["minimized"], what="the desktop on left-click")
+        self.check_desktop()
+
+    def test_hold_counts_the_time_spent_waiting_at_the_edge(self):
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        self.vela.open_window(app_id="taskbar-touch")
+        self.vela.open_window(app_id="taskbar-touch")
+        self.move_to("bottom")
+        # In the bottom 16 px Vela waits 200 ms for a possible swipe. The
+        # whole 600 ms, including that wait, counts towards the 500 ms hold.
+        self.vela.touch("screen", "down", 0, (960 + 48) / 1920, 1070 / 1080)
+        time.sleep(0.6)
+        self.assertFalse(self.mapped(self.vela.state(), "vela-context-menu"))
+        self.vela.touch("screen", "up", 0)
+        state = self.vela.wait_for(lambda s: s["focusedLayer"] in ("vela-context-menu", "vela-taskbar-preview"),
+                                   what="an action on the task group")
+        self.assertEqual(state["focusedLayer"], "vela-context-menu")
+
+    def test_cancelling_a_touch_leaves_hover_to_the_mouse(self):
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        app = self.vela.open_window(app_id="taskbar-touch")
+        self.move_to("bottom")
+        preview = "vela-taskbar-preview"
+        tooltip = "vela-taskbar-tooltip"
+        with self.input_session() as send:
+            send("move", 400, 450)
+            # The app button, Show desktop and the same app at the edge,
+            # after the timeout for a possible swipe.
+            for x, y, hover in ((1008, 1056, preview), (1916, 1056, tooltip), (1008, 1070, preview)):
+                self.vela.touch("screen", "down", 0, x / 1920, y / 1080)
+                time.sleep(0.28 * TIME_SCALE)
+                self.vela.touch("screen", "move", 0, (x + 2) / 1920, y / 1080)
+                self.vela.touch("screen", "cancel")
+                time.sleep(0.72 * TIME_SCALE)
+                state = self.vela.state()
+                for layer in (preview, tooltip, "vela-context-menu"):
+                    self.assertFalse(self.mapped(state, layer), layer)
+                self.assertEqual(state["focused"], app)
+                send("move", x, y)
+                self.vela.wait_for(lambda s: self.mapped(s, hover), what=f"{hover} under the mouse")
+                send("move", 400, 450)
+                self.vela.wait_for(lambda s: not self.mapped(s, hover), what=f"{hover} gone")
+        self.check_desktop()
+
+    def test_tapping_a_task_group_toggles_previews_on_each_edge(self):
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        first = self.vela.open_window(app_id="taskbar-touch")
+        second = self.vela.open_window(app_id="taskbar-touch")
+        preview = "vela-taskbar-preview"
+        for position in ("bottom", "left", "right", "top"):
+            with self.subTest(position=position):
+                self.move_to(position)
+                bar = self.layer(self.vela.state(), "vela-taskbar")
+                vertical = position in ("left", "right")
+                # Start, Task View, group. The middle of the third button.
+                x = (bar["x"] + bar["w"] // 2 + (0 if vertical else 48)) / 1920
+                y = (bar["y"] + bar["h"] // 2 + (44 if vertical else 0)) / 1080
+                self.vela.touch("screen", "down", 0, x, y)
+                self.vela.touch("screen", "up", 0)
+                s = self.vela.wait_for(lambda s: s["focusedLayer"] == preview, what="a latched group preview")
+                self.assertEqual(self.layer(s, preview)["output"], bar["output"])
+                time.sleep(0.65)
+                self.assertTrue(self.mapped(self.vela.state(), preview))
+                self.vela.touch("screen", "down", 0, x, y)
+                self.vela.touch("screen", "up", 0)
+                self.vela.wait_for(lambda s: not self.mapped(s, preview), what="the second tap closes previews")
+                self.assertIn(self.vela.state()["focused"], (first, second))
+        self.check_desktop()
 
 
 class TaskbarDrag(test_shell.RealShell):

@@ -10,6 +10,16 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Touchscreens now work in Wayland and X11 apps. You can drag windows by
+  their title bars, press and hold for a menu, and scroll with two fingers
+  in apps that expect a mouse. A pen works as a pointer, including its
+  side buttons (#94).
+
+- Swipe in from the left for Task View, from the right for Notification
+  Center or from the bottom for Start. Tap a group on the taskbar to see
+  its windows, or swipe a notification to the right to dismiss it. You can
+  adjust gestures, tap timing and the touch indicator in Settings.
+
 - On displays that consistently finish frames on time, Vela can pick up
   input up to a quarter of a millisecond later for the same refresh.
   After a pause or a late frame it returns to the full safety margin.

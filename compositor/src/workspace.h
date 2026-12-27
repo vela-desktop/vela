@@ -27,6 +27,7 @@
 
 struct vela_buffer;
 struct vela_server;
+struct vela_output;
 struct vela_view;
 
 struct vela_workspace {
@@ -68,6 +69,7 @@ void vela_workspaces_destroy(struct vela_workspaces *workspaces);
 void vela_workspaces_switch(struct vela_server *server, int index, bool refocus_after);
 // Resolve at the point of use. A removed desktop has no index.
 int vela_workspaces_index(const struct vela_workspaces *ws, uint64_t id);
+void vela_workspaces_switch_on(struct vela_server *server, int index, bool refocus_after, struct vela_output *output);
 int vela_workspaces_add(struct vela_server *server); // the new desktop's index
 void vela_workspaces_remove(struct vela_server *server, int index);
 void vela_workspaces_rename(struct vela_server *server, int index, const char *name);
