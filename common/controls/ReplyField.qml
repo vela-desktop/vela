@@ -56,7 +56,10 @@ Loader {
     }
     // Never rebind echoMode on the retired editor, even while deferred
     // destruction still keeps the object alive.
-    Component { id: hidden; Editor { password: true } }
+    // A replacement can get focus as it is created. Set its echo mode
+    // before Qt Virtual Keyboard queries it, without evaluating a binding
+    // that updates the input method again during that first query.
+    Component { id: hidden; Editor { password: true; echoMode: TextInput.Password } }
     Component { id: plain; Editor { password: false; inputMethodHints: reply.plainHints } }
     sourceComponent: hidden
 }

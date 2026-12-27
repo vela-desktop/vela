@@ -494,6 +494,29 @@ The additional read-only-file case skips when running as root, which bypasses
 Unix permissions. Directory-path blockers cover failed writes on root CI runners
 too.
 
+### Replacing a protected answer
+
+The `controls` suite checks input method queries and focus when a new
+question replaces the active one. If Qt Virtual Keyboard is available,
+also run the [live panel test](../common/tests/LiveKeyboard.qml) with
+synthetic input. Use a private D-Bus session and temporary home and
+XDG directories. Run once in the default style and again with
+`VELA_TEST_THEME=expressive`.
+
+```sh
+QT_IM_MODULE=qtvirtualkeyboard QT_VIRTUALKEYBOARD_DESKTOP_DISABLE=1 \
+  build/common/vela-controls-test -input common/tests/LiveKeyboard.qml
+```
+
+The test loads the real input panel in the offscreen Qt Quick runner.
+It keeps the panel active through five replacements, checks that
+surrounding text and selection queries return empty strings and fails
+on binding loops. In Qt 6.12.1, reading a newly focused editor's echo
+mode could trigger a second input method update during that query.
+The concealed editor now sets its password mode directly. This check
+needs no authentication service. Compositor keyboard placement and
+rendering require separate tests.
+
 ### Qt Quick text rendering
 
 ```sh

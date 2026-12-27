@@ -657,8 +657,11 @@ The [input-method tests](../common/tests/tst_inputmethod.qml) use
 a mock docked and floating keyboard and real Qt queries. They move
 the offscreen window, scroll, transfer focus, scale the form to 125%
 and 150% and exercise touch and pen events followed by a physical key.
-The keyboard policy is simulated. Real-device integration, compositor
-placement and key previews need verification with the input work.
+The keyboard policy is simulated. The optional
+[Qt Virtual Keyboard check](testing.md#replacing-a-protected-answer)
+also replaces a focused answer with a real in-window panel active.
+Real-device integration and compositor placement still need verification
+with the input work.
 
 ### The reference application
 
