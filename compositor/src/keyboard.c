@@ -419,7 +419,7 @@ static int show_super_hints(void *data)
     struct vela_input *input = data;
     struct vela_server *server = input->server;
     struct vela_view *active = vela_views_focused(server);
-    if (input->super_tap && !server->locked && !vela_focus_modal_layer(server) && !vela_input_shortcuts_inhibited(input)
+    if (input->super_tap && !server->locked && !vela_focus_is_modal(server) && !vela_input_shortcuts_inhibited(input)
         && (!active || !active->fullscreen || !vela_view_covers_panels(active))) {
         input->super_hints_visible = vela_shell_send(server, "super-held");
     }
@@ -540,8 +540,8 @@ static void handle_key(struct wl_listener *listener, void *data)
 
     // A focused app that keeps the shortcuts (virtual machine, remote desktop)
     // also gets the Super key alone.
-    // The polkit dialog turns them off too (vela_focus_modal_layer).
-    bool inhibited = vela_input_shortcuts_inhibited(input) || server->locked || vela_focus_modal_layer(server);
+    // The polkit dialog turns them off too (vela_focus_is_modal).
+    bool inhibited = vela_input_shortcuts_inhibited(input) || server->locked || vela_focus_is_modal(server);
     if (sticky) {
         input->super_tap = false;
         vela_input_hide_super_hints(input);
@@ -617,6 +617,11 @@ static void handle_key(struct wl_listener *listener, void *data)
         if (handled && repeats) {
             start_repeat(keyboard, event->keycode, &press);
         }
+    }
+    // Keep a discarded press in handled until release, even if the next
+    // client gets keyboard focus while the key is still down.
+    if (pressed && !server->locked && vela_focus_modal_held(server)) {
+        return;
     }
     if (!handled) {
         if (pressed) {

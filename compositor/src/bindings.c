@@ -151,7 +151,7 @@ bool vela_bindings_handle(struct vela_keyboard *keyboard, const struct vela_pres
         // The polkit dialog waits for an answer: the other shortcuts (Start,
         // Alt+Tab, Win+D, snap, desktops...) stay off, like Windows' secure
         // desktop. Locking the screen is still possible (above).
-        if (!row && !vela_focus_modal_layer(server)) {
+        if (!row && !vela_focus_is_modal(server)) {
             row = vela_binding_find(press, &modes, VELA_STAGE_NORMAL);
             // Then the user's own, which Settings never lets take one of
             // Vela's: the shell reads the file and runs the line. Only the
@@ -193,7 +193,7 @@ bool vela_bindings_handle_priority(struct vela_keyboard *keyboard, const struct 
 
 void vela_window_menu_show(struct vela_server *server, struct vela_view *view, double lx, double ly, bool keyboard)
 {
-    if (!view || !view->ext_handle || server->locked || vela_focus_modal_layer(server)
+    if (!view || !view->ext_handle || server->locked || vela_focus_is_modal(server)
         || (vela_views_system_prompt(server) && !vela_view_is_system_prompt(view))) {
         return;
     }

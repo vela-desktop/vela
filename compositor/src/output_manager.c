@@ -4,6 +4,7 @@
 #include "output_manager.h"
 #include "alloc/alloc.h"
 #include "interact.h"
+#include "layer.h"
 #include "listen.h"
 #include "output.h"
 #include "output_arrangement.h"
@@ -518,6 +519,9 @@ static bool commit_head(struct vela_server *server, const struct wlr_output_head
                 output->last_y = restoring ? wanted->y : previous.y;
             }
             wlr_output_layout_remove(server->output_layout, wanted->output);
+            // As when the output is unplugged: a layer surface left here would
+            // be invisible and could still hold the keyboard.
+            vela_layers_close_output(server, output);
             if (output->frame) {
                 vela_output_frame_disable(output->frame);
             }
