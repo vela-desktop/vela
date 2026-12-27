@@ -4,13 +4,23 @@
 import QtQuick
 import QtTest
 import Vela.Controls
+import Vela.Test
 import "../qml"
 
 Item {
     width: 900
     height: 200
 
+    TestLook { id: look }
     MenuStack { id: headingMenus }
+    PageHeader {
+        id: initial
+        y: 90
+        width: 760
+        maximumWidth: width
+        menus: headingMenus
+        crumbs: [{ name: "system", title: "System" }]
+    }
     PageHeader {
         menus: headingMenus
         id: header
@@ -20,6 +30,25 @@ Item {
     TestCase {
         name: "PageHeader"
         when: windowShown
+
+        function test_initial_heading() {
+            const label = findChild(initial, "crumbLabel")
+            compare(label.text, "System")
+            verify(!label.truncated)
+            verify(label.width >= label.implicitWidth)
+        }
+
+        function test_live_font() {
+            const natural = header.implicitWidth
+            try {
+                verify(look.apply("fontTitle=36\n"))
+                compare(header.fontSize, 36)
+                verify(header.implicitWidth > natural)
+            } finally {
+                verify(look.apply(""))
+            }
+            compare(header.implicitWidth, natural)
+        }
 
         // Shrink the text first, then move parent pages into the menu.
         function test_fits() {

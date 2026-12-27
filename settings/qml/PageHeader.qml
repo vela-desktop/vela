@@ -22,8 +22,10 @@ Breadcrumbs {
     }
     // Reserve the arrows and the pixel of padding for each heading.
     // Once the text reaches 20 px, Breadcrumbs moves parents into the menu.
-    readonly property real textWidth: crumbs.reduce((sum, crumb) =>
-        sum + Math.ceil(metrics.advanceWidth(crumb.title)), 0)
+    readonly property real textWidth: {
+        void metrics.font // advanceWidth() alone does not track font changes.
+        return crumbs.reduce((sum, crumb) => sum + Math.ceil(metrics.advanceWidth(crumb.title)), 0)
+    }
     readonly property real gapWidth: Math.max(0, crumbs.length - 1) * 32 + crumbs.length
     implicitWidth: Math.max(0, Math.min(maximumWidth, textWidth + gapWidth))
     fontSize: !textWidth || textWidth + gapWidth <= width ? Theme.fontTitle
