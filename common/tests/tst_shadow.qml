@@ -17,6 +17,15 @@ Item {
     Shadow { id: flyout; target: panel }
     Shadow { id: dialog; target: panel; depth: Theme.shadow.dialog }
     Shadow { id: cut; target: panel; above: 6; below: 10 }
+    Component {
+        id: temporary
+        Item {
+            id: holder
+            width: 200
+            height: 150
+            Shadow { target: holder }
+        }
+    }
 
     PanelMotion {
         id: motion
@@ -36,6 +45,25 @@ Item {
         function strips(shadow) {
             const pieces = findChild(shadow, "shadowStrips")
             return [0, 1, 2, 3].map(i => pieces.children[i])
+        }
+
+        property Item watchedMaterial
+        function test_default_material_dies_with_its_shadow() {
+            // Exercise the real loader even on the software test backend.
+            // Keep the shadow detached so the shader never needs to run.
+            const shadow = createTemporaryObject(temporary, null)
+            verify(shadow)
+            const loader = strips(shadow)[0].children[0]
+            for (let i = 0; i < 3; ++i) {
+                loader.active = true
+                compare(loader.status, Loader.Ready)
+                // Before Qt 6.9 the fallback owns its MultiEffect directly.
+                const item = loader.item
+                watchedMaterial = "material" in item ? item.material : item.children[1]
+                verify(watchedMaterial)
+                loader.active = false
+                tryCompare(this, "watchedMaterial", null, 1000)
+            }
         }
 
         function test_shadow_layer_aligns_to_window_and_strips_follow_target() {

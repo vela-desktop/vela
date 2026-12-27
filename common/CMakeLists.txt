@@ -178,6 +178,12 @@ target_compile_options(vela-look PRIVATE -Wall -Wextra)
 target_include_directories(vela-look PRIVATE "${PROJECT_BINARY_DIR}/i18n")
 target_link_libraries(vela-look PUBLIC vela-theme-tokens Qt6::Gui)
 
+# Only Settings and the shell follow the touch capability across reconnects.
+add_library(vela-touchscreen STATIC src/touchscreenwatch.cpp src/touchscreenwatch.h)
+target_compile_options(vela-touchscreen PRIVATE -Wall -Wextra)
+target_include_directories(vela-touchscreen PUBLIC src)
+target_link_libraries(vela-touchscreen PUBLIC Qt6::Gui PRIVATE Qt6::WaylandClient PkgConfig::CONTROLS_WAYLAND_CLIENT)
+
 qt_add_library(vela-controls STATIC)
 
 set(CONTROLS_QML_FILES
@@ -223,6 +229,7 @@ set(CONTROLS_QML_FILES
     controls/NavigationPane.qml
     controls/NavigationRow.qml
     controls/NavigationShortcuts.qml
+    controls/TouchPress.qml
     controls/WheelScroll.qml)
 # RectangularShadow joined QtQuick.Effects in Qt 6.9. On older Qt,
 # supply the same subset used by Shadow and the authentication dialog.
@@ -249,6 +256,8 @@ qt_add_qml_module(vela-controls
         src/appearance.h
         src/backgroundeffects.cpp
         src/backgroundeffects.h
+        src/touchevents.cpp
+        src/touchevents.h
         src/breezeicons.h
         src/defaults.h
         src/iconprovider.h
@@ -270,7 +279,8 @@ qt_add_qml_module(vela-controls
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c)
 
-target_include_directories(vela-controls PUBLIC src "${PROJECT_BINARY_DIR}/i18n" PRIVATE ${CONTROLS_GENERATED_DIR})
+target_include_directories(vela-controls PUBLIC src "${PROJECT_BINARY_DIR}/i18n" PRIVATE ${CONTROLS_GENERATED_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../compositor/src)
 target_compile_options(vela-controls PRIVATE -Wall -Wextra)
 target_link_libraries(vela-controls PUBLIC
     vela-look

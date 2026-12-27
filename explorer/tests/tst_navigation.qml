@@ -22,6 +22,8 @@ Item {
         id: tab
         property string location: "/home/ada/Documents/Notes"
         property bool isFolder: true
+        property string mountingVolume: ""
+        property var newTabMounts: []
         property bool canGoBack: true
         property bool canGoForward: false
         property bool canGoUp: true
@@ -33,7 +35,7 @@ Item {
             property bool keyboard: false
             function open(entries, x, y, options) {
                 opened = opened.concat([entries])
-                keyboard = options.keyboard
+                keyboard = !!options?.keyboard
             }
         }
         function ask(what) { asked = asked.concat([what]) }
@@ -70,6 +72,9 @@ Item {
     SignalSpy { id: volume; target: pane; signalName: "openVolume" }
     SignalSpy { id: volumeNewTab; target: pane; signalName: "openVolumeInNewTab" }
     SignalSpy { id: menu; target: pane; signalName: "contextMenu" }
+    SignalSpy { id: operation; target: Ops; signalName: "asked" }
+    Component { id: homePage; HomePage {} }
+    Component { id: pcPage; ThisPcPage {} }
 
     TestCase {
         name: "FilesNavigation"
@@ -83,7 +88,7 @@ Item {
             tab.menus.opened = []
             pane.current = "/home/ada/Documents"
             bar.editing = false
-            for (const spy of [navigated, newTab, volume, volumeNewTab, menu])
+            for (const spy of [navigated, newTab, volume, volumeNewTab, menu, operation])
                 spy.clear()
         }
 
@@ -130,15 +135,43 @@ Item {
             finger.press(0, docs, 60, 16).commit()
             wait(Qt.styleHints.mousePressAndHoldInterval + 150)
             compare(menu.count, 0)
+            verify(!docs.hovered)
             finger.release(0, docs, 60, 16).commit()
             compare(menu.count, 1)
             compare(navigated.count, 0)
             compare(menu.signalArguments[0][0].map(e => e.text).indexOf("&Open"), 0)
             wait(40)
+            verify(!docs.hovered)
             finger.press(0, docs, 60, 16).commit()
             finger.release(0, docs, 60, 16).commit()
             compare(menu.count, 1)
             compare(navigated.count, 1)
+            tryVerify(() => !docs.touch.touching)
+            mouseMove(docs, 70, 18)
+            tryVerify(() => docs.hovered)
+            mouseMove(root, 890, 590)
+            tryVerify(() => !docs.hovered)
+        }
+
+        function test_keyboard_during_touch() {
+            const docs = place("/home/ada/Documents")
+            const finger = touchEvent(docs)
+            finger.press(0, docs, 60, 16).commit()
+            try {
+                finger.move(0, docs, 108, 16).commit()
+                tryVerify(() => docs.touch.touching && docs.touch.moved)
+                docs.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Return)
+                compare(navigated.count, 1)
+                docs.Accessible.pressAction()
+                compare(navigated.count, 2)
+                keyClick(Qt.Key_Space)
+                compare(navigated.count, 3)
+            } finally {
+                finger.release(0, docs, 108, 16).commit()
+            }
+            compare(navigated.count, 3)
+            compare(menu.count, 0)
         }
 
         function test_flick_cancels_context() {
@@ -158,13 +191,21 @@ Item {
             try {
                 const usb = place("")
                 verify(usb)
+                const finger = touchEvent(usb)
+                finger.press(0, usb, 60, 16).commit()
+                wait(600)
+                finger.release(0, usb, 60, 16).commit()
+                wait(32)
                 mouseClick(usb, 60, 16, Qt.MiddleButton)
                 mouseClick(usb, 60, 16, Qt.RightButton)
                 compare(volume.count, 0)
                 compare(volumeNewTab.count, 0)
                 compare(menu.count, 0)
-                mouseClick(usb, 60, 16)
+                finger.press(0, usb, 60, 16).commit()
+                finger.release(0, usb, 60, 16).commit()
                 compare(volume.count, 1)
+                mouseClick(usb, 60, 16)
+                compare(volume.count, 2)
                 compare(volume.signalArguments[0][0], "usb-1")
                 compare(navigated.count, 0)
             } finally {
@@ -211,6 +252,81 @@ Item {
             compare(open.enabled, false)
             Places.drives = before
         }
+        function test_hold_a_place() {
+            const docs = place("/home/ada/Documents")
+            const f = touchEvent(docs)
+            f.press(0, docs, 60, 16).commit()
+            wait(600)
+            compare(menu.count, 0)
+            f.release(0, docs, 60, 16).commit()
+            compare(menu.count, 1)
+            compare(navigated.count, 0)
+            wait(30)
+            f.press(0, docs, 60, 16).commit()
+            f.release(0, docs, 60, 16).commit()
+            compare(navigated.count, 1)
+        }
+
+        function openArea(item, key) {
+            if (item.itemKey === key)
+                return item
+            for (const child of item.children) {
+                const match = openArea(child, key)
+                if (match)
+                    return match
+            }
+            return null
+        }
+        function test_touch_open_data() {
+            return [{tag: "pinned", page: homePage, key: "/home/ada/Documents"},
+                    {tag: "recent", page: homePage, key: "/home/ada/Notes", file: true},
+                    {tag: "folder", page: pcPage, key: "/home/ada/Pictures", noMenu: true},
+                    {tag: "drive", page: pcPage, key: "/"}]
+        }
+        function test_middle_button_data() { return test_touch_open_data() }
+        function test_middle_button(row) {
+            const page = createTemporaryObject(row.page, root, {tab: tab, width: 900, height: 600})
+            const item = openArea(page.contentItem, row.key)
+            verify(item)
+            waitForRendering(page)
+            let middle = 0
+            item.middleClicked.connect(() => ++middle)
+            mouseClick(item, 44, item.height / 2, Qt.MiddleButton)
+            const pinned = row.tag === "pinned"
+            compare(middle, pinned ? 1 : 0)
+            compare(tab.asked, pinned ? ["tab " + row.key] : [])
+            compare(operation.count, 0)
+        }
+        function test_touch_open(row) {
+            const page = createTemporaryObject(row.page, root, {tab: tab, width: 900, height: 600})
+            verify(page)
+            const item = openArea(page.contentItem, row.key)
+            verify(item)
+            waitForRendering(page)
+            const f = touchEvent(item)
+            const y = item.height / 2
+            f.press(0, item, 44, y).commit()
+            wait(600)
+            compare(tab.menus.opened, [])
+            f.release(0, item, 44, y).commit()
+            compare(tab.menus.opened.length, row.noMenu ? 0 : 1)
+            compare(tab.asked, [])
+            compare(operation.count, 0)
+            for (let i = 0; i < 2; ++i) {
+                wait(40)
+                f.press(0, item, 44, y).commit()
+                compare(tab.asked, [])
+                compare(operation.count, 0)
+                f.release(0, item, 44, y).commit()
+            }
+            compare(tab.asked, row.file ? [] : ["navigate " + row.key])
+            compare(operation.count, row.file ? 1 : 0)
+            if (row.file) {
+                compare(operation.signalArguments[0][0], "open")
+                compare(operation.signalArguments[0][1], [row.key])
+            }
+        }
+
         function test_context_menu_pins() {
             mouseClick(place("/home/ada/Documents"), 60, 16, Qt.RightButton)
             compare(menu.count, 1)

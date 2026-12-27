@@ -371,6 +371,34 @@ built-in `RectangularShadow`. Both paths use Vulkan. Check the
 on the older versions too. Standalone applications do not need the
 desktop's LayerShellQt dependency.
 
+In [Files](../explorer/qml/IconView.qml), the grid must show each
+file's selection before the first frame after a jump. On Qt 6.7.2
+and 6.8.2, selected cells briefly looked unselected. A Qt 6.7.2
+trace showed a cell changing from file 137 to 250 without the
+usual `pooled` and `reused` signals. A fade from the previous file
+left the new selection invisible. Keep the pool handlers and suspend
+fades on an index change outside the pool until the new roles have
+arrived. The [view test](../explorer/tests/tst_views.qml) checks
+colors immediately after layout, including jumps beyond both caches,
+then verifies that animations resume.
+
+For the built-in shadow, both [the strips](../common/controls/Shadow.qml)
+and the [authorization prompt](../polkit/prompt/qml/Dialog.qml) call
+`Effects.ownShadowMaterial` as soon as the loader finishes. Only call
+this on a new shadow with its default
+[material](https://doc.qt.io/qt-6/qml-qtquick-effects-rectangularshadow.html#material-prop).
+On Qt 6.12.1 the effect can have a visual parent and no QObject owner.
+The helper supplies the missing owner and leaves the visual tree, a
+previous owner and the older mask implementation alone. Deferring the
+check until the first frame misses shadows discarded before mapping.
+
+On RADV, opening and closing the Files menu and a submenu 20 times
+left all 160 default materials alive after two collections. With the
+ownership change, a lifetime probe counted 544 destructions for 544
+materials in 68 cycles. [The regression test](../common/tests/tst_shadow.qml)
+also unloads a strip three times before it has a window. This keeps the
+analytic shader and the existing clipping.
+
 Include the module and call `vela_add_toolkit()` once in a standalone
 project. Link `Vela::Controls`, import `Vela.Controls` from QML and use
 `Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)` in C++. For tooling, pass
@@ -621,6 +649,15 @@ readers. Verify that a menu reports its selected entry and expanded
 submenus and that a jump list pin is reachable without hovering. Test
 both the accessible action and the keyboard path for a single activation.
 
+[Settings](../settings/qml/Main.qml) creates its password manager
+prompt and its Undo bar on first use and keeps them for the life of
+that window. A pointer shield alone lets a screen reader activate
+controls behind it. While the prompt is visible, disable the navigation
+and content panes, including a pending Undo action. Re-enable them
+before restoring focus. The [startup tests](../settings/tests/tst_startupoverlays.qml)
+exercise login and forwarded requests with fake providers. Dismissing
+the prompt must leave the provisional choice unconfirmed.
+
 For a protected [text field](../common/controls/TextBox.qml), expose
 the prompt and protected state. Keep the secret out of accessible
 values, copy and cut operations, predictions, logs and gallery feedback.
@@ -653,7 +690,7 @@ selection, composition or echo mode changes.
 
 #### Touch, pen and the on-screen keyboard
 
-Use the [touch and pen plan](https://github.com/vela-desktop/vela/pull/94)
+Use the [touch and pen guide](touch.md)
 for device handling and gestures. In the native Qt path, a long press
 opens the same menu as a right click. Try Files, Start, the taskbar
 and a desktop icon. Lifting the finger must leave the menu open without
@@ -1104,8 +1141,13 @@ limits from the relevant subsystem.
 
 Keep raw samples, failed openings, valid counts and variation between
 runs. Repeat noisy comparisons and report inconclusive results. The
-[0.3 measurements](toolkit-measurements.md) record the tested revisions,
-including the PSS differences that exceed the proposed budget.
+[0.3 measurements](toolkit-measurements.md) give the revisions and
+results for the [repeated openings](toolkit-measurements.md#openings),
+[memory](toolkit-measurements.md#memory),
+[motion](toolkit-measurements.md#motion) and
+[180 Hz searches](toolkit-measurements.md#start-search). They also
+identify cases above the proposed limits. Repeat the affected
+measurements when changing lifetime or rendering policy.
 
 ## Later decisions
 

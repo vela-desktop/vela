@@ -12,12 +12,16 @@
 #include <QSet>
 #include <QSettings>
 
+#include <utility>
+
 namespace vela::look {
 
-QStringList Settings::read(const QSettings& preferences, bool shell, const Settings& previous)
+Settings::ReadResult Settings::read(const QSettings& preferences, bool shell, const Settings& previous)
 {
-    const QString key = shell ? QStringLiteral("appearance/shellTheme") : QStringLiteral("appearance/appTheme");
-    light = preferences.value(key).toString() == QLatin1String("light");
+    const bool shellLight =
+        preferences.value(QStringLiteral("appearance/shellTheme")).toString() == QLatin1String("light");
+    light = shell ? shellLight
+                  : preferences.value(QStringLiteral("appearance/appTheme")).toString() == QLatin1String("light");
     chosenAccent = QColor(preferences.value(QStringLiteral("appearance/accent")).toString());
     if (!chosenAccent.isValid()) {
         chosenAccent = defaults::accent();
@@ -25,7 +29,8 @@ QStringList Settings::read(const QSettings& preferences, bool shell, const Setti
     accentSource = accent::sourceFromString(preferences.value(QStringLiteral("appearance/accentSource")).toString());
     wallpaperColor = cachedWallpaperColor();
     const QString path = language::configPath();
-    const conf::Motion motion = conf::motion(conf::read(path));
+    auto config = conf::read(path);
+    const conf::Motion motion = conf::motion(config);
     animationEffects = motion.effects;
     animationDuration = motion.duration;
 
@@ -33,16 +38,17 @@ QStringList Settings::read(const QSettings& preferences, bool shell, const Setti
     // The preference for less motion is independent of the package.
     const auto requested = themes::configured(path);
     auto candidate = themes::load(requested);
-    const QStringList files = candidate.watchedFiles();
+    ReadResult result { candidate.watchedFiles(), candidate.merged(), shellLight, std::move(config) };
     if (candidate.complete(requested)) {
         choice = requested;
+        theme = result.configuredTheme;
         loaded = std::move(candidate);
     } else {
         choice = previous.choice;
         loaded = previous.loaded;
+        theme = previous.theme;
     }
-    theme = loaded.merged();
-    return files;
+    return result;
 }
 
 void watch(QFileSystemWatcher& watcher, const QStringList& files)

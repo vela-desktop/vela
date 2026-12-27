@@ -11,6 +11,7 @@
 #include "scheme.h"
 #include "systemfont.h"
 #include "themefile.h"
+#include "touch_config.h"
 #include "velaconf.h"
 #include "windowmaterial.h"
 
@@ -20,8 +21,10 @@
 #include <QFont>
 #include <QGuiApplication>
 #include <QPixmapCache>
+#include <QPointer>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSettings>
 
@@ -259,6 +262,7 @@ void Appearance::applySystemFont()
     if (m_textFamily != family) {
         refamilyWindows(m_textFamily, family);
         m_textFamily = family;
+        emit systemFontChanged();
     }
 }
 
@@ -277,10 +281,30 @@ void Appearance::reload()
         emit hiddenMenuEntriesChanged();
     }
     Snapshot next;
-    const QStringList files = next.read(shell, m_mode == Mode::Shell, m_current);
+    const auto [files, configuredTheme, shellLight, config] = next.read(shell, m_mode == Mode::Shell, m_current);
     const QColor tint = cachedWallpaperTint();
     next.mica = micaFromTint(tint, true, next.light);
     next.micaInactive = micaFromTint(tint, false, next.light);
+    const int holdTime = vela::conf::flag(config, QStringLiteral("touch-hold"), true)
+        ? vela_touch_hold_time(config.value(QStringLiteral("touch-hold-time")).toUtf8().constData())
+        : 0;
+    const int doubleTapTime =
+        vela_touch_double_tap_time(config.value(QStringLiteral("touch-double-tap-time")).toUtf8().constData());
+    const int tolerance = vela_touch_tolerance(config.value(QStringLiteral("touch-tolerance")).toUtf8().constData());
+    const bool inputChanged =
+        holdTime != m_touchHoldTime || doubleTapTime != m_touchDoubleTapTime || tolerance != m_touchTolerance;
+    m_touchHoldTime = holdTime;
+    m_touchDoubleTapTime = doubleTapTime;
+    m_touchTolerance = tolerance;
+    // Touch settings do not invalidate the palette. Notify after publishing
+    // both, unless a synchronous reload has already superseded these values.
+    const auto notifyTouch =
+        qScopeGuard([guard = QPointer<Appearance>(this), inputChanged, holdTime, doubleTapTime, tolerance] {
+            if (inputChanged && guard && guard->touchHoldTime() == holdTime
+                && guard->touchDoubleTapTime() == doubleTapTime && guard->touchTolerance() == tolerance) {
+                emit guard->touchChanged();
+            }
+        });
     next.iconTheme = configuredIconTheme();
     if (files != m_watchedThemes) {
         m_watchedThemes = files;
@@ -302,7 +326,20 @@ void Appearance::reload()
         vela::material::windowFill(next.theme, next.light, next.tonal.value(QStringLiteral("surface")).value<QColor>());
     next.background = fill.isValid() ? fill : next.mica;
     next.backgroundInactive = fill.isValid() ? fill : next.micaInactive;
+    // A shell-only edit updates the lock preview without invalidating the
+    // app palette. Publish both modes before notifying either observer.
+    const bool previewChanged = m_shellLight != shellLight;
+    const bool fileChanged = m_configuredTheme != configuredTheme;
+    m_configuredTheme = configuredTheme;
+    m_shellLight = shellLight;
     if (next == m_current) {
+        if (previewChanged) {
+            emit shellModeChanged();
+        } else if (fileChanged) {
+            // The lock reads the files afresh, even when the running app
+            // keeps the last good package. Repair can restore that exact one.
+            emit previewThemeChanged();
+        }
         return;
     }
     const bool first = !m_generation;
@@ -320,6 +357,14 @@ void Appearance::reload()
         }
     }
     if (!first) {
+        if (previewChanged) {
+            const QPointer<Appearance> guard(this);
+            const auto published = m_generation;
+            emit shellModeChanged();
+            if (!guard || m_generation != published) {
+                return; // A synchronous reload already published the newer generation.
+            }
+        }
         emit changed();
     }
 }

@@ -27,6 +27,17 @@ public:
         }
     }
 
+    Q_INVOKABLE bool setTouchTolerance(int pixels)
+    {
+        if (m_config.isEmpty()
+            || !write(QStringLiteral("/vela/vela.conf"),
+                m_config + "\ntouch-tolerance=" + QByteArray::number(pixels) + "\n")) {
+            return false;
+        }
+        StyleForeign::instance->watchAndReload();
+        return true;
+    }
+
     Q_INVOKABLE bool apply(const QString& tokens)
     {
         if (m_config.isEmpty() || !QDir().mkpath(m_home + QStringLiteral("/vela/themes"))) {

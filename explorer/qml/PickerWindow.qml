@@ -42,6 +42,7 @@ AppWindow {
             root.picker.accept()
     }
     function newFolder() {
+        if (!available || !model.exists || model.search) return
         newName.text = ""
         create.open()
         newName.forceActiveFocus()
@@ -116,6 +117,7 @@ AppWindow {
                 }
                 TextBox {
                     id: filename
+                    enabled: !root.inputBlocked
                     objectName: "pickerName"
                     anchors { left: parent.left; right: filter.left; rightMargin: filter.visible ? 12 : 0; verticalCenter: parent.verticalCenter }
                     visible: root.saving
@@ -130,6 +132,7 @@ AppWindow {
                 }
                 Choice {
                     id: filter
+                    enabled: !root.inputBlocked || root.inputRoute.overlay === filter
                     objectName: "pickerFilter"
                     anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                     model: root.request.filters.map(entry => entry.name)
@@ -144,8 +147,12 @@ AppWindow {
                 x: 16
                 width: parent.width - 32
                 height: Math.max(cancel.height, accept.height, grant.visible ? grant.height : 0)
+                // Modal overlays intercept pointers, but accessibility actions
+                // can target the controls underneath, including the write grant.
+                enabled: !root.inputBlocked
                 Button {
                     id: more
+                    objectName: "pickerOptions"
                     anchors { left: parent.left; verticalCenter: parent.verticalCenter }
                     visible: root.hasOptions
                     width: visible ? Math.min(implicitWidth, parent.width * 0.22) : 0
@@ -223,6 +230,7 @@ AppWindow {
     }
     PickerOptions {
         id: options
+        activeOverlay: root.inputRoute.overlay
         controller: root.picker
         fallbackFocus: page.focusTarget
     }

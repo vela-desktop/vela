@@ -22,6 +22,8 @@ These packages are for **building Vela from source**, not the runtime requiremen
 
 The Fedora and Ubuntu development lists include private Qt headers for the RHI glyph test. Production builds with `VELA_BUILD_TOOLS=OFF` use public Qt headers only. Keep the development lists synchronized with CI.
 
+Install the `libudev` development files for automatic matching of built-in touchscreens and pens to laptop panels. CMake warns if they are missing. That build treats all physical digitizers as external devices and uses the [single-output or configured mapping](touch.md#52-which-output-a-device-belongs-to).
+
 For manual source installations, build dependencies alone are insufficient:
 install the [portal frontend](desktop-portals.md) and the GTK and wlr
 backends separately. Vela builds its own FileChooser and Settings backend.
@@ -369,7 +371,7 @@ caffeine status
 
 `state` returns the compositor's visible state as JSON and is the primary assertion surface used by the functional test harness. `watch capture` keeps the connection open and sends who captures the screen after every change, and `test-shell <pid>` names the real shell a test started itself (headless only); see [screen sharing](screen-sharing.md) §4.
 
-The socket accepts only processes of the same user outside a sandbox. `test-output`, `test-power`, `test-shell` and `test-title-line-box` are refused unless the compositor runs headless with `VELA_TEST_COMMANDS=1`, which the functional harness sets; see the [security model](security-model.md#command-socket).
+The socket accepts only processes of the same user outside a sandbox. `test-output`, `test-power`, `test-shell`, `test-title-line-box`, [`test-touch` and `test-pen`](touch.md#10-tests) require the headless backend with `VELA_TEST_COMMANDS=1`, which the functional harness sets. See the [security model](security-model.md#command-socket).
 
 ### Release promo recordings
 
@@ -555,6 +557,22 @@ intermediate non-popup Wine styles. Non-Wine windows, other style changes,
 and unknown initial styles are left alone. Property replies are polled
 asynchronously to avoid blocking the compositor's event loop.
 
+On the 0.3 branch Vela saves how much of an X11 frame was title bar.
+Wine can drop the title before entering fullscreen and request it again
+before leaving. Reusing the outer frame would then take another 32 logical
+units from the client on every cycle. Vela restores the client rectangle
+with the current title above it. It keeps fractional sizes even on the
+first exit from fullscreen, so 507 native pixels at 125% remain 507.
+
+Proton can wait for Motif title changes before requesting a fullscreen
+exit, then for a fresh `_NET_WM_STATE` notification before sending the
+windowed size. After the title returns, Vela gives the explicit request
+one property polling interval (5 ms) before applying the style fallback.
+An earlier configure can cause Wine to adopt the old size. If the style
+already changed the mode, Vela acknowledges a matching Wine fullscreen
+request without replaying the transition. The X11 tests check repeated
+switches both with and without a new client size request.
+
 The X11 geometry must agree with Vela's scene: when transitioning into
 fullscreen, maximizing, or restoring, Vela now places the scene node *before*
 calling `vela_view_configure_size` so the X11 configure request contains the
@@ -570,6 +588,40 @@ documented Windows style flags, not game names or opaque pixel inspection.
 The isolated `test_x11.py` tests exercise both transitions, fullscreen
 at initial map, popup windows that must stay windowed, deleted style
 properties and unrelated style changes.
+
+### A game disappears on leaving fullscreen
+
+On the 0.3 branch Vela also handles a Wine window that disappears from
+the window list altogether. A Win32 client reproduced this on 0.2.1
+and on main with a 1080p monitor above a 1440p monitor at 125%. Adding
+the lower monitor's X11 origin of 1350 to a saved Y of 1838 put the
+window at 3188, below the root's 2790 pixels. Wine withdrew the X11
+window. Moving it alone left it withdrawn.
+
+Vela watches only a focused, visible Wine fullscreen popup during the
+exit. It accepts changes during the first 250 ms after withdrawal.
+It requires a move completely outside every X11 output and a transition
+to a captioned window. Proton can leave the popup style unchanged until
+the next map. In that case the Motif hints must have changed from no
+title to a requested title.
+
+An intermediate position on screen leaves the rest of the 250 ms
+available for another move without querying the client.
+Once the window is off screen, the XWM immediately requests visibility
+and map state. It normally waits 12 ms for related changes before checking
+the replies, but polls after 1 ms near the cutoff. Reads get up to 20 ms
+past the cutoff to finish. A newer change invalidates both replies and
+cannot extend the deadline. The XWM makes one attempt to center and map
+the window on its previous output.
+
+Changing focus or desktops, minimizing, or a client map cancels a
+pending rescue. A desktop switch counts even if the user switches back
+and a pinned window keeps focus throughout. If the map has already gone
+out, a late surface can return in the background without taking focus. The
+[X11 tests](../tests/functional/test_x11.py) vary the order of the
+style, title and geometry changes and check the rendered pixels, keyboard
+focus and repeated fullscreen switches. They also leave hidden, minimized
+and partially visible windows alone.
 
 ### Wine/Proton fullscreen backdrop
 

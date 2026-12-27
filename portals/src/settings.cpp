@@ -78,7 +78,7 @@ void Settings::refresh()
     QSettings preferences(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
     preferences.sync();
     look::Settings next;
-    const auto sources = next.read(preferences, false, m_look);
+    const auto sources = next.read(preferences, false, m_look).watchedFiles;
     if (sources != m_sources) {
         m_sources = sources;
         look::watch(m_files, sources);

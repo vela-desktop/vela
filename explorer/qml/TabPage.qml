@@ -18,6 +18,7 @@ PageLayout {
 
     readonly property bool isFolder: location.startsWith("/")
     readonly property bool isTrash: location === Places.trash
+    readonly property bool quickPeekVisible: !!peek?.visible
     readonly property bool writable: isFolder && !isTrash
     readonly property string title: location === "home:" ? qsTr("Home") : location === "thispc:" ? qsTr("This PC") : Places.displayName(location)
     readonly property string icon: location === "home:" ? "go-home" : location === "thispc:" ? "computer" : Places.iconFor(location)

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Effects
 import Vela.Controls
@@ -459,6 +461,7 @@ Window {
         // box, right button for the desktop menu.
         MouseArea {
             id: background
+            TouchPress { id: backgroundTouch }
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             property point origin
@@ -496,7 +499,9 @@ Window {
                 traceSelection("press", mouse)
             }
             onPositionChanged: mouse => {
-                if (!banding) {
+                // The passive handler can see this move after the MouseArea.
+                if (!banding || (backgroundTouch.touching && !backgroundTouch.moved
+                        && Math.hypot(mouse.x - origin.x, mouse.y - origin.y) <= backgroundTouch.tolerance)) {
                     return
                 }
                 band.x = Math.min(origin.x, mouse.x)
@@ -518,8 +523,9 @@ Window {
                 traceSelection("release", mouse)
                 banding = false
             }
+            onCanceled: banding = false
             onClicked: mouse => {
-                if (mouse.button === Qt.RightButton) {
+                if (mouse.button === Qt.RightButton || backgroundTouch.held()) {
                     root.openMenu(root.desktopEntries(), mouse.x, mouse.y)
                 }
             }
@@ -744,6 +750,7 @@ Window {
 
                 MouseArea {
                     id: iconMouse
+                    TouchPress { id: iconTouch }
                     anchors.fill: parent
                     enabled: !icon.renaming
                     hoverEnabled: true
@@ -763,19 +770,30 @@ Window {
                         }
                     }
                     onReleased: mouse => {
-                        if (mouse.button === Qt.LeftButton && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
+                        if (mouse.button === Qt.LeftButton && !iconTouch.held() && !(iconTouch.touching && iconTouch.moved)
+                                && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
                             icons.selectOnly(icon.path)
                         }
-                    }
-                    onClicked: mouse => {
-                        if (mouse.button === Qt.RightButton) {
-                            const p = mapToItem(icons, mouse.x, mouse.y)
-                            root.openMenu(root.fileEntries(icons.selectedPaths()), p.x, p.y)
+                        if (!contains(Qt.point(mouse.x, mouse.y)))
+                            return
+                        // The wallpaper may never have had keyboard focus.
+                        if (iconTouch.touching && iconTouch.doubleTap(icon.path, Tasks.activationCount())) {
+                            openIcon()
+                        } else if (iconTouch.held()) {
+                            menu(mouse)
                         }
                     }
+                    function menu(mouse) {
+                        const p = mapToItem(icons, mouse.x, mouse.y)
+                        root.openMenu(root.fileEntries(icons.selectedPaths()), p.x, p.y)
+                    }
+                    onClicked: mouse => { if (mouse.button === Qt.RightButton) menu(mouse) }
+                    function openIcon() {
+                        Desktop.openOnScreen([icon.path], root.screen ? root.screen.name : Shell.primaryScreen)
+                    }
                     onDoubleClicked: mouse => {
-                        if (mouse.button === Qt.LeftButton) {
-                            Desktop.openOnScreen([icon.path], root.screen ? root.screen.name : Shell.primaryScreen)
+                        if (!iconTouch.touching && mouse.button === Qt.LeftButton) {
+                            openIcon()
                         }
                     }
 
@@ -785,6 +803,13 @@ Window {
                     // move).
                     DragHandler {
                         id: iconDrag
+                        // Let the MouseArea take the press before the drag
+                        // handler, without changing its accepted buttons.
+                        parent: icon
+                        Binding on dragThreshold {
+                            when: iconTouch.touching
+                            value: iconTouch.tolerance
+                        }
                         target: null
                         acceptedButtons: Qt.LeftButton
                         enabled: !icon.renaming

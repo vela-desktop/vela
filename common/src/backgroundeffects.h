@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
+#include <QQuickItem>
 #include <QRegion>
 #include <QVariantList>
 #include <QWindow>
@@ -69,7 +70,12 @@ public:
     // show. An empty scope selects the app's single xdg_toplevel.
     void registerWindow(QWindow* window, const QString& scope = {}, std::function<QString()> requestedOutput = {});
     Q_INVOKABLE WindowEffect* forWindow(QWindow* window);
+    // Called only for a newly loaded shadow with its default material.
+    Q_INVOKABLE void ownShadowMaterial(QQuickItem* shadow) const;
     bool blurAvailable() const { return m_blurAvailable; }
+    // Files can identify Vela from the registry even without a window
+    // registered for blur. This follows the display across reconnects.
+    Q_INVOKABLE bool hasVelaSurfaceDiscovery() const { return m_discoveryName != 0; }
     // Rectangles in window coordinates; empty list: no blur. radius: their
     // corners are rounded (a floating taskbar's pills): the pixels the curve
     // crosses stay unblurred, so there the panel's own antialiased edge meets

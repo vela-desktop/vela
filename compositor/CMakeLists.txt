@@ -156,6 +156,9 @@ add_library(vela-pure STATIC
     src/supervisor_child.c
     src/supervisor_monitor.c
     src/sync.c
+    src/touch_gesture.c
+    src/touch_policy.c
+    src/touch_sequence.c
     src/util.c
     src/x11_space.c)
 target_include_directories(vela-pure PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -215,7 +218,10 @@ add_library(vela-compositor-objects OBJECT
     src/supervisor.c
     src/supervisor_children.c
     src/switcher.c
+    src/test_input.c
     src/text.c
+    src/touch.c
+    src/touch_feedback.c
     src/updates.c
     src/view.c
     src/workspace.c
@@ -254,6 +260,14 @@ target_compile_definitions(vela-compositor-objects PRIVATE WLR_USE_UNSTABLE
 target_compile_options(vela-compositor-objects PRIVATE -Wall -Wextra -Wno-unused-parameter
     -Wno-missing-field-initializers)
 set_target_properties(vela-compositor-objects PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+# Whether a touchscreen or pen is built in comes from udev (docs/touch.md §5.2).
+pkg_check_modules(VELA_COMPOSITOR_UDEV IMPORTED_TARGET libudev)
+if(VELA_COMPOSITOR_UDEV_FOUND)
+    target_compile_definitions(vela-compositor-objects PRIVATE VELA_HAVE_UDEV=1)
+    target_link_libraries(vela-compositor-objects PUBLIC PkgConfig::VELA_COMPOSITOR_UDEV)
+else()
+    message(WARNING "libudev development files missing. Built-in touchscreens and pens will use external device mapping (docs/touch.md).")
+endif()
 # Logind lock hints, initial lid state and session bus idle inhibition are best-effort.
 pkg_check_modules(VELA_COMPOSITOR_SYSTEMD IMPORTED_TARGET libsystemd)
 if(VELA_COMPOSITOR_SYSTEMD_FOUND)
@@ -801,6 +815,14 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME compositor.command-socket COMMAND vela-command-socket-test)
     set_tests_properties(compositor.command-socket PROPERTIES TIMEOUT 30)
 
+    add_executable(vela-swipe-test tests/swipe_test.c)
+    target_include_directories(vela-swipe-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-swipe-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-swipe-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(vela-swipe-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
+    add_test(NAME compositor.swipe COMMAND vela-swipe-test)
+
     # The dedicated cursor allocator on the real GPU: Vulkan-drawable cursor
     # buffers on the render node, or the fallback where Vulkan can't draw into
     # ARGB8888 LINEAR. Skipped (77) without a Vulkan 1.4 GPU.
@@ -944,6 +966,9 @@ with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True,
             tests/lock_keys_test.cpp
             tests/sync_test.cpp
             tests/buffer_test.cpp
+            tests/touch_policy_test.cpp
+            tests/touch_sequence_test.cpp
+            tests/wine_recovery_test.cpp
             tests/x11_space_test.cpp)
         target_compile_options(vela-compositor-tests PRIVATE -Wall -Wextra)
         target_include_directories(vela-compositor-tests PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)

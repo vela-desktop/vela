@@ -49,7 +49,7 @@ changes as the desktop evolves. For the complete key reference see
 <table>
 <tr>
 <td width="31%" valign="top"><img src="../themes/screenshots/notifications/round-qs.png" alt="Quick Settings in the Round style, with rounded tiles inset from the curved panel"><br><sub><b>Round</b> quick settings: each corner tile follows the panel's curve, so the gap stays even around the bend.</sub></td>
-<td width="69%" valign="top"><img src="screenshots/expressive-clock.webp" alt="The same lock-screen clock in pale blue on a dark wallpaper and white on a lighter one"><br><sub><b>Expressive lock screen</b>: the same accent over two wallpapers. The clock checks the brightest pixel behind the time and lightens the digits when they need more contrast.</sub></td>
+<td width="69%" valign="top"><img src="screenshots/expressive-clock.webp" alt="The same lock-screen clock in pale blue on a dark wallpaper and white on a lighter one"><br><sub><b>Expressive lock screen</b> with the same accent over two wallpapers. The clock adjusts the contrast of the time and date to the picture behind them.</sub></td>
 </tr>
 </table>
 
@@ -136,7 +136,8 @@ changes as the desktop evolves. For the complete key reference see
   the lid opens.
 - **Sound** (outputs, inputs, per-app levels, device profiles, codecs and sample
   rates), **Notifications, Clipboard**, **mouse and touchpad** (tap to click, scroll
-  direction, three- and four-finger gestures), and Network.
+  direction, three- and four-finger gestures), **touchscreen** (display, gestures
+  and tap preferences) and Network.
 - **Power**: energy saver, balanced and performance modes where
   `power-profiles-daemon` offers them, when the screen turns off and whether it locks,
   and the low battery level.
@@ -190,6 +191,11 @@ changes as the desktop evolves. For the complete key reference see
   keys.
 - Familiar touchpad defaults and gestures: three or four fingers up for Task View,
   down for the desktop, sideways to switch apps or desktops.
+- [Touchscreens](touch.md) work with Wayland and X11 apps. Swipe in from the
+  right for Notification Center, from the left for Task View or from the
+  bottom for Start. Hold a taskbar button or file for its menu. Settings lets
+  you change the gestures, tap timing, movement tolerance and touch indicator.
+  A pen works as a pointer.
 
 ## A session you can rely on
 - **Crash recovery.** A tiny supervisor holds the Wayland socket. If the compositor
@@ -200,7 +206,9 @@ changes as the desktop evolves. For the complete key reference see
 - After either recovery, a notification offers a [Vela Report](reporting.md) with the
   time of the failure filled in ([design](post-crash-notification.md)).
 - A **secure lock screen** (`ext-session-lock-v1`): if the locker dies, the screen stays
-  black and locked, and the locker is restarted.
+  black and locked, and the locker is restarted. Choose a background, preview the
+  clock and enable playback controls in Settings → Personalization → Lock screen.
+  The password field and [on-screen keyboard](keyboard.md) stay on one display.
 - **GPU resets are handled.** If the Vulkan device is lost, the compositor stops
   touching the GPU and exits cleanly, so the supervisor can start a new one
   ([policy](vulkan-device-loss.md)).

@@ -33,7 +33,7 @@ PageLayout {
     property bool firstVisit: true
     property bool draftingLocation: false
     property int traversal: 0
-    readonly property bool canNavigate: !controller.busy || controller.visiting
+    readonly property bool canNavigate: !blocked && (!controller.busy || controller.visiting)
     signal newFolder()
     signal focusAfterVisit(bool first)
 
@@ -113,6 +113,7 @@ PageLayout {
 
     header: AddressBar {
         id: address
+        enabled: !page.blocked
         onLocationEdited: {
             if (!page.controller.visiting) return
             page.traversal = 0
@@ -125,6 +126,7 @@ PageLayout {
         width: parent.width
     }
     commands: Item {
+        enabled: !page.blocked
         width: parent.width
         height: 44
         Row {
@@ -184,6 +186,9 @@ PageLayout {
         anchors.fill: parent
         NavPane {
             id: nav
+            // An accessibility action can reach a row under a modal prompt.
+            // Keep the destination of New folder fixed until it closes.
+            enabled: !page.blocked
             places: page.locations
             chooser: true
             current: page.location

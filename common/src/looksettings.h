@@ -5,6 +5,8 @@
 
 #include "accentsource.h"
 
+#include <QHash>
+
 class QFileSystemWatcher;
 class QSettings;
 
@@ -23,8 +25,15 @@ struct Settings {
     bool animationEffects = true;
     qreal animationDuration = 1.0;
 
-    // Return the files to keep watching, including rejected packages.
-    QStringList read(const QSettings& preferences, bool shell, const Settings& previous);
+    // A newly started lock may use the fallback colors of a rejected
+    // package. Keep them out of the running application's generation.
+    struct ReadResult {
+        QStringList watchedFiles;
+        QVariantMap configuredTheme;
+        bool shellLight = false;
+        QHash<QString, QString> config;
+    };
+    ReadResult read(const QSettings& preferences, bool shell, const Settings& previous);
     bool operator==(const Settings&) const = default;
 };
 

@@ -12,11 +12,13 @@ import Vela.Controls
 Dialog {
     id: options
     required property var controller
+    required property QtObject activeOverlay
     readonly property var request: controller.options
     title: qsTr("Options")
     buttons: [{ text: qsTr("Done"), accent: true, value: "done" }]
 
     Column {
+        enabled: !options.closing
         width: parent.width
         spacing: 16
         Repeater {
@@ -33,12 +35,17 @@ Dialog {
                     text: row.modelData.label
                 }
                 Switch {
+                    objectName: "toggleOption:" + row.index
+                    enabled: options.current
                     visible: row.modelData.toggle
                     checked: row.modelData.initial === 1
                     Accessible.name: caption.text
                     onToggled: options.controller.answer(row.index, checked ? 1 : 0)
                 }
                 Choice {
+                    id: choice
+                    objectName: "choiceOption:" + row.index
+                    enabled: options.current || options.activeOverlay === choice
                     visible: !row.modelData.toggle
                     width: parent.width
                     model: row.modelData.items

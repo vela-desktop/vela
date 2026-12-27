@@ -4,7 +4,9 @@
 """Settings and Files on a live Wayland session."""
 
 import os
+from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -14,6 +16,7 @@ import unittest
 from harness import BUILD, TIME_SCALE, PrivateBus, Session, SurfaceChanges
 from test_decorations import resize_right
 from test_session import child_compositor
+from test_touch import TouchSession
 
 FILES = os.path.join(BUILD, "explorer", "vela-files")
 SETTINGS = os.path.join(BUILD, "settings", "vela-settings")
@@ -237,20 +240,21 @@ class Recovery(unittest.TestCase):
                 # two rows, which also cover distinct entries in Settings.
                 x, y, _, _ = vela.wait_still(state.windows[0]["id"])
                 [(surface, drawn)] = window_buffers().items()
-                vela.input("move", x + 85, y + 238, "sleep", 200, "move", x + 85, y + 270, "sleep", 200)
-                vela.wait_for(lambda _: window_buffers().get(surface, 0) > drawn, read_state=False,
-                              what="a new frame on the restored window after input")
-            if command[0] == FILES:
-                # The hover above also created a temporary keyboard. Its enter
-                # cannot tell us when Files can receive Ctrl from this device.
-                mark = len(trace())
+                # The seat keeps keyboard focus across device changes. Use
+                # one device for hover and Ctrl+W. A second device need not
+                # cause another enter on the already focused surface.
                 with vela.input_session() as send:
-                    vela.wait_for(lambda _: re.search(r"wl_keyboard[#@]\d+\.enter\(", trace()[mark:]),
-                                  read_state=False, what="the replacement keyboard")
-                    send("key", "ctrl+w")
-                    vela.wait_for(lambda s: len(s.windows) == 1 and "Before the restart" in s.windows[0]["title"],
-                                  what="the original tab retained across recovery")
-            elif command[0] == SETTINGS:
+                    if command[0] == FILES:
+                        vela.wait_for(lambda _: re.search(r"wl_keyboard[#@]\d+\.enter\(", after_restart()),
+                                      read_state=False, what="keyboard focus in the restored Files window")
+                    send("move", x + 85, y + 238, "sleep", 200, "move", x + 85, y + 270, "sleep", 200)
+                    vela.wait_for(lambda _: window_buffers().get(surface, 0) > drawn, read_state=False,
+                                  what="a new frame on the restored window after input")
+                    if command[0] == FILES:
+                        send("key", "ctrl+w")
+                        vela.wait_for(lambda s: len(s.windows) == 1 and "Before the restart" in s.windows[0]["title"],
+                                      what="the original tab retained across recovery")
+            if command[0] == SETTINGS:
                 vela.wait_for(lambda _: re.search(r'\.bind\(\d+, "zwlr_output_manager_v1"', trace()[before:]),
                               read_state=False, what="output management on the new display")
                 if dialog:
@@ -454,6 +458,54 @@ class DesktopStyle(unittest.TestCase):
                 vela.open_window(command=[FILES, root], env=env, timeout=15)
                 with open(log_path, encoding="utf-8", errors="replace") as log:
                     self.assertNotIn("desktop style loaded", log.read())
+
+
+@unittest.skipUnless(os.path.exists(FILES), "vela-files not built (VELA_BUILD_SHELL=OFF)")
+@unittest.skipUnless(shutil.which("wl-paste"), "wl-paste needed to read the selected files")
+class TouchSelection(TouchSession):
+    def setUp(self):
+        bus = self.enterContext(PrivateBus())
+        self.vela = Session(size="1920x1080@120", env={"DBUS_SESSION_BUS_ADDRESS": bus.address})
+        self.vela.start()
+
+    def check_selection(self, points, *, icons=False):
+        self.vela.touch("add", "screen")
+        folder = Path(self.vela.client_env["HOME"]) / "TestFiles"
+        folder.mkdir()
+        for i in range(5):
+            (folder / f"item-{i}.txt").touch()
+        log_path = self.vela.next_client_log()
+        env = dict(self.vela.client_env, QT_QPA_PLATFORM="wayland", WAYLAND_DEBUG="client", LC_ALL="C.UTF-8")
+        window = self.vela.open_focused(command=[FILES, str(folder)], env=env, timeout=15)
+        left, top, _, _ = self.frame(window)
+        self.wait_log(log_path, lambda text: ".get_touch(" in text, "Qt's touch device")
+        self.vela.wait_still(window)
+
+        # A real keyboard stays connected to Files between taps. Copy the
+        # selection on the private display to check exactly which rows won.
+        with self.vela.input_session() as send:
+            send("move", 20, 20, "sleep", 300)
+            if icons:
+                send("key", "ctrl+shift+3", "sleep", 350)
+            for (x, y), key, expected in zip(points, ("", "ctrl", "shift"), ([0], [0, 1], [1, 2, 3])):
+                if key:
+                    send("keydown", key)
+                self.tap("screen", left + x, top + y)
+                if key:
+                    send("keyup", key)
+                before = self.log(log_path).count(".set_selection(")
+                send("key", "ctrl+c")
+                self.wait_log(log_path, lambda text: text.count(".set_selection(") > before, "the copied files")
+                result = subprocess.run(["wl-paste", "--type", "text/uri-list"], check=True, env=self.vela.client_env,
+                                        capture_output=True, text=True, timeout=5 * TIME_SCALE)
+                self.assertEqual(sorted(Path(line).name for line in result.stdout.splitlines() if line),
+                                 [f"item-{i}.txt" for i in expected], key)
+
+    def test_details(self):
+        self.check_selection([(295, 216), (295, 248), (295, 312)])
+
+    def test_icons(self):
+        self.check_selection([(300, 212), (400, 212), (600, 212)], icons=True)
 
 
 @unittest.skipUnless(os.path.exists(FILES), "vela-files not built (VELA_BUILD_SHELL=OFF)")

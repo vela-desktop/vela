@@ -15,6 +15,32 @@ under "Unreleased" in the pull request that makes a user-visible change.
   follows its calling window to the correct display. For sandboxed apps,
   choose "Allow editing" to let the app write back to the selected files.
   Apps can also follow Vela's colors and reduced motion preference.
+
+- Touchscreens now work in Wayland and X11 apps. You can drag windows by
+  their title bars, press and hold for a menu, and scroll with two fingers
+  in apps that expect a mouse. A pen works as a pointer, including its
+  side buttons (#94).
+
+- Swipe in from the left for Task View, from the right for Notification
+  Center or from the bottom for Start. Tap a group on the taskbar to see
+  its windows, or swipe a notification to the right to dismiss it. You can
+  adjust gestures, tap timing and the touch indicator in Settings.
+
+- On displays that consistently finish frames on time, Vela can pick up
+  input up to a quarter of a millisecond later for the same refresh.
+  After a pause or a late frame it returns to the full safety margin.
+
+- Vela keeps a window's title within reach after a move, a restore or a
+  monitor change. It also brings back Wine and Proton games that disappear
+  when leaving fullscreen because their saved position is off screen.
+- Wine and Proton games no longer lose a title bar's worth of height
+  each time they switch back to a window.
+- The lock screen follows your desktop background or a picture you choose in
+  Settings → Personalization → Lock screen. Preview the clock there and opt in
+  to playback controls. The password stays on one display, accepts dead keys
+  and Compose, and has an on-screen keyboard. The clock shows battery status
+  when available.
+
 - In **System → Power & battery**, set separate screen-off and suspend
   times on battery and when plugged in. Automatic suspend stays off until
   you choose a time or accept the laptop defaults. File transfers, updates
@@ -32,6 +58,13 @@ under "Unreleased" in the pull request that makes a user-visible change.
   Vela waits for the dialog to come back, what you type is discarded. If it
   doesn't come back within about two seconds of having a monitor for it, the
   windows get the keyboard again.
+
+- Quickly hiding and reopening a dialog while its last frame is still
+  rendering no longer disconnects the app or closes the desktop session
+  when Vela is waiting for that frame.
+
+- Opening and closing menus repeatedly uses less memory. Vela now
+  releases the shader for each shadow strip when it removes the menu.
 
 - File Explorer finishes loading a slow folder even when other apps keep
   adding files. It groups changes into a follow-up refresh.
@@ -59,8 +92,15 @@ under "Unreleased" in the pull request that makes a user-visible change.
   first open. Menus and choices resize when the font changes. Both existing
   looks remain available.
 
+- While you choose a password manager in Settings, screen reader actions
+  can no longer switch pages or activate Undo behind the dialog. Closing
+  it returns focus to the previous control when it is still available.
+
 - Scrolling with the mouse wheel reaches the end of lists with uneven
   rows, even when the last row is taller than expected.
+
+- After a long scroll in File Explorer, selected icons show their own
+  highlight immediately, including on Qt 6.7 and 6.8.
 
 - Compressing files on the desktop now opens a Files progress window.
   Canceling leaves an unrelated save alone. Undo uses the completed

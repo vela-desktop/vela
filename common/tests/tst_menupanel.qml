@@ -4,6 +4,7 @@
 import QtQuick
 import QtTest
 import Vela.Controls
+import Vela.Test
 
 // One level of a menu (MenuPanel.qml) as the entries change under it: the
 // icon row reachable from the keyboard, as wide as its buttons, no taller
@@ -13,6 +14,8 @@ Item {
     id: root
     width: 600
     height: 300
+
+    TestLook { id: look }
 
     readonly property var iconRow: ({ iconRow: [
         { key: "file.cut", icon: "edit-cut", text: "Cut" },
@@ -40,6 +43,61 @@ Item {
         }
         function texts(panel) {
             return panel.visibleEntries.map(e => e.separator ? "|" : e.iconRow ? "[icons]" : e.text)
+        }
+
+        function test_middle_button_does_not_trigger_a_command() {
+            const panel = make({ entries: [{ text: "Notes" }] })
+            let opened = 0
+            panel.activated.connect(() => ++opened)
+            waitForRendering(panel)
+            mouseClick(panel, 52, 18, Qt.MiddleButton)
+            compare(opened, 0)
+            mouseClick(panel, 52, 18, Qt.LeftButton)
+            compare(opened, 1)
+        }
+
+        function test_hold_a_recent_file_for_pin_and_remove() {
+            const entries = [{ text: "Notes", pin: { pinned: false }, context: [{ text: "Pin" }] }]
+            for (let i = 0; i < 15; ++i)
+                entries.push({ text: "File " + i })
+            const panel = make({ entries: entries })
+            let opened = 0, menus = 0
+            panel.activated.connect(() => ++opened)
+            panel.contextRequested.connect(() => ++menus)
+            waitForRendering(panel)
+            const list = findChild(panel, "menuRows")
+            tryVerify(() => Math.abs(list.mapToItem(panel, 0, 0).y) < 1)
+            verify(list.interactive)
+            const f = touchEvent(panel)
+            const stack = panel.parent
+            const previous = Style.touchTolerance
+            try {
+                verify(look.setTouchTolerance(24))
+                compare(Style.touchTolerance, 24)
+                f.press(0, panel, 52, 30).commit()
+                for (const y of [26, 22, 18, 14, 12]) {
+                    f.move(0, panel, 52, y).commit()
+                    wait(20)
+                }
+                wait(500)
+                compare(menus, 0)
+                f.release(0, panel, 52, 12).commit()
+            } finally {
+                verify(look.apply(""))
+                compare(Style.touchTolerance, previous)
+            }
+            compare(opened, 0)
+            compare(menus, 1)
+            compare(list.contentY, 0)
+            compare(stack.panels.length, 2)
+            stack.closeFrom(1)
+            mouseClick(panel, 52, 18, Qt.RightButton)
+            compare(menus, 2)
+            stack.closeFrom(1)
+            wait(32)
+            f.press(0, panel, 52, 18).commit()
+            f.release(0, panel, 52, 18).commit()
+            compare(opened, 1)
         }
 
         function test_icon_row_buttons_are_rows_from_the_keyboard() {

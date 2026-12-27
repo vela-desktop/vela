@@ -53,6 +53,7 @@ Item {
             active: GraphicsInfo.api !== GraphicsInfo.Unknown
                 && GraphicsInfo.api !== GraphicsInfo.Software
                 && GraphicsInfo.api !== GraphicsInfo.Null
+            onLoaded: Effects.ownShadowMaterial(item)
             sourceComponent: Component {
                 RectangularShadow {
                     x: root.reach - strip.x

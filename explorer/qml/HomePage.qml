@@ -63,30 +63,28 @@ Flickable {
             font.pixelSize: Theme.fontCaption + 1
             elide: Text.ElideMiddle
         }
-        MouseArea {
+        OpenArea {
             id: rowMouse
             anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onDoubleClicked: Ops.open([row.modelData.path])
-            onClicked: mouse => {
-                if (mouse.button === Qt.RightButton) {
-                    const p = mapToItem(null, mouse.x, mouse.y)
-                    const path = row.modelData.path
-                    const location = row.modelData.location
-                    const favorite = Places.isFavorite(path)
-                    page.tab.menus.open([
-                        { key: "file.open", get text() { return qsTr("&Open") }, icon: "document-open", action: () => Ops.open([path]) },
-                        { key: "file.location", get text() { return qsTr("Open file &location") }, icon: "folder-open-symbolic", action: () => page.tab.navigate(location, path) },
-                        { separator: true },
-                        favorite
-                            ? { key: "file.favorite", get text() { return qsTr("Remove from &Favorites") }, icon: "starred-symbolic", action: () => Places.setFavorite(path, false) }
-                            : { key: "file.favorite", get text() { return qsTr("Add to &Favorites") }, icon: "starred-symbolic", action: () => Places.setFavorite(path, true) },
-                        { key: "file.share", get text() { return qsTr("&Share") }, icon: "document-share", action: () => Ops.share([path]) },
-                        { key: "file.copyPath", get text() { return qsTr("Copy as &path") }, icon: "edit-copy-path", action: () => Ops.copyAsPath([path]) },
-                        { key: "file.properties", get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([path]) }
-                    ], p.x, p.y)
-                }
+            itemKey: row.modelData.path
+            touch: rowTouch
+            TouchPress { id: rowTouch; inFlickable: true }
+            onActivated: Ops.open([row.modelData.path])
+            onContextRequested: p => {
+                const path = row.modelData.path
+                const location = row.modelData.location
+                const favorite = Places.isFavorite(path)
+                page.tab.menus.open([
+                    { key: "file.open", get text() { return qsTr("&Open") }, icon: "document-open", action: () => Ops.open([path]) },
+                    { key: "file.location", get text() { return qsTr("Open file &location") }, icon: "folder-open-symbolic", action: () => page.tab.navigate(location, path) },
+                    { separator: true },
+                    favorite
+                        ? { key: "file.favorite", get text() { return qsTr("Remove from &Favorites") }, icon: "starred-symbolic", action: () => Places.setFavorite(path, false) }
+                        : { key: "file.favorite", get text() { return qsTr("Add to &Favorites") }, icon: "starred-symbolic", action: () => Places.setFavorite(path, true) },
+                    { key: "file.share", get text() { return qsTr("&Share") }, icon: "document-share", action: () => Ops.share([path]) },
+                    { key: "file.copyPath", get text() { return qsTr("Copy as &path") }, icon: "edit-copy-path", action: () => Ops.copyAsPath([path]) },
+                    { key: "file.properties", get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([path]) }
+                ], p.x, p.y)
             }
         }
     }
@@ -143,26 +141,24 @@ Flickable {
                             font.pixelSize: Theme.fontCaption
                         }
                     }
-                    MouseArea {
+                    OpenArea {
                         id: tileMouse
                         anchors.fill: parent
-                        hoverEnabled: true
+                        itemKey: tile.modelData.path
+                        touch: tileTouch
+                        TouchPress { id: tileTouch; inFlickable: true }
                         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
-                        onDoubleClicked: page.tab.navigate(tile.modelData.path)
-                        onClicked: mouse => {
-                            if (mouse.button === Qt.MiddleButton) {
-                                page.tab.openInNewTab(tile.modelData.path)
-                            } else if (mouse.button === Qt.RightButton) {
-                                const p = mapToItem(null, mouse.x, mouse.y)
-                                const path = tile.modelData.path
-                                page.tab.menus.open([
-                                    { get text() { return qsTr("&Open") }, icon: "document-open", action: () => page.tab.navigate(path) },
-                                    { get text() { return qsTr("Open in new &tab") }, icon: "tab-new", action: () => page.tab.openInNewTab(path) },
-                                    { separator: true },
-                                    { get text() { return qsTr("&Unpin from Quick access") }, icon: "window-unpin", action: () => Places.unpin(path) },
-                                    { get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([path]) }
-                                ], p.x, p.y)
-                            }
+                        onMiddleClicked: page.tab.openInNewTab(tile.modelData.path)
+                        onActivated: page.tab.navigate(tile.modelData.path)
+                        onContextRequested: p => {
+                            const path = tile.modelData.path
+                            page.tab.menus.open([
+                                { get text() { return qsTr("&Open") }, icon: "document-open", action: () => page.tab.navigate(path) },
+                                { get text() { return qsTr("Open in new &tab") }, icon: "tab-new", action: () => page.tab.openInNewTab(path) },
+                                { separator: true },
+                                { get text() { return qsTr("&Unpin from Quick access") }, icon: "window-unpin", action: () => Places.unpin(path) },
+                                { get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([path]) }
+                            ], p.x, p.y)
                         }
                     }
                     DropArea {

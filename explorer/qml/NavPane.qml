@@ -54,20 +54,12 @@ NavigationPane {
             const p = entry.mapToItem(null, x, y)
             placesPane.contextMenu(placesPane.entryMenu(entry), p.x, p.y, keyboard)
         }
+        TouchPress { id: rowTouch; inFlickable: true }
+        touch: rowTouch
+        onHoldMenu: position => openMenu(position.x, position.y, false)
         onActivated: {
             if (volume !== "") placesPane.openVolume(volume)
             else placesPane.navigate(location)
-        }
-        // The hold only arms the row. A flick can still cancel it and
-        // the release must never land in the newly opened menu.
-        property string held
-        onPressAndHold: held = pressedDestination
-        onCanceled: held = ""
-        onReleased: {
-            const armed = held
-            held = ""
-            if (armed && armed === destination && enabled)
-                openMenu(width / 2, height / 2, false)
         }
         hasMenu: !placesPane.chooser
         onKeyboardMenu: openMenu(width / 2, height, true)

@@ -62,7 +62,7 @@ Item {
         cellHeight: view.cellHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        interactive: false // dragging selects
+        interactive: false // TouchScroll handles fingers, mouse drags select
         WheelScroll {
             area: view
             zooms: true
@@ -75,6 +75,7 @@ Item {
         ViewPosition { id: position; fileView: view }
 
         SelectionBand {
+            scroll: touchScroll
             viewport: grid
             folder: view.model
             tab: view.tab
@@ -135,12 +136,23 @@ Item {
                 else if (view.renameTarget === cell) view.renameTarget = null
             }
             readonly property bool small: view.mode === "small"
-            // A recycled cell takes its new file's state at once.
+            // Some GridViews (including Qt 6.7 and 6.8) reassign an index
+            // on a jump beyond the cache without emitting pooled or reused.
+            // Suppress the old cell's fade until the new roles have arrived.
             GridView.onPooled: { pooled = true; fill.animated = false }
             GridView.onReused: { pooled = false; fill.animated = true }
+            function resumeFade() { if (!pooled) fill.animated = true }
+            onIndexChanged: {
+                if (fill?.animated) {
+                    fill.animated = false
+                    Qt.callLater(resumeFade)
+                }
+            }
 
             Fill {
                 id: fill
+                animated: false
+                Component.onCompleted: animated = true
                 objectName: "cellFill"
                 anchors { fill: parent; margins: 2 }
                 radius: Theme.radius
@@ -177,39 +189,14 @@ Item {
                 maximumLineCount: cell.small ? 1 : 2
                 elide: cell.small ? Text.ElideRight : Text.ElideMiddle
             }
-            Item {
-                id: proxy
-                Drag.active: cellMouse.drag.active
-                Drag.dragType: Drag.Automatic
-                Drag.supportedActions: Qt.CopyAction | Qt.MoveAction | Qt.LinkAction
-                Drag.proposedAction: Qt.MoveAction
-                Drag.mimeData: view.chooser ? ({}) : ({ "text/uri-list": view.tab.dragUrls(cell.index).join("\r\n") })
-                Drag.imageSource: Theme.fileIcons + encodeURIComponent(cell.iconName)
-                Component.onCompleted: {
-                    // Qt 6.7 uses the image provider's natural size.
-                    if ("imageSourceSize" in proxy.Drag)
-                        proxy.Drag.imageSourceSize = Qt.size(48, 48)
-                }
-            }
-            MouseArea {
+            FileItemArea {
                 id: cellMouse
                 anchors { fill: parent; margins: 2 }
-                hoverEnabled: true
-                acceptedButtons: view.chooser ? Qt.LeftButton : Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-                drag.target: view.chooser ? null : proxy
-                drag.threshold: 8
-                onPressed: mouse => view.tab.pressItem(cell.index, mouse.button, mouse.modifiers)
-                onReleased: mouse => { proxy.x = 0; proxy.y = 0; view.tab.releaseItem(cell.index, mouse.button, mouse.modifiers) }
-                onCanceled: { proxy.x = 0; proxy.y = 0 }
-                onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) view.tab.activate(cell.index) }
-                onClicked: mouse => {
-                    if (mouse.button === Qt.RightButton) {
-                        const p = mapToItem(null, mouse.x, mouse.y)
-                        view.tab.itemMenu(cell.index, p.x, p.y)
-                    } else if (mouse.button === Qt.MiddleButton && cell.isDir) {
-                        view.tab.openInNewTab(cell.path)
-                    }
-                }
+                tab: view.tab
+                entry: cell
+                scroll: touchScroll
+                chooser: view.chooser
+                dragIconSize: 48
             }
             DropArea {
                 id: cellDrop
@@ -235,6 +222,12 @@ Item {
         anchors { left: grid.left; right: grid.right; top: grid.top; margins: Theme.pageInset }
     }
 
+    TouchScroll {
+        id: touchScroll
+        viewport: grid
+        enabled: view.chooser || !view.tab.quickPeekVisible
+        bars: [scrollBar]
+    }
     ScrollBar {
         id: scrollBar
         flickable: grid

@@ -11,7 +11,9 @@
 
 #include "qwayland-xdg-activation-v1.h"
 
+#include <QHash>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QtWaylandClient/QWaylandClientExtensionTemplate>
 
@@ -32,11 +34,25 @@ public:
     ~NotificationActivation() override;
     quint64 seatGeneration() const;
 
+    void watch(QWindow* window, bool popups);
+    void touchDown(wl_surface* surface, int id, uint serial);
+
     // Called from the click itself: `sender` is the app's name on the bus,
     // `clicked` the shell's window. `done` is called once, later, with the
     // token, empty when there is none (NotificationServer::Activator).
-    void prepare(const QString& sender, QWindow* clicked, std::function<void(const QString& token)> done);
+    void prepare(
+        const QString& sender, QWindow* clicked, int contactId, std::function<void(const QString& token)> done);
 
 private:
+    bool eventFilter(QObject* window, QEvent* event) override;
+    struct Input {
+        QHash<int, uint> pending;
+        QHash<int, uint> contacts;
+        QHash<int, uint> released;
+    };
+    QPointer<QWindow> m_popups;
+    QPointer<QWindow> m_center;
+    Input m_popupInput;
+    Input m_centerInput;
     WaylandPresence* const m_seat;
 };

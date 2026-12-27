@@ -90,6 +90,7 @@ public:
     // Settings pages (§4.4), opened by their id: without it, no Settings
     // rows (Vela's Settings isn't installed).
     void setSettingsOpener(std::function<bool(const QString& page)> open);
+    void setHasTouchscreen(bool available);
     // The language changed: the Settings rows are prepared again in it.
     void retranslate();
 
@@ -122,6 +123,7 @@ private:
         QString location;
         QString icon;
         AppSearch::Fields fields;
+        bool needsTouchscreen = false;
     };
 
     // A window's text, folded when it changes, not per key.
@@ -146,6 +148,7 @@ private:
     std::function<bool(const QString&)> m_openSettings;
     QList<SettingsItem> m_settings; // prepared at the first search
     bool m_settingsPrepared = false;
+    bool m_hasTouchscreen = false;
     std::function<QList<Window>()> m_windows;
     std::function<bool(const QString&)> m_activateWindow;
     std::function<bool(const QString&)> m_copy;

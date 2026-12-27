@@ -20,7 +20,9 @@ QtObject {
     property bool isOpen: false
     property var entries: []
     function setTrayAnchors(screen, anchors) {}
-    function placeTrayPanel(window, anchor, x, width) {}
+    function targetScreen() { return null }
+    function onScreen(window, screen) { return !screen || window.screen === screen }
+    function placeTrayPanel(window, anchor, x, width, screen) {}
     property string batteryLabel: "On battery · 80%"
     function batteryText() { return batteryLabel }
     property var placedBeside: null

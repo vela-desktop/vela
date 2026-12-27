@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "lock.h"
+#include "activation.h"
+#include "touch.h"
 #include "buffer.h"
 #include "command.h"
 #include "alloc/alloc.h"
@@ -583,6 +585,9 @@ static void handle_unlock(struct wl_listener *listener, void *data)
         wl_event_source_remove(lock->pointer_retarget_idle);
         lock->pointer_retarget_idle = NULL;
     }
+    // Neither a held pen tip nor a finger on the locker owns a press
+    // on the restored desktop.
+    vela_touch_cancel_all(server->input->touch);
     server->locked = false;
     // Only now may a crash restart the session unlocked.
     vela_lock_state_store(server->lock_state, false);
@@ -611,6 +616,9 @@ static void handle_unlock(struct wl_listener *listener, void *data)
 static void handle_lock_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_lock *lock = wl_container_of(listener, lock, destroy);
+    if (lock->server->locked) {
+        vela_touch_cancel_all(lock->server->input->touch);
+    }
     if (lock->server->locked && !lock->retiring) {
         lock_stop_launcher(lock);
     } else {
@@ -1206,10 +1214,14 @@ void vela_lock_engage(struct vela_lock *lock)
         && !vela_lock_marker_create_at(server->runtime_dir_fd, server->socket_name);
     set_desktop_enabled(server, false);
     vela_node_set_enabled(&server->layers.lock->node, true);
+    // Touches in progress end here, without a click or a drop
+    // (docs/touch.md, invariant 4).
+    vela_touch_cancel_all(server->input->touch);
     // Drop every pre-lock interaction, including keyboard Move/Size and
     // suppressed mouse releases, before handing input to the locker.
     server->x11_grant_pid = 0;
     server->x11_grant_until = 0;
+    vela_activation_revoke_touch(server);
     vela_interact_cancel_for_lock(server);
     // No drags, Alt+Tab or panels with the keyboard.
     vela_snap_end_zone(server, false);
