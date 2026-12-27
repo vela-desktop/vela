@@ -214,7 +214,7 @@ private:
         int width = 1;
     };
     struct Row {
-        const char* extra;
+        const char* extra = nullptr;
         Key keys[13];
     };
 
