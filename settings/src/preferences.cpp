@@ -465,7 +465,13 @@ void Preferences::loadShell(const QSettings& settings)
     const QString lockWallpaper = settings.value(QStringLiteral("lock/wallpaper")).toString();
     const bool media = vela::lock::mediaControlsEnabled(settings);
     if (lockWallpaper != m_lockWallpaper || media != m_lockMediaControls) {
-        m_lockWallpaper = lockWallpaper;
+        if (lockWallpaper != m_lockWallpaper) {
+            // A newly observed choice supersedes a pending decode. Refocusing
+            // Settings with the same saved picture must preserve the request.
+            m_lockWallpaper = lockWallpaper;
+            ++m_lockWallpaperRequest;
+            setLockWallpaperState(LockWallpaperState::Idle);
+        }
         m_lockMediaControls = media;
         emit lockScreenChanged();
     }
@@ -976,6 +982,14 @@ void Preferences::setWallpaper(const QString& pathOrUrl)
     emit wallpaperChanged();
 }
 
+void Preferences::setLockWallpaperState(LockWallpaperState state)
+{
+    if (m_lockWallpaperState != state) {
+        m_lockWallpaperState = state;
+        emit lockWallpaperStateChanged();
+    }
+}
+
 void Preferences::setLockWallpaper(const QUrl& file)
 {
     const QString path = file.toLocalFile();
@@ -987,7 +1001,11 @@ void Preferences::setLockWallpaper(const QUrl& file)
             m_lockWallpaper = path;
             emit lockScreenChanged();
         }
-        emit lockWallpaperChecked(readable);
+        // A failed save can reload a newer choice from another writer.
+        if (request == m_lockWallpaperRequest) {
+            setLockWallpaperState(readable ? LockWallpaperState::Idle : LockWallpaperState::Invalid);
+            emit lockWallpaperChecked(readable);
+        }
     };
     if (file.isEmpty() || !path.startsWith(u'/')) {
         finish(file.isEmpty()); // Only an explicit reset follows the desktop.
@@ -997,6 +1015,7 @@ void Preferences::setLockWallpaper(const QUrl& file)
     // A valid header alone does not mean the lock can decode the picture.
     // The worker never touches Preferences, even if Settings closes mid-read.
     // Keep the callable copyable for the Qt 6.5 thread pool.
+    setLockWallpaperState(LockWallpaperState::Pending);
     const auto result = std::make_shared<QPromise<bool>>();
     result->start();
     auto* watcher = new QFutureWatcher<bool>(this);

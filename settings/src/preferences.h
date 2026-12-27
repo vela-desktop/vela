@@ -40,6 +40,8 @@ class Preferences : public QObject {
     Q_PROPERTY(QString defaultWallpaper READ defaultWallpaper CONSTANT) // Vela's
     // An empty lock wallpaper follows the desktop.
     Q_PROPERTY(QString lockWallpaper READ lockWallpaper NOTIFY lockScreenChanged)
+    Q_PROPERTY(bool lockWallpaperPending READ lockWallpaperPending NOTIFY lockWallpaperStateChanged)
+    Q_PROPERTY(bool lockWallpaperInvalid READ lockWallpaperInvalid NOTIFY lockWallpaperStateChanged)
     Q_PROPERTY(bool lockMediaControls READ lockMediaControls WRITE setLockMediaControls NOTIFY lockScreenChanged)
     Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY accentChanged)
     // Where the accent comes from (appearance/accentSource, common/src/accentsource.h):
@@ -252,6 +254,8 @@ public:
     QStringList systemWallpapers() const;
     Q_INVOKABLE void setWallpaper(const QString& pathOrUrl);
     QString lockWallpaper() const { return m_lockWallpaper; }
+    bool lockWallpaperPending() const { return m_lockWallpaperState == LockWallpaperState::Pending; }
+    bool lockWallpaperInvalid() const { return m_lockWallpaperState == LockWallpaperState::Invalid; }
     Q_INVOKABLE void setLockWallpaper(const QUrl& file);
     bool lockMediaControls() const { return m_lockMediaControls; }
     void setLockMediaControls(bool on);
@@ -533,6 +537,7 @@ public:
 signals:
     void wallpaperChanged();
     void lockScreenChanged();
+    void lockWallpaperStateChanged();
     // Only the latest selection reports its result. Write failures use saveError.
     void lockWallpaperChecked(bool readable);
     void accentChanged();
@@ -626,6 +631,10 @@ private:
 
     QString m_wallpaper;
     QString m_lockWallpaper;
+    // Validation survives navigation away from the lock screen page.
+    enum class LockWallpaperState { Idle, Pending, Invalid };
+    void setLockWallpaperState(LockWallpaperState state);
+    LockWallpaperState m_lockWallpaperState = LockWallpaperState::Idle;
     quint64 m_lockWallpaperRequest = 0;
     bool m_lockMediaControls = false;
     QStringList m_recentWallpapers;

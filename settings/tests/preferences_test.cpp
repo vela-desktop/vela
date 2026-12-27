@@ -510,6 +510,7 @@ private slots:
         prefs.setLockWallpaper(first);
         prefs.setLockWallpaper(QUrl::fromLocalFile(home().filePath(QStringLiteral("gone.png"))));
         prefs.setLockWallpaper(last);
+        prefs.reload(); // Refocusing Settings with no external change keeps the latest request.
         QVERIFY(checked.isEmpty());
         QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
         QCoreApplication::processEvents();
@@ -528,6 +529,17 @@ private slots:
         QCOMPARE(checked.count(), 1);
         QVERIFY(prefs.lockWallpaper().isEmpty());
         QVERIFY(saved(QStringLiteral("lock/wallpaper")).toString().isEmpty());
+
+        // A different picture observed on reload wins over an older decode.
+        prefs.setLockWallpaper(first);
+        write("[lock]\nwallpaper=" + last.toLocalFile().toUtf8() + "\n");
+        prefs.reload();
+        QCOMPARE(prefs.lockWallpaper(), last.toLocalFile());
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+        QCoreApplication::processEvents();
+        QCOMPARE(checked.count(), 1);
+        QCOMPARE(prefs.lockWallpaper(), last.toLocalFile());
+        expectFreshShell({ { QStringLiteral("lock/wallpaper"), last.toLocalFile() } });
     }
 
     void lockScreenPage()
@@ -547,8 +559,11 @@ private slots:
         QVERIFY(page.open(QIODevice::ReadOnly));
         QQmlComponent component(&engine);
         component.setData(page.readAll(), QUrl::fromLocalFile(QStringLiteral(SETTINGS_QML_DIR "/LockScreenPage.qml")));
-        QScopedPointer<QObject> object(component.createWithInitialProperties(
-            { { QStringLiteral("width"), 640 }, { QStringLiteral("height"), 600 } }));
+        const auto openPage = [&] {
+            return component.createWithInitialProperties(
+                { { QStringLiteral("width"), 640 }, { QStringLiteral("height"), 600 } });
+        };
+        QScopedPointer<QObject> object(openPage());
         QVERIFY2(object, qPrintable(component.errorString()));
         qobject_cast<QQuickItem*>(object.data())->setParentItem(window.contentItem());
         window.show();
@@ -599,6 +614,38 @@ private slots:
         QVERIFY(!reset->isVisible());
         QVERIFY(prefs.lockWallpaper().isEmpty());
         QTRY_VERIFY(pixel(wallpaper).red() > 150);
+
+        // Main's Loader destroys the page on navigation. Reopen it before
+        // delivery and cancel the outstanding choice from the new page.
+        QSignalSpy checked(&prefs, &Preferences::lockWallpaperChecked);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "accepted"));
+        QVERIFY(object->property("pendingPhoto").toBool());
+        QVERIFY(reset->isVisible());
+        object.reset();
+        object.reset(openPage());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        QVERIFY(object->property("pendingPhoto").toBool());
+        reset = object->findChild<QQuickItem*>(QStringLiteral("useDesktopBackground"));
+        QVERIFY(reset && reset->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(reset, "clicked"));
+        QVERIFY(!object->property("pendingPhoto").toBool());
+        QVERIFY(!reset->isVisible());
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+        QCoreApplication::processEvents();
+        QCOMPARE(checked.count(), 1);
+        QVERIFY(prefs.lockWallpaper().isEmpty());
+
+        // A failed decode delivered while away must still be visible on return.
+        dialog = object->findChild<QObject*>(QStringLiteral("lockPhotoDialog"));
+        QVERIFY(dialog);
+        QVERIFY(dialog->setProperty("selectedFile", QUrl::fromLocalFile(home().filePath(invalid))));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "accepted"));
+        object.reset();
+        QTRY_COMPARE(checked.count(), 2);
+        object.reset(openPage());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        QVERIFY(object->property("invalidPhoto").toBool());
+        QVERIFY(!object->property("pendingPhoto").toBool());
     }
 
     void readsTheFile()

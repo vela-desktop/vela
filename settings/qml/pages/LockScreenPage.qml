@@ -9,16 +9,8 @@ import Vela.Controls
 Page {
     id: page
     readonly property var prefs: Prefs
-    property bool invalidPhoto: false
-    property bool pendingPhoto: false
-
-    Connections {
-        target: page.prefs
-        function onLockWallpaperChecked(readable) {
-            page.pendingPhoto = false
-            page.invalidPhoto = !readable
-        }
-    }
+    readonly property bool invalidPhoto: prefs.lockWallpaperInvalid
+    readonly property bool pendingPhoto: prefs.lockWallpaperPending
 
     Item {
         width: parent.width
@@ -109,10 +101,6 @@ Page {
         title: qsTranslate("BackgroundPage", "Choose a photo")
         currentFolder: StandardPaths.writableLocation(StandardPaths.PicturesLocation)
         nameFilters: [qsTranslate("BackgroundPage", "Images (*.jpg *.jpeg *.png *.webp *.bmp *.gif *.svg *.avif *.jxl)")]
-        onAccepted: {
-            page.invalidPhoto = false
-            page.pendingPhoto = true
-            page.prefs.setLockWallpaper(selectedFile)
-        }
+        onAccepted: page.prefs.setLockWallpaper(selectedFile)
     }
 }
