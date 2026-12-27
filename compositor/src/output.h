@@ -53,6 +53,7 @@ struct vela_delivery {
     int64_t committed_at;
     uint64_t point; // GPU work; 0: none (scanout, cursor only)
     int timing_slot;
+    int64_t reference_budget;
 };
 
 struct vela_output {

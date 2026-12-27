@@ -397,7 +397,7 @@ These are useful for one-off overrides, nested sessions, experiments and trouble
 | `VELA_SCANOUT=0` | Disable direct scanout. Useful for A/B comparisons and debugging. |
 | `VELA_READY_WAIT=0` | Apply app commits immediately even if the app's GPU has not finished drawing the buffer, so frames wait for it. Only for comparison: by default commits wait for their fences and the screen never waits for an app. |
 | `VELA_LATCH=0` | Disable late latching and render when the backend frame event arrives. |
-| `VELA_LATCH_MARGIN` | Minimum late-latching safety margin in milliseconds. Default: `1`; the frame clock can grow the effective margin after late frames. |
+| `VELA_LATCH_MARGIN` | Set a minimum late-latching margin in milliseconds. When unset, the margin starts at 1 ms and can fall to 0.75 ms on a stable output. An explicit value, including `1`, disables that reduction. Late frames can still increase the margin. |
 | `VELA_REALTIME=0` | Disable realtime scheduling for the compositor main thread. |
 | `VELA_CAPTURE_UNREPORTED=1` | Don't report screen captures: no taskbar indicator, no automatic Do not disturb. For recordings of Vela itself (`scripts/recording_core.py` sets it); see [screen sharing](screen-sharing.md) §4.3. |
 | `VELA_SCREEN_OFF` | Override idle timeout in minutes (fractions allowed). Default is 10 if no stored setting exists; `0` disables idle screen-off. Set, it also enables the idle timeout nested and headless (tests). |
