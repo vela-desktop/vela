@@ -12,6 +12,7 @@ import time
 import unittest
 
 from harness import BUILD, TIME_SCALE, PrivateBus, Session, SurfaceChanges
+from test_decorations import resize_right
 from test_session import child_compositor
 
 FILES = os.path.join(BUILD, "explorer", "vela-files")
@@ -82,7 +83,7 @@ class DarkScreens(unittest.TestCase):
 
 @unittest.skipUnless(os.path.exists(SETTINGS) and os.path.exists(FILES), "Desktop apps not built")
 class Recovery(unittest.TestCase):
-    def exercise(self, command, count=1, unplug=False, maximize=False, dialog=False):
+    def exercise(self, command, count=1, unplug=False, maximize=False, dialog=False, client_mode=None):
         with PrivateBus() as bus, Session(size="1920x1080@120", supervise=True,
                                          env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
             env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_WAYLAND_RECONNECT="1",
@@ -107,12 +108,38 @@ class Recovery(unittest.TestCase):
                 self.assertIsNone(client.poll(), trace()[-1800:])
                 return len(state.windows) == count and state["focused"]
 
+            def client_requests(window, entering, normal):
+                # Resizing and toggling share one device. Removing a virtual
+                # keyboard between them can deactivate the shortcut's window.
+                mark = len(trace())
+                with vela.input_session() as send:
+                    vela.wait_for(lambda _: re.search(r"wl_keyboard[#@]\d+\.enter\(", trace()[mark:]),
+                                  read_state=False, what="a keyboard for the window shortcut")
+                    if entering:
+                        resize_right(vela, window, 80, send=send)
+                        normal = vela.wait_still(window)
+                    for enabled in ((True, False, True) if entering else (False,)):
+                        send("key", "F11" if client_mode == "fullscreen" else "F10")
+                        vela.wait_for(lambda s: s.window(window)[client_mode] == enabled,
+                                      what=f"{client_mode} changed by the client")
+                        size = vela.wait_still(window)[2:]
+                        if not enabled:
+                            self.assertEqual(size, normal[2:])
+                    if not entering:
+                        resize_right(vela, window, 40, send=send)
+                        self.assertEqual(vela.wait_still(window)[2:], (normal[2] + 40, normal[3]))
+                    return normal
+
             vela.wait_for(mapped, what="all initial windows")
             normal = vela.wait_still(first)
             if count > 1:
                 # Mark the active journal with a distinct window state.
                 vela.command(f"window {first} activate")
                 vela.wait_for(lambda s: s["focused"] == first, what="the original journal active")
+            if client_mode:
+                # The ordinary client-driven round trip keeps the user's
+                # size too. The compositor still has its saved frame here.
+                normal = client_requests(first, True, normal)
             if maximize or count > 1:
                 vela.command(f"window {first} maximize")
                 vela.wait_for(lambda s: s.window(first)["maximized"], what="the maximized app")
@@ -192,8 +219,12 @@ class Recovery(unittest.TestCase):
                 current = vela.state()
                 self.assertTrue(current.window(current["focused"])["maximized"])
             else:
-                self.assertEqual(state.windows[0]["maximized"], maximize)
-            if maximize:
+                self.assertEqual(state.windows[0]["maximized"], maximize or client_mode == "maximized")
+            if client_mode:
+                recovered = state.windows[0]["id"]
+                self.assertTrue(state.window(recovered)[client_mode])
+                client_requests(recovered, False, normal)
+            elif maximize:
                 recovered = state.windows[0]["id"]
                 vela.command(f"window {recovered} restore")
                 vela.wait_for(lambda s: not s.window(recovered)["maximized"], what="restored")
@@ -201,6 +232,7 @@ class Recovery(unittest.TestCase):
             if count == 1:
                 vela.wait_for(lambda _: ".get_background_effect(" in trace()[before:], read_state=False,
                               what="a fresh effect on the new display")
+            if count == 1 and not client_mode:
                 # Files has Home selected in its second tab. Hover the next
                 # two rows, which also cover distinct entries in Settings.
                 x, y, _, _ = vela.wait_still(state.windows[0]["id"])
@@ -224,7 +256,7 @@ class Recovery(unittest.TestCase):
                         browse(send, geometry)
                         send("key", "Escape")
                         vela.wait_for(lambda s: len(s.windows) == 1, what="reopened dialog dismissed")
-            else:
+            elif command[0] == JOURNAL:
                 with vela.input_session() as send:
                     vela.wait_for(lambda _: re.search(r"wl_keyboard[#@]\d+\.enter\(", after_restart()),
                                   read_state=False, what="the journal keyboard")
@@ -238,6 +270,12 @@ class Recovery(unittest.TestCase):
 
     def test_files_tabs(self):
         self.exercise([FILES])
+
+    @unittest.skipUnless(os.path.exists(WINDOWS), "Toolkit window tests not built")
+    def test_client_restore(self):
+        for mode in ("fullscreen", "maximized"):
+            with self.subTest(mode=mode):
+                self.exercise([WINDOWS, "clientRestore"], client_mode=mode)
 
     def test_settings_displays(self):
         self.exercise([SETTINGS, "--page", "display"], maximize=True)

@@ -10,6 +10,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QSaveFile>
+#include <QShortcut>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -146,6 +147,26 @@ private slots:
         QVERIFY(createWindow(engine));
         QVERIFY(!ui.loadWindow(engine, QStringLiteral("Vela.Controls"), QStringLiteral("NoSuchType")));
         QCOMPARE(engine.rootObjects().size(), 1);
+    }
+
+    // Driven by Recovery on both sides of a supervised Wayland restart.
+    void clientRestore()
+    {
+        QQmlApplicationEngine engine;
+        auto* window = createWindow(engine);
+        QVERIFY(window);
+        const auto toggle = [window](QWindow::Visibility mode) {
+            window->setVisibility(window->visibility() == mode ? QWindow::Windowed : mode);
+        };
+        QShortcut maximize(QKeySequence(Qt::Key_F10), window, [toggle] { toggle(QWindow::Maximized); });
+        QShortcut fullscreen(QKeySequence(Qt::Key_F11), window, [toggle] { toggle(QWindow::FullScreen); });
+        // The functional harness owns the timeout and closes the last
+        // window. A nested signal wait misses lastWindowClosed in Qt.
+        qGuiApp->setQuitOnLastWindowClosed(true);
+        window->show();
+        const int result = QGuiApplication::exec();
+        qGuiApp->setQuitOnLastWindowClosed(false);
+        QCOMPARE(result, 0);
     }
 
     void capabilities()

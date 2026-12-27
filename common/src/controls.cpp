@@ -9,6 +9,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -25,9 +26,9 @@
 
 namespace {
 
-// A fresh Wayland toplevel can start maximized, but its compositor
-// has no previous windowed size to restore. Keep that size on the
-// client across a reconnect. Never resize during a normal maximize.
+// A fresh Wayland toplevel can start maximized or fullscreen. Its
+// compositor has no previous windowed size to restore after a restart.
+// Remember that size on the client for the first return to windowed.
 class WindowSize final : public QObject {
 public:
     WindowSize(QQuickWindow* window, vela::controls::Application* application)
@@ -35,34 +36,57 @@ public:
         , m_window(window)
         , m_normal(window->size())
     {
-        const auto resized = [this] {
-            if (!m_recover && m_window->visibility() == QWindow::Windowed) {
-                m_normal = m_window->size();
-            }
-        };
-        // At configure time the state and the size can arrive in either order.
-        connect(window, &QWindow::widthChanged, this, resized, Qt::QueuedConnection);
-        connect(window, &QWindow::heightChanged, this, resized, Qt::QueuedConnection);
-        connect(application, &vela::controls::Application::displayLost, this, [this] {
+        window->installEventFilter(this);
+        connect(application, &vela::controls::Application::displayLost, this, [this, application] {
             const auto view = m_window->visibility();
+            if (m_recover && view == QWindow::Windowed) {
+                // A second disconnect interrupted the restore request.
+                // The next toplevel will start windowed, so supply its
+                // size before the application shows it again.
+                connect(application, &vela::controls::Application::displayRestored, this, &WindowSize::restoreSize,
+                    Qt::SingleShotConnection);
+            }
             m_recover = view == QWindow::Maximized || view == QWindow::FullScreen;
         });
-        connect(
-            window, &QWindow::windowStateChanged, this,
-            [this] {
-                if (!m_recover || m_window->visibility() != QWindow::Windowed) {
-                    return;
-                }
-                m_recover = false;
-                if (!m_normal.isEmpty()) {
-                    const auto* screen = m_window->screen();
-                    m_window->resize(screen ? m_normal.boundedTo(screen->availableSize()) : m_normal);
-                }
-            },
-            Qt::QueuedConnection);
     }
 
 private:
+    bool eventFilter(QObject*, QEvent* event) override
+    {
+        // A client can request a state change before the compositor
+        // answers. A server-initiated maximize can send the resize first.
+        // Check the state on both sides of Qt's platform event delivery.
+        // A configure with unchanged dimensions has no resize event.
+        const bool reply = m_recover && event->type() == QEvent::WindowStateChange && event->spontaneous();
+        if ((event->type() == QEvent::Resize || reply) && m_window->visibility() == QWindow::Windowed) {
+            QMetaObject::invokeMethod(this, &WindowSize::configured, Qt::QueuedConnection);
+        }
+        return false;
+    }
+
+    void configured()
+    {
+        if (m_window->visibility() != QWindow::Windowed) {
+            return;
+        }
+        if (m_recover) {
+            m_recover = false;
+            restoreSize();
+        } else {
+            m_normal = m_window->size();
+        }
+    }
+
+    void restoreSize()
+    {
+        if (m_normal.isEmpty()) {
+            return;
+        }
+        const auto* screen = m_window->screen();
+        const auto available = screen ? screen->availableSize() : QSize();
+        m_window->resize(available.isEmpty() ? m_normal : m_normal.boundedTo(available));
+    }
+
     QQuickWindow* const m_window;
     QSize m_normal;
     bool m_recover = false;

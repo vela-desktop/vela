@@ -77,16 +77,25 @@ The Background page test reopens it after reconnect and dismisses it
 with Escape. This check uses Qt's own dialog with portals disabled.
 
 Settings ends shortcut recording and creates a new output management
-client. It never replays a pending display preview. The app remembers the
-last normal size when a maximized window reconnects. Window placement and
-compositor-only state can change. In particular xdg-shell sends no
-minimized state to a client, so a minimized window can reappear.
+client. It never replays a pending display preview. Each maximized or
+fullscreen app window remembers its last normal size. A client shortcut
+can change the Qt window state before the compositor sends the size for
+the restored window. Vela 0.3 waits for Qt to deliver the compositor's
+reply before applying the saved size once. A platform state event covers
+the case where the dimensions stay the same. This keeps the default for
+other clients and leaves subsequent manual resizes alone.
+
+Window placement and compositor-only state can change. In particular
+xdg-shell sends no minimized state to a client, so a minimized window
+can reappear.
 
 [Recovery](../tests/functional/test_apps.py) kills only the disposable
 supervised child. It checks post-restart buffer attachments, new
 swapchains where Qt logs them, effects, tab state, independent journal
-windows and output management. Repeat while animating, after unplugging
-all outputs and with a second rapid restart. The 0.3 check used a Radeon
+windows and output management. It restores a window from the compositor
+and uses F10 and F11 in a resized test client to check both client
+requests. Repeat while animating, after unplugging all outputs and with
+a second rapid restart. The 0.3 check used a Radeon
 RX 9070 XT with RADV, virtual outputs from 60 to 360 Hz at 100%, 125% and
 150%, and Qt 6.12.1. It exercised connection loss, without resetting
 the GPU or testing physical hotplug.
