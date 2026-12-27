@@ -37,6 +37,8 @@ enum vela_action {
     VELA_ACTION_SNAP_UP, // maximize, or restore
     VELA_ACTION_SNAP_DOWN, // restore, then minimize
     VELA_ACTION_MAXIMIZE, // maximize or restore (nested)
+    VELA_ACTION_OUTPUT_PREVIOUS, // the active window to the monitor on its left
+    VELA_ACTION_OUTPUT_NEXT, // ...or on its right
     VELA_ACTION_SNAP_LAYOUTS,
     VELA_ACTION_WINDOW_MENU,
     // Run elsewhere: listed so that Settings knows they are taken.

@@ -378,6 +378,50 @@ static bool pointer_locked(struct vela_server *server)
         && server->seat->pointer_state.focused_surface == constraint->surface;
 }
 
+struct vela_carried_pointer vela_interact_lift_pointer(struct vela_view *view)
+{
+    struct vela_server *server = view->server;
+    struct wlr_surface *focused = server->seat->pointer_state.focused_surface;
+    struct wlr_pointer_constraint_v1 *constraint = server->input->active_constraint;
+    if (!focused || wlr_surface_get_root_surface(focused) != vela_view_surface(view)
+        || (!view->fullscreen && !(constraint && constraint->surface == focused))) {
+        return (struct vela_carried_pointer) { 0 };
+    }
+    const double density = vela_surface_density(focused);
+    return (struct vela_carried_pointer) {
+        .carried = true,
+        .x = server->cursor->x - server->seat->pointer_state.sx / density - view->tree->node.x,
+        .y = server->cursor->y - server->seat->pointer_state.sy / density - view->tree->node.y,
+    };
+}
+
+void vela_interact_drop_pointer(struct vela_view *view, const struct vela_carried_pointer *pointer,
+    const struct wlr_box *from, const struct wlr_box *to)
+{
+    if (!pointer->carried || wlr_box_empty(from) || wlr_box_empty(to)) {
+        return;
+    }
+    struct vela_server *server = view->server;
+    struct wlr_cursor *cursor = server->cursor;
+    // The same place on the monitor, whatever its size, or on the window.
+    double x = cursor->x + to->x - from->x;
+    double y = cursor->y + to->y - from->y;
+    if (view->fullscreen) {
+        x = to->x + (cursor->x - from->x) * to->width / from->width;
+        y = to->y + (cursor->y - from->y) * to->height / from->height;
+    }
+    wlr_cursor_warp_closest(
+        cursor, NULL, vela_clampd(x, to->x, to->x + to->width - 1), vela_clampd(y, to->y, to->y + to->height - 1));
+    if (pointer_locked(server)) {
+        // Nobody retargets a locked pointer, and the app is told of no motion:
+        // when it lets go, where it wants the pointer is relative to this.
+        struct wlr_surface *focused = server->seat->pointer_state.focused_surface;
+        const double density = vela_surface_density(focused);
+        wlr_seat_pointer_warp(server->seat, (cursor->x - view->tree->node.x - pointer->x) * density,
+            (cursor->y - view->tree->node.y - pointer->y) * density);
+    }
+}
+
 void vela_interact_rebase(struct vela_server *server)
 {
     struct vela_interaction *interaction = server->interaction;

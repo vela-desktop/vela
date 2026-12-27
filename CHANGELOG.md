@@ -92,6 +92,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - The compositor protects the desktop across sleep and resume even when
   the shell restarts. Display brightness keys show the level on the
   selected monitor and keep that target while held.
+
+- Super+Shift+Left and Super+Shift+Right move the active window to the previous
+  or next monitor. A fullscreen game stays fullscreen there and takes the pointer
+  along, and maximized and snapped windows keep their state. A custom shortcut
+  already on one of these combinations no longer runs.
+
 - Unplugging or disabling the monitor that shows the authentication dialog, or
   closing a laptop's lid over it, no longer loses it. The dialog moves to
   another monitor, or waits for one, with what you had typed. Before, it

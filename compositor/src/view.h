@@ -356,6 +356,10 @@ void vela_views_check_outputs_later(struct vela_server *server);
 void vela_views_check_outputs(struct vela_server *server);
 // The old output may have been replaced at the same layout coordinates.
 void vela_view_rescue(struct vela_view *view, const char *from, int old_x, int old_y);
+// Win+Shift+←/→: the window, with its dialogs, to the previous or next monitor
+// from left to right, wrapping around. It stays fullscreen, maximized or
+// snapped there; a floating one keeps its place relative to the monitor.
+void vela_view_move_to_next_output(struct vela_view *view, bool forward);
 
 // --------------------------------------------- for view.c and xwayland.c --
 

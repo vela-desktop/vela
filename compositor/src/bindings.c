@@ -116,6 +116,12 @@ static bool run(struct vela_keyboard *keyboard, const struct vela_binding *row, 
             vela_view_set_maximized(active, !active->maximized, true);
         }
         return true;
+    case VELA_ACTION_OUTPUT_PREVIOUS:
+    case VELA_ACTION_OUTPUT_NEXT:
+        if (active) {
+            vela_view_move_to_next_output(active, row->action == VELA_ACTION_OUTPUT_NEXT);
+        }
+        return true;
     case VELA_ACTION_SNAP_LAYOUTS:
         if (active) {
             vela_snap_show_layouts(server, active, true);
