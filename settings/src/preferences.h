@@ -15,6 +15,7 @@
 #include <QTimer>
 #include <QObject>
 #include <QStringList>
+#include <QUrl>
 #include <QVariantList>
 
 #include <functional>
@@ -37,6 +38,11 @@ class Preferences : public QObject {
     Q_PROPERTY(QStringList recentWallpapers READ recentWallpapers NOTIFY wallpaperChanged)
     Q_PROPERTY(QStringList systemWallpapers READ systemWallpapers CONSTANT)
     Q_PROPERTY(QString defaultWallpaper READ defaultWallpaper CONSTANT) // Vela's
+    // An empty lock wallpaper follows the desktop.
+    Q_PROPERTY(QString lockWallpaper READ lockWallpaper NOTIFY lockScreenChanged)
+    Q_PROPERTY(bool lockWallpaperPending READ lockWallpaperPending NOTIFY lockWallpaperStateChanged)
+    Q_PROPERTY(bool lockWallpaperInvalid READ lockWallpaperInvalid NOTIFY lockWallpaperStateChanged)
+    Q_PROPERTY(bool lockMediaControls READ lockMediaControls WRITE setLockMediaControls NOTIFY lockScreenChanged)
     Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY accentChanged)
     // Where the accent comes from (appearance/accentSource, common/src/accentsource.h):
     // "theme" (the theme decides: its own accent, the wallpaper's color or
@@ -247,6 +253,12 @@ public:
     QStringList recentWallpapers() const { return m_recentWallpapers; }
     QStringList systemWallpapers() const;
     Q_INVOKABLE void setWallpaper(const QString& pathOrUrl);
+    QString lockWallpaper() const { return m_lockWallpaper; }
+    bool lockWallpaperPending() const { return m_lockWallpaperState == LockWallpaperState::Pending; }
+    bool lockWallpaperInvalid() const { return m_lockWallpaperState == LockWallpaperState::Invalid; }
+    Q_INVOKABLE void setLockWallpaper(const QUrl& file);
+    bool lockMediaControls() const { return m_lockMediaControls; }
+    void setLockMediaControls(bool on);
 
     QColor accent() const { return m_accent; }
     void setAccent(const QColor& color);
@@ -524,6 +536,10 @@ public:
 
 signals:
     void wallpaperChanged();
+    void lockScreenChanged();
+    void lockWallpaperStateChanged();
+    // Only the latest selection reports its result. Write failures use saveError.
+    void lockWallpaperChecked(bool readable);
     void accentChanged();
     void appThemeChanged();
     void desktopThemesChanged();
@@ -551,7 +567,10 @@ private:
     bool saveShell(const QList<QPair<QString, QVariant>>& changes);
     // The same write, the changes made by `edit` on the file as read under
     // its lock (a list another writer may have changed meanwhile).
-    bool saveShell(const std::function<void(QSettings&)>& edit);
+    // A superseded edit can decline the locked snapshot without writing
+    // or changing the last save error.
+    bool saveShell(
+        const std::function<void(QSettings&)>& edit, const std::function<bool(const QSettings&)>& applies = {});
     // Writes the user's KDE file ("kdeglobals", "kcminputrc"), tells KDE
     // apps, and shows a save error on failure.
     bool saveKde(const QString& file, const QList<vela::kde::Entry>& entries);
@@ -562,6 +581,7 @@ private:
     // vela.conf: reread, only these keys changed, then "reload-config".
     // False when the file could not be opened, written or committed.
     bool saveCompositor(const QList<QPair<QString, QString>>& changes);
+    bool markPowerDefaults();
     bool saveCompositorKeys(const QStringList& keys); // the current values of these keys
     void noteSaveFailure();
     void publishSaveError();
@@ -614,6 +634,14 @@ private:
     bool m_reportingSaveFailure = false;
 
     QString m_wallpaper;
+    QString m_lockWallpaper;
+    // Validation survives navigation away from the lock screen page.
+    enum class LockWallpaperState { Idle, Pending, Invalid };
+    void setLockWallpaperState(LockWallpaperState state);
+    void finishLockWallpaper(quint64 request, const QString& path, const QVariant& previous, bool readable);
+    LockWallpaperState m_lockWallpaperState = LockWallpaperState::Idle;
+    quint64 m_lockWallpaperRequest = 0;
+    bool m_lockMediaControls = false;
     QStringList m_recentWallpapers;
     QColor m_accent;
     QString m_accentSource = QStringLiteral("theme");

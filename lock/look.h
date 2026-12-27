@@ -28,6 +28,7 @@
 #include <QVariantMap>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace vela::lock {
@@ -88,15 +89,20 @@ inline Look lookFrom(const QVariantMap& theme, bool light, vela::accent::Source 
 // The look the session has: vela.conf's theme, vela-shell.conf's accent
 // and the shell's wallpaper color cache, as Style reads them
 // (common/src/appearance.cpp, the shell's mode).
-inline Look configuredLook()
+inline Look configuredLook(const QSettings& shell, bool light)
 {
-    QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
-    const bool light = shell.value(QStringLiteral("appearance/shellTheme")).toString() == QLatin1String("light");
     const QColor chosen(shell.value(QStringLiteral("appearance/accent")).toString());
     const vela::accent::Source source
         = vela::accent::sourceFromString(shell.value(QStringLiteral("appearance/accentSource")).toString());
     const QVariantMap theme = vela::themes::loadConfigured(vela::language::configPath()).merged();
     return lookFrom(theme, light, source, chosen, cachedWallpaperColor());
+}
+
+inline Look configuredLook()
+{
+    const QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+    return configuredLook(
+        shell, shell.value(QStringLiteral("appearance/shellTheme")).toString() == QLatin1String("light"));
 }
 
 // WCAG's relative luminance and contrast ratio (1 to 21).
@@ -120,31 +126,65 @@ inline QColor readableOn(const QColor& background)
     return contrast(background, Qt::white) >= 3.0 ? QColor(Qt::white) : QColor(Qt::black);
 }
 
-// The lightest color of `behind` in `box` (physical pixels) as the clock
-// sees it, under the clock's dimming (black at `dim` alpha): what text must
-// read against. Every pixel: the clock is over the sharp wallpaper, where a
-// bright detail may be a few pixels wide.
-inline QColor brightestBehind(const QImage& behind, QRect box, int dim)
+// Measure both extremes, including isolated bright pixels between dark
+// ones. Use the actual post-dimming channel values. Each output keeps two
+// samples so alternating clock and login during a fade never evicts one.
+struct BackgroundRange {
+    QColor brightest = Qt::black;
+    double minimum = 0;
+};
+
+struct ContrastSample {
+    qint64 key = 0;
+    int dim = 0;
+    QRect bounds;
+    BackgroundRange range;
+};
+
+struct ContrastCache {
+    ContrastSample clock;
+    ContrastSample login;
+};
+
+inline BackgroundRange backgroundRange(const QImage& image, QRect bounds, int dim, ContrastSample* cache = nullptr)
 {
-    box = box.intersected(behind.rect());
-    if (box.isEmpty()) {
-        return QColor(Qt::black);
+    bounds = bounds.intersected(image.rect());
+    if (bounds.isEmpty()) {
+        return {};
     }
-    const double keep = 1.0 - std::clamp(dim, 0, 255) / 255.0;
-    QColor brightest(Qt::black);
-    double most = -1;
-    for (int y = box.top(); y <= box.bottom(); ++y) {
-        for (int x = box.left(); x <= box.right(); ++x) {
-            const QRgb pixel = behind.pixel(x, y);
-            const QColor dimmed(int(qRed(pixel) * keep), int(qGreen(pixel) * keep), int(qBlue(pixel) * keep));
-            const double l = luminance(dimmed);
-            if (l > most) {
-                most = l;
-                brightest = dimmed;
+    if (cache && cache->key == image.cacheKey() && cache->dim == dim && cache->bounds == bounds) {
+        return cache->range;
+    }
+    // Keep the transfer function out of the scan, including on fractional
+    // outputs. There are only 256 possible channel values.
+    const int keep = 255 - std::clamp(dim, 0, 255);
+    const auto channel = [keep](int value) { return (value * keep + 127) / 255; };
+    std::array<double, 256> linear;
+    for (int i = 0; i < 256; ++i) {
+        const int c = channel(i);
+        linear[i] = luminance(QColor(c, c, c));
+    }
+    double darkest = 1;
+    double brightest = -1;
+    QRgb color = 0;
+    for (int y = bounds.top(); y <= bounds.bottom(); ++y) {
+        for (int x = bounds.left(); x <= bounds.right(); ++x) {
+            const QRgb pixel = image.pixel(x, y);
+            const double value =
+                0.2126 * linear[qRed(pixel)] + 0.7152 * linear[qGreen(pixel)] + 0.0722 * linear[qBlue(pixel)];
+            darkest = std::min(darkest, value);
+            if (value > brightest) {
+                brightest = value;
+                color = pixel;
             }
         }
     }
-    return brightest;
+    const BackgroundRange range { QColor(channel(qRed(color)), channel(qGreen(color)), channel(qBlue(color))),
+        darkest };
+    if (cache) {
+        *cache = { image.cacheKey(), dim, bounds, range };
+    }
+    return range;
 }
 
 // The expressive clock's color: the dark scheme's primary (tone 80), made

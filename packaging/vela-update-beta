@@ -432,6 +432,10 @@ ubuntu) manifest=SHA256SUMS-ubuntu
         regex="^vela_${escaped_version}_amd64[.]deb$" ;;
 esac
 release="$BASE/releases/download/$tag"
+# The screen may turn off, but the computer doesn't suspend by itself until
+# this script is over, however it ends. 9, the update lock, must not outlive it.
+systemd-inhibit --what=idle --who=Vela --why="Updating Vela" \
+    tail -f /dev/null --pid=$$ </dev/null >/dev/null 2>&1 3>&- 9>&- &
 phase downloading
 download "$release/$manifest" "$work/$manifest" 30
 if [ "$(wc -l < "$work/$manifest")" -ne 1 ]; then

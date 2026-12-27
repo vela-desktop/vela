@@ -83,6 +83,11 @@ struct vela_output {
     struct vela_brightness_output *brightness;
     // Locked: it has drawn a frame with the black backdrop (lock.c).
     bool lock_shown;
+    // Scoped to this connector instance and invalidated on layout or lock changes.
+    bool sleep_submitted, sleep_presented;
+    uint32_t sleep_seq;
+    struct wl_event_source *wake_retry;
+    int wake_attempts;
     // From the scene to this output's pixels (scene/frame.h).
     struct vela_output_frame *frame;
     struct vela_frame_clock clock;
@@ -180,6 +185,9 @@ bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state
 // Turns the output off and on (inactivity) while it stays in the layout: the
 // shell doesn't lose its panels.
 void vela_output_set_powered(struct vela_output *output, bool on);
+// On return to a locked VT, replace any pre-switch primary plane before
+// the normal frame loop starts accepting work again.
+void vela_output_reactivate_locked(struct vela_output *output);
 
 // The output at a point of the layout, or NULL.
 struct vela_output *vela_output_at(const struct vela_server *server, double lx, double ly);

@@ -47,6 +47,13 @@ Window {
         }
     }
 
+    Connections {
+        target: Brightness
+        function onOsdRequested(name, value, pending, reveal) {
+            if (reveal && motion.opened) motion.close()
+        }
+    }
+
     // Shown again while leaving, it turns back from where it is.
     function show() {
         const name = Shell.panelScreen()

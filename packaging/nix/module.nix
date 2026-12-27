@@ -94,6 +94,7 @@ in
     xdg.portal = {
       enable = true;
       extraPortals = [
+        cfg.package
         pkgs.xdg-desktop-portal-gtk
         pkgs.xdg-desktop-portal-wlr
       ];

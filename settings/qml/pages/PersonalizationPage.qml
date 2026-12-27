@@ -7,6 +7,10 @@ import Vela.Controls
 // Personalization: the desktop preview at the top, the themes to apply with
 // a click, then the sections.
 Page {
+    id: page
+
+    function openSection(name) { root.navigate(name) }
+
     DesktopPreview {}
 
     CardGroup {
@@ -19,37 +23,43 @@ Page {
             icon: "preferences-desktop-wallpaper"
             title: qsTr("Background")
             description: qsTr("Desktop background picture, desktop icons")
-            onClicked: root.navigate("background")
+            onClicked: page.openSection("background")
+        }
+        LinkCard {
+            icon: "system-lock-screen"
+            title: qsTranslate("SettingsCatalog", "Lock screen")
+            description: qsTr("Background picture and media controls")
+            onClicked: page.openSection("lock-screen")
         }
         LinkCard {
             icon: "preferences-desktop-color"
             title: qsTr("Colors")
             description: qsTr("Accent color, light or dark mode for apps")
-            onClicked: root.navigate("colors")
+            onClicked: page.openSection("colors")
         }
         LinkCard {
             icon: "preferences-desktop-theme"
             title: qsTr("Themes")
             description: qsTr("Installed themes, your own, the system font, icons and cursor")
-            onClicked: root.navigate("themes")
+            onClicked: page.openSection("themes")
         }
         LinkCard {
             icon: "start-here|start-here-kde"
             title: qsTr("Start")
             description: qsTr("The Start button's icon, pinned apps, style of the Start menu")
-            onClicked: root.navigate("start")
+            onClicked: page.openSection("start")
         }
         LinkCard {
             icon: "preferences-system-windows"
             title: qsTr("Taskbar")
             description: qsTr("Taskbar items and behaviors, styles of the taskbar and quick settings")
-            onClicked: root.navigate("taskbar")
+            onClicked: page.openSection("taskbar")
         }
         LinkCard {
             icon: "application-menu"
             title: qsTr("Context menu")
             description: qsTr("The entries of the right-click menus, those apps add too")
-            onClicked: root.navigate("context-menu")
+            onClicked: page.openSection("context-menu")
         }
     }
 }

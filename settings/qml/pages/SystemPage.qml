@@ -27,8 +27,8 @@ Page {
         }
         LinkCard {
             icon: "preferences-system-power-management"
-            title: qsTr("Power")
-            description: Status.batteryPresent ? qsTr("Sleep, battery usage, energy saver") : qsTr("Screen and sleep, power mode")
+            title: root.pages.power.title
+            description: Status.batteryPresent ? qsTr("Screen, sleep and battery notifications") : qsTr("Screen and sleep, power mode")
             onClicked: root.navigate("power")
         }
         LinkCard {

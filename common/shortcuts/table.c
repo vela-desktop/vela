@@ -27,6 +27,12 @@ static const struct vela_binding table[] = {
     // Ctrl+Alt+F1…F12: another console. The keyboard already turns the
     // combination into XF86Switch_VT_n.
     { ALWAYS, 0, VELA_KEY_TYPED, XKB_KEY_XF86Switch_VT_1, 12, VELA_WHEN_ANY_MODS, VELA_ACTION_SWITCH_VT, NULL, false },
+    // Like volume, repeat even while locked. The keyboard keeps the output
+    // under the pointer at key-down for the lifetime of this press.
+    { ALWAYS, 0, VELA_KEY_SYM, XKB_KEY_XF86MonBrightnessUp, 1, VELA_WHEN_ANY_MODS, VELA_ACTION_BRIGHTNESS_UP, NULL,
+        true },
+    { ALWAYS, 0, VELA_KEY_SYM, XKB_KEY_XF86MonBrightnessDown, 1, VELA_WHEN_ANY_MODS, VELA_ACTION_BRIGHTNESS_DOWN, NULL,
+        true },
     // The media and volume keys (and knob), whatever has the focus, even on
     // the lock screen: the shell plays or pauses the active player (MPRIS),
     // changes the volume and mutes the microphone. The app never sees them,

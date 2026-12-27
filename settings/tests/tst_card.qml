@@ -126,5 +126,24 @@ Item {
             compare(b.focusPolicy, Qt.NoFocus)
             verify(b.Accessible.ignored)
         }
+
+        // A page can ask for the whole of a long title and description.
+        Component {
+            id: longCard
+            Card {
+                width: 260
+                title: "Lock the screen when it turns off after a while"
+                description: "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+            }
+        }
+        function test_more_lines() {
+            const card = createTemporaryObject(longCard, card0Parent())
+            verify(card)
+            const height = card.height
+            card.titleLines = 2
+            card.descriptionLines = 6
+            tryVerify(() => card.height > height + 20)
+        }
+        function card0Parent() { return plain.parent }
     }
 }

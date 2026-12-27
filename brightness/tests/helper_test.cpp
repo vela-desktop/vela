@@ -114,6 +114,88 @@ TEST(Helper, StartsByProbing)
     EXPECT_EQ(rig.open_while_waiting, 0);
 }
 
+TEST(Helper, SampleAcknowledgesAnUnchangedBaselineAndFollowsValue)
+{
+    Rig rig("value = 70\n");
+    rig.run(500);
+    rig.send("sample 22");
+    rig.run(500);
+    EXPECT_EQ(rig.lines.back(), "sampled 22");
+    rig.monitor.value = 50;
+    rig.send("sample 23");
+    rig.send("sample 24");
+    rig.run(500);
+    EXPECT_FALSE(rig.saw("sampled 23"));
+    ASSERT_GE(rig.lines.size(), 4u);
+    EXPECT_EQ(rig.lines[rig.lines.size() - 2], "value 0 50");
+    EXPECT_EQ(rig.lines.back(), "sampled 24");
+    EXPECT_EQ(rig.monitor.sets, 0);
+}
+
+TEST(Helper, CancelOnlyDiscardsTheMatchingUnsentWrite)
+{
+    Rig rig("value = 50\n");
+    rig.run(500);
+    rig.send("set 1 52");
+    rig.send("cancel 1");
+    rig.run(500);
+    EXPECT_EQ(rig.monitor.sets, 0);
+    rig.send("set 2 80");
+    rig.send("cancel 1");
+    rig.run(500);
+    EXPECT_EQ(rig.monitor.value, 80);
+}
+
+TEST(Helper, CancelPublishesAnUnreportedReadbackBeforeAcknowledgingTheNextSample)
+{
+    Rig rig("value = 50\n");
+    rig.run(500);
+    rig.send("set 1 52");
+    rig.run(VELA_READBACK_MS);
+    ASSERT_EQ(rig.monitor.value, 52);
+    // The monitor's own buttons win. Cancel between the read and the
+    // scheduled retry, exactly where the helper polls for new commands.
+    rig.monitor.value = 80;
+    vela_helper_run(&rig.helper);
+    ASSERT_TRUE(rig.helper.scheduler.pending);
+    ASSERT_EQ(rig.helper.scheduler.confirmed, 80u);
+    rig.send("cancel 1");
+    rig.send("sample 12");
+    rig.run(500);
+    EXPECT_EQ(rig.lines, (std::vector<std::string> { "state ready 50 100", "value 1 80", "sampled 12" }));
+    EXPECT_EQ(rig.monitor.sets, 1);
+}
+
+TEST(Helper, SampleWaitsForWakeOnlyAfterPowerSessionOrSystemResume)
+{
+    Rig rig("value = 50\n");
+    rig.run(500);
+    for (int i = 0; i < 3; ++i) {
+        if (i == 0) {
+            rig.send("power off");
+            rig.send("power on");
+        } else if (i == 1) {
+            rig.send("session inactive");
+            rig.send("session active");
+        } else {
+            rig.clock.suspend(30000);
+        }
+        rig.lines.clear();
+        const int before = rig.busy;
+        rig.send("sample 12");
+        rig.run(VELA_WAKE_MS);
+        EXPECT_EQ(rig.lines, (std::vector<std::string> { "waking 12" }));
+        EXPECT_EQ(rig.busy, before);
+        rig.run(500);
+        EXPECT_EQ(rig.lines, (std::vector<std::string> { "waking 12", "sampled 12" }));
+        EXPECT_EQ(rig.busy, before + 1);
+        rig.lines.clear();
+        rig.send("sample 13");
+        rig.run(500);
+        EXPECT_EQ(rig.lines, (std::vector<std::string> { "sampled 13" }));
+    }
+}
+
 TEST(Helper, LgDragEndsOnTheLastValue)
 {
     Rig rig(lg);
