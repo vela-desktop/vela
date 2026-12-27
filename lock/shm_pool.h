@@ -42,6 +42,8 @@ struct ShmSlot {
     int width = 0;
     int height = 0;
     int stride = 0;
+    // A clipped repaint is valid only on a slot with the same static scene.
+    uint64_t sceneRevision = 0;
     bool busy = false;
     bool retired = false;
 };
