@@ -54,6 +54,9 @@ struct vela_interaction {
     const char *cursor;
     // Where in the surface under it the pointer was last sent to be.
     double pointer_sx, pointer_sy;
+    // The surface that must hear again where the pointer is once it lets go of
+    // it (vela_interact_resend_pointer). Only compared: it may be gone.
+    const struct wlr_surface *pointer_resend;
     struct {
         struct vela_view *view;
         uint32_t time_msec;
@@ -102,8 +105,11 @@ struct vela_carried_pointer {
     double y;
 };
 struct vela_carried_pointer vela_interact_lift_pointer(struct vela_view *view);
-void vela_interact_drop_pointer(struct vela_view *view, const struct vela_carried_pointer *pointer,
-    const struct wlr_box *from, const struct wlr_box *to);
+void vela_interact_drop_pointer(
+    struct vela_view *view, const struct vela_carried_pointer *pointer, const struct wlr_box *to);
+// Tells the window under the pointer where the pointer is, even if that is where
+// it was: Xwayland knows it by its place on the screen, and the window moved.
+void vela_interact_resend_pointer(struct vela_view *view);
 void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_event *event);
 // Starts moving or resizing (`edges`: WLR_EDGE_*). Requests from apps count
 // only from the window under the pointer (from_modifier: false).

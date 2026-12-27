@@ -53,7 +53,8 @@ class MoveToOutput(unittest.TestCase):
                     self.assertEqual(self.vela.state().window(window)["output"], "HEADLESS-1")
                     covered = self.vela.pixels().at(200, 700)
                     frame = self.press(RIGHT, window, "HEADLESS-2")
-                    self.assertEqual(frame[:2], (self.second["x"], self.second["y"]))
+                    for got, wanted in zip(frame, box(self.second)):
+                        self.assertAlmostEqual(got, wanted, delta=1) # whole units at a fractional scale
                     self.assertTrue(self.vela.state().window(window)["fullscreen"])
                     self.assertEqual(self.vela.state()["focused"], window)
                     # The monitor it left shows its desktop again.
@@ -240,6 +241,119 @@ class MoveToOutput(unittest.TestCase):
                 self.vela.wait_for_client_log(
                     log, lambda text, n=clicks: text.count("pointer-button 272 1 window") > n, "a click after release")
                 self.vela.stop()
+
+    def fullscreen_pattern(self, *args):
+        """Fullscreen on the first monitor, the pointer near its right edge."""
+        log = self.vela.next_client_log()
+        self.vela.input("move", 600, 400)
+        window = self.vela.open_window(command=[tool("vela-pattern"), "--fullscreen-parent", *args, "640", "480"])
+        self.vela.wait_for(lambda s: s.window(window)["fullscreen"], what="fullscreen")
+        self.vela.wait_still(window)
+        self.vela.input("move", 1200, 700)
+        return window, log
+
+    def test_confined_pointer_goes_to_a_larger_monitor(self):
+        # Until the game redraws, its surface doesn't fill the monitor yet: the
+        # pointer must not fall off it, or it would lose its constraint.
+        self.start(second="2560x1440")
+        window, log = self.fullscreen_pattern("--confine-pointer")
+        self.wait_log(log, "vela-pattern: pointer-confined")
+        self.press(RIGHT, window, "HEADLESS-2")
+        self.vela.input("click")
+        self.vela.wait_for_client_log(log, pattern_clicked(), "a click in the game")
+        self.press(LEFT, window, "HEADLESS-1")
+        with open(log, encoding="utf-8") as f:
+            self.assertNotIn("vela-pattern: pointer-unconfined", f.read())
+
+    def test_button_held_during_the_move(self):
+        self.start()
+        window, log = self.fullscreen_pattern("--log-motion")
+        with self.vela.input_session() as send:
+            send("down")
+            send("key", RIGHT)
+            self.vela.wait_for(lambda s: s.window(window)["output"] == "HEADLESS-2", what="moved")
+            self.vela.wait_still(window)
+            send("rel", -10, 0)
+            self.wait_log(log, "vela-pattern: pointer-motion 1190.0 700.0")
+            send("up")
+
+    def test_x11_game_gets_its_clicks_after_the_move(self):
+        for scale in (1, 1.25, 1.5):
+            with self.subTest(scale=scale):
+                self.start(scale, "1920x1080")
+                clicks = os.path.join(self.vela.directory, "clicks")
+                window = self.vela.open_window(env=self.x11_env(), command=[
+                    tool("vela-x11"), "--start-fullscreen", "--clicks", clicks, "640", "480"])
+                self.vela.wait_for(lambda s: s.window(window)["fullscreen"], what="fullscreen")
+                self.vela.wait_still(window)
+                self.vela.input("move", 1200, 700)
+                self.press(RIGHT, window, "HEADLESS-2")
+                self.vela.input("click")
+                self.vela.wait_for_client_log(clicks, lambda text: len(text.splitlines()) >= 2, "a click in the game")
+                with open(clicks, encoding="ascii") as f:
+                    x, y, _, root_y = map(int, f.readline().split())
+                self.assertEqual((x, y, root_y), (1200, 700, 700)) # the same pixel of the game
+                self.vela.stop()
+
+    def test_x11_button_released_after_the_move(self):
+        self.start(second="1920x1080")
+        clicks = os.path.join(self.vela.directory, "clicks")
+        window = self.vela.open_window(env=self.x11_env(), command=[
+            tool("vela-x11"), "--start-fullscreen", "--clicks", clicks, "640", "480"])
+        self.vela.wait_for(lambda s: s.window(window)["fullscreen"], what="fullscreen")
+        self.vela.wait_still(window)
+        with self.vela.input_session() as send:
+            send("move", 1200, 700, "down", "sleep", 50, "key", RIGHT)
+            self.vela.wait_for(lambda s: s.window(window)["output"] == "HEADLESS-2", what="moved")
+            self.vela.wait_still(window)
+            send("up")
+        self.vela.wait_for_client_log(clicks, lambda text: len(text.splitlines()) >= 2, "the release")
+        with open(clicks, encoding="ascii") as f:
+            self.assertEqual(f.read().splitlines(), ["1200 700 1200 700", "1200 700 2480 700"])
+
+    def test_x11_game_holding_the_pointer(self):
+        # Mouse look: Xwayland locks the pointer, which gets no motion then.
+        self.start(second="1920x1080")
+        clicks, log = os.path.join(self.vela.directory, "clicks"), self.vela.next_client_log()
+        window = self.vela.open_window(env=self.x11_env(), command=[
+            tool("vela-x11"), "--start-fullscreen", "--grab-pointer", "--clicks", clicks, "640", "480"])
+        self.vela.wait_for(lambda s: s.window(window)["fullscreen"], what="fullscreen")
+        self.vela.wait_still(window)
+        self.vela.input("move", 1200, 700, "click")
+        self.wait_log(log, "vela-x11: pointer held")
+        self.press(RIGHT, window, "HEADLESS-2")
+        self.vela.input("click")
+        self.vela.wait_for_client_log(clicks, lambda text: len(text.splitlines()) >= 4, "a click in the game")
+        with open(clicks, encoding="ascii") as f:
+            x, y, root_x, _ = map(int, f.read().splitlines()[2].split())
+        self.assertTrue(0 <= x < 1920 and 0 <= y < 1080, "on the game")
+        self.assertEqual(root_x - x, 1280, "on the monitor it went to")
+
+    def test_the_taskbars_are_told(self):
+        self.start()
+        window = self.on_first()
+        shell = self.vela.fake_shell()
+        self.press(RIGHT, window, "HEADLESS-2")
+        shell.wait_for("workspaces ", containing="HEADLESS-2")
+
+    def test_moved_twice_with_a_button_held(self):
+        # Off the smaller monitor meanwhile: back, it is where it was.
+        self.start(size="1920x1080@60", second="1280x720")
+        log = self.vela.next_client_log()
+        self.vela.input("move", 600, 400)
+        window = self.vela.open_window(
+            command=[tool("vela-pattern"), "--fullscreen-parent", "--log-motion", "640", "480"])
+        self.vela.wait_for(lambda s: s.window(window)["fullscreen"], what="fullscreen")
+        self.vela.wait_still(window)
+        with self.vela.input_session() as send:
+            send("move", 1800, 700, "down")
+            for combo, output in ((RIGHT, "HEADLESS-2"), (LEFT, "HEADLESS-1")):
+                send("key", combo)
+                self.vela.wait_for(lambda s, output=output: s.window(window)["output"] == output, what=output)
+                self.vela.wait_still(window)
+            send("rel", -10, 0)
+            self.wait_log(log, "vela-pattern: pointer-motion 1790.0 700.0")
+            send("up")
 
     def test_pointer_of_a_normal_window_stays(self):
         self.start()

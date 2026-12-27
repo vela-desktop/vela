@@ -203,6 +203,16 @@ static void begin_at(struct vela_server *server, struct vela_view *view, int mod
     double x, double y);
 
 /** Route real pointer movement to the currently interactive scene. */
+// wlroots leaves out a motion to where it has the pointer already: it forgets
+// the place first, which tells the app nothing.
+static void send_same_motion(struct wlr_seat *seat, uint32_t time_msec, double sx, double sy)
+{
+    if (!wlr_seat_pointer_has_grab(seat)) {
+        wlr_seat_pointer_warp(seat, sx + 1.0, sy);
+        wlr_seat_pointer_send_motion(seat, time_msec, sx, sy);
+    }
+}
+
 void vela_interact_motion(struct vela_server *server, uint32_t time_msec)
 {
     struct vela_interaction *interaction = server->interaction;
@@ -366,6 +376,10 @@ void vela_interact_motion(struct vela_server *server, uint32_t time_msec)
     interaction->pointer_sy = hit.sy;
     wlr_seat_pointer_notify_enter(seat, hit.surface, hit.sx, hit.sy);
     wlr_seat_pointer_notify_motion(seat, time_msec, hit.sx, hit.sy);
+    if (interaction->pointer_resend == hit.surface && seat->pointer_state.focused_surface == hit.surface) {
+        send_same_motion(seat, time_msec, hit.sx, hit.sy);
+    }
+    interaction->pointer_resend = NULL;
     vela_input_constrain(input, hit.surface);
 }
 
@@ -388,6 +402,15 @@ struct vela_carried_pointer vela_interact_lift_pointer(struct vela_view *view)
         return (struct vela_carried_pointer) { 0 };
     }
     const double density = vela_surface_density(focused);
+    if (server->input->implicit_grab.surface == focused) {
+        // Moved again with the button still held: where the app last had the
+        // pointer can be off the monitor the cursor had to stay on.
+        return (struct vela_carried_pointer) {
+            .carried = true,
+            .x = server->input->implicit_grab.origin_x - view->tree->node.x,
+            .y = server->input->implicit_grab.origin_y - view->tree->node.y,
+        };
+    }
     return (struct vela_carried_pointer) {
         .carried = true,
         .x = server->cursor->x - server->seat->pointer_state.sx / density - view->tree->node.x,
@@ -395,31 +418,60 @@ struct vela_carried_pointer vela_interact_lift_pointer(struct vela_view *view)
     };
 }
 
-void vela_interact_drop_pointer(struct vela_view *view, const struct vela_carried_pointer *pointer,
-    const struct wlr_box *from, const struct wlr_box *to)
+void vela_interact_drop_pointer(
+    struct vela_view *view, const struct vela_carried_pointer *pointer, const struct wlr_box *to)
 {
-    if (!pointer->carried || wlr_box_empty(from) || wlr_box_empty(to)) {
+    if (!pointer->carried || wlr_box_empty(to)) {
         return;
     }
     struct vela_server *server = view->server;
+    struct wlr_seat *seat = server->seat;
     struct wlr_cursor *cursor = server->cursor;
-    // The same place on the monitor, whatever its size, or on the window.
-    double x = cursor->x + to->x - from->x;
-    double y = cursor->y + to->y - from->y;
-    if (view->fullscreen) {
-        x = to->x + (cursor->x - from->x) * to->width / from->width;
-        y = to->y + (cursor->y - from->y) * to->height / from->height;
+    struct wlr_surface *focused = seat->pointer_state.focused_surface;
+    if (!focused) {
+        return;
     }
-    wlr_cursor_warp_closest(
-        cursor, NULL, vela_clampd(x, to->x, to->x + to->width - 1), vela_clampd(y, to->y, to->y + to->height - 1));
+    // On the same pixel of the app: until it redraws at its new size, a place
+    // further away could be off its surface, which would end its constraint.
+    const double density = vela_surface_density(focused);
+    const double origin_x = view->tree->node.x + pointer->x;
+    const double origin_y = view->tree->node.y + pointer->y;
+    wlr_cursor_warp_closest(cursor, NULL,
+        vela_clampd(origin_x + seat->pointer_state.sx / density, to->x, to->x + to->width - 1),
+        vela_clampd(origin_y + seat->pointer_state.sy / density, to->y, to->y + to->height - 1));
+    if (server->input->implicit_grab.surface == focused) {
+        // A button held: its motion is relative to where the surface is now.
+        server->input->implicit_grab.origin_x = origin_x;
+        server->input->implicit_grab.origin_y = origin_y;
+    }
     if (pointer_locked(server)) {
         // Nobody retargets a locked pointer, and the app is told of no motion:
         // when it lets go, where it wants the pointer is relative to this.
-        struct wlr_surface *focused = server->seat->pointer_state.focused_surface;
-        const double density = vela_surface_density(focused);
-        wlr_seat_pointer_warp(server->seat, (cursor->x - view->tree->node.x - pointer->x) * density,
-            (cursor->y - view->tree->node.y - pointer->y) * density);
+        wlr_seat_pointer_warp(seat, (cursor->x - origin_x) * density, (cursor->y - origin_y) * density);
     }
+}
+
+void vela_interact_resend_pointer(struct vela_view *view)
+{
+    struct vela_server *server = view->server;
+    struct wlr_seat *seat = server->seat;
+    struct wlr_surface *focused = seat->pointer_state.focused_surface;
+    if (server->locked || !focused || wlr_surface_get_root_surface(focused) != vela_view_surface(view)) {
+        return; // it gets its own enter when the pointer comes back
+    }
+    if (pointer_locked(server)) {
+        server->interaction->pointer_resend = focused; // no motion until it lets go
+        return;
+    }
+    double sx = seat->pointer_state.sx;
+    double sy = seat->pointer_state.sy;
+    if (server->input->implicit_grab.surface == focused) {
+        const double density = vela_surface_density(focused);
+        sx = (server->cursor->x - server->input->implicit_grab.origin_x) * density;
+        sy = (server->cursor->y - server->input->implicit_grab.origin_y) * density;
+    }
+    send_same_motion(seat, (uint32_t)(vela_now_ns() / 1000000), sx, sy);
+    wlr_seat_pointer_notify_frame(seat);
 }
 
 void vela_interact_rebase(struct vela_server *server)
@@ -448,7 +500,9 @@ void vela_interact_rebase(struct vela_server *server)
         surface = hit.surface;
         // The same window, moved under the pointer: the app must know where
         // in it the pointer is now (X11 apps place their clicks with it).
-        moved = surface && (hit.sx != interaction->pointer_sx || hit.sy != interaction->pointer_sy);
+        moved = surface
+            && (interaction->pointer_resend == surface || hit.sx != interaction->pointer_sx
+                || hit.sy != interaction->pointer_sy);
         if (!surface) {
             wanted = "default";
             decorated = view_of(hit.owner);

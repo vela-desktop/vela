@@ -224,6 +224,53 @@ static void cancel_client_pid(struct vela_view *view)
     view->x11_pending_activate = false;
 }
 
+// Xwayland places the pointer by the window's position when a motion arrives,
+// on another connection than the window's configure: only a reply says that the
+// window has moved.
+void vela_view_resync_x11_pointer(struct vela_view *view)
+{
+    struct vela_server *server = view->server;
+    if (!view->x11 || !server->xwayland || !server->xwayland_property_timer) {
+        return;
+    }
+    xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(server->xwayland);
+    if (!connection || xcb_connection_has_error(connection)) {
+        return;
+    }
+    if (view->x11_moved_pending) {
+        xcb_discard_reply(connection, view->x11_moved_cookie);
+    }
+    view->x11_moved_cookie = xcb_get_input_focus(connection).sequence;
+    view->x11_moved_pending = true;
+    xcb_flush(connection);
+    wl_event_source_timer_update(server->xwayland_property_timer, 1);
+}
+
+static void cancel_moved(struct vela_view *view)
+{
+    if (view->x11_moved_pending && view->server->xwayland) {
+        xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(view->server->xwayland);
+        if (connection) {
+            xcb_discard_reply(connection, view->x11_moved_cookie);
+        }
+    }
+    view->x11_moved_pending = false;
+}
+
+static bool poll_moved(struct vela_view *view, xcb_connection_t *connection)
+{
+    xcb_generic_reply_t *reply = NULL;
+    xcb_generic_error_t *error = NULL;
+    if (!xcb_poll_for_reply(connection, view->x11_moved_cookie, (void **)&reply, &error)) {
+        return true;
+    }
+    free(reply);
+    free(error);
+    view->x11_moved_pending = false;
+    vela_interact_resend_pointer(view);
+    return false;
+}
+
 static bool poll_client_pid(struct vela_view *view, xcb_connection_t *connection)
 {
     xcb_generic_reply_t *reply = NULL;
@@ -416,6 +463,10 @@ static int poll_property_replies(void *data)
         }
         if (view->x11 && view->x11_client_pid_pending) {
             waiting |= poll_client_pid(view, connection);
+            polled = true;
+        }
+        if (view->x11 && view->x11_moved_pending) {
+            waiting |= poll_moved(view, connection);
             polled = true;
         }
         if (!view->x11 || !view->x11_wine_style_pending) {
@@ -1158,6 +1209,7 @@ static void handle_unmap(struct wl_listener *listener, void *data)
     cancel_wine_style(view);
     cancel_initial_state(view);
     cancel_client_pid(view);
+    cancel_moved(view);
     vela_view_unmapped(view);
     if (output) {
         watch_withdrawal(view, output, gained_title);
@@ -1207,6 +1259,7 @@ static void handle_destroy(struct wl_listener *listener, void *data)
     cancel_wine_style(view);
     cancel_initial_state(view);
     cancel_client_pid(view);
+    cancel_moved(view);
     vela_view_destroy(view);
 }
 
@@ -1470,6 +1523,7 @@ static void handle_set_override_redirect(struct wl_listener *listener, void *dat
     cancel_wine_style(view);
     cancel_initial_state(view);
     cancel_client_pid(view);
+    cancel_moved(view);
     if (mapped) {
         // The underlying Wayland surface is still live. Closing snapshots
         // would leave a fading ghost over its replacement unmanaged surface.
@@ -1790,6 +1844,10 @@ void vela_xwayland_sync(struct vela_server *server)
 #else
 
 void vela_view_sync_x11(struct vela_view *view)
+{
+}
+
+void vela_view_resync_x11_pointer(struct vela_view *view)
 {
 }
 

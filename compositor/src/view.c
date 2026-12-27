@@ -2538,7 +2538,8 @@ static struct vela_output *next_output(struct vela_server *server, struct vela_o
     struct wlr_box next_box = { 0 };
     struct wlr_box wrapped_box = { 0 };
     struct vela_output *output;
-    wl_list_for_each (output, &server->outputs, link) {
+    wl_list_for_each(output, &server->outputs, link)
+    {
         if (!output->wlr->enabled || !wlr_output_layout_get(server->output_layout, output->wlr)) {
             continue;
         }
@@ -2597,16 +2598,19 @@ void vela_view_move_to_next_output(struct vela_view *view, bool forward)
     }
     const struct vela_carried_pointer pointer = vela_interact_lift_pointer(view);
     struct vela_view *other;
-    wl_list_for_each (other, &server->views, link) {
+    wl_list_for_each(other, &server->views, link)
+    {
         if (other->mapped && other != view && vela_view_configurable(other) && vela_view_output(other) == from
             && (vela_view_is_transient_of(other, view) || is_backdrop_of(other, view))) {
             send_to_output(other, from, to);
         }
     }
     send_to_output(view, from, to);
-    const struct wlr_box old = vela_output_box(from);
     const struct wlr_box box = vela_output_box(to);
-    vela_interact_drop_pointer(view, &pointer, &old, &box);
+    vela_interact_drop_pointer(view, &pointer, &box);
+    if (pointer.carried) {
+        vela_view_resync_x11_pointer(view);
+    }
     vela_fullscreen_restack(server);
 }
 

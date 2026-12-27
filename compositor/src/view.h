@@ -175,6 +175,10 @@ struct vela_view {
     unsigned int x11_client_pid_cookie;
     bool x11_client_pid_pending;
     bool x11_pending_activate;
+    // Moved with the pointer on it: a request that Xwayland answers after it
+    // has moved the window (vela_view_resync_x11_pointer).
+    unsigned int x11_moved_cookie;
+    bool x11_moved_pending;
 
     struct wl_listener map_request; // X11
     struct wl_listener map;
@@ -339,6 +343,9 @@ void vela_view_close(struct vela_view *view);
 // X11: apps must know where the window is on screen (to place their own
 // menus). Called on every frame.
 void vela_view_sync_x11(struct vela_view *view);
+// The window moved and took the pointer along: Xwayland is told where the
+// pointer is once it has moved the window too. Nothing for Wayland windows.
+void vela_view_resync_x11_pointer(struct vela_view *view);
 
 // ------------------------------------------------------- outputs and scene --
 

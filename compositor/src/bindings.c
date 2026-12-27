@@ -159,9 +159,10 @@ bool vela_bindings_handle(struct vela_keyboard *keyboard, const struct vela_pres
         // desktop. Locking the screen is still possible (above).
         if (!row && !vela_focus_is_modal(server)) {
             row = vela_binding_find(press, &modes, VELA_STAGE_NORMAL);
-            // Then the user's own, which Settings never lets take one of
-            // Vela's: the shell reads the file and runs the line. Only the
-            // combination goes on its socket, never the target.
+            // Then the user's own. Settings refuses Vela's combinations; one
+            // chosen before Vela took it is Vela's now. The shell reads the
+            // file and runs the line: only the combination goes on its
+            // socket, never the target.
             const struct vela_input *input = server->input;
             for (size_t i = 0; !row && i < input->custom_count; ++i) {
                 if (vela_combo_matches(&input->custom[i].combo, press)) {
