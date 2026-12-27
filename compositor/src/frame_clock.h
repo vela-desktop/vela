@@ -13,8 +13,8 @@
 // - Drawing happens as late as possible (late latching, §4.3): we measure
 //   what a frame costs (CPU and GPU, until it's ready) and start that much,
 //   plus a margin, before the vblank. Input and animations sampled later
-//   mean lower latency. When a frame is late the margin grows by itself,
-//   then slowly returns to the minimum.
+//   mean lower latency. A late frame widens the margin immediately. Stable
+//   outputs with measured GPU completion can earn back part of it.
 //
 // Everything in nanoseconds on CLOCK_MONOTONIC. The struct lives inside
 // vela_output, by value: no allocation.
@@ -29,6 +29,8 @@ struct vela_frame_plan {
     int64_t start; // when to start drawing
     int64_t deadline; // the vblank being drawn for
     int64_t present; // when the frame will become light
+    int64_t margin; // safety margin selected for this plan
+    int64_t reference_budget; // cost + unreduced margin, or 0 for eager or capped plans
 };
 
 // Statistics since the last vela_frame_clock_take_stats.
@@ -38,7 +40,6 @@ struct vela_frame_stats {
     double error_max_ms;
     double latency_ms; // from the start of drawing to light, on average
     double cost_ms; // cost of a frame (the recent maximum)
-    double margin_ms;
     int missed; // missed vblanks
 };
 
@@ -58,6 +59,11 @@ struct vela_frame_clock {
     int64_t warmup_until;
     int64_t base_margin;
     int64_t extra_margin;
+    bool fixed_minimum;
+    uint32_t last_commit;
+    int steady_frames;
+    int64_t reduction;
+    int64_t slack[VELA_FRAME_COST_SLOTS];
 
     struct {
         int64_t at;
@@ -104,11 +110,11 @@ int64_t vela_frame_clock_vblank_after(const struct vela_frame_clock *clock, int6
 // (commit done and GPU finished).
 void vela_frame_clock_add_cost(struct vela_frame_clock *clock, int64_t now, int64_t cost);
 
-// The cost of a frame: the maximum of the last second (at least the last 8
+// The maximum cost in the ring over the last second (at least the last 8
 // frames), because a slow frame must not miss the vblank.
 int64_t vela_frame_clock_cost(const struct vela_frame_clock *clock, int64_t now);
 
-int64_t vela_frame_clock_margin(const struct vela_frame_clock *clock);
+int64_t vela_frame_clock_margin(const struct vela_frame_clock *clock, int64_t now);
 
 // How long before the vblank to start: cost + margin, but never so much that a
 // vblank is skipped every frame (right after a vblank there is always time for
@@ -123,8 +129,13 @@ struct vela_frame_plan vela_frame_clock_plan(const struct vela_frame_clock *cloc
 // to show at `predicted`.
 void vela_frame_clock_committed(struct vela_frame_clock *clock, uint32_t seq, int64_t start, int64_t predicted);
 
-// Backend feedback: frame `seq` showed at `when`.
-void vela_frame_clock_presented(struct vela_frame_clock *clock, uint32_t seq, int64_t when, int64_t refresh);
+// Forget the evidence for reducing the default margin after a failed delivery.
+void vela_frame_clock_reset_reduction(struct vela_frame_clock *clock);
+
+// Backend feedback: frame `seq` showed at `when`. Pass the spare time
+// against the full budget, or zero without a calibrated completion time.
+void vela_frame_clock_presented(
+    struct vela_frame_clock *clock, uint32_t seq, int64_t when, int64_t refresh, int64_t slack);
 
 // The statistics since the last call (and resets them). false if less than two
 // seconds have passed.

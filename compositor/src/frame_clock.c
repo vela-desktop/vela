@@ -13,6 +13,10 @@
 // How many agreeing measurements it takes to change the output latency.
 #define AGREEMENT_NEEDED 8
 
+// Keep at least 750 us and move the cutoff by at most 4% of a refresh.
+#define MIN_MARGIN 750000
+#define REDUCTION_STEP 10000
+
 static int64_t max64(int64_t a, int64_t b)
 {
     return a > b ? a : b;
@@ -33,10 +37,19 @@ void vela_frame_clock_init(struct vela_frame_clock *clock)
 void vela_frame_clock_set_base_margin(struct vela_frame_clock *clock, int64_t ns)
 {
     clock->base_margin = max64(0, ns);
+    clock->fixed_minimum = true;
+    clock->reduction = 0;
+}
+
+void vela_frame_clock_reset_reduction(struct vela_frame_clock *clock)
+{
+    clock->steady_frames = 0;
+    clock->reduction = 0;
 }
 
 void vela_frame_clock_set_mode_refresh(struct vela_frame_clock *clock, int32_t refresh_mhz)
 {
+    vela_frame_clock_reset_reduction(clock);
     int64_t period = refresh_mhz > 0 ? (int64_t)(1e12 / refresh_mhz) : 0;
     if (period != clock->mode_period) {
         clock->presented_period = 0;
@@ -89,29 +102,51 @@ int64_t vela_frame_clock_cost(const struct vela_frame_clock *clock, int64_t now)
     return worst;
 }
 
-int64_t vela_frame_clock_margin(const struct vela_frame_clock *clock)
-{
-    return clock->base_margin + clock->extra_margin;
-}
-
 static int64_t max_budget(const struct vela_frame_clock *clock)
 {
     int64_t period = vela_frame_clock_period(clock);
     return period - min64(500000, period / 4);
 }
 
+static int64_t full_budget(const struct vela_frame_clock *clock, int64_t now)
+{
+    return min64(vela_frame_clock_cost(clock, now) + clock->base_margin + clock->extra_margin, max_budget(clock));
+}
+
+static int64_t reduction(const struct vela_frame_clock *clock, int64_t now, int64_t full)
+{
+    // Keep the full safety margin when the next beat is out of reach.
+    if (clock->pending[clock->last_commit % VELA_FRAME_PENDING_SLOTS].valid || full >= max_budget(clock)
+        || now < clock->last_present || now - clock->last_present >= vela_frame_clock_period(clock) - full) {
+        return 0;
+    }
+    return clock->reduction;
+}
+
+int64_t vela_frame_clock_margin(const struct vela_frame_clock *clock, int64_t now)
+{
+    return clock->base_margin + clock->extra_margin - reduction(clock, now, full_budget(clock, now));
+}
+
 int64_t vela_frame_clock_budget(const struct vela_frame_clock *clock, int64_t now)
 {
-    return min64(vela_frame_clock_cost(clock, now) + vela_frame_clock_margin(clock), max_budget(clock));
+    int64_t full = full_budget(clock, now);
+    return full - reduction(clock, now, full);
 }
 
 struct vela_frame_plan vela_frame_clock_plan(const struct vela_frame_clock *clock, int64_t now, bool latch)
 {
-    struct vela_frame_plan plan;
+    struct vela_frame_plan plan = { 0 };
     if (latch) {
-        int64_t budget = vela_frame_clock_budget(clock, now);
-        plan.deadline = vela_frame_clock_vblank_after(clock, now + budget);
-        plan.start = max64(now, plan.deadline - budget);
+        // Only move the input cutoff within the originally selected vblank.
+        int64_t full = full_budget(clock, now);
+        plan.deadline = vela_frame_clock_vblank_after(clock, now + full);
+        int64_t saved = reduction(clock, now, full);
+        plan.margin = clock->base_margin + clock->extra_margin - saved;
+        plan.start = max64(now, plan.deadline - full + saved);
+        if (clock->last_present > 0 && full < max_budget(clock)) {
+            plan.reference_budget = full;
+        }
     } else {
         int64_t cost = min64(vela_frame_clock_cost(clock, now), max_budget(clock));
         plan.deadline = vela_frame_clock_vblank_after(clock, now + cost);
@@ -126,6 +161,10 @@ struct vela_frame_plan vela_frame_clock_plan(const struct vela_frame_clock *cloc
 
 void vela_frame_clock_committed(struct vela_frame_clock *clock, uint32_t seq, int64_t start, int64_t predicted)
 {
+    if (clock->pending[clock->last_commit % VELA_FRAME_PENDING_SLOTS].valid) {
+        vela_frame_clock_reset_reduction(clock);
+    }
+    clock->last_commit = seq;
     int slot = seq % VELA_FRAME_PENDING_SLOTS;
     clock->pending[slot].seq = seq;
     clock->pending[slot].start = start;
@@ -160,8 +199,34 @@ static void learn_latency(struct vela_frame_clock *clock, int64_t error)
     }
 }
 
-void vela_frame_clock_presented(struct vela_frame_clock *clock, uint32_t seq, int64_t when, int64_t refresh)
+static void adapt_margin(struct vela_frame_clock *clock, int64_t slack)
 {
+    if (clock->fixed_minimum || clock->extra_margin || clock->latency_frames || slack <= 0) {
+        vela_frame_clock_reset_reduction(clock);
+        return;
+    }
+    clock->slack[clock->frames_total % VELA_FRAME_COST_SLOTS] = slack;
+    if (clock->steady_frames < VELA_FRAME_COST_SLOTS) {
+        ++clock->steady_frames;
+    }
+    if (clock->steady_frames < VELA_FRAME_COST_SLOTS) {
+        return;
+    }
+    int64_t least = clock->base_margin;
+    for (int i = 0; i < VELA_FRAME_COST_SLOTS; ++i) {
+        least = min64(least, clock->slack[i]);
+    }
+    // Return time immediately on a close call. Earn it back gradually.
+    int64_t limit = min64(vela_frame_clock_period(clock) / 25, max64(0, least - MIN_MARGIN));
+    clock->reduction = min64(clock->reduction + REDUCTION_STEP, limit);
+}
+
+void vela_frame_clock_presented(
+    struct vela_frame_clock *clock, uint32_t seq, int64_t when, int64_t refresh, int64_t slack)
+{
+    int64_t previous_period = vela_frame_clock_period(clock);
+    bool continuous = when > clock->last_present && when - clock->last_present <= previous_period * 3 / 2
+        && (refresh <= 0 || llabs(refresh - previous_period) <= previous_period / 100);
     clock->last_present = when;
     if (refresh > 0) {
         clock->presented_period = refresh;
@@ -170,6 +235,7 @@ void vela_frame_clock_presented(struct vela_frame_clock *clock, uint32_t seq, in
     ++clock->frames_total;
     int slot = seq % VELA_FRAME_PENDING_SLOTS;
     if (!clock->pending[slot].valid || clock->pending[slot].seq != seq) {
+        vela_frame_clock_reset_reduction(clock);
         return;
     }
     clock->pending[slot].valid = false;
@@ -183,6 +249,13 @@ void vela_frame_clock_presented(struct vela_frame_clock *clock, uint32_t seq, in
         clock->warmup_pending = false;
     }
     bool warming_up = when < clock->warmup_until;
+    if (continuous && !warming_up && seq == clock->last_commit && llabs(error) <= period / 2) {
+        // An early presentation shortens the measured headroom. Never
+        // borrow time from a presentation later than the target.
+        adapt_margin(clock, slack + min64(0, error));
+    } else {
+        vela_frame_clock_reset_reduction(clock);
+    }
     if (error > period / 2) {
         // Late. If the margin can still grow it's our fault (a slow frame): a
         // wider margin. If it can't, the delay is the output's (a host
@@ -228,7 +301,6 @@ bool vela_frame_clock_take_stats(struct vela_frame_clock *clock, int64_t now, st
     out->error_max_ms = clock->error_max_ms;
     out->latency_ms = clock->measured ? clock->latency_sum_ms / clock->measured : 0.0;
     out->cost_ms = (double)vela_frame_clock_cost(clock, now) / 1e6;
-    out->margin_ms = (double)vela_frame_clock_margin(clock) / 1e6;
     out->missed = clock->missed;
     clock->stats_start = now;
     clock->frames = 0;
