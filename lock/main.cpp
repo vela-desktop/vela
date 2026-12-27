@@ -312,9 +312,6 @@ struct LockSession {
         capsShown.invalidate();
         capsHold.stop();
         capsDisplayOn = false;
-        if (!screens.empty()) {
-            redrawAll();
-        }
     }
 
     void releaseKeyboard()
@@ -579,7 +576,7 @@ void LockSession::draw(Screen& screen, bool edit)
 
 void LockSession::scheduleMinute()
 {
-    if (mode == Mode::Clock || screens.size() > 1) {
+    if (!screens.empty() && (mode == Mode::Clock || screens.size() > 1)) {
         minute.start(60000 - int(QDateTime::currentMSecsSinceEpoch() % 60000));
     } else {
         minute.stop();
@@ -667,6 +664,7 @@ void onKeymap(void* data, wl_keyboard*, uint32_t format, int fd, uint32_t size)
     close(fd);
     session->replaceKeymap(map);
     xkb_keymap_unref(map);
+    session->redrawAll();
 }
 
 // Ctrl+A, and no other modifier: the A as Vela's shortcuts find it, with Caps
@@ -941,6 +939,7 @@ void onSeatCapabilities(void* data, wl_seat*, uint32_t capabilities)
         wl_keyboard_add_listener(session->keyboard, &keyboardListener, session);
     } else if (!(capabilities & WL_SEAT_CAPABILITY_KEYBOARD) && session->keyboard) {
         session->releaseKeyboard();
+        session->redrawAll();
     }
     if ((capabilities & WL_SEAT_CAPABILITY_TOUCH) && !session->touch) {
         session->touch = wl_seat_get_touch(session->seat);
