@@ -9,6 +9,7 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDBusServiceWatcher>
 #include <QDBusVariant>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -48,7 +49,10 @@ SleepGuard::SleepGuard(
     connect(&m_retry, &QTimer::timeout, this, &SleepGuard::connectToCompositor);
     connect(&m_socket, &QLocalSocket::connected, this, [this] {
         m_awaitingState = false; // a new connection's first line is the state now
-        m_socket.write("watch lock\n");
+        emit controlConnected();
+        if (sendCommand("watch lock") && m_sleeping && !m_handedOver) {
+            requestLock();
+        }
     });
     connect(&m_socket, &QLocalSocket::readyRead, this, &SleepGuard::readLockState);
     connect(&m_socket, &QLocalSocket::disconnected, this, [this] {
@@ -56,6 +60,8 @@ SleepGuard::SleepGuard(
         m_hidden = false; // nothing it said holds any more
         setUnlocked(false);
         m_awaitingState = false;
+        emit controlDisconnected();
+        setCompositorGuard(false);
         m_retry.start();
     });
     connect(&m_socket, &QLocalSocket::errorOccurred, this, [this] { m_retry.start(); });
@@ -68,19 +74,42 @@ SleepGuard::~SleepGuard()
 
 void SleepGuard::start()
 {
-    m_bus.connect(service, path, manager, QStringLiteral("PrepareForSleep"), this, SLOT(onPrepareForSleep(bool)));
+    // The explicit compositor decision also covers a nested headless
+    // backend. Older compositors only advertise windowed sessions.
+    m_guest = qgetenv("VELA_LOCAL_POWER") == "0" || qEnvironmentVariableIsSet("VELA_NESTED")
+        || qgetenv("WLR_BACKENDS").split(',').contains("headless");
     connectToCompositor();
-    takeDelay();
     refresh();
-    // How long logind waits for us, asked once.
+    if (m_guest) {
+        return;
+    }
+    auto* owner = new QDBusServiceWatcher(service, m_bus, QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(owner, &QDBusServiceWatcher::serviceOwnerChanged, this, [this] {
+        ++m_epoch;
+        m_sleeping = false;
+        m_limit.stop();
+        m_delay = {};
+        m_takingDelay = false;
+        setCompositorGuard(false);
+        loadDelayLimit();
+        refresh();
+    });
+    m_bus.connect(service, path, manager, QStringLiteral("PrepareForSleep"), this, SLOT(onPrepareForSleep(bool)));
+    takeDelay();
+    loadDelayLimit();
+}
+
+void SleepGuard::loadDelayLimit()
+{
+    m_limit.setInterval(defaultLimitMs - marginMs);
     QDBusMessage get = QDBusMessage::createMethodCall(
         service, path, QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
     get << manager << QStringLiteral("InhibitDelayMaxUSec");
     auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(get), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* w) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, epoch = m_epoch](QDBusPendingCallWatcher* w) {
         const QDBusPendingReply<QDBusVariant> reply = *w;
         w->deleteLater();
-        if (reply.isValid()) {
+        if (epoch == m_epoch && reply.isValid()) {
             const qulonglong usec = reply.value().variant().toULongLong();
             if (usec > 0) {
                 m_limit.setInterval(int(std::clamp<qulonglong>(usec / 1000, marginMs * 2, 600000)) - marginMs);
@@ -91,18 +120,23 @@ void SleepGuard::start()
 
 void SleepGuard::refresh()
 {
+    ++m_refresh;
     const auto ask = [this](const char* method, bool SleepGuard::*field) {
         const QDBusMessage message = QDBusMessage::createMethodCall(service, path, manager, QLatin1String(method));
         auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, field](QDBusPendingCallWatcher* w) {
-            const QDBusPendingReply<QString> reply = *w;
-            w->deleteLater();
-            const bool can = reply.isValid() && allowed(reply.value());
-            if (this->*field != can) {
-                this->*field = can;
-                emit abilitiesChanged();
-            }
-        });
+        connect(watcher, &QDBusPendingCallWatcher::finished, this,
+            [this, field, id = m_refresh](QDBusPendingCallWatcher* w) {
+                const QDBusPendingReply<QString> reply = *w;
+                w->deleteLater();
+                if (id != m_refresh) {
+                    return;
+                }
+                const bool can = reply.isValid() && allowed(reply.value());
+                if (this->*field != can) {
+                    this->*field = can;
+                    emit abilitiesChanged();
+                }
+            });
     };
     ask("CanSuspend", &SleepGuard::m_canSuspend);
     ask("CanHibernate", &SleepGuard::m_canHibernate);
@@ -138,7 +172,7 @@ void SleepGuard::call(const QString& method, const QString& action)
 
 void SleepGuard::takeDelay()
 {
-    if (m_delay.isValid() || m_takingDelay) {
+    if (m_guest || m_delay.isValid() || m_takingDelay || m_handedOver || m_sleeping) {
         return;
     }
     m_takingDelay = true;
@@ -146,14 +180,55 @@ void SleepGuard::takeDelay()
     message << QStringLiteral("sleep") << QStringLiteral("Vela")
             << QCoreApplication::translate("Session", "Lock the screen before suspending") << QStringLiteral("delay");
     auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* w) {
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, epoch = m_epoch](QDBusPendingCallWatcher* w) {
         const QDBusPendingReply<QDBusUnixFileDescriptor> reply = *w;
         w->deleteLater();
+        if (epoch != m_epoch) {
+            return;
+        }
         m_takingDelay = false;
         if (reply.isValid() && !m_sleeping) {
             m_delay = reply.value();
         }
+        if (m_compositorGuard) {
+            updateHandover();
+        }
     });
+}
+
+bool SleepGuard::sendCommand(const QByteArray& command)
+{
+    const QByteArray line = command + '\n';
+    if (m_socket.state() != QLocalSocket::ConnectedState || command.contains('\n') || m_socket.bytesToWrite() > 65536
+        || m_socket.write(line) != line.size()) {
+        m_socket.abort();
+        m_retry.start();
+        return false;
+    }
+    return true;
+}
+
+void SleepGuard::setCompositorGuard(bool ready)
+{
+    m_compositorGuard = ready;
+    updateHandover();
+}
+
+void SleepGuard::updateHandover()
+{
+    if (m_sleeping || m_takingDelay) {
+        return;
+    }
+    if (m_handedOver != m_compositorGuard) {
+        m_handedOver = m_compositorGuard;
+        if (m_handedOver) {
+            m_delay = {};
+        }
+        emit handoverChanged();
+    }
+    if (!m_handedOver && !m_delay.isValid()) {
+        takeDelay();
+    }
 }
 
 void SleepGuard::releaseDelay(bool confirmed)
@@ -174,23 +249,32 @@ void SleepGuard::onPrepareForSleep(bool starting)
     if (!starting) {
         m_sleeping = false;
         m_limit.stop();
-        takeDelay(); // woken up: ready for next time
+        updateHandover();
+        return;
+    }
+    if (m_sleeping) {
         return;
     }
     m_sleeping = true;
-    if (m_lock) {
-        m_lock();
+    if (m_handedOver) {
+        return;
     }
+    requestLock();
+    if (m_delay.isValid()) {
+        m_limit.start();
+    }
+}
+
+void SleepGuard::requestLock()
+{
     // What we last heard may be from before an unlock still on its way:
     // asked again, and only the answer and what follows it count. Already
     // locked and hidden, the answer lets go at once.
     m_hidden = false;
-    if (m_socket.state() == QLocalSocket::ConnectedState) {
+    if (sendCommand("lock") && sendCommand("lock-state")) {
         m_awaitingState = true;
-        m_socket.write("lock-state\n");
-    }
-    if (m_delay.isValid()) {
-        m_limit.start();
+    } else if (m_lock) {
+        m_lock();
     }
 }
 
@@ -204,8 +288,8 @@ void SleepGuard::connectToCompositor()
 void SleepGuard::readLockState()
 {
     m_buffer += m_socket.readAll();
-    if (!m_buffer.contains('\n') && m_buffer.size() > 4096) {
-        m_buffer.clear(); // not a line we know
+    if (!m_buffer.contains('\n') && m_buffer.size() > 65536) {
+        m_socket.abort();
         return;
     }
     // In order: the answer to "lock-state" sorts the lines from before it
@@ -221,6 +305,9 @@ void SleepGuard::readLockState()
         if (state.value(QStringLiteral("answer")).toString() == QLatin1String("lock")) {
             state = state.value(QStringLiteral("state")).toObject();
             m_awaitingState = false;
+        } else if (!state.contains(QStringLiteral("hidden"))) {
+            emit controlMessage(state);
+            continue;
         } else if (m_awaitingState) {
             continue;
         }

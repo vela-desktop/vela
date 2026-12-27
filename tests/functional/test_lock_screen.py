@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""vela-lock itself, not the stand-in locker: editing the password.
+"""Password editing and recovery in vela-lock itself.
 
 No test may send Enter: the password would go to the real PAM. What is typed
 is read from the screen, a dot per character."""
@@ -29,6 +29,43 @@ ACCENT = (91, 140, 255)
 DELAY_MS, INTERVAL_MS = 600, 40
 PASSWORD = "abcdefghijklmnopqrst"
 HOLD_MS = DELAY_MS + 8 * INTERVAL_MS
+
+
+@unittest.skipUnless(os.path.exists(VELA_LOCK), "vela-lock is not built")
+class Recovery(unittest.TestCase):
+    def test_wait_message_stays_on_all_outputs(self):
+        # Emulate the recovery launch without suspending the machine.
+        launcher = f"export VELA_LOCK_RECOVERY=1; exec {shlex.quote(VELA_LOCK)}"
+        with Session(env={"VELA_LOCK": launcher}) as vela:
+            def waiting(output):
+                image = vela.pixels(output)
+                # Look for the explanation below the title and no field underline.
+                return image.at(960, 592) != ACCENT and any(
+                    min(image.at(x, y)) > 200 for y in range(610, 658, 2) for x in range(800, 1120, 2))
+
+            vela.command("lock")
+            vela.wait_for(lambda s: s["locked"], timeout=10, what="locked")
+            vela.wait_for(lambda _: waiting(0), read_state=False, what="recovery message")
+            vela.command("test-output add 1920x1080")
+            vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
+            vela.wait_for(lambda _: waiting(1), read_state=False, what="recovery on the second output")
+
+            def caps_display(_):
+                image = vela.pixels()
+                return any(min(image.at(x, y)) > 210 for y in range(995, 1018, 2) for x in range(880, 1040, 2))
+
+            with vela.input_session() as send:
+                # Wait for the locker to draw the Caps Lock indicator after
+                # handling the preceding input, even on a slow machine.
+                send("key", "Escape", "move", 200, 400, "click", "move", 2200, 400,
+                     "click", "right", "type", "abc", "key", "Caps_Lock")
+                vela.wait_for(caps_display, read_state=False, what="Caps Lock indicator")
+                self.assertTrue(waiting(0))
+                self.assertTrue(waiting(1))
+            vela.command("test-output remove HEADLESS-1")
+            vela.wait_for(lambda s: len(s["outputs"]) == 1, what="the first output gone")
+            self.assertTrue(waiting(0))
+            self.assertTrue(vela.state()["locked"])
 
 
 @unittest.skipUnless(os.path.exists(VELA_LOCK), "vela-lock is not built")

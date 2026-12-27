@@ -366,6 +366,15 @@ struct LockSession {
         return nullptr;
     }
 
+    // The recovery locker only displays the wait message. The compositor
+    // replaces it with a fresh locker once the session can accept input.
+    bool acceptsInput() const { return mode == Mode::Clock || mode == Mode::Login; }
+
+    Mode modeFor(const Screen& screen) const
+    {
+        return mode == Mode::Recovery || active == &screen ? mode : Mode::Clock;
+    }
+
     void activity()
     {
         if (mode == Mode::Login) {
@@ -391,7 +400,7 @@ struct LockSession {
 
     void showLogin(Screen* screen, bool fromTouch = false)
     {
-        if (!screen || mode == Mode::Checking) {
+        if (!screen || !acceptsInput()) {
             return;
         }
         if (mode == Mode::Clock || active != screen) {
@@ -457,7 +466,7 @@ const wl_callback_listener frameListener { frameDone };
 Scene LockSession::sceneFor(Screen& screen) const
 {
     Scene scene;
-    scene.mode = active == &screen ? mode : Mode::Clock;
+    scene.mode = modeFor(screen);
     scene.now = QDateTime::currentDateTime();
     scene.timeFormat = timeFormat;
     scene.dateFormat = dateFormat;
@@ -577,7 +586,7 @@ void LockSession::draw(Screen& screen, bool edit)
 
 void LockSession::scheduleMinute()
 {
-    if (!screens.empty() && (mode == Mode::Clock || screens.size() > 1)) {
+    if (std::ranges::any_of(screens, [this](const auto& screen) { return modeFor(*screen) == Mode::Clock; })) {
         minute.start(60000 - int(QDateTime::currentMSecsSinceEpoch() % 60000));
     } else {
         minute.stop();
@@ -710,15 +719,12 @@ void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t 
         session->stopRepeat();
     }
     auto* keys = session->physical.state();
-    if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !keys) {
+    if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !keys || !session->acceptsInput()) {
         return;
     }
     session->activity();
     const xkb_keycode_t code = key + 8;
     const xkb_keysym_t sym = xkb_state_key_get_one_sym(keys, code);
-    if (session->mode == Mode::Checking) {
-        return;
-    }
     if (session->automaticPanel) {
         session->automaticPanel = session->panelVisible = false;
         session->panel.reset();
@@ -810,7 +816,7 @@ const wl_keyboard_listener keyboardListener { onKeymap, onEnter, onLeave, onKey,
 // press on a different output only moves the form, never submits it.
 void LockSession::activate(Screen& screen, QPointF pos, bool fromTouch)
 {
-    if (mode == Mode::Checking) {
+    if (!acceptsInput()) {
         return;
     }
     activity();
@@ -901,7 +907,7 @@ void touchDown(void* data, wl_touch*, uint32_t, uint32_t, wl_surface* surface, i
 {
     auto* session = static_cast<LockSession*>(data);
     session->activity();
-    if (!session->touched && session->mode != Mode::Checking) {
+    if (!session->touched && session->acceptsInput()) {
         session->touched = session->find(surface);
         session->touchId = id;
         session->touchOrigin = position(x, y);
@@ -1111,6 +1117,9 @@ int main(int argc, char* argv[])
     vela::language::install(QStringLiteral("vela-lock")); // draws every frame: nothing to retranslate
 
     LockSession session;
+    if (qEnvironmentVariableIsSet("VELA_LOCK_RECOVERY")) {
+        session.mode = Mode::Recovery;
+    }
     session.app = &app;
     const QSettings settings(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
     session.timeFormat = vela::clock::timeFormat(vela::clock::hour24(settings));
@@ -1135,16 +1144,17 @@ int main(int argc, char* argv[])
 
     session.loader.changed = [&session](const vela::lock::Artwork& art) {
         for (auto& screen : session.screens) {
-            if (screen->art.get() == &art
-                && (art.blurred.isNull() || (session.mode != Mode::Clock && session.active == screen.get()))) {
+            if (screen->art.get() == &art && (art.blurred.isNull() || session.modeFor(*screen) != Mode::Clock)) {
                 session.draw(*screen);
             }
         }
     };
     session.loader.avatarReady = [&session](const QImage& image) {
         session.avatar = image;
-        if (session.mode != Mode::Clock && session.active) {
-            session.draw(*session.active);
+        for (auto& screen : session.screens) {
+            if (session.modeFor(*screen) != Mode::Clock) {
+                session.draw(*screen);
+            }
         }
     };
 
@@ -1168,7 +1178,7 @@ int main(int argc, char* argv[])
     QObject::connect(&session.capsHold, &QTimer::timeout, &app, [&session] { session.redrawAll(); });
     QObject::connect(&session.minute, &QTimer::timeout, &app, [&session] {
         for (auto& screen : session.screens) {
-            if (session.mode == Mode::Clock || screen.get() != session.active) {
+            if (session.modeFor(*screen) == Mode::Clock) {
                 session.draw(*screen);
             }
         }

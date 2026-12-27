@@ -10,6 +10,7 @@
 #include "appmodel.h"
 #include "../../common/filetransferrequest.h"
 #include "fileops.h"
+#include "../../common/tests/fakeinhibitors.h"
 #include "systemactions.h"
 #include "../src/transferlocks.h"
 
@@ -1111,6 +1112,41 @@ private slots:
         QCOMPARE(fault.gate->arrivals.load(), 4);
         QVERIFY(busy);
         QVERIFY(prompted);
+    }
+
+    // The computer doesn't suspend by itself during a job, nor stays awake
+    // after it, canceled or not.
+    void keepsAwakeWhileWorking()
+    {
+        if (!qEnvironmentVariableIsSet("VELA_TEST_PRIVATE_BUS")) {
+            QSKIP("needs a private bus");
+        }
+        FakeInhibitors logind;
+        QVERIFY(logind.start());
+        write(path("a/file"), "new");
+        write(path("b/file"), "old");
+        fault.gate = std::make_unique<SyncGate>();
+        m_policy = QStringLiteral("replace");
+        m_ops->drop({ QUrl::fromLocalFile(path("a/file")).toString() }, path("b"), 1);
+        QVERIFY(QTest::qWaitFor([&] { return fault.gate->waiting.tryAcquire(); }, 5000));
+        QTRY_COMPARE(logind.held(), 1);
+        QCOMPARE(logind.requests.constFirst().constFirst(), QStringLiteral("idle"));
+        QVERIFY(!logind.requests.constFirst().join(u' ').contains(m_dir->path()));
+        fault.gate->resume.release(4);
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QTRY_COMPARE(logind.held(), 0);
+        QCOMPARE(read(path("b/file")), "new");
+
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            return;
+        }
+        const QString archive = path("waiting.tar");
+        QCOMPARE(::mkfifo(QFile::encodeName(archive).constData(), 0600), 0);
+        m_ops->extractAll(archive);
+        QTRY_COMPARE(logind.held(), 1);
+        m_ops->cancelJob(m_ops->jobs().constLast().toMap().value(QStringLiteral("id")).toInt());
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QTRY_COMPARE(logind.held(), 0);
     }
 
     void copyNewFile()
@@ -3312,6 +3348,10 @@ private slots:
 int main(int argc, char* argv[])
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
+    // Never the computer's logind: only the fake one, if there is a bus for it.
+    qputenv("DBUS_SYSTEM_BUS_ADDRESS",
+        qEnvironmentVariableIsSet("VELA_TEST_PRIVATE_BUS") ? qgetenv("DBUS_SESSION_BUS_ADDRESS")
+                                                           : QByteArray("unix:path=/nonexistent"));
     QGuiApplication app(argc, argv);
     if (argc == 3 && QByteArray(argv[1]) == "--transfer-lock-child") {
         vela::files::DeviceLocks lock;

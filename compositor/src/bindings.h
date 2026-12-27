@@ -13,16 +13,17 @@
 
 #include "shortcuts.h"
 
+struct vela_keyboard;
 struct vela_server;
 struct vela_view;
 
 // A pressed key (common/shortcuts/shortcuts.h), matched against Vela's
 // shortcut table: true if it was a shortcut (and must not reach the app).
-// *repeats: it repeats while held (volume up and down).
-bool vela_bindings_handle(struct vela_server *server, const struct vela_press *press, bool *repeats);
+// *repeats: it repeats while held (volume and brightness).
+bool vela_bindings_handle(struct vela_keyboard *keyboard, const struct vela_press *press, bool *repeats);
 // High-priority shortcuts (VT switch, media keys, Win+L) that remain active
 // even during keyboard Move/Size.
-bool vela_bindings_handle_priority(struct vela_server *server, const struct vela_press *press, bool *repeats);
+bool vela_bindings_handle_priority(struct vela_keyboard *keyboard, const struct vela_press *press, bool *repeats);
 
 // The window menu (docs/renderer.md §14.8), drawn by the shell at (lx, ly) in
 // the layout. keyboard: opened from the keyboard (Alt+Space).

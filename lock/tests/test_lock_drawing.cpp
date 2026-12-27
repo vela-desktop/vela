@@ -265,6 +265,38 @@ void testCapsLock()
     check(!anyPixel(paint(defaultLook(), clock), QRect(0, 0, 800, 600), caution, 40), "not on the clock");
 }
 
+// After a resume the lock waits for the system: text, and no field that would
+// ask for a password it can't take yet.
+void testRecoveryHasNoField()
+{
+    for (const Look& look : { defaultLook(), expressiveLook() }) {
+        Scene scene = loginScene(5);
+        scene.mode = Mode::Recovery;
+        scene.loginProgress = 0;
+        scene.keyboardAvailable = true;
+        scene.mediaControls = true;
+        scene.capsLock = true;
+        scene.layout = QStringLiteral("US");
+        for (const QSize size : { QSize(800, 600), QSize(240, 160) }) {
+            check(fieldRect(size, look, scene).isEmpty() && keyboardButtonRect(size, look, scene).isEmpty()
+                    && submitRect(size, look, scene).isEmpty() && mediaRect(size, look, scene).isEmpty(),
+                "recovery has no input targets");
+            const auto g = loginGeometry(size, look, scene);
+            const QRect title(0, int(g.field.top()), size.width(), int(g.field.height()));
+            for (const QColor& background : { wallpaperBlurred, QColor(Qt::white) }) {
+                const QImage image = paint(look, scene, size, 120, background);
+                const QColor ink = background == Qt::white ? Qt::black : Qt::white;
+                check(anyPixel(image, title, ink, 60), "recovery title visible");
+                check(anyPixel(image, g.feedback.toAlignedRect(), ink, 60), "recovery explanation visible");
+                // Both the default field's accent line and the expressive
+                // pill would cover the wallpaper below the title.
+                check(near(at(image, g.field.center().x(), g.field.bottom() - 1), dimmed(background, 110)),
+                    "recovery replaces the password field");
+            }
+        }
+    }
+}
+
 // The Caps Lock display (docs/keyboard.md §8.3): a pill at the bottom in
 // the middle, in every mode, the arrow filled when Caps Lock is on.
 void testCapsDisplay()
@@ -647,6 +679,7 @@ int main(int argc, char** argv)
     testSelection();
     testMessage();
     testCapsLock();
+    testRecoveryHasNoField();
     testCapsDisplay();
     testClock();
     testNarrowOutput();

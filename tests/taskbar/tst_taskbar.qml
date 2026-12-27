@@ -39,6 +39,8 @@ Item {
             Transfers.jobs = []
             Sharing.active = false
             Audio.microphoneUsers = []
+            Status.batteryPresent = false
+            Status.powerProfile = "balanced"
             Notifications.history.count = 0
             Shell.superHintsHidden()
             Styles.taskbar.floating = false
@@ -89,7 +91,7 @@ Item {
         }
         function separated(b) {
             const clip = child(b, "taskbarButtonClip")
-            const controls = ["taskbarClock", "taskbarTray", "transferIndicator", "screenSharing", "systemIcons", "caffeine", "microphone"]
+            const controls = ["taskbarClock", "taskbarTray", "transferIndicator", "screenSharing", "systemIcons", "battery", "caffeine", "microphone"]
             let left = b.width
             for (const name of controls) {
                 const item = child(b, name)
@@ -225,6 +227,46 @@ Item {
             compare(lines.indexOf(data.meridiem) > 0, data.meridiem !== "", JSON.stringify(lines))
         }
 
+        // The battery sits between the system icons and the clock on every
+        // edge and style, and takes no room without one.
+        function test_battery_button_data() {
+            return layouts().concat([{ tag: "top", position: "top" }, { tag: "side left", position: "left" },
+                                     { tag: "side right", position: "right" }])
+        }
+        function test_battery_button(data) {
+            configure(data)
+            Styles.taskbar.position = data.position || "bottom"
+            const vertical = Styles.taskbar.vertical
+            const b = createTemporaryObject(barComponent, null, { width: vertical ? 56 : 1200, height: vertical ? 700 : 48, primary: true })
+            verify(b)
+            tryVerify(() => b.visible)
+            tryCompare(b.contentItem, "width", b.width)
+            tryCompare(b.contentItem, "height", b.height)
+            Shell.primaryScreen = b.screenName
+            const battery = child(b, "battery"), icons = child(b, "systemIcons"), clock = child(b, "taskbarClock")
+            const start = item => item.mapToItem(b.contentItem, 0, 0)[vertical ? "y" : "x"]
+            const size = item => vertical ? item.height : item.width
+            const reserved = () => vertical ? b.fixedTrayHeight : b.fixedTrayWidth
+            verify(!battery.visible)
+            compare(size(battery), 0)
+            tryVerify(() => Math.abs(start(icons) + size(icons) + 2 - start(clock)) < 1)
+            const before = reserved()
+            Status.batteryPresent = true
+            tryVerify(() => battery.visible)
+            compare(size(battery), 32)
+            compare(reserved(), before + 32)
+            tryVerify(() => Math.abs(start(icons) + size(icons) - start(battery)) < 1)
+            tryVerify(() => Math.abs(start(battery) + 34 - start(clock)) < 1)
+            for (const button of [Qt.LeftButton, Qt.RightButton]) {
+                Menus.entries = []
+                mouseClick(battery, battery.width / 2, battery.height / 2, button)
+                compare(Menus.entries[0].header, "On battery · 80%")
+                compare(Menus.entries.filter(e => e.radio).map(e => e.checked), [false, true, false])
+            }
+            Menus.entries.find(e => e.radio && !e.checked).action()
+            compare(Status.powerProfile, "power-saver")
+        }
+
         function test_crowded_layout_data() { return layouts() }
         function test_crowded_layout(data) {
             configure(data)
@@ -233,6 +275,7 @@ Item {
             addTray(3)
             Transfers.jobs = [{ finished: false, total: 100, done: 40 }]
             Transfers.activeCount = 1
+            Status.batteryPresent = true
             const b = bar(900)
             const apps = child(b, "taskbarApps")
             tryVerify(() => apps.overflowing)

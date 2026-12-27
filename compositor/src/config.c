@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "config.h"
+#include "../../common/configlock.h"
 #include "alloc/alloc.h"
 
 #include "legacy_names.h"
@@ -320,9 +321,12 @@ bool vela_config_write_checked(const char *key, const char *value)
         return false;
     }
 
+    int lock = vela_config_lock_directory(dir);
+    if (lock < 0) return false;
     struct lines lines = { 0 };
     if (!read_lines(path, &lines, NULL)) {
         lines_free(&lines);
+        close(lock);
         return false; // never replace a file we could not read
     }
     char *wanted = vela_asprintf("%s=%s", key, value);
@@ -353,6 +357,7 @@ bool vela_config_write_checked(const char *key, const char *value)
     free(wanted);
     bool ok = write_lines(path, &lines);
     lines_free(&lines);
+    close(lock);
     return ok;
 }
 
@@ -363,14 +368,17 @@ void vela_config_write(const char *key, const char *value)
 
 void vela_config_migrate(void)
 {
-    char path[PATH_MAX];
-    if (!vela_config_path("vela.conf", path, sizeof(path))) {
+    char path[PATH_MAX], dir[PATH_MAX];
+    if (!vela_config_path("vela.conf", path, sizeof(path)) || !vela_config_path(NULL, dir, sizeof(dir))) {
         return;
     }
+    int lock = vela_config_lock_directory(dir);
+    if (lock < 0) return;
     struct lines lines = { 0 };
     bool changed = false;
     if (read_lines(path, &lines, &changed) && changed) {
         write_lines(path, &lines);
     }
     lines_free(&lines);
+    close(lock);
 }

@@ -492,7 +492,6 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
     bool pressed = event->state == WL_POINTER_BUTTON_STATE_PRESSED;
     input->super_tap = false;
     vela_input_hide_super_hints(input);
-    vela_lock_note_activity(server->lock);
     // Locked: the click gives the keyboard to the lock screen under the mouse
     // (with several outputs) and reaches only it.
     if (server->locked) {

@@ -67,6 +67,7 @@ public slots:
                  std::pair { "Shell", "FakeShell.qml" },
                  std::pair { "BluetoothPrompts", "FakeBluetoothPrompts.qml" },
                  std::pair { "Sound", "FakeSound.qml" },
+                 std::pair { "Brightness", "FakeBrightness.qml" },
              }) {
             QQmlComponent component(engine, QUrl::fromLocalFile(QStringLiteral(QUICK_TEST_SOURCE_DIR "/") + QLatin1String(file)));
             QObject* fake = component.create();

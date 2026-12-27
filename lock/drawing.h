@@ -28,7 +28,7 @@
 
 namespace vela::lock {
 
-enum class Mode { Clock, Login, Checking };
+enum class Mode { Clock, Login, Checking, Recovery };
 
 // What the lock shows besides the look.
 struct Scene {
@@ -456,22 +456,34 @@ inline double paintFeedback(QPainter& p, const LoginGeometry& g, const Scene& sc
 {
     const bool warn = scene.capsLock && scene.mode == Mode::Login;
     QFont font = QGuiApplication::font();
-    font.setPixelSize(15);
     font.setWeight(QFont::Normal);
     const QRectF& area = g.feedback;
+    const bool recovery = scene.mode == Mode::Recovery;
+    QString message = scene.message;
+    if (recovery) {
+        // Use the full message width, even on a narrow output. There is
+        // no field or keyboard button while the system cannot take input.
+        const QString title = QCoreApplication::translate("Lock", "Waiting for the system…");
+        fitFont(font, title, area.width(), 15);
+        p.setFont(font);
+        p.setPen(dark ? Qt::black : Qt::white);
+        p.drawText(QRectF(area.left(), g.field.top(), area.width(), g.field.height()), Qt::AlignCenter, title);
+        message = QCoreApplication::translate("Lock", "You can enter your password in a moment.");
+    }
+    font.setPixelSize(15);
     const bool wrap = area.height() > 48;
     const double line = area.height() / (wrap ? 3 : 2);
     double y = area.top();
-    if (!scene.message.isEmpty()) {
-        const double height = line * (wrap ? 2 : 1);
+    if (!message.isEmpty()) {
+        const double height = recovery ? area.height() : line * (wrap ? 2 : 1);
         const QRectF box(area.left(), y, area.width(), height);
         const int flags = Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap;
-        while (font.pixelSize() > 11 && QFontMetricsF(font).boundingRect(box, flags, scene.message).height() > height) {
+        while (font.pixelSize() > 11 && QFontMetricsF(font).boundingRect(box, flags, message).height() > height) {
             font.setPixelSize(font.pixelSize() - 1);
         }
         p.setFont(font);
         p.setPen(dark ? QColor(Qt::black) : QColor(255, 255, 255, 220));
-        p.drawText(box, flags, scene.message);
+        p.drawText(box, flags, message);
         y += height;
     }
     if (warn) {
@@ -555,7 +567,9 @@ inline void paint(QImage& image, const QImage& background, const QImage& blurred
         if (damage.isEmpty() || damage.intersects(g.avatar.united(g.name))) {
             paintIdentity(p, g, look, scene, dark);
         }
-        paintField(p, g, look, scene, dark);
+        if (scene.mode != Mode::Recovery) {
+            paintField(p, g, look, scene, dark);
+        }
         clearOf = paintFeedback(p, g, scene, dark);
         showBattery = g.field.top() >= 50 && (g.name.isEmpty() || g.name.top() >= 50)
             && (g.avatar.isEmpty() || g.avatar.top() >= 50 || g.avatar.right() <= logical.width() - 224);
