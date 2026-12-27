@@ -279,8 +279,9 @@ struct vela_server {
 struct vela_server *vela_server_create(bool *unsupported_gpu, bool *device_lost);
 
 // Opens the Wayland socket, starts the backend and launches `startup_command`
-// (the shell, relaunched when it fails; NULL or empty: nothing).
-bool vela_server_start(struct vela_server *server, const char *startup_command);
+// (the shell, relaunched when it fails; NULL or empty: nothing). Returns
+// zero on success or the exit status to report to the supervisor.
+int vela_server_start(struct vela_server *server, const char *startup_command);
 
 // The event loop, until exit.
 void vela_server_run(struct vela_server *server);

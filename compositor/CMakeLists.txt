@@ -811,6 +811,14 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME compositor.lock-launcher COMMAND vela-lock-launcher-test)
     set_tests_properties(compositor.lock-launcher PROPERTIES TIMEOUT 15)
 
+    # Headless sessions skip the real login environment setup in server.c.
+    add_executable(vela-session-environment-test tests/session_environment_test.c)
+    target_link_options(vela-session-environment-test PRIVATE -Wl,--wrap=vela_session_hook_path)
+    target_compile_options(vela-session-environment-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(vela-session-environment-test PRIVATE vela-compositor-test-core vela-pure)
+    set_target_properties(vela-session-environment-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    add_test(NAME compositor.session-environment COMMAND vela-session-environment-test)
+
     # The compositor's children on a real event loop, no GPU: an exit reaches
     # its callback, and a child that can't be watched is reaped.
     add_executable(vela-process-test tests/process_test.c src/process.c)

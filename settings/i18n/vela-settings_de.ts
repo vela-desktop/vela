@@ -4524,6 +4524,34 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Zwischenablageverlauf (Win+V), löschen</translation>
     </message>
     <message>
+        <source>Vela Secrets (prototype)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not open Vela Secrets. Check that the prototype is installed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Another password manager or session is active. Vela Secrets needs its own oo7 service.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela could not verify oo7 at sign-in. Check the session log.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Manage passwords stored by apps with oo7.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open Vela Secrets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Password manager (temporary)</source>
         <translation>Passwortmanager (vorübergehend)</translation>
     </message>

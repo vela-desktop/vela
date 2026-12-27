@@ -7,6 +7,8 @@ import Vela.Updates
 
 Page {
     CardGroup {
+        id: systemCards
+        readonly property var preferences: Prefs
         LinkCard {
             icon: "video-display"
             title: qsTr("Display")
@@ -38,25 +40,48 @@ Page {
             onClicked: root.navigate("clipboard")
         }
         Card {
+            id: secretsCard
+            objectName: "velaSecrets"
+            visible: systemCards.preferences.secretsPrototype
+            icon: visible ? "dialog-password" : ""
+            title: qsTr("Vela Secrets (prototype)")
+            property bool launchFailed: false
+            readonly property string status: visible ? systemCards.preferences.credentialStatus : ""
+            description: launchFailed
+                ? qsTr("Could not open Vela Secrets. Check that the prototype is installed.")
+                : status === "conflict"
+                ? qsTr("Another password manager or session is active. Vela Secrets needs its own oo7 service.")
+                : status !== "ok"
+                ? qsTr("Vela could not verify oo7 at sign-in. Check the session log.")
+                : qsTr("Manage passwords stored by apps with oo7.")
+            trailing: Button {
+                objectName: "openSecrets"
+                text: qsTr("Open")
+                Accessible.name: qsTr("Open Vela Secrets")
+                onClicked: secretsCard.launchFailed = !systemCards.preferences.openSecrets()
+            }
+        }
+        Card {
             id: credentialsCard
             objectName: "temporaryCredentials"
+            visible: !systemCards.preferences.secretsPrototype
             icon: "dialog-password"
             title: qsTr("Password manager (temporary)")
             // Without a saved choice the session picks the only installed
             // provider family, or (with both) one provisionally. Each value
             // is read from Prefs once.
-            readonly property bool configured: Prefs.secretBackendConfigured
-            readonly property bool choiceNeeded: Prefs.secretBackendChoiceNeeded
-            readonly property bool noneInstalled: !Prefs.anySecretBackendInstalled
+            readonly property bool configured: systemCards.preferences.secretBackendConfigured
+            readonly property bool choiceNeeded: systemCards.preferences.secretBackendChoiceNeeded
+            readonly property bool noneInstalled: !systemCards.preferences.anySecretBackendInstalled
             readonly property bool automatic: !configured && !choiceNeeded
-            readonly property string selected: Prefs.secretBackend
-            readonly property string active: Prefs.activeSecretBackend
-            readonly property string status: Prefs.credentialStatus
+            readonly property string selected: systemCards.preferences.secretBackend
+            readonly property string active: systemCards.preferences.activeSecretBackend
+            readonly property string status: visible ? systemCards.preferences.credentialStatus : ""
             description: noneInstalled
                 ? qsTr("No supported password manager is installed. Install KWallet, GNOME Keyring or oo7, then sign out and back in.")
                 : choiceNeeded
                 ? qsTr("Both KWallet and GNOME's password manager are installed. Until you choose, Vela uses one provisionally and leaves the other running, so apps may save passwords in different places. No passwords are transferred; the choice applies from the next login.")
-                : configured && !Prefs.secretBackendInstalled
+                : configured && !systemCards.preferences.secretBackendInstalled
                 ? qsTr("The selected password manager is not installed. Install it or choose the other provider, then sign out and back in.")
                 : configured && selected !== active
                 ? qsTr("This password manager will be used after signing out and back in. The running session still uses the previous choice.")
@@ -76,7 +101,7 @@ Page {
                     : credentialsCard.automatic && !credentialsCard.noneInstalled ? (credentialsCard.active === "gnome" ? 1 : 0)
                     : -1
                 Accessible.name: qsTr("Select password manager")
-                onChosen: index => Prefs.secretBackend = ["kwallet", "gnome"][index]
+                onChosen: index => systemCards.preferences.secretBackend = ["kwallet", "gnome"][index]
             }
         }
         LinkCard {

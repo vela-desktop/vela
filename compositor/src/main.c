@@ -145,11 +145,17 @@ int main(int argc, char *argv[])
     if (unsupported_gpu) {
         return VELA_EXIT_UNSUPPORTED_GPU;
     }
-    if (server) {
-        server->lock_state = lock_state;
-    }
-    if (!server || !vela_server_start(server, startup)) {
+    if (!server) {
         return 1;
+    }
+    server->lock_state = lock_state;
+    int startup_status = vela_server_start(server, startup);
+    if (startup_status != 0) {
+        if (startup_status == VELA_EXIT_SECRETS_UNAVAILABLE) {
+            // The backend was started. Release it and undo the login hook.
+            vela_server_destroy(server);
+        }
+        return startup_status;
     }
     vela_server_run(server);
     bool device_lost = vela_vulkan_device_lost(server->vulkan);

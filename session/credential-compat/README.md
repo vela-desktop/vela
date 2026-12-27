@@ -3,6 +3,12 @@
 **Delete this shim when Vela Secrets is ready.** It is not a password-provider
 framework: it never opens, reads, deletes, migrates, or copies credential files.
 
+This page describes the regular Vela login. The opt-in
+[Vela Secrets prototype](../../docs/secrets.md) uses `start-secrets` for
+its own session only. It shares the login lock and ownership checks, skips
+the compatibility selection and starts neither compatibility unit. Keep
+those checks if removing the temporary selection code.
+
 ## Choice and first login
 
 - `secret-backend=kwallet` exports `XDG_CURRENT_DESKTOP=Vela:KDE` and

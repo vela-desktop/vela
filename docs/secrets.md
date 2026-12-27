@@ -1,0 +1,162 @@
+# Vela Secrets
+
+> **Status:** Accepted. **Checked:** 27 December 2026, `016ab161`.
+>
+> **Remaining:** This 0.3 development prototype is for a disposable VM.
+> [Limits](#limits) cover sign-in, application compatibility and recovery.
+
+The test login lets applications share one oo7 Secret Service while the user
+manages credentials in Qt Quick. It leaves the
+[regular login's choice](../session/credential-compat/README.md) in place.
+Keeping the two sessions separate lets a tester return to Vela without
+changing a saved preference or converting the original archives.
+
+## Try it in a VM
+
+Take a snapshot and use a throwaway account, synthetic archives and a fresh
+browser profile. A browser can generate a different encryption key if opened
+before its credential is available. Do not use a real profile for this test.
+
+1. Follow [development](development.md) for the desktop dependencies. Add
+   libsecret 0.21 or later with headers, the packaged oo7 daemon, a GCR
+   system prompter, systemd user services and `/usr/bin/dbus-daemon`.
+   The Fedora 45 test used `libsecret-devel`, `oo7-daemon`, `gcr3` and
+   `dbus-daemon`. Set `VELA_OO7_DAEMON` to the absolute daemon path if it
+   differs from `/usr/libexec/oo7-daemon`.
+
+   ```sh
+   cmake -S . -B build-secrets -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+       -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela \
+       -DVELA_BUILD_SECRETS=ON
+   cmake --build build-secrets
+   ```
+
+2. Install this build **inside the disposable guest only** using the
+   [development instructions](development.md). Start a fresh login with
+   no other graphical session or Secret Service owner for the test user.
+   Choose **Vela Secrets (prototype)** in the display manager.
+3. Open **Settings → System → Vela Secrets (prototype) → Open**. Choose
+   **Unlock**. On first use, choose a new nonempty test password in oo7's
+   prompt. Use it again after signing out. Vela passes no login password.
+4. Close apps that might write credentials. Choose **Import**, select one
+   archive and enter its own password. Leave it empty only for an unprotected
+   GNOME keyring. Import before launching the test browser. Review the
+   separate totals for copied, skipped and failed items. Repeat for another
+   archive if needed.
+5. Search by label, service or account. Add a password, change a manually
+   added password, lock the collection or delete a copy after confirmation.
+   Existing secret values stay out of the list and details. Removing an
+   app's key can make its encrypted data unreadable.
+
+Sign out and choose **Vela** to return to the ordinary desktop. This leaves
+the test store in place. Restore the VM snapshot to discard all test data.
+The default build has `VELA_BUILD_SECRETS=OFF` and installs no extra login,
+manager or service.
+
+## Ownership and storage
+
+The dedicated launcher ignores `secret-backend` and selects the Secret
+Service client path with `XDG_CURRENT_DESKTOP=Vela:GNOME`. The login hook
+checks for conflicting sessions and services before starting
+`vela-secrets.service`. It waits for the bus name and checks the owner's
+PID against the user unit and executable before starting desktop clients.
+A failure returns to login. A supervised compositor restart checks ownership
+again. Logout stops the service belonging to this login and display. If a
+stop failed, the next launcher must retire that private service before the
+regular selector can mistake it for the distribution's oo7. It refuses to
+do this while another graphical session may still need the service.
+
+The unit uses a separate data home under `$XDG_STATE_HOME/vela/secrets`
+(normally `~/.local/state/vela/secrets`) and a private PAM socket. This
+keeps [oo7's automatic discovery](https://github.com/linux-credentials/oo7/blob/0.7.3/server/src/service/discovery.rs)
+away from the regular archives. The service starts locked. Its login
+collection must be the persistent default.
+
+The manager uses a short-lived worker per operation. This keeps I/O off the
+UI thread and lets [libsecret](https://gnome.pages.gitlab.gnome.org/libsecret/class.Service.html)
+address a specific D-Bus owner. A changed owner invalidates the displayed
+records. A per-user lock serializes Vela writers. Values travel by pipe to
+the worker and over an encrypted Secret Service session to the destination.
+Vela never puts passwords in command arguments or environment variables.
+
+## What import copies
+
+The sources are regular, user-owned files of up to 32 MiB each under
+`$XDG_DATA_HOME` (normally `~/.local/share`). Selection binds the file
+identities and modification checks to one import. Links and changed files
+are rejected. The worker gives a second oo7 process a temporary copy in a
+private directory on runtime tmpfs. Its two-client bus has no service
+activation. The worker reads that copy over a plain session on this private
+bus. Migration stamps and rewrites stay with the copy. Normal completion and
+cancellation remove it.
+
+| Source | Supported data |
+|---|---|
+| `keyrings/*.keyring` | Legacy GNOME Keyring files supported by oo7, including unprotected files. Keep the application attributes. |
+| `kwalletd/*.kwl` | Password-protected classic KWallet files. Use the matching `.salt` and `_attributes.json` when present. Restore Secret Service attributes and binary data. Recognize Chrome, Chromium and Brave Safe Storage by both folder and key. |
+
+Matching uses lookup attributes, including browser application names and
+CLI service/username pairs. Creation never requests replacement. Ambiguous
+matches are skipped, and entries without a usable identity or value count
+as failures. An interruption can leave earlier copies in place. Refresh
+and retry. The manager refuses ambiguous changes and deletions.
+
+Totals cover entries exposed by [oo7's converter](https://github.com/linux-credentials/oo7/blob/0.7.3/server/src/migration.rs).
+It can omit unsupported wallet entries and normalize custom MIME types to
+text or binary. Check the applications you care about before discarding a
+test environment.
+
+## Verification
+
+```sh
+ctest --test-dir build-secrets --output-on-failure \
+    -R '^(session\.|compositor\.session-environment|settings-preferences|settings-controls|secrets-|vela-secrets-qt-imports)'
+cmake --build build-secrets --target vela-secrets_qmllint
+python3 secrets/tests/oo7_smoke.py build-secrets/secrets/vela-secrets
+```
+
+The last command needs Python 3.11+, dbus-python, PyGObject, `secret-tool`
+and the configured oo7 binary. Pass `--daemon PATH` for a nonstandard
+installation. It starts an isolated test bus, simulates the systemd identity
+queries and uses a real oo7 store in tmpfs. It exercises ownership changes,
+duplicate handling, interrupted input, writer contention, persistence,
+ambiguous deletion, locking and repeat imports.
+
+For a session test record the source checksums and create synthetic browser
+and CLI entries with the original providers before signing out. Verify the
+session's bus owner against `systemctl --user show -p MainPID vela-secrets`.
+After import, check a CLI lookup without printing the value, launch a
+disconnected Chromium test profile, reimport and verify the checksums.
+Repeat after a compositor restart and after logout. Try a conflicting
+owner and check that it survives the refused login. Compare the session
+hook duration in the compositor log and the service's memory use on the
+same VM and build for both logins.
+
+The Fedora 45 prototype run used oo7 0.7.3, a virtual seat, the installed
+session entry and a real systemd user manager. It exercised classic KWallet,
+protected and unprotected GNOME keyrings, Chromium, `secret-tool`, restart
+and conflict handling. SDDM and Plasma Login both listed the two Vela
+sessions in test mode. On one synthetic account, signing in to ordinary
+Vela before and after the prototype kept KWallet as the saved and active
+provider. The tests did not authenticate through a display manager.
+The nested container needed exceptions for two
+kernel namespace protections and GCR icon loading. The daemon was also
+checked separately with the full unit protections on an isolated guest bus.
+
+## Limits
+
+- There is no PAM integration, KWallet native API emulation, GPG wallet
+  support, browser profile conversion or synchronization. The target is
+  applications using `org.freedesktop.secrets`. Browser-specific mappings
+  beyond Chromium still need end-to-end testing.
+- The dedicated launcher requires an actual seat session. The prototype
+  refuses an existing Secret Service owner or a native KWallet bus owner,
+  including a provider started by the display manager or PAM.
+  It does not change distribution activation rules. If the service dies,
+  close clients and sign out. Other apps can trigger distribution activation.
+- In oo7 0.7.3, dismissing the GCR unlock prompt can leave a subsequent
+  request pending. Close the prompt and sign out and back in if retry fails.
+- The Secret Service API has no transaction covering another application's
+  concurrent writes. Only import while other writers are closed. Runtime
+  copies can survive an abrupt loss of both manager and worker until the
+  runtime directory is removed. Qt and library buffers can retain input.

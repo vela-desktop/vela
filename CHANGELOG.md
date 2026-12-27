@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Test builds can offer a separate **Vela Secrets (prototype)** login for
+  managing app credentials with oo7 and importing copies from KWallet
+  and GNOME Keyring. It is off by default and intended for disposable VMs.
 - In **System → Power & battery**, set separate screen-off and suspend
   times on battery and when plugged in. Automatic suspend stays off until
   you choose a time or accept the laptop defaults. File transfers, updates

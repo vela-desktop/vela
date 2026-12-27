@@ -23,10 +23,10 @@ static inline bool vela_session_should_stop(bool has_session, bool supervised, b
 void vela_session_set_environment(void);
 struct vela_cursor_config;
 
-// "start" or "stop": waits for vela-session-env to finish. With `cursor`,
-// the hook exports that pointer (XCURSOR_THEME, XCURSOR_SIZE) for the apps
-// systemd and D-Bus start; the compositor's own environment keeps the
-// session's.
-void vela_session_run_hook(const char *action, const struct vela_cursor_config *cursor);
+// Wait for vela-session-env to finish. The hook exports the cursor for
+// applications started by systemd and D-Bus. A dedicated Secrets login
+// cannot proceed without a session and a successful hook.
+bool vela_session_start(bool has_session, bool supervised, const struct vela_cursor_config *cursor);
+void vela_session_stop(void);
 
 #endif

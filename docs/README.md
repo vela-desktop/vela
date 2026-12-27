@@ -54,6 +54,7 @@ Each design document opens with a status header (see [below](#status-headers)).
   - [Battery notifications](battery-notifications.md): peripherals and the PC.
   - [Screen sharing](screen-sharing.md): the indicator and Do not disturb while sharing.
   - [Authorization prompt](polkit-agent.md): Vela's polkit agent and dialog.
+  - [Vela Secrets](secrets.md) covers the optional oo7 test session, app credentials and import checks.
   - [Updates](updates.md): the update daemon, Settings page and notifications.
   - [Post-crash notification](post-crash-notification.md): a report offered after Vela recovers from a crash.
   - [Keyboard](keyboard.md): the Keyboard settings, the layout picker and its preview, key behavior, Num Lock and Caps Lock, custom shortcuts, the terminal.

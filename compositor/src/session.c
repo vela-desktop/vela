@@ -5,11 +5,13 @@
 
 #include "alloc/alloc.h"
 #include "cursor_config.h"
+#include "error_screen.h"
 #include "kde_config.h"
 #include "process.h"
 #include "supervisor.h"
 #include "util.h"
 
+#include <errno.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
@@ -35,9 +37,9 @@ void vela_session_set_environment(void)
     setenv("XDG_CURRENT_DESKTOP", desktops, 1);
     free(desktops);
     // The outer vela-session selects the temporary credential backend once.
-    // Never turn the GNOME choice back into KDE on compositor restarts.
+    // Both Secret Service sessions must keep Chromium on libsecret after a restart.
     const char *backend = getenv("VELA_SECRET_BACKEND");
-    if (backend && strcmp(backend, "gnome") == 0) {
+    if (backend && (strcmp(backend, "gnome") == 0 || strcmp(backend, "oo7") == 0)) {
         unsetenv("KDE_SESSION_VERSION");
     } else {
         setenv("KDE_SESSION_VERSION", "6", 0);
@@ -65,17 +67,17 @@ void vela_session_set_environment(void)
     }
 }
 
-void vela_session_run_hook(const char *action, const struct vela_cursor_config *cursor)
+static int vela_session_run_hook(const char *action, const struct vela_cursor_config *cursor)
 {
     char hook[PATH_MAX];
     if (!vela_session_hook_path(hook, sizeof(hook))) {
         // Without it, what D-Bus and systemd start (the portals, a password
         // manager) has no WAYLAND_DISPLAY or DISPLAY. Said once, at start.
-        if (strcmp(action, "start") == 0) {
+        if (strcmp(action, "stop") != 0) {
             vela_log_missing_program("vela-session-env");
             wlr_log(WLR_ERROR, "Session: no systemd integration: D-Bus services won't see the display");
         }
-        return;
+        return -1;
     }
     // Built before fork(): the child only calls what is safe there.
     extern char **environ;
@@ -96,10 +98,34 @@ void vela_session_run_hook(const char *action, const struct vela_cursor_config *
         free(owned[1]);
         free(environment);
     }
+    int status = 0;
+    pid_t waited = -1;
     if (pid > 0) {
-        int status = 0;
-        waitpid(pid, &status, 0);
-        wlr_log(WLR_INFO, "Session: %s %s (%s)", hook, action,
-            WIFEXITED(status) && WEXITSTATUS(status) == 0 ? "done" : "failed");
+        do {
+            waited = waitpid(pid, &status, 0);
+        } while (waited < 0 && errno == EINTR);
     }
+    const int code = waited > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    wlr_log(WLR_INFO, "Session: %s %s (%s)", hook, arguments[1], code == 0 ? "done" : "failed");
+    return code;
+}
+
+bool vela_session_start(bool has_session, bool supervised, const struct vela_cursor_config *cursor)
+{
+    const char *backend = getenv("VELA_SECRET_BACKEND");
+    const bool required = backend && strcmp(backend, "oo7") == 0;
+    if (!has_session) {
+        // A nested compositor inherits its parent's bus. Never run the
+        // prototype launcher there as though it verified a private store.
+        return !(required && supervised && getenv("VELA_LOGIN_ID"));
+    }
+    // Older hooks must reject the prototype instead of running their
+    // default provider asynchronously and reporting success.
+    const int code = vela_session_run_hook(required ? "start-secrets" : "start", cursor);
+    return required ? code == 0 : code != VELA_EXIT_SECRETS_UNAVAILABLE;
+}
+
+void vela_session_stop(void)
+{
+    vela_session_run_hook("stop", NULL);
 }

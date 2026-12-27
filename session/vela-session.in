@@ -27,8 +27,20 @@ fi
 # One identity per launcher, inherited across supervised compositor restarts.
 VELA_LOGIN_ID=$(cat /proc/sys/kernel/random/uuid) || exit 1
 export VELA_LOGIN_ID
-# TEMPORARY until Vela Secrets: fix the credential backend for the entire
-# session before the compositor (or any graphical autostart) is launched.
-. "@CMAKE_INSTALL_FULL_LIBEXECDIR@/credential-compat/ensure-backend"
-. "@CMAKE_INSTALL_FULL_LIBEXECDIR@/credential-compat/select-backend"
+# An interrupted prototype logout must not feed its private oo7 store to
+# the regular selector as though it were the distribution's GNOME provider.
+if [ -n "${XDG_RUNTIME_DIR:-}" ] &&
+    { [ -e "$XDG_RUNTIME_DIR/vela-secrets.owner" ] || [ -e "$XDG_RUNTIME_DIR/vela-secrets.owner.active" ]; }; then
+    timeout -k 1 8 sh "@CMAKE_INSTALL_FULL_LIBEXECDIR@/credential-compat/start-secrets" retire || exit 1
+fi
+# The greeter entry selects the launcher. Never infer the prototype from
+# inherited variables, or consult the regular session's preference in it.
+session_provider="@VELA_SESSION_PROVIDER@"
+if [ "$session_provider" = oo7 ]; then
+    export VELA_SECRET_BACKEND=oo7 VELA_SECRET_CONFIGURED=auto XDG_CURRENT_DESKTOP=Vela:GNOME
+    unset KDE_SESSION_VERSION VELA_RESTARTED
+else
+    . "@CMAKE_INSTALL_FULL_LIBEXECDIR@/credential-compat/ensure-backend"
+    . "@CMAKE_INSTALL_FULL_LIBEXECDIR@/credential-compat/select-backend"
+fi
 exec "@CMAKE_INSTALL_FULL_BINDIR@/vela-compositor" --supervise -s "@CMAKE_INSTALL_FULL_BINDIR@/vela-shell" "$@"
