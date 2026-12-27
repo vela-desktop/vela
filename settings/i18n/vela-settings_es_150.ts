@@ -5202,7 +5202,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <name>TouchOutputChoice</name>
     <message>
         <source>Not set</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">No establecido</translation>
     </message>
     <message>
         <source>%1 (%2)</source>
@@ -5253,7 +5253,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Related settings</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Configuración relacionada</translation>
     </message>
 </context>
 <context>
@@ -5347,11 +5347,11 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Task view</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Vista de tareas</translation>
     </message>
     <message>
         <source>Start</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Inicio</translation>
     </message>
     <message>
         <source>Show the desktop</source>
@@ -5359,7 +5359,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Nothing</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Nada</translation>
     </message>
     <message>
         <source>Switch apps</source>
@@ -5431,11 +5431,11 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Gestures</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Gestos</translation>
     </message>
     <message>
         <source>Three-finger gestures</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Gestos con tres dedos</translation>
     </message>
     <message>
         <source>Swipe sideways to switch, up for Task view or down for the desktop.</source>
@@ -5443,11 +5443,11 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Four-finger gestures</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Gestos con cuatro dedos</translation>
     </message>
     <message>
         <source>Related settings</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Configuración relacionada</translation>
     </message>
 </context>
 <context>
