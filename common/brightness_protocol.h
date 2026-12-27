@@ -27,6 +27,16 @@ static inline bool brightness_parse_u64(const char** text, uint64_t max, uint64_
     return true;
 }
 
+// "<a> <b>" with nothing after. The second value is always a display level.
+static inline bool brightness_parse_pair(const char* text, uint64_t max_a, uint64_t* a, uint64_t* b)
+{
+    if (!brightness_parse_u64(&text, max_a, a) || *text != ' ') {
+        return false;
+    }
+    ++text;
+    return brightness_parse_u64(&text, UINT32_MAX, b) && *text == '\0';
+}
+
 static inline const char* brightness_after(const char* line, const char* word)
 {
     size_t length = strlen(word);

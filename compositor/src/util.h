@@ -8,7 +8,6 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h>
 #include <time.h>
 
 #define VELA_NS_PER_MS INT64_C(1000000)
@@ -86,7 +85,10 @@ static inline uint32_t vela_now_msec(void)
 
 static inline bool vela_starts_with(const char *text, const char *prefix)
 {
-    return strncmp(text, prefix, strlen(prefix)) == 0;
+    for (; *prefix; ++prefix, ++text) {
+        if (*text != *prefix) return false;
+    }
+    return true;
 }
 
 static inline int vela_hex_digit(char c)

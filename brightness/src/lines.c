@@ -25,19 +25,19 @@ static bool parse_switch(const char *rest, const char *yes, const char *no, bool
 struct vela_command vela_parse_command(const char *line)
 {
     struct vela_command command = { .kind = VELA_COMMAND_INVALID };
+    const bool sample = line[0] == 's';
     const char *rest;
     if (strcmp(line, "probe") == 0) {
         command.kind = VELA_COMMAND_PROBE;
-    } else if ((rest = brightness_after(line, "sample")) || (rest = brightness_after(line, "cancel"))) {
+    } else if ((rest = brightness_after(line, sample ? "sample" : "cancel"))) {
         uint64_t seq;
         if (brightness_parse_u64(&rest, UINT64_MAX, &seq) && seq > 0 && *rest == '\0') {
-            command.kind = line[0] == 's' ? VELA_COMMAND_SAMPLE : VELA_COMMAND_CANCEL;
+            command.kind = sample ? VELA_COMMAND_SAMPLE : VELA_COMMAND_CANCEL;
             command.seq = seq;
         }
     } else if ((rest = brightness_after(line, "set"))) {
         uint64_t seq, value;
-        if (brightness_parse_u64(&rest, UINT64_MAX, &seq) && seq > 0 && *rest++ == ' '
-            && brightness_parse_u64(&rest, UINT32_MAX, &value) && *rest == '\0') {
+        if (brightness_parse_pair(rest, UINT64_MAX, &seq, &value) && seq > 0) {
             command.kind = VELA_COMMAND_SET;
             command.seq = seq;
             command.value = (uint32_t)value;
