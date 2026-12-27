@@ -151,16 +151,20 @@ private slots:
     void leavesAStuckServer()
     {
         const int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        QVERIFY(listener >= 0);
-        const auto closeListener = qScopeGuard([listener] { ::close(listener); });
+        const int first = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        const auto closeSockets = qScopeGuard([listener, first] {
+            ::close(listener);
+            ::close(first);
+        });
+        if (listener < 0 || first < 0) {
+            QFAIL("no sockets");
+        }
         sockaddr_un address {};
         address.sun_family = AF_UNIX;
         qstrncpy(address.sun_path, QFile::encodeName(m_path).constData(), sizeof(address.sun_path));
         const auto* name = reinterpret_cast<const sockaddr*>(&address);
         QCOMPARE(bind(listener, name, sizeof(address)), 0);
         QCOMPARE(listen(listener, 0), 0);
-        const int first = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        const auto closeFirst = qScopeGuard([first] { ::close(first); });
         QCOMPARE(::connect(first, name, sizeof(address)), 0);
 
         CompositorConnection connection;
