@@ -14,6 +14,13 @@
 <context>
     <name>Vault</name>
     <message numerus="yes">
+        <source>Imported at least %n credential(s).</source>
+        <translation>
+            <numerusform>Imported at least %n credential.</numerusform>
+            <numerusform>Imported at least %n credentials.</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <source>Imported %n credential(s).</source>
         <translation>
             <numerusform>Imported %n credential.</numerusform>

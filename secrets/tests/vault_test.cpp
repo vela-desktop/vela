@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
+#include <QSignalSpy>
 #include <QTest>
 
 #include <cstring>
@@ -34,6 +35,9 @@ int fixture()
     if (action == u"list" || action == u"unlock") {
         return output.write(R"({"state":"ready","result":"ok","entries":[{"label":"Current"}]})") > 0 ? 0 : 1;
     }
+    if (action == u"remove") {
+        return output.write(QJsonDocument(QJsonObject { { u"result"_s, request.value(u"id") } }).toJson()) > 0 ? 0 : 1;
+    }
     if (action != u"import" || request.value(u"size").toInt() != 7 || input.read(7) != "fixture") return 1;
     const auto dir = qEnvironmentVariable("VELA_IMPORT_RUNTIME");
     if (dir.isEmpty()) return 1;
@@ -42,6 +46,9 @@ int fixture()
     marker.close();
     if (!input.read(1).isEmpty()) return 1; // wait for cancellation
     if (request.value(u"id").toString() == u"crash") return 1;
+    if (request.value(u"id").toString() == u"first") {
+        return output.write(R"({"result":"interrupted","copied":0,"skipped":0,"failed":0})") > 0 ? 0 : 1;
+    }
     return output.write(R"({"state":"ready","result":"interrupted","entries":[{"label":"Obsolete"}],)"
                         R"("copied":2,"skipped":3,"failed":1})")
             > 0
@@ -86,12 +93,38 @@ private slots:
         QVERIFY(bus.unregisterService(service));
     }
 
+    void missingSnapshot_data()
+    {
+        QTest::addColumn<QString>("result");
+        QTest::newRow("write confirmed") << u"ok"_s;
+        QTest::newRow("write unconfirmed") << u"unconfirmed"_s;
+    }
+
+    void missingSnapshot()
+    {
+        QFETCH(QString, result);
+        const auto service = u"org.freedesktop.secrets"_s;
+        auto bus = QDBusConnection::sessionBus();
+        QVERIFY(bus.registerService(service));
+        Vault vault;
+        vault.refresh();
+        QTRY_COMPARE(vault.state(), u"ready"_s);
+        QSignalSpy busy(&vault, &Vault::busyChanged);
+        vault.remove(result);
+        QTRY_VERIFY(busy.count() >= 4 && !vault.busy());
+        QCOMPARE(vault.state(), u"ready"_s);
+        QCOMPARE(vault.error(), result == u"unconfirmed");
+        QVERIFY(vault.message().contains(result == u"ok" ? u"Changes saved" : u"did not confirm"));
+        QVERIFY(bus.unregisterService(service));
+    }
+
     void interrupted_data()
     {
         QTest::addColumn<QString>("mode");
         QTest::newRow("cancel") << u"cancel"_s;
         QTest::newRow("owner gone") << u"gone"_s;
         QTest::newRow("no reply") << u"crash"_s;
+        QTest::newRow("first write unconfirmed") << u"first"_s;
     }
 
     void interrupted()
@@ -110,6 +143,7 @@ private slots:
         vault.refresh();
         QTRY_COMPARE(vault.state(), u"ready"_s);
         QCOMPARE(vault.entries().size(), 1);
+        QSignalSpy busy(&vault, &Vault::busyChanged);
         vault.importFrom(mode, u"fixture"_s);
         QTRY_VERIFY(pending());
         if (mode == u"gone") {
@@ -117,7 +151,9 @@ private slots:
         } else {
             vault.cancel();
         }
-        QTRY_VERIFY(!vault.busy());
+        // Wait for both the interrupted write and the following refresh.
+        // Losing the owner makes the second operation fail as well.
+        QTRY_VERIFY(busy.count() >= 4 && !vault.busy());
         QVERIFY(!obsolete);
         QVERIFY(scratch().isEmpty());
         QVERIFY(!vault.message().contains(u"fixture"));
@@ -130,9 +166,11 @@ private slots:
             QTRY_COMPARE(vault.state(), u"ready"_s);
             QVERIFY(bus.unregisterService(service));
         }
-        QCOMPARE(vault.message().contains(u"Imported 2"), mode != u"crash");
-        QCOMPARE(vault.message().contains(u"Skipped 3"), mode != u"crash");
-        QCOMPARE(vault.message().contains(u"Could not copy 1"), mode != u"crash");
+        const bool counts = mode == u"cancel" || mode == u"gone";
+        QVERIFY(!vault.message().contains(u"Imported 0"));
+        QCOMPARE(vault.message().contains(u"Imported at least 2"), counts);
+        QCOMPARE(vault.message().contains(u"Skipped 3"), counts);
+        QCOMPARE(vault.message().contains(u"Could not copy"), counts);
     }
 };
 

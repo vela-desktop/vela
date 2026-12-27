@@ -71,6 +71,7 @@ value=empty.invalid
 
 class Unit(dbus.service.Object):
     pid = 0
+    checks_left = None
 
     @dbus.service.method(MANAGER + ".Manager", in_signature="s", out_signature="o")
     def GetUnit(self, name):
@@ -82,6 +83,10 @@ class Unit(dbus.service.Object):
     def Get(self, interface, name):
         if interface != MANAGER + ".Service" or name != "MainPID":
             raise dbus.DBusException("Unexpected property")
+        if self.checks_left is not None:
+            if self.checks_left == 0:
+                return dbus.UInt32(0)
+            self.checks_left -= 1
         return dbus.UInt32(self.pid)
 
 
@@ -149,17 +154,27 @@ class Smoke(unittest.TestCase):
         self.until(lambda: self.bus.name_has_owner(SERVICE))
         self.owner = str(self.bus.get_name_owner(SERVICE))
 
-    def worker(self, action="list", password=b"", owner=None, **fields):
+    def worker(self, action="list", password=b"", owner=None, cancel_after_write=False, **fields):
         env = self.env | {"SECRET_SERVICE_BUS_NAME": owner or self.owner}
         header = json.dumps(dict(action=action, size=len(password), **fields)).encode()
-        with subprocess.Popen([args.manager, "--worker"], env=env, cwd=self.home,
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+        # A long list can fill a pipe before the worker exits. The test's
+        # private tmpfs lets us wait with stdin open and read the full reply.
+        with tempfile.TemporaryFile(dir=self.home) as output, subprocess.Popen(
+            [args.manager, "--worker"], env=env, cwd=self.home,
+            stdin=subprocess.PIPE, stdout=output, stderr=subprocess.DEVNULL,
+        ) as child:
             try:
                 # The worker treats EOF as cancellation. Keep stdin open.
                 child.stdin.write(header + b"\n" + password)
                 child.stdin.flush()
-                self.assertEqual(child.wait(timeout=10), 0)
-                data = child.stdout.read()
+                if cancel_after_write:
+                    collection = self.bus.get_object(self.owner, LOGIN, introspect=False)
+                    props = dbus.Interface(collection, dbus.PROPERTIES_IFACE)
+                    self.until(lambda: props.Get("org.freedesktop.Secret.Collection", "Items"))
+                    child.stdin.close()
+                self.assertEqual(child.wait(timeout=60 if action == "import" else 10), 0)
+                output.seek(0)
+                data = output.read()
                 if password and password in data:
                     self.fail("Password in worker output")
                 return json.loads(data)
@@ -184,6 +199,50 @@ class Smoke(unittest.TestCase):
         child.stdin.close()
         self.assertNotEqual(child.wait(timeout=5), 0)
         self.assertEqual(self.worker()["entries"], [])
+
+    def test_cancel_during_import(self):
+        source = self.home / "data/keyrings/batch.keyring"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        total = 128
+        original = "[keyring]\ndisplay-name=Batch\n\n" + "".join(
+            f"[{i}]\ndisplay-name=CLI {i}\nsecret=fixture-{i}\n\n"
+            f"[{i}:attribute0]\nname=service\ntype=string\nvalue=test.invalid\n\n"
+            f"[{i}:attribute1]\nname=username\ntype=string\nvalue=demo-{i}\n\n"
+            for i in range(1, total + 1)
+        )
+        source.write_text(original)
+        selected = self.worker()["sources"][0]["id"]
+        partial = self.worker("import", id=selected, cancel_after_write=True)
+        self.assertEqual(partial["result"], "interrupted")
+        # The daemon can commit a creation before libsecret receives its
+        # reply. All inputs are valid. No in-flight item is a known failure.
+        self.assertEqual(partial["failed"], 0)
+        resumed = self.worker("import", id=selected)
+        self.assertEqual(resumed["result"], "imported")
+        self.assertGreaterEqual(resumed["skipped"], max(1, partial["copied"]))
+        self.assertLessEqual(resumed["skipped"], partial["copied"] + 1)
+        self.assertLess(resumed["skipped"], total)
+        self.assertEqual(resumed["copied"] + resumed["skipped"], total)
+        self.assertEqual(resumed["failed"], 0)
+        self.assertEqual(len({entry["account"] for entry in resumed["entries"]}), total)
+        self.assertEqual(len(resumed["entries"]), total)
+        self.assertEqual(source.read_text(), original)
+        self.assertEqual(list(self.home.glob("vela-import-*")), [])
+
+    def test_missing_snapshot(self):
+        source = self.home / "data/keyrings/unavailable.keyring"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(SOURCE)
+        selected = self.worker()["sources"][0]["id"]
+        # Allow the initial verification and the one under the writer lock.
+        # Fail the check before listing the store after a confirmed write.
+        self.unit.checks_left = 2
+        self.assertEqual(self.worker("add", b"fixture", label="App"), {"result": "ok"})
+        self.unit.checks_left = 2
+        reply = self.worker("import", id=selected)
+        self.assertEqual(reply, {"result": "imported", "copied": 1, "failed": 2, "skipped": 0})
+        self.unit.checks_left = None
+        self.assertEqual(len(self.worker()["entries"]), 2)
 
     def test_roundtrip(self):
         self.assertEqual(self.worker()["state"], "ready")

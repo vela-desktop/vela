@@ -232,8 +232,8 @@
         <translation>Il servizio non ha risposto in tempo. Verifica quali modifiche sono state salvate.</translation>
     </message>
     <message>
-        <source>Cancelled. Changes already saved are kept.</source>
-        <translation>Operazione annullata. Le modifiche già salvate sono state mantenute.</translation>
+        <source>Cancelled. Check which changes were saved.</source>
+        <translation>Operazione annullata. Verifica quali modifiche sono state salvate.</translation>
     </message>
     <message>
         <source>A matching credential already exists.</source>
@@ -248,12 +248,23 @@
         <translation>Impossibile aprire l’archivio. Verifica la password e il formato.</translation>
     </message>
     <message>
+        <source>The service did not confirm the change. Check the list before trying again.</source>
+        <translation>Il servizio non ha confermato la modifica. Controlla l’elenco prima di riprovare.</translation>
+    </message>
+    <message>
         <source>The operation failed. Check that the Vela Secrets session is running and refresh.</source>
         <translation>Operazione non riuscita. Verifica che la sessione Vela Secrets sia attiva e aggiorna l’elenco.</translation>
     </message>
     <message>
         <source>Changes saved.</source>
         <translation>Modifiche salvate.</translation>
+    </message>
+    <message numerus="yes">
+        <source>Imported at least %n credential(s).</source>
+        <translation>
+            <numerusform>Importata almeno %n credenziale.</numerusform>
+            <numerusform>Importate almeno %n credenziali.</numerusform>
+        </translation>
     </message>
     <message numerus="yes">
         <source>Imported %n credential(s).</source>
@@ -285,8 +296,8 @@
         <translation>Impossibile identificare una sola credenziale. Nessuna modifica effettuata.</translation>
     </message>
     <message>
-        <source>Import interrupted. Some entries may not have been checked. Refresh before retrying.</source>
-        <translation>Importazione interrotta. Alcune voci potrebbero non essere state esaminate. Aggiorna l’elenco prima di riprovare.</translation>
+        <source>Import interrupted. Check the list before trying again.</source>
+        <translation>Importazione interrotta. Controlla l’elenco prima di riprovare.</translation>
     </message>
 </context>
 </TS>

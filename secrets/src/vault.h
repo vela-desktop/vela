@@ -54,6 +54,7 @@ private slots:
 private:
     void start(QJsonObject request, const QString& password = {});
     void finish(const QJsonObject& response);
+    void report(const QJsonObject& response, const QString& state);
     void showMessage(const QString& text, bool error);
     void clearContents();
     void ownerChanged();

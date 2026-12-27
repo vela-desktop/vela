@@ -101,8 +101,11 @@ cancellation remove it.
 Matching uses lookup attributes, including browser application names and
 CLI service/username pairs. Creation never requests replacement. Ambiguous
 matches are skipped, and entries without a usable identity or value count
-as failures. An interruption can leave earlier copies in place. Refresh
-and retry. The manager refuses ambiguous changes and deletions.
+as failures. An interruption can leave earlier copies in place. The service
+can also finish a write just as a cancellation arrives. The manager reports
+the minimum confirmed number of copies and stops on an unconfirmed write.
+Refresh and retry to skip any saved items. The manager refuses ambiguous
+changes and deletions.
 
 Totals cover entries exposed by [oo7's converter](https://github.com/linux-credentials/oo7/blob/0.7.3/server/src/migration.rs).
 It can omit unsupported wallet entries and normalize custom MIME types to
@@ -123,7 +126,7 @@ and the configured oo7 binary. Pass `--daemon PATH` for a nonstandard
 installation. It starts an isolated test bus, simulates the systemd identity
 queries and uses a real oo7 store in tmpfs. It exercises ownership changes,
 duplicate handling, interrupted input, writer contention, persistence,
-ambiguous deletion, locking and repeat imports.
+ambiguous deletion, locking and resuming a cancelled batch of 128 items.
 
 For a session test record the source checksums and create synthetic browser
 and CLI entries with the original providers before signing out. Verify the

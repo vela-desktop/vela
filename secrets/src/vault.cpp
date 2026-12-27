@@ -173,7 +173,6 @@ void Vault::finish(const QJsonObject& response)
 {
     m_deadline.stop();
     m_importDir.reset();
-    const auto result = response.value(u"result"_s).toString();
     const auto state = response.value(u"state"_s).toString();
     if (m_changed || m_cancelled || (state != u"ready" && state != u"locked")) {
         clearContents();
@@ -184,8 +183,17 @@ void Vault::finish(const QJsonObject& response)
         emit contentsChanged();
     }
 
-    // Discard the stale snapshot above, but keep the worker's confirmed
-    // counts when an import was interrupted after some writes.
+    // A refresh after a service disappearance can fail too. Keep the
+    // operation's outcome visible until dismissed or a new operation starts.
+    if (m_mutation || m_message.isEmpty()) report(response, state);
+    m_busy = false;
+    emit busyChanged();
+    if (m_dirty || (m_mutation && (m_cancelled || m_state == u"unavailable"))) m_refresh.start();
+}
+
+void Vault::report(const QJsonObject& response, const QString& state)
+{
+    const auto result = response.value(u"result"_s).toString();
     QStringList summary;
     if (m_changed)
         summary << tr("The password service changed. Check the list before trying again.");
@@ -195,18 +203,21 @@ void Vault::finish(const QJsonObject& response)
     } else if (m_expired)
         summary << tr("The service timed out. Check which changes were saved.");
     else if (m_cancelled || result == u"cancelled")
-        summary << tr("Cancelled. Changes already saved are kept.");
+        summary << tr("Cancelled. Check which changes were saved.");
 
     if (response.contains(u"copied"_s)) {
         const int copied = response.value(u"copied"_s).toInt();
         const int skipped = response.value(u"skipped"_s).toInt();
         const int failed = response.value(u"failed"_s).toInt();
-        if (copied || (!skipped && !failed)) summary << tr("Imported %n credential(s).", nullptr, copied);
+        const bool interrupted = result == u"interrupted";
+        if (interrupted) {
+            if (copied) summary << tr("Imported at least %n credential(s).", nullptr, copied);
+        } else if (copied || (!skipped && !failed)) {
+            summary << tr("Imported %n credential(s).", nullptr, copied);
+        }
         if (skipped) summary << tr("Skipped %n matching credential(s).", nullptr, skipped);
         if (failed) summary << tr("Could not copy %n credential(s).", nullptr, failed);
-        const bool interrupted = result == u"interrupted";
-        if (interrupted && !m_cancelled)
-            summary << tr("Import interrupted. Some entries may not have been checked. Refresh before retrying.");
+        if (interrupted && !m_cancelled) summary << tr("Import interrupted. Check the list before trying again.");
         showMessage(summary.join(u' '), failed > 0 || interrupted || m_expired || m_changed);
     } else if (!summary.isEmpty()) {
         showMessage(summary.first(), m_changed || m_expired || m_unlocking || result == u"unlockFailed");
@@ -218,14 +229,13 @@ void Vault::finish(const QJsonObject& response)
         showMessage(tr("Could not identify a single credential. No changes were made."), true);
     } else if (result == u"archive") {
         showMessage(tr("Could not open the archive. Check its password and format."), true);
+    } else if (result == u"unconfirmed" || (m_mutation && result.isEmpty())) {
+        showMessage(tr("The service did not confirm the change. Check the list before trying again."), true);
     } else if (result != u"ok") {
         showMessage(tr("The operation failed. Check that the Vela Secrets session is running and refresh."), true);
-    } else if (m_mutation && !m_unlocking && state == u"ready") {
+    } else if (m_mutation && !m_unlocking && state != u"locked") {
         showMessage(tr("Changes saved."), false);
     }
-    m_busy = false;
-    emit busyChanged();
-    if (m_dirty || (m_mutation && (m_cancelled || m_state == u"unavailable"))) m_refresh.start();
 }
 
 void Vault::showMessage(const QString& text, bool error)

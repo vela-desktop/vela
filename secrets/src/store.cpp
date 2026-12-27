@@ -171,7 +171,8 @@ struct Store {
     QString create(const ImportMetadata& entry, QByteArrayView bytes)
     {
         const auto lookup = lookupAttributes(entry.attributes);
-        if (entry.label.isEmpty() || lookup.isEmpty() || bytes.isEmpty() || !current()) return u"failed"_s;
+        if (entry.label.isEmpty() || lookup.isEmpty() || bytes.isEmpty()) return u"failed"_s;
+        if (!current()) return u"interrupted"_s;
         for (const auto& attrs : std::as_const(existing)) {
             if (contains(attrs, lookup) || contains(entry.attributes, lookupAttributes(attrs))) return u"duplicate"_s;
         }
@@ -180,7 +181,7 @@ struct Store {
         g_autoptr(GError) error = nullptr;
         g_autolist(SecretItem) matches =
             secret_service_search_sync(service, nullptr, query, SECRET_SEARCH_ALL, cancel, &error);
-        if (error || !current()) return u"failed"_s;
+        if (error || !current()) return u"interrupted"_s;
         if (matches) return u"duplicate"_s;
         g_autoptr(GHashTable) attributes = table(entry.attributes);
         g_autoptr(SecretValue) value =
@@ -188,7 +189,9 @@ struct Store {
         // Never ask oo7 to replace an item, even if a writer raced the check.
         g_autoptr(SecretItem) item = secret_item_create_sync(collection, nullptr, attributes,
             entry.label.toUtf8().constData(), value, SECRET_ITEM_CREATE_NONE, cancel, nullptr);
-        if (!item) return u"failed"_s;
+        // The daemon can commit before a cancellation or a lost reply.
+        // An unconfirmed write must not count as a failed credential.
+        if (!item) return u"unconfirmed"_s;
         existing.append(entry.attributes);
         return u"ok"_s;
     }
@@ -220,10 +223,10 @@ struct Store {
             if (snapshot.value(u"id"_s) != id) continue;
             if (!unique(item)) return u"ambiguous"_s;
             if (!current()) return u"failed"_s;
-            if (action == u"remove") return secret_item_delete_sync(item, cancel, nullptr) ? u"ok"_s : u"failed"_s;
+            if (action == u"remove") return secret_item_delete_sync(item, cancel, nullptr) ? u"ok"_s : u"unconfirmed"_s;
             if (!snapshot.value(u"editable"_s).toBool() || password.isEmpty()) return u"failed"_s;
             g_autoptr(SecretValue) value = secret_value_new(password.data(), password.size(), "text/plain");
-            return secret_item_set_secret_sync(item, value, cancel, nullptr) ? u"ok"_s : u"failed"_s;
+            return secret_item_set_secret_sync(item, value, cancel, nullptr) ? u"ok"_s : u"unconfirmed"_s;
         }
         if (changing) return u"stale"_s;
         if (action == u"add") {
@@ -251,8 +254,10 @@ struct Store {
                     ++copied;
                 else if (status == u"duplicate")
                     ++skipped;
-                else
+                else if (status == u"failed")
                     ++failed;
+                else
+                    return false;
                 return current();
             },
             failed);
@@ -289,7 +294,11 @@ QJsonObject execute(const QJsonObject& request, QByteArrayView password, GCancel
         Store store { service, collection, cancel, {} };
         status = store.change(request, password, result);
     }
-    if (result.contains(u"copied"_s)) result.insert(u"result"_s, u"interrupted"_s);
+    // A follow-up list can fail even after the service accepted the write.
+    // Retain the outcome, without attaching a snapshot from another owner.
+    if (action == u"add" || action == u"update" || action == u"remove" || action == u"import") {
+        result.insert(u"result"_s, status);
+    }
     if (g_cancellable_is_cancelled(cancel) || !verified(bus, name, cancel)) return result;
     g_autoptr(SecretCollection) snapshot =
         secret_collection_for_alias_sync(service, SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE, cancel, nullptr);
