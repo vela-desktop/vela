@@ -225,6 +225,9 @@ is on screen.
     (`ext-background-effect-v1`): the desktop stays visible and alive behind
     it, but out of reach.
   - Outputs added or removed while the prompt is open get or lose their veil.
+    One that goes is hidden at once, not only deleted later: a new veil on the
+    same output would otherwise be told the old one's surface, and asking for a
+    second blur on it ends the prompt with a protocol error.
 - **The dialog.** Another full-screen `overlay` surface (namespace
   `vela-polkit`) with `KEYBOARD_INTERACTIVITY_EXCLUSIVE`: its own veil, and
   the dialog centered on it.
@@ -234,6 +237,26 @@ is on screen.
     (`wl_surface.enter`); the veils then go on all the others. A veil
     created on the wrong guess disappears within a frame or two, while it is
     still almost transparent.
+  - If that output goes (unplugged, disabled in Settings or by closing the
+    lid, or a monitor that disconnects when it turns off), the same dialog
+    shows again on an output that is left, or on the first one to come back.
+    The request stays open and what was typed stays in the field.
+  - Meanwhile the keyboard goes to nobody and the shortcuts stay off
+    (`vela_focus_modal_hold`): the keys of a password must not reach the window
+    underneath. What is typed is lost.
+    - This hold is only for the dialog in front (§7). If another overlay with
+      an exclusive keyboard was in front of it on an output that is left, that
+      one had the keyboard and keeps it, and nothing is held for the dialog.
+    - It ends when the dialog is back, when the prompt ends, or about 2 seconds
+      after the last change to the outputs if there is one and the dialog isn't
+      back. Every change starts the 2 seconds again, also with an output there
+      all along. While there is no output there is no limit.
+    - An overlay that opens meanwhile and asks for the keyboard gets it after
+      the dialog; of several, only the last. A panel that had the keyboard
+      before the dialog gets it back after both.
+    - If the 2 seconds pass, that overlay gets the keyboard without the dialog.
+      The dialog still takes it if it comes back later, and then the panel from
+      before is forgotten.
 - **Animation.** The veils fade in, and the dialog fades in and grows
   slightly, using the shell's curves and durations. Both fade out on `done`,
   `cancel` or "No", and the process exits only once the fade is over.
@@ -433,8 +456,10 @@ None of them uses polkitd or PAM.
   a window opening without taking the keyboard, shortcuts off (snap, Alt+F4,
   Alt+Tab) and back on afterwards, a keyboard Move ended by the dialog and
   refused under it, dialog under the pointer and veils on the other outputs,
-  Vulkan whatever Qt's default is, and a clean exit without an answer when the
-  compositor crashes.
+  the dialog's output unplugged or disabled with another one left, unplugged
+  with none, or dropping for a moment, no window getting keys until it is back,
+  the panel and the overlay that get them after it, Vulkan whatever Qt's
+  default is, and a clean exit without an answer when the compositor crashes.
 - **Whole agent (functional, `test_polkit.py`).** The compositor starts the
   real `vela-polkit-agent` (`VELA_POLKIT_AGENT`), which registers with
   `fake_polkitd.py` on a private bus given as `DBUS_SYSTEM_BUS_ADDRESS`.

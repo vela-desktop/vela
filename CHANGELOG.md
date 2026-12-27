@@ -10,6 +10,14 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Unplugging or disabling the monitor that shows the authentication dialog, or
+  closing a laptop's lid over it, no longer loses it. The dialog moves to
+  another monitor, or waits for one, with what you had typed. Before, it
+  disappeared, the app kept waiting and later requests queued behind it. While
+  Vela waits for the dialog to come back, what you type is discarded. If it
+  doesn't come back within about two seconds of having a monitor for it, the
+  windows get the keyboard again.
+
 - File Explorer finishes loading a slow folder even when other apps keep
   adding files. It groups changes into a follow-up refresh.
 
