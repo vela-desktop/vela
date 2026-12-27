@@ -1,21 +1,21 @@
 {
-  "collected_at": "2026-12-26T09:56:27+00:00",
+  "collected_at": "2026-12-27T10:15:14+00:00",
   "coverage": "top_10_only",
   "items": [
     {
-      "count": 261,
+      "count": 254,
       "path": "/vela-desktop/vela",
       "title": "Overview",
-      "uniques": 121
+      "uniques": 117
     },
     {
-      "count": 43,
+      "count": 35,
       "path": "/vela-desktop/vela/issues",
       "title": "/issues",
-      "uniques": 17
+      "uniques": 15
     },
     {
-      "count": 22,
+      "count": 23,
       "path": "/vela-desktop/vela/pulls",
       "title": "/pulls",
       "uniques": 9
@@ -46,9 +46,9 @@
     },
     {
       "count": 5,
-      "path": "/vela-desktop/vela/blob/main/docs/roadmap.md",
-      "title": "/blob/main/docs/roadmap.md",
-      "uniques": 4
+      "path": "/vela-desktop/vela/tree/main",
+      "title": "/tree/main",
+      "uniques": 3
     },
     {
       "count": 4,
