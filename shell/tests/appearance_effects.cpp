@@ -712,6 +712,79 @@ private slots:
         QVERIFY(style.animationEffects());
     }
 
+    void lockPreviewFollowsShellIndependently()
+    {
+        QSettings settings(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+        const QString appKey = QStringLiteral("appearance/appTheme");
+        const QString shellKey = QStringLiteral("appearance/shellTheme");
+        const auto restore = qScopeGuard([&] {
+            settings.remove(appKey);
+            settings.remove(shellKey);
+            settings.sync();
+        });
+        settings.setValue(appKey, QStringLiteral("dark"));
+        settings.setValue(shellKey, QStringLiteral("dark"));
+        settings.sync();
+        Appearance style;
+        const auto initial = style.generation();
+        QSignalSpy modes(&style, &Appearance::shellModeChanged);
+        QSignalSpy colors(&style, &Appearance::changed);
+
+        settings.setValue(shellKey, QStringLiteral("light"));
+        settings.sync();
+        style.watchAndReload();
+        QVERIFY(style.shellLight());
+        QVERIFY(!style.light());
+        QCOMPARE(modes.size(), 1);
+        QCOMPARE(colors.size(), 0);
+        QCOMPARE(style.generation(), initial);
+
+        // Settings and its preview must both see the new pair in the signal.
+        connect(&style, &Appearance::shellModeChanged, &style, [&] {
+            QVERIFY(!style.shellLight());
+            QVERIFY(style.light());
+            QCOMPARE(style.generation(), initial + 1);
+        });
+        settings.setValue(shellKey, QStringLiteral("dark"));
+        settings.setValue(appKey, QStringLiteral("light"));
+        settings.sync();
+        style.watchAndReload();
+        style.watchAndReload();
+        QCOMPARE(modes.size(), 2);
+        QCOMPARE(colors.size(), 1);
+    }
+
+    void reentrantPreviewRefresh()
+    {
+        QSettings settings(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+        const QString key = QStringLiteral("appearance/shellTheme");
+        const auto restore = qScopeGuard([&] {
+            settings.remove(key);
+            settings.sync();
+        });
+        settings.setValue(key, QStringLiteral("dark"));
+        settings.sync();
+        Appearance style(nullptr, Appearance::Mode::Shell);
+        const auto initial = style.generation();
+        QSignalSpy colors(&style, &Appearance::changed);
+        QSignalSpy modes(&style, &Appearance::shellModeChanged);
+        connect(&style, &Appearance::shellModeChanged, &style, [&] {
+            QCOMPARE(style.light(), style.shellLight());
+            if (style.shellLight()) {
+                settings.setValue(key, QStringLiteral("dark"));
+                settings.sync();
+                style.watchAndReload();
+            }
+        });
+        settings.setValue(key, QStringLiteral("light"));
+        settings.sync();
+        style.watchAndReload();
+        QVERIFY(!style.light());
+        QCOMPARE(modes.size(), 2);
+        QCOMPARE(colors.size(), 1);
+        QCOMPARE(style.generation(), initial + 2);
+    }
+
     void rapidModeChanges()
     {
         QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
@@ -812,6 +885,7 @@ private slots:
         QFile::remove(kdeglobals);
         QVERIFY(QDir().mkpath(qEnvironmentVariable("XDG_CONFIG_HOME")));
         Appearance appearance;
+        QSignalSpy fontChanges(&appearance, &Appearance::systemFontChanged);
         appearance.watch();
         QQmlApplicationEngine engine;
         engine.loadData(QByteArray("import QtQuick\nWindow {\n"
@@ -832,6 +906,7 @@ private slots:
         const QByteArray font = QFont(chosen, 10).toString().toUtf8();
         QVERIFY(file.open(QIODevice::WriteOnly) && file.write("[General]\nfont=" + font + "\n") > 0 && file.commit());
         QTRY_COMPARE(QGuiApplication::font().family(), chosen);
+        QCOMPARE(fontChanges.count(), 1);
         QCOMPARE(fontOf("text").family(), chosen);
         QCOMPARE(fontOf("text").pixelSize(), 13);
         QCOMPARE(fontOf("own").family(), other);
@@ -853,11 +928,36 @@ private slots:
         QVERIFY(again.open(QIODevice::WriteOnly) && again.write("[General]\nfont=" + thirdFont + "\n") > 0
             && again.commit());
         QTRY_COMPARE(fontOf("text").family(), third);
+        QCOMPARE(fontChanges.count(), 2);
 
-        // The choice removed: the platform's family again, texts too.
-        QSaveFile none(kdeglobals);
-        QVERIFY(none.open(QIODevice::WriteOnly) && none.write("[General]\nColorScheme=x\n") > 0 && none.commit());
-        QTRY_COMPARE(QGuiApplication::font().family(), original.family());
+        const auto removeChoice = [&] {
+            QSaveFile none(kdeglobals);
+            return none.open(QIODevice::WriteOnly) && none.write("[General]\nColorScheme=x\n") > 0 && none.commit();
+        };
+        if (third != original.family()) {
+            // Removing a different family restores the platform's through the watcher.
+            QVERIFY(removeChoice());
+            QTRY_COMPARE(QGuiApplication::font().family(), original.family());
+            QCOMPARE(fontChanges.count(), 3);
+            QCOMPARE(fontOf("text").family(), original.family());
+            QCOMPARE(fontOf("own").family(), other);
+
+            // Choose the platform family explicitly for the same-family case below.
+            QSaveFile same(kdeglobals);
+            const QByteArray platformFont = QFont(original.family(), 10).toString().toUtf8();
+            QVERIFY(same.open(QIODevice::WriteOnly) && same.write("[General]\nfont=" + platformFont + "\n") > 0
+                && same.commit());
+            appearance.watchAndReload();
+            QCOMPARE(fontChanges.count(), 3);
+        }
+
+        // The family already matches. Reload synchronously before checking
+        // that removing the explicit choice emitted no signal.
+        const auto beforeRemoval = fontChanges.count();
+        QVERIFY(removeChoice());
+        appearance.watchAndReload();
+        QCOMPARE(QGuiApplication::font().family(), original.family());
+        QCOMPARE(fontChanges.count(), beforeRemoval);
         QCOMPARE(fontOf("text").family(), original.family());
         QCOMPARE(fontOf("own").family(), other);
     }

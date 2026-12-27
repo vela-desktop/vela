@@ -20,6 +20,7 @@
 #include <QFont>
 #include <QGuiApplication>
 #include <QPixmapCache>
+#include <QPointer>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSet>
@@ -286,6 +287,7 @@ void Appearance::applySystemFont()
     if (m_textFamily != family) {
         refamilyWindows(m_textFamily, family);
         m_textFamily = family;
+        emit systemFontChanged();
     }
 }
 
@@ -303,10 +305,11 @@ void Appearance::reload()
         m_hiddenMenuEntries = hidden;
         emit hiddenMenuEntriesChanged();
     }
-    const QString key =
-        m_mode == Mode::Shell ? QStringLiteral("appearance/shellTheme") : QStringLiteral("appearance/appTheme");
+    const bool shellLight = shell.value(QStringLiteral("appearance/shellTheme")).toString() == QLatin1String("light");
     Snapshot next;
-    next.light = shell.value(key).toString() == QLatin1String("light");
+    next.light = m_mode == Mode::Shell
+        ? shellLight
+        : shell.value(QStringLiteral("appearance/appTheme")).toString() == QLatin1String("light");
     next.chosenAccent = QColor(shell.value(QStringLiteral("appearance/accent")).toString());
     if (!next.chosenAccent.isValid()) {
         next.chosenAccent = vela::defaults::accent();
@@ -340,13 +343,15 @@ void Appearance::reload()
     // Reject the package as a unit, retaining the last good layers (or
     // built-in defaults on startup). Keep following the rejected files
     // and honor independent changes such as disabling animation.
+    const QVariantMap configuredTheme = next.loaded.merged();
     if (next.loaded.complete(choice)) {
         next.choice = choice;
+        next.theme = configuredTheme;
     } else {
+        next.theme = m_current.theme;
         next.loaded = m_current.loaded;
         next.choice = m_current.choice;
     }
-    next.theme = next.loaded.merged();
     next.accent =
         vela::accent::userAccent(next.theme, next.light, next.accentSource, next.chosenAccent, next.wallpaperColor)
             .color;
@@ -361,7 +366,20 @@ void Appearance::reload()
         vela::material::windowFill(next.theme, next.light, next.tonal.value(QStringLiteral("surface")).value<QColor>());
     next.background = fill.isValid() ? fill : next.mica;
     next.backgroundInactive = fill.isValid() ? fill : next.micaInactive;
+    // A shell-only edit updates the lock preview without invalidating the
+    // app palette. Publish both modes before notifying either observer.
+    const bool previewChanged = m_shellLight != shellLight;
+    const bool fileChanged = m_configuredTheme != configuredTheme;
+    m_configuredTheme = configuredTheme;
+    m_shellLight = shellLight;
     if (next == m_current) {
+        if (previewChanged) {
+            emit shellModeChanged();
+        } else if (fileChanged) {
+            // The lock reads the files afresh, even when the running app
+            // keeps the last good package. Repair can restore that exact one.
+            emit previewThemeChanged();
+        }
         return;
     }
     const bool first = !m_generation;
@@ -379,6 +397,14 @@ void Appearance::reload()
         }
     }
     if (!first) {
+        if (previewChanged) {
+            const QPointer<Appearance> guard(this);
+            const auto published = m_generation;
+            emit shellModeChanged();
+            if (!guard || m_generation != published) {
+                return; // A synchronous reload already published the newer generation.
+            }
+        }
         emit changed();
     }
 }

@@ -1857,6 +1857,14 @@
         <source>suspend sleep standby idle timeout battery laptop</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Lock screen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>lock screen background picture wallpaper media controls playback music</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>Shell</name>

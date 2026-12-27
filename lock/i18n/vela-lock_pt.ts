@@ -35,5 +35,17 @@
         <source>You can enter your password in a moment.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Authentication is unavailable. Try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>AltGr</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Space</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 </TS>

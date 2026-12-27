@@ -37,6 +37,8 @@ constexpr std::array pageList {
         "preferences-desktop-theme", true },
     Page { "background", QT_TRANSLATE_NOOP("SettingsCatalog", "Background"), "personalization", "BackgroundPage.qml",
         "preferences-desktop-wallpaper", true },
+    Page { "lock-screen", QT_TRANSLATE_NOOP("SettingsCatalog", "Lock screen"), "personalization", "LockScreenPage.qml",
+        "system-lock-screen", true },
     Page { "colors", QT_TRANSLATE_NOOP("SettingsCatalog", "Colors"), "personalization", "ColorsPage.qml",
         "preferences-desktop-color", true },
     Page { "themes", QT_TRANSLATE_NOOP("SettingsCatalog", "Themes"), "personalization", "ThemesPage.qml",
@@ -154,6 +156,9 @@ constexpr std::array entryList {
         QT_TRANSLATE_NOOP("SettingsCatalog", "picture desktop photo wallpaper") },
     Entry { "background", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Show desktop icons"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "desktop icons files folders show hide") },
+    Entry { "lock-screen", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Lock screen"),
+        QT_TRANSLATE_NOOP(
+            "SettingsCatalog", "lock screen background picture wallpaper media controls playback music") },
     Entry { "colors", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Colors"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "accent color theme dark light mode") },
     Entry { "colors", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Custom color"),

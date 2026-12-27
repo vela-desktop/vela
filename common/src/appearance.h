@@ -25,6 +25,7 @@ class Appearance : public QObject {
     Q_OBJECT
     Q_PROPERTY(quint64 generation READ generation NOTIFY changed)
     Q_PROPERTY(bool light READ light NOTIFY changed)
+    Q_PROPERTY(bool shellLight READ shellLight NOTIFY shellModeChanged)
     // The user's accent: the chosen one, or the wallpaper's when the user or
     // the theme asks (accentsource.h, steps 2-3). Theme.qml puts a theme's
     // own accent over it.
@@ -72,6 +73,7 @@ public:
 
     quint64 generation() const { return m_generation; }
     bool light() const { return m_current.light; }
+    bool shellLight() const { return m_shellLight; }
     QColor accent() const { return m_current.accent; }
     QVariantMap tonal() const { return m_current.tonal; }
     QColor wallpaperColor() const { return m_current.wallpaperColor; }
@@ -83,6 +85,18 @@ public:
     QColor mica() const { return m_current.mica; }
     QColor background() const { return m_current.background; }
     QColor backgroundInactive() const { return m_current.backgroundInactive; }
+    // Inputs a new process will see, including the fallback when the
+    // running app is holding on to an earlier, complete theme.
+    struct ConfiguredColors {
+        QVariantMap theme;
+        vela::accent::Source source = vela::accent::Source::Theme;
+        QColor chosen;
+        QColor wallpaper;
+    };
+    ConfiguredColors configuredColors() const
+    {
+        return { m_configuredTheme, m_current.accentSource, m_current.chosenAccent, m_current.wallpaperColor };
+    }
     struct TitleBars {
         QColor active;
         QColor inactive;
@@ -125,6 +139,12 @@ public:
 
 signals:
     void changed();
+    // Text painted into images needs a repaint after the family is applied.
+    void systemFontChanged();
+    // Shell previews in apps also follow edits made outside Settings.
+    void shellModeChanged();
+    // Only the theme the lock would load changed. The app snapshot is unchanged.
+    void previewThemeChanged();
     void iconModeChanged();
     void iconRevisionChanged();
     void hiddenMenuEntriesChanged();
@@ -138,6 +158,8 @@ private:
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;
     bool m_watching = false;
+    bool m_shellLight = false;
+    QVariantMap m_configuredTheme;
     struct Snapshot {
         bool light = false;
         QColor accent;

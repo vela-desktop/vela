@@ -319,10 +319,27 @@ the drawing and try field of §5.4 use them too.
   then counts Ctrl as consumed): the character is typed, on Ctrl+A too. No
   layout in xkeyboard-config does; its option `nbsp:level4nl` does on Space,
   and a custom layout may.
-- The keyboard goes to the lock surface under the mouse when it appears, then
-  to the one clicked. When its display is unplugged, the compositor gives it
-  to one that is left (`compositor/src/lock.c`), so typing goes on without a
-  click.
+- A dead key or Compose sequence adds text only when complete. Backspace
+  first cancels an unfinished sequence. The field shows the physical
+  keyboard's active layout when there are several.
+- Only one display shows the password field. The others keep their clocks.
+  Click a different clock to move the field there, keeping the text. If
+  that display goes away, typing continues on a remaining one. Escape or
+  30 seconds of inactivity clears the field and returns to the clock.
+- The keyboard button opens a panel inside the lock surface. Its keys use
+  the same XKB map and Compose state as physical input. Shift and AltGr
+  apply to the next character. The layout button changes the panel alone.
+  The number and bottom letter rows make room for the extra JIS and
+  Brazilian ABNT2 keys when the layout uses them. Shift leaves the keys
+  in place, including the Japanese key for `_`.
+  Without a usable physical keymap, the panel reads the configured layouts
+  and system defaults, with a US fallback. Losing the map also clears Caps
+  Lock and cancels any unfinished tap or Compose sequence. A replacement
+  map starts with its own Caps Lock state. The arrow submits like Enter.
+- With a compositor that delivers `wl_touch`, tapping the clock or field
+  opens the panel automatically. A physical key hides an automatically
+  opened panel. This depends on [touch support](roadmap.md) in Vela.
+  Pointer clicks work independently of touch support.
 
 ## 7. Num Lock at startup
 
@@ -430,11 +447,11 @@ duration).
 - **On the lock screen** the shell's layers are hidden by design
   (`compositor/src/lock.c`), so the compositor sends nothing and
   `vela-lock` draws the same pill on its own surface, on the clock and on
-  the password, 48 from the bottom (no taskbar there): it takes the first
+  the password, above the keyboard if open. It takes the first
   `wl_keyboard.modifiers` as where Caps Lock starts and shows each change
-  after it, whole for 1.5 seconds, then fading in the shell's exit
-  duration (150 ms), both times `animation-duration`; without animation
-  effects it disappears at once after 1.5 seconds.
+  after it, whole for 1.5 seconds, then fading for 200 ms. Both times
+  follow `animation-duration`. Without animation effects it disappears
+  at once after 1.5 seconds.
 - A switch, *Show Caps Lock on screen* in Keyboard > Typing
   (`caps-lock-osd=yes`), turns it off. The compositor reads it with the
   other keyboard keys when Settings asks it to reload; `vela-lock` when it

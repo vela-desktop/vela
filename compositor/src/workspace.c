@@ -355,6 +355,7 @@ void vela_workspaces_switch(struct vela_server *server, int index, bool refocus_
     finish_switch(server); // a switch still in progress ends at once
     int previous = ws->current;
     ws->current = index;
+    ++ws->switch_serial;
     ws->direction = index > previous ? 1 : -1;
     // The previews belong to the previous desktop. Releasing Alt after
     // switching must not select a window there and switch right back.
