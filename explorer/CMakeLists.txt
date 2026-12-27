@@ -5,7 +5,7 @@
 # Quick Controls style), to start fast. It reuses shell pieces: installed apps
 # ("Open with"), thumbnails, KDE service menus and system actions.
 # The shared menu stack comes from Vela.Controls.
-find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Svg WaylandClient)
 
 qt_standard_project_setup(REQUIRES 6.5)
 

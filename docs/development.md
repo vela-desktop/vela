@@ -149,7 +149,7 @@ To set an option when configuring a build, use `-DNAME=VALUE` (for example,
 | `VELA_BUILD_REPORT` | `ON` | Install the standalone diagnostic reporter; requires Python 3.13 or newer. |
 | `VELA_REPORT_GUI` | Same as `VELA_BUILD_SHELL` | Build the ordinary Qt Widgets reporting window, also usable in other desktops. |
 | `VELA_WLROOTS` | `wlroots-0.20` | pkg-config name used for wlroots. Only wlroots 0.20 is supported. |
-| `VELA_CPU_TARGET` | `x86-64-v3` | x86-64 ISA/codegen baseline; optional local override such as `native` or `znver5` for single-machine builds. The installed `vela-session` performs a v3 CPU preflight before launching the compositor. |
+| `VELA_CPU_TARGET` | `x86-64-v3` | x86-64 ISA/codegen baseline; optional local override such as `native` or `znver5` for single-machine builds. `x86-64-v2` and `x86-64` build for [older CPUs](hardware.md#older-cpus), which are not supported. The installed `vela-session` checks the CPU for the level of the build before launching the compositor. |
 
 For example:
 
@@ -805,22 +805,34 @@ A control goes into `Vela.Controls` only when two programs use it; otherwise it 
 
 ## Debugging rendering
 
-The shell, Files, Settings and the polkit prompt call `vela::rendering::selectVulkan()` after creating
-the application and before constructing a window. On scene graph initialization
-`requireVulkan()` checks the actual renderer on the render thread. Look for
-`vela-files: Qt Quick renders with Vulkan` in the client log. The choice
-is local to the process. A desktop style, a Qt environment override or a
-different default on another desktop must never silently select software
-rendering. The Qt Quick unit tests run in separate offscreen processes.
+The shell, Files, Settings and the polkit prompt call
+`vela::rendering::selectVulkan()` after creating the application and before
+constructing a window. On scene graph initialization `requireVulkan()` checks
+the actual renderer on the render thread. Look for
+`vela-files: Qt Quick renders with Vulkan` in the client log. The choice is
+local to the process. A desktop style, a Qt environment override or a different
+default on another desktop must never silently select software rendering. The
+Qt Quick unit tests run in separate offscreen processes. The lock screen and
+the problem reporter draw on the CPU.
 
-The renderer and the dependency list answer different questions. On 0.3
-the client import check runs `readelf -d` as well as `nm`. Vela uses
-`--as-needed` to drop unused OpenGL libraries from its direct dependencies
-even in local builds. Distribution builds of Qt and wlroots can still
-load those libraries transitively. Their presence in `ldd` alone does
-not identify the rendering API. Check the first scene graph log for
-Vulkan and run the [application tests](../tests/functional/test_apps.py)
+`selectVulkan()` also asks for a swap interval of 0, which lets Qt choose
+mailbox presentation. A covered surface or one on a dark output gets no
+frame callbacks. Waiting for one in a FIFO present stopped a maximized
+Files when its folder changed with the screens off. Unplugging a monitor
+during the veil animation could freeze the prompt indefinitely. With
+mailbox, scrolling Files on an RX 9070 XT (Mesa 26.3.3) kept 60, 144 and
+240 frames per second. Frames later than one and a half periods went
+from none to 1.0% at 144 Hz and 1.5% at 240 Hz.
+
+Qt exports its optional graphics libraries to CMake consumers. Vela links
+with `--as-needed` and checks direct dependencies with `readelf -d` in the
+`*-qt-imports` tests. Qt can load OpenGL transitively. To identify the
+renderer, check the scene graph log and run the [application tests](../tests/functional/test_apps.py)
 with an alternate Qt default.
+
+`vela::controls::Application::loadWindow()` registers the root for
+[recovery on compositor restart](vulkan-device-loss.md#qt-quick-windows-across-a-restart).
+For immediate hide and show cycles, see [Mesa Venus](vulkan-device-loss.md#reopening-a-window-on-mesa-venus).
 
 `SIGUSR1` forces a full redraw for damage-tracking diagnostics. The real
 compositor is named `vela-compositor`; its session supervisor is named

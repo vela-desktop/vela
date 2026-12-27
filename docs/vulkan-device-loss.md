@@ -58,7 +58,7 @@ Files and Settings builds when explicitly selecting Vulkan. A new surface
 may even have the same handle. Keeping a Qt window object alive is useful
 for its state, but it does not make the old swapchain reusable.
 
-[Application](../common/src/controls.cpp) observes screen removal and
+[Application](../common/src/windowrecovery.cpp) observes screen removal and
 retirement of the compositor global on Qt's registry queue. The latter
 covers Qt's placeholder screen when all monitors have gone. Only a
 connection error starts recovery. On that signal the application drops
@@ -90,6 +90,12 @@ all outputs and with a second rapid restart. The 0.3 check used a Radeon
 RX 9070 XT with RADV, virtual outputs from 60 to 360 Hz at 100%, 125% and
 150%, and Qt 6.12.1. It exercised connection loss, without resetting
 the GPU or testing physical hotplug.
+
+The authentication prompt uses Vulkan too. Its agent exits with the
+compositor. The prompt clears `QT_WAYLAND_RECONNECT` before starting Qt
+so a disconnect ends the request. [The prompt and agent tests](../tests/functional/test_polkit.py)
+check that a fresh request works after the supervisor restarts the
+compositor. See [queue and cancellation](polkit-agent.md#43-queue-and-cancellation).
 
 ## Reopening a window on Mesa Venus
 

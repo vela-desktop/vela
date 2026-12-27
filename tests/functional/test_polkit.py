@@ -25,6 +25,7 @@ import time
 import unittest
 
 from harness import BUILD, TIME_SCALE, PrivateBus, Session, TimeoutError, stop_process_group, tool
+from test_session import child_compositor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROMPT = os.path.join(BUILD, "polkit", "vela-polkit-prompt")
@@ -58,8 +59,8 @@ class Prompt:
     def __init__(self, vela, **environment):
         self.vela = vela
         # Its errors in Vela's log, which a failing test prints.
-        self.process = subprocess.Popen([PROMPT], env=dict(vela.client_env, **environment),
-                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=vela.log)
+        self.process = subprocess.Popen([PROMPT], env=dict(vela.client_env, **environment), stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=vela.log)
         vela.clients.append(self.process)
         self.pending = b""
 
@@ -133,7 +134,7 @@ class PromptTests(unittest.TestCase):
     def test_prompt_uses_vulkan_even_with_a_different_qt_default(self):
         prompt = Prompt(self.vela, QT_FORCE_STDERR_LOGGING="1", QSG_RHI_BACKEND="opengl", QT_QUICK_BACKEND="software")
         prompt.show()
-        self.assertIn("vela-polkit-prompt: Qt Quick renders with Vulkan", self.vela.log_text())
+        self.vela.wait_for_log("vela-polkit-prompt: Qt Quick renders with Vulkan")
         prompt.send("cancel")
         self.assertEqual(prompt.wait_exit(), 0)
 
@@ -409,11 +410,63 @@ class PromptOnTwoOutputs(unittest.TestCase):
             vela.wait_for(no_prompt, what="dialog and veils gone")
 
 
+class PromptLosesTheVeil(unittest.TestCase):
+    def test_the_dialog_works_after_the_other_output_goes_mid_fade(self):
+        # The veil is still fading in when its output goes: no more frame
+        # callbacks. A FIFO present would wait for one for ever, and the
+        # dialog with it, holding the keyboard.
+        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            for delay in (0.08, 0.15, 0.2):
+                with self.subTest(delay=delay):
+                    vela.command("test-output add 1920x1080")
+                    state = vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
+                    names = {output["name"] for output in state["outputs"]}
+                    prompt = Prompt(vela)
+                    dialog = layer(prompt.show(), "vela-polkit")["output"]
+                    time.sleep(delay)
+                    vela.command(f"test-output remove {(names - {dialog}).pop()}")
+                    vela.wait_for(lambda s: len(s["outputs"]) == 1, what="the veil's output gone")
+                    type_and_enter(vela, PASSWORD)
+                    self.assertEqual(prompt.read_line(), "response " + PASSWORD)
+                    prompt.send("done")
+                    self.assertEqual(prompt.wait_exit(), 0)
+
+
+class PromptAcrossARestart(unittest.TestCase):
+    """The compositor goes away under the prompt: the prompt ends by itself,
+    without crashing in Qt or Vulkan, and answers nothing."""
+
+    def test_the_prompt_ends_with_its_compositor(self):
+        with PrivateBus() as bus, Session(supervise=True, env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            # With a veil, a second Vulkan window.
+            vela.command("test-output add 1920x1080")
+            vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
+            # What the supervised compositor gives its children.
+            prompt = Prompt(vela, QT_WAYLAND_RECONNECT="1")
+            prompt.show()
+            vela.wait_for(lambda s: layer(s, "vela-polkit-veil"), what="the veil")
+            child = child_compositor(vela.process.pid)
+            self.assertIsNotNone(child)
+            self.assertGreater(child, 1)
+            os.kill(child, signal.SIGKILL)  # only this disposable supervisor's child
+            self.assertGreaterEqual(prompt.wait_exit(10), 0, vela.log_text()[-2500:])  # negative: a signal
+            self.assertEqual(prompt.process.stdout.read(), b"")
+            # The next compositor starts clean, and a new prompt works there.
+            vela.wait_for_log("vela-supervise: restarting it")
+            vela.wait_for(no_prompt, timeout=15, reconnect=True, what="no prompt after the restart")
+            prompt = Prompt(vela, QT_WAYLAND_RECONNECT="1")
+            prompt.show()
+            type_and_enter(vela, PASSWORD)
+            self.assertEqual(prompt.read_line(), "response " + PASSWORD)
+            prompt.send("done")
+            self.assertEqual(prompt.wait_exit(), 0)
+
+
 @unittest.skipUnless(dbus and shutil.which("dbus-daemon"), "needs dbus-python and dbus-daemon")
 class AgentTests(unittest.TestCase):
     """The real agent, started by the compositor, with a fake polkitd."""
 
-    def start(self, reject=False, language=None, backend=None):
+    def start(self, reject=False, language=None, backend=None, supervise=False):
         # The system bus of the test: polkitd's, owned by fake_polkitd.py.
         self.bus = PrivateBus()
         self.address = self.bus.start()
@@ -426,7 +479,7 @@ class AgentTests(unittest.TestCase):
             os.makedirs(os.path.join(self.config, "vela"))
             with open(os.path.join(self.config, "vela", "vela.conf"), "w") as conf:
                 conf.write(f"language={language}\n")
-        self.vela = Session(env={
+        self.vela = Session(supervise=supervise, env={
             "VELA_POLKIT_AGENT": AGENT,
             "VELA_POLKIT_TEST_PASSWORD": PASSWORD,
             "DBUS_SYSTEM_BUS_ADDRESS": self.address,
@@ -583,6 +636,31 @@ class AgentTests(unittest.TestCase):
         os.kill(pid, signal.SIGSEGV)
         self.registrations(count=2)
         self.assertIn("restarting it", self.vela.log_text())
+
+    def test_a_compositor_restart_ends_the_request(self):
+        # The agent and its prompt go with the compositor; the next one
+        # starts a new agent, whose prompt works.
+        self.start(supervise=True)
+        self.registrations()
+        child = child_compositor(self.vela.process.pid)
+        self.assertIsNotNone(child)
+        self.assertGreater(child, 1)
+        agent = self.child_named("vela-polkit-age", child)
+        self.assertIsNotNone(agent)
+        self.begin("c1")
+        self.vela.wait_for(dialog_shown, timeout=8, what="the dialog")
+        prompt = self.child_named("vela-polkit-pro", agent)
+        self.assertIsNotNone(prompt)
+        os.kill(child, signal.SIGKILL)  # only this disposable supervisor's child
+        self.registrations(count=2, timeout=15)
+        self.assertNotIn(self.result("c1"), ("ok", "pending"))
+        self.vela.wait_for(no_prompt, timeout=8, reconnect=True, what="no prompt after the restart")
+        self.vela.wait_for(lambda _: not os.path.exists(f"/proc/{prompt}"), read_state=False,
+                           what="the first prompt's process gone")
+        self.begin("c2")
+        self.vela.wait_for(dialog_shown, timeout=8, what="the next dialog")
+        type_and_enter(self.vela, PASSWORD)
+        self.assertEqual(self.result("c2"), "ok")
 
     def test_registers_again_when_polkitd_restarts(self):
         # libpolkit-agent-1 registers again when polkitd's name comes back

@@ -83,7 +83,7 @@ jobs:
 
       # Every CPU test belongs to exactly one lane (docs/ci-lanes.md): native
       # programs, programs linked to Qt, and repository scripts. The GPU and
-      # Qt Quick RHI tests need a GPU or an OpenGL context and are in none.
+      # Qt Quick RHI tests need a GPU or a Vulkan driver and are in none.
       - name: Split the tests into lanes
         if: steps.sources.outputs.heavy == 'true'
         run: |

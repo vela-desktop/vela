@@ -39,7 +39,9 @@ target_compile_options(vela-rendering PRIVATE -Wall -Wextra)
 target_link_libraries(vela-rendering PUBLIC Qt6::Quick PRIVATE vela-process)
 # Some Qt packages export all graphics libraries on Qt6::Quick. Retain
 # only the ones the client uses, even without distribution linker flags.
-target_link_options(vela-rendering INTERFACE "LINKER:--as-needed")
+if(VELA_TOOLKIT_ONLY)
+    target_link_options(vela-rendering INTERFACE "LINKER:--as-needed")
+endif()
 
 # vela-color: Material's HCT color space, tonal palettes, the Tonal Spot
 # scheme and a wallpaper's source color, ported from Material Color
@@ -251,6 +253,8 @@ qt_add_qml_module(vela-controls
         src/velaconf.h
         src/wheelscroller.cpp
         src/wheelscroller.h
+        src/windowrecovery.cpp
+        src/waylandpresence.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c)
 

@@ -8,6 +8,7 @@ import re
 import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 from harness import BUILD, TIME_SCALE, PrivateBus, Session, SurfaceChanges
@@ -41,13 +42,52 @@ class Logout(unittest.TestCase):
 
 
 @unittest.skipUnless(os.path.exists(SETTINGS) and os.path.exists(FILES), "Desktop apps not built")
+class Vulkan(unittest.TestCase):
+    def test_apps_use_vulkan_even_with_a_different_qt_default(self):
+        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_FORCE_STDERR_LOGGING="1",
+                       QSG_RHI_BACKEND="opengl", QT_QUICK_BACKEND="software", PIPEWIRE_REMOTE="vela-nonexistent")
+            for command in ([FILES, env["HOME"]], [SETTINGS, "--page", "personalization"]):
+                with self.subTest(program=os.path.basename(command[0])):
+                    path = vela.next_client_log()
+                    vela.open_window(command=command, env=env, timeout=15)
+                    with open(path, encoding="utf-8", errors="replace") as log:
+                        self.assertIn(f"{os.path.basename(command[0])}: Qt Quick renders with Vulkan", log.read())
+
+
+@unittest.skipUnless(os.path.exists(SETTINGS) and os.path.exists(FILES), "Desktop apps not built")
+class DarkScreens(unittest.TestCase):
+    """With every screen off no surface gets a frame callback. A FIFO present
+    would wait for one, and the whole app with it (docs/development.md, "Debugging rendering")."""
+
+    def test_files_keeps_working_while_the_screens_are_off(self):
+        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            directory = os.path.join(vela.directory, "Changing")
+            os.makedirs(directory)
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland")
+            window = vela.open_window(command=[FILES, directory], env=env, timeout=15)
+            client = vela.clients[-1]
+            vela.wait_still(window)
+            vela.command(f"window {window} maximize")
+            vela.wait_still(window)
+            vela.command("test-power off")
+            # The listing changes and asks for frames nobody will show.
+            for i in range(20):
+                with open(os.path.join(directory, f"{i}.txt"), "w", encoding="utf-8"):
+                    pass
+                time.sleep(0.05)
+            vela.command(f"window {window} close")
+            self.assertEqual(client.wait(timeout=5 * TIME_SCALE), 0)
+
+
+@unittest.skipUnless(os.path.exists(SETTINGS) and os.path.exists(FILES), "Desktop apps not built")
 class Recovery(unittest.TestCase):
     def exercise(self, command, count=1, unplug=False, maximize=False, dialog=False):
         with PrivateBus() as bus, Session(size="1920x1080@120", supervise=True,
                                          env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
             env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_WAYLAND_RECONNECT="1",
                        WAYLAND_DEBUG="client", QT_FORCE_STDERR_LOGGING="1",
-                       QT_LOGGING_RULES="qt.rhi.general=true")
+                       QT_LOGGING_RULES="qt.rhi.general=true", PIPEWIRE_REMOTE="vela-nonexistent")
             if dialog:
                 # The in-process Qt Quick fallback owns a second Vulkan window.
                 env["QT_NO_XDG_DESKTOP_PORTAL"] = "1"
@@ -304,20 +344,10 @@ class ShortcutRecording(unittest.TestCase):
 
 @unittest.skipUnless(os.path.exists(FILES) and os.path.exists(SETTINGS), "Desktop apps not built")
 class DesktopStyle(unittest.TestCase):
-    def test_apps_use_vulkan_even_with_a_different_qt_default(self):
-        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
-            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_FORCE_STDERR_LOGGING="1",
-                       QSG_RHI_BACKEND="opengl", QT_QUICK_BACKEND="software")
-            for command in ([FILES, env["HOME"]], [SETTINGS, "--page", "personalization"]):
-                with self.subTest(program=command[0]):
-                    log_path = vela.next_client_log()
-                    vela.open_window(command=command, env=env, timeout=15)
-                    with open(log_path, encoding="utf-8", errors="replace") as log:
-                        self.assertIn(f"{os.path.basename(command[0])}: Qt Quick renders with Vulkan", log.read())
-
     def test_preferences_load_with_live_qml_bindings(self):
         with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
-            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_FORCE_STDERR_LOGGING="1")
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_FORCE_STDERR_LOGGING="1",
+                       PIPEWIRE_REMOTE="vela-nonexistent")
             for page in ("accessibility", "bluetooth", "network", "taskbar", "mouse", "touchpad", "power"):
                 with self.subTest(page=page):
                     path = vela.next_client_log()

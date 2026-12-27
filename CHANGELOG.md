@@ -39,13 +39,20 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - Deleting a file inside a folder in the Recycle Bin now preserves the
   restore information of a separate item with the same name.
 
-- File Explorer, Settings and the authentication prompt now use the same
-  required Vulkan renderer as the shell. Applications launched from Vela
-  keep their own graphics settings.
+- Vela can be compiled on x86-64 CPUs older than x86-64-v3. They are still not
+  supported, Vela may not run at full performance on them, and the packages do
+  not change. `vela-update` warns, asks whether to continue and builds for the
+  CPU, and the session then starts on it. An update to a Beta package, which
+  can't run there, stops before downloading it ([older CPUs](docs/hardware.md#older-cpus)). Thanks to @Samenal-sys for
+  part of the code (#502).
 
 - Steam, SDL games and media players can keep the screen on and prevent
   automatic locking through `org.freedesktop.ScreenSaver`. Closing the app
   releases its requests. You can still lock the screen at any time.
+
+- File Explorer, Settings and the authentication dialog now draw with Vulkan,
+  like the shell and the compositor, instead of OpenGL. Apps opened from File
+  Explorer and Settings keep their own graphics settings.
 
 - Tooltips, menus and window previews are no longer hidden. The tooltips of the
   icons in the taskbar's hidden icons panel appeared behind it and now rest

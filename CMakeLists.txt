@@ -62,6 +62,13 @@ if(VELA_LINKER_FULL_RELRO)
     add_link_options("LINKER:-z,relro,-z,now")
 endif()
 
+# Qt6::Gui and Qt6::Quick put OpenGL on the link line of everything that uses
+# them. Record only the libraries a program calls, as distribution flags do.
+check_linker_flag(C "LINKER:--as-needed" VELA_LINKER_AS_NEEDED)
+if(VELA_LINKER_AS_NEEDED)
+    add_link_options("LINKER:--as-needed")
+endif()
+
 option(VELA_BUILD_CAPTURE_TOOLS "Build the lightweight screen-dump CLI separately from the GPU test tools" OFF)
 option(VELA_BUILD_GPU_TEST_TOOLS "Build GPU-intensive test clients (only relevant when VELA_BUILD_TOOLS=ON)" ON)
 
@@ -189,8 +196,10 @@ if(VELA_BUILD_SHELL)
         vela_configure_qml(${target})
     endforeach()
     if(VELA_BUILD_TOOLS)
-        foreach(app IN LISTS vela_qml_apps)
-            vela_add_qt_import_test(${app}-qt-imports ${app})
+        foreach(app IN LISTS vela_qml_apps ITEMS vela-lock vela-report-gui)
+            if(TARGET ${app})
+                vela_add_qt_import_test(${app}-qt-imports ${app})
+            endif()
         endforeach()
     endif()
 endif()
