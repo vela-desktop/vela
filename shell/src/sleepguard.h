@@ -6,6 +6,7 @@
 #include <QByteArray>
 #include <QDBusConnection>
 #include <QDBusUnixFileDescriptor>
+#include <QJsonObject>
 #include <QLocalSocket>
 #include <QObject>
 #include <QString>
@@ -18,8 +19,8 @@
 //
 // What the computer can do (CanSuspend, CanHibernate) is asked
 // asynchronously, never with a blocking call: when the shell starts and each
-// time Start opens (refresh). Before the computer sleeps or hibernates the
-// screen locks: the shell holds logind's "delay" inhibitor, and when logind
+// time Start opens (refresh). Until the compositor confirms its guard,
+// the shell holds logind's "delay" inhibitor, and when logind
 // announces the sleep (PrepareForSleep) it asks the compositor to lock and
 // releases the delay once the compositor confirms that the desktop is hidden
 // on every output ("watch lock", compositor/src/lock.h), or at logind's
@@ -53,6 +54,12 @@ public:
     Q_INVOKABLE void suspend();
     Q_INVOKABLE void hibernate();
 
+    // Power and lock share the same ordered connection. No queued request
+    // is replayed across reconnects. Commands do not include a newline.
+    bool sendCommand(const QByteArray& command);
+    void setCompositorGuard(bool ready);
+    bool handedOver() const { return m_handedOver; }
+
     // For tests.
     bool holdingDelay() const { return m_delay.isValid(); }
     bool desktopHidden() const { return m_hidden; }
@@ -65,12 +72,19 @@ signals:
     // The delay was let go, after the lock was confirmed or at the limit.
     void delayReleased(bool confirmed);
     void unlockedChanged();
+    void handoverChanged();
+    void controlConnected();
+    void controlDisconnected();
+    void controlMessage(const QJsonObject& message);
 
 private slots:
     void onPrepareForSleep(bool starting);
 
 private:
     void takeDelay();
+    void loadDelayLimit();
+    void updateHandover();
+    void requestLock();
     void releaseDelay(bool confirmed);
     void call(const QString& method, const QString& action);
     void connectToCompositor();
@@ -82,6 +96,11 @@ private:
     QString m_socketPath;
     QDBusUnixFileDescriptor m_delay; // while it's open, logind waits before sleeping
     bool m_takingDelay = false;
+    bool m_compositorGuard = false;
+    bool m_guest = false;
+    bool m_handedOver = false;
+    quint64 m_refresh = 0;
+    quint64 m_epoch = 0;
     bool m_sleeping = false; // between PrepareForSleep(true) and (false)
     bool m_canSuspend = false;
     bool m_canHibernate = false;

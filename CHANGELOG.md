@@ -10,6 +10,16 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- In **System → Power & battery**, set separate screen-off and suspend
+  times on battery and when plugged in. Automatic suspend stays off until
+  you choose a time or accept the laptop defaults. File transfers, updates
+  and applications can keep the computer awake.
+- On a laptop the battery is a button of its own on the taskbar. Click it
+  to change the power mode or open the power settings, or point at it for
+  the charge and the power source.
+- The compositor protects the desktop across sleep and resume even when
+  the shell restarts. Display brightness keys show the level on the
+  selected monitor and keep that target while held.
 - Unplugging or disabling the monitor that shows the authentication dialog, or
   closing a laptop's lid over it, no longer loses it. The dialog moves to
   another monitor, or waits for one, with what you had typed. Before, it
@@ -64,6 +74,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - Steam, SDL games and media players can keep the screen on and prevent
   automatic locking through `org.freedesktop.ScreenSaver`. Closing the app
   releases its requests. You can still lock the screen at any time.
+
+- Quick Settings and the Power page show the power source separately from
+  the battery's charge and state. A laptop can be plugged in while charging
+  is paused or the battery is discharging. Selecting the battery in Quick
+  Settings opens Power. Battery alerts also follow the laptop's own packs
+  when UPower displays a UPS.
 
 - File Explorer, Settings and the authentication dialog now draw with Vulkan,
   like the shell and the compositor, instead of OpenGL. Apps opened from File

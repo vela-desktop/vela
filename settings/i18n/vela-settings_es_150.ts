@@ -2443,6 +2443,10 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>Configuración</translation>
     </message>
     <message>
+        <source>Power &amp; battery</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Choose your password manager</source>
         <translation>Elige tu gestor de contraseñas</translation>
     </message>
@@ -2903,20 +2907,16 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>Nunca</translation>
     </message>
     <message>
-        <source> minute</source>
-        <translation> minuto</translation>
+        <source>%1 min</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <source> minutes</source>
-        <translation> minutos</translation>
+        <source>On battery</source>
+        <translation type="unfinished">Con batería</translation>
     </message>
     <message>
-        <source> hour</source>
-        <translation> hora</translation>
-    </message>
-    <message>
-        <source> hours</source>
-        <translation> horas</translation>
+        <source>Plugged in</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Energy saver</source>
@@ -2931,20 +2931,64 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>Mejor rendimiento</translation>
     </message>
     <message>
-        <source>Charging</source>
-        <translation>Cargando</translation>
-    </message>
-    <message>
-        <source>Fully charged</source>
-        <translation>Completamente cargado</translation>
-    </message>
-    <message>
-        <source>On battery</source>
-        <translation>Con batería</translation>
-    </message>
-    <message>
         <source>Battery</source>
         <translation>Batería</translation>
+    </message>
+    <message>
+        <source>Could not save your change</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Power settings unavailable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check the power settings in vela.conf and vela-shell.conf.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Wait for the desktop to reconnect. After an update, sign out and in again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Laptop defaults</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>On battery: %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use laptop defaults</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Turn off the screen after</source>
+        <translation type="unfinished">Apagar la pantalla después de</translation>
+    </message>
+    <message>
+        <source>Suspend after</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Automatic suspend unavailable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela can&apos;t make sure the screen locks before sleep.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Only the session in use at this computer can suspend it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela can&apos;t tell when an app, such as a video, needs the computer awake.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The system doesn&apos;t allow suspending without confirmation.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Battery notifications</source>
@@ -2967,14 +3011,6 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>Con carga</translation>
     </message>
     <message>
-        <source>Screen and sleep</source>
-        <translation>Pantalla y suspensión</translation>
-    </message>
-    <message>
-        <source>After this long without using the mouse or keyboard, the screen turns off</source>
-        <translation>Después de este tiempo sin usar el ratón ni el teclado, la pantalla se apaga</translation>
-    </message>
-    <message>
         <source>Lock the screen when it turns off</source>
         <translation>Bloquear la pantalla cuando se apague</translation>
     </message>
@@ -2989,6 +3025,42 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>Optimize your device based on power use and performance</source>
         <translation>Optimiza tu dispositivo según el consumo de energía y el rendimiento</translation>
+    </message>
+    <message>
+        <source>Plugged in: %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 h</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>screen off after %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>screen always on</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>suspend after %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>no automatic suspend</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>In use now</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The saved value is back. Try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No thanks</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -3709,6 +3781,14 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
         <translation>menú de inicio todas las aplicaciones letra alfabeto filtro rueda deslizar teclado</translation>
+    </message>
+    <message>
+        <source>Suspend after</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>suspend sleep standby idle timeout battery laptop</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -4432,14 +4512,6 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>Alertas de aplicaciones y del sistema, no molestar, su número junto al reloj</translation>
     </message>
     <message>
-        <source>Power</source>
-        <translation>Energía</translation>
-    </message>
-    <message>
-        <source>Sleep, battery usage, energy saver</source>
-        <translation>Suspensión, consumo de batería, ahorro de energía</translation>
-    </message>
-    <message>
         <source>Screen and sleep, power mode</source>
         <translation>Pantalla y suspensión, modo de energía</translation>
     </message>
@@ -4470,6 +4542,10 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>The selected password manager is not installed. Install it or choose the other provider, then sign out and back in.</source>
         <translation>El gestor de contraseñas seleccionado no está instalado. Instálalo o elige el otro proveedor y, después, cierra sesión y vuelve a iniciarla.</translation>
+    </message>
+    <message>
+        <source>Screen, sleep and battery notifications</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>This password manager will be used after signing out and back in. The running session still uses the previous choice.</source>
@@ -4522,6 +4598,45 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>Device specifications, rename your PC, operating system specifications</source>
         <translation>Especificaciones del dispositivo, cambiar el nombre del equipo, especificaciones del sistema operativo</translation>
+    </message>
+</context>
+<context>
+    <name>SystemStatus</name>
+    <message>
+        <source>On battery</source>
+        <translation>Con batería</translation>
+    </message>
+    <message>
+        <source>Plugged in</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Charging</source>
+        <translation>Cargando</translation>
+    </message>
+    <message>
+        <source>Discharging</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Empty</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fully charged</source>
+        <translation>Completamente cargado</translation>
+    </message>
+    <message>
+        <source>Charging paused</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Discharging paused</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Battery state unknown</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

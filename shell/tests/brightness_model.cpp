@@ -102,6 +102,45 @@ private slots:
         QLocalServer::removeServer(path);
     }
 
+    void keyIndicatorIgnoresReplayAndCorrectsInPlace()
+    {
+        Brightness model(nullptr, path);
+        accept();
+        QSignalSpy changed(&model, &Brightness::changed);
+        QSignalSpy osd(&model, &Brightness::osdRequested);
+        auto send = [this, &changed](int serial, double value, bool pending) {
+            changed.clear();
+            const QJsonObject display {
+                { QStringLiteral("name"), QStringLiteral("DP-3") },
+                { QStringLiteral("serial"), serial },
+                { QStringLiteral("value"), value < 0 ? QJsonValue() : QJsonValue(value) },
+                { QStringLiteral("pending"), pending },
+            };
+            const QJsonObject state {
+                { QStringLiteral("outputs"), QJsonArray() },
+                { QStringLiteral("osd"), display },
+            };
+            compositor->write(QJsonDocument(state).toJson(QJsonDocument::Compact) + '\n');
+            compositor->flush();
+            QTRY_COMPARE(changed.size(), 1);
+        };
+        send(2, 0.6, false);
+        QCOMPARE(osd.size(), 0);
+        send(3, 0.62, true);
+        QCOMPARE(osd.takeFirst(), (QVariantList { QStringLiteral("DP-3"), 0.62, true, true }));
+        send(3, 0.6, false);
+        QCOMPARE(osd.takeFirst(), (QVariantList { QStringLiteral("DP-3"), 0.6, false, false }));
+        send(3, 0.6, false);
+        QCOMPARE(osd.size(), 0);
+        send(2, 0.8, false);
+        QCOMPARE(osd.size(), 0);
+        send(4, -1, false);
+        QCOMPARE(osd.takeFirst(), (QVariantList { QStringLiteral("DP-3"), -1.0, false, true }));
+        push({});
+        QTRY_COMPARE(osd.size(), 1);
+        QVERIFY(osd.first().first().toString().isEmpty());
+    }
+
     void outputsAndLabels()
     {
         Brightness model(nullptr, path);

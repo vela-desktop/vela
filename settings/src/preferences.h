@@ -562,6 +562,7 @@ private:
     // vela.conf: reread, only these keys changed, then "reload-config".
     // False when the file could not be opened, written or committed.
     bool saveCompositor(const QList<QPair<QString, QString>>& changes);
+    bool markPowerDefaults();
     bool saveCompositorKeys(const QStringList& keys); // the current values of these keys
     void noteSaveFailure();
     void publishSaveError();

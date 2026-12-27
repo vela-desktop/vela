@@ -14,6 +14,7 @@
 #include "workspace.h"
 #include "interact.h"
 #include "bindings.h"
+#include "brightness.h"
 #include "a11y.h"
 #include "config.h"
 #include "focus.h"
@@ -372,6 +373,7 @@ static void stop_repeat(struct vela_keyboard *keyboard)
         wl_event_source_timer_update(keyboard->repeat, 0);
     }
     keyboard->repeat_keycode = 0;
+    keyboard->brightness_press = 0;
 }
 
 static int repeat_binding(void *data)
@@ -381,8 +383,15 @@ static int repeat_binding(void *data)
     if (!keyboard->repeat_keycode || rate <= 0) {
         return 0;
     }
-    bool repeats = false;
-    vela_bindings_handle(keyboard->input->server, &keyboard->repeat_press, &repeats);
+    if (keyboard->brightness_press) {
+        if (!vela_brightness_repeat(keyboard)) {
+            stop_repeat(keyboard);
+            return 0;
+        }
+    } else {
+        bool repeats = false;
+        vela_bindings_handle(keyboard, &keyboard->repeat_press, &repeats);
+    }
     wl_event_source_timer_update(keyboard->repeat, vela_max(1, 1000 / rate));
     return 0;
 }
@@ -478,6 +487,7 @@ static void handle_key(struct wl_listener *listener, void *data)
     struct vela_input *input = keyboard->input;
     struct vela_server *server = input->server;
     struct wlr_keyboard_key_event *event = data;
+    vela_lock_note_activity(server->lock);
     uint32_t keycode = event->keycode + 8; // libinput -> xkb
     const xkb_keysym_t *syms = NULL;
     int count = keyboard->wlr->xkb_state ? xkb_state_key_get_syms(keyboard->wlr->xkb_state, keycode, &syms) : 0;
@@ -513,7 +523,7 @@ static void handle_key(struct wl_listener *listener, void *data)
         struct vela_press press;
         vela_press_from_state(keyboard->wlr->xkb_state, keycode, &press);
         bool repeats = false;
-        if (vela_bindings_handle_priority(server, &press, &repeats)) {
+        if (vela_bindings_handle_priority(keyboard, &press, &repeats)) {
             input->super_tap = false;
             vela_input_hide_super_hints(input);
             if (repeats) {
@@ -532,7 +542,6 @@ static void handle_key(struct wl_listener *listener, void *data)
     // also gets the Super key alone.
     // The polkit dialog turns them off too (vela_focus_is_modal).
     bool inhibited = vela_input_shortcuts_inhibited(input) || server->locked || vela_focus_is_modal(server);
-    vela_lock_note_activity(server->lock);
     if (sticky) {
         input->super_tap = false;
         vela_input_hide_super_hints(input);
@@ -604,7 +613,7 @@ static void handle_key(struct wl_listener *listener, void *data)
         struct vela_press press;
         vela_press_from_state(keyboard->wlr->xkb_state, keycode, &press);
         bool repeats = false;
-        handled = vela_bindings_handle(server, &press, &repeats);
+        handled = vela_bindings_handle(keyboard, &press, &repeats);
         if (handled && repeats) {
             start_repeat(keyboard, event->keycode, &press);
         }
@@ -672,6 +681,7 @@ void vela_keyboard_destroy(struct vela_keyboard *keyboard)
         input->super_tap = false;
         vela_input_hide_super_hints(input);
     }
+    vela_brightness_keyboard_removed(keyboard);
     wl_list_remove(&keyboard->modifiers.link);
     wl_list_remove(&keyboard->key.link);
     wl_list_remove(&keyboard->destroy.link);

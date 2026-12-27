@@ -52,6 +52,7 @@ Each design document opens with a status header (see [below](#status-headers)).
   - [Audio](audio.md): PipeWire and WirePlumber, `vela-audio`, the shell and Settings.
   - [Bluetooth](bluetooth.md): `vela-bluetooth`, its agent and the UI.
   - [Brightness](brightness.md): DDC/CI monitors and backlights.
+  - [Laptop power management](power-management.md) covers 0.3 power sources, inactivity, protected sleep, inhibitors and brightness keys, plus plans for profiles and battery care.
   - [Battery notifications](battery-notifications.md): peripherals and the PC.
   - [Screen sharing](screen-sharing.md): the indicator and Do not disturb while sharing.
   - [Authorization prompt](polkit-agent.md): Vela's polkit agent and dialog.

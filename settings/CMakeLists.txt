@@ -55,6 +55,7 @@ set(SHELL_SRC ${PROJECT_SOURCE_DIR}/shell/src)
 vela_add_model(vela-keyboard-options keyboardoptions Qt6::Core)
 vela_add_model(vela-tray-icons trayicons Qt6::DBus)
 vela_add_model(vela-preferences preferences vela-keyboard-options vela-controls Qt6::Network)
+target_link_libraries(vela-preferences PUBLIC vela-power-policy)
 vela_add_model(vela-custom-shortcuts customshortcuts vela-shortcuts vela-settings-inhibit Qt6::Gui)
 vela_add_model(vela-keyboard-layouts keyboardlayouts vela-keyboard-options PkgConfig::XKBREGISTRY)
 vela_add_model(vela-keyboard-preview keyboardpreview Qt6::Gui PkgConfig::XKBCOMMON)
@@ -75,6 +76,7 @@ set(vela_settings_models
 
 qt_add_executable(vela-settings
     src/main.cpp
+    src/powerpanel.cpp src/powerpanel.h
     src/defaultapps.cpp
     src/defaultapps.h
     src/settingspages.h

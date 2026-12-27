@@ -294,6 +294,10 @@ with `RENAME_NOREPLACE`. This requires a usable location on the same
 mount. Files refuses the fallback if it cannot rule out setgid or default
 ACL inheritance that the rename could bypass.
 
+The `files-copies-inhibit` test checks the lifetime of the idle inhibitor
+during a copy, permanent deletion and archive cancellation on a private
+bus. Running that case separately keeps `files-copies` under Memcheck.
+
 The `files-copies` tests inject `EXDEV`, a competing writer and `syncfs`
 errors at the syscall boundaries. The scan hook covers both `lstat` and
 glibc's `lstat64` with `_FILE_OFFSET_BITS=64`. It waits for the shutdown

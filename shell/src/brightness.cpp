@@ -44,6 +44,10 @@ Brightness::Brightness(QObject* parent, const QString& socketPath, int timeoutMs
     connect(&m_socket, &QLocalSocket::readyRead, this, &Brightness::read);
     connect(&m_socket, &QLocalSocket::disconnected, this, [this] {
         m_connected = false;
+        m_initial = true;
+        m_osdSerial = 0;
+        m_osdActive = false;
+        emit osdRequested({}, -1, false, false);
         m_buffer.clear();
         m_outputs.clear();
         m_wanted.clear();
@@ -138,6 +142,26 @@ void Brightness::apply(const QByteArray& line)
     }
     m_outputs = outputs;
     emit changed();
+
+    // A watch snapshot can include an earlier press, for example after
+    // restarting the shell. Remember it without showing it again.
+    const QJsonObject osd = state.value(QStringLiteral("osd")).toObject();
+    const quint64 serial = quint64(osd.value(QStringLiteral("serial")).toInteger());
+    const double level = osd.value(QStringLiteral("value")).toDouble(-1);
+    const bool pending = osd.value(QStringLiteral("pending")).toBool();
+    if (serial && serial < m_osdSerial) {
+        return;
+    }
+    const bool reveal = !m_initial && serial > m_osdSerial;
+    const bool update = reveal || (m_osdActive && (!serial || level != m_osdValue || pending != m_osdPending));
+    m_initial = false;
+    m_osdActive = reveal || (m_osdActive && serial);
+    m_osdSerial = std::max(m_osdSerial, serial);
+    m_osdValue = level;
+    m_osdPending = pending;
+    if (update) {
+        emit osdRequested(osd.value(QStringLiteral("name")).toString(), level, pending, reveal);
+    }
 }
 
 bool Brightness::available(const Output& output)

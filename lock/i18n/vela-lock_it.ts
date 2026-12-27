@@ -4,6 +4,10 @@
 <context>
     <name>Lock</name>
     <message>
+        <source>Waiting for the system…</source>
+        <translation>In attesa del sistema…</translation>
+    </message>
+    <message>
         <source>Signing in…</source>
         <translation>Accesso in corso…</translation>
     </message>
@@ -26,6 +30,10 @@
     <message>
         <source>The password is incorrect. Try again.</source>
         <translation>La password non è corretta. Riprova.</translation>
+    </message>
+    <message>
+        <source>You can enter your password in a moment.</source>
+        <translation>Potrai inserire la password tra un momento.</translation>
     </message>
 </context>
 </TS>

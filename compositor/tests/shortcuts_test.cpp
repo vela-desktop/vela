@@ -339,6 +339,22 @@ TEST(Shortcuts, NumberRowsAgreeWithTheNumberKeys)
     }
 }
 
+TEST(Shortcuts, BrightnessKeysRepeatAtVolumePriority)
+{
+    Keyboard us("us");
+    const vela_modes modes = normal();
+    for (uint32_t key : { KEY_BRIGHTNESSUP, KEY_BRIGHTNESSDOWN }) {
+        vela_press press = us.press(key);
+        for (int bits = 0; bits < 16; ++bits) {
+            press.mods = (uint8_t)bits;
+            const vela_binding *row = vela_binding_find(&press, &modes, VELA_STAGE_ALWAYS);
+            ASSERT_NE(row, nullptr);
+            EXPECT_EQ(row->action, key == KEY_BRIGHTNESSUP ? VELA_ACTION_BRIGHTNESS_UP : VELA_ACTION_BRIGHTNESS_DOWN);
+            EXPECT_TRUE(row->repeats);
+        }
+    }
+}
+
 TEST(Shortcuts, ModesGateTheirRows)
 {
     Keyboard us("us");
@@ -422,6 +438,7 @@ const std::map<std::string, std::pair<Cell, Cell>> expected = {
     { "Toggle color filters", { { { VELA_ACTION_COLOR_FILTERS } }, {} } },
     { "Play / pause, stop", { { shell("media play-pause"), shell("media stop") }, {} } },
     { "Previous / next track", { { shell("media previous"), shell("media next") }, {} } },
+    { "Display brightness down / up", { { { VELA_ACTION_BRIGHTNESS_DOWN }, { VELA_ACTION_BRIGHTNESS_UP } }, {} } },
     { "Volume down / up", { { shell("volume down"), shell("volume up") }, {} } },
     { "Mute", { { shell("volume mute") }, {} } },
     { "Switch virtual console", { { { VELA_ACTION_SWITCH_VT }, { VELA_ACTION_SWITCH_VT } }, {} } },
@@ -482,6 +499,8 @@ const std::map<std::string, xkb_keysym_t> symbols = {
     { "⏹", XKB_KEY_XF86AudioStop },
     { "⏮", XKB_KEY_XF86AudioPrev },
     { "⏭", XKB_KEY_XF86AudioNext },
+    { "Brightness down", XKB_KEY_XF86MonBrightnessDown },
+    { "Brightness up", XKB_KEY_XF86MonBrightnessUp },
     { "🔉", XKB_KEY_XF86AudioLowerVolume },
     { "🔊", XKB_KEY_XF86AudioRaiseVolume },
     { "🔇", XKB_KEY_XF86AudioMute },

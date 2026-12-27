@@ -145,6 +145,8 @@ struct vela_server {
     struct vela_input *input; // devices, keyboards, gestures (input.h)
     struct vela_a11y *a11y; // night light, filters, magnifier, sticky keys (a11y.h)
     struct vela_lock *lock; // screen lock and inactivity (lock.h)
+    struct vela_power *power;
+    struct vela_sleep *sleep;
     // Locked (ext-session-lock-v1): only the lock program shows.
     bool locked;
 
@@ -264,6 +266,8 @@ struct vela_server {
     struct wlr_output_manager_v1 *output_manager;
     struct vela_output_previews *output_previews;
     struct wl_event_source *output_rearrange;
+    struct wl_event_source *output_fallback;
+    int output_fallback_attempts;
     struct wl_listener output_manager_apply;
     struct wl_listener output_manager_test;
     struct wl_listener new_output;

@@ -129,9 +129,10 @@ if(VELA_BUILD_COMPOSITOR OR VELA_BUILD_SHELL)
     add_subdirectory(common/shortcuts)
     # The terminal lookup and vela-terminal (Win+Enter, the updater, Settings).
     add_subdirectory(common/terminal)
+    # Both the compositor and the shell's power controller use vela-sandbox.
+    add_subdirectory(common/caller)
 endif()
 if(VELA_BUILD_COMPOSITOR)
-    add_subdirectory(common/caller)
     add_subdirectory(compositor)
     add_subdirectory(brightness)
     add_subdirectory(bluetooth)
@@ -210,7 +211,7 @@ endif()
 # Build the desktop from a development tree without first building every
 # test executable. Keep optional components in sync with install(TARGETS).
 add_custom_target(vela-desktop)
-foreach(program IN ITEMS vela-compositor vela-brightness vela-bluetooth vela-update-daemon
+foreach(program IN ITEMS vela-compositor vela-brightness vela-bluetooth vela-update-daemon xdg-desktop-portal-vela
         vela-login-watch vela-terminal vela-shell vela-settings vela-files vela-lock
         vela-polkit-agent vela-polkit-prompt vela-report-gui)
     if(TARGET ${program})
@@ -361,7 +362,7 @@ if(VELA_PACKAGE_DEB)
     # ScreenCast and Screenshot use wlr; this is required even without Recommends.
     # Compress and Extract All invoke bsdtar from libarchive-tools.
     set(CPACK_DEBIAN_PACKAGE_DEPENDS
-        "git, curl, apt, dpkg, sudo, util-linux, libarchive-tools, xdg-utils, xdg-terminal-exec, xdg-desktop-portal-wlr, breeze-icon-theme, qt6-svg-plugins, qt6-wayland, layer-shell-qt, xwayland, pipewire, wireplumber, polkitd, dbus-user-session, python3 (>= 3.13), qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript")
+        "git, curl, apt, dpkg, sudo, util-linux, libarchive-tools, xdg-utils, xdg-terminal-exec, xdg-desktop-portal-wlr, breeze-icon-theme, qt6-svg-plugins, qt6-wayland, layer-shell-qt, xwayland, pipewire, wireplumber, polkitd, systemd, dbus-user-session, python3 (>= 3.13), qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript")
     # Beta updates require cosign to verify signed release provenance, matching
     # Arch's PKGBUILD.beta (Ubuntu 26.10 ships cosign in universe).
     if(VELA_PACKAGE_CHANNEL STREQUAL "beta")
@@ -375,7 +376,7 @@ if(VELA_PACKAGE_DEB)
     # screen capture (session/vela-portals.conf). qml6-module-qtmultimedia
     # powers File Explorer's video/audio quick preview, matching Arch and Fedora.
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS
-        "bluez, konsole | x-terminal-emulator, qml6-module-qtmultimedia, xdg-desktop-portal, xdg-desktop-portal-gtk")
+        "bluez, konsole | x-terminal-emulator, qml6-module-qtmultimedia, upower, xdg-desktop-portal, xdg-desktop-portal-gtk")
     # Unlike the native Arch/Fedora specs, CPack installs these explicitly.
     if(VELA_BUILD_UPDATER)
         install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update"

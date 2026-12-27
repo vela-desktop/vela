@@ -120,6 +120,8 @@ constexpr std::array entryList {
         QT_TRANSLATE_NOOP("SettingsCatalog", "screen off sleep idle battery energy saver lock") },
     Entry { "power", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Turn off the screen after"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "idle timeout") },
+    Entry { "power", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Suspend after"),
+        QT_TRANSLATE_NOOP("SettingsCatalog", "suspend sleep standby idle timeout battery laptop") },
     Entry { "power", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Power mode"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "profile performance balanced") },
     Entry { "about", "", QT_TRANSLATE_NOOP("SettingsCatalog", "About"),

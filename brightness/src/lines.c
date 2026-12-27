@@ -52,6 +52,12 @@ struct vela_command vela_parse_command(const char *line)
     const char *rest;
     if (strcmp(line, "probe") == 0) {
         command.kind = VELA_COMMAND_PROBE;
+    } else if ((rest = after(line, "sample")) || (rest = after(line, "cancel"))) {
+        uint64_t seq;
+        if (parse_u64(&rest, UINT64_MAX, &seq) && seq > 0 && *rest == '\0') {
+            command.kind = line[0] == 's' ? VELA_COMMAND_SAMPLE : VELA_COMMAND_CANCEL;
+            command.seq = seq;
+        }
     } else if ((rest = after(line, "set"))) {
         uint64_t seq, value;
         if (parse_u64(&rest, UINT64_MAX, &seq) && seq > 0 && *rest++ == ' '

@@ -1,11 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Compare Settings' own text after live scale changes with a fresh window."""
+"""Exercise Settings' rendered text and controls on a private desktop."""
 
 from collections import Counter
+import json
 import math
 import os
+import socket
 import unittest
 
 import harness
@@ -20,12 +22,132 @@ SCALES = (1, 1.25, 1.5, 1.75, 2)
 class SettingsText(unittest.TestCase):
     def setUp(self):
         bus = self.enterContext(PrivateBus())
-        self.vela = self.enterContext(Session(size="2560x1600@120", env={"DBUS_SESSION_BUS_ADDRESS": bus.address}))
+        env = {"DBUS_SESSION_BUS_ADDRESS": bus.address, "XDG_RUNTIME_DIR": bus.env["XDG_RUNTIME_DIR"]}
+        self.vela = self.enterContext(Session(size="2560x1600@120", env=env))
         self.vela.input("move", 20, 20)  # Keep hover out of the samples.
 
     def set_scale(self, scale):
         self.vela.randr("--output", "HEADLESS-1", "--scale", scale)
         self.vela.wait_for(lambda s: s.output["scale"] == scale, what=f"output scale {scale}")
+
+    def test_power_controls_follow_shell_revisions(self):
+        # Provide only the shell's policy socket. The real Settings window
+        # has no access to the host's session, power services or config.
+        server = self.enterContext(socket.socket(socket.AF_UNIX))
+        server.bind(self.vela.socket_path + ".power")
+        server.listen()
+        server.settimeout(5 * TIME_SCALE)
+        env = dict(self.vela.client_env, QT_QPA_PLATFORM="wayland", QT_WAYLAND_RECONNECT="0")
+        window = self.vela.open_window(command=[SETTINGS, "--page", "power"], env=env, timeout=15)
+        w = self.vela.state().window(window)
+        right, top = round(w["x"] + w["w"]), round(w["y"])
+        peer = self.enterContext(server.accept()[0])
+        peer.settimeout(5 * TIME_SCALE)
+        requests = self.enterContext(peer.makefile("rb"))
+
+        def publish(message):
+            peer.sendall(json.dumps(message).encode() + b"\n")
+
+        def timer_labels(y):
+            # At 100% sample just the text in the two 160px choices, 12px
+            # apart. Keep indicators, borders and focus rings out of view.
+            path = os.path.join(self.vela.directory, "timers.png")
+            self.vela.screenshot(path, region=(right - 365, top + y - 12, 232, 24))
+            rows = Image.read(path).rows
+            return [[row[x * 3 + 1:(x + 60) * 3:3] for row in rows] for x in (0, 172)]
+
+        def contrast(label):
+            return max(max(row) - min(row) for row in label)
+
+        def same(labels):
+            # Permit one level of GPU rounding as for the navigation labels.
+            battery, plugged = labels
+            return all(abs(a - b) <= 1 for a, b in zip(b"".join(battery), b"".join(plugged), strict=True))
+
+        def unavailable(_):
+            # The warning pushes the timers down: both columns stay, disabled,
+            # with their last values.
+            labels = timer_labels(287)
+            return all(50 < contrast(label) < 140 for label in labels) and not same(labels)
+
+        state = {
+            "revision": "start", "valid": True, "online": True, "desktop": False, "laptop": True,
+            "source": 1, "adopted": True, "guard": True, "eligible": True, "inhibition": True,
+            "canSuspend": True, "screen-off-battery": 5, "screen-off-ac": 10, "suspend-battery": 15,
+            "suspend-ac": 0, "lock-on-idle": True,
+        }
+        publish(state)
+        # A single step from the displayed value proves the choice opened
+        # on the correct entry. Never (0) comes last, just after 300 min.
+        changes = (
+            ("screen-off-battery", 290, 214, "Down", 10),
+            ("screen-off-ac", 120, 214, "Down", 15),
+            ("suspend-battery", 290, 306, "Down", 20),
+            ("suspend-ac", 120, 306, "Up", 300),
+            ("lock-on-idle", 60, 377, None, 0),
+        )
+        for edit, (key, dx, dy, arrow, value) in enumerate(changes, start=1):
+            self.vela.wait_for(lambda _: all(contrast(label) > 150 for label in timer_labels(214)),
+                               what=f"enabled timers before editing {key}")
+            keys = ("key", arrow, "key", "Return") if arrow else ()
+            self.vela.input("move", right - dx, top + dy, "sleep", 50, "click", "sleep", 180,
+                            *keys, "move", 20, 20)
+            self.assertEqual(json.loads(requests.readline()),
+                             {"key": key, "value": value, "revision": state["revision"], "id": edit})
+            if edit == 1:
+                # The requested 10 min must already match the other column,
+                # still usable, even if an old snapshot intervenes.
+                publish(state)
+
+                def requested(_):
+                    labels = timer_labels(214)
+                    return all(contrast(label) > 150 for label in labels) and same(labels)
+
+                self.vela.wait_for(requested, what="both timers showing 10 min")
+            if key == "lock-on-idle":
+                # A stale acknowledgement must not complete the current
+                # request. Its timeout should close the old connection.
+                publish({"id": edit - 1, "ok": True})
+                self.assertEqual(requests.readline(), b"")
+                self.vela.wait_for(unavailable, what="disabled timers with their last values after a lost edit")
+                self.enterContext(server.accept()[0])  # Settings retries on a new socket.
+                break
+            state.update({key: value, "revision": str(edit)})
+            publish(state)
+            publish({"id": edit, "ok": True})
+
+    def test_the_laptop_defaults_can_be_declined(self):
+        server = self.enterContext(socket.socket(socket.AF_UNIX))
+        server.bind(self.vela.socket_path + ".power")
+        server.listen()
+        server.settimeout(5 * TIME_SCALE)
+        env = dict(self.vela.client_env, QT_QPA_PLATFORM="wayland", QT_WAYLAND_RECONNECT="0")
+        window = self.vela.open_window(command=[SETTINGS, "--page", "power"], env=env, timeout=15)
+        w = self.vela.state().window(window)
+        right, top = round(w["x"] + w["w"]), round(w["y"])
+        peer = self.enterContext(server.accept()[0])
+        peer.settimeout(5 * TIME_SCALE)
+        requests = self.enterContext(peer.makefile("rb"))
+        state = {
+            "revision": "start", "valid": True, "online": True, "desktop": False, "laptop": True, "source": 1,
+            "adopted": False, "offered": True, "guard": True, "eligible": True, "inhibition": True, "canSuspend": True,
+            "screen-off-battery": 10, "screen-off-ac": 10, "suspend-battery": 0, "suspend-ac": 0, "lock-on-idle": True,
+            "newBatteryScreen": 5, "newAcScreen": 10, "newBatterySleep": 15, "newAcSleep": 30,
+        }
+
+        def rows():
+            path = os.path.join(self.vela.directory, "offer.png")
+            self.vela.screenshot(path, region=(right - 400, top + 150, 360, 80))
+            return Image.read(path).rows
+
+        before = rows()
+        peer.sendall(json.dumps(state).encode() + b"\n")
+        self.vela.wait_for(lambda _: rows() != before, what="the offer")
+        offer = self.vela.wait_for(lambda _: (first := rows()) == rows() and first, what="the offer to settle")
+        # "No thanks" is left of "Use laptop defaults".
+        self.vela.input("move", right - 230, top + 197, "sleep", 50, "click", "move", 20, 20)
+        self.assertEqual(json.loads(requests.readline()), {"key": "decline", "value": 1, "revision": "start", "id": 1})
+        self.vela.wait_for(lambda _: rows() != offer, what="the offer gone")
 
     def labels(self, w, scale):
         # Inside the first four navigation rows, excluding the icons,
