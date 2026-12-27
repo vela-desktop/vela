@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // CPU-only fixture: real wlroots headless outputs and Vela's actual output
 // manager/preview protocol, with rendering and window rearrangement stubbed.
+#include "layer.h"
 #include "output_manager.h"
 #include "output_preview.h"
 #include "output.h"
@@ -46,6 +47,9 @@ bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state
     return wlr_output_commit_state(output->wlr, state);
 }
 void vela_output_arrange_layers(struct vela_output *output) {}
+void vela_layers_close_output(struct vela_server* server, struct vela_output* output)
+{
+}
 void vela_views_check_outputs(struct vela_server *server) {}
 void vela_view_rescue(struct vela_view* view, const char* from, int old_x, int old_y)
 {

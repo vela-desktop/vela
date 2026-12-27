@@ -10,6 +10,14 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Unplugging or disabling the monitor that shows the authentication dialog, or
+  closing a laptop's lid over it, no longer loses it. The dialog moves to
+  another monitor, or waits for one, with what you had typed. Before, it
+  disappeared, the app kept waiting and later requests queued behind it. While
+  Vela waits for the dialog to come back, what you type is discarded. If it
+  doesn't come back within about two seconds of having a monitor for it, the
+  windows get the keyboard again.
+
 - Vela can be compiled on x86-64 CPUs older than x86-64-v3. They are still not
   supported, Vela may not run at full performance on them, and the packages do
   not change. `vela-update` warns, asks whether to continue and builds for the
