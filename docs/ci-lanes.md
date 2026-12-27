@@ -257,9 +257,13 @@ and start a new window for every row. Together they used most of a
 single 1,200 second Memcheck timeout on the hosted runner. Separate
 entries let CTest schedule them in parallel with the same time limit
 and leak checks. [Conflicts](../explorer/tests/tst_conflicts.qml) and
-[inline renaming](../explorer/tests/tst_rename.qml) also run separately
-with a [shared setup](../explorer/tests/FileActionTestCase.qml). Both
-suites run a second time with expressive controls and motion disabled.
+[rename commands](../explorer/tests/tst_rename.qml) share a
+[fixture](../explorer/tests/FileActionTestCase.qml) with the
+[rename layout tests](../explorer/tests/tst_renamelayout.qml). Each
+suite runs in its own process and repeats with expressive controls
+and motion disabled. The layout tests insert files above a selection
+and rebuild the view during editing. Keeping them separate leaves
+room for slower workers without changing the Memcheck timeout.
 The earlier combined expressive test took up to 280 of its 300 seconds
 on the hosted runner before the new rename coverage.
 

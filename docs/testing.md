@@ -112,10 +112,19 @@ directory on a different filesystem from `/dev/shm` for the cross-device
 cases. Check the skipped count as well as CTest's status.
 [Conflict tests](../explorer/tests/tst_conflicts.qml) exercise real menus
 and delayed commands. The [rename tests](../explorer/tests/tst_rename.qml)
-add 70 files between 70 existing entries while an editor has focus. Check
+cover retries and replacement. The [layout tests](../explorer/tests/tst_renamelayout.qml)
+insert one file above the selected row, then interleave 70 more entries
+while an editor has focus. Check
 that the draft stays on the same row through a model reset in Details and
 all three icon sizes. Verify one submission on Enter or a click elsewhere,
 none on a refresh or Escape, and the same target after a retry.
+After a [paste](../explorer/tests/tst_tabarrivals.qml), wait for the model
+to report the new entry. A conflict dialog can outlive an entire refresh.
+Check that a later sort or directory change cannot revive an earlier
+scroll request. The [view tests](../explorer/tests/tst_views.qml) drag
+the scroll bar to both ends of a long folder. After an insertion above
+the viewport, compare the drag selection with the row under the pointer,
+including an incomplete last row in a two-column grid.
 The [desktop tests](../shell/tests/desktopclipboard.cpp) cover selection
 retirement, the shortcut wizard and Undo.
 

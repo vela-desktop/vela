@@ -362,6 +362,15 @@ client headers, wayland-scanner and the wayland-protocols package with
 [discovery protocol](../protocols/vela-surface-discovery-v1.xml) in the
 tree. The import tests use Python 3 and the toolchain's nm and readelf. The gallery starts a private session bus using `dbus-daemon`.
 
+On Qt 6.7 and 6.8, the toolkit uses a
+[blurred mask](../common/controls/compat/RectangularShadow.qml) for
+rounded shadows. It reduces the mask resolution for large blur radii
+and keeps offsets in window coordinates. Qt 6.9 and newer use the
+built-in `RectangularShadow`. Both paths use Vulkan. Check the
+[Wayland surface lifetime](vulkan-device-loss.md#qt-quick-windows-across-a-restart)
+on the older versions too. Standalone applications do not need the
+desktop's LayerShellQt dependency.
+
 Include the module and call `vela_add_toolkit()` once in a standalone
 project. Link `Vela::Controls`, import `Vela.Controls` from QML and use
 `Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)` in C++. For tooling, pass
@@ -837,9 +846,19 @@ In 0.3 the tab owns a single [inline editor](../explorer/qml/TabPage.qml).
 A row supplies its position. A large batch of interleaved results can
 replace the row while a name is being typed. Keeping the input alive
 preserves the draft, selection and undo history without submitting on
-focus loss. The [rename tests](../explorer/tests/tst_rename.qml) require
-the editor to follow the same entry in all four views. A replacement
-cancels the edit and a late command cannot change its target.
+focus loss. The [layout tests](../explorer/tests/tst_renamelayout.qml)
+require the editor to follow the same entry in all four views.
+The [model](../explorer/src/foldermodel.cpp) updates its current row
+inside a row change and notifies the view after the insertion or removal
+has finished. An early notification could give two delegates the same
+file path at different indexes. A replacement cancels the edit and a
+late command cannot change its target.
+
+[ViewPosition](../explorer/qml/ViewPosition.qml) keeps the offset from
+the view's origin through a sort or a bulk merge. The origin can move
+when a file appears above a scrolled folder. A new search or folder
+clears the pending restore. Bringing an item into view after Paste also
+takes priority, even when the new entries require a model reset.
 
 #### Confirming a permanent deletion
 

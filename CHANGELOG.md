@@ -24,6 +24,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - File Explorer keeps an unfinished name in the editor when more files
   arrive and the list is rebuilt. F2 brings the Name column back into
   view, and a delayed menu command cannot move the edit to another file.
+  A file that appears earlier in the list no longer shifts the editor or
+  adds a neighboring file to a new drag selection. The scroll bar reaches
+  the last row in large folders. A pasted file stays in view after a refresh.
 
 - Shift-click and Shift-arrow selection in File Explorer now follow the
   original file when the folder is sorted or new files appear. An active
@@ -64,7 +67,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 - File Explorer, Settings and the authentication dialog now draw with Vulkan,
   like the shell and the compositor, instead of OpenGL. Apps opened from File
-  Explorer and Settings keep their own graphics settings.
+  Explorer and Settings keep their own graphics settings. Closing or
+  reopening a window on Qt 6.7 and 6.8 no longer crashes the app when
+  Wayland retires its Vulkan surface.
 
 - Tooltips, menus and window previews are no longer hidden. The tooltips of the
   icons in the taskbar's hidden icons panel appeared behind it and now rest
