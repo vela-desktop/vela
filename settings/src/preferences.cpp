@@ -827,7 +827,8 @@ bool Preferences::saveShell(const QList<QPair<QString, QVariant>>& changes)
     });
 }
 
-bool Preferences::saveShell(const std::function<void(QSettings&)>& edit)
+bool Preferences::saveShell(
+    const std::function<void(QSettings&)>& edit, const std::function<bool(const QSettings&)>& applies)
 {
     QSettings current = shellSettings();
     current.sync();
@@ -888,6 +889,9 @@ bool Preferences::saveShell(const std::function<void(QSettings&)>& edit)
         (void)staged.allKeys(); // reject malformed input before changing it
         if (staged.status() != QSettings::NoError) {
             return failed();
+        }
+        if (applies && !applies(staged)) {
+            return false;
         }
         edit(staged);
         staged.sync();
@@ -993,26 +997,83 @@ void Preferences::setLockWallpaperState(LockWallpaperState state)
     }
 }
 
-void Preferences::setLockWallpaper(const QUrl& file)
+void Preferences::finishLockWallpaper(quint64 request, const QString& path, const QVariant& previous, bool readable)
 {
-    const QString path = file.toLocalFile();
-    const auto finish = [this, path, request = ++m_lockWallpaperRequest](bool readable) {
-        if (request != m_lockWallpaperRequest) {
-            return; // A later picture or a reset supersedes even a failed decode.
+    if (request != m_lockWallpaperRequest) {
+        return;
+    }
+    const QString key = QStringLiteral("lock/wallpaper");
+    // Compare just this key under the writer lock. Another process can
+    // change the picture before the result arrives, without a UI reload.
+    std::optional<QVariant> replacement;
+    const auto applies = [&](const QSettings& settings) {
+        const QVariant current = settings.value(key);
+        if (!path.isEmpty() && current != previous) {
+            replacement = current;
+            return false;
         }
-        if (readable && setShell(QStringLiteral("lock/wallpaper"), path)) {
+        return true;
+    };
+    if (readable) {
+        if (saveShell([&](QSettings& staged) { staged.setValue(key, path); }, applies)
+            && request == m_lockWallpaperRequest) {
             m_lockWallpaper = path;
             emit lockScreenChanged();
         }
-        // A failed save can reload a newer choice from another writer.
-        if (request == m_lockWallpaperRequest) {
-            setLockWallpaperState(readable ? LockWallpaperState::Idle : LockWallpaperState::Invalid);
-            emit lockWallpaperChecked(readable);
+    } else if (!path.isEmpty()) {
+        QSettings current = shellSettings();
+        current.setFallbacksEnabled(false);
+        current.sync();
+        if (current.status() == QSettings::NoError) {
+            applies(current);
         }
-    };
-    if (file.isEmpty() || !path.startsWith(u'/')) {
-        finish(file.isEmpty()); // Only an explicit reset follows the desktop.
+    }
+    // A failed save can itself reload a newer choice.
+    if (request != m_lockWallpaperRequest) {
         return;
+    }
+    if (replacement) {
+        // An empty value follows the desktop. A removed override can
+        // expose a picture inherited from the system or organization.
+        if (!replacement->isValid()) {
+            QSettings current = shellSettings();
+            current.sync();
+            replacement = current.value(key);
+        }
+        m_lockWallpaper = replacement->toString();
+        setLockWallpaperState(LockWallpaperState::Idle);
+        emit lockScreenChanged();
+        return;
+    }
+    setLockWallpaperState(readable ? LockWallpaperState::Idle : LockWallpaperState::Invalid);
+    if (request == m_lockWallpaperRequest) {
+        emit lockWallpaperChecked(readable);
+    }
+}
+
+void Preferences::setLockWallpaper(const QUrl& file)
+{
+    const auto request = ++m_lockWallpaperRequest;
+    const QString path = file.toLocalFile();
+    if (file.isEmpty() || !path.startsWith(u'/')) {
+        finishLockWallpaper(request, {}, {}, file.isEmpty()); // Only an explicit reset follows the desktop.
+        return;
+    }
+
+    // The selection can start after an external edit but before refocus.
+    // Snapshot the user file, which is what saveShell stages under lock.
+    QSettings current = shellSettings();
+    current.sync();
+    const auto key = QStringLiteral("lock/wallpaper");
+    const QString shown = current.value(key).toString();
+    current.setFallbacksEnabled(false);
+    const QVariant previous = current.value(key);
+    if (current.status() == QSettings::NoError && shown != m_lockWallpaper) {
+        m_lockWallpaper = shown;
+        emit lockScreenChanged();
+        if (request != m_lockWallpaperRequest) {
+            return;
+        }
     }
 
     // A valid header alone does not mean the lock can decode the picture.
@@ -1022,9 +1083,9 @@ void Preferences::setLockWallpaper(const QUrl& file)
     const auto result = std::make_shared<QPromise<bool>>();
     result->start();
     auto* watcher = new QFutureWatcher<bool>(this);
-    connect(watcher, &QFutureWatcher<bool>::finished, this, [watcher, finish] {
+    connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher, request, path, previous] {
         watcher->deleteLater();
-        finish(!watcher->isCanceled() && watcher->result());
+        finishLockWallpaper(request, path, previous, !watcher->isCanceled() && watcher->result());
     });
     watcher->setFuture(result->future());
     QThreadPool::globalInstance()->start([path, result] {

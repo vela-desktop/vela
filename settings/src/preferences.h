@@ -567,7 +567,10 @@ private:
     bool saveShell(const QList<QPair<QString, QVariant>>& changes);
     // The same write, the changes made by `edit` on the file as read under
     // its lock (a list another writer may have changed meanwhile).
-    bool saveShell(const std::function<void(QSettings&)>& edit);
+    // A superseded edit can decline the locked snapshot without writing
+    // or changing the last save error.
+    bool saveShell(
+        const std::function<void(QSettings&)>& edit, const std::function<bool(const QSettings&)>& applies = {});
     // Writes the user's KDE file ("kdeglobals", "kcminputrc"), tells KDE
     // apps, and shows a save error on failure.
     bool saveKde(const QString& file, const QList<vela::kde::Entry>& entries);
@@ -635,6 +638,7 @@ private:
     // Validation survives navigation away from the lock screen page.
     enum class LockWallpaperState { Idle, Pending, Invalid };
     void setLockWallpaperState(LockWallpaperState state);
+    void finishLockWallpaper(quint64 request, const QString& path, const QVariant& previous, bool readable);
     LockWallpaperState m_lockWallpaperState = LockWallpaperState::Idle;
     quint64 m_lockWallpaperRequest = 0;
     bool m_lockMediaControls = false;

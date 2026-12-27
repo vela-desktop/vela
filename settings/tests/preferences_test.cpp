@@ -543,6 +543,120 @@ private slots:
         expectFreshShell({ { QStringLiteral("lock/wallpaper"), last.toLocalFile() } });
     }
 
+    void lockWallpaperChangedBeforeDelivery()
+    {
+        Preferences prefs;
+        const auto first = QUrl::fromLocalFile(makeFile(QStringLiteral("pending.png")));
+        const auto later = makeFile(QStringLiteral("another-choice.png"));
+        QSignalSpy checked(&prefs, &Preferences::lockWallpaperChecked);
+        const auto key = QStringLiteral("lock/wallpaper");
+        const auto chooseElsewhere = [&] {
+            QProcess writer;
+            writer.start(
+                QCoreApplication::applicationFilePath(), { QStringLiteral("--write-shell"), confPath(), key, later });
+            QVERIFY(writer.waitForFinished(5000));
+            QCOMPARE(writer.exitStatus(), QProcess::NormalExit);
+            QCOMPARE(writer.exitCode(), 0);
+        };
+
+        // A second writer commits while the decoded result is queued. The
+        // first window stays active, so it has not reloaded the new choice.
+        prefs.setLockWallpaper(first);
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+        chooseElsewhere();
+        QTRY_VERIFY(!prefs.lockWallpaperPending());
+        expectFreshShell({ { key, later } });
+        QCOMPARE(prefs.lockWallpaper(), later);
+        QVERIFY(checked.isEmpty());
+        QVERIFY(prefs.saveError().isEmpty());
+
+        // Resetting to the desktop also supersedes the pending selection.
+        prefs.setLockWallpaper(first);
+        write("[appearance]\nappTheme=dark\n");
+        QTRY_VERIFY(!prefs.lockWallpaperPending());
+        QVERIFY(prefs.lockWallpaper().isEmpty());
+        QVERIFY(checked.isEmpty());
+        expectFreshShell({}, { key });
+
+        // A change to a different preference does not cancel the decode.
+        prefs.setLockWallpaper(first);
+        write("[appearance]\nappTheme=dark\n[lock]\nmediaControls=true\n");
+        QTRY_COMPARE(checked.count(), 1);
+        QCOMPARE(prefs.lockWallpaper(), first.toLocalFile());
+        expectFreshShell({ { key, first.toLocalFile() }, { QStringLiteral("lock/mediaControls"), true } });
+
+        // A failed decode must not show an error for an obsolete request.
+        prefs.setLockWallpaper(QUrl::fromLocalFile(home().filePath(QStringLiteral("absent.png"))));
+        chooseElsewhere();
+        QTRY_VERIFY(!prefs.lockWallpaperPending());
+        QCOMPARE(prefs.lockWallpaper(), later);
+        QVERIFY(!prefs.lockWallpaperInvalid());
+        QCOMPARE(checked.count(), 1);
+
+        // An external reset before the local selection is older. The
+        // selection still wins if the window regains focus mid-decode.
+        write("[appearance]\nappTheme=dark\n");
+        prefs.setLockWallpaper(first);
+        prefs.reload();
+        QTRY_COMPARE(checked.count(), 2);
+        QCOMPARE(prefs.lockWallpaper(), first.toLocalFile());
+        expectFreshShell({ { key, first.toLocalFile() } });
+        chooseElsewhere();
+        prefs.setLockWallpaper({});
+        QCOMPARE(checked.count(), 3);
+        QVERIFY(prefs.lockWallpaper().isEmpty());
+        expectFreshShell({ { key, QString() } });
+
+        // A busy writer is a save failure. A superseded request after it
+        // is not a successful write and must not clear that error.
+        QLockFile busy(confPath() + QStringLiteral(".lock"));
+        QVERIFY(busy.tryLock());
+        prefs.setLockWallpaper(first);
+        QTRY_COMPARE(checked.count(), 4);
+        busy.unlock();
+        const auto failed = prefs.saveError();
+        QVERIFY(!failed.isEmpty());
+        QVERIFY(prefs.lockWallpaper().isEmpty());
+        prefs.setLockWallpaper(first);
+        chooseElsewhere();
+        QTRY_VERIFY(!prefs.lockWallpaperPending());
+        QCOMPARE(checked.count(), 4);
+        QCOMPARE(prefs.saveError(), failed);
+        expectFreshShell({ { key, later } });
+    }
+
+    void lockWallpaperResetOverridesInheritedPicture()
+    {
+        const auto key = QStringLiteral("lock/wallpaper");
+        const auto inherited = makeFile(QStringLiteral("inherited.png"));
+        QSettings defaults(QSettings::UserScope, QStringLiteral("Vela"));
+        defaults.setValue(key, inherited);
+        defaults.sync();
+        const auto cleanup = qScopeGuard([&] {
+            defaults.remove(key);
+            defaults.sync();
+        });
+        Preferences prefs;
+        QCOMPARE(prefs.lockWallpaper(), inherited);
+        QSignalSpy checked(&prefs, &Preferences::lockWallpaperChecked);
+        const auto photo = QUrl::fromLocalFile(makeFile(QStringLiteral("local.png")));
+        prefs.setLockWallpaper(photo);
+        Preferences other;
+        other.setLockWallpaper({});
+        QTRY_VERIFY(!prefs.lockWallpaperPending());
+        QVERIFY(checked.isEmpty());
+        QVERIFY(prefs.lockWallpaper().isEmpty());
+        expectFreshShell({ { key, QString() } });
+
+        // Removing the user override brings the inherited picture back.
+        prefs.setLockWallpaper(photo);
+        write("[appearance]\nappTheme=dark\n");
+        QTRY_VERIFY(!prefs.lockWallpaperPending());
+        QVERIFY(checked.isEmpty());
+        QCOMPARE(prefs.lockWallpaper(), inherited);
+        expectFreshShell({}, { key });
+    }
+
     void lockScreenPage()
     {
         Preferences prefs;
