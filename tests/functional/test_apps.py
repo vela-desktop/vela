@@ -241,8 +241,11 @@ class Recovery(unittest.TestCase):
                 vela.wait_for(lambda _: window_buffers().get(surface, 0) > drawn, read_state=False,
                               what="a new frame on the restored window after input")
             if command[0] == FILES:
+                # The hover above also created a temporary keyboard. Its enter
+                # cannot tell us when Files can receive Ctrl from this device.
+                mark = len(trace())
                 with vela.input_session() as send:
-                    vela.wait_for(lambda _: re.search(r"wl_keyboard[#@]\d+\.enter\(", after_restart()),
+                    vela.wait_for(lambda _: re.search(r"wl_keyboard[#@]\d+\.enter\(", trace()[mark:]),
                                   read_state=False, what="the replacement keyboard")
                     send("key", "ctrl+w")
                     vela.wait_for(lambda s: len(s.windows) == 1 and "Before the restart" in s.windows[0]["title"],
