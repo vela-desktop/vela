@@ -17,6 +17,8 @@
 
 #include <cmath>
 #include <cstring>
+#include <iterator>
+#include <string_view>
 
 namespace vela::lock {
 
@@ -24,10 +26,11 @@ namespace vela::lock {
 // and metadata entirely in the shell. Never wait for the shell to respond.
 inline void mediaKey(int button)
 {
-    static constexpr const char* commands[] = { "media previous\n", "media play-pause\n", "media next\n" };
+    static constexpr std::string_view commands[] = { "media previous\n", "media play-pause\n", "media next\n" };
     const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR");
     const QByteArray display = qgetenv("WAYLAND_DISPLAY");
-    if (button < 0 || button > 2 || runtime.isEmpty() || display.isEmpty() || display.contains('/')) {
+    if (button < 0 || button >= std::ssize(commands) || runtime.isEmpty() || display.isEmpty()
+        || display.contains('/')) {
         return;
     }
     const QByteArray path = runtime + "/vela-shell-" + display + ".sock";
@@ -40,7 +43,8 @@ inline void mediaKey(int button)
     const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd >= 0) {
         if (::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0) {
-            send(fd, commands[button], std::strlen(commands[button]), MSG_NOSIGNAL);
+            const auto command = commands[button];
+            send(fd, command.data(), command.size(), MSG_NOSIGNAL);
         }
         close(fd);
     }

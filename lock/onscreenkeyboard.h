@@ -170,7 +170,7 @@ private:
         QFile file(path.isEmpty() ? QStringLiteral("/etc/X11/xorg.conf.d/00-keyboard.conf") : path);
         QHash<QString, QString> system;
         if (QFileInfo(file).isFile() && file.open(QIODevice::ReadOnly)) {
-            const QRegularExpression option(QStringLiteral(R"re(^\s*Option\s+"([^"]*)"\s+"([^"]*)")re"));
+            static const QRegularExpression option(QStringLiteral(R"re(^\s*Option\s+"([^"]*)"\s+"([^"]*)")re"));
             const auto lines = QString::fromUtf8(file.read(64 * 1024)).split(u'\n');
             for (const auto& line : lines) {
                 const auto match = option.match(line);
@@ -214,9 +214,9 @@ private:
         int width = 1;
     };
 
-    // XKB physical key names, never a US character table. Rendering and
-    // hit-testing share this geometry in logical surface coordinates.
-    template <typename Visit> static void forEachKey(QRectF box, xkb_layout_index_t groups, Visit visit)
+    // Keep the table outside the visitor template. GCC 16.2.1 (20260810)
+    // crashes while instantiating the partially filled rows inside it.
+    static const auto& keyRows()
     {
         static constexpr Key rows[][13] = {
             { { "TLDE" }, { "AE01" }, { "AE02" }, { "AE03" }, { "AE04" }, { "AE05" }, { "AE06" }, { "AE07" },
@@ -230,6 +230,13 @@ private:
             { { "RALT", Action::AltGr, 3 }, { "SPCE", Action::Text, 4 }, { "GRP", Action::Layout, 3 },
                 { "RTRN", Action::Enter, 3 } },
         };
+        return rows;
+    }
+
+    // Rendering and hit-testing share the physical XKB keys and their
+    // geometry in logical surface coordinates.
+    template <typename Visit> static void forEachKey(QRectF box, xkb_layout_index_t groups, Visit visit)
+    {
         const QRectF inner = box.adjusted(8, 8, -8, -8);
         if (inner.isEmpty()) {
             return;
@@ -238,7 +245,7 @@ private:
         const double h = inner.height() / 5;
         const double gap = std::min({ 3.0, w / 12, h / 12 });
         double y = inner.top();
-        for (const auto& row : rows) {
+        for (const auto& row : keyRows()) {
             double x = inner.left();
             for (auto key : row) {
                 if (!key.name) {

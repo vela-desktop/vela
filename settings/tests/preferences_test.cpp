@@ -474,13 +474,13 @@ private slots:
         QSignalSpy checked(&reopened, &Preferences::lockWallpaperChecked);
         reopened.setLockWallpaper(QUrl(QStringLiteral("https://example.org/photo.jpg")));
         QCOMPARE(checked.count(), 1);
-        QVERIFY(!checked.takeFirst().first().toBool());
+        QVERIFY(!checked.takeFirst().constFirst().toBool());
         // Keep the PNG signature and complete IHDR, but none of the pixels.
         const QString truncated = makeFile(QStringLiteral("truncated.png"));
         QVERIFY(QFile::resize(truncated, 33));
         reopened.setLockWallpaper(QUrl::fromLocalFile(truncated));
         QTRY_COMPARE(checked.count(), 1);
-        QVERIFY(!checked.takeFirst().first().toBool());
+        QVERIFY(!checked.takeFirst().constFirst().toBool());
         QCOMPARE(reopened.lockWallpaper(), photo);
         QCOMPARE(saved(QStringLiteral("lock/wallpaper")).toString(), photo);
         BlockedDirectory blocked;
@@ -514,7 +514,7 @@ private slots:
         QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
         QCoreApplication::processEvents();
         QCOMPARE(checked.count(), 1);
-        QVERIFY(checked.takeFirst().first().toBool());
+        QVERIFY(checked.takeFirst().constFirst().toBool());
         QCOMPARE(prefs.lockWallpaper(), last.toLocalFile());
 
         prefs.setLockWallpaper(first);
