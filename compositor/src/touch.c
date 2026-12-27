@@ -745,8 +745,7 @@ static bool gestures_allowed(struct vela_server *server)
 {
     return !server->locked && !server->seat->drag && !server->input->swipe.ours
         && server->cursor_mode == VELA_CURSOR_PASSTHROUGH && !server->interaction->grab_button
-        && !wlr_seat_touch_has_grab(server->seat) && !vela_focus_is_modal(server)
-        && !vela_views_system_prompt(server);
+        && !wlr_seat_touch_has_grab(server->seat) && !vela_focus_is_modal(server) && !vela_views_system_prompt(server);
 }
 
 static enum vela_touch_edge op_edge_at(void *data, struct vela_touch_sequence *sequence, double lx, double ly)
