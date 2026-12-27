@@ -76,9 +76,7 @@ public:
             restoreDialog();
         });
         connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this](QScreen* screen) {
-            if (QWindow* veil = m_veils.take(screen)) {
-                veil->deleteLater();
-            }
+            removeVeil(screen);
             updateVeils();
         });
     }
@@ -130,15 +128,25 @@ private:
         }
     }
 
+    // Hidden at once: until its surface is gone, another veil for the same
+    // output would be told that surface as its own (vela-surface-discovery
+    // knows them by scope and output), and a second effect on it is a protocol
+    // error, which ends the prompt.
+    void removeVeil(QScreen* screen)
+    {
+        if (QWindow* veil = m_veils.take(screen)) {
+            veil->hide();
+            veil->deleteLater();
+        }
+    }
+
     void updateVeils()
     {
         if (!m_dialog) {
             return;
         }
         QScreen* dialogScreen = m_dialog->screen();
-        if (QWindow* veil = m_veils.take(dialogScreen)) {
-            veil->deleteLater();
-        }
+        removeVeil(dialogScreen);
         for (QScreen* screen : QGuiApplication::screens()) {
             if (screen == dialogScreen || m_veils.contains(screen)) {
                 continue;

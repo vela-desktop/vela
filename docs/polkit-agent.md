@@ -225,6 +225,9 @@ is on screen.
     (`ext-background-effect-v1`): the desktop stays visible and alive behind
     it, but out of reach.
   - Outputs added or removed while the prompt is open get or lose their veil.
+    One that goes is hidden at once, not only deleted later: a new veil on the
+    same output would otherwise be told the old one's surface, and asking for a
+    second blur on it ends the prompt with a protocol error.
 - **The dialog.** Another full-screen `overlay` surface (namespace
   `vela-polkit`) with `KEYBOARD_INTERACTIVITY_EXCLUSIVE`: its own veil, and
   the dialog centered on it.
@@ -446,8 +449,8 @@ None of them uses polkitd or PAM.
   a window opening without taking the keyboard, shortcuts off (snap, Alt+F4,
   Alt+Tab) and back on afterwards, a keyboard Move ended by the dialog and
   refused under it, dialog under the pointer and veils on the other outputs,
-  the dialog's output unplugged or disabled with another one left, or unplugged
-  with none, no window getting keys until it is back,
+  the dialog's output unplugged or disabled with another one left, unplugged
+  with none, or dropping for a moment, no window getting keys until it is back,
   the panel and the overlay that get them after it, Vulkan whatever Qt's
   default is, and a clean exit without an answer when the compositor crashes.
 - **Whole agent (functional, `test_polkit.py`).** The compositor starts the

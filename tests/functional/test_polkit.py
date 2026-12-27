@@ -439,6 +439,33 @@ class PromptLosesItsOutput(unittest.TestCase):
         self.vela.wait_for(dialog_shown, what="the dialog on the new output")
         self.finish(prompt)
 
+    def test_the_dialog_survives_its_output_dropping_for_a_moment(self):
+        # The prompt hears of both changes at once, and Qt puts the dialog back
+        # where it was: the veil just created or removed on the other output is
+        # replaced. The new one must not take the old one's surface. How the
+        # events are split varies, so more than once.
+        self.vela.command("test-output add 1920x1080")
+        for _ in range(8):
+            state = self.vela.wait_for(lambda s: len(s["outputs"]) == 2 and no_prompt(s), what="two outputs")
+            second = max(state["outputs"], key=lambda output: output["x"])
+            self.vela.input("move", second["x"] + 100, second["y"] + 100, "sleep", "20")
+            prompt = Prompt(self.vela)
+            self.assertEqual(layer(prompt.show(), "vela-polkit")["output"], second["name"])
+            prompt.process.send_signal(signal.SIGSTOP)
+            try:
+                self.vela.command(f"test-output remove {second['name']}")
+                self.outputs(1)
+                self.vela.command("test-output add 1920x1080")
+                self.outputs(2)
+                time.sleep(0.05)
+            finally:
+                prompt.process.send_signal(signal.SIGCONT)
+            self.vela.wait_for(lambda s: dialog_shown(s) and layer(s, "vela-polkit-veil")
+                               and layer(s, "vela-polkit-veil")["output"] != layer(s, "vela-polkit")["output"],
+                               what="the dialog, and a veil on the other output")
+            prompt.send("done")
+            self.assertEqual(prompt.wait_exit(), 0)
+
     def test_a_withdrawn_request_ends_without_outputs(self):
         prompt = Prompt(self.vela)
         self.vela.command(f"test-output remove {layer(prompt.show(), 'vela-polkit')['output']}")
