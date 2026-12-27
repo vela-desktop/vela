@@ -149,7 +149,6 @@ install -Dm755 packaging/vela-update %{buildroot}%{_bindir}/vela-update
 install -Dm755 packaging/vela-update-beta %{buildroot}%{_libexecdir}/vela/vela-update-beta
 install -Dm644 packaging/verify-attestation.py %{buildroot}%{_libexecdir}/vela/verify-attestation.py
 install -Dm755 packaging/vela-update-state %{buildroot}%{_libexecdir}/vela/vela-update-state
-install -Dm755 packaging/vela-update-supervisor %{buildroot}%{_libexecdir}/vela/vela-update-supervisor
 
 %files
 %license LICENSE

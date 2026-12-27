@@ -2987,10 +2987,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Vela can&apos;t tell whether an update is being installed.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>The system doesn&apos;t allow suspending without confirmation.</source>
         <translation type="unfinished"></translation>
     </message>

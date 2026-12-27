@@ -14,7 +14,7 @@ static int64_t now;
 static int calls;
 static struct vela_server server;
 static struct vela_lock lock;
-static struct vela_power_peer shell, backend, files, updater;
+static struct vela_power_peer shell, backend, files;
 
 int64_t __wrap_vela_now_ns(void)
 {
@@ -142,14 +142,15 @@ int main(void)
         if (covering) {
             // Guard recovery can happen behind another blocker. The last
             // release must still start a full new interval.
-            request(&files, "power-job 1", "ok\n");
+            status.blocked = true;
             status.guard = false;
             vela_power_sleep_changed(&server);
             status.guard = true;
             vela_power_sleep_changed(&server);
             assert(p->held);
             now += VELA_NS_PER_SEC;
-            request(&files, "power-job 0", "ok\n");
+            status.blocked = false;
+            vela_power_sleep_changed(&server);
         } else {
             vela_power_activity(&server, true);
         }
@@ -160,15 +161,15 @@ int main(void)
     send_ticket("prepare", stale);
     status.covered = true;
     vela_power_sleep_changed(&server);
-    request(&files, "power-job 1", "ok\n");
-    request(&updater, "power-job 1", "ok\n");
-    request(&updater, "power-job 1", "ok\n");
-    assert(p->jobs == 2 && p->held && !lock.was_inhibited);
-    vela_power_disconnect(&server, &files);
-    assert(p->jobs == 1 && p->held);
+    // A logind lock, such as a file transfer's: the screen still turns off,
+    // and its end starts a full new interval.
+    status.blocked = true;
+    vela_power_sleep_changed(&server);
+    assert(p->phase == IDLE && p->held && !lock.was_inhibited);
     lock.screens_off = true;
     now += 5 * VELA_NS_PER_SEC;
-    request(&updater, "power-job 0", "ok\n");
+    status.blocked = false;
+    vela_power_sleep_changed(&server);
     assert(p->origin == now && !p->held && lock.screens_off);
     server.locked = false;
     request(&backend, "power-portal 12", "ok\n");
@@ -196,7 +197,7 @@ int main(void)
     send_ticket("authorize", stale);
     control(stale);
     vela_power_activity(&server, true);
-    request(&updater, "power-job 1", "busy\n");
+    request(&backend, "power-portal 4", "busy\n");
     assert(calls == 1 && p->phase == COMMITTED);
     status.pending = false;
     status.succeeded = true;

@@ -2985,10 +2985,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Vela can&apos;t tell whether an update is being installed.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>The system doesn&apos;t allow suspending without confirmation.</source>
         <translation type="unfinished"></translation>
     </message>

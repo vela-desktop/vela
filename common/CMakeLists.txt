@@ -318,6 +318,13 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-dates-test PRIVATE vela-dates Qt6::Test)
     vela_add_qt_test(NAME dates COMMAND vela-dates-test ISOLATE_XDG TIMEOUT 30)
 
+    # The automatic suspend inhibitor, against a fake logind.
+    qt_add_executable(vela-keepawake-test tests/keepawake_test.cpp tests/fakeinhibitors.h src/keepawake.h)
+    target_include_directories(vela-keepawake-test PRIVATE src)
+    target_compile_options(vela-keepawake-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-keepawake-test PRIVATE Qt6::DBus Qt6::Gui Qt6::Test)
+    vela_add_qt_test(NAME keepawake COMMAND vela-keepawake-test REQUIRE_PRIVATE_DBUS TIMEOUT 60)
+
     # KDE's configuration files without KDE; the D-Bus messages on a bus of
     # its own.
     qt_add_executable(vela-kdeconfig-test tests/kdeconfig_test.cpp)

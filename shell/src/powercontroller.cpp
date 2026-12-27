@@ -93,29 +93,6 @@ PowerController::PowerController(
     connect(guard, &SleepGuard::controlMessage, this, &PowerController::snapshot);
     connect(guard, &SleepGuard::handoverChanged, this, &PowerController::sync);
     connect(batteries, &UPowerBatteries::powerChanged, this, &PowerController::sync);
-    connect(&m_scopes, &UpdateScope::blockedChanged, this, &PowerController::sync);
-    connect(&m_scopes, &UpdateScope::retriesExhausted, this, [this] {
-        if (!m_state.isEmpty()) m_guard->sendCommand("power-retry");
-    });
-    connect(&m_scopes, &UpdateScope::refreshed, this, [this](bool blocked) {
-        publish();
-        if (!m_waitScope) return;
-        m_waitScope = false;
-        // A file replacement can precede both inotify and its debounce.
-        // Re-read before releasing either permission, off the input path.
-        refresh();
-        if (!blocked && ready() && !m_checking.isEmpty() && ticket() == m_checking) {
-            const auto phase = m_state.value("phase").toString();
-            const bool final = phase == QLatin1String("covering") && m_state.value("covered").toBool();
-            if (!final && phase != QLatin1String("due")) {
-                m_checking.clear();
-                return;
-            }
-            m_authorized = m_checking;
-            m_guard->sendCommand((final ? "power-authorize " : "power-prepare ") + m_checking.mid(1));
-        }
-        m_checking.clear();
-    });
 
     m_reload.setSingleShot(true);
     m_reload.setInterval(80);
@@ -194,12 +171,12 @@ PowerPolicy::Source PowerController::source() const
 
 bool PowerController::ready() const
 {
-    return m_valid && m_guard->handedOver() && m_canSuspend && !m_systemBlocked && !m_scopes.blocked()
-        && m_state.value("guard").toBool() && m_state.value("eligible").toBool() && !m_state.value("pending").toBool()
+    return m_valid && m_guard->handedOver() && m_canSuspend && !m_systemBlocked && m_state.value("guard").toBool()
+        && m_state.value("eligible").toBool() && !m_state.value("pending").toBool()
         && !m_state.value("shutdown").toBool() && !m_state.value("blocked").toBool(true)
         && m_state.value("screensaver").toBool() && m_state.value("portal").toBool()
-        && !m_state.value("idleBlocked").toBool(true) && !m_state.value("jobs").toInt()
-        && !m_state.value("portalSuspend").toInt() && source() != PowerPolicy::Unknown;
+        && !m_state.value("idleBlocked").toBool(true) && !m_state.value("portalSuspend").toInt()
+        && source() != PowerPolicy::Unknown;
 }
 
 void PowerController::sync()
@@ -215,7 +192,7 @@ void PowerController::sync()
         const auto s = source();
         const auto times = m_policy.forSource(s);
         const int legacy = m_batteries->powerState().machine == MachineType::Unknown ? 4 : 0;
-        const bool block = !m_canSuspend || m_systemBlocked || m_scopes.blocked();
+        const bool block = !m_canSuspend || m_systemBlocked;
         const QByteArray fields = QByteArray::number(s) + ' '
             + QByteArray::number(PowerPolicy::milliseconds(times.screen)) + ' '
             + QByteArray::number(PowerPolicy::milliseconds(times.suspend)) + ' '
@@ -251,14 +228,10 @@ void PowerController::snapshot(const QJsonObject& message)
     if (active || resumed) {
         m_systemBlocked = true;
         m_attempt = 0;
-        m_scopes.reconcile();
         check();
-    } else if (retry) {
-        if (m_scopes.unavailable()) m_scopes.reconcile();
-        if (m_attempt >= 3) {
-            m_attempt = 0;
-            check();
-        }
+    } else if (retry && m_attempt >= 3) {
+        m_attempt = 0;
+        check();
     }
     if (message.value("phase").toString() == QLatin1String("failed")) {
         if (!m_reported) {
@@ -325,7 +298,6 @@ void PowerController::checkFailed()
 void PowerController::check()
 {
     m_retry.stop();
-    m_waitScope = false;
     const auto query = ++m_query;
     auto* w = new QDBusPendingCallWatcher(m_bus.asyncCall(request(QStringLiteral("ListInhibitors")), 2000), this);
     connect(w, &QDBusPendingCallWatcher::finished, this, [this, w, query] {
@@ -351,12 +323,26 @@ void PowerController::check()
             m_systemBlocked = blocked;
             m_attempt = 0;
             sync();
-            if (!m_checking.isEmpty() && ready()) {
-                m_waitScope = true;
-                m_scopes.refresh();
-            }
+            authorize();
         });
     });
+}
+
+void PowerController::authorize()
+{
+    if (m_checking.isEmpty() || !ready()) return;
+    // A file replacement can precede both inotify and its debounce.
+    // Re-read before releasing either permission, off the input path.
+    refresh();
+    if (ready() && !m_checking.isEmpty() && ticket() == m_checking) {
+        const auto phase = m_state.value("phase").toString();
+        const bool final = phase == QLatin1String("covering") && m_state.value("covered").toBool();
+        if (final || phase == QLatin1String("due")) {
+            m_authorized = m_checking;
+            m_guard->sendCommand((final ? "power-authorize " : "power-prepare ") + m_checking.mid(1));
+        }
+    }
+    m_checking.clear();
 }
 
 void PowerController::accept()
@@ -409,8 +395,7 @@ void PowerController::publish()
         { "suspend-ac", m_policy.external.suspend }, { "suspend", m_policy.desktop.suspend },
         { "guard", m_state.value("guard").toBool() && m_guard->handedOver() },
         { "inhibition", m_state.value("portal").toBool() && m_state.value("screensaver").toBool() },
-        { "canSuspend", m_canSuspend }, { "eligible", m_state.value("eligible").toBool() },
-        { "updatesUnavailable", m_scopes.unavailable() } };
+        { "canSuspend", m_canSuspend }, { "eligible", m_state.value("eligible").toBool() } };
     const auto line = QJsonDocument(state).toJson(QJsonDocument::Compact) + '\n';
     const auto clients = m_clients;
     for (auto* socket : clients) {

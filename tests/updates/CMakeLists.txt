@@ -55,12 +55,3 @@ target_link_libraries(vela-updates-shell-test PRIVATE vela-update-notices vela-u
 add_dependencies(vela-updates-shell-test vela-update-daemon-testing)
 add_test(NAME updates-shell COMMAND vela-updates-shell-test)
 set_tests_properties(updates-shell PROPERTIES TIMEOUT 120)
-
-qt_add_executable(vela-update-scope-test scope.cpp
-    ${PROJECT_SOURCE_DIR}/shell/src/updatescope.cpp ${PROJECT_SOURCE_DIR}/shell/src/updatescope.h)
-set_target_properties(vela-update-scope-test PROPERTIES AUTOMOC ON)
-target_include_directories(vela-update-scope-test PRIVATE ${PROJECT_SOURCE_DIR}/shell/src)
-target_compile_options(vela-update-scope-test PRIVATE -Wall -Wextra)
-target_link_libraries(vela-update-scope-test PRIVATE Qt6::DBus Qt6::Test)
-vela_add_qt_test(NAME updates-scope COMMAND vela-update-scope-test REQUIRE_PRIVATE_DBUS ISOLATE_XDG
-    ENVIRONMENT "WAYLAND_DISPLAY=wayland-update-test")

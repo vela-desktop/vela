@@ -13,7 +13,6 @@ struct vela_power;
 // Kept in the command client, so hangup releases exactly this producer.
 struct vela_power_peer {
     bool control;
-    bool job;
     bool portal;
     bool portal_idle;
     bool portal_suspend;

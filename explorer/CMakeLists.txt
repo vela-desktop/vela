@@ -33,8 +33,6 @@ add_library(vela-files-core OBJECT
     src/peek.h
     src/places.cpp
     src/places.h
-    src/suspendguard.cpp
-    src/suspendguard.h
     ${PROJECT_SOURCE_DIR}/common/filetransferrequest.h # its notification's title is translated here
     ${PROJECT_SOURCE_DIR}/common/src/breezeicons.h
     ${PROJECT_SOURCE_DIR}/common/src/iconprovider.h

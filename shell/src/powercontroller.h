@@ -4,7 +4,6 @@
 #pragma once
 
 #include "powerpolicy.h"
-#include "updatescope.h"
 #include "../portal/portalprobe.h"
 
 #include <QDBusConnection>
@@ -39,6 +38,7 @@ private:
     void check();
     void checkFailed();
     void advance();
+    void authorize();
     bool ready() const;
     PowerPolicy::Source source() const;
     QByteArray ticket() const;
@@ -46,7 +46,6 @@ private:
     SleepGuard* m_guard;
     UPowerBatteries* m_batteries;
     QDBusConnection m_bus;
-    UpdateScope m_scopes;
     PortalProbe m_portal;
     PowerPolicy m_policy;
     QJsonObject m_state;
@@ -67,6 +66,5 @@ private:
     bool m_havePolicy = false;
     bool m_canSuspend = false;
     bool m_systemBlocked = true;
-    bool m_waitScope = false;
     bool m_reported = false;
 };

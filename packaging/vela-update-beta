@@ -13,27 +13,6 @@ GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1000}"
 GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-60}"
 export GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME
 
-# Settings and direct terminal launches share this entry point. Outside
-# Vela (including the first installation) there is no session policy to hold.
-supervised=${_VELA_UPDATE_WORKER:-0}
-unset _VELA_UPDATE_WORKER
-if [ "$supervised" = 0 ] && [ -n "${WAYLAND_DISPLAY:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ]; then
-    case ":${XDG_CURRENT_DESKTOP:-}:" in
-        *:Vela:*) in_vela=1 ;;
-        *) in_vela=0 ;;
-    esac
-    for option in "$@"; do
-        case "$option" in --check|-h|--help) in_vela=0 ;; esac
-    done
-    if [ "$in_vela" = 1 ]; then
-        for helper in "$(dirname "$0")/vela-update-supervisor" \
-            /usr/lib/vela/vela-update-supervisor /usr/libexec/vela/vela-update-supervisor; do
-            if [ -f "$helper" ]; then exec python3 -I "$helper" "$0" "$@"; fi
-        done
-        echo "vela-update: automatic suspend protection is unavailable" >&2
-    fi
-fi
-
 REPO=vela-desktop/vela
 BASE=https://github.com/$REPO
 API=https://api.github.com/repos/$REPO/releases
@@ -429,13 +408,6 @@ showBetaRecipe() {
 }
 
 showBetaRecipe
-if [ "$supervised" = 1 ]; then
-    # FD 7 is only the private startup handshake. The compositor socket
-    # never enters this shell, a build environment, or privilege elevation.
-    printf 'ready\n' >&7
-    IFS= read -r decision <&7 && [ "$decision" = start ] || exit 1
-    exec 7>&-
-fi
 
 # Installation requires signed provenance. Fail before transferring the binary.
 verifier=""
@@ -460,6 +432,10 @@ ubuntu) manifest=SHA256SUMS-ubuntu
         regex="^vela_${escaped_version}_amd64[.]deb$" ;;
 esac
 release="$BASE/releases/download/$tag"
+# The screen may turn off, but the computer doesn't suspend by itself until
+# this script is over, however it ends. 9, the update lock, must not outlive it.
+systemd-inhibit --what=idle --who=Vela --why="Updating Vela" \
+    tail -f /dev/null --pid=$$ </dev/null >/dev/null 2>&1 3>&- 9>&- &
 phase downloading
 download "$release/$manifest" "$work/$manifest" 30
 if [ "$(wc -l < "$work/$manifest")" -ne 1 ]; then

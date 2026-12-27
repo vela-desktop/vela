@@ -407,7 +407,6 @@ if(VELA_PACKAGE_DEB)
         install(FILES "${PROJECT_SOURCE_DIR}/packaging/verify-attestation.py"
             DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
         install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-state"
-            "${PROJECT_SOURCE_DIR}/packaging/vela-update-supervisor"
             DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
     endif()
     set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")

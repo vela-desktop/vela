@@ -31,7 +31,7 @@ struct vela_power {
     int64_t origin;
     uint64_t instance, revision, generation, policy, retry;
     enum phase phase;
-    unsigned jobs, portals, idle_holds, suspend_holds;
+    unsigned portals, idle_holds, suspend_holds;
     int source, suspend_ms;
     bool handed, shell_blocked, held, retry_on_input, known_source;
     bool refused; // FAILED by the Suspend call of this deadline
@@ -60,12 +60,12 @@ void vela_power_json(struct vela_server *server, struct vela_buffer *line)
     vela_buffer_appendf(line,
         "{\"power\":1,\"instance\":\"%" PRIu64 "\",\"revision\":%" PRIu64 ",\"policy\":%" PRIu64 ",\"idle\":%" PRIu64
         ",\"layout\":%" PRIu64 ",\"lock\":%" PRIu64 ",\"transition\":%" PRIu64
-        ",\"phase\":\"%s\",\"source\":%d,\"jobs\":%u,\"portal\":%s,\"portalIdle\":%u,\"portalSuspend\":%u,"
+        ",\"phase\":\"%s\",\"source\":%d,\"portal\":%s,\"portalIdle\":%u,\"portalSuspend\":%u,"
         "\"idleBlocked\":%s,\"screensaver\":%s,\"guard\":%s,\"eligible\":%s,\"blocked\":%s,\"covered\":%s,"
         "\"pending\":%s,\"preparing\":%s,\"shutdown\":%s,\"lid\":%s,\"external\":%s,\"failed\":%s,\"success\":%s,"
         "\"retry\":%" PRIu64 ",\"reason\":",
         p->instance, p->revision, p->policy, p->generation, s.layout, s.generation, s.transition, phases[p->phase],
-        p->source, p->jobs, boolean(p->portals), p->idle_holds, p->suspend_holds, boolean(server->lock->was_inhibited),
+        p->source, boolean(p->portals), p->idle_holds, p->suspend_holds, boolean(server->lock->was_inhibited),
         boolean(server->lock->screensaver_ready), boolean(s.guard), boolean(s.eligible), boolean(s.blocked),
         boolean(s.covered), boolean(s.pending), boolean(s.preparing), boolean(s.shutdown), boolean(server->lid_closed),
         boolean(external), boolean(s.failed), boolean(s.succeeded), p->retry);
@@ -84,7 +84,7 @@ static bool blocked(const struct vela_power *p)
 {
     const struct vela_sleep_status *s = &p->sleep;
     return !p->control || !p->handed || !p->portals || !p->server->lock->screensaver_ready || !s->eligible || !s->guard
-        || s->blocked || s->pending || s->shutdown || s->preparing || p->shell_blocked || p->jobs || p->suspend_holds
+        || s->blocked || s->pending || s->shutdown || s->preparing || p->shell_blocked || p->suspend_holds
         || p->server->lock->was_inhibited;
 }
 
@@ -290,12 +290,6 @@ const char *vela_power_command(struct vela_server *server, struct vela_power_pee
 {
     struct vela_power *p = server->power;
     if (!p) return "error\n";
-    if (!strcmp(line, "power-job 1") || !strcmp(line, "power-job 0")) {
-        if (line[10] == '1' && (p->phase == COMMITTED || p->sleep.pending)) return "busy\n";
-        hold(&p->jobs, &peer->job, line[10] == '1');
-        vela_power_sleep_changed(server);
-        return "ok\n";
-    }
     if (!strncmp(line, "power-portal ", 13)) {
         uint64_t flags;
         if (!fields(line + 13, &flags, 1) || (flags & ~UINT64_C(12))) return "error\n";
@@ -350,9 +344,8 @@ void vela_power_disconnect(struct vela_server *server, struct vela_power_peer *p
         p->policy = 0;
         invalidate(p, true);
     }
-    if (peer->job) --p->jobs;
     if (peer->portal)
         portal(p, peer, false, 0);
-    else if (peer->control || peer->job)
+    else if (peer->control)
         vela_power_sleep_changed(server);
 }

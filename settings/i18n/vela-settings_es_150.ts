@@ -2987,10 +2987,6 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Vela can&apos;t tell whether an update is being installed.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>The system doesn&apos;t allow suspending without confirmation.</source>
         <translation type="unfinished"></translation>
     </message>

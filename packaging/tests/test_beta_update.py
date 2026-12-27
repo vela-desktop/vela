@@ -12,7 +12,14 @@ import subprocess
 import tempfile
 import unittest
 
-from updater_fixture import CPU_V2, install_test_cpu_check, install_test_verifier, set_cpu
+from updater_fixture import (
+    CPU_V2,
+    awake_released,
+    install_test_cpu_check,
+    install_test_inhibitor,
+    install_test_verifier,
+    set_cpu,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 UPDATER = ROOT / "packaging/vela-update-beta"
@@ -162,6 +169,7 @@ class BetaUpdateTests(unittest.TestCase):
         self.requests = self.root / "curl-requests"
         install_test_verifier(self.script, bindir)
         self.cpuinfo = install_test_cpu_check(self.root)
+        self.awake = install_test_inhibitor(bindir)
         shutil.copyfile(ROOT / "packaging/vela-update-state", scripts / "vela-update-state")
         self.state = self.root / ".local/state/vela-update"
         self.calls = self.root / "sudo-called"
@@ -187,7 +195,6 @@ class BetaUpdateTests(unittest.TestCase):
                     "TEST_INSTALLED": ""}
         # Keep updater state under this test's HOME even in parallel runs.
         self.env.pop("XDG_STATE_HOME", None)
-        self.env.pop("WAYLAND_DISPLAY", None)
 
     def run_update(self, *args):
         return subprocess.run(["sh", str(self.script), *args], env=self.env,
@@ -233,10 +240,13 @@ class BetaUpdateTests(unittest.TestCase):
             release["prerelease"] = False
         self.env["TEST_RELEASE_LIST"] = json.dumps(releases)
         self.env["TEST_SIGNED_MANIFEST"] = "1"
+        self.assertEqual(self.run_update("--check").returncode, 0)
+        self.assertFalse(self.awake.exists())
         result = self.run_update("--tag=v0.1.11")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.calls.exists())
         self.assertTrue(self.verified.exists())
+        self.assertTrue(awake_released(self.awake))
 
     def test_human_check_exit_codes(self):
         self.assertEqual(self.run_update("--check").returncode, 0)

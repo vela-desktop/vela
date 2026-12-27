@@ -76,7 +76,6 @@ set(vela_shell_models
 qt_add_executable(vela-shell
     src/main.cpp
     src/powercontroller.cpp src/powercontroller.h
-    src/updatescope.cpp src/updatescope.h
     portal/portalprobe.cpp portal/portalprobe.h
     src/audioapps.h
     src/batterysettings.h
@@ -297,7 +296,7 @@ if(VELA_BUILD_TOOLS)
     endif()
 
     qt_add_executable(vela-power-controller-test tests/powercontroller_test.cpp
-        src/powercontroller.cpp src/powercontroller.h src/updatescope.cpp src/updatescope.h
+        src/powercontroller.cpp src/powercontroller.h
         portal/portalprobe.cpp portal/portalprobe.h)
     target_include_directories(vela-power-controller-test PRIVATE src)
     target_link_libraries(vela-power-controller-test PRIVATE vela-power-policy vela-sleep-guard

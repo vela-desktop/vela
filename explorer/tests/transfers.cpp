@@ -9,8 +9,8 @@
 
 #include "appmodel.h"
 #include "../../common/filetransferrequest.h"
-#include "compositorsocket.h"
 #include "fileops.h"
+#include "../../common/tests/fakeinhibitors.h"
 #include "systemactions.h"
 #include "../src/transferlocks.h"
 
@@ -19,7 +19,6 @@
 #include <QDeadlineTimer>
 #include <QDir>
 #include <QDirIterator>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -29,7 +28,6 @@
 #include <QLocalSocket>
 #include <QProcess>
 #include <QSemaphore>
-#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStorageInfo>
 #include <QStandardPaths>
@@ -1114,6 +1112,41 @@ private slots:
         QCOMPARE(fault.gate->arrivals.load(), 4);
         QVERIFY(busy);
         QVERIFY(prompted);
+    }
+
+    // The computer doesn't suspend by itself during a job, nor stays awake
+    // after it, canceled or not.
+    void keepsAwakeWhileWorking()
+    {
+        if (!qEnvironmentVariableIsSet("VELA_TEST_PRIVATE_BUS")) {
+            QSKIP("needs a private bus");
+        }
+        FakeInhibitors logind;
+        QVERIFY(logind.start());
+        write(path("a/file"), "new");
+        write(path("b/file"), "old");
+        fault.gate = std::make_unique<SyncGate>();
+        m_policy = QStringLiteral("replace");
+        m_ops->drop({ QUrl::fromLocalFile(path("a/file")).toString() }, path("b"), 1);
+        QVERIFY(QTest::qWaitFor([&] { return fault.gate->waiting.tryAcquire(); }, 5000));
+        QTRY_COMPARE(logind.held(), 1);
+        QCOMPARE(logind.requests.constFirst().constFirst(), QStringLiteral("idle"));
+        QVERIFY(!logind.requests.constFirst().join(u' ').contains(m_dir->path()));
+        fault.gate->resume.release(4);
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QTRY_COMPARE(logind.held(), 0);
+        QCOMPARE(read(path("b/file")), "new");
+
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            return;
+        }
+        const QString archive = path("waiting.tar");
+        QCOMPARE(::mkfifo(QFile::encodeName(archive).constData(), 0600), 0);
+        m_ops->extractAll(archive);
+        QTRY_COMPARE(logind.held(), 1);
+        m_ops->cancelJob(m_ops->jobs().constLast().toMap().value(QStringLiteral("id")).toInt());
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QTRY_COMPARE(logind.held(), 0);
     }
 
     void copyNewFile()
@@ -2946,119 +2979,6 @@ private slots:
         QCOMPARE(read(path("b/two (2).txt")), QByteArray("new2"));
     }
 
-    void transferLease()
-    {
-        const auto display = qgetenv("WAYLAND_DISPLAY");
-        const auto restore = qScopeGuard([&] { qputenv("WAYLAND_DISPLAY", display); });
-        qputenv("WAYLAND_DISPLAY", "job-" + QFileInfo(m_dir->path()).fileName().toUtf8());
-        QLocalServer compositor;
-        QVERIFY(compositor.listen(compositor::socketPath()));
-        write(path("a/file"), "new");
-        write(path("b/file"), "old");
-        disconnect(m_ops, &FileOps::conflict, this, nullptr);
-        m_ops->drop({ QUrl::fromLocalFile(path("a/file")).toString() }, path("b"), 1);
-        QCoreApplication::processEvents();
-        QVERIFY(!compositor.hasPendingConnections());
-        fault.gate = std::make_unique<SyncGate>();
-        m_ops->resolveConflict(QStringLiteral("replace"));
-        QTRY_VERIFY(compositor.hasPendingConnections());
-        auto* peer = compositor.nextPendingConnection();
-        QTRY_VERIFY(peer->canReadLine());
-        QCOMPARE(peer->readLine(), "power-job 1\n");
-        peer->write("busy\n");
-        m_ops->compress({ path("a/file") }, QStringLiteral("tar"));
-        QTRY_VERIFY(peer->canReadLine());
-        QCOMPARE(peer->readLine(), "power-job 1\n");
-        QCOMPARE(read(path("b/file")), "old");
-        QVERIFY(!QFileInfo::exists(path("a/file.tar")));
-        m_ops->cancelJob(m_ops->jobs().constLast().toMap().value("id").toInt());
-        QTRY_COMPARE(m_ops->activeJobCount(), 1);
-        QVERIFY(!QFileInfo::exists(path("a/file.tar")));
-        peer->write("ok\n");
-        QVERIFY(QTest::qWaitFor([&] { return fault.gate->waiting.tryAcquire(); }, 5000));
-        QVERIFY(!peer->canReadLine());
-        QCOMPARE(peer->state(), QLocalSocket::ConnectedState);
-        fault.gate->resume.release(4);
-        QTRY_COMPARE(m_ops->activeJobCount(), 0);
-        QTRY_VERIFY(peer->canReadLine());
-        QCOMPARE(peer->readLine(), "power-job 0\n");
-        QVERIFY(!compositor.hasPendingConnections());
-        QCOMPARE(read(path("b/file")), "new");
-        QVERIFY(!m_ops->jobs().isEmpty()); // The canceled card is still visible.
-    }
-
-    void archiveLeaseReconnect()
-    {
-        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
-            QSKIP("bsdtar not available");
-        }
-        const auto display = qgetenv("WAYLAND_DISPLAY");
-        const auto restore = qScopeGuard([&] { qputenv("WAYLAND_DISPLAY", display); });
-        qputenv("WAYLAND_DISPLAY", "job-" + QFileInfo(m_dir->path()).fileName().toUtf8());
-        QLocalServer compositor;
-        QVERIFY(compositor.listen(compositor::socketPath()));
-        const QString archive = path("waiting.tar");
-        QCOMPARE(::mkfifo(QFile::encodeName(archive).constData(), 0600), 0);
-        m_ops->extractAll(archive);
-        const int id = m_ops->jobs().constLast().toMap().value("id").toInt();
-        QTRY_VERIFY(compositor.hasPendingConnections());
-        auto* peer = compositor.nextPendingConnection();
-        QTRY_VERIFY(peer->canReadLine());
-        QCOMPARE(peer->readLine(), "power-job 1\n");
-        QVERIFY(jobById(id).value("current").toString().isEmpty());
-        peer->write("ok\n");
-        QTRY_VERIFY(!jobById(id).value("current").toString().isEmpty());
-        write(path("file"), "copy");
-        m_ops->compress({ path("file") }, QStringLiteral("tar"));
-        QTRY_COMPARE(m_ops->activeJobCount(), 1);
-        QVERIFY(QFileInfo::exists(path("file.tar")));
-        QVERIFY(!peer->canReadLine());
-        QSignalSpy warning(m_ops, &FileOps::failed);
-        peer->abort();
-        QTRY_VERIFY(compositor.hasPendingConnections());
-        QCOMPARE(warning.count(), 0); // nothing failed for the user
-        auto* replacement = compositor.nextPendingConnection();
-        QTRY_VERIFY(replacement->canReadLine());
-        QCOMPARE(replacement->readLine(), "power-job 1\n");
-        replacement->write("ok\n");
-        m_ops->cancelJob(id);
-        QTRY_VERIFY(replacement->canReadLine());
-        QCOMPARE(replacement->readLine(), "power-job 0\n");
-        QVERIFY(QDir(m_dir->path()).entryList({ ".vela-extract-*" }, QDir::Hidden | QDir::Dirs).isEmpty());
-        QCOMPARE(m_ops->activeJobCount(), 0);
-    }
-
-    // A compositor from before an update accepts and never answers: only the
-    // first operation waits for it.
-    void silentCompositorDelaysOnce()
-    {
-        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
-            QSKIP("bsdtar not available");
-        }
-        const auto display = qgetenv("WAYLAND_DISPLAY");
-        const auto restore = qScopeGuard([&] { qputenv("WAYLAND_DISPLAY", display); });
-        qputenv("WAYLAND_DISPLAY", "silent-" + QFileInfo(m_dir->path()).fileName().toUtf8());
-        QLocalServer compositor;
-        QVERIFY(compositor.listen(compositor::socketPath()));
-        QSignalSpy failed(m_ops, &FileOps::failed);
-        write(path("one"), "1");
-        write(path("two"), "2");
-        QElapsedTimer first;
-        first.start();
-        m_ops->compress({ path("one") }, QStringLiteral("tar"));
-        QTRY_VERIFY(QFileInfo::exists(path("one.tar")));
-        QTRY_COMPARE(m_ops->activeJobCount(), 0);
-        const qint64 waited = first.elapsed();
-        QVERIFY(waited >= 1000);
-        QElapsedTimer second;
-        second.start();
-        m_ops->compress({ path("two") }, QStringLiteral("tar"));
-        QTRY_VERIFY(QFileInfo::exists(path("two.tar")));
-        // Less the guard's second, with room for a busy machine.
-        QVERIFY2(second.elapsed() < waited - 500, qPrintable(QString::number(second.elapsed())));
-        QCOMPARE(failed.count(), 0);
-    }
-
     void archiveDuplicateNames_data()
     {
         QTest::addColumn<QString>("format");
@@ -3235,35 +3155,14 @@ private slots:
         write(second + QStringLiteral("/q4.txt"), "older");
         const QString secondInfo = xdg.filePath(QStringLiteral("Trash/info/reports.3.trashinfo"));
         write(secondInfo, read(info));
-        const auto display = qgetenv("WAYLAND_DISPLAY");
-        const auto restore = qScopeGuard([&] { qputenv("WAYLAND_DISPLAY", display); });
-        qputenv("WAYLAND_DISPLAY", "job-" + QFileInfo(m_dir->path()).fileName().toUtf8());
-        QLocalServer compositor;
-        QVERIFY(compositor.listen(compositor::socketPath()));
-        const QString local = xdg.filePath(QStringLiteral("Trash/files/local"));
-        write(local, "local");
-        const QString sameDevice = xdg.filePath(QStringLiteral("local"));
-        write(xdg.filePath(QStringLiteral("Trash/info/local.trashinfo")),
-            "[Trash Info]\nPath=" + QUrl::toPercentEncoding(sameDevice, "/") + "\nDeletionDate=2026-12-11T10:00:00\n");
-        m_ops->restoreFromTrash({ local, trashed, second });
+        m_ops->restoreFromTrash({ trashed, second });
         QCOMPARE(m_ops->activeJobCount(), 1);
-        QTRY_VERIFY(compositor.hasPendingConnections());
-        auto* peer = compositor.nextPendingConnection();
-        QTRY_VERIFY(peer->canReadLine());
-        QCOMPARE(peer->readLine(), "power-job 1\n");
-        QVERIFY(QFileInfo::exists(local));
-        QVERIFY(!QFileInfo::exists(original));
-        peer->write("ok\n");
         QTRY_VERIFY(QFileInfo::exists(original) && m_ops->activeJobCount() == 0);
         QCOMPARE(read(original + QStringLiteral("/q4.txt")), QByteArray("report"));
         QVERIFY(!QFileInfo::exists(other.filePath(QStringLiteral("reports.2"))));
         QCOMPARE(read(other.filePath(QStringLiteral("reports (2)/q4.txt"))), QByteArray("older"));
         QVERIFY(!QFileInfo::exists(second) && !QFileInfo::exists(secondInfo));
         QTRY_VERIFY(!QFileInfo::exists(trashed) && !QFileInfo::exists(info));
-        QCOMPARE(read(sameDevice), "local");
-        QTRY_VERIFY(peer->canReadLine());
-        QCOMPARE(peer->readLine(), "power-job 0\n");
-        QVERIFY(!compositor.hasPendingConnections());
 
         if (prevData.isEmpty()) {
             qunsetenv("XDG_DATA_HOME");
@@ -3449,8 +3348,10 @@ private slots:
 int main(int argc, char* argv[])
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
-    qputenv("XDG_CURRENT_DESKTOP", "Vela");
-    qunsetenv("WAYLAND_DISPLAY"); // Only the explicit private peers below.
+    // Never the computer's logind: only the fake one, if there is a bus for it.
+    qputenv("DBUS_SYSTEM_BUS_ADDRESS",
+        qEnvironmentVariableIsSet("VELA_TEST_PRIVATE_BUS") ? qgetenv("DBUS_SESSION_BUS_ADDRESS")
+                                                           : QByteArray("unix:path=/nonexistent"));
     QGuiApplication app(argc, argv);
     if (argc == 3 && QByteArray(argv[1]) == "--transfer-lock-child") {
         vela::files::DeviceLocks lock;

@@ -43,37 +43,15 @@ const QDBusArgument& operator>>(const QDBusArgument& arg, Inhibitor&)
     return arg;
 }
 
-struct Unit {
-    QString name;
-};
-
-QDBusArgument& operator<<(QDBusArgument& arg, const Unit& unit)
-{
-    arg.beginStructure();
-    arg << unit.name << QString() << QStringLiteral("loaded") << QStringLiteral("active") << QStringLiteral("running")
-        << QString() << QDBusObjectPath("/") << uint(0) << QString() << QDBusObjectPath("/");
-    arg.endStructure();
-    return arg;
-}
-
-const QDBusArgument& operator>>(const QDBusArgument& arg, Unit&)
-{
-    return arg;
-}
-
 class Services final : public QDBusVirtualObject {
 public:
     bool block = false;
-    bool updating = false;
     bool delay = false;
     bool reject = false;
     int suspendCalls = 0;
     int inhibitorQueries = 0;
     int probeClosed = 0;
-    bool rejectInventory = false;
     QString ability = QStringLiteral("yes");
-    int inventories = 0;
-    QString unit;
     QDBusMessage delayed;
 
     QString introspect(const QString&) const override { return {}; }
@@ -102,17 +80,9 @@ public:
             if (!file.open(QIODevice::ReadOnly)) return false;
             return reply(QVariant::fromValue(QDBusUnixFileDescriptor(file.handle())));
         }
-        if (method == "Close" || method == "Subscribe") {
-            if (method == "Close" && request.path() == "/request") ++probeClosed;
+        if (method == "Close") {
+            if (request.path() == "/request") ++probeClosed;
             return bus.send(request.createReply());
-        }
-        if (method == "ListUnitsByPatterns") {
-            ++inventories;
-            if (rejectInventory) return bus.send(request.createErrorReply(QDBusError::Failed, "Unavailable"));
-            unit = request.arguments().at(1).toStringList().value(0).replace(u'*', QStringLiteral("build"));
-            QList<Unit> jobs;
-            if (updating) jobs.append({ unit });
-            return reply(QVariant::fromValue(jobs));
         }
         if (method == "CanSuspend" || method == "CanHibernate") {
             return reply(ability);
@@ -226,13 +196,11 @@ private slots:
 
         qDBusRegisterMetaType<Inhibitor>();
         qDBusRegisterMetaType<QList<Inhibitor>>();
-        qDBusRegisterMetaType<Unit>();
-        qDBusRegisterMetaType<QList<Unit>>();
         Services services;
         auto backend = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("power-peers"));
         QVERIFY(backend.registerVirtualObject("/", &services, QDBusConnection::SubPath));
-        for (const auto* name : { "org.freedesktop.systemd1", "org.freedesktop.login1", "org.freedesktop.UPower",
-                 "org.freedesktop.portal.Desktop" }) {
+        for (const auto* name :
+            { "org.freedesktop.login1", "org.freedesktop.UPower", "org.freedesktop.portal.Desktop" }) {
             QVERIFY(backend.registerService(QString::fromLatin1(name)));
         }
         QLocalServer server;
@@ -271,7 +239,6 @@ private slots:
 
         // The lock gets a new generation during preparation. A repeated
         // snapshot cannot authorize twice, or before coverage.
-        const int before = services.inventories;
         desktop.send("due", 10);
         QTRY_COMPARE(desktop.count("power-prepare "), 1);
         QCOMPARE(desktop.commands.last(), "power-prepare " + desktop.ticket(10, 2));
@@ -281,27 +248,19 @@ private slots:
         QTRY_COMPARE(desktop.count("power-authorize "), 1);
         QCOMPARE(services.inhibitorQueries, checked + 1);
         QCOMPARE(desktop.commands.last(), "power-authorize " + desktop.ticket(10, 8));
-        QVERIFY(services.inventories >= before + 2);
         desktop.send("covering", 10, 8, true);
         desktop.send("idle", 11);
 
-        // A scope survives an observer's death. Even without UnitNew the
-        // fresh inventory between lock and authorization must find it.
+        // A job that starts between the lock and the authorization, such as
+        // an update, holds logind's lock. The fresh query must find it.
         desktop.send("due", 12);
         QTRY_COMPARE(desktop.count("power-prepare "), 2);
-        services.updating = true;
+        services.block = true;
         desktop.send("covering", 12, 9, true);
         QTRY_VERIFY(desktop.ready(true));
         QCOMPARE(desktop.count("power-authorize "), 1);
-        services.updating = false;
-        auto removed =
-            QDBusMessage::createSignal("/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "UnitRemoved");
-        removed << services.unit << QDBusObjectPath("/");
-        QVERIFY(backend.send(removed));
-        QTRY_VERIFY(desktop.ready(false));
 
         // A weak system blocker has the same effect. A delay alone did not.
-        services.block = true;
         desktop.send("due", 13);
         QTRY_VERIFY(desktop.ready(true));
         QCOMPARE(desktop.count("power-prepare "), 2);
@@ -357,22 +316,11 @@ private slots:
         QTRY_VERIFY(services.inhibitorQueries > queries);
         QCOMPARE(desktop.count("power-policy "), policies);
 
-        // A temporary user manager failure need not change its bus
-        // owner. Real input alone must restart the exhausted inventory.
-        services.rejectInventory = true;
-        QVERIFY(backend.send(removed));
-        QTRY_VERIFY(desktop.ready(true));
-        QTRY_COMPARE_WITH_TIMEOUT(desktop.count("power-retry"), 1, 12000);
-        services.rejectInventory = false;
-        ++desktop.retry;
-        desktop.send("idle", 17);
-        QTRY_VERIFY(desktop.ready(false));
-
         // A vanished service response stops polling after 1, 2 and 4 s.
         // The compositor sends one new generation on actual input.
         services.reject = true;
         QVERIFY(backend.send(cleared));
-        QTRY_COMPARE_WITH_TIMEOUT(desktop.count("power-retry"), 2, 12000);
+        QTRY_COMPARE_WITH_TIMEOUT(desktop.count("power-retry"), 1, 12000);
         QTRY_VERIFY(desktop.ready(true));
         services.reject = false;
         ++desktop.retry;

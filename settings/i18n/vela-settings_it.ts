@@ -2987,10 +2987,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Vela non può sapere quando un&apos;app, ad esempio un video, ha bisogno del computer attivo.</translation>
     </message>
     <message>
-        <source>Vela can&apos;t tell whether an update is being installed.</source>
-        <translation>Vela non può sapere se è in corso l&apos;installazione di un aggiornamento.</translation>
-    </message>
-    <message>
         <source>The system doesn&apos;t allow suspending without confirmation.</source>
         <translation>Il sistema non consente la sospensione senza conferma.</translation>
     </message>

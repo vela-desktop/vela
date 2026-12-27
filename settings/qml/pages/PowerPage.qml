@@ -183,13 +183,12 @@ Page {
         Card {
             objectName: "suspendUnavailable"
             visible: !!page.policy.online && page.suspends && (!page.policy.guard || !page.policy.eligible
-                || !page.policy.canSuspend || !page.policy.inhibition || !!page.policy.updatesUnavailable)
+                || !page.policy.canSuspend || !page.policy.inhibition)
             icon: "dialog-information"
             title: qsTr("Automatic suspend unavailable")
             description: !page.policy.guard ? qsTr("Vela can't make sure the screen locks before sleep.")
                 : !page.policy.eligible ? qsTr("Only the session in use at this computer can suspend it.")
                 : !page.policy.inhibition ? qsTr("Vela can't tell when an app, such as a video, needs the computer awake.")
-                : page.policy.updatesUnavailable ? qsTr("Vela can't tell whether an update is being installed.")
                 : qsTr("The system doesn't allow suspending without confirmation.")
         }
         Card {

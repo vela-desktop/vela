@@ -418,6 +418,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Working on files</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Compressing to %1</source>
         <translation type="unfinished"></translation>
     </message>

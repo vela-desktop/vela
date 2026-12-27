@@ -17,7 +17,6 @@
 #include <memory>
 
 class AppModel;
-class SuspendGuard;
 class TransferJobsModel;
 
 // File operations for File Explorer: open, clipboard (cut, copy, paste,
@@ -203,7 +202,7 @@ private:
     void applyUndo(std::shared_ptr<const UndoStep> result);
     void dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop);
     void sendShellFileDialog(const QByteArray& action, const QStringList& paths);
-    // The worker claims its output after acquiring suspend protection.
+    // Compression claims its file up front. Extraction publishes a staged folder on success.
     void runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments, const QString& workingDirectory,
         const QString& output, const QString& current, const QString& undoLabel, const QString& failure,
         bool extracting);
@@ -213,7 +212,6 @@ private:
     QVariantMap jobAsMap(const Job& job) const;
 
     AppModel* m_apps;
-    SuspendGuard* m_suspend;
     QList<UndoStep> m_undo;
     QList<std::shared_ptr<Job>> m_jobs;
     TransferJobsModel* m_jobModel = nullptr;

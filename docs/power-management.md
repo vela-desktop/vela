@@ -324,7 +324,7 @@ authorization and coverage. When the layout settles, issue a fresh
 generation if still due. Cancellation never unlocks the session.
 External sleep or shutdown takes precedence over pending work.
 
-After commitment, new activity cannot retract the queued call. A producer
+After commitment, new activity cannot retract the queued call. The portal
 gets **sleep already pending** instead of a false promise of protection.
 Logind remains authoritative for concurrent system requests and blockers.
 Never override inhibitors or show an authorization prompt for automation.
@@ -422,8 +422,7 @@ each request by the action it prevents.
 | ScreenSaver cookie or portal Idle | Defer while unlocked | Defer while unlocked |
 | Portal Suspend | Allow | Defer even when locked |
 | Portal Idle and Suspend together | Defer while unlocked | Defer even when locked |
-| Files transfer, update transaction or suspend-only request | Allow | Defer |
-| Logind blocking `idle` or `sleep` request | Keep the local screen and lock preference | Defer |
+| Logind blocking `idle` or `sleep` request, including Files transfers and updates | Keep the local screen and lock preference | Defer |
 | Compositor's own `sleep` delay | Allow | Allow preparation |
 
 Keep the compositor's existing mapped-surface and frame pacing checks.
@@ -489,57 +488,39 @@ Keep the file dialog, screenshot and screencast routes intact.
 
 ### Files and updates
 
-Add a suspend-only request to the session's private compositor connection.
-One owning connection per producer can represent concurrent jobs by count.
-The first active job acquires it and the last releases it. A successful
-acknowledgement invalidates only the uncommitted suspend generation.
-The shell sees the aggregate in its power snapshot. This keeps the
-request alive across shell restarts and avoids a machine-wide sleep
-block. Close on disconnect, mark descriptors close-on-exec and reacquire
-active requests after compositor recovery.
-If sleep is already committed, defer new work until recovery and acquire
-again before starting it. If protection is unavailable, log the loss and
-carry on without a dialog, which would read as a failed operation. A
-compositor that accepts and never answers, such as one from before an
-update, delays only the first operation. Preserve the existing operation's error and cancellation paths.
-Never restart a job to retry inhibition. Reconcile live producers before
-rearming after recovery. Cleanup alone never wakes a dark screen.
+A job that must not be cut short holds logind's `idle` inhibitor in
+`block` mode. The compositor and the shell already defer automatic suspend
+for any such lock, so Vela needs no protocol of its own. The screen still
+turns off and locks. An explicit sleep, the lid and UPower's critical
+action are unaffected. The kernel closes the descriptor when the process
+ends, whatever the reason, and logind keeps it across its own restart.
 
-- [Files](../explorer/src/fileops.cpp) acquires before worker I/O, after
-  resolving preflight conflicts. Cover copy, move, restore, archive creation
-  and extraction. Keep the request through sync, verification, publication,
-  source removal and cleanup. For [Trash restore](../explorer/src/fileops.cpp#L2645-L2687)
-  acquire before scheduling metadata work, including same-device rename,
-  and transfer ownership to any cross-device fallback without a gap.
-  Keep archive children covered until they exit. Cancellation starts
-  cleanup. A retained progress card or dismissed window has no bearing
-  on the request.
+- In Qt code declare a [KeepAwake](../common/src/keepawake.h) where the
+  work runs. It lasts as long as the object, never blocks, and works on
+  worker threads.
+- In a script use `systemd-inhibit --what=idle`.
+
+`systemd-inhibit --list` shows the application and the reason to every user
+of the computer. Never put file names or arguments in them.
+
+- [Files](../explorer/src/fileops.cpp) holds one in the worker of each
+  copy, move, trash, restore, undo, archive creation and extraction, from its
+  first access to its cleanup. Neither a queued job nor a retained progress
+  card holds one. The gap when a restore hands a cross-device item to a
+  transfer is far shorter than the interval that starts with it.
 - [Experimental](../packaging/vela-update) and [Beta](../packaging/vela-update-beta)
-  acquire in the unprivileged update path for both terminal and Settings
-  launches. An unprivileged transaction supervisor in the update tooling
-  owns the connection independently of the initiating UI or script.
-  Wait for acknowledgement or a bounded failure before the first
-  dependency change, build or install.
-  Track the actual build, elevation and package-manager process tree
-  through final exit and cleanup, including descendants that outlive
-  their caller. Use a per-transaction [systemd scope](https://www.freedesktop.org/software/systemd/man/latest/systemd.scope.html)
-  and observe when it empties. Keep the observer outside that scope.
-  Verify membership through elevation on each backend. Where a helper
-  leaves the scope, require its own completion acknowledgement before
-  releasing protection. Losing the caller starts reconciliation. Keep
-  protection until the work ends. If the observer dies, close
-  its connection and let a replacement rediscover live scopes. Before
-  authorizing idle suspend the shell independently checks Vela update
-  scopes for this session. A live or unresolved transaction defers it
-  even if the observer is absent for an entire idle interval. After
-  failed inventory retries at one, two and four seconds, request a
-  fresh inventory on the next real input or service recovery. Observe
-  completion to rearm the full suspend interval. Preserve exit status
-  and signal handling. Never pass the connection through privilege
-  elevation, the build environment or package-manager children. Exclude
-  periodic checks, recipe viewing and `--check`. The current Arch script
-  builds with dependency installation and later calls `installPackage`.
-  Observing the terminal or the final install phase alone misses work.
+  updates hold one from the first download, dependency or build to the end
+  of the script. Checks, the recipe and questions to the user hold none.
+
+Failing to acquire the lock doesn't stop the job or show an error: the
+files are safe, and it would read as a failed operation.
+
+This replaces an earlier design in this 0.3 work, never released: a request
+on the compositor's socket for Files, and for updates a supervisor process
+with a systemd scope and a lock file read by the shell. It also covered a
+package manager that outlives a killed update script. Suspending then only
+pauses the installation, which goes on after resume. That didn't justify a
+second protocol and a process to maintain.
 
 Show **Keeping the computer awake** only when relevant. Group by action
 prevented, with application, reason and remaining time where known. Use
@@ -911,7 +892,7 @@ lifetimes pass together. The reasons panel can follow in P1.
 | P0.2 · Separate screen and suspend times | Set 5 and 15 on battery and 10 and Never on AC. Reconnect and verify both columns, including an explicit legacy zero. |
 | P0.3 · Protection across sleep | Start and external sleep stay protected through concurrent authentication, shell loss, hotplug and recovery. |
 | P0.4 · Inhibitor coordination | Overlap video, Caffeine, ScreenSaver, portal and logind requests. Restart only the affected timer when its last blocker ends. |
-| P0.5 · Transfers and updates | Concurrent jobs defer suspend through cleanup. A surviving package manager stays protected. Cancelled or failed work leaves no orphan request. |
+| P0.5 · Transfers and updates | Concurrent jobs defer suspend through cleanup. Cancelled, failed or killed work leaves no orphan request. |
 | P0.6 · Automatic suspend | At minute 15 queue one request with or without screen-off. Input processed before commitment cancels it. Wake returns to an interactive lock. |
 | P0.7 · Display keys and OSD | With Settings closed hold a key, move the pointer and unplug mid-repeat. No write reaches another output. |
 
@@ -952,7 +933,7 @@ measurements below. The following checks run without changing host power.
 | [Display recovery](../compositor/tests/output_recovery_test.c) | Simulated initial modeset failure, recovery without another hotplug, bounded retries and removal of the final panel. Direct KMS testing is still required. |
 | [Portal recovery](../shell/portal/test_portal.py) | A public request survives a backend crash. An unconfirmed request is discarded. Failed persistence cannot acknowledge a release. |
 | [ScreenSaver](../compositor/tests/screensaver_test.c) and [public portal](../tests/functional/portal_integration.py) | Independent cookies, locked timeouts, the distribution frontend, a sandboxed client and delegation to installed GTK and KDE backends. |
-| [Files](../explorer/tests/transfers.cpp) and [updates](updates.md) | Concurrent transfers, cancellation, scope rejection, observer death and a surviving installer fixture. |
+| [KeepAwake](../common/tests/keepawake_test.cpp), [Files](../explorer/tests/transfers.cpp) and [updates](../packaging/tests/test_update.py) | A fake logind sees each lock taken and closed: worker threads, work over before the reply, cancellation, a failed install and a killed updater. |
 | [Brightness keys](../tests/functional/test_brightness.py) | Simulated devices and multiple headless outputs, two keyboards, removal during repeat, firmware changes, focus and OSD behavior. |
 
 Keep the time and policy decisions deterministic with a fake monotonic
@@ -977,12 +958,12 @@ policy changes in the test harness. No per-input logging in production.
 | Old installation, missing files, shell-only settings, read error, invalid marker, failed second write | No unexpected automation. A custom 7-minute timeout, explicit zero and the remaining defaults survive one edit and restart. |
 | Bluetooth battery only, UPS only, UPS plus laptop, full pack offline, weak charger, UPower restart | Machine type, source and direction stay distinct. No missed or duplicate system alerts. |
 | Reconnect the shell at 4:59 of a five-minute screen interval, then repeat with source churn | The original local lock still fires without human input. Test Move/Size, media keys and locker input as control cases. |
-| Delay a socket reply, inject input or grant a job before commitment, then repeat just after it | A successful cancellation results in zero calls. A committed request results in one. A lost reply or shell restart never duplicates the call. |
+| Delay a socket reply, inject input or take a logind lock before commitment, then repeat just after it | A successful cancellation results in zero calls. A committed request results in one. A lost reply or shell restart never duplicates the call. |
 | Hold a second delay, complete a simulated unlock before and after resume, cancel sleep, lose logind or restart shell and compositor separately | Stale authentication never restores focus. A fresh authentication works after recovery. Saturate all general client slots and repeat external sleep. |
 | Mix shell and compositor versions, drop a preparation signal or lose a whole sleep cycle during a bus outage | Keep one steady-state guard, fail closed on uncertain coverage, recover with fresh authentication and never arm automatic sleep during handover. |
 | Delay, fail or reorder presentation events, replace a connector under the same name, wake a blanked display | Only a protected presentation on the current instance qualifies. Pending automatic sleep cannot use stale coverage. |
 | ScreenSaver requests from two bus clients, bus name taken, bus loss, portal flags 4, 8 and 12 | Verify independent lifetimes, idle notifications, cancellation before acquisition, Close and client exit, including manual lock and dark displays. |
-| Restore across filesystems, cancel an archive, terminate an updater with a fake package manager still running | Protection spans handoff and cleanup. Test shell restart, observer absence past an idle deadline, final child exit and both channels from terminal and Settings. |
+| Cancel a transfer and an archive, fail an install, kill an updater during a build | The lock spans the work and its cleanup, and none is left behind. Test both update channels. |
 | PPD and TuneD, voluntary release signal before or after reply, external revocation, provider replacement and lost cookie | Source changes and low battery switch once. Never release a foreign hold or write a cached profile. |
 | Power key down, synthetic release then keyboard destruction, handler change while held, two brightness keys on separate keyboards | No accidental short action or crossed target. A firmware change plus a key produces one step. |
 | Reverse history, duplicates, partial data, clock jump, shared threshold state and hardware failure after persistence | Clip to the requested day without bridging gaps. Re-read after restart or pack replacement without a write. |
