@@ -35,6 +35,9 @@ before its credential is available. Do not use a real profile for this test.
    [development instructions](development.md). Start a fresh login with
    no other graphical session or Secret Service owner for the test user.
    Choose **Vela Secrets (prototype)** in the display manager.
+   If the display manager starts KWallet for users with an existing
+   wallet, put the synthetic source files in place **after** signing in
+   to the throwaway account, then refresh the manager.
 3. Open **Settings → System → Vela Secrets (prototype) → Open**. Choose
    **Unlock**. On first use, choose a new nonempty test password in oo7's
    prompt. Use it again after signing out. Vela passes no login password.
@@ -150,8 +153,8 @@ checked separately with the full unit protections on an isolated guest bus.
   applications using `org.freedesktop.secrets`. Browser-specific mappings
   beyond Chromium still need end-to-end testing.
 - The dedicated launcher requires an actual seat session. The prototype
-  refuses an existing Secret Service owner or a native KWallet bus owner,
-  including a provider started by the display manager or PAM.
+  refuses an existing Secret Service owner, a native KWallet bus owner
+  or a pending PAM KWallet handoff, even before D-Bus registration.
   It does not change distribution activation rules. If the service dies,
   close clients and sign out. Other apps can trigger distribution activation.
 - In oo7 0.7.3, dismissing the GCR unlock prompt can leave a subsequent

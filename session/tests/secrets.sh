@@ -28,6 +28,19 @@ export DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/no-bus" DBUS_SYSTEM_BUS_ADDRESS=
 export VELA_CREDENTIAL_TEST_ROOT="$tmp" VELA_SECRET_BACKEND=oo7 KDE_SESSION_VERSION=6
 cp "$src/vela-session-env" "$tmp/"
 cp "$src/credential-compat/ensure-backend" "$src/credential-compat/select-backend" "$tmp/credential-compat/"
+# The real process and listener checks have their own fixture. Never
+# inspect the test runner's providers or rely on its process list.
+cat >> "$tmp/credential-compat/ensure-backend" <<'EOF'
+vela_credential_kwallet_pending()
+{
+    case "$SCENARIO" in
+        pending) echo pending ;;
+        unknown-pending) echo unknown ;;
+        late-pending) if [ -f "$HOME/started" ]; then echo pending; else echo none; fi ;;
+        *) echo none ;;
+    esac
+}
+EOF
 sed "s|@VELA_OO7_DAEMON@|$tmp/bin/oo7-daemon|g" "$src/credential-compat/start-secrets.in" \
     > "$tmp/credential-compat/start-secrets"
 for provider in compat oo7; do
@@ -188,14 +201,15 @@ for SCENARIO in ok standalone; do
     check_calls 1 1
 done
 
-for SCENARIO in existing native concurrent stock busy absent race wrong changed unreadable noowner failed skipped late console missing; do
+for SCENARIO in existing native pending unknown-pending late-pending concurrent stock busy absent race wrong \
+    changed unreadable noowner failed skipped late console missing; do
     export SCENARIO
     rm -f "$tmp/read"
     : > "$tmp/calls"
     [ "$SCENARIO" != missing ] || chmod -x "$tmp/bin/oo7-daemon"
     reject
     case "$SCENARIO" in
-        race|wrong|changed|noowner|failed|skipped|late|console) check_calls 1 1 ;;
+        race|wrong|changed|noowner|failed|skipped|late|late-pending|console) check_calls 1 1 ;;
         *) check_calls 0 0 ;;
     esac
     if grep -q 'stop vela-session.target' "$tmp/calls"; then exit 1; fi
@@ -204,7 +218,7 @@ chmod +x "$tmp/bin/oo7-daemon"
 
 # A restart cannot use yesterday's status after the provider changed or
 # disappeared. Never replace a missing private service on restart.
-for failure in wrong race noowner concurrent; do
+for failure in wrong race noowner concurrent pending; do
     SCENARIO=ok sh "$hook" start-secrets
     : > "$tmp/calls"
     SCENARIO=$failure VELA_RESTARTED=1 reject
