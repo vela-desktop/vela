@@ -4160,7 +4160,7 @@ private slots:
             QCOMPARE(created.size(), 0);
             QVERIFY(m_ops->undoText().isEmpty());
         }
-        QVERIFY(QDir(folder).entryList({ ".vela-archive-*" }, QDir::Hidden | QDir::Dirs).isEmpty());
+        QTRY_VERIFY(QDir(folder).entryList({ ".vela-archive-*" }, QDir::Hidden | QDir::Dirs).isEmpty());
     }
 
     void archiveDuplicateNames_data()
@@ -4204,12 +4204,21 @@ private slots:
         QTRY_VERIFY(!m_ops->jobs().constLast().toMap().value("current").toString().isEmpty());
         const QVariantMap job = m_ops->jobs().constLast().toMap();
         QCOMPARE(job.value("total").toDouble(), 0.0);
+        const auto stages = [&] {
+            return QDir(m_dir->path()).entryInfoList({ ".vela-extract-*" }, QDir::Hidden | QDir::Dirs);
+        };
+        QTRY_COMPARE(stages().size(), 1);
+        const auto stage = stages().first().absoluteFilePath();
+        QTRY_VERIFY(QFileInfo(stage + "/contents").isDir());
+        struct stat info { };
+        QCOMPARE(::lstat(QFile::encodeName(stage).constData(), &info), 0);
+        QCOMPARE(info.st_mode & (S_IRWXG | S_IRWXO), 0);
         QVERIFY(!QFileInfo::exists(path("waiting")));
         write(path("waiting/mine"), "keep");
         m_ops->cancelJob(job.value("id").toInt());
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
         QCOMPARE(read(path("waiting/mine")), QByteArray("keep"));
-        QVERIFY(QDir(m_dir->path()).entryList({ ".vela-extract-*" }, QDir::Hidden | QDir::Dirs).isEmpty());
+        QTRY_VERIFY(stages().isEmpty());
     }
 
     void createdKeepsRequestThroughConflictAndWorker()
@@ -4565,6 +4574,9 @@ private slots:
         m_ops->extractAll(archive);
         QVERIFY(createdSpy.wait(10000));
         const QString extracted = createdSpy.first().at(0).toString();
+        const auto sibling = m_ops->createFolder(QFileInfo(extracted).absolutePath());
+        QVERIFY(!sibling.isEmpty());
+        QCOMPARE(QFile::permissions(extracted), QFile::permissions(sibling));
         QCOMPARE(read(extracted + QStringLiteral("/alpha.txt")), QByteArray("alpha"));
         QCOMPARE(read(extracted + QStringLiteral("/beta.txt")), QByteArray("beta"));
 
@@ -5138,6 +5150,14 @@ int main(int argc, char* argv[])
             return !jobs.isEmpty() && jobs.last().toMap().value(QStringLiteral("finished")).toBool();
         }, 30000);
         return finished ? 1 : 2;
+    }
+    // Undo moves created items to the Recycle Bin. Give these tests a
+    // private home bin on the same filesystem as their QTemporaryDir,
+    // even when the runner sets TMPDIR independently of XDG_DATA_HOME.
+    QTemporaryDir data;
+    if (!data.isValid() || !qputenv("XDG_DATA_HOME", QFile::encodeName(data.path()))) {
+        qCritical("Cannot set up the private test data directory");
+        return 1;
     }
     Transfers test;
     return QTest::qExec(&test, argc, argv);

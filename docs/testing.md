@@ -104,9 +104,12 @@ ctest --test-dir build -R 'files-copies|shell-' --output-on-failure
 ### Delayed file commands in 0.3
 
 The [transfer suite](../explorer/tests/transfers.cpp) uses disposable
-paths and controlled pauses around publication and cleanup. Use a
-temporary folder on a different filesystem from `/dev/shm` for the
-cross-device cases. Check the skipped count as well as CTest's status.
+paths and controlled pauses around publication and cleanup. It creates
+a private home Recycle Bin on the same filesystem as the temporary
+folders. Undo needs a usable bin even when the test runner sets
+`TMPDIR` and `XDG_DATA_HOME` on different volumes. Set `TMPDIR` to a
+directory on a different filesystem from `/dev/shm` for the cross-device
+cases. Check the skipped count as well as CTest's status.
 [View tests](../explorer/tests/tst_conflicts.qml) exercise selection
 changes with real menus and editors. The [desktop tests](../shell/tests/desktopclipboard.cpp)
 cover selection retirement, the shortcut wizard and Undo.
@@ -114,11 +117,15 @@ cover selection retirement, the shortcut wizard and Undo.
 - `archivePublishedOnce` and `archiveStageChanged` cover jobs that
   wait in the queue, a competing save, a renamed private directory and
   cancellation. Compression writes through a descriptor. Extraction uses
-  a private working directory. Publication claims a free name on the
-  chosen mount. A failed or interrupted job never authorizes deleting a
-  public name. Source checks cover the selected roots before starting
-  the child and before publication. Files does not take a consistent
-  snapshot of a tree being edited during compression.
+  a private working directory. `cancelExtractionKeepsUserFiles` checks
+  that other users cannot enter the staging directory while the child
+  waits. `compressAcrossFoldersAndExtractManagedJob` compares the result
+  with a new sibling folder under the same creation mask. Publication
+  claims a free name on the chosen mount. A failed or interrupted job
+  never authorizes deleting a public name. Source checks cover the
+  selected roots before starting the child and before publication.
+  Files does not take a consistent snapshot of a tree being edited
+  during compression.
 - `desktopCompression` checks the `--vela-transfer` handoff to Files.
   ZIP, TAR and 7z carry source and identity pairs. The desktop receives
   the published name and its keys only after the archive is complete.

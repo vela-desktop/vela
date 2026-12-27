@@ -3280,12 +3280,14 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             }
         });
         const auto source = QDir(scratch.anchored()).filePath(QStringLiteral("contents"));
-        const auto bytes = QFile::encodeName(source);
-        if (extracting && ::mkdir(bytes.constData(), 0777) != 0) {
+        // The staging directory stays private. Its child becomes the published
+        // folder, so use the same creation defaults as a new folder in Files.
+        if (extracting && !QDir().mkdir(source)) {
             post(0, 0, {}, true, failure);
             return;
         }
         // Normal creation permissions, narrowed by umask.
+        const auto bytes = QFile::encodeName(source);
         const int fd = ::open(bytes.constData(),
             O_CLOEXEC | O_NOFOLLOW | (extracting ? O_PATH | O_DIRECTORY : O_CREAT | O_EXCL | O_WRONLY),
             0666); // NOSONAR(cpp:S2612)
