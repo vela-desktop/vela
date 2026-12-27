@@ -108,6 +108,7 @@ Window {
             anchors.fill: panel
             opacity: panel.opacity
             scale: panel.scale
+            onLoaded: Effects.ownShadowMaterial(item)
             sourceComponent: RectangularShadow {
                 radius: panel.radius
                 blur: 48

@@ -43,6 +43,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
   doesn't come back within about two seconds of having a monitor for it, the
   windows get the keyboard again.
 
+- Opening and closing menus repeatedly uses less memory. Vela now
+  releases the shader for each shadow strip when it removes the menu.
+
 - File Explorer finishes loading a slow folder even when other apps keep
   adding files. It groups changes into a follow-up refresh.
 

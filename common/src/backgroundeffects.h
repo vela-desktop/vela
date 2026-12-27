@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
+#include <QQuickItem>
 #include <QRegion>
 #include <QVariantList>
 #include <QWindow>
@@ -69,6 +70,8 @@ public:
     // show. An empty scope selects the app's single xdg_toplevel.
     void registerWindow(QWindow* window, const QString& scope = {}, std::function<QString()> requestedOutput = {});
     Q_INVOKABLE WindowEffect* forWindow(QWindow* window);
+    // Called only for a newly loaded shadow with its default material.
+    Q_INVOKABLE void ownShadowMaterial(QQuickItem* shadow) const;
     bool blurAvailable() const { return m_blurAvailable; }
     // Rectangles in window coordinates; empty list: no blur. radius: their
     // corners are rounded (a floating taskbar's pills): the pixels the curve

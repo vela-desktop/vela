@@ -215,6 +215,22 @@ static QRegion roundedRegion(const QRect& rect, int radius)
     return region;
 }
 
+void BackgroundEffects::ownShadowMaterial(QQuickItem* shadow) const
+{
+    if (!shadow) {
+        return;
+    }
+    // RectangularShadow in Qt 6.9–6.12 can leave its default ShaderEffect
+    // without a QObject owner. Its visual parent is set separately, once
+    // the shadow has a window and a size. A closed menu would leak one
+    // effect per strip. The older QML fallback has no material property.
+    auto* material = shadow->property("material").value<QQuickItem*>();
+    if (material && material != shadow && !material->parent()
+        && (!material->parentItem() || material->parentItem() == shadow)) {
+        material->setParent(shadow);
+    }
+}
+
 void BackgroundEffects::setBlur(QWindow* window, const QVariantList& rects, qreal radius)
 {
     if (!window) {

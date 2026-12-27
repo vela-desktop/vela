@@ -371,6 +371,23 @@ built-in `RectangularShadow`. Both paths use Vulkan. Check the
 on the older versions too. Standalone applications do not need the
 desktop's LayerShellQt dependency.
 
+For the built-in shadow, both [the strips](../common/controls/Shadow.qml)
+and the [authorization prompt](../polkit/prompt/qml/Dialog.qml) call
+`Effects.ownShadowMaterial` as soon as the loader finishes. Only call
+this on a new shadow with its default
+[material](https://doc.qt.io/qt-6/qml-qtquick-effects-rectangularshadow.html#material-prop).
+On Qt 6.12.1 the effect can have a visual parent and no QObject owner.
+The helper supplies the missing owner and leaves the visual tree, a
+previous owner and the older mask implementation alone. Deferring the
+check until the first frame misses shadows discarded before mapping.
+
+On RADV, opening and closing the Files menu and a submenu 20 times
+left all 160 default materials alive after two collections. With the
+ownership change, a lifetime probe counted 544 destructions for 544
+materials in 68 cycles. [The regression test](../common/tests/tst_shadow.qml)
+also unloads a strip three times before it has a window. This keeps the
+analytic shader and the existing clipping.
+
 Include the module and call `vela_add_toolkit()` once in a standalone
 project. Link `Vela::Controls`, import `Vela.Controls` from QML and use
 `Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)` in C++. For tooling, pass
