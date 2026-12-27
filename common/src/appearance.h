@@ -24,6 +24,7 @@
 class Appearance : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool light READ light NOTIFY changed)
+    Q_PROPERTY(bool shellLight READ shellLight NOTIFY shellModeChanged)
     // The user's accent: the chosen one, or the wallpaper's when the user or
     // the theme asks (accentsource.h, steps 2-3). Theme.qml puts a theme's
     // own accent over it.
@@ -66,6 +67,7 @@ public:
     explicit Appearance(QObject* parent = nullptr, Mode mode = Mode::Apps);
 
     bool light() const { return m_light; }
+    bool shellLight() const { return m_shellLight; }
     QColor accent() const { return m_accent; }
     QVariantMap tonal() const { return m_tonal; }
     QColor wallpaperColor() const { return m_wallpaperColor; }
@@ -106,6 +108,10 @@ public:
 
 signals:
     void changed();
+    // Text painted into images needs a repaint after the family is applied.
+    void systemFontChanged();
+    // Shell previews in apps also follow edits made outside Settings.
+    void shellModeChanged();
     void iconModeChanged();
     void iconRevisionChanged();
     void hiddenMenuEntriesChanged();
@@ -119,6 +125,7 @@ private:
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;
     bool m_watching = false;
+    bool m_shellLight = false;
     bool m_light = false;
     QColor m_accent;
     // What the accent rule read (accentsource.h).

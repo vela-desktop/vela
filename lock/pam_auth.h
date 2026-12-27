@@ -96,10 +96,24 @@ inline int pamConversation(int count, const pam_message** messages, pam_response
     return pamConversationWithAllocator(count, messages, responses, static_cast<const SecretBuffer*>(data), ::strdup);
 }
 
+// Failures of the verifier must not be reported as a mistyped password.
+enum class AuthResult { Unavailable, Rejected, Accepted };
+
+inline AuthResult pamResult(int status) noexcept
+{
+    switch (status) {
+    case PAM_SUCCESS: return AuthResult::Accepted;
+    case PAM_AUTH_ERR:
+    case PAM_USER_UNKNOWN:
+    case PAM_MAXTRIES: return AuthResult::Rejected;
+    default: return AuthResult::Unavailable;
+    }
+}
+
 class Authenticator {
 public:
-    using Backend = std::function<bool(const std::string& user, SecretBuffer& secret)>;
-    using Callback = std::function<void(bool ok)>;
+    using Backend = std::function<AuthResult(const std::string& user, SecretBuffer& secret)>;
+    using Callback = std::function<void(AuthResult)>;
 
     explicit Authenticator(Backend backend = defaultPamBackend())
         : m_backend(std::move(backend))
@@ -127,11 +141,11 @@ public:
         try {
             m_worker = std::thread(
                 [this, user = std::move(user), secret = std::move(secret), callback = std::move(onFinished)]() mutable {
-                    bool ok = false;
+                    AuthResult result = AuthResult::Unavailable;
                     try {
-                        ok = m_backend(user, secret);
+                        result = m_backend(user, secret);
                     } catch (...) {
-                        ok = false;
+                        result = AuthResult::Unavailable;
                     }
                     secret.clear();
                     // inFlight clears before the callback, so whatever the
@@ -146,7 +160,7 @@ public:
                         // (std::terminate). Its result is dropped: the lock
                         // stays as it is, which fails closed.
                         try {
-                            callback(ok);
+                            callback(result);
                         } catch (...) {
                             m_callbackFailures.fetch_add(1, std::memory_order_relaxed);
                         }
@@ -178,12 +192,12 @@ public:
         }
     }
 
-    static bool authenticatePam(
+    static AuthResult authenticatePam(
         const std::string& user, SecretBuffer& secret, const char* serviceOverride = nullptr) noexcept
     {
         if (user.empty()) {
             secret.clear();
-            return false;
+            return AuthResult::Unavailable;
         }
         const char* service =
             serviceOverride ? serviceOverride : (::access("/etc/pam.d/vela-lock", F_OK) == 0 ? "vela-lock" : "login");
@@ -191,12 +205,12 @@ public:
         pam_handle_t* handle = nullptr;
         const int startStatus = pam_start(service, user.c_str(), &conversation, &handle);
         int endStatus = startStatus;
-        bool ok = false;
+        AuthResult result = AuthResult::Unavailable;
         if (startStatus == PAM_SUCCESS && handle) {
             const int authStatus = pam_authenticate(handle, 0);
             endStatus = authStatus;
-            ok = (authStatus == PAM_SUCCESS);
-            if (ok) {
+            result = pamResult(authStatus);
+            if (result == AuthResult::Accepted) {
                 pam_setcred(handle, PAM_REFRESH_CRED);
             }
         }
@@ -204,7 +218,7 @@ public:
             pam_end(handle, endStatus);
         }
         secret.clear();
-        return ok;
+        return result;
     }
 
     static Backend defaultPamBackend()

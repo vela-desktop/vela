@@ -1857,6 +1857,14 @@
         <source>suspend sleep standby idle timeout battery laptop</source>
         <translation>sospendi sospensione standby inattività batteria portatile</translation>
     </message>
+    <message>
+        <source>Lock screen</source>
+        <translation>Schermata di blocco</translation>
+    </message>
+    <message>
+        <source>lock screen background picture wallpaper media controls playback music</source>
+        <translation>blocco schermo sfondo immagine foto controlli multimediali riproduzione musica</translation>
+    </message>
 </context>
 <context>
     <name>Shell</name>
