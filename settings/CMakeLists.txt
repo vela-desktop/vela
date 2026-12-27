@@ -262,27 +262,19 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME settings-preferences COMMAND vela-preferences-test PRIVATE_DBUS TIMEOUT 120)
 
     # Custom shortcuts: recording, refusals, the file (docs/keyboard.md §9).
-    qt_add_executable(vela-customshortcuts-test tests/customshortcuts_test.cpp)
-    target_include_directories(vela-customshortcuts-test PRIVATE src)
-    target_compile_options(vela-customshortcuts-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-customshortcuts-test PRIVATE vela-custom-shortcuts Qt6::Test)
-    vela_add_qt_test(NAME settings-customshortcuts COMMAND vela-customshortcuts-test)
+    vela_qt_unit(vela-customshortcuts-test settings-customshortcuts SOURCES tests/customshortcuts_test.cpp INCLUDES src
+        LIBRARIES vela-custom-shortcuts)
     # Check the recorder independently of Vela.Controls.
     vela_add_qt_import_test(settings-customshortcuts-imports vela-customshortcuts-test)
 
     # Settings > About's reading of the system files and of lspci.
-    qt_add_executable(vela-systeminfo-test tests/systeminfo_test.cpp src/systeminfo.h)
-    target_include_directories(vela-systeminfo-test PRIVATE src)
-    target_compile_options(vela-systeminfo-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-systeminfo-test PRIVATE Qt6::Core Qt6::Test)
-    vela_add_qt_test(NAME settings-systeminfo COMMAND vela-systeminfo-test)
+    vela_qt_unit(vela-systeminfo-test settings-systeminfo SOURCES tests/systeminfo_test.cpp src/systeminfo.h
+        INCLUDES src LIBRARIES Qt6::Core)
 
     # Default apps' candidates, on file types and apps of the test's own.
-    qt_add_executable(vela-defaultapps-test tests/defaultapps_test.cpp src/defaultapps.cpp src/defaultapps.h)
-    target_include_directories(vela-defaultapps-test PRIVATE src ${SHELL_SRC} ${SHELL_SRC}/../tests)
-    target_compile_options(vela-defaultapps-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-defaultapps-test PRIVATE vela-apps vela-terminal-lookup Qt6::Test)
-    vela_add_qt_test(NAME settings-defaultapps COMMAND vela-defaultapps-test)
+    vela_qt_unit(vela-defaultapps-test settings-defaultapps
+        SOURCES tests/defaultapps_test.cpp src/defaultapps.cpp src/defaultapps.h
+        INCLUDES src ${SHELL_SRC} ${SHELL_SRC}/../tests LIBRARIES vela-apps vela-terminal-lookup)
 
     # The keyboard layouts and where the layout in use comes from.
     qt_add_executable(vela-keyboardlayouts-test tests/keyboardlayouts_test.cpp)
@@ -292,37 +284,26 @@ if(VELA_BUILD_TOOLS)
     target_compile_definitions(vela-keyboardlayouts-test PRIVATE KEYBOARD_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/keyboard")
     vela_add_qt_test(NAME settings-keyboardlayouts COMMAND vela-keyboardlayouts-test)
     # Keyboard > Typing's keys over the XKB options.
-    qt_add_executable(vela-keyboardoptions-test tests/keyboardoptions_test.cpp)
-    target_include_directories(vela-keyboardoptions-test PRIVATE src)
-    target_compile_options(vela-keyboardoptions-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-keyboardoptions-test PRIVATE vela-keyboard-options Qt6::Test)
-    vela_add_qt_test(NAME settings-keyboardoptions COMMAND vela-keyboardoptions-test)
+    vela_qt_unit(vela-keyboardoptions-test settings-keyboardoptions SOURCES tests/keyboardoptions_test.cpp INCLUDES src
+        LIBRARIES vela-keyboard-options)
     # Trying a layout: its keymap, drawing and typing (system XKB data).
-    qt_add_executable(vela-keyboardpreview-test tests/keyboardpreview_test.cpp)
-    target_include_directories(vela-keyboardpreview-test PRIVATE src)
-    target_compile_options(vela-keyboardpreview-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-keyboardpreview-test PRIVATE vela-keyboard-preview Qt6::Test)
-    vela_add_qt_test(NAME settings-keyboardpreview COMMAND vela-keyboardpreview-test ISOLATE_XDG)
+    vela_qt_unit(vela-keyboardpreview-test settings-keyboardpreview SOURCES tests/keyboardpreview_test.cpp INCLUDES src
+        LIBRARIES vela-keyboard-preview OPTIONS ISOLATE_XDG)
 
     # The notification area's icons, from a fake watcher on a private bus.
     find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
     if(DBUS_RUN_SESSION_EXECUTABLE)
-        qt_add_executable(vela-trayicons-test tests/trayicons_test.cpp
-            ${PROJECT_SOURCE_DIR}/common/tests/sniproperties.h)
-        target_include_directories(vela-trayicons-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/tests)
-        target_compile_options(vela-trayicons-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-trayicons-test PRIVATE vela-tray-icons Qt6::Test)
-        vela_add_qt_test(NAME settings-trayicons COMMAND vela-trayicons-test REQUIRE_PRIVATE_DBUS TIMEOUT 30)
+        vela_qt_unit(vela-trayicons-test settings-trayicons
+            SOURCES tests/trayicons_test.cpp ${PROJECT_SOURCE_DIR}/common/tests/sniproperties.h
+            INCLUDES src ${PROJECT_SOURCE_DIR}/common/tests LIBRARIES vela-tray-icons
+            OPTIONS REQUIRE_PRIVATE_DBUS TIMEOUT 30)
 
         # Startup-sensitive backends: async D-Bus, deferred GPU probe and lazy loading.
-        qt_add_executable(vela-startup-backends-test tests/startup_backends_test.cpp src/systeminfo.h src/settingspages.h
-            ${SHELL_SRC}/desktopexec.h)
-        target_include_directories(vela-startup-backends-test PRIVATE src ${SHELL_SRC})
-        target_compile_options(vela-startup-backends-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-startup-backends-test PRIVATE vela-startup-backends vela-apps vela-tray-icons
-            vela-settings-catalog Qt6::Qml Qt6::Test)
-        vela_add_qt_test(NAME settings-startup-backends COMMAND vela-startup-backends-test
-            REQUIRE_PRIVATE_DBUS TIMEOUT 30)
+        vela_qt_unit(vela-startup-backends-test settings-startup-backends
+            SOURCES tests/startup_backends_test.cpp src/systeminfo.h src/settingspages.h ${SHELL_SRC}/desktopexec.h
+            INCLUDES src ${SHELL_SRC}
+            LIBRARIES vela-startup-backends vela-apps vela-tray-icons vela-settings-catalog Qt6::Qml
+            OPTIONS REQUIRE_PRIVATE_DBUS TIMEOUT 30)
     endif()
 endif()
 

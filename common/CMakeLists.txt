@@ -296,24 +296,16 @@ if(VELA_BUILD_TOOLS)
 
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
     # The mouse's side buttons as Back and Forward requests (navigationbuttons.cpp).
-    qt_add_executable(vela-navigation-buttons-test tests/navigation_buttons_test.cpp
-        src/navigationbuttons.cpp src/navigationbuttons.h)
-    target_include_directories(vela-navigation-buttons-test PRIVATE src)
-    target_compile_options(vela-navigation-buttons-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-navigation-buttons-test PRIVATE Qt6::Gui Qt6::Test)
-    vela_add_qt_test(NAME navigation-buttons COMMAND vela-navigation-buttons-test TIMEOUT 30)
+    vela_qt_unit(vela-navigation-buttons-test navigation-buttons
+        SOURCES tests/navigation_buttons_test.cpp src/navigationbuttons.cpp src/navigationbuttons.h INCLUDES src
+        LIBRARIES Qt6::Gui OPTIONS TIMEOUT 30)
 
     # The wheel as Qt sends it on Wayland (wheelscroller.cpp).
-    qt_add_executable(vela-wheelscroller-test tests/wheelscroller_test.cpp)
-    target_compile_options(vela-wheelscroller-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-wheelscroller-test PRIVATE vela-controls vela-controlsplugin Qt6::Test)
-    vela_add_qt_test(NAME wheelscroller COMMAND vela-wheelscroller-test TIMEOUT 30)
+    vela_qt_unit(vela-wheelscroller-test wheelscroller SOURCES tests/wheelscroller_test.cpp
+        LIBRARIES vela-controls vela-controlsplugin OPTIONS TIMEOUT 30)
 
     # vela-color against Material Color Utilities' own results.
-    qt_add_executable(vela-color-test tests/color_test.cpp)
-    target_compile_options(vela-color-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-color-test PRIVATE vela-color Qt6::Test)
-    vela_add_qt_test(NAME color COMMAND vela-color-test TIMEOUT 60)
+    vela_qt_unit(vela-color-test color SOURCES tests/color_test.cpp LIBRARIES vela-color OPTIONS TIMEOUT 60)
 
     # Settings' pages shared with Start's search, against Settings' files.
     qt_add_executable(vela-settingscatalog-test tests/settingscatalog.cpp)
@@ -331,11 +323,8 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME dates COMMAND vela-dates-test ISOLATE_XDG TIMEOUT 30)
 
     # The automatic suspend inhibitor, against a fake logind.
-    qt_add_executable(vela-keepawake-test tests/keepawake_test.cpp tests/fakeinhibitors.h src/keepawake.h)
-    target_include_directories(vela-keepawake-test PRIVATE src)
-    target_compile_options(vela-keepawake-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-keepawake-test PRIVATE Qt6::DBus Qt6::Gui Qt6::Test)
-    vela_add_qt_test(NAME keepawake COMMAND vela-keepawake-test REQUIRE_PRIVATE_DBUS TIMEOUT 60)
+    vela_qt_unit(vela-keepawake-test keepawake SOURCES tests/keepawake_test.cpp tests/fakeinhibitors.h src/keepawake.h
+        INCLUDES src LIBRARIES Qt6::DBus Qt6::Gui OPTIONS REQUIRE_PRIVATE_DBUS TIMEOUT 60)
 
     # KDE's configuration files without KDE; the D-Bus messages on a bus of
     # its own.

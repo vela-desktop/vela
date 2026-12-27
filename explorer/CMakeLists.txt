@@ -129,15 +129,11 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME files-peek COMMAND vela-files-peek-test ISOLATE_XDG)
     vela_add_qt_test(NAME files-copies COMMAND vela-files-test PRIVATE_DBUS ISOLATE_XDG TIMEOUT 120)
     # The icons the folder's entries show, on an icon theme of the test's own.
-    qt_add_executable(vela-files-foldermodel-test tests/foldermodel_test.cpp)
-    target_compile_options(vela-files-foldermodel-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-files-foldermodel-test PRIVATE vela-files-core Qt6::Test)
-    vela_add_qt_test(NAME files-foldermodel COMMAND vela-files-foldermodel-test ISOLATE_XDG)
+    vela_qt_unit(vela-files-foldermodel-test files-foldermodel SOURCES tests/foldermodel_test.cpp
+        LIBRARIES vela-files-core OPTIONS ISOLATE_XDG)
 
-    qt_add_executable(vela-files-places-test tests/places_test.cpp)
-    target_compile_options(vela-files-places-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-files-places-test PRIVATE vela-files-core Qt6::Test)
-    vela_add_qt_test(NAME files-places COMMAND vela-files-places-test PRIVATE_DBUS ISOLATE_XDG)
+    vela_qt_unit(vela-files-places-test files-places SOURCES tests/places_test.cpp LIBRARIES vela-files-core
+        OPTIONS PRIVATE_DBUS ISOLATE_XDG)
 
     # The views under Qt Quick Test (tests/tst_*.qml), on the QML in qml/:
     # recycled delegates take their state without a fade.
