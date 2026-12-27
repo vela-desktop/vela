@@ -1236,7 +1236,10 @@ without animation effects, and no notch is lost however fast the wheel turns.
 It adds each notch to where the view is already going and moves the view with
 its own `flick()`, through public API: the view knows it is moving, so its
 scroll bar shows. The other way starts at once from where the view is. At an
-end the event goes on to what is around the view.
+end the event goes on to what is around the view. With Qt 6.7 a
+`Flickable` at its limit can consume the notch anyway. In that case the
+filter leaves the event unaccepted and skips the view's own handler so
+the outer view receives it. Qt 6.8 and later handle this directly.
 
 In 0.3 the wheel keeps its fractional destination between events and
 calculates each flick to the nearest pixel. Starting between pixels used

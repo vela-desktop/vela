@@ -4,6 +4,7 @@
 #include "wheelscroller.h"
 
 #include <QGuiApplication>
+#include <QLibraryInfo>
 #include <QMetaEnum>
 #include <QQmlInfo>
 #include <QStyleHints>
@@ -130,8 +131,22 @@ bool WheelScroller::eventFilter(QObject* watched, QEvent* event)
     if (event->type() != QEvent::Wheel || !m_flickable) {
         return false;
     }
+    const auto& wheel = *static_cast<QWheelEvent*>(event);
+    if (m_zooms && wheel.modifiers().testFlag(Qt::ControlModifier)) {
+        return false;
+    }
     const QPointer<QObject> receiver(watched);
-    if (!handle(*static_cast<QWheelEvent*>(event), watched != m_flickable) && receiver) {
+    const bool fromArea = watched != m_flickable;
+    if (!handle(wheel, fromArea) && receiver) {
+#if QT_VERSION < QT_VERSION_CHECK(6, 8, 0)
+        // Qt 6.7 Flickable accepts a notch even at a hard limit. Skip
+        // its handler and let Qt Quick offer the wheel to the parent.
+        if (!fromArea && wheel.source() == Qt::MouseEventNotSynthesized && !wheel.angleDelta().isNull()
+            && QLibraryInfo::version() < QVersionNumber(6, 8)) {
+            event->ignore();
+            return true;
+        }
+#endif
         return false;
     }
     event->accept();
@@ -141,9 +156,6 @@ bool WheelScroller::eventFilter(QObject* watched, QEvent* event)
 // False leaves the event to the view, then to what is around it.
 bool WheelScroller::handle(const QWheelEvent& event, bool fromArea)
 {
-    if (m_zooms && event.modifiers().testFlag(Qt::ControlModifier)) {
-        return false;
-    }
     const quint64 input = ++m_input;
     // A handler of movingChanged or movementEnded can start a new burst
     // before we have restored the view's original flick parameters.
