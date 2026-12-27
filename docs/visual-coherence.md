@@ -1285,7 +1285,10 @@ notifications and the volume (`overlay`). An `overlay` panel that takes the
 keyboard takes it from the password prompt too, so the previews, which can when
 opened with a click or Super+number, stay on `top`. Between two prompts the
 keyboard goes to the one in front (`vela_focus_modal_layer`). While one changes
-output, nobody has it (`vela_focus_modal_hold`).
+output, nobody has it (`vela_focus_modal_hold`). The hold ends when the same
+client shows its dialog again or disconnects. If an output is available and
+the dialog hasn't returned after about two seconds, a window can get the
+keyboard again. Without an output there is no timeout.
 
 Task View and Snap Assist keep the keyboard until they close and leave the
 taskbar, and its previews, in reach. A window chosen there, or an app opened

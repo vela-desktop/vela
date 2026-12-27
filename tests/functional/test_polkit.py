@@ -547,15 +547,33 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
         self.vela.input("key", "super+ctrl+d", "sleep", "40")
         self.vela.wait_for(lambda s: s["workspaces"] == desktops + 1, what="a new desktop")
 
-    def test_another_overlay_gets_no_keys(self):
-        self.lose_the_dialog(spare=True)
+    def open_modal_panel(self):
         panel = subprocess.Popen([tool("vela-panel"), "menu", "--modal"], env=self.vela.client_env, stderr=self.vela.log)
         self.vela.clients.append(panel)
-        self.vela.wait_for(lambda s: any(item["mapped"] and item["keyboard"] == 1 for item in s["layers"]),
-                           what="the other modal panel")
-        self.assertIsNone(self.vela.state()["focusedLayer"])
+        state = self.vela.wait_for(lambda s: layer(s, "vela-panel"), what="the other modal panel")
+        self.assertEqual(layer(state, "vela-panel")["keyboard"], 1)
+        self.assertIsNone(state["focusedLayer"])
+        return panel
+
+    def test_another_overlay_gets_no_keys(self):
+        self.lose_the_dialog(spare=True)
+        panel = self.open_modal_panel()
         panel.kill()
         panel.wait()
+        self.resume()
+        self.answer()
+
+    def test_the_hold_survives_a_second_overlay_losing_its_output(self):
+        self.lose_the_dialog(spare=True)
+        panel = self.open_modal_panel()
+        output = self.vela.state().output["name"]
+        self.vela.command(f"test-output remove {output}")
+        self.vela.wait_for(lambda s: not s["outputs"], what="the last output gone")
+        panel.wait(timeout=5 * TIME_SCALE)
+        self.vela.input("type", "secret", "sleep", "40")
+        self.assertIsNone(self.vela.state()["focused"])
+        self.assertEqual(self.keys(), [])
+        self.renew()
         self.resume()
         self.answer()
 
@@ -595,10 +613,14 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
         self.renew()
         self.vela.process.send_signal(signal.SIGSTOP)
         try:
-            self.resume()
             time.sleep(2.3)
         finally:
             self.vela.process.send_signal(signal.SIGCONT)
+        # The grace period starts on wakeup, with the prompt still stopped.
+        self.vela.input("key", "x")
+        self.assertIsNone(self.vela.state()["focused"])
+        self.assertEqual(self.keys(), [])
+        self.resume()
         self.answer()
         # Not even for a moment did the window have the keyboard before.
         self.assertNotIn("didn't come back on another output", self.vela.log_text())
@@ -625,6 +647,23 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
         self.vela.wait_for(lambda s: s["focused"] == self.window, what="the window with the keyboard")
         self.vela.input("type", "x", "sleep", "80")
         self.assertEqual(len(self.keys()), 1)
+
+    def test_a_discarded_key_stays_out_of_keyboard_enter_until_released(self):
+        self.lose_the_dialog(spare=False)
+        self.vela.input("keydown", "a")
+        with open(self.app_log, encoding="utf-8", errors="replace") as log_file:
+            log_file.seek(0, os.SEEK_END)
+            self.prompt.process.kill()
+            self.prompt.process.wait()
+            self.vela.wait_for(lambda s: s["focused"] == self.window, what="the window with the keyboard")
+            # A fresh press of the same key (KEY_A = 30) must work normally.
+            self.vela.input("keyup", "a", "keydown", "a")
+            self.vela.wait_for_client_log(self.app_log, lambda text: "key 30 1" in text, "the fresh press")
+            events = log_file.read()
+        self.vela.input("keyup", "a")
+        self.assertIn("keyboard-enter\n", events)
+        self.assertNotRegex(events, r"keyboard-enter \d")
+        self.assertEqual(re.findall(r"key \d+ [01]$", events, re.M), ["key 30 1"])
 
     def test_the_keyboard_comes_back_if_the_dialog_does_not(self):
         self.lose_the_dialog(spare=True)
