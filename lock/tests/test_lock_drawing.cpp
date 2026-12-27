@@ -361,29 +361,33 @@ void testCapsDisplay()
 // wallpaper and dark ink where the wallpaper stays light.
 void testClock()
 {
-    const QRect timeBox(0, 72, 800, 200);
+    // With no installed fonts Qt uses square glyphs. The time then shrinks
+    // to fit, bringing the white date into a fixed-height sample of the time.
+    Scene timeOnly = clockScene();
+    timeOnly.dateFormat.clear();
+    const QRect timeBox(0, 0, 800, 600);
     const QColor behind = dimmed(wallpaper, 60);
     const Look plain = defaultLook();
-    QImage image = paint(plain, clockScene());
+    QImage image = paint(plain, timeOnly);
     check(near(at(image, 5, 5), behind), "the clock is on the wallpaper, dimmed less");
     check(anyPixel(image, timeBox, over(Qt::white, 240, behind), 1), "the default time in white");
 
     const Look look = expressiveLook();
-    image = paint(look, clockScene());
+    image = paint(look, timeOnly);
     const QColor expected = vela::lock::clockColor(look.primary, dimmed(wallpaperBlurred, 60));
     check(expected == look.primary, "on a dark wallpaper the clock is primary");
     check(anyPixel(image, timeBox, look.primary), "the expressive time in primary");
     check(!anyPixel(image, timeBox, over(Qt::white, 240, behind), 1), "not in the default white");
 
-    image = paint(look, clockScene(), { 800, 600 }, 120, QColor(235, 235, 235), QColor(235, 235, 235));
+    image = paint(look, timeOnly, { 800, 600 }, 120, QColor(235, 235, 235), QColor(235, 235, 235));
     check(anyPixel(image, timeBox, Qt::black), "dark ink on a uniformly light wallpaper");
     check(!anyPixel(image, timeBox, look.primary), "no primary there");
 
     // The clock is over the sharp wallpaper: its color is read against that
     // one, a small bright detail included, not against the blurred one.
-    image = paint(look, clockScene(), { 800, 600 }, 120, wallpaperBlurred, wallpaper, QRect(399, 100, 3, 3));
+    image = paint(look, timeOnly, { 800, 600 }, 120, wallpaperBlurred, wallpaper, QRect(399, 100, 3, 3));
     check(!anyPixel(image, timeBox, look.primary), "a bright detail behind the time: no primary");
-    image = paint(look, clockScene(), { 800, 600 }, 120, QColor(235, 235, 235));
+    image = paint(look, timeOnly, { 800, 600 }, 120, QColor(235, 235, 235));
     check(anyPixel(image, timeBox, look.primary),
         "a light blurred wallpaper, not shown behind the clock, changes nothing");
 }
@@ -397,9 +401,9 @@ void testNarrowOutput()
         scene.timeFormat = QStringLiteral("hh:mm AP");
         QImage image = paint(look, scene, { 300, 600 });
         const QColor behind = dimmed(wallpaper, 60);
-        // The time's box and the date's: 72 to 266 by default, to 316 expressive.
+        // Check the edges through both lines, regardless of the font's height.
         const auto fits = [&behind](const QImage& picture) {
-            for (int y = 72; y < 320; ++y) {
+            for (int y = 72; y < picture.height(); ++y) {
                 for (const int x : { 0, 1, 2 }) {
                     if (!near(picture.pixelColor(x, y), behind, 1)
                         || !near(picture.pixelColor(picture.width() - 1 - x, y), behind, 1)) {
@@ -570,26 +574,47 @@ void testBrightClock()
         for (const uint32_t scale : { 120u, 150u, 180u }) {
             const QImage image = paint(look, clockScene(), { 800, 600 }, scale, wallpaperBlurred, Qt::white);
             check(near(at(image, 5, 5), dimmed(Qt::white, 60)), "no extra dimming away from clock");
-            const int dateTop = look.expressive ? 276 : 226;
-            const QRect stripe =
-                QTransform::fromScale(scale / 120.0, scale / 120.0).mapRect(QRect(385, dateTop, 30, 30));
-            const QImage mixed = paint(look, clockScene(), { 800, 600 }, scale, wallpaperBlurred, wallpaper, stripe);
-            const QColor shade = mixed.pixelColor(stripe.center().x(), stripe.top() + 1);
-            check(vela::lock::contrast(Qt::white, shade) >= 4.5, "bright stripe under the date is locally darkened");
-            for (const QRect box : { QRect(200, 72, 400, dateTop - 72), QRect(280, dateTop, 240, 32) }) {
-                const QRect pixels = QTransform::fromScale(scale / 120.0, scale / 120.0).mapRect(box);
-                int low = 255;
-                int high = 0;
-                for (int y = pixels.top(); y <= pixels.bottom(); ++y) {
-                    for (int x = pixels.left(); x <= pixels.right(); ++x) {
-                        low = std::min(low, qRed(image.pixel(x, y)));
-                        high = std::max(high, qRed(image.pixel(x, y)));
+            // Locate the date by comparing with a clock containing only the
+            // time. Both line heights depend on the platform font metrics.
+            Scene timeOnly = clockScene();
+            timeOnly.dateFormat.clear();
+            const QImage digits = paint(look, timeOnly, { 800, 600 }, scale, wallpaperBlurred, Qt::white);
+            const int background = qRed(image.pixel(5, 5));
+            int timeInk = background;
+            int dateInk = background;
+            int lastTimeRow = -1;
+            int firstDateRow = image.height();
+            for (int y = 0; y < image.height(); ++y) {
+                for (int x = 0; x < image.width(); ++x) {
+                    const int time = qRed(digits.pixel(x, y));
+                    const int full = qRed(image.pixel(x, y));
+                    if (time != background) {
+                        timeInk = std::min(timeInk, time);
+                        lastTimeRow = y;
+                    }
+                    if (time != full) {
+                        dateInk = std::min(dateInk, full);
+                        firstDateRow = std::min(firstDateRow, y);
                     }
                 }
-                check(low < 15 && high == 195
-                        && vela::lock::contrast(QColor(high, high, high), QColor(low, low, low)) >= 4.5,
+            }
+            for (int ink : { timeInk, dateInk }) {
+                check(ink < 15 && background == 195
+                        && vela::lock::contrast(QColor(background, background, background), QColor(ink, ink, ink))
+                            >= 4.5,
                     "time and date readable on white");
             }
+            check(lastTimeRow >= 0 && firstDateRow > lastTimeRow && firstDateRow < image.height(),
+                "date is visible below the time");
+            if (firstDateRow < 2 || firstDateRow >= image.height()) {
+                continue;
+            }
+            const int width = int(30 * scale / 120);
+            const QRect stripe((image.width() - width) / 2, firstDateRow - 2, width,
+                std::min(width, image.height() - firstDateRow + 2));
+            const QImage mixed = paint(look, clockScene(), { 800, 600 }, scale, wallpaperBlurred, wallpaper, stripe);
+            const QColor shade = mixed.pixelColor(stripe.center().x(), firstDateRow - 1);
+            check(vela::lock::contrast(Qt::white, shade) >= 4.5, "bright stripe under the date is locally darkened");
         }
     }
 }
