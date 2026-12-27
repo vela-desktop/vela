@@ -255,6 +255,51 @@ class Outputs(unittest.TestCase):
         self.vela.wait_for(lambda s: not s.window(window)["maximized"], what="restored")
         self.assertEqual(self.vela.wait_still(window), (0, 0, 1280, 720))
 
+    def test_recovered_window_covers_fullscreen(self):
+        self.add_second()
+        self.vela.randr("--output", "HEADLESS-2", "--pos", "0,1080")
+        self.vela.input("move", 400, 1200)
+        game = self.vela.open_focused(command=[tool("vela-pattern"), "--fullscreen-parent", "640", "480"])
+        self.vela.input("move", 400, 300)
+        window = self.vela.open_focused(command=[tool("vela-pattern"), "--keep-size", "400", "1160"])
+        x, y, w, h = self.vela.wait_still(window)
+        # During the drag this window clears the lower monitor, allowing
+        # its fullscreen game back in front. Recovery overlaps it again.
+        with self.vela.input_session() as send:
+            send("move", x + 150, y + 200, "keydown", "super", "down", "move", x + 150, 100)
+            self.vela.wait_for(lambda s: s.window(window)["y"] == -100, what="above the lower monitor")
+            send("up", "keyup", "super")
+        self.assertEqual(self.vela.wait_still(window), (x, 0, w, h))
+        self.vela.input("move", x + 50, 1120, "click")
+        state = self.vela.state()
+        self.assertTrue(state.window(game)["fullscreen"])
+        self.assertEqual(state["focused"], window)
+
+    def straddle_upper_output(self):
+        window = self.vela.open_focused(400, 300, decorated=True)
+        self.add_second()
+        self.vela.randr("--output", "HEADLESS-2", "--scale", "1", "--pos", "0,-1080")
+        x, y, w, h = self.vela.wait_still(window)
+        self.vela.input("move", x + 150, y + 200, "keydown", "super", "down",
+                        "move", x + 150, 1200, "up", "keyup", "super")
+        # The title is on the upper output, the center on the lower one.
+        self.assertEqual(self.vela.wait_still(window), (x, 1000, w, h))
+        return window, (x, 0, w, h)
+
+    def test_title_reachable_after_upper_output_removed(self):
+        window, expected = self.straddle_upper_output()
+        self.vela.randr("--output", "HEADLESS-2", "--off")
+        self.assertEqual(self.vela.wait_still(window), expected)
+
+    def test_restore_after_upper_output_removed(self):
+        window, expected = self.straddle_upper_output()
+        self.vela.keys("super+up")
+        self.vela.wait_for(lambda s: s.window(window)["maximized"], what="maximized on the lower output")
+        self.vela.randr("--output", "HEADLESS-2", "--off")
+        self.vela.keys("super+down")
+        self.vela.wait_for(lambda s: not s.window(window)["maximized"], what="restored")
+        self.assertEqual(self.vela.wait_still(window), expected)
+
     def test_restore_preserves_a_frame_spanning_two_outputs(self):
         self.add_second()
         window = self.vela.open_window(400, 300)

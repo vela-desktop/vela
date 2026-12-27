@@ -431,6 +431,16 @@ class X11Native(unittest.TestCase):
         self.vela.wait_for(lambda s: s.window(view)["output"] == "HEADLESS-2", what="moved to the second output")
         shell.wait_for("workspaces ", containing=f'"{view}":"HEADLESS-2"')
 
+    def test_initial_fullscreen_restores_fractional_client_size(self):
+        # 507 native pixels are 405.6 logical units. Rounding the frame to
+        # 406 before sending it back would turn that into 508 pixels.
+        view, xid, _ = self.open_x11("--ask-size", "--start-fullscreen", 963, 507)
+        self.assertTrue(self.vela.state().window(view)["fullscreen"])
+        self.x11("--fullscreen", xid, "off")
+        self.vela.wait_for(lambda s: not s.window(view)["fullscreen"], what="windowed")
+        self.vela.wait_still(view)
+        self.assertEqual(self.geometry(xid)[2:], (963, 507))
+
     def test_initial_size_restores_in_the_pixels_it_was_asked_in(self):
         # A game opening fullscreen on the 100% output, rescued onto the
         # 125% one when that is unplugged: back to a window, it gets the

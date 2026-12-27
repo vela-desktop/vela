@@ -435,6 +435,60 @@ class Interaction(unittest.TestCase):
         self.vela.wait_for(lambda s: s.window(game)["fullscreen"] and s["focused"] == game, what="the game in front")
         self.click_reaches(clicks, self.x11_click)
 
+    def test_move_recovers_hidden_title_on_release(self):
+        for kind in ("decorated", "client", "x11"):
+            with self.subTest(kind=kind):
+                if kind == "x11":
+                    window, _ = self.x11_clicks(400, 300)
+                else:
+                    window = self.vela.open_window(400, 300, decorated=kind == "decorated")
+                x, y, w, h = self.frame(window)
+                with self.vela.input_session() as send:
+                    send("move", x + 150, y + 200, "keydown", "super", "down", "move", 100, 100)
+                    self.vela.wait_for(lambda s: s.window(window)["y"] == -100, what="drag above the screen")
+                    send("up", "keyup", "super")
+                # Only the top was unreachable. Keep the deliberate overhang on the left.
+                self.assertEqual(self.vela.wait_still(window), (-50, 0, w, h))
+
+    def test_keyboard_move_recovers_hidden_title(self):
+        window = self.vela.open_focused(220, 200, decorated=True)
+        _, y, w, h = self.frame(window)
+        self.vela.keyboard_interaction("move")
+        # With the pointer at the left edge only the title buttons remain.
+        self.vela.input("move", 0, y + 16, "key", "Return")
+        x, top, width, height = self.vela.wait_still(window)
+        self.assertEqual((top, width, height), (y, w, h))
+        self.assertLess(x, 0)
+        self.assertGreaterEqual(x + w - 3 * 46, 32)
+
+    def test_restore_after_minimize_during_move(self):
+        window = self.vela.open_focused(400, 300, decorated=True)
+        x, y, w, h = self.frame(window)
+        with self.vela.input_session() as send:
+            send("move", x + 150, y + 200, "keydown", "super", "down", "move", x + 150, 100)
+            self.vela.wait_for(lambda s: s.window(window)["y"] == -100, what="drag above the screen")
+            self.vela.command(f"window {window} minimize")
+            self.vela.wait_for(lambda s: s.window(window)["minimized"], what="minimized while dragging")
+            send("up", "keyup", "super")
+        self.vela.command(f"window {window} restore")
+        self.vela.wait_for(lambda s: not s.window(window)["minimized"], what="restored")
+        self.assertEqual(self.vela.wait_still(window), (x, 0, w, h))
+
+    def test_restore_preserves_reachable_overhang(self):
+        window = self.vela.open_focused(400, 300, decorated=True)
+        x, y, w, h = self.frame(window)
+        edge = self.vela.state().output["w"]
+        # Restoring should keep the overhang even after repairing the top.
+        self.vela.input("move", x + 150, y + 200, "keydown", "super", "down",
+                        "move", edge - 100, 100, "up", "keyup", "super")
+        expected = (edge - 250, 0, w, h)
+        self.assertEqual(self.vela.wait_still(window), expected)
+        self.vela.keys("super+up")
+        self.vela.wait_for(lambda s: s.window(window)["maximized"], what="maximized")
+        self.vela.keys("super+down")
+        self.vela.wait_for(lambda s: not s.window(window)["maximized"], what="restored")
+        self.assertEqual(self.vela.wait_still(window), expected)
+
     def test_keyboard_move_and_cancel(self):
         window = self.vela.open_window(300, 200, decorated=True)
         x, y, _, _ = self.frame(window)
