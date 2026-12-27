@@ -401,7 +401,6 @@ struct LockSession {
             compose.reset();
             panel.reset();
             automaticPanel = panelVisible = fromTouch;
-            activity();
             if (transitionMs > 0 && !fromTouch) {
                 transition.start();
             } else {
@@ -409,6 +408,8 @@ struct LockSession {
             }
             redrawAll();
         }
+        // A non-left press also counts when this output already shows the form.
+        activity();
     }
 
     void redrawField()

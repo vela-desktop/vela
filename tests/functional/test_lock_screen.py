@@ -181,6 +181,20 @@ class PasswordEditing(unittest.TestCase):
         self.wait_password_asked()
         self.wait_dots(0)
 
+    def test_right_click_restarts_inactivity(self):
+        # Hover the keyboard button before typing. The click alone must
+        # renew the 30-second timeout without opening the keyboard.
+        self.send("move", 782, 574)
+        self.type("abc")
+        self.send("sleep", 8000, "click", "right", "sleep", 24000)
+        self.assertEqual(self.dots(), 3, "the original deadline cleared the field")
+        self.vela.wait_for(lambda _: self.clock_visible(0), timeout=12, read_state=False,
+                           what="clock after the renewed timeout")
+        self.send("click", "middle")
+        self.vela.wait_for(lambda _: self.vela.pixels().at(960, 592) == ACCENT,
+                           read_state=False, what="password field after middle click")
+        self.assertEqual(self.dots(), 0)
+
     def test_media_controls_only_on_the_clock(self):
         shell = self.vela.fake_shell()
         self.send("key", "Escape")
@@ -188,6 +202,7 @@ class PasswordEditing(unittest.TestCase):
         self.send("move", 960, 940, "click")
         self.vela.wait_for(lambda _: self.vela.pixels().at(960, 592) == ACCENT,
                            read_state=False, what="no media target by default")
+        shell.barrier()
         self.assertEqual(shell.received("media "), [])
         # Restart the locker with explicit opt-in, still inside this
         # compositor and talking only to its private test shell.

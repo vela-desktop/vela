@@ -15,7 +15,7 @@ under "Unreleased" in the pull request that makes a user-visible change.
   to playback controls. The password stays on one display, accepts dead keys
   and Compose, and has an on-screen keyboard. The clock shows battery status
   when available.
-  
+
 - Unplugging or disabling the monitor that shows the authentication dialog, or
   closing a laptop's lid over it, no longer loses it. The dialog moves to
   another monitor, or waits for one, with what you had typed. Before, it
