@@ -609,6 +609,11 @@ static void handle_key(struct wl_listener *listener, void *data)
             start_repeat(keyboard, event->keycode, &press);
         }
     }
+    // Keep a discarded press in handled until release, even if the next
+    // client gets keyboard focus while the key is still down.
+    if (pressed && !server->locked && vela_focus_modal_held(server)) {
+        return;
+    }
     if (!handled) {
         if (pressed) {
             release_handled(keyboard, event->keycode);

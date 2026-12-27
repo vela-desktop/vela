@@ -92,7 +92,9 @@ void vela_focus_modal_outputs_changed(struct vela_server *server)
 
 void vela_focus_modal_hold(struct vela_server *server, struct vela_layer_surface *layer)
 {
-    if (layer != vela_focus_modal_layer(server) || !layer->wlr->resource) {
+    // Another overlay can lose its output before the original dialog returns.
+    // It never got the keyboard, so its client must not inherit the hold.
+    if (vela_focus_modal_held(server) || layer != vela_focus_modal_layer(server) || !layer->wlr->resource) {
         return;
     }
     if (!server->modal_hold_timer) {
@@ -101,7 +103,6 @@ void vela_focus_modal_hold(struct vela_server *server, struct vela_layer_surface
             return; // it could never end
         }
     }
-    end_modal_hold(server);
     server->modal_hold = wl_resource_get_client(layer->wlr->resource);
     server->modal_hold_gone.notify = handle_modal_client_gone;
     wl_client_add_destroy_listener(server->modal_hold, &server->modal_hold_gone);
