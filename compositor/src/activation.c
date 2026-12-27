@@ -114,7 +114,7 @@ void vela_activation_request_x11(struct vela_view *view)
         return;
     }
     if (server->locked || !view->mapped || view->minimized || !vela_view_on_current_workspace(view)
-        || server->focused_layer) {
+        || server->focused_layer || vela_focus_is_modal(server)) {
         vela_view_set_attention(view, true);
         return;
     }

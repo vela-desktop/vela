@@ -10,7 +10,8 @@
 // that asks for it (Start menu, quick settings). System dialogs waiting for an
 // answer stay above normal windows.
 //
-// The state is in vela_server: focused_layer and previous_layer.
+// The state is in vela_server: focused_layer, previous_layer and
+// deferred_layer.
 
 #include <stdbool.h>
 
@@ -44,6 +45,19 @@ void vela_focus_refocus(struct vela_server *server);
 // "overlay" surface with exclusive keyboard interactivity, the one in front.
 // While it is there, keyboard and shortcuts are its own. NULL: none.
 struct vela_layer_surface *vela_focus_modal_layer(struct vela_server *server);
+// The output of the dialog in front is going, and its surface with it: the
+// client shows it again on another one. Until then the keyboard goes to nobody,
+// or what the user is typing (a password) would end up in the window
+// underneath. It ends when the dialog is back, when its client goes, or if the
+// client had an output and didn't use it in time.
+void vela_focus_modal_hold(struct vela_server *server, struct vela_layer_surface *layer);
+bool vela_focus_modal_held(const struct vela_server *server);
+void vela_focus_modal_outputs_changed(struct vela_server *server);
+void vela_focus_modal_init(struct vela_server *server);
+void vela_focus_modal_finish(struct vela_server *server);
+// Whether keyboard and shortcuts are kept from the windows: the modal dialog
+// is there, or expected back.
+bool vela_focus_is_modal(struct vela_server *server);
 
 // The window is gone (already out of the list): whoever remembered it (drag,
 // Alt+Tab, clicks, snap layouts) forgets it; if it had the keyboard, the
