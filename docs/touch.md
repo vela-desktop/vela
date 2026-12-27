@@ -344,7 +344,8 @@ GTK do). For apps on the emulated pointer, and on Vela's own surfaces, Vela
 does it:
 
 - **Press and hold = right click.** A finger held still for the hold time
-  (500 ms by default, §5.10) grows a ring under it, drawn by the compositor.
+  (500 ms by default, §5.10) grows a ring under it. The compositor clips the
+  ring to the touched display.
   When the ring is complete nothing is sent yet: lifting the finger then sends
   a right click (press and release) at the point where it lifted, so the menu
   opens after the finger has left the screen and the lift cannot pick an item

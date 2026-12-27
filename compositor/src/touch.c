@@ -373,6 +373,7 @@ static void ring_sync(struct vela_touch_device *device)
         ring_create(touch);
     }
     touch->ring_device = device;
+    vela_tree_set_output_box(touch->ring, device->output_box);
     // From the finger's touch down, on the frames' clock.
     touch->ring_start_ms = (double)vela_now_ns() / 1e6 - (double)(uint32_t)(now_msec() - sequence->press.time_msec);
     touch->ring_hold_ms = sequence->settings.hold_ms;

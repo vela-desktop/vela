@@ -865,6 +865,26 @@ class Touch(TouchSession):
         self.assertEqual(self.vela.pixels().at(cx, cy), before)
         self.vela.touch("screen", "up", 0)
 
+    def test_hold_ring_stays_on_the_touched_output(self):
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
+        self.vela.randr("--output", "HEADLESS-2", "--pos", "1920,0")
+        self.write_config("touchscreen-output=HEADLESS-1")
+        self.vela.input("move", 300, 300)
+        window, _ = self.pattern("--fullscreen-parent", "--log-pointer")
+        add_screen(self.vela)
+        self.vela.wait_for(lambda s: s.window(window)["w"] == 1920 and s.window(window)["x"] == 0,
+                           what="fullscreen on the first output")
+        self.vela.wait_still(window)
+        # Outside the 16 px gesture zone, but within the ring's 28 px radius.
+        left = self.vela.pixels(0).at(1918, 540)
+        right = self.vela.pixels(1).at(2, 540)
+        self.vela.touch("screen", "down", 0, 1900 / 1920, 0.5)
+        self.sleep(0.7)
+        self.assertNotEqual(self.vela.pixels(0).at(1918, 540), left)
+        self.assertEqual(self.vela.pixels(1).at(2, 540), right)
+        self.vela.touch("screen", "up", 0)
+
     def test_no_ring_on_native_touch(self):
         window, log = self.pattern("--log-touch")
         add_screen(self.vela, log)
