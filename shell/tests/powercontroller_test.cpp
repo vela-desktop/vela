@@ -251,6 +251,11 @@ private slots:
         desktop.send("covering", 10, 8, true);
         desktop.send("idle", 11);
 
+        auto cleared = QDBusMessage::createSignal(
+            "/org/freedesktop/login1", "org.freedesktop.DBus.Properties", "PropertiesChanged");
+        cleared << QStringLiteral("org.freedesktop.login1.Manager") << QVariantMap()
+                << QStringList { QStringLiteral("BlockWeakInhibited") };
+
         // A job that starts between the lock and the authorization, such as
         // an update, holds logind's lock. The fresh query must find it.
         desktop.send("due", 12);
@@ -260,15 +265,18 @@ private slots:
         QTRY_VERIFY(desktop.ready(true));
         QCOMPARE(desktop.count("power-authorize "), 1);
 
-        // A weak system blocker has the same effect. A delay alone did not.
+        services.block = false;
+        QVERIFY(backend.send(cleared));
+        QTRY_VERIFY(desktop.ready(false));
+
+        // So must the one before the preparation.
+        services.block = true;
+        const int asked = services.inhibitorQueries;
         desktop.send("due", 13);
         QTRY_VERIFY(desktop.ready(true));
+        QVERIFY(services.inhibitorQueries > asked);
         QCOMPARE(desktop.count("power-prepare "), 2);
         services.block = false;
-        auto cleared = QDBusMessage::createSignal(
-            "/org/freedesktop/login1", "org.freedesktop.DBus.Properties", "PropertiesChanged");
-        cleared << QStringLiteral("org.freedesktop.login1.Manager") << QVariantMap()
-                << QStringList { QStringLiteral("BlockWeakInhibited") };
         QVERIFY(backend.send(cleared));
         QTRY_VERIFY(desktop.ready(false));
 

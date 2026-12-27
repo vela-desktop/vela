@@ -36,10 +36,12 @@ def install_test_inhibitor(bindir: Path) -> Path:
     log = bindir / "awake"
     stub = bindir / "systemd-inhibit"
     stub.write_text(f"""#!/bin/sh
-echo "held $*" >> '{log}'
+# Opened once: the test's directory may be going away at the end.
+exec 5>> '{log}'
+echo "held $*" >&5
 while [ "${{1#--}}" != "$1" ]; do shift; done
-"$@"
-echo released >> '{log}'
+"$@" 5>&-
+echo released >&5
 """)
     stub.chmod(0o755)
     return log

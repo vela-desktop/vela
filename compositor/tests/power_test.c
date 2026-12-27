@@ -180,6 +180,13 @@ int main(void)
     request(&backend, "power-portal 8", "ok\n");
     assert(!p->held);
     request(&backend, "power-portal 9", "error\n");
+    // A holder that goes away takes only its own requests with it.
+    request(&files, "power-portal 4", "ok\n");
+    request(&files, "power-portal 4", "ok\n");
+    request(&backend, "power-portal 4", "ok\n");
+    vela_power_disconnect(&server, &files);
+    files = (struct vela_power_peer) { 0 };
+    assert(p->held);
     request(&backend, "power-portal 0", "ok\n");
     due();
     send_ticket("prepare", stale);

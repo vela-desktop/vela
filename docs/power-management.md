@@ -510,7 +510,8 @@ of the computer. Never put file names or arguments in them.
   transfer is far shorter than the interval that starts with it.
 - [Experimental](../packaging/vela-update) and [Beta](../packaging/vela-update-beta)
   updates hold one from the first download, dependency or build to the end
-  of the script. Checks, the recipe and questions to the user hold none.
+  of the script, so also while `sudo` or the package manager waits for an
+  answer. Checks, the recipe and the script's own questions hold none.
 
 Failing to acquire the lock doesn't stop the job or show an error: the
 files are safe, and it would read as a failed operation.

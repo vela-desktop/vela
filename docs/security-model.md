@@ -67,9 +67,9 @@ after matching the instance, policy, activity, layout and lock generations
 and rechecking local blockers. The compositor retains sleep protection
 when the shell exits. See [sleep protection](power-management.md#protection-across-sleep).
 
-Other admitted clients can hold a connection-scoped `power-job` to defer
-automatic suspend. The compositor accepts the combined portal flags only
-from the Vela backend executable. The backend checks the session bus owner
+No client can defer automatic suspend through the command socket: jobs hold
+logind's `idle` inhibitor, which any local user can take. The compositor
+accepts the combined portal flags only from the Vela backend executable. The backend checks the session bus owner
 of the portal frontend. A sandboxed app requests inhibition through this
 frontend. The shell's separate `.power` socket admits same-user processes
 outside sandboxes for Settings. It accepts a revision, a predefined
