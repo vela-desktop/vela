@@ -588,16 +588,25 @@ window at 3188, below the root's 2790 pixels. Wine withdrew the X11
 window. Moving it alone left it withdrawn.
 
 Vela watches only a focused, visible Wine fullscreen popup during the
-exit, for up to 250 ms after withdrawal. It requires a move completely
-outside every X11 output and a transition to a captioned window. Proton
-can leave the popup style unchanged until the next map. In that case
-the Motif hints must have changed from no title to a requested title.
-The XWM checks visibility and map state asynchronously and makes one
-attempt to center and map the window on its previous output.
+exit. It accepts changes during the first 250 ms after withdrawal.
+It requires a move completely outside every X11 output and a transition
+to a captioned window. Proton can leave the popup style unchanged until
+the next map. In that case the Motif hints must have changed from no
+title to a requested title.
+
+An intermediate position on screen leaves the rest of the 250 ms
+available for another move without querying the client.
+Once the window is off screen, the XWM immediately requests visibility
+and map state. It normally waits 12 ms for related changes before checking
+the replies, but polls after 1 ms near the cutoff. Reads get up to 20 ms
+past the cutoff to finish. A newer change invalidates both replies and
+cannot extend the deadline. The XWM makes one attempt to center and map
+the window on its previous output.
 
 Changing focus or desktops, minimizing, or a client map cancels a
-pending rescue. If the map has already gone out, a late surface can
-return in the background without taking focus. The
+pending rescue. A desktop switch counts even if the user switches back
+and a pinned window keeps focus throughout. If the map has already gone
+out, a late surface can return in the background without taking focus. The
 [X11 tests](../tests/functional/test_x11.py) vary the order of the
 style, title and geometry changes and check the rendered pixels, keyboard
 focus and repeated fullscreen switches. They also leave hidden, minimized

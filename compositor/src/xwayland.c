@@ -30,6 +30,7 @@
 #include "snap.h"
 #include "switcher.h"
 #include "util.h"
+#include "wine_recovery.h"
 #include "workspace.h"
 #include "x11_root.h"
 
@@ -473,11 +474,9 @@ static int poll_property_replies(void *data)
 // desktop. Moving the withdrawn X window alone won't make Wine map it again.
 // Only the foreground fullscreen popup can be in this transition. Its view
 // leaves server->views on unmap but lives until the X window goes away.
-#define WINE_EXIT_MS 250
-
 static bool recent_exit(int64_t when)
 {
-    return when && vela_now_ns() - when < WINE_EXIT_MS * 1000000LL;
+    return when && vela_now_ns() - when < VELA_WINE_EXIT_MS * 1000000LL;
 }
 
 struct vela_wine_recovery {
@@ -486,6 +485,7 @@ struct vela_wine_recovery {
     struct wl_listener focus;
     int64_t deadline;
     uint64_t workspace;
+    uint64_t switch_serial;
     char output[64];
     bool gained_title;
     bool moved;
@@ -550,31 +550,34 @@ static bool recovery_allowed(struct vela_view *view)
         && !x11->skip_taskbar && !x11->minimized;
 }
 
+static bool same_desktop(const struct vela_wine_recovery *recovery)
+{
+    const struct vela_workspaces *ws = recovery->view->server->workspaces;
+    return ws->switch_serial == recovery->switch_serial && ws->desktops[ws->current].id == recovery->workspace;
+}
+
+// Intermediate geometry or a popup style can precede the final change.
+// Wait for another event without polling or renewing the exit deadline.
+static void wait_for_recovery_change(struct vela_wine_recovery *recovery)
+{
+    int64_t remaining = recovery->deadline - vela_now_ns();
+    wl_event_source_timer_update(recovery->timer, remaining > 0 ? (int)(remaining / 1000000) + 1 : 1);
+}
+
 static int check_recovery(void *data)
 {
     struct vela_wine_recovery *recovery = data;
     struct vela_view *view = recovery->view;
     struct vela_server *server = view->server;
     struct wlr_xwayland_surface *x11 = view->x11;
-    struct vela_workspaces *ws = server->workspaces;
     struct vela_output *output = vela_output_named(server, recovery->output);
     const struct vela_x11_output *o = output ? vela_x11_root_output(server->x11_root, output->wlr) : NULL;
     xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(server->xwayland);
     struct wlr_box box = view->x11_initial;
-    if (!recovery->moved || recovery->remapping || vela_now_ns() >= recovery->deadline || !connection
-        || xcb_connection_has_error(connection) || !o || view->mapped || !x11->withdrawn
-        || ws->desktops[ws->current].id != recovery->workspace || !recovery_allowed(view)
-        || !outside_x11_outputs(server, &box)) {
+    if (!vela_wine_can_poll(recovery->pending, recovery->deadline - vela_now_ns()) || !connection
+        || xcb_connection_has_error(connection) || !o || view->mapped || !x11->withdrawn || !same_desktop(recovery)
+        || !recovery_allowed(view) || !outside_x11_outputs(server, &box)) {
         cancel_recovery(view);
-        return 0;
-    }
-    if (!recovery->pending) {
-        recovery->attributes = xcb_get_window_attributes(connection, x11->window_id);
-        recovery->style =
-            xcb_get_property(connection, 0, x11->window_id, server->xwayland_wine_style_atom, XCB_ATOM_CARDINAL, 0, 1);
-        recovery->pending = true;
-        xcb_flush(connection);
-        wl_event_source_timer_update(recovery->timer, 1);
         return 0;
     }
     // Poll the last request first. Its reply also puts the earlier one in
@@ -582,7 +585,7 @@ static int check_recovery(void *data)
     xcb_get_property_reply_t *style = NULL;
     if (!xcb_poll_for_reply(connection, recovery->style.sequence, (void **)&style, NULL)) {
         wake_window_manager(server);
-        wl_event_source_timer_update(recovery->timer, 5);
+        wl_event_source_timer_update(recovery->timer, PROPERTY_RETRY_MS);
         return 0;
     }
     xcb_get_window_attributes_reply_t *attributes = NULL;
@@ -610,10 +613,7 @@ static int check_recovery(void *data)
     bool title =
         recovery->gained_title && wine_popup(value) && x11->decorations == WLR_XWAYLAND_SURFACE_DECORATIONS_ALL;
     if (!wine_decorated(value) && !title) {
-        // The style can arrive after the move. Wait for PropertyNotify
-        // within the original deadline, without polling an idle client.
-        int64_t remaining = recovery->deadline - vela_now_ns();
-        wl_event_source_timer_update(recovery->timer, remaining > 0 ? (int)(remaining / 1000000) + 1 : 1);
+        wait_for_recovery_change(recovery);
         return 0;
     }
 
@@ -630,7 +630,7 @@ static int check_recovery(void *data)
     recovery->remapping = true;
     xcb_map_window(connection, x11->window_id);
     xcb_flush(connection);
-    wl_event_source_timer_update(recovery->timer, WINE_EXIT_MS);
+    wl_event_source_timer_update(recovery->timer, VELA_WINE_EXIT_MS);
     return 0;
 }
 
@@ -649,26 +649,43 @@ static void watch_withdrawal(struct vela_view *view, struct vela_output *output,
     server->wine_recovery = recovery;
     recovery->view = view;
     recovery->gained_title = gained_title;
-    recovery->deadline = vela_now_ns() + WINE_EXIT_MS * 1000000LL;
+    recovery->deadline = vela_now_ns() + VELA_WINE_EXIT_MS * 1000000LL;
     struct vela_workspaces *ws = server->workspaces;
     recovery->workspace = ws->desktops[ws->current].id;
+    recovery->switch_serial = ws->switch_serial;
     snprintf(recovery->output, sizeof(recovery->output), "%s", output->wlr->name);
     // The automatic refocus on unmap has finished. Don't undo a later switch.
     vela_listen(&server->seat->keyboard_state.events.focus_change, &recovery->focus, recovery_focus_changed);
-    wl_event_source_timer_update(recovery->timer, WINE_EXIT_MS);
+    wl_event_source_timer_update(recovery->timer, VELA_WINE_EXIT_MS);
 }
 
 static void recovery_changed(struct vela_wine_recovery *recovery)
 {
-    if (recovery->moved && !recovery->remapping) {
-        if (vela_now_ns() >= recovery->deadline) {
-            cancel_recovery(recovery->view);
-            return;
-        }
-        // Coalesce the withdrawal, style and geometry from the mode switch.
-        discard_recovery_reads(recovery);
-        wl_event_source_timer_update(recovery->timer, 12);
+    if (!recovery->moved || recovery->remapping) {
+        return;
     }
+    struct vela_view *view = recovery->view;
+    struct vela_server *server = view->server;
+    int delay = vela_wine_first_poll_ms(recovery->deadline - vela_now_ns());
+    xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(server->xwayland);
+    if (!delay || !same_desktop(recovery) || !connection || xcb_connection_has_error(connection)) {
+        cancel_recovery(view);
+        return;
+    }
+    // Supersede both replies together. Waiting to issue these reads could
+    // lose a change reported just before the withdrawal deadline.
+    discard_recovery_reads(recovery);
+    if (!outside_x11_outputs(server, &view->x11_initial)) {
+        wait_for_recovery_change(recovery);
+        return;
+    }
+    xcb_window_t window = view->x11->window_id;
+    recovery->attributes = xcb_get_window_attributes(connection, window);
+    recovery->style =
+        xcb_get_property(connection, 0, window, server->xwayland_wine_style_atom, XCB_ATOM_CARDINAL, 0, 1);
+    recovery->pending = true;
+    xcb_flush(connection);
+    wl_event_source_timer_update(recovery->timer, delay);
 }
 
 // Wine waits for a new _NET_WM_STATE notification before sending its
@@ -1095,9 +1112,7 @@ static void handle_map(struct wl_listener *listener, void *data)
     uint64_t background = view->x11_remap_workspace;
     if (background) {
         struct vela_wine_recovery *recovery = view->server->wine_recovery;
-        struct vela_workspaces *ws = view->server->workspaces;
-        if (recovery && recovery->view == view && ws->desktops[ws->current].id == background
-            && recovery_allowed(view)) {
+        if (recovery && recovery->view == view && same_desktop(recovery) && recovery_allowed(view)) {
             background = 0;
         }
         view->x11_remap_workspace = 0;

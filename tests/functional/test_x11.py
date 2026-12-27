@@ -206,7 +206,7 @@ class X11(unittest.TestCase):
                                                  text=True).split(), ["2560", "2790"])
         self.vela.input("move", 500, 300)  # a fresh map would open on the upper output
         for timing in ("after-unmap", "after-move", "before-unmap", "motif-only", "motif-after-exit",
-                       "motif-after-move"):
+                       "motif-after-move", "intermediate-move"):
             with self.subTest(style=timing):
                 motif = timing.startswith("motif-")
                 if motif:
@@ -225,9 +225,15 @@ class X11(unittest.TestCase):
                     self.vela.wait_for(lambda s: not s.window(game)["fullscreen"], interval=0.01,
                                        what="the style change reached Vela before the withdrawal")
                 self.x11_control("--map", xid, "off")
-                if timing == "after-unmap":
+                if timing in ("after-unmap", "intermediate-move"):
                     self.x11_control("--set-wine-style", xid, "0x16ce0000")
                 self.vela.wait_for(lambda s: not s.has(game), interval=0.01, what="the game withdrawn")
+                if timing == "intermediate-move":
+                    self.x11_control("--move", xid, 799, 2789, 960, 508)
+                    self.vela.wait_for(lambda _: self.x11_geometry(xid) == (799, 2789, 960, 508),
+                                       read_state=False, interval=0.01, what="one row still visible")
+                    time.sleep(0.04)  # a pause longer than the usual 12 ms coalescing delay
+                    self.wait_wm_state(xid, "withdrawn", "no rescue until entirely off screen")
                 self.x11_control("--move", xid, 799, 3188, 960, 508)
                 if timing.endswith("after-move"):
                     self.vela.wait_for(lambda _: self.x11_geometry(xid) == (799, 3188, 960, 508),
@@ -306,6 +312,44 @@ class X11(unittest.TestCase):
         time.sleep(0.35)
         self.assertEqual(self.vela.state()["focused"], first)
         self.wait_wm_state(xid, "withdrawn", "the game stays withdrawn after switching windows")
+
+    def test_wine_withdrawal_respects_desktop_round_trip(self):
+        # A pinned window keeps keyboard focus across both switches. By the
+        # time the game moves, even the current desktop looks unchanged.
+        pinned = self.vela.open_window()
+        self.vela.command(f"window {pinned} sticky")
+        self.vela.command("workspace new")
+        self.vela.wait_for(lambda s: s.window(pinned)["sticky"] and s["workspaces"] == 2 and s["workspace"] == 0,
+                           what="a window pinned to both desktops")
+        for attempt in range(3):
+            game, xid = self.open_x11_xid(f"game-{attempt}", "--wine-style", "0x96000000",
+                                         "--start-fullscreen", 640, 480)
+            self.vela.wait_for(lambda s: s["focused"] == game and s.window(game)["fullscreen"],
+                               what="foreground fullscreen game")
+            started = time.monotonic()
+            self.x11_control("--map", xid, "off")
+            self.vela.wait_for(lambda s: not s.has(game) and s["focused"] == pinned, interval=0.005,
+                               what="automatic refocus on withdrawal")
+            for desktop in (1, 0):
+                self.vela.command(f"workspace switch {desktop}")
+                state = self.vela.wait_for(lambda s: s["workspace"] == desktop, interval=0.005,
+                                           what=f"desktop {desktop} selected")
+                self.assertEqual(state["focused"], pinned)
+            self.x11_control("--move", xid, 300, 1400, 960, 508)
+            self.vela.wait_for(lambda _: self.x11_geometry(xid) == (300, 1400, 960, 508),
+                               read_state=False, interval=0.005, what="the game configured offscreen")
+            self.x11_control("--set-wine-style", xid, "0x16ce0000")
+            elapsed = time.monotonic() - started
+            time.sleep(0.35)  # outlast the recovery timer
+            state = self.vela.state()
+            self.assertEqual(state["focused"], pinned)
+            self.assertEqual([w["id"] for w in state.windows], [pinned])
+            self.wait_wm_state(xid, "withdrawn", "the game stays withdrawn after switching desktops")
+            # Retry only a slow setup. Leave time for the XWM to process the
+            # style before its 250 ms deadline so expiry cannot mask a bug.
+            if elapsed < 0.2:
+                return
+        self.fail("the desktop switches and style change took too long to test recovery")
 
     def test_wine_popup_to_decorated_restores_fullscreen(self):
         # Wine can toggle a Windows fullscreen popup into a normal decorated
