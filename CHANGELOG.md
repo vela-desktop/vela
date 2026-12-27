@@ -20,6 +20,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
   its windows, or swipe a notification to the right to dismiss it. You can
   adjust gestures, tap timing and the touch indicator in Settings.
 
+- An app that hangs no longer freezes the taskbar and panels for a moment
+  when you press a media key or open its icon's menu.
+
 - On displays that consistently finish frames on time, Vela can pick up
   input up to a quarter of a millisecond later for the same refresh.
   After a pause or a late frame it returns to the full safety margin.

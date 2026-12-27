@@ -3,11 +3,14 @@
 
 #include "mediakeys.h"
 
+#include "../../common/dbuscall.h"
+
 #include <QDBusConnection>
-#include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QDBusVariant>
 #include <QHash>
+
+#include <memory>
 
 namespace {
 
@@ -16,17 +19,12 @@ const QString mprisPath = QStringLiteral("/org/mpris/MediaPlayer2");
 const QString playerInterface = QStringLiteral("org.mpris.MediaPlayer2.Player");
 const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
 
-// "Playing", "Paused" or "Stopped"; empty if the player doesn't answer in time
-// (a hung player mustn't freeze the shell).
-QString playbackStatus(const QString& service)
+QDBusMessage busCall(const QString& method, const QVariantList& arguments = {})
 {
-    QDBusMessage get = QDBusMessage::createMethodCall(service, mprisPath, propertiesInterface, QStringLiteral("Get"));
-    get << playerInterface << QStringLiteral("PlaybackStatus");
-    const QDBusMessage reply = QDBusConnection::sessionBus().call(get, QDBus::Block, 300);
-    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty()) {
-        return QString();
-    }
-    return reply.arguments().first().value<QDBusVariant>().variant().toString();
+    const QString bus = QStringLiteral("org.freedesktop.DBus");
+    QDBusMessage message = QDBusMessage::createMethodCall(bus, QStringLiteral("/org/freedesktop/DBus"), bus, method);
+    message.setArguments(arguments);
+    return message;
 }
 
 } // namespace
@@ -46,40 +44,6 @@ void MediaKeys::onPropertiesChanged(const QString& interface, const QVariantMap&
     }
 }
 
-QString MediaKeys::target() const
-{
-    QDBusConnectionInterface* bus = QDBusConnection::sessionBus().interface();
-    if (!bus) {
-        return QString();
-    }
-    QString playing, last, paused, any;
-    for (const QString& name : bus->registeredServiceNames().value()) {
-        if (!name.startsWith(mprisPrefix)) {
-            continue;
-        }
-        const bool wasLast = !m_lastPlaying.isEmpty() && bus->serviceOwner(name).value() == m_lastPlaying;
-        const QString status = playbackStatus(name);
-        if (status == QLatin1String("Playing") && (playing.isEmpty() || wasLast)) {
-            playing = name;
-        }
-        if (wasLast) {
-            last = name;
-        }
-        if (status == QLatin1String("Paused") && paused.isEmpty()) {
-            paused = name;
-        }
-        if (any.isEmpty()) {
-            any = name;
-        }
-    }
-    for (const QString& name : { playing, last, paused, any }) {
-        if (!name.isEmpty()) {
-            return name;
-        }
-    }
-    return QString();
-}
-
 void MediaKeys::press(const QString& key)
 {
     static const QHash<QString, QString> methods {
@@ -90,9 +54,86 @@ void MediaKeys::press(const QString& key)
         { QStringLiteral("previous"), QStringLiteral("Previous") },
     };
     const QString method = methods.value(key);
-    const QString service = method.isEmpty() ? QString() : target();
-    if (service.isEmpty()) {
+    if (method.isEmpty()) {
         return;
     }
-    QDBusConnection::sessionBus().asyncCall(QDBusMessage::createMethodCall(service, mprisPath, playerInterface, method));
+    m_presses.append(method);
+    if (m_presses.size() == 1) {
+        findPlayer();
+    }
+}
+
+void MediaKeys::findPlayer()
+{
+    const auto listed = [this](const QDBusPendingReply<QStringList>& reply) {
+        const auto players = std::make_shared<QList<Player>>();
+        const QStringList names = reply.isError() ? QStringList() : reply.value();
+        for (const QString& name : names) {
+            if (name.startsWith(mprisPrefix)) {
+                players->append(Player { name, {}, {} });
+            }
+        }
+        if (players->isEmpty()) {
+            send({});
+            return;
+        }
+        const auto left = std::make_shared<qsizetype>(players->size() * 2);
+        const auto answered = [this, players, left] {
+            if (--*left == 0) {
+                send(target(*players));
+            }
+        };
+        for (qsizetype i = 0; i < players->size(); ++i) {
+            const auto owned = [players, answered, i](const QDBusPendingReply<QString>& owner) {
+                (*players)[i].owner = owner.isError() ? QString() : owner.value();
+                answered();
+            };
+            vela::dbus::call(QDBusConnection::sessionBus(),
+                busCall(QStringLiteral("GetNameOwner"), { players->at(i).name }), this, owned);
+            QDBusMessage get = vela::dbus::propertiesCall(players->at(i).name, mprisPath, QStringLiteral("Get"),
+                { playerInterface, QStringLiteral("PlaybackStatus") });
+            get.setAutoStartService(false); // one that has just quit stays so
+            const auto told = [players, answered, i](const QDBusPendingReply<QDBusVariant>& status) {
+                (*players)[i].status = status.isError() ? QString() : status.value().variant().toString();
+                answered();
+            };
+            vela::dbus::call(QDBusConnection::sessionBus(), get, this, told, 300);
+        }
+    };
+    vela::dbus::call(QDBusConnection::sessionBus(), busCall(QStringLiteral("ListNames")), this, listed);
+}
+
+QString MediaKeys::target(const QList<Player>& players) const
+{
+    QString playing, last, paused;
+    for (const Player& player : players) {
+        const bool wasLast = !m_lastPlaying.isEmpty() && player.owner == m_lastPlaying;
+        if (player.status == QLatin1String("Playing") && (playing.isEmpty() || wasLast)) {
+            playing = player.name;
+        }
+        if (wasLast) {
+            last = player.name;
+        }
+        if (player.status == QLatin1String("Paused") && paused.isEmpty()) {
+            paused = player.name;
+        }
+    }
+    for (const QString& name : { playing, last, paused }) {
+        if (!name.isEmpty()) {
+            return name;
+        }
+    }
+    return players.first().name;
+}
+
+void MediaKeys::send(const QString& service)
+{
+    const QString method = m_presses.takeFirst();
+    if (!service.isEmpty()) {
+        QDBusConnection::sessionBus().asyncCall(
+            QDBusMessage::createMethodCall(service, mprisPath, playerInterface, method));
+    }
+    if (!m_presses.isEmpty()) {
+        findPlayer();
+    }
 }

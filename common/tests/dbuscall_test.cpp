@@ -53,14 +53,14 @@ private slots:
     void callsAndConverts()
     {
         const QDBusMessage message = QDBusMessage::createMethodCall(
-            m_service, m_path, QStringLiteral("org.freedesktop.DBus.Peer"), QStringLiteral("GetMachineId"));
-        QString id;
-        vela::dbus::call(m_client, message, this, [&id](const QDBusPendingReply<QString>& reply) {
+            m_service, m_path, QStringLiteral("org.freedesktop.DBus.Introspectable"), QStringLiteral("Introspect"));
+        QString description;
+        vela::dbus::call(m_client, message, this, [&description](const QDBusPendingReply<QString>& reply) {
             QVERIFY(!reply.isError());
-            id = reply.value();
+            description = reply.value();
         });
-        QVERIFY(id.isEmpty()); // later, never within the call
-        QTRY_VERIFY(!id.isEmpty());
+        QVERIFY(description.isEmpty()); // later, never within the call
+        QTRY_VERIFY(description.contains(m_interface));
     }
 
     // The error arrives as the service or Qt gave it, also without a bus.

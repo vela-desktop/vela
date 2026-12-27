@@ -1,9 +1,9 @@
 {
   "qt": {
     "clazy": {
-      "detaching-temporary": 142,
+      "detaching-temporary": 141,
       "non-pod-global-static": 86,
-      "range-loop-detach": 136
+      "range-loop-detach": 135
     },
     "qmllint": {
       "Quick.property-changes-parsed": 22,
