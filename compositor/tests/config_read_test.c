@@ -7,6 +7,7 @@
 // LD_PRELOAD), which makes getline fail partway through a chosen file.
 
 #include "config.h"
+#include "../../common/configlock.h"
 #include "desktop_conf.h"
 #include "output_config.h"
 
@@ -222,6 +223,11 @@ static void test_vela_conf(bool root_user)
 
     // A readable file keeps everything else.
     write_file("vela.conf", settings);
+    int lock = vela_config_lock_directory(dir);
+    CHECK(lock >= 0);
+    CHECK(!vela_config_write_checked("screen-off", "5"));
+    expect_content("vela.conf", settings);
+    CHECK(close(lock) == 0);
     CHECK(vela_config_write_checked("screen-off", "5"));
     expect_content("vela.conf", "# mine\nscreen-off=5\ntheme=dark\nlanguage=it\n");
 

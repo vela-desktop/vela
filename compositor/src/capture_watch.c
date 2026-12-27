@@ -150,6 +150,17 @@ static pid_t parent_of(pid_t pid)
 
 // §4.2: the compositor's child, or what `/bin/sh -c` started when it didn't
 // exec. Apps the shell launches are detached: their parent isn't the shell.
+bool vela_supervised_shell_peer(const struct vela_server *server, pid_t pid)
+{
+    const pid_t shell = server->shell.pid;
+    if (shell <= 0 || pid <= 0) return false;
+    if (pid == shell) return true;
+    if (getsid(pid) != shell || parent_of(pid) != shell) return false;
+    char name[NAME_MAX + 1];
+    read_binary(pid, name, sizeof(name));
+    return !strcmp(name, "vela-shell");
+}
+
 static bool is_shell(const struct vela_server *server, const struct capturer *capturer)
 {
     if (capturer->watch->test_shell > 0 && capturer->pid == capturer->watch->test_shell) {

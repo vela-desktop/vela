@@ -53,11 +53,27 @@ size limit: it comes from the icon theme the user chose, not from a client.
   the user;
 - every connection is checked with `SO_PEERCRED`: another user's process, or a
   process inside a Flatpak or Snap sandbox, is refused;
-- at most 32 connections are open at once;
+- at most 32 connections are open at once, with capacity reserved for the
+  supervised shell to establish its power channel;
 - `test-output`, `test-power`, `test-shell` and `test-title-line-box` exist
   only for the functional tests: they are refused unless the compositor runs on the headless backend,
   outside a real session, with `VELA_TEST_COMMANDS=1`
   ([testing](testing.md)).
+
+In 0.3 the supervised shell owns one ordered channel for `watch power`,
+policy revisions, sleep permissions and lock requests. Disconnecting
+revokes authorization. Only the compositor can consume a permission,
+after matching the instance, policy, activity, layout and lock generations
+and rechecking local blockers. The compositor retains sleep protection
+when the shell exits. See [sleep protection](power-management.md#protection-across-sleep).
+
+No client can defer automatic suspend through the command socket: jobs hold
+logind's `idle` inhibitor, which any local user can take. The compositor
+accepts the combined portal flags only from the Vela backend executable. The backend checks the session bus owner
+of the portal frontend. A sandboxed app requests inhibition through this
+frontend. The shell's separate `.power` socket admits same-user processes
+outside sandboxes for Settings. It accepts a revision, a predefined
+preference and a bounded value. It has no suspend or unlock operation.
 
 ## Privileged protocols
 

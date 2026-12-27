@@ -306,6 +306,31 @@ static void remember_new_output_position(struct vela_output *output, struct wlr_
     output->preferred_y = y >= INT_MIN && y <= INT_MAX ? (int)y : box.y;
 }
 
+static void arrange_after_hotplug(void *data);
+
+static int retry_fallback(void *data)
+{
+    struct vela_server *server = data;
+    // An intervening configuration may have repaired the layout or
+    // blanked it intentionally. Never re-enable a DPMS-disabled output.
+    if (server->locked && !server->output_rearrange && wl_list_empty(&server->output_layout->outputs)) {
+        arrange_after_hotplug(server);
+    }
+    return 0;
+}
+
+static void schedule_fallback(struct vela_server *server)
+{
+    if (server->output_fallback_attempts >= 5) return;
+    if (!server->output_fallback) {
+        server->output_fallback = wl_event_loop_add_timer(server->loop, retry_fallback, server);
+    }
+    const int delay = 100 << server->output_fallback_attempts++;
+    if (!server->output_fallback || wl_event_source_timer_update(server->output_fallback, delay) < 0) {
+        wlr_log_errno(WLR_ERROR, "Could not schedule locked display recovery");
+    }
+}
+
 static void arrange_after_hotplug(void *data)
 {
     struct vela_server *server = data;
@@ -342,12 +367,14 @@ static void arrange_after_hotplug(void *data)
     if (n == 0) {
         // Never leave the session with zero enabled outputs while at least one
         // monitor is connected: try internal panels first, then externals.
+        bool drm = false;
         for (int pass = 0; pass < 2 && n == 0; ++pass) {
             wl_list_for_each(output, &server->outputs, link)
             {
                 if ((pass == 0) != output->internal_panel) {
                     continue;
                 }
+                drm |= output->drm_connector;
                 if (vela_output_enable_fallback(output)) {
                     struct wlr_box box = vela_output_box(output);
                     if (!wlr_box_empty(&box)) {
@@ -360,6 +387,9 @@ static void arrange_after_hotplug(void *data)
             }
         }
         if (n == 0) {
+            // Protected modesets can fail transiently during a locked
+            // restart. No output is in the layout for DPMS to wake.
+            if (server->locked && drm) schedule_fallback(server);
             goto done;
         }
     }
@@ -439,6 +469,8 @@ done:
 
 void vela_output_manager_hotplug(struct vela_server *server)
 {
+    server->output_fallback_attempts = 0;
+    if (server->output_fallback) wl_event_source_timer_update(server->output_fallback, 0);
     if (server->lid_closed) {
         vela_output_manager_schedule_lid_update(server);
     }
@@ -1123,6 +1155,10 @@ void vela_output_manager_init(struct vela_server *server)
 
 void vela_output_manager_finish(struct vela_server *server)
 {
+    if (server->output_fallback) {
+        wl_event_source_remove(server->output_fallback);
+        server->output_fallback = NULL;
+    }
     if (server->lid_update) {
         wl_event_source_remove(server->lid_update);
         server->lid_update = NULL;

@@ -418,6 +418,10 @@
         <translation>No se pudo crear el archivo comprimido &quot;%1&quot;.</translation>
     </message>
     <message>
+        <source>Working on files</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Compressing to %1</source>
         <translation>Comprimiendo en %1</translation>
     </message>

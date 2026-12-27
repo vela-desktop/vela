@@ -123,7 +123,7 @@ if(VELA_BUILD_TOOLS)
     qt_add_executable(vela-files-peek-test tests/peek.cpp)
     target_link_libraries(vela-files-peek-test PRIVATE vela-files-core Qt6::Test)
     vela_add_qt_test(NAME files-peek COMMAND vela-files-peek-test ISOLATE_XDG)
-    vela_add_qt_test(NAME files-copies COMMAND vela-files-test ISOLATE_XDG TIMEOUT 120)
+    vela_add_qt_test(NAME files-copies COMMAND vela-files-test PRIVATE_DBUS ISOLATE_XDG TIMEOUT 120)
     # The icons the folder's entries show, on an icon theme of the test's own.
     qt_add_executable(vela-files-foldermodel-test tests/foldermodel_test.cpp)
     target_compile_options(vela-files-foldermodel-test PRIVATE -Wall -Wextra)

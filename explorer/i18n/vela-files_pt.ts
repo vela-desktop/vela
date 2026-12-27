@@ -414,6 +414,10 @@
         <translation>Não foi possível restaurar %1 itens.</translation>
     </message>
     <message>
+        <source>Working on files</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Compressing to %1</source>
         <translation>Compactando para %1</translation>
     </message>

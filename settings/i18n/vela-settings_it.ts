@@ -2443,6 +2443,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Impostazioni</translation>
     </message>
     <message>
+        <source>Power &amp; battery</source>
+        <translation>Alimentazione e batteria</translation>
+    </message>
+    <message>
         <source>Choose your password manager</source>
         <translation>Scegli il gestore delle password</translation>
     </message>
@@ -2903,20 +2907,16 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Mai</translation>
     </message>
     <message>
-        <source> minute</source>
-        <translation> minuto</translation>
+        <source>%1 min</source>
+        <translation>%1 min</translation>
     </message>
     <message>
-        <source> minutes</source>
-        <translation> minuti</translation>
+        <source>On battery</source>
+        <translation>A batteria</translation>
     </message>
     <message>
-        <source> hour</source>
-        <translation> ora</translation>
-    </message>
-    <message>
-        <source> hours</source>
-        <translation> ore</translation>
+        <source>Plugged in</source>
+        <translation>Alimentazione esterna</translation>
     </message>
     <message>
         <source>Energy saver</source>
@@ -2931,20 +2931,64 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Prestazioni migliori</translation>
     </message>
     <message>
-        <source>Charging</source>
-        <translation>In carica</translation>
-    </message>
-    <message>
-        <source>Fully charged</source>
-        <translation>Carica completa</translation>
-    </message>
-    <message>
-        <source>On battery</source>
-        <translation>A batteria</translation>
-    </message>
-    <message>
         <source>Battery</source>
         <translation>Batteria</translation>
+    </message>
+    <message>
+        <source>Could not save your change</source>
+        <translation>Impossibile salvare la modifica</translation>
+    </message>
+    <message>
+        <source>Power settings unavailable</source>
+        <translation>Impostazioni di alimentazione non disponibili</translation>
+    </message>
+    <message>
+        <source>Check the power settings in vela.conf and vela-shell.conf.</source>
+        <translation>Controlla le impostazioni di alimentazione in vela.conf e vela-shell.conf.</translation>
+    </message>
+    <message>
+        <source>Wait for the desktop to reconnect. After an update, sign out and in again.</source>
+        <translation>Attendi che il desktop si riconnetta. Dopo un aggiornamento, esci e accedi di nuovo.</translation>
+    </message>
+    <message>
+        <source>Laptop defaults</source>
+        <translation>Impostazioni predefinite per portatili</translation>
+    </message>
+    <message>
+        <source>On battery: %1.</source>
+        <translation>A batteria: %1.</translation>
+    </message>
+    <message>
+        <source>Use laptop defaults</source>
+        <translation>Usa i valori per portatili</translation>
+    </message>
+    <message>
+        <source>Turn off the screen after</source>
+        <translation>Spegni lo schermo dopo</translation>
+    </message>
+    <message>
+        <source>Suspend after</source>
+        <translation>Sospendi dopo</translation>
+    </message>
+    <message>
+        <source>Automatic suspend unavailable</source>
+        <translation>Sospensione automatica non disponibile</translation>
+    </message>
+    <message>
+        <source>Vela can&apos;t make sure the screen locks before sleep.</source>
+        <translation>Vela non può garantire che lo schermo si blocchi prima della sospensione.</translation>
+    </message>
+    <message>
+        <source>Only the session in use at this computer can suspend it.</source>
+        <translation>Solo la sessione in uso su questo computer può sospenderlo.</translation>
+    </message>
+    <message>
+        <source>Vela can&apos;t tell when an app, such as a video, needs the computer awake.</source>
+        <translation>Vela non può sapere quando un&apos;app, ad esempio un video, ha bisogno del computer attivo.</translation>
+    </message>
+    <message>
+        <source>The system doesn&apos;t allow suspending without confirmation.</source>
+        <translation>Il sistema non consente la sospensione senza conferma.</translation>
     </message>
     <message>
         <source>Battery notifications</source>
@@ -2967,14 +3011,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Alimentazione</translation>
     </message>
     <message>
-        <source>Screen and sleep</source>
-        <translation>Schermo e sospensione</translation>
-    </message>
-    <message>
-        <source>After this long without using the mouse or keyboard, the screen turns off</source>
-        <translation>Dopo questo tempo senza usare mouse e tastiera lo schermo si spegne</translation>
-    </message>
-    <message>
         <source>Lock the screen when it turns off</source>
         <translation>Blocca lo schermo quando si spegne</translation>
     </message>
@@ -2989,6 +3025,42 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Optimize your device based on power use and performance</source>
         <translation>Ottimizza il dispositivo in base al consumo di energia e alle prestazioni</translation>
+    </message>
+    <message>
+        <source>Plugged in: %1.</source>
+        <translation>Con alimentazione esterna: %1.</translation>
+    </message>
+    <message>
+        <source>%1 h</source>
+        <translation>%1 h</translation>
+    </message>
+    <message>
+        <source>screen off after %1</source>
+        <translation>schermo spento dopo %1</translation>
+    </message>
+    <message>
+        <source>screen always on</source>
+        <translation>schermo sempre acceso</translation>
+    </message>
+    <message>
+        <source>suspend after %1</source>
+        <translation>sospensione dopo %1</translation>
+    </message>
+    <message>
+        <source>no automatic suspend</source>
+        <translation>nessuna sospensione automatica</translation>
+    </message>
+    <message>
+        <source>In use now</source>
+        <translation>In uso ora</translation>
+    </message>
+    <message>
+        <source>The saved value is back. Try again.</source>
+        <translation>È tornato il valore salvato. Riprova.</translation>
+    </message>
+    <message>
+        <source>No thanks</source>
+        <translation>No, grazie</translation>
     </message>
 </context>
 <context>
@@ -3709,6 +3781,14 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
         <translation>menu start tutte le app lettera alfabeto filtro rotella scorrimento tastiera</translation>
+    </message>
+    <message>
+        <source>Suspend after</source>
+        <translation>Sospendi dopo</translation>
+    </message>
+    <message>
+        <source>suspend sleep standby idle timeout battery laptop</source>
+        <translation>sospendi sospensione standby inattività batteria portatile</translation>
     </message>
 </context>
 <context>
@@ -4432,16 +4512,12 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Avvisi dalle app e dal sistema, non disturbare, il loro numero accanto all&apos;orologio</translation>
     </message>
     <message>
-        <source>Power</source>
-        <translation>Alimentazione</translation>
-    </message>
-    <message>
-        <source>Sleep, battery usage, energy saver</source>
-        <translation>Sospensione, utilizzo della batteria, risparmio energia</translation>
-    </message>
-    <message>
         <source>Screen and sleep, power mode</source>
         <translation>Schermo e sospensione, modalità di risparmio energia</translation>
+    </message>
+    <message>
+        <source>Screen, sleep and battery notifications</source>
+        <translation>Schermo, sospensione e notifiche della batteria</translation>
     </message>
     <message>
         <source>Clipboard</source>
@@ -4522,6 +4598,45 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Device specifications, rename your PC, operating system specifications</source>
         <translation>Specifiche del dispositivo, rinomina il PC, specifiche del sistema operativo</translation>
+    </message>
+</context>
+<context>
+    <name>SystemStatus</name>
+    <message>
+        <source>On battery</source>
+        <translation>A batteria</translation>
+    </message>
+    <message>
+        <source>Plugged in</source>
+        <translation>Alimentazione esterna</translation>
+    </message>
+    <message>
+        <source>Charging</source>
+        <translation>In carica</translation>
+    </message>
+    <message>
+        <source>Discharging</source>
+        <translation>In scarica</translation>
+    </message>
+    <message>
+        <source>Empty</source>
+        <translation>Scarica</translation>
+    </message>
+    <message>
+        <source>Fully charged</source>
+        <translation>Carica completa</translation>
+    </message>
+    <message>
+        <source>Charging paused</source>
+        <translation>Ricarica in pausa</translation>
+    </message>
+    <message>
+        <source>Discharging paused</source>
+        <translation>Scarica in pausa</translation>
+    </message>
+    <message>
+        <source>Battery state unknown</source>
+        <translation>Stato batteria sconosciuto</translation>
     </message>
 </context>
 <context>

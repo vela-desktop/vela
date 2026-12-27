@@ -63,7 +63,7 @@ Window {
     // The notification area, the system icons and the clock, side by side.
     readonly property real fixedTrayWidth: (transferIndicator.visible ? transferIndicator.width + 4 : 0)
         + screenSharing.width + microphone.width + caffeine.width
-        + (systemIcons.visible ? systemIcons.width + 2 : 0) + clock.width
+        + systemIcons.width + (battery.visible ? battery.width : 0) + (root.primary ? 2 : 0) + clock.width
     readonly property real trayGroupWidth: fixedTrayWidth + (tray.visible ? tray.width + 4 : 0)
     // A floating bar that spans the screen: its side margin, shrunk when the
     // screen is too narrow for it (the tray must still fit beside the apps).
@@ -98,7 +98,7 @@ Window {
         + (Config.taskView ? style.spacing : 0)
     readonly property real fixedTrayHeight: (transferIndicator.visible ? transferIndicator.height + 4 : 0)
         + screenSharing.height + microphone.height + caffeine.height
-        + (systemIcons.visible ? systemIcons.height + 2 : 0) + clock.height + (showDesktop.visible ? showDesktop.height : 0)
+        + systemIcons.height + (battery.visible ? battery.height : 0) + (root.primary ? 2 : 0) + clock.height + (showDesktop.visible ? showDesktop.height : 0)
     readonly property real trayGroupHeight: fixedTrayHeight + (tray.visible ? tray.height + 4 : 0)
     readonly property real buttonsTop: columnStart
     readonly property real buttonsBottom: height - columnEnd - trayGroupHeight - 8
@@ -1489,14 +1489,14 @@ Window {
         }
     }
 
-    // The system icons (network, volume, battery) in a single button: it opens
-    // quick settings, like on Windows 11. The wheel over the volume changes
+    // The system icons (network, volume) in a single button: it opens quick
+    // settings, like on Windows 11. The wheel over the volume changes
     // it; the right button opens their menus (§14.5).
     Item {
         id: systemIcons
         objectName: "systemIcons"
         visible: root.primary
-        anchors { right: clock.left; top: parent.top; bottom: parent.bottom; rightMargin: 2 }
+        anchors { right: battery.left; top: parent.top; bottom: parent.bottom }
         width: visible ? iconsRow.width + 16 : 0
 
         Fill {
@@ -1524,10 +1524,6 @@ Window {
                 id: volumeIcon
                 visible: Audio.available
                 name: Audio.iconName
-            }
-            Icon {
-                visible: Status.batteryPresent
-                name: Status.batteryIconName
             }
         }
         MouseArea {
@@ -1567,6 +1563,87 @@ Window {
                     Menus.panelScreen = ""
                     wheelRest -= wheelRest > 0 ? 120 : -120
                 }
+            }
+        }
+    }
+
+    // The battery, a button of its own as Caffeine: either click lists the
+    // power modes and leads to its settings (docs/taskbar.md §3). The charge
+    // and the source are in the tooltip and at the top of the menu.
+    Item {
+        id: battery
+        objectName: "battery"
+        visible: root.primary && Status.batteryPresent
+        anchors { right: clock.left; top: parent.top; bottom: parent.bottom; rightMargin: 2 }
+        width: visible ? 32 : 0
+
+        readonly property string tooltipText: Menus.batteryText()
+        Accessible.role: Accessible.Button
+        Accessible.name: qsTr("Battery")
+        Accessible.description: tooltipText
+        Accessible.onPressAction: openMenu()
+        function showTooltip() {
+            Menus.tooltip = { text: battery.tooltipText, center: root.centerOnScreen(battery), screen: root.screenName, owner: "battery" }
+        }
+        function hideTooltip() {
+            batteryTooltipDelay.stop()
+            if (Menus.tooltip && Menus.tooltip.owner === "battery") {
+                Menus.tooltip = null
+            }
+        }
+        // Each display's taskbar has one: only the one pointed at answers.
+        onTooltipTextChanged: if (Menus.tooltip && Menus.tooltip.owner === "battery"
+                                  && Menus.tooltip.screen === root.screenName) showTooltip()
+        onVisibleChanged: if (!visible) hideTooltip()
+
+        function openMenu() {
+            const names = { "power-saver": qsTr("&Energy saver"), "balanced": qsTr("&Balanced"),
+                            "performance": qsTr("Best &performance") }
+            const profiles = Object.keys(names).filter(p => Status.powerProfiles.includes(p))
+            const entries = [{ header: battery.tooltipText }]
+            if (profiles.length > 1) {
+                for (const profile of profiles) {
+                    entries.push({ text: names[profile], radio: true, checked: Status.powerProfile === profile,
+                                   action: () => Status.powerProfile = profile })
+                }
+                entries.push({ separator: true })
+            }
+            entries.push({ text: qsTr("Power && battery &settings"), icon: "battery-profile-powersave-symbolic",
+                           enabled: System.available("power"), action: () => System.trigger("power") })
+            root.openAbove(entries, battery, true, { minWidth: 220 })
+        }
+
+        Timer {
+            id: batteryTooltipDelay
+            interval: 500
+            onTriggered: battery.showTooltip()
+        }
+        Fill {
+            anchors {
+                fill: parent
+                topMargin: root.vertical ? 2 : 8 + root.inset
+                bottomMargin: root.vertical ? 2 : 8 + root.inset
+                leftMargin: root.vertical ? 6 : 0
+                rightMargin: root.vertical ? 6 : 0
+            }
+            radius: root.style.corner(8, Theme.radius)
+            color: batteryMouse.pressed ? Theme.subtlePressed : Theme.subtleHover
+            opacity: batteryMouse.containsMouse ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
+        }
+        Icon {
+            anchors.centerIn: parent
+            name: Status.batteryIconName
+        }
+        MouseArea {
+            id: batteryMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onContainsMouseChanged: containsMouse ? batteryTooltipDelay.restart() : battery.hideTooltip()
+            onClicked: {
+                battery.hideTooltip()
+                battery.openMenu()
             }
         }
     }
@@ -1809,14 +1886,23 @@ Window {
             }
             AnchorChanges {
                 target: systemIcons
-                anchors { right: parent.right; top: undefined; bottom: clock.top; left: parent.left }
+                anchors { right: parent.right; top: undefined; bottom: battery.top; left: parent.left }
             }
             PropertyChanges {
                 target: systemIcons
                 height: systemIcons.visible ? iconsRow.height + 16 : 0
                 anchors.rightMargin: root.inset
                 anchors.leftMargin: root.inset
-                anchors.bottomMargin: 2
+            }
+            AnchorChanges {
+                target: battery
+                anchors { right: parent.right; top: undefined; bottom: clock.top; left: parent.left }
+            }
+            PropertyChanges {
+                battery.height: battery.visible ? 32 : 0
+                battery.anchors.leftMargin: root.inset
+                battery.anchors.rightMargin: root.inset
+                battery.anchors.bottomMargin: 2
             }
             AnchorChanges {
                 target: caffeine

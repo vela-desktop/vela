@@ -2457,6 +2457,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Conta local</translation>
     </message>
     <message>
+        <source>Power &amp; battery</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Find a setting</source>
         <translation>Encontrar uma configuração</translation>
     </message>
@@ -2901,20 +2905,16 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Nunca</translation>
     </message>
     <message>
-        <source> minute</source>
-        <translation> minuto</translation>
+        <source>%1 min</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <source> minutes</source>
-        <translation> minutos</translation>
+        <source>On battery</source>
+        <translation type="unfinished">Na bateria</translation>
     </message>
     <message>
-        <source> hour</source>
-        <translation> hora</translation>
-    </message>
-    <message>
-        <source> hours</source>
-        <translation> horas</translation>
+        <source>Plugged in</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Energy saver</source>
@@ -2929,20 +2929,64 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Melhor desempenho</translation>
     </message>
     <message>
-        <source>Charging</source>
-        <translation>Carregando</translation>
-    </message>
-    <message>
-        <source>Fully charged</source>
-        <translation>Carga completa</translation>
-    </message>
-    <message>
-        <source>On battery</source>
-        <translation>Na bateria</translation>
-    </message>
-    <message>
         <source>Battery</source>
         <translation>Bateria</translation>
+    </message>
+    <message>
+        <source>Could not save your change</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Power settings unavailable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check the power settings in vela.conf and vela-shell.conf.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Wait for the desktop to reconnect. After an update, sign out and in again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Laptop defaults</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>On battery: %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use laptop defaults</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Turn off the screen after</source>
+        <translation type="unfinished">Desligar a tela após</translation>
+    </message>
+    <message>
+        <source>Suspend after</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Automatic suspend unavailable</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela can&apos;t make sure the screen locks before sleep.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Only the session in use at this computer can suspend it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela can&apos;t tell when an app, such as a video, needs the computer awake.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The system doesn&apos;t allow suspending without confirmation.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Battery notifications</source>
@@ -2965,14 +3009,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Energia</translation>
     </message>
     <message>
-        <source>Screen and sleep</source>
-        <translation>Tela e suspensão</translation>
-    </message>
-    <message>
-        <source>After this long without using the mouse or keyboard, the screen turns off</source>
-        <translation>Após esse tempo sem usar o mouse ou o teclado, a tela é desligada</translation>
-    </message>
-    <message>
         <source>Lock the screen when it turns off</source>
         <translation>Bloquear a tela quando ela desligar</translation>
     </message>
@@ -2987,6 +3023,42 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Optimize your device based on power use and performance</source>
         <translation>Otimize seu dispositivo com base no uso de energia e no desempenho</translation>
+    </message>
+    <message>
+        <source>Plugged in: %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 h</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>screen off after %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>screen always on</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>suspend after %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>no automatic suspend</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>In use now</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The saved value is back. Try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No thanks</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -3707,6 +3779,14 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
         <translation>menu iniciar todos os aplicativos letra alfabeto filtro roda deslizar teclado</translation>
+    </message>
+    <message>
+        <source>Suspend after</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>suspend sleep standby idle timeout battery laptop</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -4430,14 +4510,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Alertas de aplicativos e do sistema, não perturbe, o número delas ao lado do relógio</translation>
     </message>
     <message>
-        <source>Power</source>
-        <translation>Energia</translation>
-    </message>
-    <message>
-        <source>Sleep, battery usage, energy saver</source>
-        <translation>Suspensão, uso da bateria, economia de energia</translation>
-    </message>
-    <message>
         <source>Screen and sleep, power mode</source>
         <translation>Tela e suspensão, modo de energia</translation>
     </message>
@@ -4468,6 +4540,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>The selected password manager is not installed. Install it or choose the other provider, then sign out and back in.</source>
         <translation>O gerenciador de senhas selecionado não está instalado. Instale-o ou escolha o outro provedor, depois saia e entre novamente.</translation>
+    </message>
+    <message>
+        <source>Screen, sleep and battery notifications</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>This password manager will be used after signing out and back in. The running session still uses the previous choice.</source>
@@ -4520,6 +4596,45 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Device specifications, rename your PC, operating system specifications</source>
         <translation>Especificações do dispositivo, renomear seu PC, especificações do sistema operacional</translation>
+    </message>
+</context>
+<context>
+    <name>SystemStatus</name>
+    <message>
+        <source>On battery</source>
+        <translation>Na bateria</translation>
+    </message>
+    <message>
+        <source>Plugged in</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Charging</source>
+        <translation>Carregando</translation>
+    </message>
+    <message>
+        <source>Discharging</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Empty</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fully charged</source>
+        <translation>Carga completa</translation>
+    </message>
+    <message>
+        <source>Charging paused</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Discharging paused</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Battery state unknown</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

@@ -558,7 +558,7 @@ void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t 
     session->activity();
     const xkb_keycode_t code = key + 8;
     const xkb_keysym_t sym = xkb_state_key_get_one_sym(session->xkbState, code);
-    if (session->mode == Mode::Checking) {
+    if (session->mode == Mode::Checking || session->mode == Mode::Recovery) {
         return;
     }
     if (session->mode == Mode::Clock) {
@@ -815,6 +815,9 @@ int main(int argc, char* argv[])
     vela::language::install(QStringLiteral("vela-lock")); // draws every frame: nothing to retranslate
 
     LockSession session;
+    if (qEnvironmentVariableIsSet("VELA_LOCK_RECOVERY")) {
+        session.mode = Mode::Recovery;
+    }
     session.app = &app;
     session.timeFormat =
         vela::clock::timeFormat(vela::clock::hour24(QSettings(QStringLiteral("Vela"), QStringLiteral("vela-shell"))));

@@ -388,6 +388,16 @@ it reports that the terminal did not start the update (`terminal`), and
 the page shows it. From then on, an update started here and one started by
 hand look the same.
 
+Since 0.3 the computer doesn't suspend by itself while either channel
+downloads, builds or installs. The script takes logind's `idle` inhibitor
+with `systemd-inhibit`, which follows the script's process and lets go when
+it ends, even killed. Checks, the recipe preview and the script's own
+questions hold none, but `sudo` and the package manager waiting for an
+answer do.
+Without logind the update goes on as before. The screen still turns off,
+and choosing to suspend still works
+([power management](power-management.md#files-and-updates)).
+
 After a successful install the last check describes the update just
 installed: the daemon checks again once the run has ended, so the page
 does not offer it a second time. A new `install.json` is told apart by
