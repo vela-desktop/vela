@@ -82,6 +82,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
   first open. Menus and choices resize when the font changes. Both existing
   looks remain available.
 
+- While you choose a password manager in Settings, screen reader actions
+  can no longer switch pages or activate Undo behind the dialog. Closing
+  it returns focus to the previous control when it is still available.
+
 - Scrolling with the mouse wheel reaches the end of lists with uneven
   rows, even when the last row is taller than expected.
 

@@ -649,6 +649,15 @@ readers. Verify that a menu reports its selected entry and expanded
 submenus and that a jump list pin is reachable without hovering. Test
 both the accessible action and the keyboard path for a single activation.
 
+[Settings](../settings/qml/Main.qml) creates its password manager
+prompt and its Undo bar on first use and keeps them for the life of
+that window. A pointer shield alone lets a screen reader activate
+controls behind it. While the prompt is visible, disable the navigation
+and content panes, including a pending Undo action. Re-enable them
+before restoring focus. The [startup tests](../settings/tests/tst_startupoverlays.qml)
+exercise login and forwarded requests with fake providers. Dismissing
+the prompt must leave the provisional choice unconfirmed.
+
 For a protected [text field](../common/controls/TextBox.qml), expose
 the prompt and protected state. Keep the secret out of accessible
 values, copy and cut operations, predictions, logs and gallery feedback.
@@ -1132,8 +1141,13 @@ limits from the relevant subsystem.
 
 Keep raw samples, failed openings, valid counts and variation between
 runs. Repeat noisy comparisons and report inconclusive results. The
-[0.3 measurements](toolkit-measurements.md) record the tested revisions,
-including the PSS differences that exceed the proposed budget.
+[0.3 measurements](toolkit-measurements.md) give the revisions and
+results for the [repeated openings](toolkit-measurements.md#openings),
+[memory](toolkit-measurements.md#memory),
+[motion](toolkit-measurements.md#motion) and
+[180 Hz searches](toolkit-measurements.md#start-search). They also
+identify cases above the proposed limits. Repeat the affected
+measurements when changing lifetime or rendering policy.
 
 ## Later decisions
 
