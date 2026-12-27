@@ -238,6 +238,7 @@ void Appearance::applySystemFont()
     if (m_textFamily != family) {
         refamilyWindows(m_textFamily, family);
         m_textFamily = family;
+        emit systemFontChanged();
     }
 }
 

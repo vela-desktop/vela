@@ -44,6 +44,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopedPointer>
+#include <QScopedValueRollback>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QSettings>
 #include <QScopeGuard>
@@ -549,6 +550,9 @@ private slots:
         const QString photo = home().filePath(QStringLiteral("lock-green.png"));
         QVERIFY(paint(photo, Qt::green));
         prefs.setWallpaper(desktop);
+        // Keep the live file watchers local to this page.
+        Appearance style;
+        QScopedValueRollback<Appearance*> restoreStyle(StyleForeign::instance, &style);
         QQmlEngine engine;
         vela::controls::install(engine, Appearance::Mode::Apps);
         engine.rootContext()->setContextProperty(QStringLiteral("Prefs"), &prefs);
@@ -581,6 +585,41 @@ private slots:
         const QPointF wallpaper(10, 90);
         const QPointF betweenButtons(153, 145); // lock/drawing.h's mediaRect at quarter scale
         QTRY_VERIFY(pixel(wallpaper).red() > 150);
+        const auto source = [preview] { return preview->property("source").toUrl(); };
+        const auto dark = source();
+        prefs.setShellTheme(QStringLiteral("light"));
+        QVERIFY(!style.light()); // The app is still dark.
+        const auto light = source();
+        QVERIFY(light != dark);
+        prefs.reload();
+        QCOMPARE(source(), light);
+        QSettings settings(confPath(), QSettings::IniFormat);
+        settings.setValue(QStringLiteral("appearance/shellTheme"), QStringLiteral("dark"));
+        settings.sync();
+        prefs.reload();
+        QVERIFY(source() != light);
+
+        // The clock is painted into the image, so changing only the font
+        // family must request a fresh image after the font is applied.
+        {
+            const QFont original = QGuiApplication::font();
+            const QString path = QStringLiteral("config/kdeglobals");
+            const auto restoreFont = qScopeGuard([&] {
+                QFile::remove(home().filePath(path));
+                style.watchAndReload();
+                QGuiApplication::setFont(original);
+            });
+            style.watchAndReload();
+            const auto beforeFont = source();
+            const QFont chosen(QStringLiteral("Vela Preview Test"), 10);
+            QVERIFY(writeFile(path, "[General]\nfont=" + chosen.toString().toUtf8() + "\n"));
+            style.watchAndReload();
+            QCOMPARE(QGuiApplication::font().family(), chosen.family());
+            QVERIFY(source() != beforeFont);
+            const auto afterFont = source();
+            style.watchAndReload();
+            QCOMPARE(source(), afterFont);
+        }
         auto* dialog = object->findChild<QObject*>(QStringLiteral("lockPhotoDialog"));
         QVERIFY(dialog);
         // A previous write failure must not mask a later decoding error.

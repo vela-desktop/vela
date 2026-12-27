@@ -655,6 +655,7 @@ private slots:
         QFile::remove(kdeglobals);
         QVERIFY(QDir().mkpath(qEnvironmentVariable("XDG_CONFIG_HOME")));
         Appearance appearance;
+        QSignalSpy fontChanges(&appearance, &Appearance::systemFontChanged);
         appearance.watch();
         QQmlApplicationEngine engine;
         engine.loadData(QByteArray("import QtQuick\nWindow {\n"
@@ -675,6 +676,7 @@ private slots:
         const QByteArray font = QFont(chosen, 10).toString().toUtf8();
         QVERIFY(file.open(QIODevice::WriteOnly) && file.write("[General]\nfont=" + font + "\n") > 0 && file.commit());
         QTRY_COMPARE(QGuiApplication::font().family(), chosen);
+        QCOMPARE(fontChanges.count(), 1);
         QCOMPARE(fontOf("text").family(), chosen);
         QCOMPARE(fontOf("text").pixelSize(), 13);
         QCOMPARE(fontOf("own").family(), other);
@@ -696,11 +698,13 @@ private slots:
         QVERIFY(again.open(QIODevice::WriteOnly) && again.write("[General]\nfont=" + thirdFont + "\n") > 0
             && again.commit());
         QTRY_COMPARE(fontOf("text").family(), third);
+        QCOMPARE(fontChanges.count(), 2);
 
         // The choice removed: the platform's family again, texts too.
         QSaveFile none(kdeglobals);
         QVERIFY(none.open(QIODevice::WriteOnly) && none.write("[General]\nColorScheme=x\n") > 0 && none.commit());
         QTRY_COMPARE(QGuiApplication::font().family(), original.family());
+        QCOMPARE(fontChanges.count(), third == original.family() ? 2 : 3);
         QCOMPARE(fontOf("text").family(), original.family());
         QCOMPARE(fontOf("own").family(), other);
     }

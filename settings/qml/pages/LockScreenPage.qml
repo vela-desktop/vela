@@ -32,7 +32,8 @@ Page {
                     property int revision: 0
                     readonly property string clockFormat: page.prefs.timeFormat + Dates.fullDayMonth
                     onClockFormatChanged: ++revision
-                    source: "image://lockpreview/" + revision
+                    // The lock follows the shell mode even when Settings stays in the app mode.
+                    source: "image://lockpreview/" + page.prefs.shellTheme + "/" + revision
                     cache: false
                     asynchronous: true
                     Accessible.role: Accessible.Graphic
@@ -47,6 +48,7 @@ Page {
                     Connections {
                         target: Style
                         function onChanged() { ++preview.revision }
+                        function onSystemFontChanged() { ++preview.revision }
                     }
                 }
             }

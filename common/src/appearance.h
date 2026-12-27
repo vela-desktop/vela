@@ -106,6 +106,8 @@ public:
 
 signals:
     void changed();
+    // Text painted into images needs a repaint after the family is applied.
+    void systemFontChanged();
     void iconModeChanged();
     void iconRevisionChanged();
     void hiddenMenuEntriesChanged();
