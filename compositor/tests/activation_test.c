@@ -31,6 +31,7 @@ static struct wlr_surface *surfaces[2];
 static struct vela_view *focused;
 static struct vela_view *last_activated;
 static unsigned activations;
+static bool modal;
 static pid_t pids[3] = { 100, 101, 102 };
 static int64_t now;
 
@@ -50,6 +51,12 @@ void vela_focus_new_view(struct vela_server *s, struct vela_view *view)
     view->attention = false;
     last_activated = view;
     ++activations;
+}
+
+bool vela_focus_is_modal(struct vela_server *s)
+{
+    assert(s == &server);
+    return modal;
 }
 
 void vela_view_set_attention(struct vela_view *view, bool on)
@@ -234,6 +241,11 @@ static void legacy_activation(void)
     vela_activation_request_x11(&views[1]);
     assert(activations == before);
     wlr_seat_keyboard_notify_clear_focus(server.seat);
+    // Nobody has the keyboard because the polkit dialog is changing output.
+    modal = true;
+    vela_activation_request_x11(&views[1]);
+    assert(activations == before);
+    modal = false;
     vela_activation_request_x11(&views[1]);
     assert(activations == ++before);
     server.locked = true;
