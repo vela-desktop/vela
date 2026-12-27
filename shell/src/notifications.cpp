@@ -270,7 +270,7 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
 
     // Already in the notification center (replaced): updated there.
     if (oldHistory >= 0) {
-        m_history.m_items[size_t(oldHistory)] = { n, QDateTime::currentDateTime() };
+        m_history.m_items[size_t(oldHistory)] = NotificationHistory::snapshot(n);
         Q_EMIT m_history.dataChanged(m_history.index(oldHistory), m_history.index(oldHistory));
         return id;
     }
@@ -383,7 +383,7 @@ void NotificationServer::close(uint id, Reason reason, bool announce)
 void NotificationServer::toHistory(const Notification& n)
 {
     m_history.beginInsertRows({}, 0, 0);
-    m_history.m_items.insert(m_history.m_items.begin(), { n, QDateTime::currentDateTime() });
+    m_history.m_items.insert(m_history.m_items.begin(), NotificationHistory::snapshot(n));
     m_history.endInsertRows();
     Q_EMIT m_history.countChanged();
     // A client that never stops would grow the center (and its images)

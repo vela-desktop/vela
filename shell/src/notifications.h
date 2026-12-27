@@ -61,6 +61,7 @@ private:
     struct Item : NotificationData {
         QDateTime time;
     };
+    static Item snapshot(const NotificationData& fields) { return { fields, QDateTime::currentDateTime() }; }
     std::vector<Item> m_items; // most recent at the top
 };
 
