@@ -6,8 +6,10 @@
 
 #undef NDEBUG
 #include <assert.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 // Never run a real login hook. Exercise the fork/exec and exit status path.
 static const char *hook;
@@ -73,7 +75,13 @@ int main(int argc, char **argv)
     hook = "/bin/true";
     assert(vela_session_start(true, true, NULL));
     assert(!vela_session_start(false, true, NULL));
-    hook = "/proc/self/exe";
+    // Under Valgrind, execve("/proc/self/exe") launches the tool itself.
+    // Resolve the test program before forking so its "start" branch runs.
+    char self[PATH_MAX];
+    const ssize_t length = readlink("/proc/self/exe", self, sizeof(self));
+    assert(length > 0 && (size_t)length < sizeof(self));
+    self[length] = '\0';
+    hook = self;
     assert(setenv("VELA_SECRET_BACKEND", "gnome", 1) == 0);
     assert(!vela_session_start(true, true, NULL));
     return 0;
