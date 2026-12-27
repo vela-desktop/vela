@@ -39,6 +39,7 @@ struct vela_workspaces {
     struct vela_server *server;
     struct vela_workspace *desktops;
     uint64_t last_id;
+    uint64_t switch_serial; // even a round trip can leave keyboard focus unchanged
     int count;
     int capacity;
     int current;

@@ -4,6 +4,9 @@
 #ifndef VELA_CAPTURE_WATCH_H
 #define VELA_CAPTURE_WATCH_H
 
+#include <stdbool.h>
+#include <sys/types.h>
+
 // Who is capturing the screen or a window (docs/screen-sharing.md §3, §4):
 // the clients other than the shell that keep an ext-image-copy-capture
 // session open for 1 s, or ask for wlr-screencopy frames of one output again
@@ -17,6 +20,7 @@
 struct wl_client;
 struct vela_buffer;
 struct vela_server;
+bool vela_supervised_shell_peer(const struct vela_server *server, pid_t pid);
 struct wlr_ext_image_copy_capture_manager_v1;
 struct wlr_screencopy_manager_v1;
 

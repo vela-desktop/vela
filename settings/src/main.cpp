@@ -29,14 +29,17 @@
 #include "keyboardpreview.h"
 #include "language.h"
 #include "levelmeter.h"
+#include "lockpreview.h"
 #include "network.h"
 #include "preferences.h"
+#include "powerpanel.h"
 #include "settingspages.h"
 #include "touchscreenwatch.h"
 #include "trayicons.h"
 #include "servicemenus.h"
 #include "systemactions.h"
 #include "systemstatus.h"
+#include "windowrecovery.h"
 
 #include <QCommandLineParser>
 #include <QGuiApplication>
@@ -131,6 +134,7 @@ int main(int argc, char* argv[])
     vela::install_new_handler("vela-settings");
     vela::rendering::configureApplication();
     QGuiApplication app(argc, argv);
+    vela::rendering::selectVulkan();
     QGuiApplication::setApplicationName(QStringLiteral("vela-settings"));
     QQmlApplicationEngine* qmlEngine = nullptr;
     KeyboardLayouts* keyboardLayouts = nullptr;
@@ -225,6 +229,7 @@ int main(int argc, char* argv[])
     keyboardLayouts = &layouts;
     KeyboardPreview preview; // Keyboard > Layouts: a layout tried before it is added
     SystemStatus status(&bluetooth);
+    PowerPanel powerPanel;
     Brightness brightness;
     ServiceMenus serviceMenus; // read when Personalization > Context menu opens
     TrayIcons trayIcons(nullptr, false); // Personalization > Taskbar > Notification area
@@ -244,6 +249,7 @@ int main(int argc, char* argv[])
     preferences.refreshStartIcon();
     QObject::connect(style, &Appearance::changed, &preferences, &Preferences::refreshStartIcon);
     engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
+    engine.addImageProvider(QStringLiteral("lockpreview"), new LockPreview(preferences));
     QQmlContext* context = engine.rootContext();
     context->setContextProperty(QStringLiteral("Router"), &router);
     context->setContextProperty(QStringLiteral("Catalog"), &catalog);
@@ -265,6 +271,7 @@ int main(int argc, char* argv[])
     context->setContextProperty(QStringLiteral("Shortcuts"), &shortcuts);
     context->setContextProperty(QStringLiteral("Preview"), &preview);
     context->setContextProperty(QStringLiteral("Status"), &status);
+    context->setContextProperty(QStringLiteral("PowerPanel"), &powerPanel);
     context->setContextProperty(QStringLiteral("Brightness"), &brightness);
     engine.loadFromModule("Vela.Settings", "Main");
     if (engine.rootObjects().isEmpty()) {
@@ -273,6 +280,8 @@ int main(int argc, char* argv[])
     // Attach external theme/KDE directory watchers after the first frame is
     // presented so they never delay startup.
     if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst())) {
+        vela::rendering::requireVulkan(window);
+        vela::controls::recoverAfterReconnect(window);
         EffectsForeign::instance->registerWindow(window);
         auto connection = std::make_shared<QMetaObject::Connection>();
         *connection = QObject::connect(

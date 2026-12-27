@@ -21,16 +21,28 @@ struct BatteryReading {
     // Unknown when UPower doesn't know, or its coarse BatteryLevel says
     // Unknown.
     enum class Warning { Unknown, None, Low, Critical };
+    enum class State { Unknown, Charging, Discharging, Empty, FullyCharged, PendingCharge, PendingDischarge };
 
     QString id; // stable while the device stays (§4.3); "system" for the PC
     QString name; // UPower's Model, may be empty
     uint type = 0; // UPower's Type: 5 mouse, 6 keyboard, 17 headset...
-    bool system = false; // the PC's own batteries (UPower's DisplayDevice)
+    bool system = false; // the PC's own batteries, together
     bool present = true;
+    State state = State::Unknown;
     bool charging = false; // charging, fully charged, waiting to charge
     bool discharging = false; // discharging, empty, waiting to discharge
     Warning warning = Warning::Unknown;
     double percentage = -1; // 0-100, -1 if not a valid reading or only a guess
+
+    // Alerts group states that the UI presents separately.
+    void setState(State value)
+    {
+        state = value;
+        charging = state == State::Charging || state == State::FullyCharged || state == State::PendingCharge;
+        discharging = state == State::Discharging || state == State::Empty || state == State::PendingDischarge;
+    }
+
+    bool operator==(const BatteryReading&) const = default;
 };
 
 class BatteryAlerts {

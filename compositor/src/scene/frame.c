@@ -13,6 +13,7 @@
 #include "scene/effects.h"
 #include "scene/scene.h"
 #include "scene/surface.h"
+#include "server.h"
 #include "util.h"
 
 #include <limits.h>
@@ -1766,6 +1767,11 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
         }
     }
 
+    // A failed clip can leave parts of a reused buffer showing the old
+    // desktop. A future full redraw cannot undo an exposed DRM frame.
+    if (ok && vela_region_failures != drawing_failures && frame->owner->drm_connector && frame->owner->server->locked) {
+        ok = false;
+    }
     if (ok) {
         wlr_output_state_set_buffer(state, buffer);
         vela_wlr_set_damage(state, &submitted, buffer->width, buffer->height);

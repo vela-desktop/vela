@@ -44,6 +44,7 @@
 #include "notificationstack.h"
 #include "searchresults.h"
 #include "sleepguard.h"
+#include "powercontroller.h"
 #include "servicemenus.h"
 #include "shellcontroller.h"
 #include "shortcutrunner.h"
@@ -78,7 +79,6 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
-#include <QSGRendererInterface>
 #include <QPointer>
 #include <QScreen>
 #include <QStyleHints>
@@ -94,7 +94,6 @@
 #include <chrono>
 #include <cstdio>
 #include <memory>
-#include <mutex>
 
 Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
 Q_IMPORT_QML_PLUGIN(Vela_Bluetooth_UiPlugin)
@@ -281,16 +280,7 @@ void setupTaskbar(QQuickWindow* window, QScreen* screen, const Config* config)
     QObject::connect(window, &QWindow::heightChanged, window, place);
     QObject::connect(window, &QWindow::widthChanged, window, place);
     QObject::connect(config, &Config::taskbarChanged, window, place);
-    QObject::connect(
-        window, &QQuickWindow::sceneGraphInitialized, window,
-        [window] {
-            if (window->rendererInterface()->graphicsApi() != QSGRendererInterface::Vulkan) {
-                qFatal("vela-shell requires the Vulkan scene graph");
-            }
-            static std::once_flag logged;
-            std::call_once(logged, [] { qInfo("vela-shell: Qt Quick renders with Vulkan"); });
-        },
-        Qt::DirectConnection);
+    vela::rendering::requireVulkan(window);
 }
 
 void setupWallpaper(QQuickWindow* window, QScreen* screen)
@@ -478,14 +468,7 @@ int main(int argc, char* argv[])
     vela::rendering::configureApplication();
     QGuiApplication app(argc, argv);
     // Select the shell renderer locally so launched applications keep their own Qt settings.
-    QQuickWindow::setSceneGraphBackend(QStringLiteral("rhi"));
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::Vulkan);
-    // A covered layer surface can stop receiving Wayland frame callbacks.
-    // Prefer mailbox so a FIFO present on that surface cannot stall the other
-    // windows during Qt Quick's GUI/render thread synchronization.
-    QSurfaceFormat format = QSurfaceFormat::defaultFormat();
-    format.setSwapInterval(0);
-    QSurfaceFormat::setDefaultFormat(format);
+    vela::rendering::selectVulkan();
     QGuiApplication::setApplicationName(QStringLiteral("vela-shell"));
     QGuiApplication::setOrganizationName(QStringLiteral("Vela"));
     QGuiApplication::setQuitOnLastWindowClosed(false);
@@ -615,7 +598,6 @@ int main(int argc, char* argv[])
     shell.listen();
     // Sleep and hibernation, locked first (docs/start-menu.md §7.1).
     SleepGuard power(QDBusConnection::systemBus(), [&shell] { shell.lock(); });
-    power.start();
 
     ForeignToplevelManager windows;
     TaskbarModel tasks(&apps, &windows);
@@ -701,6 +683,12 @@ int main(int argc, char* argv[])
     QObject::connect(&config, &Config::batteryChanged, &batteries, batterySettings);
     batterySettings();
     batteries.start();
+    PowerController powerPolicy(&power, batteries.monitor(), QDBusConnection::systemBus());
+    QObject::connect(&powerPolicy, &PowerController::failure, &notifications, [&notifications](const QString& reason) {
+        notifications.Notify(QStringLiteral("Vela"), 0, QStringLiteral("system-suspend"),
+            QCoreApplication::translate("Shell", "Couldn't sleep"), reason, {}, {}, 8000);
+    });
+    power.start();
     TrayModel tray;
     tray.start();
     SystemActions system;
@@ -768,7 +756,7 @@ int main(int argc, char* argv[])
     QObject::connect(&power, &SleepGuard::unlockedChanged, &crashNotices,
         [&power, &crashNotices] { crashNotices.setUnlocked(power.unlocked()); });
     crashNotices.setUnlocked(power.unlocked());
-    SystemStatus status(&bluetooth);
+    SystemStatus status(&bluetooth, batteries.monitor());
     Brightness brightness; // every output's, the compositor's (docs/brightness.md §9)
     // Who shares the screen (docs/screen-sharing.md §5): apps named as in Start.
     ScreenSharing sharing([&apps](const QStringList& candidates) {

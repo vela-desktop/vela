@@ -8,6 +8,7 @@
 // password field over the blurred wallpaper, in the theme's look (look.h).
 // A pure function of its inputs, for lock/tests/test_lock_drawing.cpp.
 
+#include "glyphs.h"
 #include "look.h"
 
 #include <QCoreApplication>
@@ -27,7 +28,7 @@
 
 namespace vela::lock {
 
-enum class Mode { Clock, Login, Checking };
+enum class Mode { Clock, Login, Checking, Recovery };
 
 // What the lock shows besides the look.
 struct Scene {
@@ -48,7 +49,108 @@ struct Scene {
     // Caps Lock changes, in every mode. 0 is hidden; it fades to 0.
     double capsDisplay = 0;
     bool capsDisplayOn = false;
+    QImage avatar;
+    QString layout;
+    QString battery;
+    bool charging = false;
+    bool mediaControls = false;
+    double loginProgress = 1;
+    double keyboardHeight = 0;
+    bool keyboardAvailable = false;
+    ContrastCache* contrastCache = nullptr;
 };
+
+struct LoginGeometry {
+    QRectF avatar;
+    QRectF name;
+    QRectF field;
+    QRectF keyboard;
+    QRectF submit;
+    QRectF feedback;
+};
+
+inline double loginHeight(QSizeF logical, const Scene& scene)
+{
+    return std::clamp(logical.height() - scene.keyboardHeight, 0.0, logical.height());
+}
+
+// Keep the field stationary through edits, selection, errors and changes
+// to the keyboard modifiers. Reserve space for both messages and the OSD
+// first. Collapse the portrait, then the name, on very shallow outputs.
+inline LoginGeometry loginGeometry(QSizeF logical, const Look& look, const Scene& scene)
+{
+    LoginGeometry g;
+    const double w = logical.width();
+    const double h = loginHeight(logical, scene);
+    const double cx = w / 2;
+    const double button = look.expressive ? 48 : 40;
+    const double keyboardSpace = scene.keyboardAvailable ? button + 8 : 0;
+    const double fw = std::clamp(w - 24 - keyboardSpace, 0.0, 300.0);
+    const double x = std::max((w - fw) / 2, 12 + keyboardSpace);
+    const double gap = h < 360 ? 4 : 16;
+    const double feedback = w < 420 && h >= 170 ? 66 : 48;
+    const double osd = h < 360 ? 46 : 68;
+    const double limit = h - osd - feedback - gap - button;
+    const double name = limit >= 230 ? 60 : (limit >= 44 ? 36 : 0);
+    const double avatarGap = limit >= 230 ? 20 : 6;
+    const double size = std::min({ 150.0, w - 24, limit - name - avatarGap - 8 });
+    const double portrait = size >= 44 ? size + avatarGap : 0;
+    const double top = std::clamp(limit - name - portrait, 0.0, h * 0.30);
+    if (portrait > 0) {
+        g.avatar = QRectF(cx - size / 2, top, size, size);
+    }
+    if (name > 0) {
+        g.name = QRectF(cx - std::min(240.0, cx - 12), top + portrait, std::min(480.0, w - 24), std::min(name, 40.0));
+    }
+    g.field = QRectF(x, top + portrait + name, fw, button);
+    if (scene.keyboardAvailable) {
+        g.keyboard = QRectF(x - keyboardSpace, g.field.top(), button, button);
+    }
+    g.submit = QRectF(g.field.right() - button, g.field.top(), button, button).intersected(g.field);
+    const double width = std::clamp(w - 16, 0.0, 480.0);
+    g.feedback = QRectF(cx - width / 2, g.field.bottom() + gap, width, feedback);
+    return g;
+}
+
+inline QRectF submitRect(QSizeF logical, const Look& look, const Scene& scene)
+{
+    return scene.mode == Mode::Login ? loginGeometry(logical, look, scene).submit : QRectF();
+}
+
+inline QRectF fieldRect(QSizeF logical, const Look& look, const Scene& scene)
+{
+    if (scene.mode != Mode::Login) {
+        return {};
+    }
+    const LoginGeometry g = loginGeometry(logical, look, scene);
+    return g.field.adjusted(0, 0, -g.submit.width(), 0);
+}
+
+inline QRectF keyboardButtonRect(QSizeF logical, const Look& look, const Scene& scene)
+{
+    return scene.mode == Mode::Login ? loginGeometry(logical, look, scene).keyboard : QRectF();
+}
+
+inline QRectF loginDamage(QSizeF logical, const Look& look, const Scene& scene)
+{
+    const LoginGeometry g = loginGeometry(logical, look, scene);
+    // Include the old and new positions of the Caps Lock pill if clearing
+    // the error moves it, and the antialiasing fringe of the field.
+    QRectF area = g.field.united(g.feedback).adjusted(-2, -2, 2, 2);
+    if (scene.capsDisplay > 0) {
+        area = area.united(QRectF(0, area.top(), logical.width(), loginHeight(logical, scene) - area.top()));
+    }
+    return area.intersected(QRectF(QPointF(), logical));
+}
+
+inline QRectF mediaRect(QSizeF logical, const Look&, const Scene& scene)
+{
+    if (scene.mode != Mode::Clock || !scene.mediaControls || logical.height() < 260 || logical.width() < 160) {
+        return {};
+    }
+    const double w = std::min(168.0, logical.width() - 16);
+    return { (logical.width() - w) / 2, logical.height() - 164, w, 48 };
+}
 
 // The Caps Lock display's opacity `elapsed` ms after Caps Lock changed: whole
 // for `hold` ms, then down to nothing in `fade` ms (at once if 0).
@@ -113,10 +215,16 @@ inline void paintCapsDisplay(
                                              : QCoreApplication::translate("Lock", "Caps Lock off");
     const double icon = 18;
     const double gap = 10;
-    const double textWidth = QFontMetricsF(font).horizontalAdvance(text);
-    const double width = std::max(180.0, icon + gap + textWidth + 40);
-    const double top = std::min(std::max(lh - 48 - 52, clearOf + 8), lh - 8 - 52);
-    const QRectF pill(lw / 2 - width / 2, top, width, 52);
+    const double height = lh < 360 ? 34 : 52;
+    const QFontMetricsF metrics(font);
+    const QString label = metrics.elidedText(text, Qt::ElideRight, std::max(0.0, lw - icon - gap - 40));
+    const double textWidth = metrics.horizontalAdvance(label);
+    const double width = std::min(lw - 8, std::max(180.0, icon + gap + textWidth + 40));
+    const double top = std::min(std::max(lh - 48 - height, clearOf + 4), lh - 8 - height);
+    if (top < clearOf || width < icon + gap) {
+        return;
+    }
+    const QRectF pill(lw / 2 - width / 2, top, width, height);
     p.save();
     p.setOpacity(std::min(1.0, scene.capsDisplay));
     QPainterPath path;
@@ -136,175 +244,341 @@ inline void paintCapsDisplay(
     p.setFont(font);
     p.setPen(ink);
     p.drawText(
-        QRectF(left + icon + gap, pill.top(), textWidth + 1, pill.height()), Qt::AlignVCenter | Qt::AlignLeft, text);
+        QRectF(left + icon + gap, pill.top(), textWidth + 1, pill.height()), Qt::AlignVCenter | Qt::AlignLeft, label);
     p.restore();
 }
 
 // The characters of a UTF-8 password (multibyte ones count as one).
 inline qsizetype passwordCharacters(std::string_view password)
 {
-    return std::count_if(password.begin(), password.end(),
-        [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; });
+    return std::count_if(
+        password.begin(), password.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; });
 }
 
-// Paint `image` (physical pixels: `logical` at scale120 / 120) with the
-// wallpaper already scaled and darkened (`background`) and its blur, both
-// of the image's size.
-inline void paint(QImage& image, const QImage& background, const QImage& blurred, QSizeF logical, uint32_t scale120,
-    const Look& look, const Scene& scene)
+inline void fitFont(QFont& font, const QString& text, double width, int preferred)
 {
-    const int w = image.width();
-    const int h = image.height();
-    QPainter p(&image);
-    p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform);
-    const bool login = scene.mode != Mode::Clock;
-    p.drawImage(0, 0, login ? blurred : background);
-    p.fillRect(QRect(0, 0, w, h), QColor(0, 0, 0, login ? 110 : 60));
+    font.setPixelSize(preferred);
+    const double extent = QFontMetricsF(font).horizontalAdvance(text);
+    if (extent > width) {
+        font.setPixelSize(std::max(1, int(preferred * width / extent)));
+    }
+}
 
-    // From here on in logical coordinates.
-    const double scale = double(scale120) / 120.0;
-    p.scale(scale, scale);
-    const double lw = logical.width();
-    const double lh = logical.height();
+// Dark ink needs at least 4.5:1 on the darkest pixel. On a mixed
+// wallpaper keep light ink, with a local shade only where necessary.
+// Its flat core contains all four corners (sqrt(.5) < .72).
+inline bool prepareInk(QPainter& p, const QRectF& bounds, const BackgroundRange& range, bool login)
+{
+    if ((range.minimum + 0.05) / 0.05 >= 4.5) {
+        return true;
+    }
+    // A login also needs clearance for yellow Caps Lock text and the
+    // translucent field. After dimming even white is at most 145 there.
+    if (!bounds.isEmpty() && (login ? luminance(range.brightest) > 0.07 : contrast(Qt::white, range.brightest) < 4.5)) {
+        p.save();
+        p.translate(bounds.center());
+        p.scale(bounds.width(), bounds.height());
+        QRadialGradient shadow(0, 0, 1);
+        shadow.setColorAt(0.72, QColor(0, 0, 0, 116));
+        shadow.setColorAt(1, Qt::transparent);
+        p.fillRect(QRectF(-1, -1, 2, 2), shadow);
+        p.restore();
+    }
+    return false;
+}
+
+inline void paintClock(QPainter& p, const QImage& background, QSizeF logical, const Look& look, const Scene& scene)
+{
+    const double w = logical.width();
+    const double h = logical.height();
+    // During the fade the old clock still has its original controls and
+    // geometry, even though only login actions are interactive.
+    Scene clock = scene;
+    clock.mode = Mode::Clock;
+    const QRectF media = mediaRect(logical, look, clock);
+    const double bottom = media.isEmpty() ? h - (h < 360 ? 46 : 68) : media.top() - 8;
+    const double top = std::max(h * 0.12, scene.battery.isEmpty() || h < 300 ? 0.0 : 50.0);
+    const double available = std::max(1.0, bottom - top);
+    const QString time = QLocale().toString(scene.now.time(), scene.timeFormat);
+    const QString date = QLocale().toString(scene.now.date(), scene.dateFormat);
+    QFont timeFont = QGuiApplication::font();
+    timeFont.setWeight(look.expressive ? QFont::Bold : QFont::DemiBold);
+    fitFont(timeFont, time, w * 0.9, std::max(1, std::min(look.expressive ? 160 : 120, int(available * 0.55))));
+    QFont dateFont = QGuiApplication::font();
+    dateFont.setWeight(QFont::Medium);
+    fitFont(dateFont, date, w * 0.9, std::max(1, std::min(26, int(available * 0.23))));
+    const QFontMetricsF timeMetrics(timeFont);
+    const QFontMetricsF dateMetrics(dateFont);
+    const double line = std::max(1.25 * timeFont.pixelSize(), timeMetrics.height());
+    const QRectF timeBox(0, top, w, line);
+    const QRectF dateBox(0, timeBox.bottom() + 4, w, dateMetrics.height() + 2);
+
+    // Check both lines, including a bright detail at an edge after
+    // fractional scaling.
+    constexpr int align = Qt::AlignHCenter | Qt::AlignTop;
+    const QRectF bounds = timeMetrics.boundingRect(timeBox, align, time)
+                              .united(dateMetrics.boundingRect(dateBox, align, date))
+                              .adjusted(-3, -3, 3, 3);
+    const BackgroundRange range = backgroundRange(background, p.transform().mapRect(bounds).toAlignedRect(), 60,
+        scene.contrastCache ? &scene.contrastCache->clock : nullptr);
+    const bool dark = prepareInk(p, bounds, range, false);
+    const QColor behind = range.brightest;
+    const QColor ink =
+        dark ? QColor(Qt::black) : QColor(255, 255, 255, contrast(QColor(240, 240, 240), behind) < 4.5 ? 255 : 240);
+    p.setFont(timeFont);
+    p.setPen(look.expressive && !dark ? clockColor(look.primary, behind) : ink);
+    p.drawText(timeBox, align, time);
+    p.setFont(dateFont);
+    p.setPen(ink);
+    p.drawText(dateBox, align, date);
+    if (!media.isEmpty()) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(look.expressive ? look.surfaceContainerHighest : QColor(32, 32, 32, 210));
+        p.drawRoundedRect(media, 24, 24);
+        const double segment = media.width() / 3;
+        const QColor ink = look.expressive ? look.onSurface : QColor(Qt::white);
+        paintGlyph(p, media.center() - QPointF(segment, 0), glyph::previous, ink);
+        paintGlyph(p, media.center(), glyph::playPause, ink);
+        paintGlyph(p, media.center() + QPointF(segment, 0), glyph::next, ink);
+    }
+}
+
+inline void paintIdentity(QPainter& p, const LoginGeometry& g, const Look& look, const Scene& scene, bool dark)
+{
     QFont font = QGuiApplication::font();
-    double loginBottom = 0; // where the login's last line ends
-
-    if (!login) {
-        const QDateTime& now = scene.now;
-        const QString time = QLocale().toString(now.time(), scene.timeFormat);
-        // Expressive: the second hero moment, a larger time in Bold, in
-        // the accent's primary. 160 and its 200-tall box are Vela's
-        // choices (M3's display scale stops at 57; this is a poster).
-        const int timeSize = look.expressive ? 160 : 120;
-        font.setPixelSize(timeSize);
-        font.setWeight(look.expressive ? QFont::Bold : QFont::DemiBold);
-        // On a narrow output (a portrait phone-sized one) the time,
-        // longer at 12 hours ("12:45 PM"), shrinks to 90% of its width.
-        const qreal wide = QFontMetricsF(font).horizontalAdvance(time);
-        if (wide > lw * 0.9) {
-            font.setPixelSize(std::max(24, int(timeSize * lw * 0.9 / wide)));
-        }
-        p.setFont(font);
-        const QRectF timeBox(0, lh * 0.12, lw, look.expressive ? 200 : 150);
-        QColor timeColor(255, 255, 255, 240);
-        if (look.expressive) {
-            // Primary, lighter where the wallpaper behind the time is
-            // light (3:1 against its dimmed colors: the sharp wallpaper's,
-            // which the clock is drawn over), else white.
-            const QFontMetricsF metrics(font);
-            const qreal textWidth = metrics.horizontalAdvance(time);
-            const QRectF text((lw - textWidth) / 2, timeBox.top(), textWidth, metrics.height());
-            const QRect physical(int(text.left() * scale), int(text.top() * scale), int(text.width() * scale),
-                int(text.height() * scale));
-            timeColor = clockColor(look.primary,
-                brightestBehind(background, physical, 60));
-        }
-        p.setPen(timeColor);
-        p.drawText(timeBox, Qt::AlignHCenter | Qt::AlignTop, time);
-        p.setPen(QColor(255, 255, 255, 240));
-        font.setPixelSize(26);
-        font.setWeight(QFont::Medium);
-        p.setFont(font);
-        const QString date = QLocale().toString(now.date(), scene.dateFormat);
-        // The date too, on a narrow output: a long day and month in a wide
-        // font ran past both edges.
-        const qreal dateWide = QFontMetricsF(font).horizontalAdvance(date);
-        if (dateWide > lw * 0.9) {
-            font.setPixelSize(std::max(12, int(26 * lw * 0.9 / dateWide)));
-            p.setFont(font);
-        }
-        p.drawText(QRectF(0, timeBox.bottom() + 4, lw, 40), Qt::AlignHCenter | Qt::AlignTop, date);
-    } else {
-        // User in the center, password below.
-        const double cx = lw / 2;
-        const double top = lh * 0.30;
-        const double avatar = 150;
+    font.setWeight(QFont::DemiBold);
+    if (!g.avatar.isEmpty()) {
         QPainterPath circle;
-        circle.addEllipse(QPointF(cx, top + avatar / 2), avatar / 2, avatar / 2);
-        // Expressive: M3's avatar, primary container and its text.
+        circle.addEllipse(g.avatar);
         p.fillPath(circle, look.expressive ? look.primaryContainer : look.accent);
-        font.setPixelSize(64);
-        font.setWeight(QFont::DemiBold);
-        p.setFont(font);
-        p.setPen(look.expressive ? look.onPrimaryContainer : QColor(Qt::white));
-        p.drawText(QRectF(cx - avatar / 2, top, avatar, avatar), Qt::AlignCenter, scene.displayName.left(1).toUpper());
-
-        font.setPixelSize(28);
-        p.setFont(font);
-        p.setPen(Qt::white);
-        const double nameY = top + avatar + 20;
-        p.drawText(QRectF(0, nameY, lw, 40), Qt::AlignHCenter | Qt::AlignTop, scene.displayName);
-
-        // Expressive: a full pill on surface container highest, 48 tall
-        // (Vela's choice: M3's text field is 56, the desktop's denser),
-        // without outline or line.
-        const QRectF field(cx - 150, nameY + 60, 300, look.expressive ? 48 : 40);
-        QPainterPath fieldPath;
-        if (look.expressive) {
-            fieldPath.addRoundedRect(field, field.height() / 2, field.height() / 2);
-            p.fillPath(fieldPath, look.surfaceContainerHighest);
+        if (!scene.avatar.isNull()) {
+            const int size = std::min(scene.avatar.width(), scene.avatar.height());
+            const QRectF source((scene.avatar.width() - size) / 2.0, (scene.avatar.height() - size) / 2.0, size, size);
+            p.save();
+            p.setClipPath(circle, Qt::IntersectClip);
+            p.drawImage(g.avatar, scene.avatar, source);
+            p.restore();
         } else {
-            fieldPath.addRoundedRect(field, 6, 6);
-            p.fillPath(fieldPath, QColor(255, 255, 255, 36));
-            p.setPen(QPen(QColor(255, 255, 255, 50), 1));
-            p.drawPath(fieldPath);
-            // The accent line at the bottom, as in Windows 11 fields.
-            p.fillRect(QRectF(field.left() + 2, field.bottom() - 2, field.width() - 4, 2), look.accent);
-        }
-
-        font.setPixelSize(15);
-        font.setWeight(QFont::Normal);
-        p.setFont(font);
-        // Expressive: the text 24 from the pill's ends (M3's text
-        // field's 16 plus the corner's round, Vela's choice).
-        const QRectF textBox = look.expressive ? field.adjusted(24, 0, -24, 0) : field.adjusted(14, 0, -14, 0);
-        if (scene.mode == Mode::Checking) {
-            p.setPen(look.expressive ? look.onSurfaceVariant : QColor(255, 255, 255, 170));
-            p.drawText(textBox, Qt::AlignVCenter | Qt::AlignLeft, QCoreApplication::translate("Lock", "Signing in…"));
-        } else if (scene.passwordEmpty) {
-            p.setPen(look.expressive ? look.onSurfaceVariant : QColor(255, 255, 255, 140));
-            p.drawText(textBox, Qt::AlignVCenter | Qt::AlignLeft, QCoreApplication::translate("Lock", "Password"));
-        } else {
-            const double dot = 7;
-            const double gap = 5;
-            // As many as fit: the selection must not run past the field.
-            const qsizetype count = std::min(scene.passwordChars, qsizetype((textBox.width() + gap) / (dot + gap)));
-            QColor dots = look.expressive ? look.onSurface : QColor(Qt::white);
-            if (scene.passwordSelected) {
-                // The selection's colors in Vela's text fields (TextBox.qml),
-                // half a gap around the dots; black dots on an accent too
-                // light for white ones.
-                const double width = count * (dot + gap);
-                p.fillRect(QRectF(textBox.left() - gap / 2, textBox.center().y() - 10, width, 20),
-                    look.expressive ? look.primary : look.accent);
-                dots = look.expressive ? look.onPrimary : readableOn(look.accent);
-            }
-            p.setPen(dots);
-            p.setBrush(dots);
-            for (qsizetype i = 0; i < count; ++i) {
-                p.drawEllipse(
-                    QPointF(textBox.left() + dot / 2 + i * (dot + gap), textBox.center().y()), dot / 2, dot / 2);
-            }
-        }
-        loginBottom = field.bottom();
-        if (!scene.message.isEmpty()) {
-            p.setPen(QColor(255, 255, 255, 220));
-            p.drawText(QRectF(0, field.bottom() + 16, lw, 30), Qt::AlignHCenter | Qt::AlignTop, scene.message);
-            loginBottom = field.bottom() + 16 + QFontMetricsF(font).height();
-        }
-        // Below the message, if there is one, a line of the font further
-        // down, in the caution color of the dark theme: the lock is always
-        // drawn over a darkened wallpaper.
-        if (scene.capsLock && scene.mode == Mode::Login) {
-            const double line = QFontMetricsF(font).lineSpacing() + 6;
-            const double y = field.bottom() + 16 + (scene.message.isEmpty() ? 0 : line);
-            p.setPen(QColor(0xfc, 0xe1, 0x00));
-            p.drawText(QRectF(0, y, lw, 30), Qt::AlignHCenter | Qt::AlignTop,
-                QCoreApplication::translate("Lock", "Caps Lock is on."));
-            loginBottom = y + QFontMetricsF(font).height();
+            font.setPixelSize(int(g.avatar.height() * 64 / 150));
+            p.setFont(font);
+            p.setPen(look.expressive ? look.onPrimaryContainer : readableOn(look.accent));
+            p.drawText(g.avatar, Qt::AlignCenter, scene.displayName.left(1).toUpper());
         }
     }
-    paintCapsDisplay(p, QGuiApplication::font(), lw, lh, look, scene, loginBottom);
+    if (!g.name.isEmpty()) {
+        font.setPixelSize(g.name.height() < 40 ? 20 : 28);
+        p.setFont(font);
+        p.setPen(dark ? Qt::black : Qt::white);
+        p.drawText(g.name, Qt::AlignHCenter | Qt::AlignTop,
+            QFontMetricsF(font).elidedText(scene.displayName, Qt::ElideRight, g.name.width()));
+    }
+}
+
+inline void paintField(QPainter& p, const LoginGeometry& g, const Look& look, const Scene& scene, bool dark)
+{
+    const QRectF& field = g.field;
+    if (look.expressive) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(look.surfaceContainerHighest);
+        p.drawRoundedRect(field, field.height() / 2, field.height() / 2);
+    } else {
+        p.setBrush(QColor(255, 255, 255, 36));
+        p.setPen(QPen(QColor(255, 255, 255, 50), 1));
+        p.drawRoundedRect(field, 6, 6);
+        p.fillRect(QRectF(field.left() + 2, field.bottom() - 2, field.width() - 4, 2), look.accent);
+    }
+    const QColor ink = look.expressive ? look.onSurface : QColor(dark ? Qt::black : Qt::white);
+    if (scene.mode == Mode::Login) {
+        if (!g.keyboard.isEmpty()) {
+            p.setBrush(look.expressive ? look.surfaceContainerHighest : QColor(32, 32, 32, 210));
+            const double radius = look.expressive ? field.height() / 2 : 6;
+            p.drawRoundedRect(g.keyboard, radius, radius);
+            paintGlyph(
+                p, g.keyboard.center(), glyph::keyboard, look.expressive ? look.onSurface : QColor(Qt::white), 24);
+        }
+        p.save();
+        if (scene.passwordEmpty) {
+            p.setOpacity(p.opacity() * 0.6);
+        }
+        paintGlyph(p, g.submit.center(), glyph::submit, ink);
+        p.restore();
+    }
+
+    QFont font = QGuiApplication::font();
+    font.setWeight(QFont::Normal);
+    QRectF textBox = field.adjusted(look.expressive ? 24 : 14, 0, -g.submit.width() - 4, 0);
+    if (!scene.layout.isEmpty() && textBox.width() >= 72) {
+        font.setPixelSize(13);
+        p.setFont(font);
+        const QFontMetricsF metrics(font);
+        // Preserve the variant suffix when the layout name is long.
+        const QString label = metrics.elidedText(scene.layout, Qt::ElideMiddle, textBox.width() * 0.47);
+        const double width = metrics.horizontalAdvance(label) + 2;
+        p.setPen(look.expressive ? look.onSurfaceVariant : ink);
+        p.drawText(QRectF(textBox.right() - width, field.top(), width, field.height()), Qt::AlignCenter, label);
+        textBox.adjust(0, 0, -width - 10, 0);
+    }
+    if (textBox.isEmpty()) {
+        return;
+    }
+    if (scene.mode == Mode::Checking || scene.passwordEmpty) {
+        font.setPixelSize(15);
+        p.setFont(font);
+        p.setPen(look.expressive ? look.onSurfaceVariant : ink);
+        const QString prompt = scene.mode == Mode::Checking ? QCoreApplication::translate("Lock", "Signing in…")
+                                                            : QCoreApplication::translate("Lock", "Password");
+        p.drawText(textBox, Qt::AlignVCenter | Qt::AlignLeft,
+            QFontMetricsF(font).elidedText(prompt, Qt::ElideRight, textBox.width()));
+        return;
+    }
+    const double dot = 7;
+    const double gap = 5;
+    // As many as fit: the selection must not run past the field.
+    const qsizetype count = std::min(scene.passwordChars, qsizetype((textBox.width() + gap) / (dot + gap)));
+    QColor dots = ink;
+    if (scene.passwordSelected) {
+        // The selection's colors in Vela's text fields (TextBox.qml),
+        // half a gap around the dots; black dots on an accent too
+        // light for white ones.
+        const double width = count * (dot + gap);
+        p.fillRect(QRectF(textBox.left() - gap / 2, textBox.center().y() - 10, width, 20),
+            look.expressive ? look.primary : look.accent);
+        dots = look.expressive ? look.onPrimary : readableOn(look.accent);
+    }
+    p.setPen(dots);
+    p.setBrush(dots);
+    for (qsizetype i = 0; i < count; ++i) {
+        p.drawEllipse(QPointF(textBox.left() + dot / 2 + i * (dot + gap), textBox.center().y()), dot / 2, dot / 2);
+    }
+}
+
+inline double paintFeedback(QPainter& p, const LoginGeometry& g, const Scene& scene, bool dark)
+{
+    const bool warn = scene.capsLock && scene.mode == Mode::Login;
+    QFont font = QGuiApplication::font();
+    font.setWeight(QFont::Normal);
+    const QRectF& area = g.feedback;
+    const bool recovery = scene.mode == Mode::Recovery;
+    QString message = scene.message;
+    if (recovery) {
+        // Use the full message width, even on a narrow output. There is
+        // no field or keyboard button while the system cannot take input.
+        const QString title = QCoreApplication::translate("Lock", "Waiting for the system…");
+        fitFont(font, title, area.width(), 15);
+        p.setFont(font);
+        p.setPen(dark ? Qt::black : Qt::white);
+        p.drawText(QRectF(area.left(), g.field.top(), area.width(), g.field.height()), Qt::AlignCenter, title);
+        message = QCoreApplication::translate("Lock", "You can enter your password in a moment.");
+    }
+    font.setPixelSize(15);
+    const bool wrap = area.height() > 48;
+    const double line = area.height() / (wrap ? 3 : 2);
+    double y = area.top();
+    if (!message.isEmpty()) {
+        const double height = recovery ? area.height() : line * (wrap ? 2 : 1);
+        const QRectF box(area.left(), y, area.width(), height);
+        const int flags = Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap;
+        while (font.pixelSize() > 11 && QFontMetricsF(font).boundingRect(box, flags, message).height() > height) {
+            font.setPixelSize(font.pixelSize() - 1);
+        }
+        p.setFont(font);
+        p.setPen(dark ? QColor(Qt::black) : QColor(255, 255, 255, 220));
+        p.drawText(box, flags, message);
+        y += height;
+    }
+    if (warn) {
+        const QString caps = QCoreApplication::translate("Lock", "Caps Lock is on.");
+        fitFont(font, caps, area.width(), 15);
+        p.setFont(font);
+        p.setPen(dark ? QColor(Qt::black) : QColor(0xfc, 0xe1, 0x00));
+        p.drawText(QRectF(area.left(), y, area.width(), line), Qt::AlignHCenter | Qt::AlignTop, caps);
+        y += line;
+    }
+    return y;
+}
+
+inline void paintBattery(QPainter& p, QSizeF logical, const Look& look, const Scene& scene)
+{
+    if (scene.battery.isEmpty() || logical.width() < 130 || logical.height() < 300) {
+        return;
+    }
+    QFont font = QGuiApplication::font();
+    font.setPixelSize(14);
+    p.setFont(font);
+    const QFontMetricsF metrics(font);
+    const QString label = metrics.elidedText(scene.battery, Qt::ElideRight, std::min(148.0, logical.width() - 84));
+    const double width = metrics.horizontalAdvance(label) + 52;
+    const QRectF box(logical.width() - width - 16, 12, width, 32);
+    p.setPen(Qt::NoPen);
+    p.setBrush(look.expressive ? look.surfaceContainerHighest : QColor(32, 32, 32, 210));
+    p.drawRoundedRect(box, 16, 16);
+    const QColor ink = look.expressive ? look.onSurface : QColor(Qt::white);
+    paintGlyph(p, QPointF(box.left() + 21, box.center().y()), scene.charging ? glyph::charging : glyph::battery, ink);
+    p.setPen(ink);
+    p.drawText(box.adjusted(36, 0, -12, 0), Qt::AlignCenter, label);
+}
+
+// Paint in physical pixels first. When reusing a complete frame the caller
+// can restrict a login edit to loginDamage(), in logical coordinates.
+inline void paint(QImage& image, const QImage& background, const QImage& blurred, QSizeF logical, uint32_t scale120,
+    const Look& look, const Scene& scene, QRectF damage = {})
+{
+    QPainter p(&image);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform);
+    const double scale = double(scale120) / 120.0;
+    if (!damage.isEmpty()) {
+        p.setClipRect(QTransform::fromScale(scale, scale).mapRect(damage).toAlignedRect());
+    }
+    double progress = std::clamp(scene.loginProgress, 0.0, 1.0);
+    if (scene.mode != Mode::Login) {
+        progress = scene.mode == Mode::Clock ? 0 : 1;
+    }
+    if (progress < 1 || blurred.isNull()) {
+        if (background.isNull()) {
+            p.fillRect(image.rect(), QColor(6, 24, 45));
+        } else {
+            p.drawImage(0, 0, background);
+        }
+    }
+    if (progress > 0 && !blurred.isNull()) {
+        p.setOpacity(progress);
+        p.drawImage(0, 0, blurred);
+        p.setOpacity(1);
+    }
+    p.fillRect(image.rect(), QColor(0, 0, 0, qRound(60 + 50 * progress)));
+
+    p.scale(scale, scale);
+    bool showBattery = true;
+    double clearOf = 0;
+    double height = logical.height();
+    if (progress < 1) {
+        p.setOpacity(1 - progress);
+        paintClock(p, background, logical, look, scene);
+    }
+    if (progress > 0) {
+        height = loginHeight(logical, scene);
+        const LoginGeometry g = loginGeometry(logical, look, scene);
+        p.setOpacity(progress);
+        const QRectF bounds = g.field.united(g.name).united(g.feedback).adjusted(-3, -3, 3, 3);
+        const BackgroundRange range =
+            backgroundRange(blurred.isNull() ? background : blurred, p.transform().mapRect(bounds).toAlignedRect(), 110,
+                scene.contrastCache ? &scene.contrastCache->login : nullptr);
+        const bool dark = prepareInk(p, bounds, range, true);
+        if (damage.isEmpty() || damage.intersects(g.avatar.united(g.name))) {
+            paintIdentity(p, g, look, scene, dark);
+        }
+        if (scene.mode != Mode::Recovery) {
+            paintField(p, g, look, scene, dark);
+        }
+        clearOf = paintFeedback(p, g, scene, dark);
+        showBattery = g.field.top() >= 50 && (g.name.isEmpty() || g.name.top() >= 50)
+            && (g.avatar.isEmpty() || g.avatar.top() >= 50 || g.avatar.right() <= logical.width() - 224);
+    }
+    p.setOpacity(1);
+    if (showBattery) {
+        paintBattery(p, QSizeF(logical.width(), height), look, scene);
+    }
+    paintCapsDisplay(p, QGuiApplication::font(), logical.width(), height, look, scene, clearOf);
 }
 
 } // namespace vela::lock

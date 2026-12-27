@@ -799,9 +799,37 @@ check_done() {
         --commit "$latestFull" --source "$source" ${CHANGES:+--changes "$CHANGES"}
 }
 
+# GitHub's packages need x86-64-v3. An older CPU isn't supported, but Vela can
+# be compiled on it, for the highest level it has (docs/updates.md).
+# The CPU preflight: installed, or in the checkout this script runs from.
+CPU_CHECK=""
+for candidate in "$(dirname "$0")/../session/vela-cpu-check" \
+    /usr/lib/vela/vela-cpu-check /usr/libexec/vela/vela-cpu-check; do
+    if [ -f "$candidate" ]; then
+        CPU_CHECK="$candidate"
+        break
+    fi
+done
+old_cpu=0
+cpu_reason=""
+if [ -z "$CPU_CHECK" ]; then
+    [ "$check" = 1 ] || fail missing-tool "vela-cpu-check is missing."
+else
+    # Only 1 means an older CPU. Unreadable features (3) are left to the
+    # session's own check, as before.
+    cpu_status=0
+    cpu_reason=$(sh "$CPU_CHECK" --level x86-64-v3 2>&1) || cpu_status=$?
+    [ "$cpu_status" != 1 ] || old_cpu=1
+    cpu_reason="${cpu_reason#vela-session: }"
+fi
+
 if [ -n "$installed" ] && [ "${latestFull#"$installed"}" != "$latestFull" ] &&
    [ "$force" = 0 ] && [ "$native_rpm_mismatch" = 0 ]; then
     echo ":: Vela is up to date ($(packageVersion))."
+    if [ "$old_cpu" = 1 ]; then
+        # The installed package may be GitHub's, or come from another machine.
+        echo "   If it doesn't start on this CPU, compile it here: vela-update --force"
+    fi
     if [ "$check" = 1 ]; then
         check_done up-to-date
         # The human --check keeps its exit code: 1 when there's nothing new.
@@ -831,6 +859,51 @@ else
     echo ":: Vela isn't installed as a package: installing it ($latest)."
 fi
 
+# Before anything is downloaded or compiled: warns, and asks whether to go on.
+# Setting VELA_CPU_TARGET is a yes given in advance, the only one possible
+# without a terminal. Enter accepts; a terminal closed without an answer doesn't.
+confirmOldCpu() {
+    if [ -z "${VELA_CPU_TARGET:-}" ]; then
+        cpu_target=x86-64
+        ! sh "$CPU_CHECK" --level x86-64-v2 2>/dev/null || cpu_target=x86-64-v2
+    fi
+    target_reason=""
+    case "$cpu_target" in
+    x86-64-v2) target_reason=$(sh "$CPU_CHECK" --level x86-64-v2 2>&1) || true ;;
+    x86-64-v[34]) target_reason="$cpu_reason" ;;
+    esac
+    if [ -n "$target_reason" ]; then
+        fail unsupported "this CPU can't run a build for VELA_CPU_TARGET=$cpu_target: ${target_reason#vela-session: }."
+    fi
+    # Revisions whose session accepts only x86-64-v3 would compile for a long
+    # time, and then refuse to start.
+    session=$(git -C "$MIRROR" show "$latestFull:session/vela-session.in" 2>/dev/null || true)
+    case "$session" in
+    *VELA_CPU_LEVEL*) ;;
+    *vela-cpu-check*)
+        fail unsupported "the selected revision ($latest) doesn't start on this CPU, even compiled for it: $cpu_reason. Choose a newer one." ;;
+    esac
+    echo
+    echo ":: WARNING: this CPU's architecture is old and Vela doesn't support it."
+    echo "   $cpu_reason."
+    echo "   Vela can be compiled here for $cpu_target instead, which takes a while."
+    echo "   It may not run at full performance on this CPU."
+    case "$cpu_target" in
+    native | x86-64 | x86-64-v2) ;;
+    *) echo "   Make sure that this CPU supports VELA_CPU_TARGET=$cpu_target." ;;
+    esac
+    [ -z "${VELA_CPU_TARGET:-}" ] || return 0
+    if [ ! -t 0 ]; then
+        fail unsupported "Vela doesn't support this CPU. To compile it anyway, run vela-update in a terminal or set VELA_CPU_TARGET=$cpu_target."
+    fi
+    printf '   Do you want to continue? [Y/n] '
+    read -r answer || answer=n
+    case "$answer" in
+    "" | y | Y | yes | Yes | YES) ;;
+    *) fail cancelled "the update was cancelled: Vela doesn't support this CPU." ;;
+    esac
+}
+
 # The repository on GitHub ("owner/name"): from the source, or from its origin
 # if it's a directory. Empty if it isn't on GitHub.
 githubRepo() {
@@ -853,7 +926,7 @@ repo=$(githubRepo)
 # Only offer artifacts that the privileged verifier can accept. This also
 # keeps --check, the interactive prompt and --download in agreement.
 use_binaries=0
-if [ "$backend" != ubuntu ] && [ "$prefer" != build ] && [ "$repo" = vela-desktop/vela ]; then
+if [ "$old_cpu" = 0 ] && [ "$backend" != ubuntu ] && [ "$prefer" != build ] && [ "$repo" = vela-desktop/vela ]; then
     use_binaries=1
 fi
 verifyProvenance() {
@@ -984,6 +1057,8 @@ if [ "$check" = 1 ]; then
     exit 0
 fi
 
+[ "$old_cpu" = 0 ] || confirmOldCpu
+
 mkdir -p "$PACKAGES"
 if [ -d "$CACHE/pacchetti" ]; then
     mv -f "$CACHE"/pacchetti/* "$PACKAGES"/ 2> /dev/null || true
@@ -1105,7 +1180,8 @@ showRecipeContent() {
 showRecipe() {
     if [ -t 0 ] && [ -t 1 ] && command -v less >/dev/null 2>&1; then
         printf '\n%s\n' ":: Reviewing the package recipe (read-only). Scroll with arrows/PageUp/PageDown; press q to close and continue."
-        showRecipeContent | LESS='' LESSSECURE=1 less -R -X -P 'Vela Update | arrows/PgUp/PgDn: scroll | q: close and continue'
+        # less treats colons as prompt syntax and truncates long prompts from the left.
+        showRecipeContent | LESS='' LESSSECURE=1 less -R -X -P 'Scroll with arrows or PgUp/PgDn | [q] Close and continue'
         printf '%s\n' ":: Recipe preview closed; continuing update."
     else
         showRecipeContent
@@ -1114,11 +1190,23 @@ showRecipe() {
 
 showRecipe
 
+# The screen may turn off, but the computer doesn't suspend by itself until
+# this script is over, however it ends. Called again it does nothing.
+awake=0
+keepAwake() {
+    [ "$awake" = 0 ] || return 0
+    awake=1
+    # 9, the update lock, must not outlive the script.
+    systemd-inhibit --what=idle --who=Vela --why="Updating Vela" \
+        tail -f /dev/null --pid=$$ </dev/null >/dev/null 2>&1 3>&- 9>&- &
+}
+
 # Prefer a public release if its checksum AND signed build provenance verify.
 # Failed verification must never install or cache an untrusted package.
 if [ -n "$release_package" ]; then
     DOWNLOAD=$(mktemp -d "$CACHE/download.XXXXXXXX")
     printf '%s  %s\n' "$release_digest" "$release_package" > "$DOWNLOAD/SHA256SUMS"
+    keepAwake
     phase downloading
     echo ":: Downloading public alpha package for $latestFull"
     if curl -fsSL --retry 2 --connect-timeout 5 --max-time 180 \
@@ -1155,6 +1243,7 @@ if [ -n "$ciRun" ]; then
     b | B | build) ciRun="" ;;
     esac
 fi
+keepAwake
 if [ -n "$ciRun" ]; then
     DOWNLOAD=$(mktemp -d "$CACHE/download.XXXXXXXX")
     phase downloading
@@ -1196,6 +1285,7 @@ if [ "$backend" = arch ]; then
     fi
     git -C "$MIRROR" update-ref refs/vela-update/selected "$latestFull"
     export VELA_GIT_URL="file://$MIRROR#commit=$latestFull"
+    [ "$old_cpu" = 0 ] || export VELA_CPU_TARGET="$cpu_target"
     # A MAKEFLAGS set in makepkg.conf replaces the environment's, so it would
     # override the jobs chosen here. CMake's own variable passes through
     # makepkg, and cmake --build, which every PKGBUILD revision uses, gives it
@@ -1288,10 +1378,12 @@ if [ "$backend" = arch ] && ! pacman -Qq base-devel >/dev/null 2>&1; then
     fi
 fi
 cd "$WORK"
+build_target=""
+[ "$old_cpu" = 0 ] || build_target=" for $cpu_target"
 if [ "$build_jobs" = 1 ]; then
-    echo ":: Building the $backend package (1 compile job)"
+    echo ":: Building the $backend package (1 compile job)$build_target"
 else
-    echo ":: Building the $backend package ($build_jobs parallel compile jobs)"
+    echo ":: Building the $backend package ($build_jobs parallel compile jobs)$build_target"
 fi
 if [ ! -t 0 ] && ! command -v setsid >/dev/null 2>&1; then
     fail missing-tool "setsid (util-linux) is required for unattended builds"

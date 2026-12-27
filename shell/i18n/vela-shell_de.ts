@@ -740,6 +740,13 @@
     </message>
 </context>
 <context>
+    <name>PowerController</name>
+    <message>
+        <source>The computer wasn&apos;t ready to suspend in time.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>Properties</name>
     <message>
         <source>%1 (%2 bytes)</source>
@@ -1843,6 +1850,22 @@
         <translation>startmenü alle apps buchstabe alphabet filter mausrad wischen tastatur</translation>
     </message>
     <message>
+        <source>Suspend after</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>suspend sleep standby idle timeout battery laptop</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Lock screen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>lock screen background picture wallpaper media controls playback music</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Touchscreen</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2178,6 +2201,45 @@
     <message>
         <source>; echo; read -r -p &apos;Press Enter to close&apos; _</source>
         <translation>; echo; read -r -p &apos;Zum Schließen die Eingabetaste drücken&apos; _</translation>
+    </message>
+</context>
+<context>
+    <name>SystemStatus</name>
+    <message>
+        <source>On battery</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Plugged in</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Charging</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Discharging</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Empty</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Fully charged</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Charging paused</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Discharging paused</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Battery state unknown</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -2541,6 +2603,26 @@
         <source>Show desktop</source>
         <translation>Desktop anzeigen</translation>
     </message>
+    <message>
+        <source>Battery</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Energy saver</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Balanced</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Best &amp;performance</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Power &amp;&amp; battery &amp;settings</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>TaskbarApps</name>
@@ -2593,6 +2675,10 @@
     <message>
         <source>Microphone on</source>
         <translation>Mikrofon ein</translation>
+    </message>
+    <message>
+        <source>Brightness unavailable</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

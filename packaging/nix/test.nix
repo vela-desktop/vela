@@ -109,7 +109,7 @@ vela: {
 
         with subtest(f"{machine.name}: portals"):
             machine.succeed("test -e /run/current-system/sw/share/xdg-desktop-portal/vela-portals.conf")
-            for name in ("gtk", "wlr"):
+            for name in ("gtk", "wlr", "vela"):
                 machine.succeed(f"test -e /run/current-system/sw/share/xdg-desktop-portal/portals/{name}.portal")
             command = portal(machine, "Vela:GNOME")
             config = command.split("--config=")[1]

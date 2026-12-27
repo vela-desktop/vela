@@ -53,11 +53,28 @@ size limit: it comes from the icon theme the user chose, not from a client.
   the user;
 - every connection is checked with `SO_PEERCRED`: another user's process, or a
   process inside a Flatpak or Snap sandbox, is refused;
-- at most 32 connections are open at once;
+- at most 32 connections are open at once, with capacity reserved for the
+  supervised shell to establish its power channel;
 - `test-output`, `test-power`, `test-shell`, `test-title-line-box`,
-  `test-touch` and `test-pen` exist only for the functional tests: they are refused unless the compositor runs on the headless backend,
+  `test-touch` and `test-pen` exist only for the functional tests.
+  They are refused unless the compositor runs on the headless backend,
   outside a real session, with `VELA_TEST_COMMANDS=1`
   ([testing](testing.md)).
+
+In 0.3 the supervised shell owns one ordered channel for `watch power`,
+policy revisions, sleep permissions and lock requests. Disconnecting
+revokes authorization. Only the compositor can consume a permission,
+after matching the instance, policy, activity, layout and lock generations
+and rechecking local blockers. The compositor retains sleep protection
+when the shell exits. See [sleep protection](power-management.md#protection-across-sleep).
+
+No client can defer automatic suspend through the command socket: jobs hold
+logind's `idle` inhibitor, which any local user can take. The compositor
+accepts the combined portal flags only from the Vela backend executable. The backend checks the session bus owner
+of the portal frontend. A sandboxed app requests inhibition through this
+frontend. The shell's separate `.power` socket admits same-user processes
+outside sandboxes for Settings. It accepts a revision, a predefined
+preference and a bounded value. It has no suspend or unlock operation.
 
 ## Privileged protocols
 
@@ -149,6 +166,38 @@ never get the place: their client is Xwayland, and `_NET_WM_PID` is whatever
 the app writes. The functional tests trust a private directory instead of
 `/usr` (`VELA_TEST_PROMPT_DIR`), honoured only with `VELA_TEST_COMMANDS` on
 the headless backend.
+
+## Application requests to stay awake
+
+On the 0.3.0 development branch, the compositor serves the
+[freedesktop idle inhibition API](https://specifications.freedesktop.org/idle-inhibit/latest/)
+on the session bus when built with libsystemd. It owns
+`org.freedesktop.ScreenSaver` only in a real desktop session. Nested and
+headless instances leave the host alone. If the name is taken, Vela neither
+replaces the owner nor queues behind it.
+
+- A client with bus access can call `Inhibit(application, reason)` on
+  `/org/freedesktop/ScreenSaver` or the legacy `/ScreenSaver` path. Each
+  request returns a separate unsigned 32-bit cookie. Only the same bus
+  connection can release it with `UnInhibit(cookie)`. Disconnecting releases
+  all of that connection's requests. Losing the bus clears all requests.
+- While the desktop is unlocked, a request prevents idle locking, display
+  power-off due to inactivity and idle notifications. The last release starts
+  a fresh timeout. Steam and SDL also use `SimulateUserActivity()` to reset
+  the timeout once. These calls cannot unlock the session, wake a dark display,
+  block a manual lock or delay locking before sleep.
+- The bus protocol identifies a connection, with no associated Wayland
+  surface. A minimized game can therefore keep the session awake until it
+  releases its cookie or disconnects. Inferring activity from fullscreen or
+  frame rate would also keep paused games awake and miss controller input.
+  The user's Caffeine setting and timer remain independent.
+
+The compositor retains only the bus-assigned sender and cookie, up to 32
+requests per connection and 256 total. It processes at most 16 bus messages
+per batch and uses socket readiness and deadlines instead of polling.
+`compositor.screensaver` exercises the service and idle timer on a private
+bus with two clients, including name conflicts, disconnects, locked state
+and Caffeine. It also checks that a held request leaves the loop quiet.
 
 ## Screen lock across crashes
 

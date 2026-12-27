@@ -1300,6 +1300,18 @@ class Touch(TouchSession):
         self.vela.touch("screen", "up", 1)
         self.vela.wait_for(lambda s: s.window(window)["x"] == x - 20, what="moved again")
 
+    def test_unplug_during_a_touch_move_keeps_the_window_reachable(self):
+        window, log = self.pattern("--move-on-touch")
+        add_screen(self.vela, log)
+        x, y, _, _ = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 100, y + 100))
+        self.wait_log(log, lambda t: "vela-pattern: touch-cancel" in lines(t), "the app's move grab")
+        self.vela.touch("screen", "move", 0, *self.at(x + 100, 2))
+        self.vela.wait_for(lambda s: s.window(window)["y"] < 0, what="the title above the output")
+        self.vela.touch("screen", "remove")
+        state = self.vela.wait_for(lambda s: not s["touch"], what="the touchscreen unplugged")
+        self.assertGreaterEqual(state.window(window)["y"], 0)
+
     def test_app_resizes_its_window_by_touch(self):
         window, (x, y, w, h), log = self.app_grab("--resize-on-touch")
         state = self.vela.wait_for(lambda s: s.window(window)["w"] == w + 60, what="60 wider")

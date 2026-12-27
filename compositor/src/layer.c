@@ -394,6 +394,7 @@ void vela_layers_close_output(struct vela_server *server, struct vela_output *ou
     struct vela_layer_surface *layer, *next;
     wl_list_for_each_safe (layer, next, &server->layer_surfaces, link) {
         if (layer->wlr->output == output->wlr) {
+            vela_focus_modal_hold(server, layer);
             layer->wlr->output = NULL;
             wlr_layer_surface_v1_destroy(layer->wlr);
         }

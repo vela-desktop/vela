@@ -8,6 +8,7 @@ import json
 import unittest
 
 from test_update import UpdateFixture
+from updater_fixture import CPU_V2, set_cpu
 
 
 UBUNTU_STUB = r'''#!/usr/bin/env python3
@@ -269,6 +270,15 @@ class UbuntuUpdates(UbuntuFixture):
         configure = [c for c in self.calls("cmake") if c["args"][:1] != ["--build"]]
         self.assertEqual(len(configure), 1)
         self.assertIn("-DVELA_CPU_TARGET=znver5", configure[0]["args"])
+
+    def test_old_cpu_target_reaches_cmake(self):
+        set_cpu(self.cpuinfo, CPU_V2)
+        self.env["VELA_CPU_TARGET"] = "x86-64-v2"
+        result = self.run_update("--build")
+        configure = [c for c in self.calls("cmake") if c["args"][:1] != ["--build"]]
+        self.assertEqual(len(configure), 1)
+        self.assertIn("-DVELA_CPU_TARGET=x86-64-v2", configure[0]["args"])
+        self.assertIn("WARNING: this CPU's architecture is old", result.stdout)
 
     def test_invalid_cpu_target_is_rejected(self):
         for bad in ("-native", "x86-64-v3;true"):

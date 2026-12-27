@@ -15,10 +15,9 @@ ctest --test-dir build --output-on-failure
 CTest includes both CPU-only and GPU-dependent suites.
 The `gpu` label groups `functional`, `sharpness` and `sharpness-cpu`; the latter
 uses CPU fence synchronization while rendering still requires a GPU.
-The separate `rhi` label covers Qt Quick's OpenGL glyph rendering, which is
-verified with Mesa software OpenGL under Xvfb in hosted CI, not the real-GPU
-compositor suites. It is the path of Files, Settings and the polkit prompt;
-the shell renders with Vulkan, which this test does not cover yet.
+The separate `rhi` label covers Qt Quick's Vulkan glyph shaders. Hosted CI
+uses Mesa's lavapipe CPU driver. Run the GPU suites separately to verify
+Vulkan presentation and integration with Vela on hardware.
 
 ```sh
 ctest --test-dir build -LE 'gpu|rhi' --output-on-failure # GPU/RHI-independent suites
@@ -40,6 +39,8 @@ the dependency to this target. Use the full build when collecting coverage.
 
 | Suite | What it covers | GPU required |
 |---|---|---:|
+| **Lock screen** (`lock-keyboard`, `lock-services`, `lock-security`, `lock-wallpaper-blur`, `lock-drawing`) | XKB and Compose, local panel actions, async picture delivery, private UPower and sleep signals, simulated authentication outcomes, contrast and partial repaint equivalence. `settings-preferences` checks the preview and persistence. | No |
+| **Lock interaction** (`functional-lock-screen`) | Real locker in a private headless session. Checks password editing, dead keys, pointer input, panel and clock, output changes, restart and media commands with a fake shell. Simulates a recovery launch on two outputs without suspending the machine. Never submit to PAM in this suite. | Yes |
 | **Benchmark coordinator** (`benchmark-core`, Python 3.13+ via CTest) | Campaign validation, repetition/order policy, evidence integrity, offline reports, simulated account/profile/session lifecycle and recovery, owned launcher migration, input/presentation/capture validation, hardware identity/read-back, fault ownership, acceptance controls and calibration checkpoint/resume/export integrity. Optional static unit validation uses `systemd-analyze`; none of these tests creates real accounts or proves PAM/logind/VT correctness. See the [implementation guide](../benchmarks/README.md). | No |
 | **Benchmark probe CLI** (`benchmark-probe-cli`, optional `benchmark-input-cli`) | Invalid options, unavailable displays, a stalled-server startup deadline and Linux uinput instrument protocol validation. | No |
 | **Benchmark Plasma preflight** (`benchmark-plasma-integration`, when KWin and the native adapter are available) | A real private virtual KWin and D-Bus: missing `WAYLAND_DISPLAY`, socket PID/UID matching, rejection of foreign/ambiguous listeners, Python preflight and KScreen output query. NSS and the user-manager boundary are fixtures; physical greeter/VT/hardware qualification remains separate. | Yes |
@@ -440,18 +441,17 @@ too.
 ```sh
 ctest --test-dir build -R '^text-rendering-rhi$' --output-on-failure
 ctest --test-dir build -R '^functional-settings-text$' --output-on-failure
-build/common/vela-text-rendering-test --capture-dir /tmp/vela-text-frames
+xvfb-run -a env QT_QPA_PLATFORM=xcb build/common/vela-text-rendering-test --capture-dir /tmp/vela-text-frames
 ```
 
-The RHI readback test requires Qt >= 6.6; Vela production still supports Qt
-6.5. CMake omits only this test on older Qt versions.
+The RHI readback test uses Qt 6.6 or newer. The desktop build requires
+Qt 6.7 for LinguistTools. Install Xvfb, xvfb-run and xauth for this test.
 
-`text-rendering-rhi` runs the explicitly initialized production text policy
-through the OpenGL RHI glyph shaders using `QQuickRenderControl`, an explicit
-render target and synchronous readback. It does not use Qt Quick's software
-painter, which cannot reproduce the native glyph shader's snapping. Mesa software
-OpenGL is supported; if an OpenGL RHI context cannot be initialized, the test
-returns 77 (skipped).
+`text-rendering-rhi` runs the production text policy through the Vulkan
+RHI glyph shaders using `QQuickRenderControl`, an explicit render target
+and synchronous readback. A private Xvfb supplies a platform plugin that
+can create a Vulkan instance. No window is shown. Without the test display
+or a Vulkan implementation the test reports a skip (77).
 
 At 100%, 125%, 150%, 175% and 200%, for 12, 14 and 18 px text, it
 checks neutral white coverage with transparent alpha/premultiplication,
@@ -490,7 +490,7 @@ Start tile with both mouse buttons, checks that its text metrics and renderer
 stay constant, and verifies activation versus context-menu signals. Both suites
 use private configuration and cache directories.
 
-The Arch build job runs the RHI test under Xvfb with Mesa software OpenGL and
+The Arch build job runs the RHI test under Xvfb with Mesa lavapipe and
 DejaVu fonts, and uploads frames and a comparison report as `text-rendering-frames`.
 It invokes the binary directly, so a missing context (exit 77) fails CI rather
 than silently skipping. It is still required in hosted CI but no longer
@@ -501,12 +501,12 @@ To separate the renderer decision from the antialiasing decision, capture all
 three policies in fresh processes with the same scene and font:
 
 ```sh
-python3 scripts/compare-text-rendering.py build/common/vela-text-rendering-test \
+xvfb-run -a env QT_QPA_PLATFORM=xcb python3 scripts/compare-text-rendering.py build/common/vela-text-rendering-test \
     --output build/text-rendering-comparison --font-family 'Noto Sans'
 ```
 
 Use the font configured in the Vela session; omit `--font-family` to use Qt's
-default font. Each run logs its resolved font, Qt version and OpenGL device.
+default font. Each run logs its resolved font, Qt version and Vulkan device.
 Without `--output`, the script creates a unique private temporary directory,
 keeps the report after exit, and prints its path.
 Open `build/text-rendering-comparison/index.html` for side-by-side native, Qt with
@@ -516,8 +516,7 @@ propagates capture failures and unavailable graphics instead of reporting a
 successful comparison.
 Before reusing an output directory, the script removes only its expected PNG
 frames so old captures cannot hide missing new frames; unrelated files remain.
-On CPU-only systems run under `xvfb-run -a` with
-`LIBGL_ALWAYS_SOFTWARE=1`. The default Qt AA may already be grayscale on OpenGL ES.
+On CPU-only systems install Mesa's Vulkan software driver (`vulkan-swrast` on Arch).
 For a one-to-one pixel comparison, view at 100% browser zoom on a 100%-scale
 output, or inspect the original PNGs with a viewer that maps image pixels to
 physical pixels. The report supports visual review; it does not replace the

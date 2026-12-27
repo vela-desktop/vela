@@ -745,7 +745,7 @@ static bool gestures_allowed(struct vela_server *server)
 {
     return !server->locked && !server->seat->drag && !server->input->swipe.ours
         && server->cursor_mode == VELA_CURSOR_PASSTHROUGH && !server->interaction->grab_button
-        && !wlr_seat_touch_has_grab(server->seat) && !vela_focus_modal_layer(server)
+        && !wlr_seat_touch_has_grab(server->seat) && !vela_focus_is_modal(server)
         && !vela_views_system_prompt(server);
 }
 
@@ -1341,7 +1341,7 @@ bool vela_touch_begin_app_grab(struct vela_server *server, struct vela_view *vie
     struct vela_touch *touch = server->input->touch;
     struct wlr_touch_point *point = vela_touch_grab_point(view, client, serial);
     if (!point || !touch || server->locked || server->cursor_mode != VELA_CURSOR_PASSTHROUGH || !view->mapped
-        || view->minimized || !vela_view_on_current_workspace(view) || vela_focus_modal_layer(server)
+        || view->minimized || !vela_view_on_current_workspace(view) || vela_focus_is_modal(server)
         || (vela_views_system_prompt(server) && !vela_view_is_system_prompt(view))) {
         return false;
     }

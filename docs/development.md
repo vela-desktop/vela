@@ -151,7 +151,7 @@ To set an option when configuring a build, use `-DNAME=VALUE` (for example,
 | `VELA_BUILD_REPORT` | `ON` | Install the standalone diagnostic reporter; requires Python 3.13 or newer. |
 | `VELA_REPORT_GUI` | Same as `VELA_BUILD_SHELL` | Build the ordinary Qt Widgets reporting window, also usable in other desktops. |
 | `VELA_WLROOTS` | `wlroots-0.20` | pkg-config name used for wlroots. Only wlroots 0.20 is supported. |
-| `VELA_CPU_TARGET` | `x86-64-v3` | x86-64 ISA/codegen baseline; optional local override such as `native` or `znver5` for single-machine builds. The installed `vela-session` performs a v3 CPU preflight before launching the compositor. |
+| `VELA_CPU_TARGET` | `x86-64-v3` | x86-64 ISA/codegen baseline; optional local override such as `native` or `znver5` for single-machine builds. `x86-64-v2` and `x86-64` build for [older CPUs](hardware.md#older-cpus), which are not supported. The installed `vela-session` checks the CPU for the level of the build before launching the compositor. |
 
 For example:
 
@@ -328,7 +328,7 @@ The tools under `build/tools/` are small clients intended for development and fu
 | `vela-screen-record` | Record an output or region frame by frame, each with its presentation time, until SIGINT (`frames.raw` and `frames.txt` in a directory; `VELA_SCREEN_RECORD_DOWNSCALE=2` for full outputs at high refresh rates). |
 | `vela-share` | Capture like the apps that share the screen, for [screen sharing](screen-sharing.md): `ext-output [N]` and `ext-window ID` hold an ext-image-copy-capture session frame after frame (like the portal), `screencopy [N]` asks for wlr-screencopy frames one after the other (like wf-recorder), `screencopy-once` takes one frame of every output (like grim). Runs until stdin closes, or SIGTERM after `--forever`; the lines `window` and `close` on stdin open and close a window of its own (app id `org.vela.Share`). |
 | `vela-pattern` | Produce deterministic visual test content (`--decorated` asks for Vela's title bar, `--popup X,Y` opens a 200×150 magenta menu anchored at that point of the window; `--transient-sizes FIFO` resizes its dialog by itself). |
-| `vela-panel` | Fake shell pieces on wlr-layer-shell: `wallpaper`, `taskbar [--blur]` with a reserved area and background blur, and `menu [--no-keyboard \| --modal] [--wait]`, a panel like Start, a tooltip or a password prompt. |
+| `vela-panel` | Fake shell pieces on wlr-layer-shell: `wallpaper`, `taskbar [--blur]` with a reserved area and background blur, and `menu [--no-keyboard \| --modal \| --overlay] [--wait] [--sink]`, a panel like Start, a tooltip, a password prompt or a question over it. |
 | `vela-x11` | An X11 app (through Xwayland) for the X11 tests: an orange 300×200 window with class `vela.x11` that draws only on Expose, like most apps; `--menu X,Y` adds an override-redirect menu; `--wine-backdrop` adds Wine's black fullscreen backdrop (override-redirect, then managed with fullscreen, skip-taskbar and below). |
 | `vela-notifier` | An app that sends a notification for each line on stdin and raises its window when it is clicked, with the activation token it got, like Chromium and libnotify's apps; `QT_QPA_PLATFORM` chooses Wayland or X11. It prints what it hears on the bus. |
 | `vela-x11-present` | An X11 window that shows its frames with Present, like games: an orange pixmap until Xwayland flips it, then, after a line on stdin, a green one with an empty update region. |
@@ -548,6 +548,22 @@ intermediate non-popup Wine styles. Non-Wine windows, other style changes,
 and unknown initial styles are left alone. Property replies are polled
 asynchronously to avoid blocking the compositor's event loop.
 
+On the 0.3 branch Vela saves how much of an X11 frame was title bar.
+Wine can drop the title before entering fullscreen and request it again
+before leaving. Reusing the outer frame would then take another 32 logical
+units from the client on every cycle. Vela restores the client rectangle
+with the current title above it. It keeps fractional sizes even on the
+first exit from fullscreen, so 507 native pixels at 125% remain 507.
+
+Proton can wait for Motif title changes before requesting a fullscreen
+exit, then for a fresh `_NET_WM_STATE` notification before sending the
+windowed size. After the title returns, Vela gives the explicit request
+one property polling interval (5 ms) before applying the style fallback.
+An earlier configure can cause Wine to adopt the old size. If the style
+already changed the mode, Vela acknowledges a matching Wine fullscreen
+request without replaying the transition. The X11 tests check repeated
+switches both with and without a new client size request.
+
 The X11 geometry must agree with Vela's scene: when transitioning into
 fullscreen, maximizing, or restoring, Vela now places the scene node *before*
 calling `vela_view_configure_size` so the X11 configure request contains the
@@ -563,6 +579,40 @@ documented Windows style flags, not game names or opaque pixel inspection.
 The isolated `test_x11.py` tests exercise both transitions, fullscreen
 at initial map, popup windows that must stay windowed, deleted style
 properties and unrelated style changes.
+
+### A game disappears on leaving fullscreen
+
+On the 0.3 branch Vela also handles a Wine window that disappears from
+the window list altogether. A Win32 client reproduced this on 0.2.1
+and on main with a 1080p monitor above a 1440p monitor at 125%. Adding
+the lower monitor's X11 origin of 1350 to a saved Y of 1838 put the
+window at 3188, below the root's 2790 pixels. Wine withdrew the X11
+window. Moving it alone left it withdrawn.
+
+Vela watches only a focused, visible Wine fullscreen popup during the
+exit. It accepts changes during the first 250 ms after withdrawal.
+It requires a move completely outside every X11 output and a transition
+to a captioned window. Proton can leave the popup style unchanged until
+the next map. In that case the Motif hints must have changed from no
+title to a requested title.
+
+An intermediate position on screen leaves the rest of the 250 ms
+available for another move without querying the client.
+Once the window is off screen, the XWM immediately requests visibility
+and map state. It normally waits 12 ms for related changes before checking
+the replies, but polls after 1 ms near the cutoff. Reads get up to 20 ms
+past the cutoff to finish. A newer change invalidates both replies and
+cannot extend the deadline. The XWM makes one attempt to center and map
+the window on its previous output.
+
+Changing focus or desktops, minimizing, or a client map cancels a
+pending rescue. A desktop switch counts even if the user switches back
+and a pinned window keeps focus throughout. If the map has already gone
+out, a late surface can return in the background without taking focus. The
+[X11 tests](../tests/functional/test_x11.py) vary the order of the
+style, title and geometry changes and check the rendered pixels, keyboard
+focus and repeated fullscreen switches. They also leave hidden, minimized
+and partially visible windows alone.
 
 ### Wine/Proton fullscreen backdrop
 
@@ -793,6 +843,34 @@ Every control and piece takes the theme's `controls-variant`: under `expressive`
 A control goes into `Vela.Controls` only when two programs use it; otherwise it stays with its program, built on Templates and `Fill`: Files' `ToolButton`, the shell's `CheckBox` and `MenuTextBox` (a `TextBox` with the right-click menu of `TextMenu`), Settings' `RadioButton` and `Flyout`. Every shell panel is a `PanelMotion` holding its `Shadow` and its panel, in a window that leaves the shadow's `reach` around it; the shell's `ShadowRoom` makes a press in that room a press outside. A state color (hover, press, checked, selected) belongs to a `Fill`, and every duration is a `Theme` token: `scripts/check-qml-motion.py` (ctest `qml-motion`) fails on what doesn't, and a line that differs on purpose says why with a `// motion:` comment. A recycled delegate (`reuseItems`) sets its `Fill`'s `animated` to false when pooled and back to true when reused. The pieces are tested with Qt Quick Test (`common/tests`, ctest `controls` and `controls-no-effects`); the programs' own controls with the same runner (`shell/tests`, `settings/tests`) and Files' views with their own (`explorer/tests`, ctest `files-views`). Each suite's `tests/expressive/` folder holds the expressive look's tests, run under an expressive test theme by the `*-expressive` entries ([testing](testing.md)).
 
 ## Debugging rendering
+
+The shell, Files, Settings and the polkit prompt call
+`vela::rendering::selectVulkan()` after creating the application and before
+constructing a window. On scene graph initialization `requireVulkan()` checks
+the actual renderer on the render thread. Look for
+`vela-files: Qt Quick renders with Vulkan` in the client log. The choice is
+local to the process. A desktop style, a Qt environment override or a different
+default on another desktop must never silently select software rendering. The
+Qt Quick unit tests run in separate offscreen processes. The lock screen and
+the problem reporter draw on the CPU.
+
+`selectVulkan()` also asks for a swap interval of 0, which Qt turns into mailbox
+presentation. A covered surface, or one on a dark output, gets no frame
+callbacks, and a FIFO present waits for one: with the screens off, a change in
+the open folder stopped a maximized Files until they were back, and unplugging
+a monitor while its veil faded in stopped the prompt for good. Rendering still follows the display. On an RX 9070 XT (Mesa 26.3.3)
+scrolling Files kept 60, 144 and 240 frames per second; frames later than one
+and a half periods went from none to 1.0% at 144 Hz and 1.5% at 240 Hz.
+
+Every program is linked with `--as-needed`, because Qt's CMake targets put
+OpenGL on the link line of whatever uses them. The `*-qt-imports` tests fail if
+one of Vela's Qt programs needs an OpenGL library directly. Qt can still load
+one for itself, so its presence in `ldd` doesn't identify the renderer: the log
+line above does.
+
+Files and Settings also call `vela::controls::recoverAfterReconnect()` before
+showing their window, to survive a
+[compositor restart](vulkan-device-loss.md#qt-quick-windows-across-a-restart).
 
 `SIGUSR1` forces a full redraw for damage-tracking diagnostics. The real
 compositor is named `vela-compositor`; its session supervisor is named

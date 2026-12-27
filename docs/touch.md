@@ -4,10 +4,10 @@ How Vela takes input from touchscreens and pens, what reaches the apps and
 how the desktop works without a mouse. [§11](#11-steps) tracks the work
 from basic touch input to pen pressure and tablet mode.
 
-> **Status** for Vela 0.3.0, checked on 26 December 2026. Step 1 is in
-> [#94](https://github.com/vela-desktop/vela/pull/94), based on `669e380f`.
-> Step 2 builds on `2d5e65c9` from that branch. It adds gestures, shell and
-> Files interactions and the two Settings pages.
+> **Status** for Vela 0.3.0, checked on 27 December 2026.
+> [#94](https://github.com/vela-desktop/vela/pull/94) includes steps 1 and 2.
+> [#497](https://github.com/vela-desktop/vela/pull/497) added gestures,
+> shell and Files interactions and the two Settings pages to that branch.
 >
 > **Remaining work** includes checking both steps on physical devices (§10),
 > measuring latency and tuning the thresholds. Step 3 is still planned.
@@ -97,9 +97,7 @@ resize band than the mouse (§5.5).
   soon as the seat has touch. What depends on hover (tooltips, taskbar
   previews, hover states) will not.
 - **The lock screen (`vela-lock`) has its own Wayland connection** and draws
-  with QPainter: it does not get Qt's touch handling. It will receive the
-  emulated pointer (§5.3), which is enough to tap; typing needs a keyboard,
-  physical or on screen (§8).
+  with QPainter. It handles touches directly (§5.9).
 - **wlroots already applies rotation.** When an input device is mapped to an
   output (`wlr_cursor_map_input_to_output`), wlroots 0.20 applies the output's
   transform to touch and tablet coordinates (`apply_output_transform` in its
@@ -520,11 +518,11 @@ targets and spacing.
 
 ### 5.9 The lock screen
 
-`vela-lock` does not listen to `wl_touch`, so it receives the emulated pointer
-(§5.3): a tap shows the user and the password, as a click does. Typing the
-password with touch only needs the on-screen keyboard (§8). Touches already
-down when the screen locks end there (invariant 4), and there is no press and
-hold on the lock (§5.6).
+`vela-lock` listens to `wl_touch`. Tapping the clock or password field opens
+its [built-in keyboard](keyboard.md). A key activates on release. Dragging
+away or cancelling the touch leaves the field unchanged. Lockers without
+`wl_touch` receive an immediate pointer press (§5.3). Locking cancels any
+contacts already down (invariant 4) and disables press and hold (§5.6).
 
 ### 5.10 Settings
 
@@ -637,8 +635,8 @@ The on-screen keyboard has its own design
   edge action (§5.10).
 - **Tapping it changes nothing else.** A touch on the keyboard neither moves
   the focus nor closes the shell's panels or the app's menus.
-- **It works on the lock screen.** `vela-lock` implements `text-input-v3` on
-  its own connection, and only Vela's keyboard is shown above the lock.
+- **The lock screen has its own keyboard.** In 0.3 `vela-lock` handles
+  touch input locally (§5.9), independently of the desktop keyboard.
 - **In tablet mode** it appears for every text field (§7).
 
 The first requirement needs both pieces: it lands with whichever of touch and

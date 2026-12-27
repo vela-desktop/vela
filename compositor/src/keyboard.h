@@ -40,11 +40,17 @@ struct vela_keyboard {
     // A virtual keyboard's own Caps Lock, last seen: when it changes, the
     // Caps Lock display shows it (§8.3).
     bool virtual_caps;
-    // A shortcut held down that repeats (the volume keys): the app doesn't get
+    // A shortcut held down that repeats (volume and brightness): the app doesn't get
     // the key, so it can't repeat it. With the keyboard's delay and rate.
     struct wl_event_source *repeat;
     uint32_t repeat_keycode; // 0: nothing repeating
     struct vela_press repeat_press; // the key as it was pressed
+
+    // The keyboard and repeat_keycode identify the physical key. Never look
+    // up the pointer again for this press, even if its output disappears.
+    uint64_t brightness_press;
+    uint64_t brightness_instance;
+    int brightness_direction;
 
     struct wl_listener modifiers;
     struct wl_listener key;

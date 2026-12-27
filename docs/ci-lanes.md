@@ -307,9 +307,9 @@ What the failures were, and what removed them:
   `TIMEOUT` at configure time.
 - **Other projects' code.** `scripts/valgrind.supp` suppresses what is not
   a defect, each entry with its reason: Qt's vector loads and its `waitid`
-  probe, libglvnd's and librsvg's blocks, and the TLS of threads that are
-  alive at exit or absent in a forked child. It never names a frame of
-  Vela's code.
+  probe, libglvnd's and librsvg's blocks, the TLS of threads that are
+  alive at exit or absent in a forked child, and the search scopes glibc's
+  loader still has queued at exit. It never names a frame of Vela's code.
 - **Waits.** `tst_controls.qml` read the expressive check box's fill
   while it still faded out from the test before; it now waits for the
   fade, as it already did for the other colours. `bluetooth-daemon` read

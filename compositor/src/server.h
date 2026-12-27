@@ -42,6 +42,7 @@ struct vela_client_policy;
 struct vela_scene;
 struct vela_tree;
 struct vela_view;
+struct vela_wine_recovery;
 struct vela_vulkan;
 struct vela_workspaces;
 struct vela_x11_root;
@@ -154,6 +155,8 @@ struct vela_server {
     struct vela_input *input; // devices, keyboards, gestures (input.h)
     struct vela_a11y *a11y; // night light, filters, magnifier, sticky keys (a11y.h)
     struct vela_lock *lock; // screen lock and inactivity (lock.h)
+    struct vela_power *power;
+    struct vela_sleep *sleep;
     // Locked (ext-session-lock-v1): only the lock program shows.
     bool locked;
 
@@ -225,6 +228,7 @@ struct vela_server {
     // the state an app sets before mapping (xwayland.c)
     uint32_t xwayland_state_atoms[4];
     struct wl_event_source *xwayland_property_timer; // non-blocking property reply polling
+    struct vela_wine_recovery *wine_recovery; // a foreground game withdrawn during fullscreen exit
     // Paces the X11 windows that no output paces, while they ask for frames
     // (xwayland.c); armed: a tick is due.
     struct wl_event_source *xwayland_hidden_timer;
@@ -250,6 +254,15 @@ struct vela_server {
     // it returns to when the one above closes.
     struct vela_layer_surface *focused_layer;
     struct vela_layer_surface *previous_layer;
+    // The last overlay, not modal, that asked for the keyboard while nobody
+    // could have it (modal_hold): it gets it before previous_layer, which stays.
+    struct vela_layer_surface *deferred_layer;
+    // The client whose modal dialog went with its output (focus.h,
+    // vela_focus_modal_hold). NULL: none.
+    struct wl_client *modal_hold;
+    struct wl_listener modal_hold_gone;
+    struct wl_event_source *modal_hold_timer;
+    bool modal_hold_due; // the limit passed: only the grace is left
     // Super tap: show the taskbar before Qt finishes mapping Start. A bounded
     // timer restores fullscreen if no panel ever arrives.
     bool start_preview;
@@ -272,6 +285,8 @@ struct vela_server {
     struct wlr_output_manager_v1 *output_manager;
     struct vela_output_previews *output_previews;
     struct wl_event_source *output_rearrange;
+    struct wl_event_source *output_fallback;
+    int output_fallback_attempts;
     struct wl_listener output_manager_apply;
     struct wl_listener output_manager_test;
     struct wl_listener new_output;

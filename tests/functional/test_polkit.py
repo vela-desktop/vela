@@ -25,6 +25,7 @@ import time
 import unittest
 
 from harness import BUILD, TIME_SCALE, PrivateBus, Session, TimeoutError, stop_process_group, tool
+from test_session import child_compositor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROMPT = os.path.join(BUILD, "polkit", "vela-polkit-prompt")
@@ -55,10 +56,10 @@ def no_prompt(state):
 class Prompt:
     """vela-polkit-prompt, with the test in the agent's place."""
 
-    def __init__(self, vela):
+    def __init__(self, vela, **environment):
         self.vela = vela
         # Its errors in Vela's log, which a failing test prints.
-        self.process = subprocess.Popen([PROMPT], env=vela.client_env, stdin=subprocess.PIPE,
+        self.process = subprocess.Popen([PROMPT], env=dict(vela.client_env, **environment), stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=vela.log)
         vela.clients.append(self.process)
         self.pending = b""
@@ -139,6 +140,14 @@ class PromptTests(unittest.TestCase):
         prompt.send("done")
         self.assertEqual(prompt.wait_exit(), 0)
         self.vela.wait_for(no_prompt, what="the prompt gone")
+
+    def test_prompt_uses_vulkan_whatever_the_qt_default(self):
+        prompt = Prompt(self.vela, QT_FORCE_STDERR_LOGGING="1", QSG_RHI_BACKEND="opengl",
+                        QT_QUICK_BACKEND="software")
+        prompt.show()
+        self.vela.wait_for_log("vela-polkit-prompt: Qt Quick renders with Vulkan")
+        prompt.send("cancel")
+        self.assertEqual(prompt.wait_exit(), 0)
 
     def test_wrong_answer_then_retry(self):
         prompt = Prompt(self.vela)
@@ -353,6 +362,431 @@ class PromptKeyboardReplugged(unittest.TestCase):
                            what="the Caps Lock warning gone with the next keyboard")
 
 
+class PromptLosesItsOutput(unittest.TestCase):
+    """The monitor with the dialog goes: the request is still open, so the
+    same dialog comes back where there is an output, with what was typed."""
+
+    def setUp(self):
+        self.bus = PrivateBus()
+        self.vela = Session(env={"DBUS_SESSION_BUS_ADDRESS": self.bus.start()})
+        self.addCleanup(self.bus.stop)
+        self.vela.start()
+        self.addCleanup(self.vela.stop)
+        # One keyboard throughout, as in PromptTests.
+        self.vela.input = self.enterContext(self.vela.input_session())
+
+    def outputs(self, count):
+        state = self.vela.wait_for(lambda s: len(s["outputs"]) == count, what=f"{count} outputs")
+        return {output["name"] for output in state["outputs"]}
+
+    def type_half(self, prompt):
+        """Show the dialog, type half of the password, return its output."""
+        dialog = layer(prompt.show(), "vela-polkit")["output"]
+        self.vela.input("sleep", KEYMAP_PAUSE, "type", PASSWORD[:4], "sleep", "80")
+        return dialog
+
+    def finish(self, prompt):
+        type_and_enter(self.vela, PASSWORD[4:])
+        self.assertEqual(prompt.read_line(), "response " + PASSWORD)
+        prompt.send("done")
+        self.assertEqual(prompt.wait_exit(), 0)
+        self.vela.wait_for(no_prompt, what="dialog and veils gone")
+
+    def test_the_dialog_moves_to_the_output_left(self):
+        self.vela.command("test-output add 1920x1080")
+        names = self.outputs(2)
+        prompt = Prompt(self.vela)
+        first = self.type_half(prompt)
+        self.vela.command(f"test-output remove {first}")
+        self.outputs(1)
+        state = self.vela.wait_for(dialog_shown, what="the dialog on the other output")
+        self.assertEqual({layer(state, "vela-polkit")["output"]}, names - {first})
+        self.vela.wait_for(lambda s: layer(s, "vela-polkit-veil") is None, what="no veil under the dialog")
+        # A new output gets its veil, as before.
+        self.vela.command("test-output add 1920x1080")
+        self.outputs(2)
+        self.vela.wait_for(lambda s: layer(s, "vela-polkit-veil") is not None, what="a veil on the new output")
+        self.finish(prompt)
+
+    # Turned off in Settings, or by closing a laptop's lid with a monitor
+    # connected. The pointer is on the output that goes: the compositor must
+    # not put the dialog back there, whichever of the two it is.
+    def leave_disabled(self, name):
+        self.vela.command("test-output add 1920x1080")
+        names = self.outputs(2)
+        output = next(o for o in self.vela.state()["outputs"] if o["name"] == name)
+        self.vela.input("move", output["x"] + 100, output["y"] + 100, "sleep", "80")
+        prompt = Prompt(self.vela)
+        self.assertEqual(self.type_half(prompt), name)
+        self.vela.randr("--output", name, "--off")
+        self.vela.wait_for(lambda s: dialog_shown(s) and {layer(s, "vela-polkit")["output"]} == names - {name},
+                           what="the dialog on the output still on")
+        self.finish(prompt)
+
+    def test_the_dialog_leaves_the_first_output_when_disabled(self):
+        self.leave_disabled("HEADLESS-1")
+
+    def test_the_dialog_leaves_the_second_output_when_disabled(self):
+        self.leave_disabled("HEADLESS-2")
+
+    def test_the_dialog_waits_for_an_output(self):
+        prompt = Prompt(self.vela)
+        self.vela.command(f"test-output remove {self.type_half(prompt)}")
+        self.outputs(0)
+        prompt.assert_silent()
+        self.assertIsNone(prompt.process.poll())
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(dialog_shown, what="the dialog on the new output")
+        self.finish(prompt)
+
+    def test_the_dialog_survives_its_output_dropping_for_a_moment(self):
+        # The prompt hears of both changes at once, and Qt puts the dialog back
+        # where it was: the veil just created or removed on the other output is
+        # replaced. The new one must not take the old one's surface. How the
+        # events are split varies, so more than once.
+        self.vela.command("test-output add 1920x1080")
+        for _ in range(8):
+            state = self.vela.wait_for(lambda s: len(s["outputs"]) == 2 and no_prompt(s), what="two outputs")
+            second = max(state["outputs"], key=lambda output: output["x"])
+            self.vela.input("move", second["x"] + 100, second["y"] + 100, "sleep", "20")
+            prompt = Prompt(self.vela)
+            self.assertEqual(layer(prompt.show(), "vela-polkit")["output"], second["name"])
+            prompt.process.send_signal(signal.SIGSTOP)
+            try:
+                self.vela.command(f"test-output remove {second['name']}")
+                self.outputs(1)
+                self.vela.command("test-output add 1920x1080")
+                self.outputs(2)
+                time.sleep(0.05)
+            finally:
+                prompt.process.send_signal(signal.SIGCONT)
+            self.vela.wait_for(lambda s: dialog_shown(s) and layer(s, "vela-polkit-veil")
+                               and layer(s, "vela-polkit-veil")["output"] != layer(s, "vela-polkit")["output"],
+                               what="the dialog, and a veil on the other output")
+            prompt.send("done")
+            self.assertEqual(prompt.wait_exit(), 0)
+
+    def test_a_withdrawn_request_ends_without_outputs(self):
+        prompt = Prompt(self.vela)
+        self.vela.command(f"test-output remove {layer(prompt.show(), 'vela-polkit')['output']}")
+        self.outputs(0)
+        prompt.send("cancel")
+        self.assertEqual(prompt.wait_exit(), 0)
+
+
+class KeyboardWithoutTheDialog(unittest.TestCase):
+    """While the dialog changes output the keyboard goes to nobody: what the
+    user is typing is a password. SIGSTOP keeps the prompt from showing it
+    again, and the wait as long as the test needs."""
+
+    def setUp(self):
+        self.bus = PrivateBus()
+        self.vela = Session(env={"DBUS_SESSION_BUS_ADDRESS": self.bus.start()})
+        self.addCleanup(self.bus.stop)
+        self.vela.start()
+        self.addCleanup(self.vela.stop)
+        self.vela.input = self.enterContext(self.vela.input_session())
+        self.app_log = self.vela.next_client_log()
+        self.window = self.vela.open_window(command=[tool("vela-pattern"), "--log-keys", "400", "300"])
+        self.vela.wait_for(lambda s: s["focused"] == self.window, what="the window with the keyboard")
+        self.prompt = Prompt(self.vela)
+        self.addCleanup(self.resume)
+
+    def resume(self):
+        if self.prompt.process.poll() is None:
+            self.prompt.process.send_signal(signal.SIGCONT)
+
+    def keys(self):
+        with open(self.app_log, encoding="utf-8", errors="replace") as log_file:
+            return re.findall(r"key \d+ 1$", log_file.read(), re.M)
+
+    def lose_the_dialog(self, spare):
+        if spare:
+            self.vela.command("test-output add 1920x1080")
+            self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
+        output = layer(self.prompt.show(), "vela-polkit")["output"]
+        self.vela.input("sleep", KEYMAP_PAUSE, "type", PASSWORD[:4], "sleep", "80")
+        self.prompt.process.send_signal(signal.SIGSTOP)
+        self.vela.command(f"test-output remove {output}")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == (1 if spare else 0) and layer(s, "vela-polkit") is None,
+                           what="the dialog gone with its output")
+
+    def answer(self):
+        """The dialog is back, with the four letters typed before."""
+        self.vela.wait_for(dialog_shown, what="the dialog back")
+        type_and_enter(self.vela, PASSWORD[4:])
+        self.assertEqual(self.prompt.read_line(), "response " + PASSWORD)
+        self.assertEqual(self.keys(), [])
+        self.prompt.send("done")
+        self.assertEqual(self.prompt.wait_exit(), 0)
+        # Only now is it the window's again, with the shortcuts.
+        self.vela.wait_for(lambda s: s["focused"] == self.window, what="the window with the keyboard again")
+        self.vela.input("type", "x", "sleep", "80")
+        self.assertEqual(len(self.keys()), 1)
+
+    def renew(self):
+        """The compositor waits 2 seconds, however slow the host is: another
+        output starts them again."""
+        count = len(self.vela.state()["outputs"])
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == count + 1, what="another output")
+
+    # Each step within the compositor's 2 seconds, so one thing at a time.
+    def test_no_window_gets_keys_while_the_dialog_moves(self):
+        self.lose_the_dialog(spare=True)
+        self.vela.input("type", "secret", "sleep", "40")
+        self.assertIsNone(self.vela.state()["focused"])
+        self.resume()
+        self.answer()
+
+    def test_a_new_or_clicked_window_gets_no_keys(self):
+        self.lose_the_dialog(spare=True)
+        x, y = (self.vela.state().window(self.window)[axis] for axis in "xy")
+        self.vela.input("move", x + 20, y + 100, "click", "sleep", "20", "type", "secret", "sleep", "40")
+        self.assertIsNone(self.vela.state()["focused"])
+        self.renew()
+        other_log = self.vela.next_client_log()
+        # Not open_window(), which waits for the end of the animation too.
+        with open(other_log, "w") as log_file:
+            self.vela.clients.append(subprocess.Popen([tool("vela-pattern"), "--log-keys", "300", "200"],
+                                                      env=self.vela.client_env, stdout=log_file,
+                                                      stderr=subprocess.STDOUT))
+        state = self.vela.wait_for(lambda s: len(s.windows) == 2, what="the new window")
+        other = next(window["id"] for window in state.windows if window["id"] != self.window)
+        self.renew()
+        self.vela.input("type", "secret", "sleep", "40")
+        self.assertIsNone(self.vela.state()["focused"])
+        self.resume()
+        self.vela.wait_for(dialog_shown, what="the dialog back")
+        with open(other_log, encoding="utf-8", errors="replace") as log_file:
+            self.assertNotRegex(log_file.read(), r"key \d+ 1")
+        self.vela.close_window(other)
+        self.answer()
+
+    def test_shortcuts_stay_off_while_the_dialog_moves(self):
+        desktops = self.vela.state()["workspaces"]
+        self.lose_the_dialog(spare=True)
+        self.vela.input("key", "super+ctrl+d", "sleep", "40")
+        self.assertEqual(self.vela.state()["workspaces"], desktops)
+        self.resume()
+        self.answer()
+        # The same keys do something without the dialog.
+        self.vela.input("key", "super+ctrl+d", "sleep", "40")
+        self.vela.wait_for(lambda s: s["workspaces"] == desktops + 1, what="a new desktop")
+
+    def test_touch_shortcuts_stay_off_while_the_dialog_moves(self):
+        shell = self.vela.fake_shell()
+
+        def swipe_from_left():
+            self.vela.touch("screen", "down", 0, 0, 0.5)
+            self.vela.touch("screen", "move", 0, 0.15, 0.5)
+            self.vela.touch("screen", "up", 0)
+            shell.barrier()
+            return shell.received("task-view")
+
+        self.lose_the_dialog(spare=True)
+        self.vela.touch("add", "screen")
+        self.assertEqual(swipe_from_left(), [])
+        self.resume()
+        self.answer()
+        self.assertEqual(swipe_from_left(), ["task-view"])
+
+    def open_panel(self, name, *options):
+        panel = subprocess.Popen([tool("vela-panel"), "menu", "--namespace", name, *options],
+                                 env=self.vela.client_env, stdin=subprocess.PIPE, stderr=self.vela.log)
+        self.addCleanup(panel.stdin.close)
+        self.vela.clients.append(panel)
+        self.vela.wait_for(lambda s: layer(s, name), what=f"the panel {name}")
+        return panel
+
+    def close_panel(self, panel, name):
+        panel.kill()
+        panel.wait()
+        self.vela.wait_for(lambda s: layer(s, name) is None, what=f"no panel {name}")
+
+    def open_modal_panel(self):
+        panel = self.open_panel("vela-panel", "--modal")
+        state = self.vela.state()
+        self.assertEqual(layer(state, "vela-panel")["keyboard"], 1)
+        self.assertIsNone(state["focusedLayer"])
+        return panel
+
+    def lose_the_dialog_over_a_panel(self):
+        """The panel had the keyboard before the dialog, on the output left."""
+        self.open_panel("start")
+        self.vela.wait_for(lambda s: s["focusedLayer"] == "start", what="the panel with the keyboard")
+        self.vela.command("test-output add 1920x1080")
+        state = self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
+        second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
+        self.vela.input("move", second["x"] + 100, second["y"] + 100, "sleep", "80")
+        self.assertEqual(layer(self.prompt.show(), "vela-polkit")["output"], "HEADLESS-2")
+        self.prompt.process.send_signal(signal.SIGSTOP)
+        self.vela.command("test-output remove HEADLESS-2")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 1 and layer(s, "vela-polkit") is None,
+                           what="the dialog gone with its output")
+
+    def keyboard_after_the_dialog(self, name):
+        """The dialog comes back, is answered, and the panel gets the keyboard."""
+        self.resume()
+        self.vela.wait_for(dialog_shown, what="the dialog back")
+        self.prompt.send("done")
+        self.assertEqual(self.prompt.wait_exit(), 0)
+        self.vela.wait_for(lambda s: s["focusedLayer"] == name, what=f"the panel {name} with the keyboard")
+        self.assertEqual(self.keys(), [])
+
+    def test_another_overlay_gets_no_keys(self):
+        self.lose_the_dialog(spare=True)
+        panel = self.open_modal_panel()
+        panel.kill()
+        panel.wait()
+        self.resume()
+        self.answer()
+
+    def test_the_hold_survives_a_second_overlay_losing_its_output(self):
+        self.lose_the_dialog(spare=True)
+        panel = self.open_modal_panel()
+        output = self.vela.state().output["name"]
+        self.vela.command(f"test-output remove {output}")
+        self.vela.wait_for(lambda s: not s["outputs"], what="the last output gone")
+        panel.wait(timeout=5 * TIME_SCALE)
+        self.vela.input("type", "secret", "sleep", "40")
+        self.assertIsNone(self.vela.state()["focused"])
+        self.assertEqual(self.keys(), [])
+        self.renew()
+        self.resume()
+        self.answer()
+
+    def test_an_overlay_opened_meanwhile_gets_the_keyboard_afterwards(self):
+        self.lose_the_dialog(spare=True)
+        self.open_panel("overlay", "--overlay")
+        self.assertIsNone(self.vela.state()["focusedLayer"])
+        self.renew()
+        self.keyboard_after_the_dialog("overlay")
+
+    def test_the_overlay_waiting_does_not_pass_a_newer_one(self):
+        self.lose_the_dialog(spare=True)
+        self.open_panel("overlay", "--overlay")
+        self.renew()
+        self.resume()
+        self.vela.wait_for(dialog_shown, what="the dialog back")
+        self.open_panel("newer", "--overlay")
+        self.vela.wait_for(lambda s: s["focusedLayer"] == "newer", what="the newer overlay with the keyboard")
+        self.prompt.send("done")
+        self.assertEqual(self.prompt.wait_exit(), 0)
+        panel = self.open_panel("start")
+        self.vela.wait_for(lambda s: s["focusedLayer"] == "start", what="the panel with the keyboard")
+        self.close_panel(panel, "start")
+        self.vela.wait_for(lambda s: s["focusedLayer"] is not None, what="an overlay with the keyboard")
+        self.assertEqual(self.vela.state()["focusedLayer"], "newer")
+
+    def test_an_overlay_gets_the_keyboard_if_the_dialog_does_not_return(self):
+        self.lose_the_dialog(spare=True)
+        self.open_panel("overlay", "--overlay")
+        self.assertIsNone(self.vela.state()["focusedLayer"])
+        self.vela.wait_for(lambda s: s["focusedLayer"] == "overlay", timeout=4, what="the overlay with the keyboard")
+        # The dialog still takes it when it is back, however late.
+        self.keyboard_after_the_dialog("overlay")
+
+    def test_the_panel_before_the_dialog_gets_the_keyboard_back(self):
+        self.lose_the_dialog_over_a_panel()
+        self.keyboard_after_the_dialog("start")
+
+    def test_an_overlay_closed_meanwhile_leaves_the_keyboard_to_the_panel(self):
+        self.lose_the_dialog_over_a_panel()
+        self.renew()
+        overlay = self.open_panel("overlay", "--overlay")
+        self.assertIsNone(self.vela.state()["focusedLayer"])
+        self.close_panel(overlay, "overlay")
+        self.renew()
+        self.keyboard_after_the_dialog("start")
+
+    def test_an_overlay_gone_under_the_windows_leaves_the_keyboard_to_the_panel(self):
+        self.lose_the_dialog_over_a_panel()
+        self.renew()
+        overlay = self.open_panel("overlay", "--overlay", "--sink")
+        self.assertIsNone(self.vela.state()["focusedLayer"])
+        overlay.stdin.write(b"\n")
+        overlay.stdin.flush()
+        self.vela.wait_for(lambda s: layer(s, "overlay")["layer"] == 1, what="the overlay in the bottom layer")
+        self.renew()
+        self.keyboard_after_the_dialog("start")
+
+    def test_the_panel_gets_the_keyboard_after_the_overlay(self):
+        self.lose_the_dialog_over_a_panel()
+        self.renew()
+        overlay = self.open_panel("overlay", "--overlay")
+        self.renew()
+        self.keyboard_after_the_dialog("overlay")
+        self.close_panel(overlay, "overlay")
+        self.vela.wait_for(lambda s: s["focusedLayer"] == "start", what="the panel with the keyboard again")
+        self.assertEqual(self.keys(), [])
+
+    def test_a_stalled_compositor_still_hears_the_prompt(self):
+        # A modeset can take longer than the limit: the prompt gets its turn.
+        self.lose_the_dialog(spare=False)
+        self.renew()
+        self.vela.process.send_signal(signal.SIGSTOP)
+        try:
+            time.sleep(2.3)
+        finally:
+            self.vela.process.send_signal(signal.SIGCONT)
+        # The grace period starts on wakeup, with the prompt still stopped.
+        self.vela.input("key", "x")
+        self.assertIsNone(self.vela.state()["focused"])
+        self.assertEqual(self.keys(), [])
+        self.resume()
+        self.answer()
+        # Not even for a moment did the window have the keyboard before.
+        self.assertNotIn("didn't come back on another output", self.vela.log_text())
+
+    def test_no_window_gets_keys_without_outputs(self):
+        self.lose_the_dialog(spare=False)
+        # Longer than the limit there is with an output.
+        time.sleep(2.5)
+        self.vela.input("type", "secret", "sleep", "80")
+        self.assertEqual(self.keys(), [])
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 1, what="an output back")
+        self.vela.input("type", "secret", "sleep", "80")
+        self.assertEqual(self.keys(), [])
+        self.resume()
+        self.answer()
+
+    def test_the_keyboard_comes_back_if_the_prompt_ends(self):
+        # Without outputs there is no limit: only the prompt's end does it.
+        self.lose_the_dialog(spare=False)
+        self.assertIsNone(self.vela.state()["focused"])
+        self.prompt.process.kill()
+        self.prompt.process.wait()
+        self.vela.wait_for(lambda s: s["focused"] == self.window, what="the window with the keyboard")
+        self.vela.input("type", "x", "sleep", "80")
+        self.assertEqual(len(self.keys()), 1)
+
+    def test_a_discarded_key_stays_out_of_keyboard_enter_until_released(self):
+        self.lose_the_dialog(spare=False)
+        self.vela.input("keydown", "a")
+        with open(self.app_log, encoding="utf-8", errors="replace") as log_file:
+            log_file.seek(0, os.SEEK_END)
+            self.prompt.process.kill()
+            self.prompt.process.wait()
+            self.vela.wait_for(lambda s: s["focused"] == self.window, what="the window with the keyboard")
+            # A fresh press of the same key (KEY_A = 30) must work normally.
+            self.vela.input("keyup", "a", "keydown", "a")
+            self.vela.wait_for_client_log(self.app_log, lambda text: "key 30 1" in text, "the fresh press")
+            events = log_file.read()
+        self.vela.input("keyup", "a")
+        self.assertIn("keyboard-enter\n", events)
+        self.assertNotRegex(events, r"keyboard-enter \d")
+        self.assertEqual(re.findall(r"key \d+ [01]$", events, re.M), ["key 30 1"])
+
+    def test_the_keyboard_comes_back_if_the_dialog_does_not(self):
+        self.lose_the_dialog(spare=True)
+        self.assertIsNone(self.vela.state()["focused"])
+        self.vela.wait_for(lambda s: s["focused"] == self.window, timeout=4, what="the window with the keyboard")
+        self.vela.input("type", "x", "sleep", "80")
+        self.assertEqual(len(self.keys()), 1)
+
+
 class PromptOnTwoOutputs(unittest.TestCase):
     def test_dialog_under_the_pointer_and_veils_elsewhere(self):
         with PrivateBus() as bus, Session(scale="HEADLESS-1=1,HEADLESS-2=1",
@@ -389,11 +823,63 @@ class PromptOnTwoOutputs(unittest.TestCase):
             vela.wait_for(no_prompt, what="dialog and veils gone")
 
 
+class PromptLosesTheVeil(unittest.TestCase):
+    def test_the_dialog_works_after_the_other_output_goes_mid_fade(self):
+        # The veil is still fading in when its output goes: no more frame
+        # callbacks. A FIFO present would wait for one for ever, and the
+        # dialog with it, holding the keyboard.
+        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            for delay in (0.08, 0.15, 0.2):
+                with self.subTest(delay=delay):
+                    vela.command("test-output add 1920x1080")
+                    state = vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
+                    names = {output["name"] for output in state["outputs"]}
+                    prompt = Prompt(vela)
+                    dialog = layer(prompt.show(), "vela-polkit")["output"]
+                    time.sleep(delay)
+                    vela.command(f"test-output remove {(names - {dialog}).pop()}")
+                    vela.wait_for(lambda s: len(s["outputs"]) == 1, what="the veil's output gone")
+                    type_and_enter(vela, PASSWORD)
+                    self.assertEqual(prompt.read_line(), "response " + PASSWORD)
+                    prompt.send("done")
+                    self.assertEqual(prompt.wait_exit(), 0)
+
+
+class PromptAcrossARestart(unittest.TestCase):
+    """The compositor goes away under the prompt: the prompt ends by itself,
+    without crashing in Qt or Vulkan, and answers nothing."""
+
+    def test_the_prompt_ends_with_its_compositor(self):
+        with PrivateBus() as bus, Session(supervise=True, env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            # With a veil, a second Vulkan window.
+            vela.command("test-output add 1920x1080")
+            vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
+            # What the supervised compositor gives its children.
+            prompt = Prompt(vela, QT_WAYLAND_RECONNECT="1")
+            prompt.show()
+            vela.wait_for(lambda s: layer(s, "vela-polkit-veil"), what="the veil")
+            child = child_compositor(vela.process.pid)
+            self.assertIsNotNone(child)
+            self.assertGreater(child, 1)
+            os.kill(child, signal.SIGKILL)  # only this disposable supervisor's child
+            self.assertGreaterEqual(prompt.wait_exit(10), 0, vela.log_text()[-2500:])  # negative: a signal
+            self.assertEqual(prompt.process.stdout.read(), b"")
+            # The next compositor starts clean, and a new prompt works there.
+            vela.wait_for_log("vela-supervise: restarting it")
+            vela.wait_for(no_prompt, timeout=15, reconnect=True, what="no prompt after the restart")
+            prompt = Prompt(vela, QT_WAYLAND_RECONNECT="1")
+            prompt.show()
+            type_and_enter(vela, PASSWORD)
+            self.assertEqual(prompt.read_line(), "response " + PASSWORD)
+            prompt.send("done")
+            self.assertEqual(prompt.wait_exit(), 0)
+
+
 @unittest.skipUnless(dbus and shutil.which("dbus-daemon"), "needs dbus-python and dbus-daemon")
 class AgentTests(unittest.TestCase):
     """The real agent, started by the compositor, with a fake polkitd."""
 
-    def start(self, reject=False, language=None, backend=None):
+    def start(self, reject=False, language=None, backend=None, supervise=False):
         # The system bus of the test: polkitd's, owned by fake_polkitd.py.
         self.bus = PrivateBus()
         self.address = self.bus.start()
@@ -406,7 +892,7 @@ class AgentTests(unittest.TestCase):
             os.makedirs(os.path.join(self.config, "vela"))
             with open(os.path.join(self.config, "vela", "vela.conf"), "w") as conf:
                 conf.write(f"language={language}\n")
-        self.vela = Session(env={
+        self.vela = Session(supervise=supervise, env={
             "VELA_POLKIT_AGENT": AGENT,
             "VELA_POLKIT_TEST_PASSWORD": PASSWORD,
             "DBUS_SYSTEM_BUS_ADDRESS": self.address,
@@ -563,6 +1049,31 @@ class AgentTests(unittest.TestCase):
         os.kill(pid, signal.SIGSEGV)
         self.registrations(count=2)
         self.assertIn("restarting it", self.vela.log_text())
+
+    def test_a_compositor_restart_ends_the_request(self):
+        # The agent and its prompt go with the compositor; the next one
+        # starts a new agent, whose prompt works.
+        self.start(supervise=True)
+        self.registrations()
+        child = child_compositor(self.vela.process.pid)
+        self.assertIsNotNone(child)
+        self.assertGreater(child, 1)
+        agent = self.child_named("vela-polkit-age", child)
+        self.assertIsNotNone(agent)
+        self.begin("c1")
+        self.vela.wait_for(dialog_shown, timeout=8, what="the dialog")
+        prompt = self.child_named("vela-polkit-pro", agent)
+        self.assertIsNotNone(prompt)
+        os.kill(child, signal.SIGKILL)  # only this disposable supervisor's child
+        self.registrations(count=2, timeout=15)
+        self.assertNotIn(self.result("c1"), ("ok", "pending"))
+        self.vela.wait_for(no_prompt, timeout=8, reconnect=True, what="no prompt after the restart")
+        self.vela.wait_for(lambda _: not os.path.exists(f"/proc/{prompt}"), read_state=False,
+                           what="the first prompt's process gone")
+        self.begin("c2")
+        self.vela.wait_for(dialog_shown, timeout=8, what="the next dialog")
+        type_and_enter(self.vela, PASSWORD)
+        self.assertEqual(self.result("c2"), "ok")
 
     def test_registers_again_when_polkitd_restarts(self):
         # libpolkit-agent-1 registers again when polkitd's name comes back

@@ -9,6 +9,7 @@ import Vela.Controls
 // left; the page on the right, with its path in the title.
 Window {
     id: root
+    readonly property var preferences: Prefs
     width: 1100
     height: 760
     minimumWidth: 760
@@ -29,7 +30,7 @@ Window {
         if (!active) {
             seenInactive = true
         } else if (seenInactive) {
-            Prefs.reload() // the shell may have changed something (Do not disturb...)
+            root.preferences.reload() // the shell may have changed something (Do not disturb...)
         }
     }
 
@@ -47,7 +48,9 @@ Window {
         const raw = Catalog.pages
         for (const id in raw) {
             const page = raw[id]
-            out[id] = { title: catalogText(page.title, Qt.uiLanguage), parent: page.parent, file: page.file, icon: page.icon }
+            const title = id === "power" && (PowerPanel.state.laptop ?? Status.batteryPresent)
+                ? qsTr("Power & battery") : catalogText(page.title, Qt.uiLanguage)
+            out[id] = { title: title, parent: page.parent, file: page.file, icon: page.icon }
         }
         return out
     }
@@ -164,9 +167,9 @@ Window {
     // Opening Settings later, or forwarding to an already-running instance,
     // must obey the same rule; the provisional backend is not consent.
     function showCredentialSetup() {
-        Prefs.reload()
+        root.preferences.reload()
         root.navigate("system")
-        if (Prefs.secretBackendChoiceNeeded) {
+        if (root.preferences.secretBackendChoiceNeeded) {
             credentialSetupDialog.open()
         }
     }
@@ -175,7 +178,7 @@ Window {
         if (glass.length) {
             Effects.setBlur(root, glass)
         }
-        if (Router.initialPage === "credential-setup" && Prefs.secretBackendChoiceNeeded) {
+        if (Router.initialPage === "credential-setup" && root.preferences.secretBackendChoiceNeeded) {
             credentialSetupDialog.open()
         }
     }
@@ -199,6 +202,7 @@ Window {
     SettingsSearch {
         id: settingsSearch
         catalog: Catalog
+        pages: root.pages
         query: search.text
     }
 
@@ -353,6 +357,7 @@ Window {
             id: header
             y: 20
             crumbs: root.crumbs
+            maximumWidth: content.width - 24
             onNavigate: name => root.navigate(name)
         }
 

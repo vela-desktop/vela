@@ -17,7 +17,7 @@ import time
 import unittest
 
 import test_shell
-from harness import BUILD, Image, Session, TimeoutError
+from harness import BUILD, Image, Session, TIME_SCALE, TimeoutError
 import builtins
 
 # The LG of §3 on the first output, the Mi on the second (test-output add).
@@ -229,6 +229,98 @@ class Basics(BrightnessTest):
         self.ready(value=0.7)
         # Off for idle, the helper stays.
         self.assertEqual(helpers(self.vela)["HEADLESS-1"], pid)
+
+
+class DisplayKeys(BrightnessTest):
+    monitors = "[HEADLESS-1]\nvalue = 50\n[HEADLESS-2]\nvalue = 50\n"
+
+    def test_tap_during_the_monitors_wake_delay(self):
+        self.ready()
+        with self.vela.input_session() as send:
+            send("move", 300, 300)
+            self.vela.command("test-power off")
+            wait_brightness(self.vela, lambda o: o["HEADLESS-1"]["state"] == "off", "off")
+            self.vela.command("test-power on")
+            self.ready()
+            send("key", "XF86MonBrightnessUp")
+            self.assertTrue(self.vela.query("brightness")["osd"]["pending"])
+            self.confirmed("HEADLESS-1", 0.52, timeout=5)
+
+    def test_two_keyboards_keep_their_own_target_until_unplugged(self):
+        self.add_output()
+        self.ready()
+        self.ready("HEADLESS-2")
+        positions = {o["name"]: (o["x"] + 200, o["y"] + 200) for o in self.vela.state()["outputs"]}
+        with self.vela.input_session() as first, self.vela.input_session() as second:
+            first("move", *positions["HEADLESS-1"], "keydown", "XF86MonBrightnessUp")
+            second("move", *positions["HEADLESS-2"], "keydown", "XF86MonBrightnessUp")
+            wait_brightness(self.vela, lambda o: all(o[n]["value"] >= 0.54 for n in positions),
+                            "both keyboards repeat at their original targets")
+            first("keyup", "XF86MonBrightnessUp", "move", *positions["HEADLESS-1"])
+            before = outputs(self.vela)
+            wait_brightness(self.vela, lambda o: o["HEADLESS-2"]["seq"] > before["HEADLESS-2"]["seq"],
+                            "the second keyboard keeps repeating")
+            self.vela.command("test-output remove HEADLESS-2")
+            wait_brightness(self.vela, lambda o: "HEADLESS-2" not in o, "unplugged")
+            second("sleep", 300, "keyup", "XF86MonBrightnessUp")
+            self.assertEqual(outputs(self.vela)["HEADLESS-1"]["seq"], before["HEADLESS-1"]["seq"])
+
+    def test_disconnect_or_timeout_drops_a_late_baseline(self):
+        self.ready()
+        pid = helpers(self.vela)["HEADLESS-1"]
+        for timeout in (False, True):
+            os.kill(pid, signal.SIGSTOP)
+            try:
+                with self.vela.input_session() as send:
+                    send("move", 300, 300, "key", "XF86MonBrightnessUp")
+                    osd = self.vela.query("brightness")["osd"]
+                    self.assertTrue(osd["pending"])
+                    self.assertEqual(osd["value"], 0.52)
+                    if timeout:
+                        self.vela.wait_for(lambda _: not self.vela.query("brightness")["osd"]["pending"],
+                                            read_state=False, what="baseline timeout with keyboard still present")
+                self.vela.wait_for(lambda _: not self.vela.query("brightness")["osd"]["pending"],
+                                   read_state=False, what="keyboard gone")
+                self.assertEqual(self.vela.query("brightness")["osd"]["value"], 0.5)
+            finally:
+                os.kill(pid, signal.SIGCONT)
+            # Synchronize with that same helper after it drained the late request.
+            with self.vela.input_session() as send:
+                send("key", "XF86MonBrightnessDown", "key", "XF86MonBrightnessUp")
+                self.vela.wait_for(lambda _: not self.vela.query("brightness")["osd"]["pending"],
+                                   read_state=False, what="fresh read")
+                self.confirmed("HEADLESS-1", 0.5)
+                self.assertEqual(outputs(self.vela)["HEADLESS-1"]["seq"], 0)
+
+    def test_locked_adjustment_has_no_shell_indicator(self):
+        with Session(lock_hold_ms=6000, env={"VELA_BRIGHTNESS_FAKE": self.fake}) as vela, vela.input_session() as send:
+            wait_brightness(vela, lambda o: o.get("HEADLESS-1", {}).get("state") == "ready", "ready")
+            send("move", 300, 300)
+            vela.command("lock")
+            vela.wait_for_log("vela-testlock: locked")
+            send("key", "XF86MonBrightnessUp")
+            wait_brightness(vela, lambda o: o["HEADLESS-1"]["value"] == 0.52 and not o["HEADLESS-1"]["pending"],
+                            "key while locked")
+            self.assertTrue(vela.state()["locked"])
+            self.assertNotIn("osd", vela.query("brightness"))
+
+
+class CoarseKeys(BrightnessTest):
+    monitors = "[HEADLESS-1]\nvalue = 3\nmax = 5\n[HEADLESS-2]\nunsupported = yes\n"
+
+    def test_one_native_unit_and_no_fallback(self):
+        self.add_output()
+        self.ready()
+        wait_brightness(self.vela, lambda o: o.get("HEADLESS-2", {}).get("state") == "unsupported", "unsupported")
+        with self.vela.input_session() as send:
+            for name in ("HEADLESS-1", "HEADLESS-2"):
+                monitor = next(o for o in self.vela.state()["outputs"] if o["name"] == name)
+                send("move", monitor["x"] + 300, monitor["y"] + 300, "key", "XF86MonBrightnessDown")
+                self.confirmed("HEADLESS-1", 0.4)
+            osd = self.vela.query("brightness")["osd"]
+            self.assertEqual(osd["name"], "HEADLESS-2")
+            self.assertIsNone(osd["value"])
+            self.assertEqual(outputs(self.vela)["HEADLESS-1"]["seq"], 1)
 
 
 class Outputs(BrightnessTest):
@@ -448,6 +540,26 @@ class Backlight(BrightnessTest):
         wait_helpers(self.vela, lambda h: h.get("test_bl") not in (None, previous),
                      "replacement backlight helper")
 
+    def test_key_uses_new_baseline_and_does_not_duplicate_a_firmware_step(self):
+        self.ready(value=0.5)
+        with self.vela.input_session() as send:
+            self.write("brightness", 72000)
+            send("move", 300, 300, "key", "XF86MonBrightnessUp")
+            self.confirmed("HEADLESS-1", 0.77)
+            self.write("brightness", 72000) # firmware already applied the 2-point step
+            send("key", "XF86MonBrightnessDown")
+            self.confirmed("HEADLESS-1", 0.75)
+            self.assertEqual(outputs(self.vela)["HEADLESS-1"]["seq"], 1)
+            os.makedirs(os.path.dirname(self.vela.config_path()), exist_ok=True)
+            with open(self.vela.config_path(), "w") as config:
+                config.write("brightness-keys=firmware\n")
+            self.vela.command("reload-config")
+            self.vela.query("state")
+            self.write("brightness", 48000)
+            send("key", "XF86MonBrightnessDown")
+            self.confirmed("HEADLESS-1", 0.5)
+            self.assertEqual(outputs(self.vela)["HEADLESS-1"]["seq"], 1)
+
     def test_live_sync_follows_the_firmware(self):
         self.ready("HEADLESS-1", 0.5)
         live = Watcher(self.vela)
@@ -541,6 +653,50 @@ class QuickSettings(test_shell.RealShell):
         return wait_brightness(self.vela, lambda o: not o[name]["pending"] and condition(o[name]["value"]), what,
                                timeout=15)[name]["value"]
 
+    def test_brightness_osd_keeps_focus_and_follows_the_press(self):
+        self.vela.command("test-output add 1920x1080")
+        wait_brightness(self.vela, lambda o: o.get("HEADLESS-2", {}).get("state") == "ready", "second ready")
+        screens = {o["name"]: o for o in self.vela.state()["outputs"]}
+        with self.vela.input_session() as send:
+            send("move", screens["HEADLESS-1"]["x"] + 300, 300)
+            window = self.vela.open_window()
+            self.vela.wait_for(lambda s: s["focused"] == window, what="window focused")
+            send("move", screens["HEADLESS-2"]["x"] + 300, 300, "keydown", "XF86MonBrightnessUp",
+                 "move", screens["HEADLESS-1"]["x"] + 300, 300)
+            state = self.vela.wait_for(lambda s: (layer := self.layer(s, "vela-volume-osd"))
+                                       and layer["output"] == "HEADLESS-2", what="brightness on second screen")
+            self.assertEqual(state["focused"], window)
+            send("keyup", "XF86MonBrightnessUp", "key", "XF86MonBrightnessDown")
+            state = self.vela.wait_for(lambda s: (layer := self.layer(s, "vela-volume-osd"))
+                                       and layer["output"] == "HEADLESS-1", what="brightness on first screen")
+            self.assertEqual(state["focused"], window)
+            self.assertEqual(sum(layer["mapped"] and layer["namespace"] == "vela-volume-osd"
+                                 for layer in state["layers"]), 1)
+            self.check_desktop()
+
+    def test_a_key_moves_the_open_panels_slider_without_the_osd(self):
+        wait_brightness(self.vela, lambda o: o.get("HEADLESS-1", {}).get("state") == "ready", "ready")
+        with self.vela.input_session() as send:
+            send("move", 400, 400, "key", "super+a")
+            self.vela.wait_for(lambda s: self.mapped(s, self.QS), what="Quick Settings")
+            before = outputs(self.vela)["HEADLESS-1"]["value"]
+            send("key", "XF86MonBrightnessDown")
+            wait_brightness(self.vela, lambda o: o["HEADLESS-1"]["value"] < before, "lower after the key")
+            deadline = time.monotonic() + 0.6 * TIME_SCALE
+            while time.monotonic() < deadline:
+                state = self.vela.state()
+                self.assertFalse(self.mapped(state, "vela-volume-osd"), "the panel's slider already shows it")
+                self.assertTrue(self.mapped(state, self.QS))
+            # On a page without that slider the key still answers.
+            send("key", "super+ctrl+v", "sleep", 300, "key", "XF86MonBrightnessDown")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-volume-osd"), what="the brightness display over the sound page")
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-volume-osd"), what="the brightness display gone")
+            # And so it does with the panel closed.
+            send("key", "Escape", "sleep", 200, "key", "Escape") # back, then closed
+            self.vela.wait_for(lambda s: not self.mapped(s, self.QS), what="Quick Settings closed")
+            send("key", "XF86MonBrightnessDown")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-volume-osd"), what="the brightness display")
+
     def test_the_slider_moves_the_display(self):
         wait_brightness(self.vela, lambda o: o.get("HEADLESS-1", {}).get("state") == "ready", "ready")
         box = self.open_panel()
@@ -584,11 +740,15 @@ class QuickSettings(test_shell.RealShell):
 
 
 class QuickSettingsLive(QuickSettings):
-    # The monitor's buttons, ms after its helper starts.
+    # The first monitor's buttons, ms after its helper starts. The OSD
+    # focus test also plugs in a second monitor during a key press.
     monitors = """
 [HEADLESS-1]
 value = 70
 buttons = 7000:30, 15000:90
+
+[HEADLESS-2]
+value = 50
 """
 
     # While the panel is open the slider follows the monitor's buttons; once

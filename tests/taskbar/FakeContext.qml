@@ -8,10 +8,6 @@ import QtQml.Models
 // configuration, windows, tray services or compositor socket are touched.
 QtObject {
     property QtObject power: QtObject { property bool canSuspend: false }
-    property QtObject system: QtObject {
-        function available(name) { return true }
-        function isLaptop() { return false }
-    }
     property QtObject config: QtObject {
         property bool taskView: true
         property var taskbarTrayShown: []
@@ -106,6 +102,8 @@ QtObject {
         property bool batteryPresent: false
         property bool batteryCharging: false
         property string batteryIconName: ""
+        property var powerProfiles: ["power-saver", "balanced", "performance"]
+        property string powerProfile: "balanced"
     }
     property QtObject notifications: QtObject {
         property bool automaticDoNotDisturb: false
@@ -127,6 +125,11 @@ QtObject {
         function capture(identifiers) {}
         function title(identifier) { return identifier }
         function appId(identifier) { return identifier }
+    }
+    property QtObject system: QtObject {
+        function available(name) { return true }
+        function isLaptop() { return false }
+        function trigger(name) {}
     }
     property QtObject jumps: QtObject {
         function pinned(id) { return [] }

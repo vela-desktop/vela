@@ -20,6 +20,59 @@ under "Unreleased" in the pull request that makes a user-visible change.
   its windows, or swipe a notification to the right to dismiss it. You can
   adjust gestures, tap timing and the touch indicator in Settings.
 
+- On displays that consistently finish frames on time, Vela can pick up
+  input up to a quarter of a millisecond later for the same refresh.
+  After a pause or a late frame it returns to the full safety margin.
+
+- Vela keeps a window's title within reach after a move, a restore or a
+  monitor change. It also brings back Wine and Proton games that disappear
+  when leaving fullscreen because their saved position is off screen.
+- Wine and Proton games no longer lose a title bar's worth of height
+  each time they switch back to a window.
+- The lock screen follows your desktop background or a picture you choose in
+  Settings → Personalization → Lock screen. Preview the clock there and opt in
+  to playback controls. The password stays on one display, accepts dead keys
+  and Compose, and has an on-screen keyboard. The clock shows battery status
+  when available.
+
+- In **System → Power & battery**, set separate screen-off and suspend
+  times on battery and when plugged in. Automatic suspend stays off until
+  you choose a time or accept the laptop defaults. File transfers, updates
+  and applications can keep the computer awake.
+- On a laptop the battery is a button of its own on the taskbar. Click it
+  to change the power mode or open the power settings, or point at it for
+  the charge and the power source.
+- The compositor protects the desktop across sleep and resume even when
+  the shell restarts. Display brightness keys show the level on the
+  selected monitor and keep that target while held.
+- Unplugging or disabling the monitor that shows the authentication dialog, or
+  closing a laptop's lid over it, no longer loses it. The dialog moves to
+  another monitor, or waits for one, with what you had typed. Before, it
+  disappeared, the app kept waiting and later requests queued behind it. While
+  Vela waits for the dialog to come back, what you type is discarded. If it
+  doesn't come back within about two seconds of having a monitor for it, the
+  windows get the keyboard again.
+- Vela can be compiled on x86-64 CPUs older than x86-64-v3. They are still not
+  supported, Vela may not run at full performance on them, and the packages do
+  not change. `vela-update` warns, asks whether to continue and builds for the
+  CPU, and the session then starts on it. An update to a Beta package, which
+  can't run there, stops before downloading it ([older CPUs](docs/hardware.md#older-cpus)). Thanks to @Samenal-sys for
+  part of the code (#502).
+
+- Steam, SDL games and media players can keep the screen on and prevent
+  automatic locking through `org.freedesktop.ScreenSaver`. Closing the app
+  releases its requests. You can still lock the screen at any time.
+
+- Quick Settings and the Power page show the power source separately from
+  the battery's charge and state. A laptop can be plugged in while charging
+  is paused or the battery is discharging. Selecting the battery in Quick
+  Settings opens Power. Battery alerts also follow the laptop's own packs
+  when UPower displays a UPS.
+
+- File Explorer, Settings and the authentication dialog now draw with Vulkan,
+  like the shell and the compositor, instead of OpenGL. Apps opened from File
+  Explorer and Settings keep their own graphics settings.
+
 - Tooltips, menus and window previews are no longer hidden. The tooltips of the
   icons in the taskbar's hidden icons panel appeared behind it and now rest
   beside it, and the taskbar's tooltips and previews show above open panels such

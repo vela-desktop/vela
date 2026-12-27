@@ -30,6 +30,7 @@
 #include "snap.h"
 #include "switcher.h"
 #include "util.h"
+#include "wine_recovery.h"
 #include "workspace.h"
 #include "x11_root.h"
 
@@ -44,6 +45,7 @@
 
 #include <sys/uio.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xcursor_manager.h>
@@ -57,6 +59,9 @@
 // Only an observed *transition* between those unmistakable styles is a hint,
 // not an arbitrary change in location, dimensions, or opaque framebuffer data.
 #define WINE_WS_POPUP 0x80000000u
+#define WINE_WS_CHILD 0x40000000u
+#define WINE_WS_MINIMIZE 0x20000000u
+#define WINE_WS_VISIBLE 0x10000000u
 #define WINE_WS_CAPTION 0x00c00000u
 
 static bool wine_popup(uint32_t style)
@@ -67,6 +72,11 @@ static bool wine_popup(uint32_t style)
 static bool wine_decorated(uint32_t style)
 {
     return (style & WINE_WS_POPUP) == 0 && (style & WINE_WS_CAPTION) == WINE_WS_CAPTION;
+}
+
+static bool wine_visible(uint32_t style)
+{
+    return (style & (WINE_WS_VISIBLE | WINE_WS_CHILD | WINE_WS_MINIMIZE)) == WINE_WS_VISIBLE;
 }
 
 // XCB property replies can wait for Xwayland. Never wait synchronously in
@@ -107,6 +117,8 @@ static void cancel_wine_style(struct vela_view *view)
     view->x11_wine_style_dirty = false;
     view->x11_wine_style_known = false;
     view->x11_wine_restore_fullscreen = false;
+    view->x11_wine_exit_ns = 0;
+    view->x11_wine_title_ns = 0;
 }
 
 // The state an app asks for before appearing (a game starting fullscreen)
@@ -297,6 +309,9 @@ static void apply_wine_style(struct vela_view *view, uint32_t style)
         wlr_log(WLR_INFO, "Xwayland: Wine popup -> decorated, exiting stale fullscreen for window 0x%x",
             (unsigned)view->x11->window_id);
         vela_view_set_fullscreen(view, false);
+        if (wine_visible(previous) && wine_visible(style)) {
+            view->x11_wine_exit_ns = vela_now_ns();
+        }
         view->x11_wine_restore_fullscreen = true;
     } else if (!wine_popup(previous) && wine_popup(style) && !view->fullscreen
         && view->x11_wine_restore_fullscreen) {
@@ -378,6 +393,8 @@ static bool poll_resources(struct vela_server *server, xcb_connection_t *connect
     return false;
 }
 
+#define PROPERTY_RETRY_MS 5
+
 static int poll_property_replies(void *data)
 {
     struct vela_server *server = data;
@@ -404,6 +421,14 @@ static int poll_property_replies(void *data)
         if (!view->x11 || !view->x11_wine_style_pending) {
             continue;
         }
+        // Proton waits for its Motif title update before requesting the
+        // fullscreen exit. Give that request one poll interval to arrive.
+        // An early ConfigureNotify can replace the size it intends to send.
+        if (view->fullscreen && view->x11_wine_title_ns
+            && vela_now_ns() - view->x11_wine_title_ns < PROPERTY_RETRY_MS * 1000000LL) {
+            waiting = true;
+            continue;
+        }
         polled = true;
         xcb_get_property_reply_t *reply = NULL;
         xcb_generic_error_t *error = NULL;
@@ -417,10 +442,16 @@ static int poll_property_replies(void *data)
         if (valid) {
             uint32_t style;
             memcpy(&style, xcb_get_property_value(reply), sizeof(style));
-            apply_wine_style(view, style);
+            // Keep the first sample as a baseline, but never switch modes
+            // on a reply superseded while waiting for the client's request.
+            if (!view->x11_wine_style_dirty || !view->x11_wine_style_known) {
+                apply_wine_style(view, style);
+            }
         } else {
             view->x11_wine_style_known = false;
             view->x11_wine_restore_fullscreen = false;
+            view->x11_wine_exit_ns = 0;
+            view->x11_wine_title_ns = 0;
         }
         free(reply);
         free(error);
@@ -431,7 +462,7 @@ static int poll_property_replies(void *data)
         }
     }
     if (waiting) {
-        wl_event_source_timer_update(server->xwayland_property_timer, 5);
+        wl_event_source_timer_update(server->xwayland_property_timer, PROPERTY_RETRY_MS);
     }
     if (polled) {
         wake_window_manager(server);
@@ -439,11 +470,258 @@ static int poll_property_replies(void *data)
     return 0;
 }
 
-// Called by wlroots before its own XWM event processing; return false so it
-// still sees and handles every PropertyNotify itself.
+// Wine withdraws a visible HWND before configuring it outside the virtual
+// desktop. Moving the withdrawn X window alone won't make Wine map it again.
+// Only the foreground fullscreen popup can be in this transition. Its view
+// leaves server->views on unmap but lives until the X window goes away.
+static bool recent_exit(int64_t when)
+{
+    return when && vela_now_ns() - when < VELA_WINE_EXIT_MS * 1000000LL;
+}
+
+struct vela_wine_recovery {
+    struct vela_view *view;
+    struct wl_event_source *timer;
+    struct wl_listener focus;
+    int64_t deadline;
+    uint64_t workspace;
+    uint64_t switch_serial;
+    char output[64];
+    bool gained_title;
+    bool moved;
+    bool pending;
+    bool remapping;
+    xcb_get_window_attributes_cookie_t attributes;
+    xcb_get_property_cookie_t style;
+};
+
+static void discard_recovery_reads(struct vela_wine_recovery *recovery)
+{
+    if (!recovery->pending) {
+        return;
+    }
+    xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(recovery->view->server->xwayland);
+    if (connection) {
+        xcb_discard_reply(connection, recovery->attributes.sequence);
+        xcb_discard_reply(connection, recovery->style.sequence);
+    }
+    recovery->pending = false;
+}
+
+static void cancel_recovery(struct vela_view *view)
+{
+    struct vela_wine_recovery *recovery = view->server->wine_recovery;
+    if (!recovery || recovery->view != view) {
+        return;
+    }
+    view->server->wine_recovery = NULL;
+    discard_recovery_reads(recovery);
+    vela_unlisten(&recovery->focus);
+    wl_event_source_remove(recovery->timer);
+    free(recovery);
+}
+
+static void recovery_focus_changed(struct wl_listener *listener, void *data)
+{
+    struct vela_wine_recovery *recovery = wl_container_of(listener, recovery, focus);
+    cancel_recovery(recovery->view);
+}
+
+static bool outside_x11_outputs(struct vela_server *server, const struct wlr_box *box)
+{
+    struct vela_output *output;
+    wl_list_for_each(output, &server->outputs, link)
+    {
+        const struct vela_x11_output *o = vela_x11_root_output(server->x11_root, output->wlr);
+        if (o && box->x < o->root_x + o->pixel_width && box->x + box->width > o->root_x
+            && box->y < o->root_y + o->pixel_height && box->y + box->height > o->root_y) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool recovery_allowed(struct vela_view *view)
+{
+    struct vela_server *server = view->server;
+    struct wlr_xwayland_surface *x11 = view->x11;
+    return !server->locked && !server->focused_layer && !vela_focus_is_modal(server)
+        && !vela_views_system_prompt(server) && !x11->override_redirect && !x11->parent && !x11->below
+        && !x11->skip_taskbar && !x11->minimized;
+}
+
+static bool same_desktop(const struct vela_wine_recovery *recovery)
+{
+    const struct vela_workspaces *ws = recovery->view->server->workspaces;
+    return ws->switch_serial == recovery->switch_serial && ws->desktops[ws->current].id == recovery->workspace;
+}
+
+// Intermediate geometry or a popup style can precede the final change.
+// Wait for another event without polling or renewing the exit deadline.
+static void wait_for_recovery_change(struct vela_wine_recovery *recovery)
+{
+    int64_t remaining = recovery->deadline - vela_now_ns();
+    wl_event_source_timer_update(recovery->timer, remaining > 0 ? (int)(remaining / 1000000) + 1 : 1);
+}
+
+static int check_recovery(void *data)
+{
+    struct vela_wine_recovery *recovery = data;
+    struct vela_view *view = recovery->view;
+    struct vela_server *server = view->server;
+    struct wlr_xwayland_surface *x11 = view->x11;
+    struct vela_output *output = vela_output_named(server, recovery->output);
+    const struct vela_x11_output *o = output ? vela_x11_root_output(server->x11_root, output->wlr) : NULL;
+    xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(server->xwayland);
+    struct wlr_box box = view->x11_initial;
+    if (!vela_wine_can_poll(recovery->pending, recovery->deadline - vela_now_ns()) || !connection
+        || xcb_connection_has_error(connection) || !o || view->mapped || !x11->withdrawn || !same_desktop(recovery)
+        || !recovery_allowed(view) || !outside_x11_outputs(server, &box)) {
+        cancel_recovery(view);
+        return 0;
+    }
+    // Poll the last request first. Its reply also puts the earlier one in
+    // XCB's queue. Neither read may block the compositor.
+    xcb_get_property_reply_t *style = NULL;
+    if (!xcb_poll_for_reply(connection, recovery->style.sequence, (void **)&style, NULL)) {
+        wake_window_manager(server);
+        wl_event_source_timer_update(recovery->timer, PROPERTY_RETRY_MS);
+        return 0;
+    }
+    xcb_get_window_attributes_reply_t *attributes = NULL;
+    if (!xcb_poll_for_reply(connection, recovery->attributes.sequence, (void **)&attributes, NULL)) {
+        xcb_discard_reply(connection, recovery->attributes.sequence);
+    }
+    recovery->pending = false;
+    wake_window_manager(server);
+    uint32_t value = 0;
+    if (style && style->type == XCB_ATOM_CARDINAL && style->format == 32 && !style->bytes_after
+        && xcb_get_property_value_length(style) == sizeof(value)) {
+        memcpy(&value, xcb_get_property_value(style), sizeof(value));
+    }
+    bool candidate = attributes && attributes->map_state == XCB_MAP_STATE_UNMAPPED && !attributes->override_redirect
+        && wine_visible(value);
+    free(attributes);
+    free(style);
+    if (!candidate) {
+        cancel_recovery(view);
+        return 0;
+    }
+    // Some Proton versions keep publishing WS_POPUP until the window
+    // remaps. Require an actual change from no title to a requested title
+    // during this exit. A popup that always had decorations doesn't count.
+    bool title =
+        recovery->gained_title && wine_popup(value) && x11->decorations == WLR_XWAYLAND_SURFACE_DECORATIONS_ALL;
+    if (!wine_decorated(value) && !title) {
+        wait_for_recovery_change(recovery);
+        return 0;
+    }
+
+    // One map, on the old output, through the normal placement and focus
+    // path. Move first so Xwayland already sees a drawable window.
+    box.x = o->root_x + (o->pixel_width - box.width) / 2;
+    box.y = o->root_y + (o->pixel_height - box.height) / 2;
+    wlr_xwayland_surface_configure(x11, box.x, box.y, box.width, box.height);
+    view->x11_sent = view->x11_initial = box;
+    // A MapWindow already sent cannot be recalled. Retain the destination
+    // even if focus changes or the client is slow to post its first buffer.
+    view->x11_remap_workspace = recovery->workspace;
+    snprintf(view->initial_output_name, sizeof(view->initial_output_name), "%s", recovery->output);
+    recovery->remapping = true;
+    xcb_map_window(connection, x11->window_id);
+    xcb_flush(connection);
+    wl_event_source_timer_update(recovery->timer, VELA_WINE_EXIT_MS);
+    return 0;
+}
+
+static void watch_withdrawal(struct vela_view *view, struct vela_output *output, bool gained_title)
+{
+    struct vela_server *server = view->server;
+    if (server->wine_recovery) {
+        cancel_recovery(server->wine_recovery->view);
+    }
+    struct vela_wine_recovery *recovery = VELA_NEW(struct vela_wine_recovery);
+    recovery->timer = wl_event_loop_add_timer(server->loop, check_recovery, recovery);
+    if (!recovery->timer) {
+        free(recovery);
+        return;
+    }
+    server->wine_recovery = recovery;
+    recovery->view = view;
+    recovery->gained_title = gained_title;
+    recovery->deadline = vela_now_ns() + VELA_WINE_EXIT_MS * 1000000LL;
+    struct vela_workspaces *ws = server->workspaces;
+    recovery->workspace = ws->desktops[ws->current].id;
+    recovery->switch_serial = ws->switch_serial;
+    snprintf(recovery->output, sizeof(recovery->output), "%s", output->wlr->name);
+    // The automatic refocus on unmap has finished. Don't undo a later switch.
+    vela_listen(&server->seat->keyboard_state.events.focus_change, &recovery->focus, recovery_focus_changed);
+    wl_event_source_timer_update(recovery->timer, VELA_WINE_EXIT_MS);
+}
+
+static void recovery_changed(struct vela_wine_recovery *recovery)
+{
+    if (!recovery->moved || recovery->remapping) {
+        return;
+    }
+    struct vela_view *view = recovery->view;
+    struct vela_server *server = view->server;
+    int delay = vela_wine_first_poll_ms(recovery->deadline - vela_now_ns());
+    xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(server->xwayland);
+    if (!delay || !same_desktop(recovery) || !connection || xcb_connection_has_error(connection)) {
+        cancel_recovery(view);
+        return;
+    }
+    // Supersede both replies together. Waiting to issue these reads could
+    // lose a change reported just before the withdrawal deadline.
+    discard_recovery_reads(recovery);
+    if (!outside_x11_outputs(server, &view->x11_initial)) {
+        wait_for_recovery_change(recovery);
+        return;
+    }
+    xcb_window_t window = view->x11->window_id;
+    recovery->attributes = xcb_get_window_attributes(connection, window);
+    recovery->style =
+        xcb_get_property(connection, 0, window, server->xwayland_wine_style_atom, XCB_ATOM_CARDINAL, 0, 1);
+    recovery->pending = true;
+    xcb_flush(connection);
+    wl_event_source_timer_update(recovery->timer, delay);
+}
+
+// Wine waits for a new _NET_WM_STATE notification before sending its
+// windowed geometry. If we acted on the style first, wlroots sees no
+// change and emits no request_fullscreen. Acknowledge the matching state
+// without replaying the transition or clearing the Wine restore hint.
+static void acknowledge_wine_fullscreen(struct vela_server *server, const xcb_client_message_event_t *event)
+{
+    const uint32_t *atoms = server->xwayland_state_atoms;
+    const uint32_t *data = event->data.data32;
+    if (event->format != 32 || !atoms[NET_WM_STATE] || event->type != atoms[NET_WM_STATE]
+        || !atoms[NET_WM_STATE_FULLSCREEN] || data[1] != atoms[NET_WM_STATE_FULLSCREEN] || data[2] != XCB_ATOM_NONE
+        || data[0] > 1) {
+        return; // leave toggles and changes involving two states to wlroots
+    }
+    struct vela_view *view;
+    wl_list_for_each(view, &server->views, link)
+    {
+        if (view->x11 && view->x11->window_id == event->window) {
+            if (view->x11_wine_style_known && view->fullscreen == (data[0] == 1)
+                && view->x11->fullscreen == view->fullscreen) {
+                wlr_xwayland_surface_set_fullscreen(view->x11, view->fullscreen);
+            }
+            return;
+        }
+    }
+}
+
+// Called before wlroots processes the event. Always let its XWM see it too.
 static bool handle_x11_event(struct wlr_xwayland *xwayland, xcb_generic_event_t *event)
 {
     struct vela_server *server = xwayland->data;
+    if ((event->response_type & 0x7f) == XCB_CLIENT_MESSAGE) {
+        acknowledge_wine_fullscreen(server, (const xcb_client_message_event_t *)event);
+        return false;
+    }
     if ((event->response_type & 0x7f) != XCB_PROPERTY_NOTIFY) {
         return false;
     }
@@ -454,6 +732,9 @@ static bool handle_x11_event(struct wlr_xwayland *xwayland, xcb_generic_event_t 
     }
     if (!server->xwayland_wine_style_atom || property->atom != server->xwayland_wine_style_atom) {
         return false;
+    }
+    if (server->wine_recovery && server->wine_recovery->view->x11->window_id == property->window) {
+        recovery_changed(server->wine_recovery);
     }
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
@@ -605,7 +886,7 @@ static void handle_unmanaged_map(struct wl_listener *listener, void *data)
     // override-redirect window must never take focus while locked, over a
     // modal layer or system prompt, or from a non-XWayland client.
     struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
-    if (!menu->x11->below && !server->locked && !vela_focus_modal_layer(server) && !vela_views_system_prompt(server)
+    if (!menu->x11->below && !server->locked && !vela_focus_is_modal(server) && !vela_views_system_prompt(server)
         && focused && wlr_xwayland_surface_try_from_wlr_surface(focused)
         && wlr_xwayland_surface_override_redirect_wants_focus(menu->x11)) {
         vela_input_keyboard_enter(server->input, menu->x11->surface);
@@ -788,6 +1069,11 @@ void vela_view_sync_x11(struct vela_view *view)
 static void handle_map_request(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, map_request);
+    cancel_recovery(view); // the client is showing it on its own
+    if (view->x11_remap_workspace) {
+        view->initial_output_name[0] = '\0';
+        view->x11_remap_workspace = 0;
+    }
     // First: clearing the flag below deletes _NET_WM_STATE (the window is
     // withdrawn), and the read must get the states the client set before
     // mapping. Both requests go out on the same connection, in order.
@@ -821,9 +1107,22 @@ static void handle_map(struct wl_listener *listener, void *data)
     } else if (view->x11_client_pid == 0) {
         request_client_pid(view);
     }
-    // It opens on the output under the cursor (vela_view_mapped), in its
-    // pixels.
+    // A recovered game keeps its output even if the pointer has moved.
     struct vela_output *output = vela_output_under_cursor(view->server);
+    uint64_t background = view->x11_remap_workspace;
+    if (background) {
+        struct vela_wine_recovery *recovery = view->server->wine_recovery;
+        if (recovery && recovery->view == view && same_desktop(recovery) && recovery_allowed(view)) {
+            background = 0;
+        }
+        view->x11_remap_workspace = 0;
+        struct vela_output *previous = vela_output_named(view->server, view->initial_output_name);
+        if (previous && vela_x11_root_output(view->server->x11_root, previous->wlr)) {
+            output = previous;
+        }
+        view->x11_wine_restore_fullscreen = true;
+    }
+    cancel_recovery(view);
     const struct vela_x11_output *o = output ? vela_x11_root_output(view->server->x11_root, output->wlr) : NULL;
     view->x11_density = density_of(o);
     // The size it asked for before appearing is in those pixels, wherever
@@ -840,17 +1139,29 @@ static void handle_map(struct wl_listener *listener, void *data)
     } else if (view->x11->maximized_horz || view->x11->maximized_vert || view->x11_start_maximized) {
         vela_view_set_maximized(view, true, true);
     }
-    vela_view_mapped(view);
+    vela_view_mapped(view, background);
     update_urgency(view);
 }
 
 static void handle_unmap(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, unmap);
+    bool popup = view->fullscreen && wine_popup(view->x11_wine_style);
+    bool just_left = recent_exit(view->x11_wine_exit_ns);
+    bool gained_title = recent_exit(view->x11_wine_title_ns);
+    struct vela_output *output = NULL;
+    if (view->server->xwayland_property_timer && view->x11_wine_style_known && wine_visible(view->x11_wine_style)
+        && (popup || just_left) && !view->minimized && vela_views_focused(view->server) == view
+        && vela_view_on_current_workspace(view) && recovery_allowed(view)) {
+        output = vela_view_output(view);
+    }
     cancel_wine_style(view);
     cancel_initial_state(view);
     cancel_client_pid(view);
     vela_view_unmapped(view);
+    if (output) {
+        watch_withdrawal(view, output, gained_title);
+    }
 }
 
 static void handle_commit(struct wl_listener *listener, void *data)
@@ -889,6 +1200,7 @@ static void handle_dissociate(struct wl_listener *listener, void *data)
 static void handle_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, destroy);
+    cancel_recovery(view);
     // Clear x11->data before freeing the view: wlroots emits destroy before
     // detaching children one by one, and each child's set_parent walks views.
     view->x11->data = NULL;
@@ -910,6 +1222,11 @@ static void handle_request_configure(struct wl_listener *listener, void *data)
         // A withdrawn window can move between two maps of the same XID.
         // Compare the next configure with this one, not the last mapped one.
         view->x11_sent = view->x11_initial;
+        struct vela_wine_recovery *recovery = view->server->wine_recovery;
+        if (recovery && recovery->view == view) {
+            recovery->moved |= (event->mask & (XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y)) != 0;
+            recovery_changed(recovery);
+        }
         return;
     }
     if (view->maximized || view->fullscreen || !vela_snap_is_none(view->snap)) {
@@ -986,7 +1303,12 @@ static void handle_request_maximize(struct wl_listener *listener, void *data)
 static void handle_request_fullscreen(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, request_fullscreen);
+    bool exiting = !view->x11->fullscreen && view->fullscreen && view->x11_wine_style_known
+        && wine_popup(view->x11_wine_style) && wine_visible(view->x11_wine_style);
     vela_view_set_fullscreen(view, view->x11->fullscreen);
+    if (exiting && !view->fullscreen) {
+        view->x11_wine_exit_ns = vela_now_ns();
+    }
 }
 
 // How long after a restore in fullscreen a minimize request from the focused
@@ -998,6 +1320,9 @@ static void handle_request_minimize(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, request_minimize);
     struct wlr_xwayland_minimize_event *event = data;
+    if (event->minimize) {
+        cancel_recovery(view);
+    }
     const bool focused = vela_views_focused(view->server) == view;
     if (event->minimize && !view->minimized && focused && view->fullscreen && view->restored_fullscreen_ns != 0
         && vela_now_ns() - view->restored_fullscreen_ns < STALE_MINIMIZE_NS) {
@@ -1078,6 +1403,19 @@ static void handle_set_title(struct wl_listener *listener, void *data)
 static void handle_set_decorations(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, set_decorations);
+    bool no_title = (view->x11->decorations & WLR_XWAYLAND_SURFACE_DECORATIONS_NO_TITLE) != 0;
+    if (view->x11_no_title && !no_title) {
+        // The Motif hint can straddle the EWMH exit or the unmap.
+        struct vela_wine_recovery *recovery = view->server->wine_recovery;
+        if (recovery && recovery->view == view) {
+            recovery->gained_title = true;
+            recovery_changed(recovery);
+        } else if (view->mapped && (view->fullscreen || recent_exit(view->x11_wine_exit_ns))
+            && view->x11_wine_style_known && wine_popup(view->x11_wine_style) && wine_visible(view->x11_wine_style)) {
+            view->x11_wine_title_ns = vela_now_ns();
+        }
+    }
+    view->x11_no_title = no_title;
     if (view->mapped) {
         vela_view_update_decoration(view);
     }
@@ -1128,6 +1466,7 @@ static void handle_set_override_redirect(struct wl_listener *listener, void *dat
         return;
     }
     bool mapped = view->mapped;
+    cancel_recovery(view);
     cancel_wine_style(view);
     cancel_initial_state(view);
     cancel_client_pid(view);
@@ -1360,6 +1699,9 @@ void vela_xwayland_init(struct vela_server *server)
 
 void vela_xwayland_finish(struct vela_server *server)
 {
+    if (server->wine_recovery) {
+        cancel_recovery(server->wine_recovery->view);
+    }
     if (server->xwayland_property_timer) {
         wl_event_source_remove(server->xwayland_property_timer);
         server->xwayland_property_timer = NULL;

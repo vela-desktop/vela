@@ -32,12 +32,18 @@ Vela Settings preserves unrelated lines when it updates a key and asks the compo
 | `language` | system | Interface language from the [built catalogs](development.md#translations). Use the exact filename suffix, such as `it`, `de` or `pt` (Brazilian Portuguese), or `en` for English. An empty or unknown value follows the system. |
 | `theme` | `vela` | A theme's name (Settings > Personalization > Themes): `themes/<name>.conf`, see [Theme files](#theme-files). `vela` (or empty) is Vela Official, Vela's own look. |
 | `taskbar-style`, `startmenu-style`, `notifications-style` | empty | A style's name for that surface over the theme (Settings > Personalization > Taskbar for the taskbar and quick settings, > Start for the Start menu): `themes/taskbar/<name>.conf`, `themes/startmenu/`, `themes/notifications/`. Empty: as the theme draws it. |
-| `screen-off` | `10` | Minutes of inactivity before the idle action. `0` disables it. |
+| `screen-off` | `10` | Screen timeout in minutes. This is also the fallback for both laptop columns. Fractions are accepted. Zero means Never. |
+| `screen-off-battery`, `screen-off-ac` | `screen-off` | Independent screen timeouts on battery and external power. |
+| `power-defaults` | absent | The first power edit records `legacy`. **Use laptop defaults** records `0.3` and fills missing timers. Neither a missing version nor a missing suspend time enables sleep. |
+| `power-offer` | absent | `no` after **No thanks**: Settings no longer offers the laptop defaults. |
+| `suspend-battery`, `suspend-ac` | `0` | Laptop suspend times in minutes. Adopting [laptop defaults](power-management.md#upgrades-and-first-use) offers 15 and 30 minutes, with screen-off at 5 and 10. Explicit screen times, including zero, take precedence. |
+| `suspend` | `0` | Single automatic suspend time for a confirmed desktop. As on a laptop, zero means Never. Automatic suspend requires a version, an active local session, working protection and inhibitor monitoring. |
 | `lock-on-idle` | `yes` | Lock before turning displays off. |
 | `polkit-agent` | `yes` | Start Vela's polkit agent (the User Account Control dialog) in the real session. `no` leaves the job to another agent. |
 | `secret-backend` | automatic | **Temporary until Vela Secrets:** `kwallet` or `gnome` (GNOME Keyring or oo7). When absent and only one of them is installed, Vela uses that one; with both installed it uses one provisionally (the one already running, else KWallet), stops neither, and Settings asks for a choice at every login. With a saved choice and no other graphical session, Vela keeps the other provider from starting and stops the one PAM or D-Bus activation already started, so apps use only the chosen store. The chosen provider must be installed and own `org.freedesktop.secrets`; errors appear in Settings and the session log. Changes require a new login and never migrate passwords. |
 | `bluetooth-adapter` | empty | The address of the Bluetooth adapter to use when there are two or more ([Bluetooth](bluetooth.md#62-the-model)), written by Settings > Bluetooth & devices > Advanced. Empty, or an adapter that isn't there: the first one. |
 | `brightness` | `yes` | Drive the monitors' own brightness ([brightness](brightness.md)) in the real session. `no` starts no `vela-brightness` and shows no brightness slider. |
+| `brightness-keys` | `vela` | Use `firmware` when the laptop already adjusts its backlight on a key press. Vela then [reads the level](brightness.md#display-keys) without writing it. |
 | `update-check` | `yes` | Check for Vela updates in the background and notify when one is available ([updates](updates.md#62-checking)), never on a metered connection. Written by Settings > System > Updates. |
 | `update-check-interval` | `24` | Hours between automatic checks: `6`, `12`, `24`, `48` or `168` (7 days). Set in Settings > System > Updates; invalid values fall back to 24 hours. |
 | `keyboard-layout` | system/default | Comma-separated XKB layouts, for example `it,us`. Empty: systemd-localed's layout (`localectl`), then `us`; other desktops' settings are not read. Settings > Keyboard > Layouts. |
@@ -242,6 +248,8 @@ The shell's own choices (wallpaper, accent, mode, taskbar, Start, desktop) are i
 | Key | Default | Meaning |
 |---|---|---|
 | `clock/hours` | `24` | `24` or `12`: how the taskbar, the notification center, the lock screen and Settings' Date & time write the time (`13:45` or `1:45 PM`) |
+| `lock/wallpaper` | empty | Follow the desktop background or choose a separate local picture in Settings → Personalization → Lock screen. The preview and the next lock use `VELA_WALLPAPER` if set. An unreadable picture falls back to Vela's built-in wallpaper. |
+| `lock/mediaControls` | `false` | Show Previous, Play/Pause and Next on the clock. Anyone can operate them while locked. The lock screen never displays track details. |
 | `clock/date` | *(empty)* | The order of a date's day, month and year everywhere in Vela: `dmy` (`14/01/2026`), `mdy` (`01/14/2026`) or `ymd` (`2026-01-14`). Empty or anything else follows the interface language and its region ([dates](development.md#dates)) |
 | `taskbar/position` | `bottom` | The edge of every display the taskbar sits on: `bottom`, `top`, `left` or `right`. Start, the previews and the tray's panels open from that edge; on the left and the right the bar is a column at least 56 wide. |
 | `taskbar/windowsFrom` | `desktop` | `desktop` shows windows on the current desktop, `all` shows windows on every desktop. |
@@ -422,7 +430,7 @@ These are useful for one-off overrides, nested sessions, experiments and trouble
 | `VELA_SCANOUT=0` | Disable direct scanout. Useful for A/B comparisons and debugging. |
 | `VELA_READY_WAIT=0` | Apply app commits immediately even if the app's GPU has not finished drawing the buffer, so frames wait for it. Only for comparison: by default commits wait for their fences and the screen never waits for an app. |
 | `VELA_LATCH=0` | Disable late latching and render when the backend frame event arrives. |
-| `VELA_LATCH_MARGIN` | Minimum late-latching safety margin in milliseconds. Default: `1`; the frame clock can grow the effective margin after late frames. |
+| `VELA_LATCH_MARGIN` | Set a minimum late-latching margin in milliseconds. When unset, the margin starts at 1 ms and can fall to 0.75 ms on a stable output. An explicit value, including `1`, disables that reduction. Late frames can still increase the margin. |
 | `VELA_REALTIME=0` | Disable realtime scheduling for the compositor main thread. |
 | `VELA_CAPTURE_UNREPORTED=1` | Don't report screen captures: no taskbar indicator, no automatic Do not disturb. For recordings of Vela itself (`scripts/recording_core.py` sets it); see [screen sharing](screen-sharing.md) §4.3. |
 | `VELA_SCREEN_OFF` | Override idle timeout in minutes (fractions allowed). Default is 10 if no stored setting exists; `0` disables idle screen-off. Set, it also enables the idle timeout nested and headless (tests). |

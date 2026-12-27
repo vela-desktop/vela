@@ -23,6 +23,7 @@ QtObject {
     function targetScreen() { return null }
     function onScreen(window, screen) { return !screen || window.screen === screen }
     function placeTrayPanel(window, anchor, x, width, screen) {}
+    function batteryText() { return "On battery · 80%" }
     property var placedBeside: null
     function placeBesideBar(window, center, screen, size) { placedBeside = { window: window, center: center }; return Math.max(0, center - (window.width / 2)) }
     function open(items, x, y, options) { entries = items }

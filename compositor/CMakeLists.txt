@@ -199,6 +199,8 @@ add_library(vela-compositor-objects OBJECT
     src/discovery.c
     src/layer.c
     src/lock.c
+    src/power.c
+    src/sleep.c
     src/main.c
     src/nested.c
     src/output.c
@@ -266,9 +268,10 @@ if(VELA_COMPOSITOR_UDEV_FOUND)
 else()
     message(WARNING "libudev development files missing. Built-in touchscreens and pens will use external device mapping (docs/touch.md).")
 endif()
-# Logind lock hints and initial lid state are best-effort.
+# Logind lock hints, initial lid state and session bus idle inhibition are best-effort.
 pkg_check_modules(VELA_COMPOSITOR_SYSTEMD IMPORTED_TARGET libsystemd)
 if(VELA_COMPOSITOR_SYSTEMD_FOUND)
+    target_sources(vela-compositor-objects PRIVATE src/screensaver.c)
     target_compile_definitions(vela-compositor-objects PRIVATE VELA_HAVE_LOGIND=1)
     target_link_libraries(vela-compositor-objects PUBLIC PkgConfig::VELA_COMPOSITOR_SYSTEMD)
 endif()
@@ -841,7 +844,56 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME compositor.process COMMAND vela-process-test)
     set_tests_properties(compositor.process PROPERTIES TIMEOUT 30)
 
+    add_executable(vela-power-test tests/power_test.c)
+    target_include_directories(vela-power-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-power-test PRIVATE WLR_USE_UNSTABLE)
+    target_link_libraries(vela-power-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
+    target_link_options(vela-power-test PRIVATE -Wl,--wrap=vela_now_ns -Wl,--wrap=vela_sleep_status
+        -Wl,--wrap=vela_sleep_cover -Wl,--wrap=vela_lock_screen -Wl,--wrap=vela_sleep_suspend)
+    add_test(NAME compositor.power COMMAND vela-power-test)
+
+    add_executable(vela-output-recovery-test tests/output_recovery_test.c)
+    target_include_directories(vela-output-recovery-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-output-recovery-test PRIVATE WLR_USE_UNSTABLE)
+    target_link_libraries(vela-output-recovery-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
+    target_link_options(vela-output-recovery-test PRIVATE -Wl,--wrap=vela_output_enable_fallback
+        -Wl,--wrap=wl_event_source_timer_update)
+    add_test(NAME compositor.output-recovery COMMAND vela-output-recovery-test)
+
     if(VELA_COMPOSITOR_SYSTEMD_FOUND)
+        add_executable(vela-sleep-test tests/sleep_test.c)
+        target_include_directories(vela-sleep-test PRIVATE src ${VELA_GENERATED_DIR})
+        target_compile_definitions(vela-sleep-test PRIVATE WLR_USE_UNSTABLE VELA_HAVE_LOGIND=1)
+        target_link_libraries(vela-sleep-test PRIVATE vela-pure PkgConfig::WLROOTS
+            PkgConfig::WAYLAND_SERVER PkgConfig::VELA_COMPOSITOR_SYSTEMD)
+        add_test(NAME compositor.sleep COMMAND ${Python3_EXECUTABLE} -c
+            "import subprocess, sys
+from harness import PrivateBus, isolate_from_host
+isolate_from_host()
+with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True, timeout=20)"
+            $<TARGET_FILE:vela-sleep-test>
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/tests/functional)
+        set_tests_properties(compositor.sleep PROPERTIES TIMEOUT 30)
+
+        add_executable(vela-screensaver-test tests/screensaver_test.c)
+        target_include_directories(vela-screensaver-test PRIVATE src ${VELA_GENERATED_DIR})
+        target_compile_definitions(vela-screensaver-test PRIVATE WLR_USE_UNSTABLE)
+        target_compile_options(vela-screensaver-test PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
+        target_link_libraries(vela-screensaver-test PRIVATE vela-compositor-test-core vela-pure
+            PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::VELA_COMPOSITOR_SYSTEMD)
+        target_link_options(vela-screensaver-test PRIVATE -Wl,--wrap=sd_bus_open_user -Wl,--wrap=wl_event_source_timer_update)
+        add_test(NAME compositor.screensaver
+            COMMAND ${Python3_EXECUTABLE} -c
+                "import subprocess, sys
+from harness import PrivateBus, isolate_from_host
+isolate_from_host()
+with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True, timeout=10)"
+                $<TARGET_FILE:vela-screensaver-test>
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/tests/functional)
+        set_tests_properties(compositor.screensaver PROPERTIES TIMEOUT 20)
+
         add_executable(vela-bluetooth-hint-test tests/bluetooth_hint_test.c src/bluetooth.c)
         target_include_directories(vela-bluetooth-hint-test PRIVATE src ${VELA_GENERATED_DIR})
         target_compile_definitions(vela-bluetooth-hint-test PRIVATE WLR_USE_UNSTABLE VELA_HAVE_LOGIND=1)
@@ -906,6 +958,7 @@ with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True,
             tests/buffer_test.cpp
             tests/touch_policy_test.cpp
             tests/touch_sequence_test.cpp
+            tests/wine_recovery_test.cpp
             tests/x11_space_test.cpp)
         target_compile_options(vela-compositor-tests PRIVATE -Wall -Wextra)
         target_include_directories(vela-compositor-tests PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)

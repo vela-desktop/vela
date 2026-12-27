@@ -5,6 +5,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControl
 find_package(LayerShellQt REQUIRED)
 
 qt_standard_project_setup(REQUIRES 6.5)
+add_subdirectory(portal)
 
 # The notification body sanitizer and image-data decoder: Qt Core and Gui
 # only, linked by the notification server (fuzz/fuzz_notifications.cpp rebuilds it with libFuzzer's flags).
@@ -29,12 +30,13 @@ vela_add_model(vela-network network vela-process Qt6::DBus)
 add_library(vela-system-status STATIC src/systemstatus.cpp src/systemstatus.h)
 target_include_directories(vela-system-status PUBLIC ${PROJECT_SOURCE_DIR}/common/src)
 target_compile_options(vela-system-status PRIVATE -Wall -Wextra)
-target_link_libraries(vela-system-status PUBLIC vela-bluetooth-client)
+target_link_libraries(vela-system-status PUBLIC vela-bluetooth-client vela-battery)
 vela_add_model(vela-brightness-model brightness Qt6::Network)
 vela_add_model(vela-thumbnails filethumbnails Qt6::Quick)
 
 add_library(vela-battery STATIC
     src/batteryalerts.cpp src/batteryalerts.h
+    src/powerstate.cpp src/powerstate.h
     src/upowerbatteries.cpp src/upowerbatteries.h)
 target_compile_options(vela-battery PRIVATE -Wall -Wextra)
 target_link_libraries(vela-battery PUBLIC Qt6::DBus)
@@ -51,6 +53,7 @@ vela_add_model(vela-launcher-entry launcherentry Qt6::DBus)
 vela_add_model(vela-taskbar-model taskbarmodel vela-launcher-entry vela-apps vela-shell-config vela-toplevels Qt6::Network)
 vela_add_model(vela-tray tray Qt6::DBus Qt6::Quick)
 vela_add_model(vela-sleep-guard sleepguard Qt6::DBus Qt6::Network)
+vela_add_model(vela-power-policy powerpolicy Qt6::Core)
 vela_add_model(vela-battery-notices batterynotices vela-notifications vela-battery)
 vela_add_model(vela-search-results searchresults vela-apps vela-calculator vela-settings-catalog)
 vela_add_model(vela-desktop-model desktopmodel vela-apps vela-system-actions Qt6::Gui Qt6::Network)
@@ -72,6 +75,8 @@ set(vela_shell_models
 
 qt_add_executable(vela-shell
     src/main.cpp
+    src/powercontroller.cpp src/powercontroller.h
+    portal/portalprobe.cpp portal/portalprobe.h
     src/audioapps.h
     src/batterysettings.h
     src/desktopexec.h
@@ -226,7 +231,7 @@ target_link_libraries(vela-shell PRIVATE
     ${vela_shell_models}
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
-    vela-battery vela-shell-config vela-calculator vela-toplevels vela-clipboard
+    vela-battery vela-shell-config vela-calculator vela-toplevels vela-clipboard vela-power-policy vela-sandbox
     vela-notification-activation vela-alloc
     vela-settings-catalog # Settings' pages (common/src/settingscatalog.h)
     vela-touchscreen
@@ -291,6 +296,21 @@ if(VELA_BUILD_TOOLS)
         target_link_libraries(vela-sleepguard-test PRIVATE vela-sleep-guard Qt6::Test)
         vela_add_qt_test(NAME shell-sleepguard COMMAND vela-sleepguard-test REQUIRE_PRIVATE_DBUS TIMEOUT 60)
     endif()
+
+    qt_add_executable(vela-power-controller-test tests/powercontroller_test.cpp
+        src/powercontroller.cpp src/powercontroller.h
+        portal/portalprobe.cpp portal/portalprobe.h)
+    target_include_directories(vela-power-controller-test PRIVATE src)
+    target_link_libraries(vela-power-controller-test PRIVATE vela-power-policy vela-sleep-guard
+        vela-battery vela-sandbox Qt6::Test)
+    vela_add_qt_test(NAME shell-power-controller COMMAND vela-power-controller-test REQUIRE_PRIVATE_DBUS
+        ISOLATE_XDG TIMEOUT 60 ENVIRONMENT "WAYLAND_DISPLAY=wayland-update-test")
+
+    qt_add_executable(vela-power-policy-test tests/powerpolicy_test.cpp
+        ../settings/src/powerpanel.cpp ../settings/src/powerpanel.h)
+    target_include_directories(vela-power-policy-test PRIVATE src ../settings/src)
+    target_link_libraries(vela-power-policy-test PRIVATE vela-power-policy Qt6::Network Qt6::Test)
+    vela_add_qt_test(NAME shell-power-policy COMMAND vela-power-policy-test ISOLATE_XDG)
 
     # Battery notifications (docs/battery-notifications.md §9): the policy
     # and UPower's properties read into it, with no D-Bus...

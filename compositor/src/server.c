@@ -20,6 +20,8 @@
 #include "listen.h"
 #include "lock.h"
 #include "lock_state.h"
+#include "power.h"
+#include "sleep.h"
 #include "motion.h"
 #include "output.h"
 #include "output_manager.h"
@@ -138,8 +140,10 @@ static void handle_layout_change(struct wl_listener *listener, void *data)
 {
     struct vela_server *server = wl_container_of(listener, server, layout_change);
     vela_output_manager_update(server);
+    vela_sleep_layout_changed(server);
     vela_lock_update_layout(server->lock);
     vela_views_check_outputs_later(server);
+    vela_focus_modal_outputs_changed(server);
     if (server->lid_closed) {
         vela_output_manager_schedule_lid_update(server);
     }
@@ -315,6 +319,7 @@ static bool init(struct vela_server *server)
     vela_background_effects_init(display, server->scene);
     vela_discovery_init(&server->discovery, display);
     vela_layers_init(server); // the shell pieces (layer.c)
+    vela_focus_modal_init(server);
     // Seat, cursor, mice, keyboards, gestures (input.c).
     server->input = vela_input_create(server);
 
@@ -325,6 +330,7 @@ static bool init(struct vela_server *server)
     }
     vela_xwayland_init(server); // X11 apps (xwayland.c)
     server->lock = vela_lock_create(server); // lock and inactivity (lock.c)
+    server->power = vela_power_create(server);
     // Accessibility and screen color (a11y.c); VRR and tearing.
     server->scene->tearing_control = VELA_MUST(wlr_tearing_control_manager_v1_create(display, 1));
     server->a11y = vela_a11y_create(server);
@@ -441,11 +447,17 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
     bool start_locked = vela_lock_restart_locked(server->lock_state, server->runtime_dir_fd,
         server->socket_name, getenv("VELA_START_LOCKED") != NULL, &unreadable);
     unsetenv("VELA_START_LOCKED");
+    // A restarted physical compositor could have missed an entire sleep cycle.
+    const bool sleep_gap = server->session && !server->nested && getenv("VELA_RESTARTED");
+    server->sleep = vela_sleep_create(server);
     if (unreadable) {
         wlr_log(WLR_ERROR, "Lock marker unreadable: treating the screen as locked");
     }
-    if (start_locked) {
+    if (start_locked || sleep_gap) {
         vela_lock_engage(server->lock);
+    }
+    if (sleep_gap) {
+        vela_sleep_restart(server);
     }
 
     if (!wlr_backend_start(server->backend)) {
@@ -455,6 +467,9 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
     vela_input_set_cursor_name(server, "default");
 
     setenv("WAYLAND_DISPLAY", socket, 1);
+    // A guest may inherit the host's system bus, including in an inner
+    // headless session. Keep its shell's compatibility guard passive.
+    setenv("VELA_LOCAL_POWER", server->session && !server->nested ? "1" : "0", 1);
     // For Settings, which mustn't offer the nested Alt rows (Alt+E...) as
     // free combinations; never inherited from a Vela this one runs in.
     if (server->nested) {
@@ -499,7 +514,7 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
     unsetenv("VELA_RESTARTED");
     // Engaged before the backend started (above): now that WAYLAND_DISPLAY
     // is set, launch the locker.
-    if (server->locked) {
+    if (server->locked && !server->lock->sleep_barrier) {
         wlr_log(WLR_INFO, "The screen was locked: restarting locked");
         vela_lock_screen(server->lock);
     }
@@ -539,6 +554,7 @@ void vela_server_destroy(struct vela_server *server)
         wl_event_source_remove(server->start_preview_timer);
         server->start_preview_timer = NULL;
     }
+    vela_focus_modal_finish(server);
     vela_bluetooth_finish();
     // We are shutting down: the shell and the agent going away must not be
     // relaunched.
@@ -557,6 +573,10 @@ void vela_server_destroy(struct vela_server *server)
     vela_child_stop(&server->updates);
     vela_brightness_destroy(server);
     vela_commands_stop(server);
+    vela_sleep_destroy(server->sleep);
+    server->sleep = NULL;
+    vela_power_destroy(server->power);
+    server->power = NULL;
     // In supervised sessions, device loss is a restart rather than logout:
     // leave the systemd target/environment active until the supervisor ends
     // the session. Direct launches have no supervisor, so they must stop it

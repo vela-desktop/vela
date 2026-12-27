@@ -182,6 +182,20 @@ display keeps the drag attached to the same point. The hotplug tests in
 coordinates because a window outside the layout can still report the
 output under the pointer.
 
+On the 0.3 branch a floating window also needs a reachable top edge.
+When a move ends, a window returns to its normal size or the layout
+changes, Vela checks each output's usable area separately. The desktop's
+bounding box can include gaps between monitors. Keeping the whole frame
+inside one monitor would prevent intentional overhang and straddling.
+Instead, Vela keeps at least 32 × 16 logical units of the title within
+reach on one output, reduced for small windows and displays. It excludes
+the icon and caption buttons where space permits. For client decorations
+it uses the top of the visible frame, excluding shadow margins. The check
+also runs when a title appears or a client confirms a different size.
+The [interaction tests](../tests/functional/test_interaction.py) check
+mouse and keyboard moves. The output tests remove the monitor carrying
+just the title and check input over a fullscreen window after recovery.
+
 A restore or resize can change the scene before the Wayland client
 has drawn the requested size. Until the client commits that configure
 or a later one, Vela uses the requested size to choose the output, save
@@ -416,8 +430,8 @@ error of 1 µs.
 
 ### 4.3 Drawing late (late latching)
 
-The renderer measures how much CPU+GPU time a frame needs (a high percentile of
-recent measurements) and starts drawing **that time plus a margin before the
+The renderer measures how much CPU+GPU time a frame needs (the recent maximum)
+and starts drawing **that time plus a margin before the
 vblank**, not right after the previous vblank. Input and animations sampled
 later = lower latency. If the estimate is wrong and a vblank is missed, the
 margin grows by itself.
@@ -435,15 +449,29 @@ margin grows by itself.
   read with GPU timestamps (`vkCmdWriteTimestamp2`) brought onto
   `CLOCK_MONOTONIC` with `VK_KHR_calibrated_timestamps`. Without calibrated
   timestamps, the duration of the GPU work plus the commit is used. The cost
-  used is the maximum of the last second (at least 8 frames): one slow frame
-  must not make the following ones miss their vblank.
-- **The margin** starts at 1 ms (`VELA_LATCH_MARGIN`). A frame that shows up late
+  used is the maximum in a ring of 64 measurements over the last second,
+  retaining at least the last eight when available.
+- **The margin** starts at 1 ms. A frame that shows up late
   makes it grow immediately (+max(0.25 ms, period/10)); then it comes back down
   by 0.25 ms per second. The first second after startup or a mode change doesn't
   count (allocations and modesets make a few frames late, once). The budget
   (cost + margin) never exceeds "period − min(0.5 ms, period/4)": right after a
   vblank there is always time for the next one, so the refresh rate is never
   halved.
+- **Later input on a steady output (0.3).** Vela selects the vblank with the
+  full budget. After warmup, 64 consecutive on-time presentations with
+  calibrated GPU completion times let it start drawing closer to that same
+  vblank. For each frame it subtracts the measured cost from the original
+  budget, so a later start does not count against the next frame twice.
+  An early presentation also subtracts the time lost to the earlier vblank.
+  The smallest spare time in the last 64 frames must cover 750 µs plus
+  the reduction. The reduction grows by at most 10 µs per frame and is
+  capped at 250 µs or 4% of a refresh period, whichever is smaller.
+  A close call immediately limits it. A missed or discarded presentation,
+  missing timing, a mode change or a gap in presentations requires fresh
+  evidence. The first frame after idle keeps the full margin. Each output
+  learns independently, without a new timer or extra GPU work. An explicit
+  `VELA_LATCH_MARGIN` sets a minimum and disables the reduction.
 - **Who is late.** If the frame arrives late and the margin can still grow, the
   delay is ours (margin). If the margin is already at its maximum, the delay
   belongs to the output and is learned as latency (§4.2). Once a higher latency
@@ -472,6 +500,18 @@ margin grows by itself.
 Measurements (headless, vkcube, RX 9070 XT): from drawing to light 1.1–1.9 ms at
 every refresh rate between 60 and 360 Hz, against a whole period without late
 latching (2.78 ms at 360 Hz, 16.7 ms at 60 Hz).
+
+With the adaptive margin in 0.3, the absolute 250 µs limit alone left
+too little room at 360 Hz. In one headless trial a frame started 230 µs
+later and finished 130 µs late. The 4% limit allows only 111 µs at 360 Hz.
+With both limits, Vela scheduled drawing on average 214, 215 and 107 µs
+later than the same plans with the full margin at 60, 180 and 360 Hz
+respectively (ten windows and an animated client, RX 9070 XT, RADV 26.3.3).
+In a separate 180 Hz test with 3,400 virtual key events concentrated
+near the cutoff, randomizing the start time per frame increased the
+share shown at the target vblank from 43.5% to 53.2% (equal weight per
+input offset). Three frames missed with adaptation enabled and none
+with it suppressed. Physical display timing still needs verification (§12).
 
 **Nested in KWin** the margin adapts to the host. KWin at 180 Hz composites right
 after the vblank, so the margin rises to its maximum and drawing happens as soon
@@ -1270,9 +1310,10 @@ matched it; then `wlr_scene` went away. Each stage closes only with its tests.
 - ~~**Hardware cursor**: `wlr_output_cursor` uses the wlroots renderer to prepare
   the cursor plane's buffer.~~ Solved in S1: wlroots' renderer, as far as wlroots
   is concerned, is ours (§7.2).
-- ~~**Prediction of isolated frames** (emerged in S1).~~ Solved in S3: with late
-  latching every frame, isolated or not, starts at the same distance from the
-  vblank (nested in KWin: an error of 0.001 ms).
+- ~~**Prediction of isolated frames** (emerged in S1).~~ Solved in S3 by
+  targeting a specific vblank even after idle (nested in KWin, an error of
+  0.001 ms). Since 0.3 the first frame after idle keeps the full margin
+  while steady outputs can start later for the same target (§4.3).
 - **Late latching and scanout on real DRM** (S3): late latching tested from a
   TTY (RX 9070 XT, 2560×1440 at 180 Hz at 125% + 1920×1080 at 75 Hz): dragging a
   window, 0 missed vblanks, 0.03 ms of CPU per frame, 0.01–0.03 ms of GPU work.

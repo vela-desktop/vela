@@ -535,6 +535,19 @@ static void notify_button(struct vela_server *server, struct wlr_pointer_button_
     }
 }
 
+static void finish_pointer_grab(struct vela_server *server, bool snap)
+{
+    if (server->cursor_mode == VELA_CURSOR_MOVE) {
+        vela_snap_end_zone(server, snap);
+    }
+    struct vela_view *grabbed = server->grabbed;
+    server->cursor_mode = VELA_CURSOR_PASSTHROUGH;
+    server->grabbed = NULL;
+    if (grabbed) {
+        vela_view_ensure_reachable(grabbed);
+    }
+}
+
 void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_event *event)
 {
     struct vela_interaction *interaction = server->interaction;
@@ -544,7 +557,6 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
     bool pressed = event->state == WL_POINTER_BUTTON_STATE_PRESSED;
     input->super_tap = false;
     vela_input_hide_super_hints(input);
-    vela_lock_note_activity(server->lock);
     // Locked: the click gives the keyboard to the lock screen under the mouse
     // (with several outputs) and reaches only it.
     if (server->locked) {
@@ -663,11 +675,7 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
         }
         // A release from before keyboard Move or Size cannot finish it.
         if (!interaction->keyboard.view && server->cursor_mode != VELA_CURSOR_PASSTHROUGH) {
-            if (server->cursor_mode == VELA_CURSOR_MOVE) {
-                vela_snap_end_zone(server, true); // released on an edge: it snaps
-            }
-            server->cursor_mode = VELA_CURSOR_PASSTHROUGH;
-            server->grabbed = NULL;
+            finish_pointer_grab(server, true);
             vela_interact_motion(server, event->time_msec);
         }
         return;
@@ -741,7 +749,7 @@ bool vela_interact_validate_window_menu(struct vela_view *view, struct wlr_seat_
     struct vela_server *server = view->server;
     struct vela_interaction *interaction = server->interaction;
     if (!view->mapped || view->minimized || !vela_view_on_current_workspace(view) || server->locked
-        || vela_focus_modal_layer(server) || (vela_views_system_prompt(server) && !vela_view_is_system_prompt(view))) {
+        || vela_focus_is_modal(server) || (vela_views_system_prompt(server) && !vela_view_is_system_prompt(view))) {
         return false;
     }
     struct wlr_surface *view_surface = vela_view_surface(view);
@@ -875,7 +883,7 @@ void vela_interact_begin_keyboard(struct vela_server *server, struct vela_view *
     }
     // Not under the polkit dialog: the keys are the dialog's (the window
     // menu can still ask for it from the shell).
-    if (vela_focus_modal_layer(server)) {
+    if (vela_focus_is_modal(server)) {
         return;
     }
     if (!vela_snap_is_none(view->snap)) {
@@ -1018,10 +1026,11 @@ static void finish_keyboard(struct vela_server *server, bool confirm)
         restore_keyboard_frame(view);
     }
     vela_snap_end_zone(server, false);
-    vela_view_update_taskbar_output(view);
     memset(&interaction->keyboard, 0, sizeof(interaction->keyboard));
     server->cursor_mode = VELA_CURSOR_PASSTHROUGH;
     server->grabbed = NULL;
+    vela_view_ensure_reachable(view);
+    vela_view_update_taskbar_output(view);
     set_cursor(server, "default");
     vela_interact_motion(server, 0);
 }
@@ -1057,8 +1066,11 @@ void vela_interact_cancel_for_lock(struct vela_server *server)
     forget_pointer_presses(interaction);
     interaction->last_key_serial = 0;
     interaction->last_key_client = NULL;
-    server->cursor_mode = VELA_CURSOR_PASSTHROUGH;
-    server->grabbed = NULL;
+    if (server->grabbed) {
+        struct vela_view *view = server->grabbed;
+        vela_interact_cancel_drag(view);
+        vela_view_ensure_reachable(view);
+    }
     server->input->super_tap = false;
     memset(&server->input->implicit_grab, 0, sizeof(server->input->implicit_grab));
 }
@@ -1102,11 +1114,7 @@ void vela_interact_abandon_press(struct vela_server *server, uint32_t time_msec)
     }
     memset(&server->input->implicit_grab, 0, sizeof(server->input->implicit_grab));
     if (!interaction->keyboard.view) {
-        if (server->cursor_mode == VELA_CURSOR_MOVE) {
-            vela_snap_end_zone(server, false);
-        }
-        server->cursor_mode = VELA_CURSOR_PASSTHROUGH;
-        server->grabbed = NULL;
+        finish_pointer_grab(server, false);
     }
     forget_pointer_presses(interaction);
 }
@@ -1130,7 +1138,11 @@ void vela_interact_hide_view(struct vela_view *view)
     if (server->interaction->keyboard.view == view) {
         vela_interact_cancel_keyboard(server);
     }
+    bool grabbed = server->grabbed == view;
     vela_interact_cancel_drag(view);
+    if (grabbed && !view->minimized) {
+        vela_view_ensure_reachable(view);
+    }
     // A locked pointer skips the usual hit test, even when its window is
     // sliding out in the input-transparent layer. Release only this window's
     // constraint, leaving games pinned to all desktops alone.

@@ -4,6 +4,10 @@
 <context>
     <name>Lock</name>
     <message>
+        <source>Waiting for the system…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Signing in…</source>
         <translation>Anmeldung läuft…</translation>
     </message>
@@ -26,6 +30,22 @@
     <message>
         <source>The password is incorrect. Try again.</source>
         <translation>Das Passwort ist falsch. Versuche es erneut.</translation>
+    </message>
+    <message>
+        <source>You can enter your password in a moment.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Authentication is unavailable. Try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>AltGr</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Space</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 </TS>

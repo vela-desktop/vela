@@ -59,6 +59,9 @@ public:
 signals:
     void changed();
     void liveChanged();
+    // Only a new key reveals the indicator. Confirmations can correct an
+    // existing one without displacing another indicator or reopening it.
+    void osdRequested(const QString& name, double value, bool pending, bool reveal);
 
 private:
     struct Output {
@@ -90,6 +93,11 @@ private:
     QTimer m_expiry;
     QByteArray m_buffer;
     bool m_connected = false;
+    bool m_initial = true;
+    quint64 m_osdSerial = 0;
+    double m_osdValue = -1;
+    bool m_osdPending = false;
+    bool m_osdActive = false;
     bool m_live = false;
     QList<Output> m_outputs;
     QHash<QString, Wanted> m_wanted;

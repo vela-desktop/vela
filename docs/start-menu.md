@@ -511,27 +511,17 @@ Sign out, Restart, Shut down.
   asynchronously each time Start opens, never with a blocking call (today
   `CanSuspend` blocks once, when the shell starts); the entries follow
   the answers, which arrive long before the Power menu can be opened.
-- **Locking first:** Hibernate goes through the same path as Sleep. logind
-  announces the sleep (`PrepareForSleep`), the shell asks the compositor
-  to lock, and holds logind's delay inhibitor until the compositor
-  confirms that the desktop is hidden, instead of the old fixed 700 ms:
-  the shell keeps a `watch lock` connection to the compositor
-  ([sleepguard.h](../shell/src/sleepguard.h)), whose line says
-  `{"locked":true,"hidden":true}` once the lock is engaged and every
-  output has rendered its black backdrop, one plugged in while locked
-  included ([lock.h](../compositor/src/lock.h)). What the shell last
-  heard may be older than an unlock still on its way, so on
-  `PrepareForSleep` it asks `lock-state` on the same connection, whose
-  answer (`{"answer":"lock","state":{…}}`) comes after every older line,
-  and only that answer and what follows count. Already locked when the
-  computer sleeps (Super+L before closing the lid), the answer lets the
-  delay go at once. The
-  guarantee is the compositor's: once it is locked, the desktop is hidden
-  behind its black backdrop whether or not `vela-lock` is up, and stays
-  hidden if `vela-lock` crashes ([security-model.md](security-model.md)).
-  If no confirmation comes, the delay is released at logind's limit
-  (`InhibitDelayMaxSec`), as logind would do anyway. Sleep gains the same
-  confirmation.
+- **Lock before sleep and hibernation.** In 0.3 the compositor monitors
+  logind preparation directly on a physical session. It holds a delay,
+  locks the desktop, retires the previous authenticator and waits for
+  protected presentation on each powered output within logind's time
+  limit. A missing presentation leaves the lock engaged. A fresh locker
+  can authenticate after reconciliation. This also covers sleep
+  initiated outside Start and a shell restart during preparation.
+  [SleepGuard](../shell/src/sleepguard.h) retains the earlier ordered
+  `watch lock` and `lock-state` fallback until the compositor confirms
+  its guard outside a transition. See [the handover and recovery
+  rules](power-management.md#protection-across-sleep).
 - **Errors:** the call is interactive, so polkit may ask; if logind or
   polkit refuses, or the call fails, the shell shows a notification
   ("Couldn't hibernate") with the reason logind gave.

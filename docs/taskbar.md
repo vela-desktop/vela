@@ -54,8 +54,16 @@ Prior work reused: Lowell137's [#67](https://github.com/vela-desktop/vela/pull/6
 From left to right: Start, Task View, the app buttons (pinned and running,
 one per app, icons only, paged when space runs out), file transfers, the
 notification area, screen sharing, microphone, Caffeine, the system icons
-(network, volume, battery: quick settings), the clock with the
-notification count, the show-desktop strip.
+(network, volume: quick settings), the battery on a laptop, the clock with
+the notification count, the show-desktop strip.
+
+The battery is a button of its own, as Caffeine, on the main taskbar only.
+Its tooltip gives the charge and the power source. Either click opens a
+menu: the same line at the top, the power modes the system offers with the
+current one marked, and "Power & battery settings". Quick Settings keeps its
+own battery line, for the keyboard and for those used to it. Inside the
+system icons' button the battery could only open Quick Settings, two steps
+from the power modes.
 
 While Start is open, only the taskbar on the display showing the menu
 highlights its Start button. The indicator follows the menu if the output
@@ -429,7 +437,7 @@ are, and a taskbar per display is already a choice of its own.
   Start, Task View, the app buttons (paged up and down when they don't
   fit); at the bottom: file transfers, the notification area (one icon per
   row, "^" above them), screen sharing, microphone, Caffeine, the system
-  icons (one under the other), the clock, the show-desktop strip (8 high,
+  icons (one under the other), the battery, the clock, the show-desktop strip (8 high,
   at the bottom end).
 - "Alignment" keeps its two values: Center centers the apps along the bar;
   Left puts them at its start, which is the top on a vertical bar. Settings
