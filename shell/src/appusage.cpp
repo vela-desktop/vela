@@ -14,17 +14,35 @@
 #include <cmath>
 #include <limits>
 
-namespace {
+namespace vela::start {
 
 constexpr qint64 maxFileSize = 1024 * 1024;
 
-bool validId(const QString& id)
+bool validAppId(const QString& id)
 {
     return !id.isEmpty() && id.size() <= 255
         && std::none_of(id.cbegin(), id.cend(), [](QChar c) { return c.unicode() < 0x20 || c == u'/'; });
 }
 
-} // namespace
+bool openAppState(QFile& file)
+{
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    if (file.size() <= maxFileSize) return true;
+    qWarning("vela-shell: %s is larger than %lld bytes, ignored", qPrintable(file.fileName()),
+        static_cast<long long>(maxFileSize));
+    return false;
+}
+
+bool saveAppState(const QString& path, const QByteArray& text)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile file(path);
+    if (file.open(QIODevice::WriteOnly) && file.write(text) == text.size() && file.commit()) return true;
+    qWarning("vela-shell: can't write %s: %s", qPrintable(path), qPrintable(file.errorString()));
+    return false;
+}
+
+} // namespace vela::start
 
 AppUsage::AppUsage(const QString& path, std::function<qint64()> clock, QObject* parent)
     : QObject(parent)
@@ -32,7 +50,7 @@ AppUsage::AppUsage(const QString& path, std::function<qint64()> clock, QObject* 
     , m_clock(std::move(clock))
 {
     m_writeTimer.setSingleShot(true);
-    m_writeTimer.setInterval(10000);
+    m_writeTimer.setInterval(vela::start::writeDelayMs);
     connect(&m_writeTimer, &QTimer::timeout, this, &AppUsage::flush);
     load();
 }
@@ -59,14 +77,7 @@ qint64 AppUsage::now() const
 void AppUsage::load()
 {
     QFile file(m_path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return; // never written yet
-    }
-    if (file.size() > maxFileSize) {
-        qWarning("vela-shell: %s is larger than %lld bytes, ignored", qPrintable(m_path),
-            static_cast<long long>(maxFileSize));
-        return;
-    }
+    if (!vela::start::openAppState(file)) return;
     const qint64 time = now();
     const QList<QByteArray> lines = file.readAll().split('\n');
     for (const QByteArray& line : lines) {
@@ -81,7 +92,8 @@ void AppUsage::load()
         bool lastOk = false;
         Use use { fields.at(0).toDouble(&scoreOk), fields.at(1).toLongLong(&lastOk) };
         const QString id = QString::fromUtf8(fields.at(2));
-        if (!scoreOk || !lastOk || !std::isfinite(use.score) || use.score <= 0 || use.score > 1e6 || !validId(id)) {
+        if (!scoreOk || !lastOk || !std::isfinite(use.score) || use.score <= 0 || use.score > 1e6
+            || !vela::start::validAppId(id)) {
             continue;
         }
         use.last = std::min(use.last, time); // a clock that went back
@@ -116,7 +128,7 @@ double AppUsage::rank(const QString& desktopId) const
 
 void AppUsage::record(const QString& desktopId)
 {
-    if (!m_enabled || !validId(desktopId)) {
+    if (!m_enabled || !vela::start::validAppId(desktopId)) {
         return;
     }
     if (!m_uses.contains(desktopId) && m_uses.size() >= maxApps) {
@@ -211,11 +223,5 @@ void AppUsage::flush()
         text += QByteArray::number(it->score, 'g', 6) + '\t' + QByteArray::number(it->last) + '\t' + it.key().toUtf8()
             + '\n';
     }
-    QDir().mkpath(QFileInfo(m_path).absolutePath());
-    QSaveFile file(m_path);
-    // Still to do if it fails: the exit's flush tries again.
-    m_dirty = !file.open(QIODevice::WriteOnly) || file.write(text) != text.size() || !file.commit();
-    if (m_dirty) {
-        qWarning("vela-shell: can't write %s: %s", qPrintable(m_path), qPrintable(file.errorString()));
-    }
+    m_dirty = !vela::start::saveAppState(m_path, text);
 }

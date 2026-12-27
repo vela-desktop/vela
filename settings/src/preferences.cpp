@@ -8,7 +8,6 @@
 #include "keyboardoptions.h"
 #include "language.h"
 
-#include "../../common/taskbarsettings.h"
 #include "../../common/privatefile.h"
 #include "../../lock/background.h"
 
@@ -22,7 +21,6 @@ extern "C" {
 #include "batterysettings.h"
 #include "powerpolicy.h"
 #include "../../common/configlock.h"
-#include "clockformat.h"
 #include "dates.h"
 #include "iconprovider.h"
 #include "kdeconfig.h"
@@ -575,33 +573,7 @@ void Preferences::loadShell(const QSettings& settings)
         emit accentChanged();
     }
 
-    m_taskbarAlignment = settings.value(QStringLiteral("taskbar/alignment")).toString() == QLatin1String("left")
-        ? QStringLiteral("left")
-        : QStringLiteral("center");
-    m_taskbarPosition = vela::taskbar::position(settings);
-    m_endTask = settings.value(QStringLiteral("taskbar/endTask"), true).toBool();
-    m_taskView = settings.value(QStringLiteral("taskbar/taskView"), true).toBool();
-    m_taskbarAllScreens = settings.value(QStringLiteral("taskbar/allScreens"), true).toBool();
-    m_showDesktopCorner = settings.value(QStringLiteral("taskbar/showDesktopCorner"), true).toBool();
-    m_taskbarWindowsFrom = settings.value(QStringLiteral("taskbar/windowsFrom")).toString() == QLatin1String("all")
-        ? QStringLiteral("all")
-        : QStringLiteral("desktop");
-    m_taskbarAppsOn = settings.value(QStringLiteral("taskbar/appsOn")).toString() == QLatin1String("window")
-        ? QStringLiteral("window")
-        : QStringLiteral("all");
-    m_taskbarClickActive = settings.value(QStringLiteral("taskbar/clickActive")).toString() == QLatin1String("next")
-        ? QStringLiteral("next")
-        : QStringLiteral("previews");
-    m_taskbarTrayShown = settings.value(QStringLiteral("taskbar/trayShown")).toStringList();
-    for (QString& key : m_taskbarTrayShown) {
-        key = key.trimmed();
-    }
-    m_taskbarTrayShown.removeAll(QString());
-    m_taskbarTrayShown.removeDuplicates();
-    m_taskbarAttention = vela::taskbar::enabled(settings, QStringLiteral("taskbar/attention"));
-    m_taskbarBadges = vela::taskbar::enabled(settings, QStringLiteral("taskbar/badges"));
-    m_taskbarProgress = vela::taskbar::enabled(settings, QStringLiteral("taskbar/progress"));
-    m_taskbarNumberHints = vela::taskbar::enabled(settings, QStringLiteral("taskbar/numberHints"));
+    m_taskbar = vela::taskbar::Settings(settings);
     emit taskbarChanged();
     m_desktopIcons = settings.value(QStringLiteral("desktop/showIcons"), true).toBool();
     emit desktopChanged();
@@ -612,22 +584,8 @@ void Preferences::loadShell(const QSettings& settings)
         emit menusChanged();
     }
     m_startPinned = settings.value(QStringLiteral("start/showPinned"), true).toBool();
-    const QStringList chosen =
-        settings.value(QStringLiteral("start/shortcuts"), vela::start::defaultShortcuts()).toStringList();
-    m_startShortcuts.clear();
-    for (const QString& id : vela::start::shortcutIds()) {
-        if (chosen.contains(id)) {
-            m_startShortcuts.append(id);
-        }
-    }
-    const QStringList letterChosen =
-        settings.value(QStringLiteral("start/letterFilter"), vela::start::defaultLetterFilter()).toStringList();
-    m_startLetterFilter.clear();
-    for (const QString& id : vela::start::letterFilterIds()) {
-        if (letterChosen.contains(id)) {
-            m_startLetterFilter.append(id);
-        }
-    }
+    m_startShortcuts = vela::start::shortcuts(settings);
+    m_startLetterFilter = vela::start::letterFilter(settings);
     m_startHidden = settings.value(QStringLiteral("start/hidden")).toStringList();
     m_startHidden.removeAll(QString());
     m_startHidden.removeDuplicates();
@@ -636,11 +594,8 @@ void Preferences::loadShell(const QSettings& settings)
     m_startIcon = startIcon.kind;
     m_startIconSource = startIcon.source;
     emit startChanged();
-    m_clockDate = settings.value(QStringLiteral("taskbar/showDate"), true).toBool();
-    m_clock24 = vela::clock::hour24(settings);
+    m_clock = vela::clock::Settings(settings);
     m_dateOrder = vela::dates::chosenOrder(settings);
-    m_clockSeconds = settings.value(QStringLiteral("taskbar/clockSeconds"), false).toBool();
-    m_notificationCount = settings.value(QStringLiteral("taskbar/notificationCount"), true).toBool();
     emit clockChanged();
     m_doNotDisturb = settings.value(QStringLiteral("notifications/doNotDisturb"), false).toBool();
     m_silenceWhileSharing = settings.value(QStringLiteral("notifications/silenceWhileSharing"), true).toBool();
@@ -896,6 +851,37 @@ void Preferences::queryCompositor()
     }
 }
 
+namespace {
+
+QString yesNo(bool on)
+{
+    return on ? QStringLiteral("yes") : QStringLiteral("no");
+}
+
+} // namespace
+
+// Notify the bindings even on a failed write, so they show the restored value.
+template <typename T> void Preferences::setShellValue(T& slot, const T& value, const QString& key, Changed notify)
+{
+    if (slot != value) {
+        if (setShell(key, value)) {
+            slot = value;
+        }
+        (this->*notify)();
+    }
+}
+
+template <typename T>
+void Preferences::setCompositorValue(T& slot, const T& value, const QString& key, const QString& text, Changed notify)
+{
+    if (slot != value) {
+        const auto previous = slot;
+        slot = value;
+        keepOrRestore(saveCompositor({ { key, text } }), slot, previous);
+        (this->*notify)();
+    }
+}
+
 bool Preferences::setShell(const QString& key, const QVariant& value)
 {
     return saveShell({ { key, value } });
@@ -1146,12 +1132,7 @@ void Preferences::setLockWallpaper(const QUrl& file)
 
 void Preferences::setLockMediaControls(bool on)
 {
-    if (on != m_lockMediaControls) {
-        if (setShell(QStringLiteral("lock/mediaControls"), on)) {
-            m_lockMediaControls = on;
-        }
-        emit lockScreenChanged();
-    }
+    setShellValue(m_lockMediaControls, on, QStringLiteral("lock/mediaControls"), &Preferences::lockScreenChanged);
 }
 
 // --------------------------------------------------- colors and theme --
@@ -1671,162 +1652,105 @@ void Preferences::setShellTheme(const QString& theme)
 
 void Preferences::setTaskbarAlignment(const QString& alignment)
 {
-    if (alignment != m_taskbarAlignment) {
-        if (setShell(QStringLiteral("taskbar/alignment"), alignment)) {
-            m_taskbarAlignment = alignment;
-        }
-        emit taskbarChanged();
-    }
+    setShellValue(m_taskbar.alignment, alignment, QStringLiteral("taskbar/alignment"), &Preferences::taskbarChanged);
 }
 
 void Preferences::setTaskbarPosition(const QString& position)
 {
     const bool known = position == QLatin1String("bottom") || position == QLatin1String("top")
         || position == QLatin1String("left") || position == QLatin1String("right");
-    if (known && position != m_taskbarPosition) {
-        if (setShell(QStringLiteral("taskbar/position"), position)) {
-            m_taskbarPosition = position;
-        }
-        emit taskbarChanged();
+    if (known) {
+        setShellValue(m_taskbar.position, position, QStringLiteral("taskbar/position"), &Preferences::taskbarChanged);
     }
 }
 
 void Preferences::setEndTask(bool on)
 {
-    if (on != m_endTask) {
-        if (setShell(QStringLiteral("taskbar/endTask"), on)) {
-            m_endTask = on;
-        }
-        emit taskbarChanged();
-    }
+    setShellValue(m_taskbar.endTask, on, QStringLiteral("taskbar/endTask"), &Preferences::taskbarChanged);
 }
 
 void Preferences::setTaskbarWindowsFrom(const QString& value)
 {
-    if ((value == QLatin1String("desktop") || value == QLatin1String("all")) && value != m_taskbarWindowsFrom) {
-        if (setShell(QStringLiteral("taskbar/windowsFrom"), value)) {
-            m_taskbarWindowsFrom = value;
-        }
-        emit taskbarChanged();
+    if (value == QLatin1String("desktop") || value == QLatin1String("all")) {
+        setShellValue(
+            m_taskbar.windowsFrom, value, QStringLiteral("taskbar/windowsFrom"), &Preferences::taskbarChanged);
     }
 }
 
 void Preferences::setTaskbarAppsOn(const QString& value)
 {
-    if ((value == QLatin1String("all") || value == QLatin1String("window")) && value != m_taskbarAppsOn) {
-        if (setShell(QStringLiteral("taskbar/appsOn"), value)) {
-            m_taskbarAppsOn = value;
-        }
-        emit taskbarChanged();
+    if (value == QLatin1String("all") || value == QLatin1String("window")) {
+        setShellValue(m_taskbar.appsOn, value, QStringLiteral("taskbar/appsOn"), &Preferences::taskbarChanged);
     }
 }
 
 void Preferences::setTaskbarClickActive(const QString& value)
 {
-    if ((value == QLatin1String("previews") || value == QLatin1String("next")) && value != m_taskbarClickActive) {
-        if (setShell(QStringLiteral("taskbar/clickActive"), value)) {
-            m_taskbarClickActive = value;
-        }
-        emit taskbarChanged();
+    if (value == QLatin1String("previews") || value == QLatin1String("next")) {
+        setShellValue(
+            m_taskbar.clickActive, value, QStringLiteral("taskbar/clickActive"), &Preferences::taskbarChanged);
     }
 }
 
 void Preferences::setTrayIconShown(const QString& key, bool shown)
 {
-    if (key.isEmpty() || m_taskbarTrayShown.contains(key) == shown) {
+    if (key.isEmpty() || m_taskbar.trayShown.contains(key) == shown) {
         return;
     }
-    QStringList keys = m_taskbarTrayShown;
+    QStringList keys = m_taskbar.trayShown;
     if (shown) {
         keys.append(key);
     } else {
         keys.removeAll(key);
     }
     if (setShell(QStringLiteral("taskbar/trayShown"), keys)) {
-        m_taskbarTrayShown = keys;
+        m_taskbar.trayShown = keys;
     }
     emit taskbarChanged();
 }
 
 void Preferences::setTaskbarAttention(bool value)
 {
-    if (value != m_taskbarAttention) {
-        if (setShell(QStringLiteral("taskbar/attention"), value)) {
-            m_taskbarAttention = value;
-        }
-        emit taskbarChanged();
-    }
+    setShellValue(m_taskbar.attention, value, QStringLiteral("taskbar/attention"), &Preferences::taskbarChanged);
 }
 
 void Preferences::setTaskbarBadges(bool value)
 {
-    if (value != m_taskbarBadges) {
-        if (setShell(QStringLiteral("taskbar/badges"), value)) {
-            m_taskbarBadges = value;
-        }
-        emit taskbarChanged();
-    }
+    setShellValue(m_taskbar.badges, value, QStringLiteral("taskbar/badges"), &Preferences::taskbarChanged);
 }
 
 void Preferences::setTaskbarProgress(bool value)
 {
-    if (value != m_taskbarProgress) {
-        if (setShell(QStringLiteral("taskbar/progress"), value)) {
-            m_taskbarProgress = value;
-        }
-        emit taskbarChanged();
-    }
+    setShellValue(m_taskbar.progress, value, QStringLiteral("taskbar/progress"), &Preferences::taskbarChanged);
 }
 
 void Preferences::setSuperNumberKeys(const QString& mode)
 {
-    if ((mode == QLatin1String("apps") || mode == QLatin1String("desktops") || mode == QLatin1String("off"))
-        && mode != m_superNumberKeys) {
-        const auto previous = m_superNumberKeys;
-        m_superNumberKeys = mode;
-        keepOrRestore(saveCompositor({ { QStringLiteral("super-number-keys"), mode } }), m_superNumberKeys, previous);
-        emit taskbarChanged();
+    if (mode == QLatin1String("apps") || mode == QLatin1String("desktops") || mode == QLatin1String("off")) {
+        setCompositorValue(
+            m_superNumberKeys, mode, QStringLiteral("super-number-keys"), mode, &Preferences::taskbarChanged);
     }
 }
 
 void Preferences::setTaskbarNumberHints(bool value)
 {
-    if (value != m_taskbarNumberHints) {
-        if (setShell(QStringLiteral("taskbar/numberHints"), value)) {
-            m_taskbarNumberHints = value;
-        }
-        emit taskbarChanged();
-    }
+    setShellValue(m_taskbar.numberHints, value, QStringLiteral("taskbar/numberHints"), &Preferences::taskbarChanged);
 }
 
 void Preferences::setTaskbarAllScreens(bool on)
 {
-    if (on != m_taskbarAllScreens) {
-        if (setShell(QStringLiteral("taskbar/allScreens"), on)) {
-            m_taskbarAllScreens = on;
-        }
-        emit taskbarChanged();
-    }
+    setShellValue(m_taskbar.allScreens, on, QStringLiteral("taskbar/allScreens"), &Preferences::taskbarChanged);
 }
 
 void Preferences::setShowDesktopCorner(bool on)
 {
-    if (on != m_showDesktopCorner) {
-        if (setShell(QStringLiteral("taskbar/showDesktopCorner"), on)) {
-            m_showDesktopCorner = on;
-        }
-        emit taskbarChanged();
-    }
+    setShellValue(
+        m_taskbar.showDesktopCorner, on, QStringLiteral("taskbar/showDesktopCorner"), &Preferences::taskbarChanged);
 }
 
 void Preferences::setDesktopIcons(bool on)
 {
-    if (on != m_desktopIcons) {
-        if (setShell(QStringLiteral("desktop/showIcons"), on)) {
-            m_desktopIcons = on;
-        }
-        emit desktopChanged();
-    }
+    setShellValue(m_desktopIcons, on, QStringLiteral("desktop/showIcons"), &Preferences::desktopChanged);
 }
 
 void Preferences::setMenuEntriesHidden(const QStringList& keys, bool hidden)
@@ -1870,12 +1794,7 @@ void Preferences::showAllMenuEntries()
 
 void Preferences::setStartPinned(bool on)
 {
-    if (on != m_startPinned) {
-        if (setShell(QStringLiteral("start/showPinned"), on)) {
-            m_startPinned = on;
-        }
-        emit startChanged();
-    }
+    setShellValue(m_startPinned, on, QStringLiteral("start/showPinned"), &Preferences::startChanged);
 }
 
 void Preferences::setStartShortcut(const QString& id, bool on)
@@ -1934,12 +1853,7 @@ void Preferences::showInStart(const QString& desktopId)
 
 void Preferences::setRememberAppUsage(bool on)
 {
-    if (on != m_rememberAppUsage) {
-        if (setShell(QStringLiteral("start/rememberUsage"), on)) {
-            m_rememberAppUsage = on;
-        }
-        emit startChanged();
-    }
+    setShellValue(m_rememberAppUsage, on, QStringLiteral("start/rememberUsage"), &Preferences::startChanged);
 }
 
 void Preferences::clearAppUsage()
@@ -1995,19 +1909,14 @@ void Preferences::refreshStartIcon()
 
 void Preferences::setClockDate(bool on)
 {
-    if (on != m_clockDate) {
-        if (setShell(QStringLiteral("taskbar/showDate"), on)) {
-            m_clockDate = on;
-        }
-        emit clockChanged();
-    }
+    setShellValue(m_clock.showDate, on, QStringLiteral("taskbar/showDate"), &Preferences::clockChanged);
 }
 
 void Preferences::setClock24(bool on)
 {
-    if (on != m_clock24) {
+    if (on != m_clock.use24) {
         if (setShell(QStringLiteral("clock/hours"), on ? 24 : 12)) {
-            m_clock24 = on;
+            m_clock.use24 = on;
         }
         emit clockChanged();
     }
@@ -2027,57 +1936,34 @@ void Preferences::setDateOrder(const QString& order)
 
 void Preferences::setClockSeconds(bool on)
 {
-    if (on != m_clockSeconds) {
-        if (setShell(QStringLiteral("taskbar/clockSeconds"), on)) {
-            m_clockSeconds = on;
-        }
-        emit clockChanged();
-    }
+    setShellValue(m_clock.showSeconds, on, QStringLiteral("taskbar/clockSeconds"), &Preferences::clockChanged);
 }
 
 void Preferences::setNotificationCount(bool on)
 {
-    if (on != m_notificationCount) {
-        if (setShell(QStringLiteral("taskbar/notificationCount"), on)) {
-            m_notificationCount = on;
-        }
-        emit clockChanged();
-    }
+    setShellValue(
+        m_clock.notificationCount, on, QStringLiteral("taskbar/notificationCount"), &Preferences::clockChanged);
 }
 
 QString Preferences::timeFormat() const
 {
-    return vela::clock::timeFormat(m_clock24);
+    return vela::clock::timeFormat(m_clock.use24);
 }
 
 void Preferences::setTaskView(bool on)
 {
-    if (on != m_taskView) {
-        if (setShell(QStringLiteral("taskbar/taskView"), on)) {
-            m_taskView = on;
-        }
-        emit taskbarChanged();
-    }
+    setShellValue(m_taskbar.taskView, on, QStringLiteral("taskbar/taskView"), &Preferences::taskbarChanged);
 }
 
 void Preferences::setDoNotDisturb(bool on)
 {
-    if (on != m_doNotDisturb) {
-        if (setShell(QStringLiteral("notifications/doNotDisturb"), on)) {
-            m_doNotDisturb = on;
-        }
-        emit doNotDisturbChanged();
-    }
+    setShellValue(m_doNotDisturb, on, QStringLiteral("notifications/doNotDisturb"), &Preferences::doNotDisturbChanged);
 }
 
 void Preferences::setSilenceWhileSharing(bool on)
 {
-    if (on != m_silenceWhileSharing) {
-        if (setShell(QStringLiteral("notifications/silenceWhileSharing"), on)) {
-            m_silenceWhileSharing = on;
-        }
-        emit doNotDisturbChanged();
-    }
+    setShellValue(m_silenceWhileSharing, on, QStringLiteral("notifications/silenceWhileSharing"),
+        &Preferences::doNotDisturbChanged);
 }
 
 bool Preferences::markPowerDefaults()
@@ -2192,45 +2078,6 @@ void Preferences::clearSaveError()
     publishSaveError();
 }
 
-bool Preferences::saveCompositorKeys(const QStringList& keys)
-{
-    QList<QPair<QString, QString>> changes;
-    for (const QString& key : keys) {
-        if (key == QLatin1String("screen-off")) {
-            changes.append({ key, QString::number(m_screenOffMinutes) });
-        } else if (key == QLatin1String("lock-on-idle")) {
-            changes.append({ key, m_lockOnIdle ? QStringLiteral("yes") : QStringLiteral("no") });
-        } else if (key == QLatin1String("language")) {
-            changes.append({ key, m_language });
-        } else if (key == QLatin1String("secret-backend")) {
-            changes.append({ key, m_secretBackend });
-        } else if (key == QLatin1String("theme")) {
-            changes.append({ key, m_visualTheme });
-        } else if (key.endsWith(QLatin1String("-style")) && m_surfaceStyles.contains(key.chopped(6))) {
-            changes.append({ key, m_surfaceStyles.value(key.chopped(6)).toString() });
-        } else if (key == QLatin1String("keyboard-layout") || key == QLatin1String("keyboard-variant")) {
-            QStringList values;
-            for (const QVariant& value : std::as_const(m_layouts)) {
-                values << value.toMap()[key == QLatin1String("keyboard-layout") ? QStringLiteral("layout") : QStringLiteral("variant")].toString();
-            }
-            changes.append({ key, values.join(u',') });
-        } else if (key == QLatin1String("numlock")) {
-            changes.append({ key, m_numLock });
-        } else if (key == QLatin1String("caps-lock-osd")) {
-            changes.append({ key, m_capsLockOsd ? QStringLiteral("yes") : QStringLiteral("no") });
-        } else if (key == QLatin1String("super-opens-start")) {
-            changes.append({ key, m_superOpensStart ? QStringLiteral("yes") : QStringLiteral("no") });
-        } else if (key == QLatin1String("keyboard-options")) {
-            changes.append({ key, m_keyboardOptions.join(u',') });
-        } else if (key == QLatin1String("keyboard-repeat-delay")) {
-            changes.append({ key, QString::number(m_repeatDelay) });
-        } else if (key == QLatin1String("keyboard-repeat-rate")) {
-            changes.append({ key, QString::number(m_repeatRate) });
-        }
-    }
-    return saveCompositor(changes);
-}
-
 bool Preferences::saveCompositor(const QList<QPair<QString, QString>>& changes)
 {
     // The file as it is now (the compositor may have changed it), with these
@@ -2306,19 +2153,15 @@ void Preferences::setScreenOffMinutes(int minutes)
     if (minutes != m_screenOffMinutes) {
         const auto previous = m_screenOffMinutes;
         m_screenOffMinutes = std::max(0, minutes);
-        keepOrRestore(saveCompositorKeys(QStringList { QStringLiteral("screen-off") }), m_screenOffMinutes, previous);
+        keepOrRestore(saveCompositor({ { QStringLiteral("screen-off"), QString::number(m_screenOffMinutes) } }),
+            m_screenOffMinutes, previous);
         emit idleChanged();
     }
 }
 
 void Preferences::setLockOnIdle(bool on)
 {
-    if (on != m_lockOnIdle) {
-        const auto previous = m_lockOnIdle;
-        m_lockOnIdle = on;
-        keepOrRestore(saveCompositorKeys(QStringList { QStringLiteral("lock-on-idle") }), m_lockOnIdle, previous);
-        emit idleChanged();
-    }
+    setCompositorValue(m_lockOnIdle, on, QStringLiteral("lock-on-idle"), yesNo(on), &Preferences::idleChanged);
 }
 
 QVariantList Preferences::languages() const
@@ -2344,12 +2187,7 @@ QVariantList Preferences::languages() const
 
 void Preferences::setLanguage(const QString& language)
 {
-    if (language != m_language) {
-        const auto previous = m_language;
-        m_language = language;
-        keepOrRestore(saveCompositorKeys(QStringList { QStringLiteral("language") }), m_language, previous);
-        emit languageChanged();
-    }
+    setCompositorValue(m_language, language, QStringLiteral("language"), language, &Preferences::languageChanged);
 }
 
 bool Preferences::isSecretBackendInstalled(const QString& backend) const
@@ -2419,7 +2257,7 @@ void Preferences::setSecretBackend(const QString& backend)
         const auto previous = m_secretBackend;
         const bool previouslyConfigured = m_secretBackendConfigured;
         m_secretBackend = backend;
-        const bool saved = saveCompositorKeys(QStringList { QStringLiteral("secret-backend") });
+        const bool saved = saveCompositor({ { QStringLiteral("secret-backend"), m_secretBackend } });
         if (saved) {
             m_secretBackendConfigured = true;
         } else if (!m_restoredFromFile) {
@@ -2437,12 +2275,8 @@ void Preferences::setVisualTheme(const QString& name)
 {
     // Only a name themefile.h would load: a path stays out of vela.conf.
     const QString theme = name.isEmpty() ? vela::themes::defaultTheme() : name;
-    if (theme != m_visualTheme && vela::themes::validName(theme)) {
-        const QString previous = m_visualTheme;
-        m_visualTheme = theme;
-        // The shell and the apps follow (Appearance watches vela.conf).
-        keepOrRestore(saveCompositorKeys(QStringList { QStringLiteral("theme") }), m_visualTheme, previous);
-        emit visualThemeChanged();
+    if (vela::themes::validName(theme)) {
+        setCompositorValue(m_visualTheme, theme, QStringLiteral("theme"), theme, &Preferences::visualThemeChanged);
     }
 }
 
@@ -2476,7 +2310,7 @@ void Preferences::setSurfaceStyle(const QString& surface, const QString& style)
     }
     const QString previous = m_surfaceStyles.value(surface).toString();
     m_surfaceStyles.insert(surface, name);
-    if (!saveCompositorKeys(QStringList { surface + QStringLiteral("-style") })) {
+    if (!saveCompositor({ { surface + QStringLiteral("-style"), name } })) {
         if (!m_restoredFromFile) {
             m_surfaceStyles.insert(surface, previous);
         }
@@ -2497,22 +2331,7 @@ QVariantMap Preferences::themeSurfacePictures(const QString& theme, const QStrin
 
 void Preferences::resetThemes()
 {
-    const QString previousTheme = m_visualTheme;
-    const QVariantMap previousStyles = m_surfaceStyles;
-    QStringList keys { QStringLiteral("theme") };
-    m_visualTheme = vela::themes::defaultTheme();
-    for (auto it = m_surfaceStyles.begin(); it != m_surfaceStyles.end(); ++it) {
-        it.value() = QString();
-        keys.append(it.key() + QStringLiteral("-style"));
-    }
-    if (!saveCompositorKeys(keys)) {
-        if (!m_restoredFromFile) {
-            m_visualTheme = previousTheme;
-            m_surfaceStyles = previousStyles;
-        }
-        m_restoredFromFile = false;
-    }
-    emit visualThemeChanged();
+    setThemeAndStyles(vela::themes::defaultTheme(), {});
 }
 
 QString Preferences::displayName(const QString& surface, const QString& name) const
@@ -2551,17 +2370,17 @@ void Preferences::setThemeAndStyles(const QString& theme, const QVariantMap& sty
     const QString name = theme.isEmpty() ? vela::themes::defaultTheme() : theme;
     const QString previousTheme = m_visualTheme;
     const QVariantMap previousStyles = m_surfaceStyles;
-    QStringList keys;
+    QList<QPair<QString, QString>> changes;
     if (vela::themes::validName(name)) {
         m_visualTheme = name;
-        keys.append(QStringLiteral("theme"));
+        changes.append({ QStringLiteral("theme"), name });
     }
     for (auto it = m_surfaceStyles.begin(); it != m_surfaceStyles.end(); ++it) {
         const QString style = styles.value(it.key()).toString().trimmed();
         it.value() = style.isEmpty() || vela::themes::validName(style) ? style : QString();
-        keys.append(it.key() + QStringLiteral("-style"));
+        changes.append({ it.key() + QStringLiteral("-style"), it.value().toString() });
     }
-    if (!saveCompositorKeys(keys)) {
+    if (!saveCompositor(changes)) {
         if (!m_restoredFromFile) {
             m_visualTheme = previousTheme;
             m_surfaceStyles = previousStyles;
@@ -2573,7 +2392,14 @@ void Preferences::setThemeAndStyles(const QString& theme, const QVariantMap& sty
 
 bool Preferences::saveLayouts()
 {
-    return saveCompositorKeys(QStringList { QStringLiteral("keyboard-layout"), QStringLiteral("keyboard-variant") });
+    QStringList layouts, variants;
+    for (const QVariant& value : std::as_const(m_layouts)) {
+        const QVariantMap entry = value.toMap();
+        layouts << entry.value(QStringLiteral("layout")).toString();
+        variants << entry.value(QStringLiteral("variant")).toString();
+    }
+    return saveCompositor({ { QStringLiteral("keyboard-layout"), layouts.join(u',') },
+        { QStringLiteral("keyboard-variant"), variants.join(u',') } });
 }
 
 void Preferences::addKeyboardLayout(const QString& layout, const QString& variant)
@@ -2629,36 +2455,20 @@ void Preferences::moveKeyboardLayoutUp(int index)
 
 void Preferences::setNumLock(const QString& mode)
 {
-    if (mode == m_numLock
-        || (mode != QLatin1String("off") && mode != QLatin1String("on") && mode != QLatin1String("last"))) {
-        return;
+    if (mode == QLatin1String("off") || mode == QLatin1String("on") || mode == QLatin1String("last")) {
+        setCompositorValue(m_numLock, mode, QStringLiteral("numlock"), mode, &Preferences::keyboardChanged);
     }
-    const QString previous = m_numLock;
-    m_numLock = mode;
-    keepOrRestore(saveCompositorKeys(QStringList { QStringLiteral("numlock") }), m_numLock, previous);
-    emit keyboardChanged();
 }
 
 void Preferences::setCapsLockOsd(bool on)
 {
-    if (on == m_capsLockOsd) {
-        return;
-    }
-    const bool previous = m_capsLockOsd;
-    m_capsLockOsd = on;
-    keepOrRestore(saveCompositorKeys(QStringList { QStringLiteral("caps-lock-osd") }), m_capsLockOsd, previous);
-    emit keyboardChanged();
+    setCompositorValue(m_capsLockOsd, on, QStringLiteral("caps-lock-osd"), yesNo(on), &Preferences::keyboardChanged);
 }
 
 void Preferences::setSuperOpensStart(bool on)
 {
-    if (on == m_superOpensStart) {
-        return;
-    }
-    const bool previous = m_superOpensStart;
-    m_superOpensStart = on;
-    keepOrRestore(saveCompositorKeys(QStringList { QStringLiteral("super-opens-start") }), m_superOpensStart, previous);
-    emit keyboardChanged();
+    setCompositorValue(
+        m_superOpensStart, on, QStringLiteral("super-opens-start"), yesNo(on), &Preferences::keyboardChanged);
 }
 
 QString Preferences::capsKey() const
@@ -2719,7 +2529,8 @@ void Preferences::setKeyChoice(int control, const QString& value)
         return; // already so, or a value the control doesn't offer
     }
     m_keyboardOptions = changed;
-    keepOrRestore(saveCompositorKeys(QStringList { QStringLiteral("keyboard-options") }), m_keyboardOptions, shown);
+    keepOrRestore(saveCompositor({ { QStringLiteral("keyboard-options"), m_keyboardOptions.join(u',') } }),
+        m_keyboardOptions, shown);
     emit keyboardChanged();
 }
 
@@ -2728,7 +2539,8 @@ void Preferences::setRepeatDelay(int ms)
     if (ms != m_repeatDelay) {
         const auto previous = m_repeatDelay;
         m_repeatDelay = std::clamp(ms, 100, 2000);
-        keepOrRestore(saveCompositorKeys(QStringList { QStringLiteral("keyboard-repeat-delay") }), m_repeatDelay, previous);
+        keepOrRestore(saveCompositor({ { QStringLiteral("keyboard-repeat-delay"), QString::number(m_repeatDelay) } }),
+            m_repeatDelay, previous);
         emit keyboardChanged();
     }
 }
@@ -2738,111 +2550,69 @@ void Preferences::setRepeatRate(int perSecond)
     if (perSecond != m_repeatRate) {
         const auto previous = m_repeatRate;
         m_repeatRate = std::clamp(perSecond, 1, 100);
-        keepOrRestore(saveCompositorKeys(QStringList { QStringLiteral("keyboard-repeat-rate") }), m_repeatRate, previous);
+        keepOrRestore(saveCompositor({ { QStringLiteral("keyboard-repeat-rate"), QString::number(m_repeatRate) } }),
+            m_repeatRate, previous);
         emit keyboardChanged();
     }
 }
 
 // ------------------------------------------- night light and accessibility --
 
-namespace {
-
-QString yesNo(bool on)
-{
-    return on ? QStringLiteral("yes") : QStringLiteral("no");
-}
-
-} // namespace
-
 void Preferences::setNightLight(bool on)
 {
-    if (on != m_nightLight) {
-        const auto previous = m_nightLight;
-        m_nightLight = on;
-        keepOrRestore(saveCompositor({ { QStringLiteral("night-light"), yesNo(on) } }), m_nightLight, previous);
-        emit nightLightChanged();
-    }
+    setCompositorValue(m_nightLight, on, QStringLiteral("night-light"), yesNo(on), &Preferences::nightLightChanged);
 }
 
 void Preferences::setNightTemperature(int kelvin)
 {
     kelvin = std::clamp((kelvin + 50) / 100 * 100, VELA_NIGHT_KELVIN_MIN, VELA_NIGHT_KELVIN_MAX);
-    if (kelvin != m_nightTemperature) {
-        const auto previous = m_nightTemperature;
-        m_nightTemperature = kelvin;
-        keepOrRestore(saveCompositor({ { QStringLiteral("night-light-temperature"), QString::number(kelvin) } }), m_nightTemperature, previous);
-        emit nightLightChanged();
-    }
+    setCompositorValue(m_nightTemperature, kelvin, QStringLiteral("night-light-temperature"), QString::number(kelvin),
+        &Preferences::nightLightChanged);
 }
 
 /** Persist the NVIDIA workaround setting and notify bindings in the UI. */
 void Preferences::setNightNvidiaFix(bool on)
 {
-    if (on != m_nightNvidiaFix) {
-        const auto previous = m_nightNvidiaFix;
-        m_nightNvidiaFix = on;
-        keepOrRestore(saveCompositor({ { QStringLiteral("night-light-nvidia-fix"), yesNo(on) } }), m_nightNvidiaFix, previous);
-        emit nightLightChanged();
-    }
+    setCompositorValue(
+        m_nightNvidiaFix, on, QStringLiteral("night-light-nvidia-fix"), yesNo(on), &Preferences::nightLightChanged);
 }
 
 void Preferences::setNightSchedule(const QString& schedule)
 {
-    if (schedule != m_nightSchedule) {
-        const auto previous = m_nightSchedule;
-        m_nightSchedule = schedule;
-        keepOrRestore(saveCompositor({ { QStringLiteral("night-light-schedule"), schedule } }), m_nightSchedule, previous);
-        emit nightLightChanged();
-    }
+    setCompositorValue(
+        m_nightSchedule, schedule, QStringLiteral("night-light-schedule"), schedule, &Preferences::nightLightChanged);
 }
 
 void Preferences::setNightFrom(const QString& time)
 {
-    if (time != m_nightFrom && QTime::fromString(time, QStringLiteral("HH:mm")).isValid()) {
-        const auto previous = m_nightFrom;
-        m_nightFrom = time;
-        keepOrRestore(saveCompositor({ { QStringLiteral("night-light-from"), time } }), m_nightFrom, previous);
-        emit nightLightChanged();
+    if (QTime::fromString(time, QStringLiteral("HH:mm")).isValid()) {
+        setCompositorValue(
+            m_nightFrom, time, QStringLiteral("night-light-from"), time, &Preferences::nightLightChanged);
     }
 }
 
 void Preferences::setNightTo(const QString& time)
 {
-    if (time != m_nightTo && QTime::fromString(time, QStringLiteral("HH:mm")).isValid()) {
-        const auto previous = m_nightTo;
-        m_nightTo = time;
-        keepOrRestore(saveCompositor({ { QStringLiteral("night-light-to"), time } }), m_nightTo, previous);
-        emit nightLightChanged();
+    if (QTime::fromString(time, QStringLiteral("HH:mm")).isValid()) {
+        setCompositorValue(m_nightTo, time, QStringLiteral("night-light-to"), time, &Preferences::nightLightChanged);
     }
 }
 
 void Preferences::setTearing(bool on)
 {
-    if (on != m_tearing) {
-        const auto previous = m_tearing;
-        m_tearing = on;
-        keepOrRestore(saveCompositor({ { QStringLiteral("tearing"), yesNo(on) } }), m_tearing, previous);
-        emit accessibilityChanged();
-    }
+    setCompositorValue(m_tearing, on, QStringLiteral("tearing"), yesNo(on), &Preferences::accessibilityChanged);
 }
 
 void Preferences::setVrr(const QString& mode)
 {
-    if (mode != m_vrr) {
-        const auto previous = m_vrr;
-        m_vrr = mode;
-        keepOrRestore(saveCompositor({ { QStringLiteral("variable-refresh"), mode } }), m_vrr, previous);
-        emit accessibilityChanged();
-    }
+    setCompositorValue(m_vrr, mode, QStringLiteral("variable-refresh"), mode, &Preferences::accessibilityChanged);
 }
 
 void Preferences::setDirectScanout(const QString& mode)
 {
-    if ((mode == QLatin1String("auto") || mode == QLatin1String("no")) && mode != m_directScanout) {
-        const auto previous = m_directScanout;
-        m_directScanout = mode;
-        keepOrRestore(saveCompositor({ { QStringLiteral("direct-scanout"), mode } }), m_directScanout, previous);
-        emit accessibilityChanged();
+    if (mode == QLatin1String("auto") || mode == QLatin1String("no")) {
+        setCompositorValue(
+            m_directScanout, mode, QStringLiteral("direct-scanout"), mode, &Preferences::accessibilityChanged);
     }
 }
 
@@ -2857,73 +2627,44 @@ void Preferences::setMagnifier(bool on)
 
 void Preferences::setMagnifierStep(int percent)
 {
-    if (percent != m_magnifierStep) {
-        const auto previous = m_magnifierStep;
-        m_magnifierStep = percent;
-        keepOrRestore(saveCompositor({ { QStringLiteral("magnifier-step"), QString::number(percent) } }), m_magnifierStep, previous);
-        emit accessibilityChanged();
-    }
+    setCompositorValue(m_magnifierStep, percent, QStringLiteral("magnifier-step"), QString::number(percent),
+        &Preferences::accessibilityChanged);
 }
 
 void Preferences::setColorFilter(bool on)
 {
-    if (on != m_colorFilter) {
-        const auto previous = m_colorFilter;
-        m_colorFilter = on;
-        keepOrRestore(saveCompositor({ { QStringLiteral("color-filters"), yesNo(on) } }), m_colorFilter, previous);
-        emit accessibilityChanged();
-    }
+    setCompositorValue(
+        m_colorFilter, on, QStringLiteral("color-filters"), yesNo(on), &Preferences::accessibilityChanged);
 }
 
 void Preferences::setColorFilterKind(const QString& kind)
 {
-    if (kind != m_colorFilterKind) {
-        const auto previous = m_colorFilterKind;
-        m_colorFilterKind = kind;
-        keepOrRestore(saveCompositor({ { QStringLiteral("color-filter"), kind } }), m_colorFilterKind, previous);
-        emit accessibilityChanged();
-    }
+    setCompositorValue(
+        m_colorFilterKind, kind, QStringLiteral("color-filter"), kind, &Preferences::accessibilityChanged);
 }
 
 void Preferences::setColorFilterShortcut(bool on)
 {
-    if (on != m_colorFilterShortcut) {
-        const auto previous = m_colorFilterShortcut;
-        m_colorFilterShortcut = on;
-        keepOrRestore(saveCompositor({ { QStringLiteral("color-filters-shortcut"), yesNo(on) } }), m_colorFilterShortcut, previous);
-        emit accessibilityChanged();
-    }
+    setCompositorValue(m_colorFilterShortcut, on, QStringLiteral("color-filters-shortcut"), yesNo(on),
+        &Preferences::accessibilityChanged);
 }
 
 void Preferences::setStickyKeys(bool on)
 {
-    if (on != m_stickyKeys) {
-        const auto previous = m_stickyKeys;
-        m_stickyKeys = on;
-        keepOrRestore(saveCompositor({ { QStringLiteral("sticky-keys"), yesNo(on) } }), m_stickyKeys, previous);
-        emit accessibilityChanged();
-    }
+    setCompositorValue(m_stickyKeys, on, QStringLiteral("sticky-keys"), yesNo(on), &Preferences::accessibilityChanged);
 }
 
 void Preferences::setAnimationEffects(bool on)
 {
-    if (on != m_animationEffects) {
-        const auto previous = m_animationEffects;
-        m_animationEffects = on;
-        keepOrRestore(saveCompositor({ { QStringLiteral("animation-effects"), yesNo(on) } }), m_animationEffects, previous);
-        emit accessibilityChanged();
-    }
+    setCompositorValue(
+        m_animationEffects, on, QStringLiteral("animation-effects"), yesNo(on), &Preferences::accessibilityChanged);
 }
 
 void Preferences::setAnimationDuration(int percent)
 {
     percent = qBound(50, percent, 300);
-    if (percent != m_animationDuration) {
-        const auto previous = m_animationDuration;
-        m_animationDuration = percent;
-        keepOrRestore(saveCompositor({ { QStringLiteral("animation-duration"), QString::number(percent) } }), m_animationDuration, previous);
-        emit accessibilityChanged();
-    }
+    setCompositorValue(m_animationDuration, percent, QStringLiteral("animation-duration"), QString::number(percent),
+        &Preferences::accessibilityChanged);
 }
 
 // ---------------------------------------------------- mouse and touchpad --
@@ -2931,114 +2672,60 @@ void Preferences::setAnimationDuration(int percent)
 void Preferences::setMouseSpeed(int value)
 {
     value = std::clamp(value, 1, 20);
-    if (value != m_mouseSpeed) {
-        const auto previous = m_mouseSpeed;
-        m_mouseSpeed = value;
-        keepOrRestore(saveCompositor({ { QStringLiteral("mouse-speed"), QString::number(value) } }), m_mouseSpeed, previous);
-        emit inputChanged();
-    }
+    setCompositorValue(m_mouseSpeed, value, QStringLiteral("mouse-speed"), QString::number(value));
 }
 
 void Preferences::setMousePrecision(bool on)
 {
-    if (on != m_mousePrecision) {
-        const auto previous = m_mousePrecision;
-        m_mousePrecision = on;
-        keepOrRestore(saveCompositor({ { QStringLiteral("mouse-precision"), yesNo(on) } }), m_mousePrecision, previous);
-        emit inputChanged();
-    }
+    setCompositorValue(m_mousePrecision, on, QStringLiteral("mouse-precision"), yesNo(on));
 }
 
 void Preferences::setMouseLeftHanded(bool on)
 {
-    if (on != m_mouseLeftHanded) {
-        const auto previous = m_mouseLeftHanded;
-        m_mouseLeftHanded = on;
-        keepOrRestore(saveCompositor({ { QStringLiteral("mouse-primary-button"), on ? QStringLiteral("right") : QStringLiteral("left") } }), m_mouseLeftHanded, previous);
-        emit inputChanged();
-    }
+    setCompositorValue(m_mouseLeftHanded, on, QStringLiteral("mouse-primary-button"),
+        on ? QStringLiteral("right") : QStringLiteral("left"));
 }
 
 void Preferences::setWheelLines(int lines)
 {
     lines = std::clamp(lines, 1, 20);
-    if (lines != m_wheelLines) {
-        const auto previous = m_wheelLines;
-        m_wheelLines = lines;
-        keepOrRestore(saveCompositor({ { QStringLiteral("mouse-scroll-lines"), QString::number(lines) } }), m_wheelLines, previous);
-        emit inputChanged();
-    }
+    setCompositorValue(m_wheelLines, lines, QStringLiteral("mouse-scroll-lines"), QString::number(lines));
 }
 
 void Preferences::setTouchpad(bool on)
 {
-    if (on != m_touchpad) {
-        const auto previous = m_touchpad;
-        m_touchpad = on;
-        keepOrRestore(saveCompositor({ { QStringLiteral("touchpad"), yesNo(on) } }), m_touchpad, previous);
-        emit inputChanged();
-    }
+    setCompositorValue(m_touchpad, on, QStringLiteral("touchpad"), yesNo(on));
 }
 
 void Preferences::setTouchpadWithMouse(bool on)
 {
-    if (on != m_touchpadWithMouse) {
-        const auto previous = m_touchpadWithMouse;
-        m_touchpadWithMouse = on;
-        keepOrRestore(saveCompositor({ { QStringLiteral("touchpad-with-mouse"), yesNo(on) } }), m_touchpadWithMouse, previous);
-        emit inputChanged();
-    }
+    setCompositorValue(m_touchpadWithMouse, on, QStringLiteral("touchpad-with-mouse"), yesNo(on));
 }
 
 void Preferences::setTouchpadSpeed(int value)
 {
     value = std::clamp(value, 1, 20);
-    if (value != m_touchpadSpeed) {
-        const auto previous = m_touchpadSpeed;
-        m_touchpadSpeed = value;
-        keepOrRestore(saveCompositor({ { QStringLiteral("touchpad-speed"), QString::number(value) } }), m_touchpadSpeed, previous);
-        emit inputChanged();
-    }
+    setCompositorValue(m_touchpadSpeed, value, QStringLiteral("touchpad-speed"), QString::number(value));
 }
 
 void Preferences::setTouchpadTap(bool on)
 {
-    if (on != m_touchpadTap) {
-        const auto previous = m_touchpadTap;
-        m_touchpadTap = on;
-        keepOrRestore(saveCompositor({ { QStringLiteral("touchpad-tap"), yesNo(on) } }), m_touchpadTap, previous);
-        emit inputChanged();
-    }
+    setCompositorValue(m_touchpadTap, on, QStringLiteral("touchpad-tap"), yesNo(on));
 }
 
 void Preferences::setTouchpadNatural(bool on)
 {
-    if (on != m_touchpadNatural) {
-        const auto previous = m_touchpadNatural;
-        m_touchpadNatural = on;
-        keepOrRestore(saveCompositor({ { QStringLiteral("touchpad-natural-scroll"), yesNo(on) } }), m_touchpadNatural, previous);
-        emit inputChanged();
-    }
+    setCompositorValue(m_touchpadNatural, on, QStringLiteral("touchpad-natural-scroll"), yesNo(on));
 }
 
 void Preferences::setThreeFingers(const QString& action)
 {
-    if (action != m_threeFingers) {
-        const auto previous = m_threeFingers;
-        m_threeFingers = action;
-        keepOrRestore(saveCompositor({ { QStringLiteral("touchpad-three-fingers"), action } }), m_threeFingers, previous);
-        emit inputChanged();
-    }
+    setCompositorValue(m_threeFingers, action, QStringLiteral("touchpad-three-fingers"), action);
 }
 
 void Preferences::setFourFingers(const QString& action)
 {
-    if (action != m_fourFingers) {
-        const auto previous = m_fourFingers;
-        m_fourFingers = action;
-        keepOrRestore(saveCompositor({ { QStringLiteral("touchpad-four-fingers"), action } }), m_fourFingers, previous);
-        emit inputChanged();
-    }
+    setCompositorValue(m_fourFingers, action, QStringLiteral("touchpad-four-fingers"), action);
 }
 
 // ------------------------------------------------------------- touchscreen --
@@ -3119,19 +2806,9 @@ QVariantMap Preferences::touchLimits() const
     };
 }
 
-template <typename T> void Preferences::setTouchValue(T& slot, const T& value, const QString& key, const QString& text)
-{
-    if (slot != value) {
-        const auto previous = slot;
-        slot = value;
-        keepOrRestore(saveCompositor({ { key, text } }), slot, previous);
-        emit inputChanged();
-    }
-}
-
 void Preferences::setTouchscreen(bool value)
 {
-    setTouchValue(m_touchscreen, value, QStringLiteral("touchscreen"), yesNo(value));
+    setCompositorValue(m_touchscreen, value, QStringLiteral("touchscreen"), yesNo(value));
 }
 
 void Preferences::setTouchscreenOutput(const QString& value)
@@ -3139,35 +2816,35 @@ void Preferences::setTouchscreenOutput(const QString& value)
     if (!validTouchOutput(value)) {
         return;
     }
-    setTouchValue(m_touchscreenOutput, value, QStringLiteral("touchscreen-output"), value);
+    setCompositorValue(m_touchscreenOutput, value, QStringLiteral("touchscreen-output"), value);
 }
 
 void Preferences::setTouchHold(bool value)
 {
-    setTouchValue(m_touchHold, value, QStringLiteral("touch-hold"), yesNo(value));
+    setCompositorValue(m_touchHold, value, QStringLiteral("touch-hold"), yesNo(value));
 }
 
 void Preferences::setTouchHoldTime(int value)
 {
     value = std::clamp(value, VELA_TOUCH_HOLD_MS_MIN, VELA_TOUCH_HOLD_MS_MAX);
-    setTouchValue(m_touchHoldTime, value, QStringLiteral("touch-hold-time"), QString::number(value));
+    setCompositorValue(m_touchHoldTime, value, QStringLiteral("touch-hold-time"), QString::number(value));
 }
 
 void Preferences::setTouchDoubleTapTime(int value)
 {
     value = std::clamp(value, VELA_TOUCH_DOUBLE_TAP_MS_MIN, VELA_TOUCH_DOUBLE_TAP_MS_MAX);
-    setTouchValue(m_touchDoubleTapTime, value, QStringLiteral("touch-double-tap-time"), QString::number(value));
+    setCompositorValue(m_touchDoubleTapTime, value, QStringLiteral("touch-double-tap-time"), QString::number(value));
 }
 
 void Preferences::setTouchTolerance(int value)
 {
     value = std::clamp(value, VELA_TOUCH_TOLERANCE_MIN, VELA_TOUCH_TOLERANCE_MAX);
-    setTouchValue(m_touchTolerance, value, QStringLiteral("touch-tolerance"), QString::number(value));
+    setCompositorValue(m_touchTolerance, value, QStringLiteral("touch-tolerance"), QString::number(value));
 }
 
 void Preferences::setTouchIndicator(bool value)
 {
-    setTouchValue(m_touchIndicator, value, QStringLiteral("touch-indicator"), yesNo(value));
+    setCompositorValue(m_touchIndicator, value, QStringLiteral("touch-indicator"), yesNo(value));
 }
 
 void Preferences::setTouchGesture(const QString& key, const QString& action)
@@ -3177,19 +2854,14 @@ void Preferences::setTouchGesture(const QString& key, const QString& action)
     }
     QVariantMap updated = m_touchGestures;
     updated.insert(key, action);
-    setTouchValue(m_touchGestures, updated, key, action);
+    setCompositorValue(m_touchGestures, updated, key, action);
 }
 
 // --------------------------------------------------------------- clipboard --
 
 void Preferences::setClipboardHistory(bool on)
 {
-    if (on != m_clipboardHistory) {
-        if (setShell(QStringLiteral("clipboard/history"), on)) {
-            m_clipboardHistory = on;
-        }
-        emit clipboardChanged();
-    }
+    setShellValue(m_clipboardHistory, on, QStringLiteral("clipboard/history"), &Preferences::clipboardChanged);
 }
 
 void Preferences::clearClipboard()

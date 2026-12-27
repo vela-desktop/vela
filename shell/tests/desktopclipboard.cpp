@@ -5,13 +5,30 @@
 
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QMimeData>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
 
 class DesktopClipboardTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void fileUrls()
+    {
+        DesktopModel desktop(nullptr);
+        const QString path = QStringLiteral("/a b/λ");
+        const QString trash = QStringLiteral("trash:/");
+        desktop.cut({ trash, path, trash });
+        QVERIFY(desktop.canPaste());
+        const auto* mime = QGuiApplication::clipboard()->mimeData();
+        QCOMPARE(mime->urls(), QList<QUrl> { QUrl::fromLocalFile(path) });
+        QCOMPARE(mime->data(QStringLiteral("application/x-kde-cutselection")), QByteArray("1"));
+        QCOMPARE(mime->data(QStringLiteral("x-special/gnome-copied-files")), QByteArray("cut\nfile:///a%20b/%CE%BB"));
+        desktop.copy({ trash });
+        QCOMPARE(QGuiApplication::clipboard()->mimeData()->urls(), QList<QUrl> { QUrl::fromLocalFile(path) });
+    }
+
     void copyAsPath()
     {
         DesktopModel desktop(nullptr);

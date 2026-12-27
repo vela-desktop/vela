@@ -250,6 +250,19 @@ QString WindowCapture::appId(const QString& identifier) const
     return {};
 }
 
+bool WindowCapture::beginCapture(ext_image_capture_source_v1* source, const QString& identifier, bool full)
+{
+    auto* job = new Job { this, identifier, nullptr, full };
+    job->capture = vela_capture_begin(m_shm, m_copier, source, &CaptureCallbacks::captured, job);
+    if (!job->capture) {
+        if (source) ext_image_capture_source_v1_destroy(source);
+        delete job;
+        return false;
+    }
+    m_jobs.append(job);
+    return true;
+}
+
 /** Start asynchronous image captures for matching Alt-Tab window identifiers. */
 void WindowCapture::capture(const QStringList& identifiers)
 {
@@ -261,17 +274,8 @@ void WindowCapture::capture(const QStringList& identifiers)
         if (!identifiers.contains(window->identifier)) {
             continue;
         }
-        auto* job = new Job;
-        job->owner = this;
-        job->identifier = window->identifier;
         auto* source = ext_foreign_toplevel_image_capture_source_manager_v1_create_source(m_sources, window->handle);
-        job->capture = vela_capture_begin(m_shm, m_copier, source, &CaptureCallbacks::captured, job);
-        if (!job->capture) {
-            if (source) ext_image_capture_source_v1_destroy(source);
-            delete job;
-            continue;
-        }
-        m_jobs.append(job);
+        beginCapture(source, window->identifier, false);
     }
     if (auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()) {
         wl_display_flush(wayland->display());
@@ -290,35 +294,6 @@ QVariantList WindowCapture::windowList() const
     return out;
 }
 
-/** Queue downscaled previews of every Qt-visible Wayland output. */
-void WindowCapture::captureScreens()
-{
-    if (!m_shm || !m_outputSources || !m_copier) {
-        qWarning("vela-shell: the compositor doesn't offer output capture");
-        return;
-    }
-    for (QScreen* screen : QGuiApplication::screens()) {
-        auto* native = screen->nativeInterface<QNativeInterface::QWaylandScreen>();
-        if (!native || !native->output()) {
-            continue;
-        }
-        auto* job = new Job;
-        job->owner = this;
-        job->identifier = QStringLiteral("screen:") + screen->name();
-        auto* source = ext_output_image_capture_source_manager_v1_create_source(m_outputSources, native->output());
-        job->capture = vela_capture_begin(m_shm, m_copier, source, &CaptureCallbacks::captured, job);
-        if (!job->capture) {
-            if (source) ext_image_capture_source_v1_destroy(source);
-            delete job;
-            continue;
-        }
-        m_jobs.append(job);
-    }
-    if (auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()) {
-        wl_display_flush(wayland->display());
-    }
-}
-
 /** Clear snapshots and cancel outstanding full-screen captures without signals. */
 void WindowCapture::clearFull()
 {
@@ -334,8 +309,7 @@ void WindowCapture::clearFull()
     m_full.clear();
 }
 
-/** Queue complete output images for the interactive Snipping Tool. */
-int WindowCapture::captureScreensFull()
+int WindowCapture::queueScreens(bool full)
 {
     if (!m_shm || !m_outputSources || !m_copier) {
         qWarning("vela-shell: the compositor doesn't offer output capture");
@@ -347,19 +321,9 @@ int WindowCapture::captureScreensFull()
         if (!native || !native->output()) {
             continue;
         }
-        auto* job = new Job;
-        job->owner = this;
-        job->full = true;
-        job->identifier = screen->name();
         auto* source = ext_output_image_capture_source_manager_v1_create_source(m_outputSources, native->output());
-        job->capture = vela_capture_begin(m_shm, m_copier, source, &CaptureCallbacks::captured, job);
-        if (!job->capture) {
-            if (source) ext_image_capture_source_v1_destroy(source);
-            delete job;
-            continue;
-        }
-        m_jobs.append(job);
-        ++count;
+        const QString id = full ? screen->name() : QStringLiteral("screen:") + screen->name();
+        if (beginCapture(source, id, full)) ++count;
     }
     if (auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()) {
         wl_display_flush(wayland->display());

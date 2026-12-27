@@ -19,6 +19,7 @@ struct ext_foreign_toplevel_handle_v1;
 struct ext_foreign_toplevel_image_capture_source_manager_v1;
 struct ext_output_image_capture_source_manager_v1;
 struct ext_image_copy_capture_manager_v1;
+struct ext_image_capture_source_v1;
 
 // Window previews (for Alt+Tab), with the standard ext-foreign-toplevel-list
 // (every window has an identifier) and ext-image-copy-capture protocols. Each
@@ -36,10 +37,10 @@ public:
 
     Q_INVOKABLE void capture(const QStringList& identifiers);
     // A photo of each output: the thumbnails are called "screen:<name>".
-    Q_INVOKABLE void captureScreens();
+    Q_INVOKABLE void captureScreens() { queueScreens(false); }
     // The same at full resolution (the Snipping Tool): then screenCaptured and
     // fullImage(name). The number of outputs captured.
-    int captureScreensFull();
+    int captureScreensFull() { return queueScreens(true); }
     QImage fullImage(const QString& screen) const { return m_full.value(screen); }
     void clearFull();
     // The open windows: [{id, title, appId}], in opening order.
@@ -61,6 +62,8 @@ private:
     struct Job;
     friend struct CaptureCallbacks;
 
+    int queueScreens(bool full);
+    bool beginCapture(ext_image_capture_source_v1* source, const QString& identifier, bool full);
     void finishJob(Job* job, bool ok);
 
     wl_registry* m_registry = nullptr;

@@ -24,6 +24,21 @@
 #include <memory>
 #include <vector>
 
+// Only these fields follow a popup into the notification center.
+struct NotificationData {
+    uint id = 0;
+    QString appName;
+    QString icon;
+    QString summary;
+    QString body;
+    QVariantList actions;
+    bool hasDefault = false;
+    QString sender; // the app's unique name on the bus; empty: the shell's own
+
+    QVariant data(int role) const;
+    static QHash<int, QByteArray> roles(int extraRole, const QByteArray& name);
+};
+
 // The notification center (Win+N): past notifications, most recent first,
 // until dismissed. Those expired from the popup end up here (not "transient"
 // ones) and, with "Do not disturb", all non-critical ones.
@@ -43,16 +58,8 @@ signals:
 
 private:
     friend class NotificationServer;
-    struct Item {
-        uint id = 0;
-        QString appName;
-        QString icon;
-        QString summary;
-        QString body;
-        QVariantList actions;
-        bool hasDefault = false;
+    struct Item : NotificationData {
         QDateTime time;
-        QString sender; // see Notification
     };
     std::vector<Item> m_items; // most recent at the top
 };
@@ -153,17 +160,9 @@ Q_SIGNALS:
     Q_SCRIPTABLE void ActivationToken(uint id, const QString& activation_token);
 
 private:
-    struct Notification {
-        uint id = 0;
-        QString appName;
-        QString icon;
-        QString summary;
-        QString body;
-        QVariantList actions;
-        bool hasDefault = false;
+    struct Notification : NotificationData {
         bool critical = false;
         bool transient = false; // doesn't go to the notification center
-        QString sender; // the app's unique name on the bus; empty: the shell's own
         std::unique_ptr<QTimer> timer; // expiry; null: stays until dismissed
     };
     void toHistory(const Notification& n);

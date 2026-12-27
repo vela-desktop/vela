@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include "clockformat.h"
+#include "../../common/taskbarsettings.h"
+
 #include "defaults.h"
 #include "kdeconfig.h"
 #include "starticon.h"
@@ -313,47 +316,47 @@ public:
     // when it opens): they are read once, not at every look.
     Q_INVOKABLE void refreshDesktopThemes();
 
-    QString taskbarAlignment() const { return m_taskbarAlignment; }
+    QString taskbarAlignment() const { return m_taskbar.alignment; }
     void setTaskbarAlignment(const QString& alignment);
-    QString taskbarPosition() const { return m_taskbarPosition; }
+    QString taskbarPosition() const { return m_taskbar.position; }
     void setTaskbarPosition(const QString& position);
-    bool endTask() const { return m_endTask; }
+    bool endTask() const { return m_taskbar.endTask; }
     void setEndTask(bool on);
-    bool taskView() const { return m_taskView; }
+    bool taskView() const { return m_taskbar.taskView; }
     void setTaskView(bool on);
-    QString taskbarWindowsFrom() const { return m_taskbarWindowsFrom; }
+    QString taskbarWindowsFrom() const { return m_taskbar.windowsFrom; }
     void setTaskbarWindowsFrom(const QString& value);
-    QString taskbarAppsOn() const { return m_taskbarAppsOn; }
+    QString taskbarAppsOn() const { return m_taskbar.appsOn; }
     void setTaskbarAppsOn(const QString& value);
-    QString taskbarClickActive() const { return m_taskbarClickActive; }
+    QString taskbarClickActive() const { return m_taskbar.clickActive; }
     void setTaskbarClickActive(const QString& value);
-    QStringList taskbarTrayShown() const { return m_taskbarTrayShown; }
+    QStringList taskbarTrayShown() const { return m_taskbar.trayShown; }
     // On the taskbar (at its end) or in the drawer.
     Q_INVOKABLE void setTrayIconShown(const QString& key, bool shown);
-    bool taskbarAttention() const { return m_taskbarAttention; }
+    bool taskbarAttention() const { return m_taskbar.attention; }
     void setTaskbarAttention(bool value);
-    bool taskbarBadges() const { return m_taskbarBadges; }
+    bool taskbarBadges() const { return m_taskbar.badges; }
     void setTaskbarBadges(bool value);
-    bool taskbarProgress() const { return m_taskbarProgress; }
+    bool taskbarProgress() const { return m_taskbar.progress; }
     void setTaskbarProgress(bool value);
     QString superNumberKeys() const { return m_superNumberKeys; }
     void setSuperNumberKeys(const QString& mode);
-    bool taskbarNumberHints() const { return m_taskbarNumberHints; }
+    bool taskbarNumberHints() const { return m_taskbar.numberHints; }
     void setTaskbarNumberHints(bool value);
-    bool taskbarAllScreens() const { return m_taskbarAllScreens; }
+    bool taskbarAllScreens() const { return m_taskbar.allScreens; }
     void setTaskbarAllScreens(bool on);
-    bool showDesktopCorner() const { return m_showDesktopCorner; }
+    bool showDesktopCorner() const { return m_taskbar.showDesktopCorner; }
     void setShowDesktopCorner(bool on);
-    bool clockDate() const { return m_clockDate; }
+    bool clockDate() const { return m_clock.showDate; }
     void setClockDate(bool on);
-    bool clock24() const { return m_clock24; }
+    bool clock24() const { return m_clock.use24; }
     void setClock24(bool on);
     QString dateOrder() const { return m_dateOrder; }
     void setDateOrder(const QString& order);
-    bool clockSeconds() const { return m_clockSeconds; }
+    bool clockSeconds() const { return m_clock.showSeconds; }
     void setClockSeconds(bool on);
     QString timeFormat() const;
-    bool notificationCount() const { return m_notificationCount; }
+    bool notificationCount() const { return m_clock.notificationCount; }
     void setNotificationCount(bool on);
     QString startIcon() const { return m_startIcon; }
     QString startIconSource() const { return m_startIconSource; }
@@ -592,6 +595,11 @@ signals:
     void saveErrorChanged();
 
 private:
+    using Changed = void (Preferences::*)();
+    template <typename T> void setShellValue(T& slot, const T& value, const QString& key, Changed notify);
+    template <typename T>
+    void setCompositorValue(
+        T& slot, const T& value, const QString& key, const QString& text, Changed notify = &Preferences::inputChanged);
     bool setShell(const QString& key, const QVariant& value);
     bool saveShell(const QList<QPair<QString, QVariant>>& changes);
     // The same write, the changes made by `edit` on the file as read under
@@ -611,7 +619,6 @@ private:
     // False when the file could not be opened, written or committed.
     bool saveCompositor(const QList<QPair<QString, QString>>& changes);
     bool markPowerDefaults();
-    bool saveCompositorKeys(const QStringList& keys); // the current values of these keys
     void noteSaveFailure();
     void publishSaveError();
     void clearSaveError();
@@ -627,7 +634,6 @@ private:
     QStringList currentKeyboardOptions() const;
     void reloadCompositor(); // vela.conf and the compositor's state
     void readTouchSettings();
-    template <typename T> void setTouchValue(T& slot, const T& value, const QString& key, const QString& text);
 
     void queryCompositor(); // night light, magnifier...: the current state
     void watchConfig();
@@ -679,21 +685,8 @@ private:
     QString m_accentSource = QStringLiteral("theme");
     QString m_appTheme;
     QString m_shellTheme;
-    QString m_taskbarAlignment;
-    QString m_taskbarPosition = QStringLiteral("bottom");
-    bool m_endTask = true;
-    bool m_taskView = true;
-    QString m_taskbarWindowsFrom = QStringLiteral("desktop");
-    QString m_taskbarAppsOn = QStringLiteral("all");
-    QString m_taskbarClickActive = QStringLiteral("previews");
-    QStringList m_taskbarTrayShown;
-    bool m_taskbarAttention = true;
-    bool m_taskbarBadges = true;
-    bool m_taskbarProgress = true;
+    vela::taskbar::Settings m_taskbar;
     QString m_superNumberKeys = QStringLiteral("apps");
-    bool m_taskbarNumberHints = true;
-    bool m_taskbarAllScreens = true;
-    bool m_showDesktopCorner = true;
     bool m_desktopIcons = true;
     QStringList m_hiddenMenuEntries;
     bool m_startPinned = true;
@@ -704,11 +697,8 @@ private:
     QString m_startIcon = QStringLiteral("vela");
     QString m_startIconSource;
     vela::start::Distribution m_distribution;
-    bool m_clockDate = true;
-    bool m_clock24 = true;
+    vela::clock::Settings m_clock;
     QString m_dateOrder;
-    bool m_clockSeconds = false;
-    bool m_notificationCount = true;
     bool m_doNotDisturb = false;
     bool m_silenceWhileSharing = true;
     bool m_batteryNotify = true;

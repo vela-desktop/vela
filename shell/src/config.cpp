@@ -3,13 +3,9 @@
 
 #include "config.h"
 
-#include "../../common/taskbarsettings.h"
-
 #include "batterysettings.h"
-#include "clockformat.h"
 #include "defaults.h"
 #include "starticon.h"
-#include "startletters.h"
 #include "startshortcuts.h"
 
 #include <QDir>
@@ -53,12 +49,12 @@ void Config::watch()
 
 QString Config::timeFormat() const
 {
-    return vela::clock::timeFormat(m_clock24);
+    return vela::clock::timeFormat(m_clock.use24);
 }
 
 QString Config::clockFormat() const
 {
-    return vela::clock::timeFormat(m_clock24, m_clockSeconds);
+    return vela::clock::timeFormat(m_clock.use24, m_clock.showSeconds);
 }
 
 void Config::refreshStartIcon()
@@ -88,13 +84,8 @@ void Config::watchPicture()
 
 bool Config::setTaskbarTrayShown(const QStringList& keys)
 {
-    QStringList cleaned = keys;
-    for (QString& key : cleaned) {
-        key = key.trimmed();
-    }
-    cleaned.removeAll(QString());
-    cleaned.removeDuplicates();
-    if (cleaned == m_taskbarTrayShown) {
+    const QStringList cleaned = vela::taskbar::trayKeys(keys);
+    if (cleaned == m_taskbar.trayShown) {
         return true;
     }
     QSettings settings;
@@ -105,7 +96,7 @@ bool Config::setTaskbarTrayShown(const QStringList& keys)
     }
     // At once, not after the file watcher's debounce: a dragged icon lands
     // where it was dropped.
-    m_taskbarTrayShown = cleaned;
+    m_taskbar.trayShown = cleaned;
     emit taskbarChanged();
     return true;
 }
@@ -167,68 +158,15 @@ void Config::reload()
         emit wallpaperChanged();
     }
 
-    const QString alignment = settings.value(QStringLiteral("taskbar/alignment")).toString() == QLatin1String("left")
-        ? QStringLiteral("left")
-        : QStringLiteral("center");
-    const QString position = vela::taskbar::position(settings);
-    const bool endTask = settings.value(QStringLiteral("taskbar/endTask"), true).toBool();
-    const bool taskView = settings.value(QStringLiteral("taskbar/taskView"), true).toBool();
-    const bool allScreens = settings.value(QStringLiteral("taskbar/allScreens"), true).toBool();
-    const bool showDesktopCorner = settings.value(QStringLiteral("taskbar/showDesktopCorner"), true).toBool();
-    const QString taskbarWindowsFrom =
-        settings.value(QStringLiteral("taskbar/windowsFrom")).toString() == QLatin1String("all")
-        ? QStringLiteral("all")
-        : QStringLiteral("desktop");
-    const QString taskbarAppsOn = settings.value(QStringLiteral("taskbar/appsOn")).toString() == QLatin1String("window")
-        ? QStringLiteral("window")
-        : QStringLiteral("all");
-    const QString taskbarClickActive =
-        settings.value(QStringLiteral("taskbar/clickActive")).toString() == QLatin1String("next")
-        ? QStringLiteral("next")
-        : QStringLiteral("previews");
-    QStringList taskbarTrayShown = settings.value(QStringLiteral("taskbar/trayShown")).toStringList();
-    for (QString& key : taskbarTrayShown) {
-        key = key.trimmed();
-    }
-    taskbarTrayShown.removeAll(QString());
-    taskbarTrayShown.removeDuplicates();
-    const bool taskbarAttention = vela::taskbar::enabled(settings, QStringLiteral("taskbar/attention"));
-    const bool taskbarBadges = vela::taskbar::enabled(settings, QStringLiteral("taskbar/badges"));
-    const bool taskbarProgress = vela::taskbar::enabled(settings, QStringLiteral("taskbar/progress"));
-    const bool taskbarNumberHints = vela::taskbar::enabled(settings, QStringLiteral("taskbar/numberHints"));
-    if (alignment != m_taskbarAlignment || position != m_taskbarPosition || endTask != m_endTask
-        || taskView != m_taskView || allScreens != m_taskbarAllScreens || showDesktopCorner != m_showDesktopCorner
-        || taskbarWindowsFrom != m_taskbarWindowsFrom || taskbarAppsOn != m_taskbarAppsOn
-        || taskbarClickActive != m_taskbarClickActive || taskbarTrayShown != m_taskbarTrayShown
-        || taskbarAttention != m_taskbarAttention || taskbarBadges != m_taskbarBadges
-        || taskbarProgress != m_taskbarProgress || taskbarNumberHints != m_taskbarNumberHints) {
-        m_taskbarAlignment = alignment;
-        m_taskbarPosition = position;
-        m_endTask = endTask;
-        m_taskView = taskView;
-        m_taskbarAllScreens = allScreens;
-        m_showDesktopCorner = showDesktopCorner;
-        m_taskbarWindowsFrom = taskbarWindowsFrom;
-        m_taskbarAppsOn = taskbarAppsOn;
-        m_taskbarClickActive = taskbarClickActive;
-        m_taskbarTrayShown = taskbarTrayShown;
-        m_taskbarAttention = taskbarAttention;
-        m_taskbarBadges = taskbarBadges;
-        m_taskbarProgress = taskbarProgress;
-        m_taskbarNumberHints = taskbarNumberHints;
+    const vela::taskbar::Settings taskbar(settings);
+    if (taskbar != m_taskbar) {
+        m_taskbar = taskbar;
         emit taskbarChanged();
     }
 
-    const bool clockDate = settings.value(QStringLiteral("taskbar/showDate"), true).toBool();
-    const bool clock24 = vela::clock::hour24(settings);
-    const bool clockSeconds = settings.value(QStringLiteral("taskbar/clockSeconds"), false).toBool();
-    const bool notificationCount = settings.value(QStringLiteral("taskbar/notificationCount"), true).toBool();
-    if (clockDate != m_clockDate || clock24 != m_clock24 || clockSeconds != m_clockSeconds
-        || notificationCount != m_notificationCount) {
-        m_clockDate = clockDate;
-        m_clock24 = clock24;
-        m_clockSeconds = clockSeconds;
-        m_notificationCount = notificationCount;
+    const vela::clock::Settings clock(settings);
+    if (clock != m_clock) {
+        m_clock = clock;
         emit clockChanged();
     }
 
@@ -237,23 +175,8 @@ void Config::reload()
     // The same picture, changed in place: a new image under the same name.
     const bool repainted = m_pictureTouched && !startIconSource.isEmpty() && startIconSource == m_startIconSource;
     m_pictureTouched = false;
-    // The shortcuts beside Power, in the fixed order whatever the file says.
-    const QStringList chosen =
-        settings.value(QStringLiteral("start/shortcuts"), vela::start::defaultShortcuts()).toStringList();
-    QStringList startShortcuts;
-    for (const QString& id : vela::start::shortcutIds()) {
-        if (chosen.contains(id)) {
-            startShortcuts.append(id);
-        }
-    }
-    const QStringList letterChosen =
-        settings.value(QStringLiteral("start/letterFilter"), vela::start::defaultLetterFilter()).toStringList();
-    QStringList startLetterFilter;
-    for (const QString& id : vela::start::letterFilterIds()) {
-        if (letterChosen.contains(id)) {
-            startLetterFilter.append(id);
-        }
-    }
+    const QStringList startShortcuts = vela::start::shortcuts(settings);
+    const QStringList startLetterFilter = vela::start::letterFilter(settings);
     if (startPinned != m_startPinned || startIconSource != m_startIconSource || repainted
         || startShortcuts != m_startShortcuts || startLetterFilter != m_startLetterFilter) {
         m_startShortcuts = startShortcuts;
