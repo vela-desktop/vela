@@ -15,8 +15,6 @@
 // VELA_CAPTURE_UNREPORTED=1 in the compositor's environment reports nothing
 // (recordings of Vela itself, §4.3).
 
-#include <stdbool.h>
-
 struct wl_client;
 struct vela_buffer;
 struct vela_server;
