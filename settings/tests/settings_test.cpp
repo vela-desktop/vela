@@ -13,6 +13,7 @@
 #include "accessibleprobe.h"
 #include "controls.h"
 #include "iconprovider.h"
+#include "look.h"
 #include "quicktest.h"
 
 #include <QAccessible>
@@ -56,6 +57,7 @@ int main(int argc, char** argv)
     // Use the same Qt Quick Controls style as the installed application.
     // Load it before the first QML engine imports its plugins.
     QQuickStyle::setStyle(QStringLiteral("Basic"));
+    qmlRegisterType<vela::test::Look>("Vela.Test", 1, 0, "TestLook");
     Setup setup;
     return vela::test::quickTestMain(argc, argv, "settings", QUICK_TEST_SOURCE_DIR, &setup);
 }

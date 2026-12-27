@@ -55,7 +55,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - Menus in File Explorer and the shell keep the chosen item when labels
   change or entries move. Dialogs keep keyboard focus as text wraps.
   File Explorer and Settings share navigation, breadcrumbs and preference
-  controls with the rest of Vela. Both existing looks remain available.
+  controls with the rest of Vela. Page titles use the available space on
+  first open. Menus and choices resize when the font changes. Both existing
+  looks remain available.
+
+- Scrolling with the mouse wheel reaches the end of lists with uneven
+  rows, even when the last row is taller than expected.
 
 - Compressing files on the desktop now opens a Files progress window.
   Canceling leaves an unrelated save alone. Undo uses the completed

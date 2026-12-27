@@ -29,6 +29,7 @@ Item {
         y: 280
         width: 200
         height: 100
+        contentWidth: root.horizontal ? 400 : width
         contentHeight: 4000
         boundsBehavior: Flickable.StopAtBounds
         WheelScroll {}
@@ -37,9 +38,10 @@ Item {
             id: inner
             width: 100
             height: 100
-            contentHeight: 200
+            contentWidth: root.horizontal ? 200 : width
+            contentHeight: root.horizontal ? height : 200
             boundsBehavior: Flickable.StopAtBounds
-            WheelScroll {}
+            WheelScroll { strip: root.horizontal }
         }
     }
 
@@ -74,6 +76,7 @@ Item {
         WheelScroll {}
     }
     Item { id: beside; x: 300; width: 100; height: 200 }
+    property bool horizontal: false
     property bool wide: false
     property real aside: 0
 
@@ -109,6 +112,7 @@ Item {
             rows.positionViewAtBeginning()
             rows.contentY = -rows.topMargin
             root.aside = 0
+            root.horizontal = false
             root.wide = false
         }
         function settle(view) {
@@ -225,6 +229,24 @@ Item {
             settle(around)
             compare(inner.contentY, 100)
             compare(around.contentY, 72)
+        }
+
+        function test_at_the_beginning_the_view_around_scrolls() {
+            around.contentY = 50
+            // The first half of the inner view is above the viewport.
+            mouseWheel(inner, 5, 75, 0, 120)
+            settle(around)
+            compare(inner.contentY, 0)
+            compare(around.contentY, 0)
+        }
+
+        function test_at_a_strip_end_the_view_around_scrolls() {
+            root.horizontal = true
+            inner.contentX = 100
+            mouseWheel(inner, 5, 5, -120, 0)
+            settle(around)
+            compare(inner.contentX, 100)
+            compare(around.contentX, 72)
         }
 
         function test_a_view_that_fits_leaves_the_wheel() {

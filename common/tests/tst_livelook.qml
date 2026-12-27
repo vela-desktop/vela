@@ -32,6 +32,18 @@ Item {
             verify(look.apply(""))
         }
 
+        function test_open_menu_measures_the_new_font() {
+            verify(look.apply(standard))
+            menu.open([{ text: "Choose a destination", action: () => {} }], 10, 10)
+            const panel = menu.panels[0]
+            const natural = panel.contentWidth
+            verify(look.apply(expressive))
+            compare(menu.panels[0], panel)
+            verify(panel.contentWidth > natural)
+            verify(look.apply(standard))
+            compare(panel.contentWidth, natural)
+        }
+
         function test_dialog_and_menu() {
             dialog.open()
             edit.forceActiveFocus()

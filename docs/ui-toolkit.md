@@ -511,6 +511,14 @@ Restore focus to a surviving control when resizing changes its placement.
 Keep loading, empty and error states inside the page, with an explicit
 retry action when the model offers one.
 
+For 0.3, a width binding that calls `FontMetrics.advanceWidth()` reads
+the metrics object's `font` explicitly. The method alone leaves the
+binding unaware of a change in size or weight. This also matters at
+startup, when the first layout can run before the title font is ready.
+The [header test](../settings/tests/tst_pageheader.qml) checks the first
+title at a fixed width. The [live theme test](../common/tests/tst_livelook.qml)
+keeps a menu open while its labels grow and shrink.
+
 Expose typed properties, signals and named content slots. A page may
 provide a custom delegate with the same keyboard and accessibility
 contract. Callers must never have to reach into child objects to find

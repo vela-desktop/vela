@@ -58,6 +58,7 @@ C.ComboBox {
     }
 
     property real contentWidth: {
+        void metrics.font // advanceWidth() alone does not track font changes.
         let widest = 0
         const items = model || []
         for (let i = 0; i < items.length; ++i) {

@@ -4,6 +4,7 @@
 import QtQuick
 import QtTest
 import Vela.Controls
+import Vela.Test
 import "../qml"
 
 // Choice.qml: a disabled drop-down looks disabled, all of it (Taskbar's
@@ -12,6 +13,7 @@ Item {
     width: 400
     height: 300
 
+    TestLook { id: look }
     Choice {
         id: choice
         x: 20
@@ -53,6 +55,18 @@ Item {
             adapter.usable = true
             choice.usable = true
             choice.popup.close()
+        }
+
+        function test_live_font() {
+            const original = choice.contentWidth
+            try {
+                verify(look.apply("fontBody=26\n"))
+                compare(choice.font.pixelSize, 26)
+                verify(choice.contentWidth > original)
+            } finally {
+                verify(look.apply(""))
+            }
+            compare(choice.contentWidth, original)
         }
 
         function test_changing_options_data() {

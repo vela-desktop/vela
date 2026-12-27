@@ -1236,7 +1236,10 @@ without animation effects, and no notch is lost however fast the wheel turns.
 It adds each notch to where the view is already going and moves the view with
 its own `flick()`, through public API: the view knows it is moving, so its
 scroll bar shows. The other way starts at once from where the view is. At an
-end the event goes on to what is around the view.
+end the event goes on to what is around the view. With Qt 6.7 a
+`Flickable` at its limit can consume the notch anyway. In that case the
+filter leaves the event unaccepted and skips the view's own handler so
+the outer view receives it. Qt 6.8 and later handle this directly.
 
 In 0.3 the wheel keeps its fractional destination between events and
 calculates each flick to the nearest pixel. Starting between pixels used
@@ -1244,6 +1247,16 @@ to shorten a 10 ms flick by a millisecond with effects disabled. Three
 notches from 504.25 px stopped at 718 px instead of 720 px.
 [The regression test](../common/tests/tst_wheelscroll.qml) checks both
 directions, a burst of ten notches and the scroll bar during movement.
+
+A `ListView` estimates the size of rows it has yet to show. If the estimate
+grows during a wheel movement, Qt can stop a few pixels short of the end.
+`WheelScroll` keeps the distance the user requested. Once the list reaches
+the estimated limit it can finish that distance within the updated bounds.
+It never jumps a whole viewport or overrides snapping or highlight ranges.
+Changing the model, resizing the view, dragging or setting a new position
+at the end of the flick cancels the correction. [The list tests](../common/tests/tst_wheellimits.qml)
+cover both axes and directions, partial movements and input from a handler
+that runs while the view is stopping.
 
 | Property | For |
 |---|---|

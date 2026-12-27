@@ -33,6 +33,7 @@ FocusScope {
     }
     readonly property real moreWidth: Math.min(width, heading ? 44 : 32)
     readonly property var visibleParts: {
+        void measure.font // advanceWidth() alone does not track font changes.
         const parts = []
         let free = Math.max(0, width)
         for (let i = items.length - 1; i >= 0; --i) {

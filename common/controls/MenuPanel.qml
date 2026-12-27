@@ -143,6 +143,7 @@ Item {
     }
 
     readonly property real contentWidth: {
+        void metrics.font // advanceWidth() alone does not track font changes.
         let widest = 0
         let shortcut = 0
         let extra = 0

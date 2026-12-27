@@ -31,6 +31,17 @@ Item {
     }
 
     Component {
+        id: title
+        Breadcrumbs {
+            width: 760
+            heading: true
+            fontSize: 20
+            overflowLabel: "Up"
+            items: [{ key: "system", title: "System" }]
+        }
+    }
+
+    Component {
         id: owner
         LocationHistory {
             onRevisited: key => root.visits.push(key)
@@ -52,6 +63,18 @@ Item {
                            { key: "b", title: "Work & home", menuTitle: "Subfolders" },
                            { key: "c", title: "<b>Yesterday's photos</b>" }]
             tryVerify(() => crumb(0) && crumb(2).visible && !more().visible)
+        }
+
+        function test_font_change_without_resize() {
+            const bar = createTemporaryObject(title, root)
+            const small = bar.visibleParts[0].allotted
+            bar.fontSize = 32
+            verify(bar.visibleParts[0].allotted > small)
+            const label = findChild(bar, "crumbLabel")
+            compare(label.font.pixelSize, 32)
+            verify(!label.truncated)
+            bar.fontSize = 20
+            compare(bar.visibleParts[0].allotted, small)
         }
 
         function test_history_per_owner() {
