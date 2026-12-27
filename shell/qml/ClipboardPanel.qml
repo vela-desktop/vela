@@ -41,7 +41,7 @@ Window {
         Effects.setBlur(root, [motion.visibleArea], Theme.expressive ? Theme.radiusOverlay : 0)
     }
     function close() {
-        motion.close()
+        motion.close(!visible)
     }
     // At once, without the exit: the compositor sends Ctrl+V to the app
     // that gets the keyboard back.
@@ -59,6 +59,8 @@ Window {
             else root.open()
         }
     }
+    // Unplugging the panel's display can hide it without a focus change.
+    onVisibleChanged: if (!visible && motion.opened) close()
     onActiveChanged: {
         if (!active && motion.opened && !Menus.isOpen) close()
     }

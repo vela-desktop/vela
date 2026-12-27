@@ -69,6 +69,14 @@ Item {
             compare(row.Accessible.description, "Flatpak")
         }
 
+        function test_a_tap_is_only_a_click() {
+            const finger = touchEvent(row)
+            finger.press(0, row, 150, 15).commit()
+            finger.release(0, row, 150, 15).commit()
+            compare(clicked.count, 1)
+            compare(context.count, 0)
+        }
+
         function test_click_and_menu() {
             mouseClick(row, 150, row.height / 2, Qt.LeftButton)
             compare(clicked.count, 1)

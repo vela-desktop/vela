@@ -7,6 +7,7 @@ import QtQml.Models
 // Only the service interfaces consumed by the real Taskbar.qml. No host
 // configuration, windows, tray services or compositor socket are touched.
 QtObject {
+    property QtObject power: QtObject { property bool canSuspend: false }
     property QtObject config: QtObject {
         property bool taskView: true
         property var taskbarTrayShown: []
@@ -127,6 +128,7 @@ QtObject {
     }
     property QtObject system: QtObject {
         function available(name) { return true }
+        function isLaptop() { return false }
         function trigger(name) {}
     }
     property QtObject jumps: QtObject {

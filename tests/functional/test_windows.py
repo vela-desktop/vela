@@ -25,6 +25,40 @@ def physical(window, scale):
 
 
 class SnapRestore(unittest.TestCase):
+    def test_keep_size_after_pending_move(self):
+        with Session() as vela:
+            window = vela.open_focused(command=[tool("vela-pattern"), "--keep-size", "200", "160"])
+            x, y, w, h = vela.wait_still(window)
+            client = vela.clients[-1]
+            client.send_signal(signal.SIGSTOP)
+            try:
+                # The requested 600-wide frame still has a visible title when
+                # Move ends. The client's actual 200-wide frame will not.
+                vela.input("move", x + 170, y + 120, "keydown", "super", "down", "right",
+                           "rel", 400, 0, "up", "right", "keyup", "super")
+                vela.keyboard_interaction("move")
+                vela.input("move", 50, y + 16, "key", "Return")
+                self.assertEqual(vela.wait_still(window), (-250, y, w, h))
+            finally:
+                client.send_signal(signal.SIGCONT)
+            self.assertEqual(vela.wait_still(window), (32 - w, y, w, h))
+
+    def test_release_tile_before_shadow_returns(self):
+        with Session(scale=1.5) as vela:
+            window = vela.open_focused(command=[tool("vela-pattern"), "--shadow-margins", "401", "301"])
+            vela.keys("super+Left")
+            self.assertEqual(vela.wait_still(window), (0, 0, 640, 720))
+            client = vela.clients[-1]
+            client.send_signal(signal.SIGSTOP)
+            try:
+                vela.input("move", 320, 260, "keydown", "super", "down",
+                           "move", 320, 100, "up", "keyup", "super")
+                self.assertEqual(vela.wait_still(window), (119, 0, 640, 720))
+            finally:
+                client.send_signal(signal.SIGCONT)
+            # The eight-unit shadow can extend above the visible frame.
+            self.assertEqual(vela.wait_still(window), (119, 0, 401, 301))
+
     def test_keyboard_resize_after_a_fractional_move(self):
         with Session() as vela:
             window = vela.open_focused(400, 300)

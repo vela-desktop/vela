@@ -484,6 +484,25 @@ private slots:
         QCOMPARE(Appearance().animationDuration(), 1.0);
     }
 
+    void touchSettingsFollowTheFile()
+    {
+        QVERIFY(writeConf("touch-hold-time=invalid\ntouch-tolerance=8\n"));
+        Appearance style;
+        QCOMPARE(style.touchHoldTime(), 500);
+        QCOMPARE(style.touchTolerance(), 8);
+        QCOMPARE(style.touchDoubleTapTime(), 500);
+        style.watch();
+        QSignalSpy look(&style, &Appearance::changed);
+        QVERIFY(writeConf("touch-hold-time=1750\ntouch-tolerance=64\ntouch-double-tap-time=20\n"));
+        QTRY_COMPARE(style.touchHoldTime(), 1750);
+        QCOMPARE(style.touchTolerance(), 32);
+        QCOMPARE(style.touchDoubleTapTime(), 200);
+        QVERIFY(writeConf("touch-hold=no\ntouch-hold-time=600\ntouch-tolerance=2\n"));
+        QTRY_COMPARE(style.touchHoldTime(), 0);
+        QCOMPARE(style.touchTolerance(), 4);
+        QCOMPARE(look.count(), 0);
+    }
+
     void followsTheFile()
     {
         QVERIFY(writeConf("color-filters=no\nanimation-effects=no\n"));
@@ -655,6 +674,7 @@ private slots:
         QFile::remove(kdeglobals);
         QVERIFY(QDir().mkpath(qEnvironmentVariable("XDG_CONFIG_HOME")));
         Appearance appearance;
+        QSignalSpy fontChanges(&appearance, &Appearance::systemFontChanged);
         appearance.watch();
         QQmlApplicationEngine engine;
         engine.loadData(QByteArray("import QtQuick\nWindow {\n"
@@ -675,6 +695,7 @@ private slots:
         const QByteArray font = QFont(chosen, 10).toString().toUtf8();
         QVERIFY(file.open(QIODevice::WriteOnly) && file.write("[General]\nfont=" + font + "\n") > 0 && file.commit());
         QTRY_COMPARE(QGuiApplication::font().family(), chosen);
+        QCOMPARE(fontChanges.count(), 1);
         QCOMPARE(fontOf("text").family(), chosen);
         QCOMPARE(fontOf("text").pixelSize(), 13);
         QCOMPARE(fontOf("own").family(), other);
@@ -696,11 +717,36 @@ private slots:
         QVERIFY(again.open(QIODevice::WriteOnly) && again.write("[General]\nfont=" + thirdFont + "\n") > 0
             && again.commit());
         QTRY_COMPARE(fontOf("text").family(), third);
+        QCOMPARE(fontChanges.count(), 2);
 
-        // The choice removed: the platform's family again, texts too.
-        QSaveFile none(kdeglobals);
-        QVERIFY(none.open(QIODevice::WriteOnly) && none.write("[General]\nColorScheme=x\n") > 0 && none.commit());
-        QTRY_COMPARE(QGuiApplication::font().family(), original.family());
+        const auto removeChoice = [&] {
+            QSaveFile none(kdeglobals);
+            return none.open(QIODevice::WriteOnly) && none.write("[General]\nColorScheme=x\n") > 0 && none.commit();
+        };
+        if (third != original.family()) {
+            // Removing a different family restores the platform's through the watcher.
+            QVERIFY(removeChoice());
+            QTRY_COMPARE(QGuiApplication::font().family(), original.family());
+            QCOMPARE(fontChanges.count(), 3);
+            QCOMPARE(fontOf("text").family(), original.family());
+            QCOMPARE(fontOf("own").family(), other);
+
+            // Choose the platform family explicitly for the same-family case below.
+            QSaveFile same(kdeglobals);
+            const QByteArray platformFont = QFont(original.family(), 10).toString().toUtf8();
+            QVERIFY(same.open(QIODevice::WriteOnly) && same.write("[General]\nfont=" + platformFont + "\n") > 0
+                && same.commit());
+            appearance.watchAndReload();
+            QCOMPARE(fontChanges.count(), 3);
+        }
+
+        // The family already matches. Reload synchronously before checking
+        // that removing the explicit choice emitted no signal.
+        const auto beforeRemoval = fontChanges.count();
+        QVERIFY(removeChoice());
+        appearance.watchAndReload();
+        QCOMPARE(QGuiApplication::font().family(), original.family());
+        QCOMPARE(fontChanges.count(), beforeRemoval);
         QCOMPARE(fontOf("text").family(), original.family());
         QCOMPARE(fontOf("own").family(), other);
     }

@@ -27,6 +27,7 @@
 
 struct vela_buffer;
 struct vela_server;
+struct vela_output;
 struct vela_view;
 
 struct vela_workspace {
@@ -38,6 +39,7 @@ struct vela_workspaces {
     struct vela_server *server;
     struct vela_workspace *desktops;
     uint64_t last_id;
+    uint64_t switch_serial; // even a round trip can leave keyboard focus unchanged
     int count;
     int capacity;
     int current;
@@ -65,6 +67,7 @@ void vela_workspaces_destroy(struct vela_workspaces *workspaces);
 // refocus_after: the keyboard goes to a window of the new desktop (not when
 // it's already being given to a window there).
 void vela_workspaces_switch(struct vela_server *server, int index, bool refocus_after);
+void vela_workspaces_switch_on(struct vela_server *server, int index, bool refocus_after, struct vela_output *output);
 int vela_workspaces_add(struct vela_server *server); // the new desktop's index
 void vela_workspaces_remove(struct vela_server *server, int index);
 void vela_workspaces_rename(struct vela_server *server, int index, const char *name);

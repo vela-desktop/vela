@@ -15,6 +15,7 @@
 #include <QTimer>
 #include <QObject>
 #include <QStringList>
+#include <QUrl>
 #include <QVariantList>
 
 #include <functional>
@@ -37,6 +38,11 @@ class Preferences : public QObject {
     Q_PROPERTY(QStringList recentWallpapers READ recentWallpapers NOTIFY wallpaperChanged)
     Q_PROPERTY(QStringList systemWallpapers READ systemWallpapers CONSTANT)
     Q_PROPERTY(QString defaultWallpaper READ defaultWallpaper CONSTANT) // Vela's
+    // An empty lock wallpaper follows the desktop.
+    Q_PROPERTY(QString lockWallpaper READ lockWallpaper NOTIFY lockScreenChanged)
+    Q_PROPERTY(bool lockWallpaperPending READ lockWallpaperPending NOTIFY lockWallpaperStateChanged)
+    Q_PROPERTY(bool lockWallpaperInvalid READ lockWallpaperInvalid NOTIFY lockWallpaperStateChanged)
+    Q_PROPERTY(bool lockMediaControls READ lockMediaControls WRITE setLockMediaControls NOTIFY lockScreenChanged)
     Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY accentChanged)
     // Where the accent comes from (appearance/accentSource, common/src/accentsource.h):
     // "theme" (the theme decides: its own accent, the wallpaper's color or
@@ -219,6 +225,17 @@ class Preferences : public QObject {
     // "app", "desktop" or "no"
     Q_PROPERTY(QString threeFingers READ threeFingers WRITE setThreeFingers NOTIFY inputChanged)
     Q_PROPERTY(QString fourFingers READ fourFingers WRITE setFourFingers NOTIFY inputChanged)
+    // --- Touchscreens and pens (vela.conf) ---
+    Q_PROPERTY(bool touchscreen READ touchscreen WRITE setTouchscreen NOTIFY inputChanged)
+    Q_PROPERTY(QString touchscreenOutput READ touchscreenOutput WRITE setTouchscreenOutput NOTIFY inputChanged)
+    Q_PROPERTY(bool touchHold READ touchHold WRITE setTouchHold NOTIFY inputChanged)
+    Q_PROPERTY(int touchHoldTime READ touchHoldTime WRITE setTouchHoldTime NOTIFY inputChanged)
+    Q_PROPERTY(int touchDoubleTapTime READ touchDoubleTapTime WRITE setTouchDoubleTapTime NOTIFY inputChanged)
+    Q_PROPERTY(int touchTolerance READ touchTolerance WRITE setTouchTolerance NOTIFY inputChanged)
+    Q_PROPERTY(bool touchIndicator READ touchIndicator WRITE setTouchIndicator NOTIFY inputChanged)
+    Q_PROPERTY(QVariantMap touchLimits READ touchLimits CONSTANT)
+    Q_PROPERTY(QVariantMap touchGestures READ touchGestures NOTIFY inputChanged)
+
     // --- Clipboard (vela-shell.conf) ---
     Q_PROPERTY(bool clipboardHistory READ clipboardHistory WRITE setClipboardHistory NOTIFY clipboardChanged)
     // --- Accessibility ---
@@ -247,6 +264,12 @@ public:
     QStringList recentWallpapers() const { return m_recentWallpapers; }
     QStringList systemWallpapers() const;
     Q_INVOKABLE void setWallpaper(const QString& pathOrUrl);
+    QString lockWallpaper() const { return m_lockWallpaper; }
+    bool lockWallpaperPending() const { return m_lockWallpaperState == LockWallpaperState::Pending; }
+    bool lockWallpaperInvalid() const { return m_lockWallpaperState == LockWallpaperState::Invalid; }
+    Q_INVOKABLE void setLockWallpaper(const QUrl& file);
+    bool lockMediaControls() const { return m_lockMediaControls; }
+    void setLockMediaControls(bool on);
 
     QColor accent() const { return m_accent; }
     void setAccent(const QColor& color);
@@ -509,6 +532,24 @@ public:
     QString fourFingers() const { return m_fourFingers; }
     void setFourFingers(const QString& action);
 
+    bool touchscreen() const { return m_touchscreen; }
+    void setTouchscreen(bool value);
+    QString touchscreenOutput() const { return m_touchscreenOutput; }
+    void setTouchscreenOutput(const QString& value);
+    bool touchHold() const { return m_touchHold; }
+    void setTouchHold(bool value);
+    int touchHoldTime() const { return m_touchHoldTime; }
+    void setTouchHoldTime(int value);
+    int touchDoubleTapTime() const { return m_touchDoubleTapTime; }
+    void setTouchDoubleTapTime(int value);
+    int touchTolerance() const { return m_touchTolerance; }
+    void setTouchTolerance(int value);
+    bool touchIndicator() const { return m_touchIndicator; }
+    void setTouchIndicator(bool value);
+    QVariantMap touchLimits() const;
+    QVariantMap touchGestures() const { return m_touchGestures; }
+    Q_INVOKABLE void setTouchGesture(const QString& key, const QString& action);
+
     bool clipboardHistory() const { return m_clipboardHistory; }
     void setClipboardHistory(bool on);
     // "Clear clipboard data": the history (except pinned items), in the shell.
@@ -524,6 +565,10 @@ public:
 
 signals:
     void wallpaperChanged();
+    void lockScreenChanged();
+    void lockWallpaperStateChanged();
+    // Only the latest selection reports its result. Write failures use saveError.
+    void lockWallpaperChecked(bool readable);
     void accentChanged();
     void appThemeChanged();
     void desktopThemesChanged();
@@ -551,7 +596,10 @@ private:
     bool saveShell(const QList<QPair<QString, QVariant>>& changes);
     // The same write, the changes made by `edit` on the file as read under
     // its lock (a list another writer may have changed meanwhile).
-    bool saveShell(const std::function<void(QSettings&)>& edit);
+    // A superseded edit can decline the locked snapshot without writing
+    // or changing the last save error.
+    bool saveShell(
+        const std::function<void(QSettings&)>& edit, const std::function<bool(const QSettings&)>& applies = {});
     // Writes the user's KDE file ("kdeglobals", "kcminputrc"), tells KDE
     // apps, and shows a save error on failure.
     bool saveKde(const QString& file, const QList<vela::kde::Entry>& entries);
@@ -578,6 +626,9 @@ private:
     QString compositorValue(const QString& key) const;
     QStringList currentKeyboardOptions() const;
     void reloadCompositor(); // vela.conf and the compositor's state
+    void readTouchSettings();
+    template <typename T> void setTouchValue(T& slot, const T& value, const QString& key, const QString& text);
+
     void queryCompositor(); // night light, magnifier...: the current state
     void watchConfig();
     void attachExternalWatchers();
@@ -615,6 +666,14 @@ private:
     bool m_reportingSaveFailure = false;
 
     QString m_wallpaper;
+    QString m_lockWallpaper;
+    // Validation survives navigation away from the lock screen page.
+    enum class LockWallpaperState { Idle, Pending, Invalid };
+    void setLockWallpaperState(LockWallpaperState state);
+    void finishLockWallpaper(quint64 request, const QString& path, const QVariant& previous, bool readable);
+    LockWallpaperState m_lockWallpaperState = LockWallpaperState::Idle;
+    quint64 m_lockWallpaperRequest = 0;
+    bool m_lockMediaControls = false;
     QStringList m_recentWallpapers;
     QColor m_accent;
     QString m_accentSource = QStringLiteral("theme");
@@ -703,6 +762,15 @@ private:
     bool m_touchpadNatural = true;
     QString m_threeFingers = QStringLiteral("app");
     QString m_fourFingers = QStringLiteral("desktop");
+    bool m_touchscreen = true;
+    QString m_touchscreenOutput;
+    bool m_touchHold = true;
+    int m_touchHoldTime = 0;
+    int m_touchDoubleTapTime = 0;
+    int m_touchTolerance = 0;
+    bool m_touchIndicator = false;
+    QVariantMap m_touchGestures;
+
     bool m_clipboardHistory = false;
     QList<QPair<QString, QString>> m_compositor; // vela.conf, in file order
     QFileSystemWatcher m_watcher;

@@ -29,10 +29,12 @@
 #include "keyboardpreview.h"
 #include "language.h"
 #include "levelmeter.h"
+#include "lockpreview.h"
 #include "network.h"
 #include "preferences.h"
 #include "powerpanel.h"
 #include "settingspages.h"
+#include "touchscreenwatch.h"
 #include "trayicons.h"
 #include "servicemenus.h"
 #include "systemactions.h"
@@ -232,6 +234,8 @@ int main(int argc, char* argv[])
     ServiceMenus serviceMenus; // read when Personalization > Context menu opens
     TrayIcons trayIcons(nullptr, false); // Personalization > Taskbar > Notification area
     SettingsPages catalog; // the pages and the search index, shared with Start
+    TouchscreenWatch touchscreen;
+    QObject::connect(&touchscreen, &TouchscreenWatch::availableChanged, &catalog, &SettingsPages::setHasTouchscreen);
 
     QQmlApplicationEngine engine;
     qmlEngine = &engine;
@@ -245,6 +249,7 @@ int main(int argc, char* argv[])
     preferences.refreshStartIcon();
     QObject::connect(style, &Appearance::changed, &preferences, &Preferences::refreshStartIcon);
     engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
+    engine.addImageProvider(QStringLiteral("lockpreview"), new LockPreview(preferences));
     QQmlContext* context = engine.rootContext();
     context->setContextProperty(QStringLiteral("Router"), &router);
     context->setContextProperty(QStringLiteral("Catalog"), &catalog);
