@@ -5200,7 +5200,7 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <name>TouchOutputChoice</name>
     <message>
         <source>Not set</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Não definido</translation>
     </message>
     <message>
         <source>%1 (%2)</source>
@@ -5251,7 +5251,7 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Related settings</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Configurações relacionadas</translation>
     </message>
 </context>
 <context>
@@ -5345,11 +5345,11 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Task view</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Visão de tarefas</translation>
     </message>
     <message>
         <source>Start</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Iniciar</translation>
     </message>
     <message>
         <source>Show the desktop</source>
@@ -5357,7 +5357,7 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Nothing</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Nada</translation>
     </message>
     <message>
         <source>Switch apps</source>
@@ -5429,11 +5429,11 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Gestures</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Gestos</translation>
     </message>
     <message>
         <source>Three-finger gestures</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Gestos com três dedos</translation>
     </message>
     <message>
         <source>Swipe sideways to switch, up for Task view or down for the desktop.</source>
@@ -5441,11 +5441,11 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Four-finger gestures</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Gestos com quatro dedos</translation>
     </message>
     <message>
         <source>Related settings</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Configurações relacionadas</translation>
     </message>
 </context>
 <context>
