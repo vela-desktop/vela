@@ -240,20 +240,21 @@ class Recovery(unittest.TestCase):
                 # two rows, which also cover distinct entries in Settings.
                 x, y, _, _ = vela.wait_still(state.windows[0]["id"])
                 [(surface, drawn)] = window_buffers().items()
-                vela.input("move", x + 85, y + 238, "sleep", 200, "move", x + 85, y + 270, "sleep", 200)
-                vela.wait_for(lambda _: window_buffers().get(surface, 0) > drawn, read_state=False,
-                              what="a new frame on the restored window after input")
-            if command[0] == FILES:
-                # The hover above also created a temporary keyboard. Its enter
-                # cannot tell us when Files can receive Ctrl from this device.
-                mark = len(trace())
+                # The seat keeps keyboard focus across device changes. Use
+                # one device for hover and Ctrl+W. A second device need not
+                # cause another enter on the already focused surface.
                 with vela.input_session() as send:
-                    vela.wait_for(lambda _: re.search(r"wl_keyboard[#@]\d+\.enter\(", trace()[mark:]),
-                                  read_state=False, what="the replacement keyboard")
-                    send("key", "ctrl+w")
-                    vela.wait_for(lambda s: len(s.windows) == 1 and "Before the restart" in s.windows[0]["title"],
-                                  what="the original tab retained across recovery")
-            elif command[0] == SETTINGS:
+                    if command[0] == FILES:
+                        vela.wait_for(lambda _: re.search(r"wl_keyboard[#@]\d+\.enter\(", after_restart()),
+                                      read_state=False, what="keyboard focus in the restored Files window")
+                    send("move", x + 85, y + 238, "sleep", 200, "move", x + 85, y + 270, "sleep", 200)
+                    vela.wait_for(lambda _: window_buffers().get(surface, 0) > drawn, read_state=False,
+                                  what="a new frame on the restored window after input")
+                    if command[0] == FILES:
+                        send("key", "ctrl+w")
+                        vela.wait_for(lambda s: len(s.windows) == 1 and "Before the restart" in s.windows[0]["title"],
+                                      what="the original tab retained across recovery")
+            if command[0] == SETTINGS:
                 vela.wait_for(lambda _: re.search(r'\.bind\(\d+, "zwlr_output_manager_v1"', trace()[before:]),
                               read_state=False, what="output management on the new display")
                 if dialog:
