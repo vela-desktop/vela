@@ -39,6 +39,8 @@
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtQuickTest/quicktest.h>
 
+#include <memory>
+
 Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
 
 namespace {
@@ -232,6 +234,25 @@ public:
     {
         emit created(path, rename, request, vela::files::removal::entryKey(path));
     }
+    // A second interleaved set forces one model reset while a name is
+    // being edited. The directory belongs to this test service only.
+    Q_INVOKABLE QString renameBatch(bool second)
+    {
+        if (!second) {
+            m_batch = std::make_unique<QTemporaryDir>();
+        }
+        if (!m_batch || !m_batch->isValid()) {
+            return {};
+        }
+        for (int i = second ? 1 : 0; i < 140; i += 2) {
+            QFile file(m_batch->filePath(QStringLiteral("f%1.txt").arg(i, 3, 10, QLatin1Char('0'))));
+            if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+                return {};
+            }
+        }
+        return m_batch->path();
+    }
+
     Q_INVOKABLE bool replaceFixture()
     {
         QSaveFile replacement(folder + QStringLiteral("/file-007.txt"));
@@ -339,6 +360,7 @@ signals:
     void previewReady(const QString& path, const QString& mode, const QVariantMap& result);
 
 private:
+    std::unique_ptr<QTemporaryDir> m_batch;
     QVariantList m_jobs;
     QStandardItemModel m_model;
     bool m_launchOK = true;

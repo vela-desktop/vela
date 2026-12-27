@@ -574,7 +574,7 @@ Only a focused shortcut recorder inside the top dialog can take Tab
 instead of moving focus. An [AnswerButton](../common/controls/AnswerButton.qml)
 pairs its press with a request identity, so a mouse release after an
 answer from the keyboard cannot confirm the next question. The
-[Files tests](../explorer/tests/tst_conflicts.qml) also cover a failed
+[Rename tests](../explorer/tests/tst_rename.qml) also cover a failed
 rename, a competing error and the return to text editing.
 
 Queue two [Files transfers](../explorer/src/fileops.cpp) with one file
@@ -832,6 +832,14 @@ inline rename. A replacement at the same path cannot inherit the edit. Complete 
 away or closing and reopening the original tab. Preserve the other
 tab's selection and editor. With the original view still active, select
 the new item once and start renaming only when requested.
+
+In 0.3 the tab owns a single [inline editor](../explorer/qml/TabPage.qml).
+A row supplies its position. A large batch of interleaved results can
+replace the row while a name is being typed. Keeping the input alive
+preserves the draft, selection and undo history without submitting on
+focus loss. The [rename tests](../explorer/tests/tst_rename.qml) require
+the editor to follow the same entry in all four views. A replacement
+cancels the edit and a late command cannot change its target.
 
 #### Confirming a permanent deletion
 

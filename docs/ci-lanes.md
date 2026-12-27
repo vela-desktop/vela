@@ -256,7 +256,12 @@ The tab, destination and arrival cases share [one fixture](../explorer/tests/Tab
 and start a new window for every row. Together they used most of a
 single 1,200 second Memcheck timeout on the hosted runner. Separate
 entries let CTest schedule them in parallel with the same time limit
-and leak checks. The expressive theme still has its own entries.
+and leak checks. [Conflicts](../explorer/tests/tst_conflicts.qml) and
+[inline renaming](../explorer/tests/tst_rename.qml) also run separately
+with a [shared setup](../explorer/tests/FileActionTestCase.qml). Both
+suites run a second time with expressive controls and motion disabled.
+The earlier combined expressive test took up to 280 of its 300 seconds
+on the hosted runner before the new rename coverage.
 
 The full Arch build runs `ci-lanes.py check BUILD --memcheck-targets`
 to catch new programs missing from the partial builds. When adding a helper,

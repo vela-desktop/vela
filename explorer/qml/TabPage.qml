@@ -111,6 +111,10 @@ PageLayout {
         id: folder
         arrivalsBlocked: !!page.win?.inputBlocked
         showHidden: page.showHidden
+        onModelReset: {
+            if (page.renamingPath && folder.listedKey(page.renamingPath) !== page.renameKey)
+                page.cancelRename()
+        }
         onEntryRetiring: path => {
             if (page.renamingPath === path || page.retryRenamePath === path)
                 page.cancelRename()
@@ -242,7 +246,8 @@ PageLayout {
             atDestination((directory, request, id) => Ops.drop(urls, directory, action, request, id))()
     }
     function beginRename(path, key = folder.listedKey(path)) {
-        if (!writable || !currentView || !key || key !== folder.listedKey(path))
+        // A delayed menu action cannot retarget an active draft or retry.
+        if (renamingPath || win.inputBlocked || !writable || !currentView || !key || key !== folder.listedKey(path))
             return
         retryRenamePath = ""
         retryRenameText = ""
@@ -254,7 +259,7 @@ PageLayout {
             beginRename(folder.selectedPaths()[0])
     }
     function finishRename(path, newName) {
-        if (renamingPath !== path) return
+        if (!path || renamingPath !== path) return
         renamingPath = ""
         const key = renameKey
         if (!key || key !== folder.listedKey(path)) {
@@ -614,7 +619,14 @@ PageLayout {
         }
     }
     onLocationChanged: peek?.hide()
-    onRenamingPathChanged: if (renamingPath !== "") peek?.hide()
+    onRenamingPathChanged: {
+        if (renamingPath) {
+            peek?.hide()
+            const view = contentLoader.item
+            if (viewMode === "details" && view) view.horizontalOffset = 0
+            view?.ensureVisible?.(folder.indexOf(renamingPath))
+        }
+    }
     function moveTo(row, shift, ctrl) {
         if (row < 0 || row >= folder.count) return
         if (shift) folder.extendSelection(row, ctrl, true)
@@ -666,10 +678,36 @@ PageLayout {
 
         Loader {
             id: contentLoader
+            objectName: "folderContent"
             anchors { left: splitter.right; right: sidePane.active ? paneSplitter.left : parent.right; top: parent.top; bottom: statusBar.top }
             sourceComponent: page.location === "home:" ? homeComponent
                 : page.location === "thispc:" ? thisPcComponent
                 : page.viewMode === "details" ? detailsComponent : iconComponent
+        }
+        // Keep the text input outside the recycled rows. A scattered batch
+        // can reset the view while the user is still typing. Losing focus
+        // to that reset would submit an unfinished name.
+        Item {
+            anchors.fill: contentLoader
+            anchors.topMargin: contentLoader.item?.viewport?.y ?? 0
+            clip: true
+            Loader {
+                active: page.renamingPath !== ""
+                readonly property rect box: active && contentLoader.item?.renameRect
+                    ? contentLoader.item.renameRect() : Qt.rect(0, 0, 0, 0)
+                x: box.x
+                y: box.width > 0 ? box.y + (box.height ? (box.height - height) / 2 : 0) : -height
+                width: box.width
+                sourceComponent: RenameField {
+                    path: page.renamingPath
+                    name: path.substring(path.lastIndexOf("/") + 1)
+                    initialText: page.retryRenamePath === path ? page.retryRenameText : ""
+                    isDir: folder.isDirAt(folder.indexOf(path))
+                    centered: page.viewMode === "large" || page.viewMode === "medium"
+                    onDone: newName => page.finishRename(path, newName)
+                    onCancelled: page.cancelRename()
+                }
+            }
         }
         // The preview or details pane, on the right (widened by dragging its
         // border). Instantiated lazily via Loader so closed panes do zero I/O.

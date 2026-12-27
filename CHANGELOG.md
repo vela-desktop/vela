@@ -13,6 +13,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - File Explorer finishes loading a slow folder even when other apps keep
   adding files. It groups changes into a follow-up refresh.
 
+- File Explorer keeps an unfinished name in the editor when more files
+  arrive and the list is rebuilt. F2 brings the Name column back into
+  view, and a delayed menu command cannot move the edit to another file.
+
 - Shift-click and Shift-arrow selection in File Explorer now follow the
   original file when the folder is sorted or new files appear. An active
   selection rectangle stops when the rows move. A late folder listing

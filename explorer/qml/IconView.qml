@@ -29,6 +29,16 @@ Item {
         if (key === Qt.Key_PageDown) return Math.min(n - 1, c + columns * rows)
         return c
     }
+    property Item renameTarget
+    readonly property alias viewport: grid
+    function renameRect() {
+        const item = renameTarget
+        if (!item) return Qt.rect(0, 0, 0, 0)
+        const compact = mode === "small"
+        return Qt.rect(item.x - grid.contentX + (compact ? 30 : 4),
+                       item.y - grid.contentY + (compact ? 2 : iconSize + 10),
+                       item.width - (compact ? 34 : 8), 0)
+    }
     function ensureVisible(row) { grid.positionViewAtIndex(row, GridView.Contain) }
 
     GridView {
@@ -70,6 +80,10 @@ Item {
                     Qt.callLater(() => {
                         if (!view.model || view.model.path !== grid.savedPath || view.model.search !== grid.savedSearch) return
                         grid.forceLayout()
+                        if (view.tab.renamingPath) {
+                            view.ensureVisible(view.model.indexOf(view.tab.renamingPath))
+                            return
+                        }
                         const rows = Math.ceil(view.model.count / Math.max(1, view.columns))
                         const max = Math.max(0, rows * view.cellHeight - grid.height + grid.bottomMargin)
                         grid.contentY = Math.max(0, Math.min(max, target))
@@ -118,6 +132,11 @@ Item {
             height: view.cellHeight
             Accessible.role: Accessible.ListItem
             Accessible.name: cell.name
+            readonly property bool editing: view.tab.renamingPath === cell.path
+            onEditingChanged: {
+                if (editing) view.renameTarget = cell
+                else if (view.renameTarget === cell) view.renameTarget = null
+            }
             readonly property bool small: view.mode === "small"
             // A recycled cell takes its new file's state at once.
             GridView.onPooled: fill.animated = false
@@ -149,7 +168,7 @@ Item {
             }
             RoleText {
                 role: cell.small ? RoleText.Body : RoleText.Detail
-                visible: view.tab.renamingPath !== cell.path
+                visible: !cell.editing
                 x: cell.small ? 34 : 6
                 y: cell.small ? (parent.height - height) / 2 : icon.y + icon.height + 6
                 width: cell.small ? parent.width - 40 : parent.width - 12
@@ -161,23 +180,6 @@ Item {
                 maximumLineCount: cell.small ? 1 : 2
                 elide: cell.small ? Text.ElideRight : Text.ElideMiddle
             }
-            Loader {
-                active: view.tab.renamingPath === cell.path
-                x: cell.small ? 30 : 4
-                y: cell.small ? 2 : icon.y + icon.height + 2
-                width: cell.small ? parent.width - 34 : parent.width - 8
-                z: 2
-                sourceComponent: RenameField {
-                    path: cell.path
-                    name: cell.name
-                    initialText: view.tab.retryRenamePath === cell.path ? view.tab.retryRenameText : ""
-                    isDir: cell.isDir
-                    centered: !cell.small
-                    onDone: newName => view.tab.finishRename(cell.path, newName)
-                    onCancelled: view.tab.cancelRename()
-                }
-            }
-
             Item {
                 id: proxy
                 Drag.active: cellMouse.drag.active

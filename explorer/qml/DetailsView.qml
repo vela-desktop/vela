@@ -73,6 +73,13 @@ Item {
         if (key === Qt.Key_PageDown) return Math.min(model.count - 1, c + visible)
         return c
     }
+    property Item renameTarget
+    readonly property alias viewport: list
+    function renameRect() {
+        const item = renameTarget
+        if (!item) return Qt.rect(0, 0, 0, 0)
+        return Qt.rect(columnX(0) + 26, item.y - list.contentY, nameWidth - 30, item.height)
+    }
     function ensureVisible(row) { list.positionViewAtIndex(row, ListView.Contain) }
     function rowRect(row) {
         const p = list.contentItem.mapToItem(view, 0, row * rowHeight)
@@ -180,6 +187,10 @@ Item {
                     Qt.callLater(() => {
                         if (!view.model || view.model.path !== list.savedPath || view.model.search !== list.savedSearch) return
                         list.forceLayout()
+                        if (view.tab.renamingPath) {
+                            view.ensureVisible(view.model.indexOf(view.tab.renamingPath))
+                            return
+                        }
                         const max = Math.max(0, view.model.count * view.rowHeight - list.height + list.bottomMargin)
                         list.contentY = Math.max(0, Math.min(max, target))
                     })
@@ -226,6 +237,11 @@ Item {
             height: view.rowHeight
             Accessible.role: Accessible.ListItem
             Accessible.name: row.name
+            readonly property bool editing: view.tab.renamingPath === row.path
+            onEditingChanged: {
+                if (editing) view.renameTarget = row
+                else if (view.renameTarget === row) view.renameTarget = null
+            }
             // A recycled row takes its new file's state at once.
             ListView.onPooled: fill.animated = false
             ListView.onReused: fill.animated = true
@@ -257,27 +273,13 @@ Item {
                 link: row.isLink
             }
             RoleText {
-                visible: view.tab.renamingPath !== row.path
+                visible: !row.editing
                 x: view.columnX(0) + 30
                 width: view.nameWidth - 34
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.name
                 opacity: row.isCut ? 0.6 : 1
                 elide: Text.ElideRight
-            }
-            Loader {
-                active: view.tab.renamingPath === row.path
-                x: view.columnX(0) + 26
-                width: view.nameWidth - 30
-                anchors.verticalCenter: parent.verticalCenter
-                sourceComponent: RenameField {
-                    path: row.path
-                    name: row.name
-                    initialText: view.tab.retryRenamePath === row.path ? view.tab.retryRenameText : ""
-                    isDir: row.isDir
-                    onDone: newName => view.tab.finishRename(row.path, newName)
-                    onCancelled: view.tab.cancelRename()
-                }
             }
             Repeater {
                 model: view.columns.slice(1)
