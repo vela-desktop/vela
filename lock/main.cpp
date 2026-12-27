@@ -24,6 +24,7 @@
 #include "dates.h"
 #include "coredump.h"
 #include "drawing.h"
+#include "handshake.h"
 #include "keyboard.h"
 #include "language.h"
 #include "onscreenkeyboard.h"
@@ -52,6 +53,7 @@ extern "C" {
 #include <linux/input-event-codes.h>
 #include <pwd.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
@@ -151,8 +153,7 @@ struct LockSession {
     std::vector<std::unique_ptr<Screen>> screens;
 
     xkb_context* xkb = nullptr;
-    xkb_keymap* keymap = nullptr;
-    xkb_state* xkbState = nullptr;
+    vela::lock::SeatKeyboard physical;
 
     Mode mode = Mode::Clock;
     PasswordField password;
@@ -174,19 +175,11 @@ struct LockSession {
     QImage avatar;
     bool mediaControls = false;
     vela::lock::BatteryMonitor battery;
-    bool unlocked = false;
-    // The compositor sent `locked`: from then on only unlock_and_destroy may
-    // end the lock object (a plain destroy is a protocol error).
-    bool locked = false;
-    // The compositor sent `finished` and we answered it: the reply must reach
-    // it before we disconnect.
-    bool finishedAnswered = false;
+    vela::lock::LockHandshake handshake;
 
-    bool capsLock = false;
     // The Caps Lock display (docs/keyboard.md §8.3): the first modifiers event
     // says where Caps Lock starts; each change after it shows the display, for
     // `capsHoldMs` then fading in `capsFadeMs`, unless caps-lock-osd=no.
-    bool capsKnown = false;
     bool capsDisplayEnabled = true;
     bool capsDisplayOn = false;
     qint64 capsHoldMs = 1500;
@@ -205,14 +198,15 @@ struct LockSession {
 
     ~LockSession() { cleanup(); }
 
-    void cleanup()
+    bool cleanup()
     {
+        bool succeeded = false;
         // Stop any in-flight PAM thread before destroying Wayland/Qt state.
         authenticator.shutdown();
         password.clear();
         screens.clear();
         if (lock) {
-            if (locked) {
+            if (handshake.canAuthenticate()) {
                 // Leaving without the user's password (a local error): never
                 // unlock, and never send destroy (a protocol error once
                 // locked). Disconnecting keeps the session locked, as the
@@ -258,14 +252,6 @@ struct LockSession {
             wl_registry_destroy(registry);
             registry = nullptr;
         }
-        if (xkbState) {
-            xkb_state_unref(xkbState);
-            xkbState = nullptr;
-        }
-        if (keymap) {
-            xkb_keymap_unref(keymap);
-            keymap = nullptr;
-        }
         if (xkb) {
             xkb_context_unref(xkb);
             xkb = nullptr;
@@ -273,14 +259,15 @@ struct LockSession {
         if (display) {
             // Requests sent last (the reply to `finished`, the destructors
             // above) must reach the compositor before the socket closes.
-            if (finishedAnswered) {
-                wl_display_roundtrip(display);
+            if (handshake.answered()) {
+                succeeded = handshake.succeeded(wl_display_roundtrip(display));
             } else {
                 wl_display_flush(display);
             }
             wl_display_disconnect(display);
             display = nullptr;
         }
+        return succeeded;
     }
 
     void startRepeat(uint32_t key)
@@ -313,12 +300,27 @@ struct LockSession {
         }
     }
 
+    void replaceKeymap(xkb_keymap* map)
+    {
+        // Neither the held key nor an unfinished tap or Compose sequence
+        // belongs to the new map. A missing map restores the panel fallback.
+        stopRepeat();
+        touched = nullptr;
+        compose.reset();
+        panel.reset();
+        physical.replace(map);
+        capsShown.invalidate();
+        capsHold.stop();
+        capsDisplayOn = false;
+        if (!screens.empty()) {
+            redrawAll();
+        }
+    }
+
     void releaseKeyboard()
     {
-        // Its keys' releases may never arrive.
-        stopRepeat();
-        compose.reset();
         focused = nullptr;
+        replaceKeymap(nullptr);
         if (!keyboard) {
             return;
         }
@@ -426,14 +428,19 @@ struct LockSession {
     void redrawAll();
     void submit();
 
-    // The answer to `finished` leaves at once: cleanup() first waits for a
-    // PAM check still running, which can take seconds. A full socket
-    // (EAGAIN) is left to cleanup()'s roundtrip.
-    void flushFinishedReply() const
+    void finishLock()
     {
-        if (display) {
-            wl_display_flush(display);
+        using Reply = vela::lock::LockHandshake::Reply;
+        switch (handshake.finish()) {
+        case Reply::None: return;
+        case Reply::Destroy: ext_session_lock_v1_destroy(lock); break;
+        case Reply::UnlockAndDestroy: ext_session_lock_v1_unlock_and_destroy(lock); break;
         }
+        lock = nullptr;
+        // Flush before cleanup waits for any pending PAM check. Its roundtrip
+        // also handles a full socket and verifies delivery before we exit.
+        wl_display_flush(display);
+        QGuiApplication::quit();
     }
     void createLockSurface(Screen& screen);
 };
@@ -471,8 +478,8 @@ Scene LockSession::sceneFor(Screen& screen) const
         scene.passwordChars = vela::lock::passwordCharacters(password.view());
         scene.passwordSelected = password.selected();
         scene.message = message;
-        scene.capsLock = capsLock;
-        scene.layout = vela::lock::layoutName(xkbState);
+        scene.capsLock = physical.capsLock();
+        scene.layout = vela::lock::layoutName(physical.state());
         scene.keyboardAvailable = true;
         if (panelVisible && scene.mode == Mode::Login) {
             scene.keyboardHeight = screen.height - OnScreenKeyboard::bounds(screen.logical()).top() + 4;
@@ -544,7 +551,7 @@ void LockSession::draw(Screen& screen, bool edit)
         QPainter painter(&image);
         const double scale = double(screen.scale120) / 120;
         painter.scale(scale, scale);
-        panel.draw(painter, OnScreenKeyboard::bounds(screen.logical()), xkbState, look);
+        panel.draw(painter, OnScreenKeyboard::bounds(screen.logical()), physical.state(), look);
     }
     slot->sceneRevision = animate ? 0 : screen.revision;
     if (animate && !screen.frame) {
@@ -592,7 +599,7 @@ void LockSession::redrawAll()
 void LockSession::submit()
 {
     compose.reset();
-    if (mode != Mode::Login || password.empty()) {
+    if (!handshake.canAuthenticate() || mode != Mode::Login || password.empty()) {
         return;
     }
     mode = Mode::Checking;
@@ -608,15 +615,11 @@ void LockSession::submit()
         QMetaObject::invokeMethod(
             app,
             [this, result] {
-                if (finishedAnswered || !lock) {
+                if (!handshake.canAuthenticate()) {
                     return;
                 }
                 if (result == AuthResult::Accepted) {
-                    unlocked = true;
-                    ext_session_lock_v1_unlock_and_destroy(lock);
-                    lock = nullptr;
-                    wl_display_roundtrip(display);
-                    QGuiApplication::quit();
+                    finishLock();
                     return;
                 }
                 mode = Mode::Login;
@@ -639,37 +642,31 @@ void LockSession::submit()
 
 // ------------------------------------------------------------- input --
 
-void onKeymap(void* data, wl_keyboard*, uint32_t format, int fd, uint32_t size)
+xkb_keymap* readKeymap(xkb_context* context, uint32_t format, int fd, uint32_t size)
 {
-    auto* session = static_cast<LockSession*>(data);
-    // Another keyboard or other keys: the held one may mean something else.
-    session->touched = nullptr;
-    session->stopRepeat();
-    session->compose.reset();
-    session->panel.reset();
-    if (!session->xkb || format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0) {
-        close(fd);
-        return;
+    struct stat info { };
+    if (!context || format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0 || fstat(fd, &info) < 0
+        || info.st_size < size) {
+        return nullptr;
     }
-    char* map = static_cast<char*>(mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0));
-    close(fd);
+    auto* map = static_cast<char*>(mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0));
     if (map == MAP_FAILED) {
-        return;
+        return nullptr;
     }
     const size_t length = map[size - 1] == '\0' ? size - 1 : size;
     xkb_keymap* fresh =
-        xkb_keymap_new_from_buffer(session->xkb, map, length, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+        xkb_keymap_new_from_buffer(context, map, length, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
     munmap(map, size);
-    if (!fresh) {
-        return;
-    }
-    xkb_state_unref(session->xkbState);
-    xkb_keymap_unref(session->keymap);
-    session->keymap = fresh;
-    session->xkbState = xkb_state_new(session->keymap);
-    if (session->mode == Mode::Login) {
-        session->redrawField();
-    }
+    return fresh;
+}
+
+void onKeymap(void* data, wl_keyboard*, uint32_t format, int fd, uint32_t size)
+{
+    auto* session = static_cast<LockSession*>(data);
+    xkb_keymap* map = readKeymap(session->xkb, format, fd, size);
+    close(fd);
+    session->replaceKeymap(map);
+    xkb_keymap_unref(map);
 }
 
 // Ctrl+A, and no other modifier: the A as Vela's shortcuts find it, with Caps
@@ -713,12 +710,13 @@ void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t 
     } else if (state == WL_KEYBOARD_KEY_STATE_RELEASED && session->repeat.release(key)) {
         session->stopRepeat();
     }
-    if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !session->xkbState) {
+    auto* keys = session->physical.state();
+    if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !keys) {
         return;
     }
     session->activity();
     const xkb_keycode_t code = key + 8;
-    const xkb_keysym_t sym = xkb_state_key_get_one_sym(session->xkbState, code);
+    const xkb_keysym_t sym = xkb_state_key_get_one_sym(keys, code);
     if (session->mode == Mode::Checking) {
         return;
     }
@@ -743,7 +741,7 @@ void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t 
     case XKB_KEY_BackSpace:
         if (!session->compose.cancel() && session->password.backspace()) {
             session->redrawField();
-            if (!session->password.empty() && xkb_keymap_key_repeats(session->keymap, code)) {
+            if (!session->password.empty() && xkb_keymap_key_repeats(xkb_state_get_keymap(keys), code)) {
                 session->startRepeat(key);
             }
         }
@@ -751,8 +749,8 @@ void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t 
     default:
         break;
     }
-    if (isModifierShortcut(session->xkbState, code)) {
-        if (isSelectAll(session->xkbState, code)) {
+    if (isModifierShortcut(keys, code)) {
+        if (isSelectAll(keys, code)) {
             session->compose.reset();
             if (session->password.selectAll()) {
                 session->redrawField();
@@ -760,7 +758,7 @@ void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t 
         }
         return;
     }
-    if (session->compose.type(session->password, session->xkbState, code)) {
+    if (session->compose.type(session->password, keys, code)) {
         session->message.clear();
         session->redrawField();
     }
@@ -770,26 +768,19 @@ void onModifiers(
     void* data, wl_keyboard*, uint32_t, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group)
 {
     auto* session = static_cast<LockSession*>(data);
-    if (session->xkbState) {
-        const auto updates = xkb_state_update_mask(session->xkbState, depressed, latched, locked, 0, 0, group);
-        if (updates & XKB_STATE_LAYOUT_EFFECTIVE) {
-            session->compose.reset();
-            session->panel.reset();
-        }
-        // Caps Lock from the keyboard's real state, not guessed from letters.
-        const bool caps = xkb_state_mod_name_is_active(session->xkbState, XKB_MOD_NAME_CAPS, XKB_STATE_MODS_LOCKED) > 0;
-        const bool changed = session->capsKnown && caps != session->capsLock;
-        session->capsKnown = true;
-        if (changed && session->capsDisplayEnabled) {
-            session->capsDisplayOn = caps;
-            session->capsShown.start();
-            session->capsHold.start();
-        }
-        if (caps != session->capsLock || (updates & XKB_STATE_LAYOUT_EFFECTIVE)) {
-            session->touched = nullptr;
-            session->capsLock = caps;
-            session->redrawAll();
-        }
+    const auto changed = session->physical.modifiers(depressed, latched, locked, group);
+    if (changed.layout) {
+        session->compose.reset();
+        session->panel.reset();
+    }
+    if (changed.showCaps && session->capsDisplayEnabled) {
+        session->capsDisplayOn = session->physical.capsLock();
+        session->capsShown.start();
+        session->capsHold.start();
+    }
+    if (changed.caps || changed.layout) {
+        session->touched = nullptr;
+        session->redrawAll();
     }
 }
 
@@ -839,7 +830,7 @@ void LockSession::activate(Screen& screen, QPointF pos, bool fromTouch)
 
     if (panelVisible
         && panel.activate(
-            pos, OnScreenKeyboard::bounds(size), xkbState,
+            pos, OnScreenKeyboard::bounds(size), physical.state(),
             [this](xkb_state* state, xkb_keycode_t code) {
                 if (compose.type(password, state, code)) {
                     message.clear();
@@ -1013,33 +1004,20 @@ void LockSession::createLockSurface(Screen& screen)
 
 void onLocked(void* data, ext_session_lock_v1*)
 {
-    static_cast<LockSession*>(data)->locked = true;
+    static_cast<LockSession*>(data)->handshake.confirm();
 }
 void onFinished(void* data, ext_session_lock_v1*)
 {
     auto* session = static_cast<LockSession*>(data);
-    if (session->unlocked || !session->lock) {
+    if (!session->lock) {
         return;
     }
-    // The compositor is done with this lock object and asks for the
-    // destructor that matches what it told us: unlock_and_destroy if it had
-    // sent `locked` (it unlocks, or lets another client take over: its
-    // policy, not our decision), destroy if the lock was never granted.
-    session->finishedAnswered = true;
-    if (session->locked) {
+    if (session->handshake.canAuthenticate()) {
         fprintf(stderr, "vela-lock: the compositor ended the lock\n");
-        ext_session_lock_v1_unlock_and_destroy(session->lock);
-        session->lock = nullptr;
-        session->flushFinishedReply();
-        QGuiApplication::quit();
     } else {
-        // The compositor didn't give us the lock (another program already has it).
         fprintf(stderr, "vela-lock: the compositor refused the lock\n");
-        ext_session_lock_v1_destroy(session->lock);
-        session->lock = nullptr;
-        session->flushFinishedReply();
-        QGuiApplication::exit(1);
     }
+    session->finishLock();
 }
 const ext_session_lock_v1_listener lockListener { onLocked, onFinished };
 
@@ -1205,7 +1183,9 @@ int main(int argc, char* argv[])
     session.xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     session.registry = wl_display_get_registry(session.display);
     wl_registry_add_listener(session.registry, &registryListener, &session);
-    wl_display_roundtrip(session.display);
+    if (wl_display_roundtrip(session.display) < 0) {
+        return 1;
+    }
     if (!session.compositor || !session.shm || !session.lockManager) {
         fprintf(stderr, "vela-lock: the compositor doesn't offer ext-session-lock-v1\n");
         return 1;
@@ -1224,13 +1204,13 @@ int main(int argc, char* argv[])
     for (auto& screen : session.screens) {
         session.createLockSurface(*screen);
     }
-    wl_display_roundtrip(session.display);
+    if (wl_display_roundtrip(session.display) < 0) {
+        return 1;
+    }
     // `finished` usually comes right away (another locker holds the lock):
     // QGuiApplication::exit() does nothing before the loop runs, so leave here.
-    if (session.finishedAnswered) {
-        const bool ended = session.locked;
-        session.cleanup();
-        return ended ? 0 : 1;
+    if (session.handshake.answered()) {
+        return session.cleanup() ? 0 : 1;
     }
 
     // Wayland events inside Qt's loop.
@@ -1281,7 +1261,6 @@ int main(int argc, char* argv[])
     const int result = app.exec();
     writable.setEnabled(false);
     notifier.setEnabled(false);
-    const bool unlocked = session.unlocked;
-    session.cleanup();
-    return unlocked ? 0 : result;
+    const bool succeeded = session.cleanup();
+    return succeeded && result == 0 ? 0 : 1;
 }

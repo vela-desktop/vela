@@ -16,6 +16,13 @@ yield space to the field, messages and [keyboard](keyboard.md). Only the
 active display shows the form. It distinguishes a rejected password from
 an unavailable authentication service. Both leave the session locked.
 
+An output can accept typing while the compositor is still securing other
+displays. Enter preserves the text until `ext_session_lock_v1.locked`
+arrives. Press Enter again after that event to start authentication.
+The locker reports success only after a Wayland roundtrip confirms delivery
+of the unlock request. The lock tests cover delayed confirmation, refusal,
+a competing `finished` event and failure of that roundtrip.
+
 The battery indicator uses UPower's aggregate device and includes the time
 remaining when UPower supplies an estimate while discharging. An absent
 device or service leaves the corner empty. Optional clock controls send

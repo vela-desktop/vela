@@ -130,10 +130,26 @@ void testPanel(xkb_context* context, xkb_state* state)
     tap(10.5, 2.5);
     tap(2.5, 1.5);
     check(field.view() == "AÉ", "virtual dead key sequence");
+    xkb_state_update_mask(state, 0, 0, 0, 0, 0, 0);
+    tap(1, 3.5);
+    tap(1, 4.5);
+    // US international: Shift+AltGr+minus is a combining dot below.
+    // Its keysym has no standalone Unicode character.
+    QImage image(800, 600, QImage::Format_RGB32);
+    image.fill(Qt::black);
+    QPainter painter(&image);
+    panel.draw(painter, box, state, Look {});
+    painter.end();
+    check(image.pixelColor(point(11.2, 0.5).toPoint()).red() > image.pixelColor(point(11, 0.5).toPoint()).red(),
+        "the dead key has a visible button");
+    tap(11.5, 0.5);
+    tap(0.5, 2.5);
+    check(field.view() == "AÉạ", "a fourth-level dead key composes and consumes both virtual modifiers");
+    field.clear();
     source = nullptr;
     tap(1, 3.5);
     tap(1.5, 0.5);
-    check(field.view() == "AÉ!", "touch-only seat uses the default map");
+    check(field.view() == "!", "touch-only seat uses the default map");
     panel.init(nullptr);
     check(tap(12, 4.5) && submits == 1, "without either keymap a tap cannot submit an invisible key");
 }
@@ -153,6 +169,7 @@ EndSection
     file.close();
     qunsetenv("XKB_DEFAULT_LAYOUT");
     OnScreenKeyboard panel;
+    SeatKeyboard seat;
     int switches = 0;
     const auto box = OnScreenKeyboard::bounds({ 800, 600 });
     const auto inner = box.adjusted(8, 8, -8, -8);
@@ -160,7 +177,7 @@ EndSection
         const auto pos = inner.topLeft() + QPointF(inner.width() * col / 13, inner.height() * row / 5);
         xkb_keysym_t sym = XKB_KEY_NoSymbol;
         panel.activate(
-            pos, box, nullptr,
+            pos, box, seat.state(),
             [&](xkb_state* state, xkb_keycode_t code) { sym = xkb_state_key_get_one_sym(state, code); }, [] {}, [] {},
             [&] { ++switches; });
         return sym;
@@ -168,6 +185,24 @@ EndSection
     panel.init(context);
     check(tap(9.5, 2.5) == XKB_KEY_ograve, "touch-only seat inherits localed layout");
     check(tap(8.5, 4.5) == XKB_KEY_space && !switches, "one group keeps a full-width space bar");
+    const auto us = keyboard(context, "us");
+    if (!us) {
+        check(false, "physical keymap compiles");
+        return;
+    }
+    auto* map = xkb_state_get_keymap(us.get());
+    const auto caps = xkb_mod_mask_t(1) << xkb_keymap_mod_get_index(map, XKB_MOD_NAME_CAPS);
+    seat.replace(map);
+    check(!seat.modifiers(0, 0, caps, 0).showCaps && seat.capsLock(), "first Caps state is silent");
+    check(tap(9.5, 2.5) == XKB_KEY_semicolon && tap(0.5, 2.5) == XKB_KEY_A, "seat layout and Caps take priority");
+    seat.replace(nullptr);
+    check(!seat.capsLock() && !seat.modifiers(0, 0, caps, 0).caps && tap(9.5, 2.5) == XKB_KEY_ograve
+            && tap(0.5, 2.5) == XKB_KEY_a,
+        "losing the keymap drops Caps and restores the configured fallback");
+    seat.replace(map);
+    check(!seat.modifiers(0, 0, caps, 0).showCaps && seat.modifiers(0, 0, 0, 0).showCaps,
+        "only a subsequent Caps change is announced after reconnection");
+    seat.replace(nullptr);
     QHash<QString, QString> conf { { QStringLiteral("keyboard-layout"), QStringLiteral("us") } };
     panel.init(context, conf);
     tap(1, 4.5);
@@ -187,6 +222,8 @@ EndSection
     tap(1, 3.5);
     tap(8.5, 4.5);
     check(switches == 1 && tap(9.5, 2.5) == XKB_KEY_ograve, "touch-only layout switch also clears Shift");
+    tap(12, 4.5);
+    check(tap(9.5, 2.5) == XKB_KEY_ograve, "an ignored Enter keeps the selected layout");
     tap(8.5, 4.5);
     check(switches == 2 && tap(10.5, 2.5) == XKB_KEY_dead_acute, "touch-only layouts cycle");
     qputenv("XKB_DEFAULT_LAYOUT", "de");
@@ -231,6 +268,7 @@ int main(int argc, char** argv)
     QFile file(dir.filePath(QStringLiteral("Compose")));
     const QByteArray table = R"(<dead_acute> <e> : "é"
 <dead_acute> <E> : "É"
+<dead_belowdot> <a> : "ạ"
 <Multi_key> <a> <e> : "æ"
 <Multi_key> <c> <c> : "a\011b"
 )";

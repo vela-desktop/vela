@@ -144,7 +144,7 @@ public:
                 onBackspace();
                 break;
             case Action::Enter:
-                reset();
+                resetModifiers(); // Only a submission that starts a check resets the layout.
                 onEnter();
                 break;
             case Action::Text: {
@@ -289,6 +289,8 @@ private:
         return state;
     }
 
+    // Both drawing and hit testing need a mark even when the keysym
+    // has no Unicode value. Show combining marks on a dotted circle.
     static const char* deadMark(xkb_keysym_t sym)
     {
         switch (sym) {
@@ -305,6 +307,50 @@ private:
         case XKB_KEY_dead_caron: return "ˇ";
         case XKB_KEY_dead_cedilla: return "¸";
         case XKB_KEY_dead_ogonek: return "˛";
+        case XKB_KEY_dead_iota: return "◌\u0345";
+        case XKB_KEY_dead_voiced_sound: return "゛";
+        case XKB_KEY_dead_semivoiced_sound: return "゜";
+        case XKB_KEY_dead_belowdot: return "◌\u0323";
+        case XKB_KEY_dead_hook: return "◌\u0309";
+        case XKB_KEY_dead_horn: return "◌\u031b";
+        case XKB_KEY_dead_stroke: return "◌\u0337";
+        case XKB_KEY_dead_abovecomma: return "◌\u0313";
+        case XKB_KEY_dead_abovereversedcomma: return "◌\u0314";
+        case XKB_KEY_dead_doublegrave: return "◌\u030f";
+        case XKB_KEY_dead_belowring: return "◌\u0325";
+        case XKB_KEY_dead_belowmacron: return "◌\u0331";
+        case XKB_KEY_dead_belowcircumflex: return "◌\u032d";
+        case XKB_KEY_dead_belowtilde: return "◌\u0330";
+        case XKB_KEY_dead_belowbreve: return "◌\u032e";
+        case XKB_KEY_dead_belowdiaeresis: return "◌\u0324";
+        case XKB_KEY_dead_invertedbreve: return "◌\u0311";
+        case XKB_KEY_dead_belowcomma: return "◌\u0326";
+        case XKB_KEY_dead_currency: return "¤";
+        case XKB_KEY_dead_a: return "a";
+        case XKB_KEY_dead_A: return "A";
+        case XKB_KEY_dead_e: return "e";
+        case XKB_KEY_dead_E: return "E";
+        case XKB_KEY_dead_i: return "i";
+        case XKB_KEY_dead_I: return "I";
+        case XKB_KEY_dead_o: return "o";
+        case XKB_KEY_dead_O: return "O";
+        case XKB_KEY_dead_u: return "u";
+        case XKB_KEY_dead_U: return "U";
+        case XKB_KEY_dead_small_schwa: return "ə";
+        case XKB_KEY_dead_capital_schwa: return "Ə";
+        case XKB_KEY_dead_greek: return "µ";
+#ifdef XKB_KEY_dead_hamza
+        case XKB_KEY_dead_hamza: return "ء";
+#endif
+#ifdef XKB_KEY_dead_apostrophe
+        case XKB_KEY_dead_apostrophe: return "'";
+#endif
+#ifdef XKB_KEY_dead_lowline
+        case XKB_KEY_dead_lowline: return "◌\u0332";
+        case XKB_KEY_dead_aboveverticalline: return "◌\u030d";
+        case XKB_KEY_dead_belowverticalline: return "◌\u0329";
+        case XKB_KEY_dead_longsolidusoverlay: return "◌\u0338";
+#endif
         default: return nullptr;
         }
     }

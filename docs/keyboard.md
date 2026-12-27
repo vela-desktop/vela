@@ -329,8 +329,10 @@ the drawing and try field of §5.4 use them too.
 - The keyboard button opens a panel inside the lock surface. Its keys use
   the same XKB map and Compose state as physical input. Shift and AltGr
   apply to the next character. The layout button changes the panel alone.
-  Without a physical keyboard, the panel reads the configured layouts and
-  system defaults, with a US fallback. The arrow submits like Enter.
+  Without a usable physical keymap, the panel reads the configured layouts
+  and system defaults, with a US fallback. Losing the map also clears Caps
+  Lock and cancels any unfinished tap or Compose sequence. A replacement
+  map starts with its own Caps Lock state. The arrow submits like Enter.
 - With a compositor that delivers `wl_touch`, tapping the clock or field
   opens the panel automatically. A physical key hides an automatically
   opened panel. This depends on [touch support](roadmap.md) in Vela.

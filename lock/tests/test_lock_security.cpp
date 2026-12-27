@@ -7,6 +7,7 @@
 // Pure C++20: runs without Qt, a Wayland server, or system PAM.
 
 #include "../coredump.h"
+#include "../handshake.h"
 #include "../pam_auth.h"
 #include "../password_field.h"
 #include "../secret.h"
@@ -653,6 +654,26 @@ void testKeyRepeat()
     check(repeat.press(backspace) && repeat.interval() == 1, "never a zero interval");
 }
 
+void testLockHandshake()
+{
+    using vela::lock::LockHandshake;
+    using Reply = LockHandshake::Reply;
+    LockHandshake delayed;
+    check(!delayed.canAuthenticate() && !delayed.answered(), "configured outputs alone cannot start authentication");
+    delayed.confirm();
+    check(delayed.canAuthenticate() && !delayed.succeeded(0), "locked permits authentication but is not an unlock");
+    check(delayed.finish() == Reply::UnlockAndDestroy && delayed.answered(), "release a confirmed lock");
+    check(!delayed.succeeded(-1) && delayed.succeeded(0), "success requires a completed Wayland roundtrip");
+    check(!delayed.canAuthenticate() && delayed.finish() == Reply::None,
+        "finished and a queued authentication result cannot answer twice");
+
+    LockHandshake refused;
+    check(refused.finish() == Reply::Destroy, "finished before locked requires plain destroy");
+    refused.confirm();
+    check(!refused.canAuthenticate() && refused.answered() && !refused.succeeded(0) && refused.finish() == Reply::None,
+        "a late event cannot revive a refused lock");
+}
+
 } // namespace
 
 int main()
@@ -662,6 +683,7 @@ int main()
         testSecretBuffer();
         testPasswordField();
         testKeyRepeat();
+        testLockHandshake();
         testPamConversation();
         testAuthenticatorLifecycle();
         testShmPool();

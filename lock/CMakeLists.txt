@@ -30,7 +30,7 @@ foreach(xml
 endforeach()
 
 qt_add_executable(vela-lock main.cpp coredump.h drawing.h look.h secret.h pam_auth.h password_field.h
-    artwork.h background.h glyphs.h keyboard.h onscreenkeyboard.h status.h shm_pool.h ${LOCK_PROTOCOL_SOURCES})
+    artwork.h background.h glyphs.h handshake.h keyboard.h onscreenkeyboard.h status.h shm_pool.h ${LOCK_PROTOCOL_SOURCES})
 set_target_properties(vela-lock PROPERTIES AUTOMOC ON)
 # The shell's default wallpaper.
 qt_add_resources(vela-lock "images"

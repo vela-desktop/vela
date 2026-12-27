@@ -14,6 +14,46 @@
 
 namespace vela::lock {
 
+// Caps Lock and the active group belong to one physical keymap. The first
+// modifiers event for a replacement is a baseline, never a Caps Lock toggle.
+class SeatKeyboard {
+public:
+    void replace(xkb_keymap* map)
+    {
+        m_state.reset(map ? xkb_state_new(map) : nullptr);
+        m_capsKnown = false;
+        m_caps = false;
+    }
+
+    xkb_state* state() const { return m_state.get(); }
+    bool capsLock() const { return m_caps; }
+
+    struct Changes {
+        bool layout;
+        bool caps;
+        bool showCaps;
+    };
+
+    Changes modifiers(xkb_mod_mask_t depressed, xkb_mod_mask_t latched, xkb_mod_mask_t locked, xkb_layout_index_t group)
+    {
+        if (!m_state) {
+            return {};
+        }
+        const auto updates = xkb_state_update_mask(state(), depressed, latched, locked, 0, 0, group);
+        const bool caps = xkb_state_mod_name_is_active(state(), XKB_MOD_NAME_CAPS, XKB_STATE_MODS_LOCKED) > 0;
+        const Changes changed { bool(updates & XKB_STATE_LAYOUT_EFFECTIVE), caps != m_caps,
+            m_capsKnown && caps != m_caps };
+        m_caps = caps;
+        m_capsKnown = true;
+        return changed;
+    }
+
+private:
+    std::unique_ptr<xkb_state, decltype(&xkb_state_unref)> m_state { nullptr, xkb_state_unref };
+    bool m_capsKnown = false;
+    bool m_caps = false;
+};
+
 // Use the group the compositor actually selected. A single layout needs no hint.
 inline QString layoutName(xkb_state* state)
 {
