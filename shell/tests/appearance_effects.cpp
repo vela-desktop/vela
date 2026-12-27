@@ -700,11 +700,34 @@ private slots:
         QTRY_COMPARE(fontOf("text").family(), third);
         QCOMPARE(fontChanges.count(), 2);
 
-        // The choice removed: the platform's family again, texts too.
-        QSaveFile none(kdeglobals);
-        QVERIFY(none.open(QIODevice::WriteOnly) && none.write("[General]\nColorScheme=x\n") > 0 && none.commit());
-        QTRY_COMPARE(QGuiApplication::font().family(), original.family());
-        QCOMPARE(fontChanges.count(), third == original.family() ? 2 : 3);
+        const auto removeChoice = [&] {
+            QSaveFile none(kdeglobals);
+            return none.open(QIODevice::WriteOnly) && none.write("[General]\nColorScheme=x\n") > 0 && none.commit();
+        };
+        if (third != original.family()) {
+            // Removing a different family restores the platform's through the watcher.
+            QVERIFY(removeChoice());
+            QTRY_COMPARE(QGuiApplication::font().family(), original.family());
+            QCOMPARE(fontChanges.count(), 3);
+            QCOMPARE(fontOf("text").family(), original.family());
+            QCOMPARE(fontOf("own").family(), other);
+
+            // Choose the platform family explicitly for the same-family case below.
+            QSaveFile same(kdeglobals);
+            const QByteArray platformFont = QFont(original.family(), 10).toString().toUtf8();
+            QVERIFY(same.open(QIODevice::WriteOnly) && same.write("[General]\nfont=" + platformFont + "\n") > 0
+                && same.commit());
+            appearance.watchAndReload();
+            QCOMPARE(fontChanges.count(), 3);
+        }
+
+        // The family already matches. Reload synchronously before checking
+        // that removing the explicit choice emitted no signal.
+        const auto beforeRemoval = fontChanges.count();
+        QVERIFY(removeChoice());
+        appearance.watchAndReload();
+        QCOMPARE(QGuiApplication::font().family(), original.family());
+        QCOMPARE(fontChanges.count(), beforeRemoval);
         QCOMPARE(fontOf("text").family(), original.family());
         QCOMPARE(fontOf("own").family(), other);
     }

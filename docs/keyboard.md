@@ -329,6 +329,9 @@ the drawing and try field of §5.4 use them too.
 - The keyboard button opens a panel inside the lock surface. Its keys use
   the same XKB map and Compose state as physical input. Shift and AltGr
   apply to the next character. The layout button changes the panel alone.
+  The number and bottom letter rows make room for the extra JIS and
+  Brazilian ABNT2 keys when the layout uses them. Shift leaves the keys
+  in place, including the Japanese key for `_`.
   Without a usable physical keymap, the panel reads the configured layouts
   and system defaults, with a US fallback. Losing the map also clears Caps
   Lock and cancels any unfinished tap or Compose sequence. A replacement

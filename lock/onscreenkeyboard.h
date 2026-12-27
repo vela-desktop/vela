@@ -62,7 +62,7 @@ public:
         QFont font = painter.font();
         font.setWeight(QFont::Medium);
         auto* map = xkb_state_get_keymap(state.get());
-        forEachKey(box, xkb_keymap_num_layouts(map), [&](Key key, QRectF rect) {
+        forEachKey(box, state.get(), [&](Key key, QRectF rect) {
             QString text;
             const char* glyphPath = nullptr;
             switch (key.action) {
@@ -127,7 +127,7 @@ public:
             return true;
         }
         const auto groups = xkb_keymap_num_layouts(xkb_state_get_keymap(state.get()));
-        forEachKey(box, groups, [&](Key key, QRectF rect) {
+        forEachKey(box, state.get(), [&](Key key, QRectF rect) {
             if (!rect.contains(pos)) {
                 return;
             }
@@ -213,41 +213,79 @@ private:
         Action action = Action::Text;
         int width = 1;
     };
+    struct Row {
+        const char* extra;
+        Key keys[13];
+    };
 
     // Keep the table outside the visitor template. GCC 16.2.1 (20260810)
     // crashes while instantiating the partially filled rows inside it.
     static const auto& keyRows()
     {
-        static constexpr Key rows[][13] = {
-            { { "TLDE" }, { "AE01" }, { "AE02" }, { "AE03" }, { "AE04" }, { "AE05" }, { "AE06" }, { "AE07" },
-                { "AE08" }, { "AE09" }, { "AE10" }, { "AE11" }, { "AE12" } },
-            { { "AD01" }, { "AD02" }, { "AD03" }, { "AD04" }, { "AD05" }, { "AD06" }, { "AD07" }, { "AD08" },
-                { "AD09" }, { "AD10" }, { "AD11" }, { "AD12" }, { "BKSL" } },
-            { { "AC01" }, { "AC02" }, { "AC03" }, { "AC04" }, { "AC05" }, { "AC06" }, { "AC07" }, { "AC08" },
-                { "AC09" }, { "AC10" }, { "AC11" }, { "BKSP", Action::Backspace, 2 } },
-            { { "LFSH", Action::Shift, 2 }, { "LSGT" }, { "AB01" }, { "AB02" }, { "AB03" }, { "AB04" }, { "AB05" },
-                { "AB06" }, { "AB07" }, { "AB08" }, { "AB09" }, { "AB10" } },
-            { { "RALT", Action::AltGr, 3 }, { "SPCE", Action::Text, 4 }, { "GRP", Action::Layout, 3 },
-                { "RTRN", Action::Enter, 3 } },
+        static constexpr Row rows[] = {
+            { "AE13",
+                { { "TLDE" }, { "AE01" }, { "AE02" }, { "AE03" }, { "AE04" }, { "AE05" }, { "AE06" }, { "AE07" },
+                    { "AE08" }, { "AE09" }, { "AE10" }, { "AE11" }, { "AE12" } } },
+            { nullptr,
+                { { "AD01" }, { "AD02" }, { "AD03" }, { "AD04" }, { "AD05" }, { "AD06" }, { "AD07" }, { "AD08" },
+                    { "AD09" }, { "AD10" }, { "AD11" }, { "AD12" }, { "BKSL" } } },
+            { nullptr,
+                { { "AC01" }, { "AC02" }, { "AC03" }, { "AC04" }, { "AC05" }, { "AC06" }, { "AC07" }, { "AC08" },
+                    { "AC09" }, { "AC10" }, { "AC11" }, { "BKSP", Action::Backspace, 2 } } },
+            { "AB11",
+                { { "LFSH", Action::Shift, 2 }, { "LSGT" }, { "AB01" }, { "AB02" }, { "AB03" }, { "AB04" }, { "AB05" },
+                    { "AB06" }, { "AB07" }, { "AB08" }, { "AB09" }, { "AB10" } } },
+            { nullptr,
+                { { "RALT", Action::AltGr, 3 }, { "SPCE", Action::Text, 4 }, { "GRP", Action::Layout, 3 },
+                    { "RTRN", Action::Enter, 3 } } },
         };
         return rows;
     }
 
+    // JIS and ABNT2 use extra positions that also have keycodes on a US
+    // keyboard. Check every level so Shift and AltGr never move the keys.
+    static bool hasText(xkb_state* state, const char* name)
+    {
+        auto* map = xkb_state_get_keymap(state);
+        const auto code = xkb_keymap_key_by_name(map, name);
+        if (code == XKB_KEYCODE_INVALID) {
+            return false;
+        }
+        const auto group = xkb_state_key_get_layout(state, code);
+        if (group == XKB_LAYOUT_INVALID) {
+            return false;
+        }
+        const auto levels = xkb_keymap_num_levels_for_key(map, code, group);
+        for (xkb_level_index_t level = 0; level < levels; ++level) {
+            const xkb_keysym_t* syms = nullptr;
+            if (xkb_keymap_key_get_syms_by_level(map, code, group, level, &syms) == 1 && printable(syms[0])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Rendering and hit-testing share the physical XKB keys and their
     // geometry in logical surface coordinates.
-    template <typename Visit> static void forEachKey(QRectF box, xkb_layout_index_t groups, Visit visit)
+    template <typename Visit> static void forEachKey(QRectF box, xkb_state* state, Visit visit)
     {
         const QRectF inner = box.adjusted(8, 8, -8, -8);
         if (inner.isEmpty()) {
             return;
         }
-        const double w = inner.width() / 13;
+        const auto groups = xkb_keymap_num_layouts(xkb_state_get_keymap(state));
         const double h = inner.height() / 5;
-        const double gap = std::min({ 3.0, w / 12, h / 12 });
         double y = inner.top();
         for (const auto& row : keyRows()) {
+            const bool extra = row.extra && hasText(state, row.extra);
+            const double w = inner.width() / (extra ? 14 : 13);
+            const double gap = std::min({ 3.0, w / 12, h / 12 });
             double x = inner.left();
-            for (auto key : row) {
+            const auto place = [&](Key key) {
+                visit(key, QRectF(x + gap, y + gap, key.width * w - 2 * gap, h - 2 * gap));
+                x += key.width * w;
+            };
+            for (auto key : row.keys) {
                 if (!key.name) {
                     break;
                 }
@@ -259,8 +297,10 @@ private:
                         key.width += 3; // Space takes the layout button's place.
                     }
                 }
-                visit(key, QRectF(x + gap, y + gap, key.width * w - 2 * gap, h - 2 * gap));
-                x += key.width * w;
+                place(key);
+            }
+            if (extra) {
+                place({ row.extra });
             }
             y += h;
         }

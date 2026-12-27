@@ -20,7 +20,7 @@ public:
     {
     }
 
-    QImage requestImage(const QString&, QSize* size, const QSize&) override
+    QImage requestImage(const QString& id, QSize* size, const QSize&) override
     {
         const QSettings settings(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
         vela::lock::Scene scene;
@@ -32,7 +32,10 @@ public:
         // A 1280 × 720 desktop at half scale, twice the thumbnail's resolution.
         const QImage background = vela::lock::wallpaperFor(vela::lock::wallpaperPath(settings), 640, 360);
         QImage image(640, 360, QImage::Format_RGB32);
-        vela::lock::paint(image, background, {}, QSizeF(1280, 720), 60, vela::lock::configuredLook(), scene);
+        // Use the mode that requested this image. A temporary file change
+        // between two watcher updates must not paint the wrong mode.
+        const auto look = vela::lock::configuredLook(settings, id.startsWith(QLatin1String("light/")));
+        vela::lock::paint(image, background, {}, QSizeF(1280, 720), 60, look, scene);
         if (size) {
             *size = image.size();
         }

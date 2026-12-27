@@ -256,9 +256,14 @@ void Appearance::reload()
         m_hiddenMenuEntries = hidden;
         emit hiddenMenuEntriesChanged();
     }
-    const QString key =
-        m_mode == Mode::Shell ? QStringLiteral("appearance/shellTheme") : QStringLiteral("appearance/appTheme");
-    const bool light = shell.value(key).toString() == QLatin1String("light");
+    const bool shellLight = shell.value(QStringLiteral("appearance/shellTheme")).toString() == QLatin1String("light");
+    if (m_shellLight != shellLight) {
+        m_shellLight = shellLight;
+        emit shellModeChanged();
+    }
+    const bool light = m_mode == Mode::Shell
+        ? shellLight
+        : shell.value(QStringLiteral("appearance/appTheme")).toString() == QLatin1String("light");
     QColor chosen(shell.value(QStringLiteral("appearance/accent")).toString());
     if (!chosen.isValid()) {
         chosen = vela::defaults::accent();

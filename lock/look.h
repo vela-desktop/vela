@@ -89,15 +89,20 @@ inline Look lookFrom(const QVariantMap& theme, bool light, vela::accent::Source 
 // The look the session has: vela.conf's theme, vela-shell.conf's accent
 // and the shell's wallpaper color cache, as Style reads them
 // (common/src/appearance.cpp, the shell's mode).
-inline Look configuredLook()
+inline Look configuredLook(const QSettings& shell, bool light)
 {
-    QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
-    const bool light = shell.value(QStringLiteral("appearance/shellTheme")).toString() == QLatin1String("light");
     const QColor chosen(shell.value(QStringLiteral("appearance/accent")).toString());
     const vela::accent::Source source
         = vela::accent::sourceFromString(shell.value(QStringLiteral("appearance/accentSource")).toString());
     const QVariantMap theme = vela::themes::loadConfigured(vela::language::configPath()).merged();
     return lookFrom(theme, light, source, chosen, cachedWallpaperColor());
+}
+
+inline Look configuredLook()
+{
+    const QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+    return configuredLook(
+        shell, shell.value(QStringLiteral("appearance/shellTheme")).toString() == QLatin1String("light"));
 }
 
 // WCAG's relative luminance and contrast ratio (1 to 21).

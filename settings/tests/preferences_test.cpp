@@ -552,6 +552,7 @@ private slots:
         prefs.setWallpaper(desktop);
         // Keep the live file watchers local to this page.
         Appearance style;
+        style.watch();
         QScopedValueRollback<Appearance*> restoreStyle(StyleForeign::instance, &style);
         QQmlEngine engine;
         vela::controls::install(engine, Appearance::Mode::Apps);
@@ -588,16 +589,34 @@ private slots:
         const auto source = [preview] { return preview->property("source").toUrl(); };
         const auto dark = source();
         prefs.setShellTheme(QStringLiteral("light"));
+        QTRY_VERIFY(source() != dark);
         QVERIFY(!style.light()); // The app is still dark.
         const auto light = source();
-        QVERIFY(light != dark);
+        QVERIFY(light.path().startsWith(QLatin1String("/light/")));
         prefs.reload();
         QCOMPARE(source(), light);
+        // An external writer can change only the shell mode while the
+        // window keeps focus. Style watches the file before Prefs reloads.
         QSettings settings(confPath(), QSettings::IniFormat);
         settings.setValue(QStringLiteral("appearance/shellTheme"), QStringLiteral("dark"));
         settings.sync();
+        QTRY_COMPARE(source(), dark);
         prefs.reload();
-        QVERIFY(source() != light);
+        QCOMPARE(prefs.shellTheme(), QStringLiteral("dark"));
+        QCOMPARE(source(), dark);
+
+        // Opposite writes within one debounce interval leave the preview
+        // in the original mode, with no intermediate image request.
+        const auto* meta = preview->metaObject();
+        QSignalSpy requests(preview, meta->property(meta->indexOfProperty("source")).notifySignal());
+        QVERIFY(requests.isValid());
+        prefs.setShellTheme(QStringLiteral("light"));
+        settings.setValue(QStringLiteral("appearance/shellTheme"), QStringLiteral("dark"));
+        settings.sync();
+        style.watchAndReload();
+        prefs.reload();
+        QCOMPARE(requests.count(), 0);
+        QCOMPARE(source(), dark);
 
         // The clock is painted into the image, so changing only the font
         // family must request a fresh image after the font is applied.

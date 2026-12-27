@@ -33,7 +33,7 @@ Page {
                     readonly property string clockFormat: page.prefs.timeFormat + Dates.fullDayMonth
                     onClockFormatChanged: ++revision
                     // The lock follows the shell mode even when Settings stays in the app mode.
-                    source: "image://lockpreview/" + page.prefs.shellTheme + "/" + revision
+                    source: "image://lockpreview/" + (Style.shellLight ? "light/" : "dark/") + revision
                     cache: false
                     asynchronous: true
                     Accessible.role: Accessible.Graphic

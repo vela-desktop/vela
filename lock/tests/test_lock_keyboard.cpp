@@ -154,6 +154,96 @@ void testPanel(xkb_context* context, xkb_state* state)
     check(tap(12, 4.5) && submits == 1, "without either keymap a tap cannot submit an invisible key");
 }
 
+void testExtraKeys(xkb_context* context)
+{
+    qunsetenv("XKB_DEFAULT_LAYOUT");
+    OnScreenKeyboard panel;
+    const auto box = OnScreenKeyboard::bounds({ 800, 600 });
+    const auto inner = box.adjusted(8, 8, -8, -8);
+    xkb_state* physical = nullptr;
+    Compose compose;
+    PasswordField field;
+    const auto tap = [&](double column, double row, int columns = 13) {
+        const auto pos = inner.topLeft() + QPointF(inner.width() * column / columns, inner.height() * row / 5);
+        panel.activate(
+            pos, box, physical, [&](xkb_state* state, xkb_keycode_t code) { compose.type(field, state, code); }, [] {},
+            [] {}, [] {});
+    };
+    const auto shift = [&] { tap(1, 3.5, 14); };
+    const auto ab11 = [&] { tap(13.5, 3.5, 14); };
+    panel.init(context, { { QStringLiteral("keyboard-layout"), QStringLiteral("jp") } });
+    shift();
+    ab11();
+    ab11();
+    tap(12.5, 3.5, 14);
+    check(field.view() == "_\\/", "JIS underscore with one-shot Shift, backslash and adjacent slash without a seat");
+
+    field.clear();
+    panel.init(context, { { QStringLiteral("keyboard-layout"), QStringLiteral("br") } });
+    tap(2.5, 3.5, 14);
+    tap(12.5, 3.5, 14);
+    ab11();
+    shift();
+    ab11();
+    tap(1, 4.5);
+    ab11();
+    shift();
+    tap(1, 4.5);
+    ab11();
+    check(field.view() == "\\;/?°¿", "ABNT2 keeps LSGT, AB10 and all four levels of AB11");
+
+    const auto groups = keyboard(context, "us,jp", ",OADG109A");
+    check(bool(groups), "US and Japanese keymaps compile");
+    if (!groups) {
+        return;
+    }
+    physical = groups.get();
+    field.clear();
+    tap(12.5, 0.5);
+    tap(12.5, 3.5);
+    tap(8.5, 4.5);
+    QImage image(1000, 750, QImage::Format_RGB32);
+    image.fill(Qt::black);
+    QPainter painter(&image);
+    painter.scale(1.25, 1.25);
+    panel.draw(painter, box, physical, Look {});
+    painter.end();
+    for (double row : { 0.5, 3.5 }) {
+        const auto red = [&](double column) {
+            const auto point = inner.topLeft() + QPointF(inner.width() * column / 14, inner.height() * row / 5);
+            return image.pixelColor((point * 1.25).toPoint()).red();
+        };
+        check(red(13.2) > red(13), "the extra key is drawn after the gap at 125%");
+    }
+    tap(13.5, 0.5, 14);
+    shift();
+    ab11();
+    check(field.view() == "=/¥_" && xkb_state_serialize_layout(physical, XKB_STATE_LAYOUT_EFFECTIVE) == 0,
+        "only the panel switches from 13 US columns to the JIS yen and underscore keys");
+
+    // A shifted-only key still reserves its place before Shift is pressed.
+    const char* shifted = R"xkb(xkb_keymap {
+        xkb_keycodes { include "evdev+aliases(qwerty)" };
+        xkb_types { include "complete" };
+        xkb_compatibility { include "complete" };
+        xkb_symbols { include "pc+us" key <AB11> { [ NoSymbol, underscore ] }; };
+    };)xkb";
+    auto* map = xkb_keymap_new_from_string(context, shifted, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    const State partial(map ? xkb_state_new(map) : nullptr, xkb_state_unref);
+    xkb_keymap_unref(map);
+    check(bool(partial), "shifted-only keymap compiles");
+    if (partial) {
+        physical = partial.get();
+        panel.reset();
+        field.clear();
+        tap(12.5, 3.5, 14);
+        ab11();
+        shift();
+        ab11();
+        check(field.view() == "/_", "a blank base level neither moves the adjacent key nor types text");
+    }
+}
+
 void testFallback(xkb_context* context, const QString& path)
 {
     QFile file(path);
@@ -296,6 +386,7 @@ int main(int argc, char** argv)
         testCompose(context, single.get());
         testPanel(context, multiple.get());
         testDrawing(multiple.get());
+        testExtraKeys(context);
         testFallback(context, localed);
     }
     xkb_context_unref(context);
