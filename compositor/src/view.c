@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "view.h"
+#include "buffer.h"
 
 #include "activation.h"
 #include "alloc/alloc.h"
@@ -104,36 +105,6 @@ bool vela_view_configurable(const struct vela_view *view)
 #endif
 }
 
-static size_t utf8_char_length(const unsigned char *s, size_t remaining)
-{
-    unsigned char b0 = s[0];
-    if (b0 < 0x80) {
-        return 1;
-    }
-    if (b0 >= 0xC2 && b0 <= 0xDF) {
-        return remaining >= 2 && (s[1] & 0xC0) == 0x80 ? 2 : 0;
-    }
-    if (b0 >= 0xE0 && b0 <= 0xEF) {
-        if (remaining < 3 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80) {
-            return 0;
-        }
-        if ((b0 == 0xE0 && s[1] < 0xA0) || (b0 == 0xED && s[1] >= 0xA0)) {
-            return 0;
-        }
-        return 3;
-    }
-    if (b0 >= 0xF0 && b0 <= 0xF4) {
-        if (remaining < 4 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80 || (s[3] & 0xC0) != 0x80) {
-            return 0;
-        }
-        if ((b0 == 0xF0 && s[1] < 0x90) || (b0 == 0xF4 && s[1] > 0x8F)) {
-            return 0;
-        }
-        return 4;
-    }
-    return 0;
-}
-
 // Copies `raw` into `out` (at most `max_bytes` UTF-8 bytes + NUL), stripping
 // control characters and replacing invalid UTF-8 bytes with U+FFFD.
 static void sanitize_client_text(const char *raw, char *out, size_t max_bytes, bool space_whitespace)
@@ -165,7 +136,7 @@ static void sanitize_client_text(const char *raw, char *out, size_t max_bytes, b
             --remaining;
             continue;
         }
-        size_t len = utf8_char_length(s, remaining);
+        size_t len = vela_utf8_char_length(s, remaining);
         if (len > 0) {
             if (used + len > max_bytes) {
                 break;
@@ -943,7 +914,7 @@ static enum wlr_xdg_toplevel_decoration_v1_mode decoration_mode(const struct wlr
 
 static void handle_decoration_mode(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, decoration_mode);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_DECORATION_MODE]);
     if (view->xdg->base->initialized) {
         wlr_xdg_toplevel_decoration_v1_set_mode(view->xdg_decoration, decoration_mode(view->xdg_decoration));
     }
@@ -951,9 +922,9 @@ static void handle_decoration_mode(struct wl_listener *listener, void *data)
 
 static void handle_decoration_destroy(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, decoration_destroy);
-    vela_unlisten(&view->decoration_mode);
-    vela_unlisten(&view->decoration_destroy);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_DECORATION_DESTROY]);
+    vela_unlisten(&view->listeners[VELA_VIEW_DECORATION_MODE]);
+    vela_unlisten(&view->listeners[VELA_VIEW_DECORATION_DESTROY]);
     view->xdg_decoration = NULL;
     vela_view_update_decoration(view);
 }
@@ -961,10 +932,10 @@ static void handle_decoration_destroy(struct wl_listener *listener, void *data)
 static void set_xdg_decoration(struct vela_view *view, struct wlr_xdg_toplevel_decoration_v1 *decoration)
 {
     view->xdg_decoration = decoration;
-    vela_unlisten(&view->decoration_mode);
-    vela_unlisten(&view->decoration_destroy);
-    vela_listen(&decoration->events.request_mode, &view->decoration_mode, handle_decoration_mode);
-    vela_listen(&decoration->events.destroy, &view->decoration_destroy, handle_decoration_destroy);
+    vela_unlisten(&view->listeners[VELA_VIEW_DECORATION_MODE]);
+    vela_unlisten(&view->listeners[VELA_VIEW_DECORATION_DESTROY]);
+    vela_listen(&decoration->events.request_mode, &view->listeners[VELA_VIEW_DECORATION_MODE], handle_decoration_mode);
+    vela_listen(&decoration->events.destroy, &view->listeners[VELA_VIEW_DECORATION_DESTROY], handle_decoration_destroy);
     if (view->xdg->base->initialized) {
         wlr_xdg_toplevel_decoration_v1_set_mode(decoration, decoration_mode(decoration));
     }
@@ -1213,40 +1184,40 @@ void vela_view_parent_changed(struct vela_view *view)
 
 static void handle_taskbar_activate(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, handle_activate);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_HANDLE_ACTIVATE]);
     vela_focus_view(view->server, view);
 }
 
 static void handle_taskbar_close(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, handle_close);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_HANDLE_CLOSE]);
     vela_view_close(view);
 }
 
 static void handle_taskbar_maximize(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, handle_maximize);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_HANDLE_MAXIMIZE]);
     struct wlr_foreign_toplevel_handle_v1_maximized_event *event = data;
     vela_view_set_maximized(view, event->maximized, true);
 }
 
 static void handle_taskbar_minimize(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, handle_minimize);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_HANDLE_MINIMIZE]);
     struct wlr_foreign_toplevel_handle_v1_minimized_event *event = data;
     vela_view_set_minimized(view, event->minimized);
 }
 
 static void handle_taskbar_fullscreen(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, handle_fullscreen);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_HANDLE_FULLSCREEN]);
     struct wlr_foreign_toplevel_handle_v1_fullscreen_event *event = data;
     vela_view_set_fullscreen(view, event->fullscreen);
 }
 
 static void handle_taskbar_rectangle(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, handle_rectangle);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_HANDLE_RECTANGLE]);
     struct wlr_foreign_toplevel_handle_v1_set_rectangle_event *event = data;
     // A taskbar tells us where this window's button is, in its surface
     // coordinates; each taskbar (one per output) its own. An empty one: no
@@ -1289,12 +1260,13 @@ static void create_taskbar_handle(struct vela_view *view)
     wlr_foreign_toplevel_handle_v1_set_minimized(handle, view->minimized);
     wlr_foreign_toplevel_handle_v1_set_activated(handle, view->activated);
     update_handle_parent(view);
-    vela_listen(&handle->events.request_activate, &view->handle_activate, handle_taskbar_activate);
-    vela_listen(&handle->events.request_close, &view->handle_close, handle_taskbar_close);
-    vela_listen(&handle->events.request_maximize, &view->handle_maximize, handle_taskbar_maximize);
-    vela_listen(&handle->events.request_minimize, &view->handle_minimize, handle_taskbar_minimize);
-    vela_listen(&handle->events.request_fullscreen, &view->handle_fullscreen, handle_taskbar_fullscreen);
-    vela_listen(&handle->events.set_rectangle, &view->handle_rectangle, handle_taskbar_rectangle);
+    vela_listen(&handle->events.request_activate, &view->listeners[VELA_VIEW_HANDLE_ACTIVATE], handle_taskbar_activate);
+    vela_listen(&handle->events.request_close, &view->listeners[VELA_VIEW_HANDLE_CLOSE], handle_taskbar_close);
+    vela_listen(&handle->events.request_maximize, &view->listeners[VELA_VIEW_HANDLE_MAXIMIZE], handle_taskbar_maximize);
+    vela_listen(&handle->events.request_minimize, &view->listeners[VELA_VIEW_HANDLE_MINIMIZE], handle_taskbar_minimize);
+    vela_listen(
+        &handle->events.request_fullscreen, &view->listeners[VELA_VIEW_HANDLE_FULLSCREEN], handle_taskbar_fullscreen);
+    vela_listen(&handle->events.set_rectangle, &view->listeners[VELA_VIEW_HANDLE_RECTANGLE], handle_taskbar_rectangle);
 }
 
 static void destroy_taskbar_handle(struct vela_view *view)
@@ -1304,12 +1276,12 @@ static void destroy_taskbar_handle(struct vela_view *view)
     }
     // wlroots checks that nobody listens to the handle any more when
     // destroying it.
-    vela_unlisten(&view->handle_activate);
-    vela_unlisten(&view->handle_close);
-    vela_unlisten(&view->handle_maximize);
-    vela_unlisten(&view->handle_minimize);
-    vela_unlisten(&view->handle_fullscreen);
-    vela_unlisten(&view->handle_rectangle);
+    vela_unlisten(&view->listeners[VELA_VIEW_HANDLE_ACTIVATE]);
+    vela_unlisten(&view->listeners[VELA_VIEW_HANDLE_CLOSE]);
+    vela_unlisten(&view->listeners[VELA_VIEW_HANDLE_MAXIMIZE]);
+    vela_unlisten(&view->listeners[VELA_VIEW_HANDLE_MINIMIZE]);
+    vela_unlisten(&view->listeners[VELA_VIEW_HANDLE_FULLSCREEN]);
+    vela_unlisten(&view->listeners[VELA_VIEW_HANDLE_RECTANGLE]);
     wlr_foreign_toplevel_handle_v1_destroy(view->handle);
     view->handle = NULL;
     memset(view->taskbar_buttons, 0, sizeof(view->taskbar_buttons));
@@ -1759,50 +1731,6 @@ static void move_to_output(struct vela_view *view, struct vela_output *output, s
 
 // ----------------------------------------------------------- life cycle --
 
-// Every listener of a view: they all start disconnected, so all of them
-// can be disconnected at the end.
-enum { VIEW_LISTENERS = 33 };
-
-static void listeners(struct vela_view *view, struct wl_listener *out[VIEW_LISTENERS])
-{
-    struct wl_listener *all[VIEW_LISTENERS] = {
-        &view->map,
-        &view->unmap,
-        &view->commit,
-        &view->client_commit,
-        &view->destroy,
-        &view->request_move,
-        &view->request_resize,
-        &view->request_maximize,
-        &view->request_fullscreen,
-        &view->request_minimize,
-        &view->request_window_menu,
-        &view->set_title,
-        &view->set_app_id,
-        &view->set_parent,
-        &view->new_popup,
-        &view->decoration_mode,
-        &view->decoration_destroy,
-        &view->associate,
-        &view->dissociate,
-        &view->request_configure,
-        &view->map_request,
-        &view->request_activate,
-        &view->set_hints,
-        &view->set_decorations,
-        &view->set_override_redirect,
-        &view->request_below,
-        &view->request_skip_taskbar,
-        &view->handle_activate,
-        &view->handle_close,
-        &view->handle_maximize,
-        &view->handle_minimize,
-        &view->handle_fullscreen,
-        &view->handle_rectangle,
-    };
-    memcpy(out, all, sizeof(all));
-}
-
 bool vela_view_stays_below(const struct vela_view *view)
 {
 #if WLR_HAS_XWAYLAND
@@ -1833,10 +1761,8 @@ void vela_view_init(struct vela_view *view, struct vela_server *server)
     view->tree = vela_tree_create(server->layers.windows);
     view->tree->node.data = &view->owner;
     // All listeners start disconnected: they can always be removed.
-    struct wl_listener *all[VIEW_LISTENERS];
-    listeners(view, all);
-    for (int i = 0; i < VIEW_LISTENERS; ++i) {
-        wl_list_init(&all[i]->link);
+    for (int i = 0; i < VELA_VIEW_LISTENER_COUNT; ++i) {
+        wl_list_init(&view->listeners[i].link);
     }
 }
 
@@ -1845,6 +1771,16 @@ void vela_view_init(struct vela_view *view, struct vela_server *server)
 static void forget(struct vela_view *view)
 {
     struct vela_server *server = view->server;
+    // Release any pointer constraint owned by this surface before unmapping so
+    // an unmapped window cannot keep the pointer frozen.
+    struct wlr_surface *surface = vela_view_surface(view);
+    if (surface) {
+        vela_input_release_constraint(server->input, surface);
+        struct wlr_surface *ptr = server->seat->pointer_state.focused_surface;
+        if (ptr && wlr_surface_get_root_surface(ptr) == surface) {
+            wlr_seat_pointer_clear_focus(server->seat);
+        }
+    }
     bool was_focused = vela_views_focused(server) == view;
     vela_workspaces_forget(server, view);
     vela_view_leave_snap_group(view);
@@ -1852,6 +1788,7 @@ static void forget(struct vela_view *view)
     wl_list_init(&view->link);
     vela_snapshot_cancel(server, view);
     vela_focus_forget_view(server, view, was_focused);
+    vela_views_sync_transient_layers(server);
 }
 
 void vela_view_mapped(struct vela_view *view, uint64_t background_workspace)
@@ -1981,18 +1918,7 @@ void vela_view_unmapped(struct vela_view *view)
     // (and evade the lock-time revocation loop).
     vela_window_capture_destroy(view->capture);
     view->capture = NULL;
-    // Release any pointer constraint owned by this surface before unmapping so
-    // an unmapped window cannot keep the pointer frozen.
-    struct wlr_surface *surface = vela_view_surface(view);
-    if (surface) {
-        vela_input_release_constraint(view->server->input, surface);
-        struct wlr_surface *ptr = view->server->seat->pointer_state.focused_surface;
-        if (ptr && wlr_surface_get_root_surface(ptr) == surface) {
-            wlr_seat_pointer_clear_focus(view->server->seat);
-        }
-    }
     forget(view);
-    vela_views_sync_transient_layers(view->server);
     vela_workspaces_announce(view->server);
     vela_capture_watch_refresh(view->server->capture_watch); // its client loses the name it gave
 }
@@ -2018,22 +1944,9 @@ void vela_view_destroy(struct vela_view *view)
     vela_window_capture_destroy(view->capture);
     view->capture = NULL;
     view->mapped = false;
-    // Release any pointer constraint owned by this surface before unmapping so
-    // an unmapped window cannot keep the pointer frozen.
-    struct wlr_surface *surface = vela_view_surface(view);
-    if (surface) {
-        vela_input_release_constraint(view->server->input, surface);
-        struct wlr_surface *ptr = view->server->seat->pointer_state.focused_surface;
-        if (ptr && wlr_surface_get_root_surface(ptr) == surface) {
-            wlr_seat_pointer_clear_focus(view->server->seat);
-        }
-    }
     forget(view);
-    vela_views_sync_transient_layers(view->server);
-    struct wl_listener *all[VIEW_LISTENERS];
-    listeners(view, all);
-    for (int i = 0; i < VIEW_LISTENERS; ++i) {
-        wl_list_remove(&all[i]->link);
+    for (int i = 0; i < VELA_VIEW_LISTENER_COUNT; ++i) {
+        wl_list_remove(&view->listeners[i].link);
     }
     if (view->surface_node) {
         vela_node_destroy(&view->surface_node->node);
@@ -2046,13 +1959,13 @@ void vela_view_destroy(struct vela_view *view)
 
 static void handle_map(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, map);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_MAP]);
     vela_view_mapped(view, 0);
 }
 
 static void handle_unmap(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, unmap);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_UNMAP]);
     vela_view_unmapped(view);
 }
 
@@ -2084,7 +1997,7 @@ static void update_size_request(struct vela_view *view)
 
 static void handle_commit(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, commit);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_COMMIT]);
     struct wlr_xdg_toplevel *xdg = view->xdg;
     bool pending = view->size_pending;
     if (pending) {
@@ -2122,7 +2035,7 @@ static void handle_commit(struct wl_listener *listener, void *data)
 // photograph it before the commit applies and the scene loses the buffer.
 static void handle_client_commit(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, client_commit);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_CLIENT_COMMIT]);
     const struct wlr_surface_state *pending = &view->xdg->base->surface->pending;
     if (view->mapped && !view->minimized && !view->close_animated && (pending->committed & WLR_SURFACE_STATE_BUFFER)
         && !pending->buffer) {
@@ -2132,28 +2045,28 @@ static void handle_client_commit(struct wl_listener *listener, void *data)
 
 static void handle_destroy(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, destroy);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_DESTROY]);
     vela_discovery_remove(&view->server->discovery, &view->discovery);
     vela_view_destroy(view);
 }
 
 static void handle_request_move(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_move);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_MOVE]);
     struct wlr_xdg_toplevel_move_event *event = data;
     vela_interact_begin_xdg(view, VELA_CURSOR_MOVE, 0, event->seat, event->serial);
 }
 
 static void handle_request_resize(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_resize);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_RESIZE]);
     struct wlr_xdg_toplevel_resize_event *event = data;
     vela_interact_begin_xdg(view, VELA_CURSOR_RESIZE, event->edges, event->seat, event->serial);
 }
 
 static void handle_request_maximize(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_maximize);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_MAXIMIZE]);
     if (view->xdg->base->initialized) {
         vela_view_set_maximized(view, view->xdg->requested.maximized, true);
     }
@@ -2161,7 +2074,7 @@ static void handle_request_maximize(struct wl_listener *listener, void *data)
 
 static void handle_request_fullscreen(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_fullscreen);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_FULLSCREEN]);
     if (view->xdg->base->initialized) {
         vela_view_set_fullscreen(view, view->xdg->requested.fullscreen);
     }
@@ -2169,7 +2082,7 @@ static void handle_request_fullscreen(struct wl_listener *listener, void *data)
 
 static void handle_request_minimize(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_minimize);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_MINIMIZE]);
     vela_view_set_minimized(view, true);
 }
 
@@ -2177,7 +2090,7 @@ static void handle_request_minimize(struct wl_listener *listener, void *data)
 // right click on their bar.
 static void handle_request_window_menu(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_window_menu);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_WINDOW_MENU]);
     struct wlr_xdg_toplevel_show_window_menu_event *event = data;
     if (!vela_interact_validate_window_menu(view, event->seat, event->serial)) {
         return;
@@ -2187,25 +2100,25 @@ static void handle_request_window_menu(struct wl_listener *listener, void *data)
 
 static void handle_set_title(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, set_title);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_SET_TITLE]);
     vela_view_title_changed(view);
 }
 
 static void handle_set_app_id(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, set_app_id);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_SET_APP_ID]);
     vela_view_app_id_changed(view);
 }
 
 static void handle_set_parent(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, set_parent);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_SET_PARENT]);
     vela_view_parent_changed(view);
 }
 
 static void handle_new_popup(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, new_popup);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_NEW_POPUP]);
     vela_popup_create(data, view->tree, &view->owner);
 }
 
@@ -2221,21 +2134,23 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data)
 
     struct wlr_surface *surface = xdg->base->surface;
     vela_discovery_add(&server->discovery, &view->discovery, surface->resource, NULL, NULL);
-    vela_listen(&surface->events.map, &view->map, handle_map);
-    vela_listen(&surface->events.unmap, &view->unmap, handle_unmap);
-    vela_listen(&surface->events.commit, &view->commit, handle_commit);
-    vela_listen(&surface->events.client_commit, &view->client_commit, handle_client_commit);
-    vela_listen(&xdg->events.destroy, &view->destroy, handle_destroy);
-    vela_listen(&xdg->events.request_move, &view->request_move, handle_request_move);
-    vela_listen(&xdg->events.request_resize, &view->request_resize, handle_request_resize);
-    vela_listen(&xdg->events.request_maximize, &view->request_maximize, handle_request_maximize);
-    vela_listen(&xdg->events.request_fullscreen, &view->request_fullscreen, handle_request_fullscreen);
-    vela_listen(&xdg->events.request_minimize, &view->request_minimize, handle_request_minimize);
-    vela_listen(&xdg->events.request_show_window_menu, &view->request_window_menu, handle_request_window_menu);
-    vela_listen(&xdg->events.set_title, &view->set_title, handle_set_title);
-    vela_listen(&xdg->events.set_app_id, &view->set_app_id, handle_set_app_id);
-    vela_listen(&xdg->events.set_parent, &view->set_parent, handle_set_parent);
-    vela_listen(&xdg->base->events.new_popup, &view->new_popup, handle_new_popup);
+    vela_listen(&surface->events.map, &view->listeners[VELA_VIEW_MAP], handle_map);
+    vela_listen(&surface->events.unmap, &view->listeners[VELA_VIEW_UNMAP], handle_unmap);
+    vela_listen(&surface->events.commit, &view->listeners[VELA_VIEW_COMMIT], handle_commit);
+    vela_listen(&surface->events.client_commit, &view->listeners[VELA_VIEW_CLIENT_COMMIT], handle_client_commit);
+    vela_listen(&xdg->events.destroy, &view->listeners[VELA_VIEW_DESTROY], handle_destroy);
+    vela_listen(&xdg->events.request_move, &view->listeners[VELA_VIEW_REQUEST_MOVE], handle_request_move);
+    vela_listen(&xdg->events.request_resize, &view->listeners[VELA_VIEW_REQUEST_RESIZE], handle_request_resize);
+    vela_listen(&xdg->events.request_maximize, &view->listeners[VELA_VIEW_REQUEST_MAXIMIZE], handle_request_maximize);
+    vela_listen(
+        &xdg->events.request_fullscreen, &view->listeners[VELA_VIEW_REQUEST_FULLSCREEN], handle_request_fullscreen);
+    vela_listen(&xdg->events.request_minimize, &view->listeners[VELA_VIEW_REQUEST_MINIMIZE], handle_request_minimize);
+    vela_listen(&xdg->events.request_show_window_menu, &view->listeners[VELA_VIEW_REQUEST_WINDOW_MENU],
+        handle_request_window_menu);
+    vela_listen(&xdg->events.set_title, &view->listeners[VELA_VIEW_SET_TITLE], handle_set_title);
+    vela_listen(&xdg->events.set_app_id, &view->listeners[VELA_VIEW_SET_APP_ID], handle_set_app_id);
+    vela_listen(&xdg->events.set_parent, &view->listeners[VELA_VIEW_SET_PARENT], handle_set_parent);
+    vela_listen(&xdg->base->events.new_popup, &view->listeners[VELA_VIEW_NEW_POPUP], handle_new_popup);
 }
 
 // -------------------------------------------------------- active windows --
@@ -2397,10 +2312,7 @@ void vela_views_finish(struct vela_server *server)
     vela_unlisten(&server->new_capture_request);
     vela_unlisten(&server->new_decoration);
     vela_activation_finish(server);
-    if (server->output_check) {
-        wl_event_source_remove(server->output_check);
-        server->output_check = NULL;
-    }
+    vela_remove_source(&server->output_check);
     free(server->seen_outputs);
     server->seen_outputs = NULL;
 }

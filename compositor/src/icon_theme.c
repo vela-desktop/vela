@@ -21,65 +21,6 @@
 // use values up to 512, and capping avoids signed overflow in distance math.
 #define ICON_DIR_SIZE_MAX 1000000
 
-struct string_list {
-    char **items;
-    int count;
-    int capacity;
-};
-
-static bool string_list_contains(const struct string_list *list, const char *text)
-{
-    for (int i = 0; i < list->count; ++i) {
-        if (strcmp(list->items[i], text) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static void string_list_push(struct string_list *list, const char *text)
-{
-    list->items = vela_grow(list->items, &list->capacity, list->count + 1, sizeof(*list->items));
-    list->items[list->count++] = vela_strdup(text);
-}
-
-static void string_list_push_unique(struct string_list *list, const char *text)
-{
-    if (!string_list_contains(list, text)) {
-        string_list_push(list, text);
-    }
-}
-
-static void string_list_free(struct string_list *list)
-{
-    for (int i = 0; i < list->count; ++i) {
-        free(list->items[i]);
-    }
-    free(list->items);
-    memset(list, 0, sizeof(*list));
-}
-
-static void string_list_split(struct string_list *list, const char *text, char separator, bool deduplicate)
-{
-    while (*text) {
-        const char *end = strchr(text, separator);
-        const size_t length = end ? (size_t)(end - text) : strlen(text);
-        if (length > 0) {
-            char *item = vela_strndup(text, length);
-            if (deduplicate) {
-                string_list_push_unique(list, item);
-            } else {
-                string_list_push(list, item);
-            }
-            free(item);
-        }
-        if (!end) {
-            break;
-        }
-        text = end + 1;
-    }
-}
-
 static int parse_icon_size(const char *value)
 {
     while (*value && isspace((unsigned char)*value)) {
@@ -117,7 +58,7 @@ int vela_icon_theme_dirs_read(const char *index, struct vela_icon_theme_dir **ou
         close(fd);
         return 0;
     }
-    struct string_list listed = { 0 };
+    struct vela_strings listed = { 0 };
     struct vela_icon_theme_dir *dirs = NULL; // all sections, then only the listed ones
     int count = 0;
     int capacity = 0;
@@ -158,8 +99,8 @@ int vela_icon_theme_dirs_read(const char *index, struct vela_icon_theme_dir **ou
         *eq = '\0';
         const char *value = eq + 1;
         if (in_theme && strcmp(line, "Directories") == 0) {
-            string_list_free(&listed);
-            string_list_split(&listed, value, ',', false);
+            vela_strings_free(&listed);
+            vela_strings_split(&listed, value, ',', false);
         } else if (current >= 0 && strcmp(line, "Size") == 0) {
             dirs[current].size = parse_icon_size(value);
         } else if (current >= 0 && strcmp(line, "Type") == 0) {
@@ -171,7 +112,7 @@ int vela_icon_theme_dirs_read(const char *index, struct vela_icon_theme_dir **ou
     if (status < 0 || listed.count == 0) {
         // A partial index would list only some directories: treat it as no
         // index, like a missing one.
-        string_list_free(&listed);
+        vela_strings_free(&listed);
         free(dirs);
         return 0;
     }
@@ -189,7 +130,7 @@ int vela_icon_theme_dirs_read(const char *index, struct vela_icon_theme_dir **ou
         }
     }
     const int listed_count = listed.count;
-    string_list_free(&listed);
+    vela_strings_free(&listed);
     free(dirs);
     *out = result;
     return listed_count;
@@ -212,18 +153,18 @@ int vela_icon_dir_score(const struct vela_icon_theme_dir *dir, int target_size, 
 void vela_icon_theme_chain_build(
     const char *const *icon_dirs, int icon_dir_count, const char *initial_theme, char ***chain_out, int *count_out)
 {
-    struct string_list chain = { 0 };
-    struct string_list pending = { 0 };
-    string_list_push(&pending, vela_path_component_safe(initial_theme) ? initial_theme : "breeze");
+    struct vela_strings chain = { 0 };
+    struct vela_strings pending = { 0 };
+    vela_strings_push(&pending, vela_path_component_safe(initial_theme) ? initial_theme : "breeze");
     char path[PATH_MAX];
     for (int next = 0; next < pending.count; ++next) {
         const char *name = pending.items[next];
         // A theme name is exactly one directory component. Inherited
         // names from index.theme must not escape the selected icon roots.
-        if (!vela_path_component_safe(name) || string_list_contains(&chain, name)) {
+        if (!vela_path_component_safe(name) || vela_strings_contains(&chain, name)) {
             continue;
         }
-        string_list_push(&chain, name);
+        vela_strings_push(&chain, name);
         for (int i = 0; i < icon_dir_count; ++i) {
             if (!vela_format(path, sizeof(path), "%s/%s/index.theme", icon_dirs[i], name)) {
                 continue;
@@ -232,14 +173,14 @@ void vela_icon_theme_chain_build(
                 static const char *const inherits_key[] = { "Inherits" };
                 char inherits[1][256];
                 vela_ini_read(path, "Icon Theme", inherits_key, inherits, 1);
-                string_list_split(&pending, inherits[0], ',', true);
+                vela_strings_split(&pending, inherits[0], ',', true);
                 break;
             }
         }
     }
-    string_list_free(&pending);
-    if (!string_list_contains(&chain, "hicolor")) {
-        string_list_push(&chain, "hicolor");
+    vela_strings_free(&pending);
+    if (!vela_strings_contains(&chain, "hicolor")) {
+        vela_strings_push(&chain, "hicolor");
     }
     *chain_out = chain.items;
     *count_out = chain.count;
@@ -247,10 +188,8 @@ void vela_icon_theme_chain_build(
 
 void vela_icon_theme_chain_free(char **chain, int count)
 {
-    for (int i = 0; i < count; ++i) {
-        free(chain[i]);
-    }
-    free(chain);
+    struct vela_strings list = { .items = chain, .count = count };
+    vela_strings_free(&list);
 }
 
 bool vela_icon_png_size_acceptable(const unsigned char *data, size_t length)

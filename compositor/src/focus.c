@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "focus.h"
+#include "listen.h"
 
 #include "alloc/alloc.h"
 #include "input.h"
@@ -113,10 +114,7 @@ void vela_focus_modal_init(struct vela_server *server)
 void vela_focus_modal_finish(struct vela_server *server)
 {
     end_modal_hold(server);
-    if (server->modal_hold_timer) {
-        wl_event_source_remove(server->modal_hold_timer);
-        server->modal_hold_timer = NULL;
-    }
+    vela_remove_source(&server->modal_hold_timer);
 }
 
 // A completed Super tap is routed to Qt, but Qt may need another event-loop

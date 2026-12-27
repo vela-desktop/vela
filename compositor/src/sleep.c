@@ -705,10 +705,7 @@ static int retry(void *data)
 
 static void disconnect_bus(struct vela_sleep *sleep)
 {
-    if (sleep->io) {
-        wl_event_source_remove(sleep->io);
-        sleep->io = NULL;
-    }
+    vela_remove_source(&sleep->io);
     sleep->subscribed = false;
     forget_owner(sleep);
     sleep->bus = sd_bus_close_unref(sleep->bus);

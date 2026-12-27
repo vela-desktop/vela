@@ -471,24 +471,14 @@ static void handle_destroy(struct wl_listener *listener, void *data)
     wl_list_remove(&output->request_state.link);
     wl_list_remove(&output->commit.link);
     wl_list_remove(&output->destroy.link);
-    if (output->vblank_source) {
-        wl_event_source_remove(output->vblank_source);
-    }
+    vela_remove_source(&output->vblank_source);
     if (output->vblank_fd >= 0) {
         close(output->vblank_fd);
     }
-    if (output->idle_frame) {
-        wl_event_source_remove(output->idle_frame);
-    }
-    if (output->retry_timer) {
-        wl_event_source_remove(output->retry_timer);
-    }
-    if (output->wake_retry) {
-        wl_event_source_remove(output->wake_retry);
-    }
-    if (output->latch_source) {
-        wl_event_source_remove(output->latch_source);
-    }
+    vela_remove_source(&output->idle_frame);
+    vela_remove_source(&output->retry_timer);
+    vela_remove_source(&output->wake_retry);
+    vela_remove_source(&output->latch_source);
     if (output->latch_fd >= 0) {
         close(output->latch_fd);
     }

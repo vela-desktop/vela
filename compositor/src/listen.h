@@ -22,4 +22,14 @@ static inline void vela_unlisten(struct wl_listener *listener)
     wl_list_init(&listener->link);
 }
 
+// Cancel a pending timer, fd watch or idle callback and clear its slot.
+// The caller retains ownership of the watched file descriptor.
+static inline void vela_remove_source(struct wl_event_source **source)
+{
+    if (*source) {
+        wl_event_source_remove(*source);
+        *source = NULL;
+    }
+}
+
 #endif

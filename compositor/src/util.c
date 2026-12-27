@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "util.h"
+#include "alloc/alloc.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -78,4 +79,48 @@ bool vela_desktop_names(const char *current, char *out, size_t size)
         name += *name ? 1 : 0;
     }
     return true;
+}
+
+bool vela_strings_contains(const struct vela_strings *list, const char *text)
+{
+    for (int i = 0; i < list->count; ++i) {
+        if (strcmp(list->items[i], text) == 0) return true;
+    }
+    return false;
+}
+
+void vela_strings_take(struct vela_strings *list, char *text)
+{
+    list->items = vela_grow(list->items, &list->capacity, list->count + 1, sizeof(*list->items));
+    list->items[list->count++] = text;
+}
+
+void vela_strings_push(struct vela_strings *list, const char *text)
+{
+    vela_strings_take(list, vela_strdup(text));
+}
+
+void vela_strings_split(struct vela_strings *list, const char *text, char separator, bool deduplicate)
+{
+    while (*text) {
+        const char *end = strchr(text, separator);
+        size_t length = end ? (size_t)(end - text) : strlen(text);
+        if (length) {
+            char *item = vela_strndup(text, length);
+            if (deduplicate && vela_strings_contains(list, item)) {
+                free(item);
+            } else {
+                vela_strings_take(list, item);
+            }
+        }
+        if (!end) break;
+        text = end + 1;
+    }
+}
+
+void vela_strings_free(struct vela_strings *list)
+{
+    for (int i = 0; i < list->count; ++i) free(list->items[i]);
+    free(list->items);
+    *list = (struct vela_strings) { 0 };
 }

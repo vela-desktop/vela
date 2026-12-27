@@ -79,10 +79,7 @@ struct gate {
 
 static void disarm(struct held_file *file)
 {
-    if (file->source) {
-        wl_event_source_remove(file->source);
-        file->source = NULL;
-    }
+    vela_remove_source(&file->source);
     if (file->fd >= 0) {
         close(file->fd);
         file->fd = -1;

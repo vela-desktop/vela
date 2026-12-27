@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "kde_config.h"
+#include "util.h"
 
 #include "alloc/alloc.h"
 #include "config.h"
@@ -236,20 +237,6 @@ static bool flags_of(const char *rest, struct kde_flags *flags)
     return true;
 }
 
-static int hex_digit(char c)
-{
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    }
-    if (c >= 'a' && c <= 'f') {
-        return c - 'a' + 10;
-    }
-    if (c >= 'A' && c <= 'F') {
-        return c - 'A' + 10;
-    }
-    return -1;
-}
-
 void vela_kde_unescape(char *value)
 {
     char *out = value;
@@ -269,10 +256,10 @@ void vela_kde_unescape(char *value)
             *out++ = '\r';
         } else if (next == '\\' || next == ';' || next == ',') {
             *out++ = next;
-        } else if (next == 'x' && hex_digit(in[1]) >= 0 && hex_digit(in[2]) >= 0) {
+        } else if (next == 'x' && vela_hex_digit(in[1]) >= 0 && vela_hex_digit(in[2]) >= 0) {
             // A byte: a character of more than one is several \xNN, as
             // KConfig writes them, and reads back as UTF-8.
-            *out++ = (char)(hex_digit(in[1]) * 16 + hex_digit(in[2]));
+            *out++ = (char)(vela_hex_digit(in[1]) * 16 + vela_hex_digit(in[2]));
             in += 2;
         } else {
             *out++ = '\\'; // unknown: kept, as KConfig keeps it

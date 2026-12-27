@@ -211,31 +211,6 @@ static struct wlr_texture *import_dmabuf(struct vela_renderer *renderer, struct 
 
 // ----------------------------------------------------- shared memory --
 
-static void image_barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayout to,
-    VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stage,
-    VkAccessFlags2 dst_access)
-{
-    const VkImageMemoryBarrier2 barrier = {
-        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-        .srcStageMask = src_stage,
-        .srcAccessMask = src_access,
-        .dstStageMask = dst_stage,
-        .dstAccessMask = dst_access,
-        .oldLayout = from,
-        .newLayout = to,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .image = image,
-        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
-    };
-    const VkDependencyInfo dependency = {
-        .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-        .imageMemoryBarrierCount = 1,
-        .pImageMemoryBarriers = &barrier,
-    };
-    vkCmdPipelineBarrier2(cmd, &dependency);
-}
-
 // What drawing and readback do with a texture image, and what a copy into it
 // does: the two ends of every barrier around an upload.
 #define SHOWN_STAGES (VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT)
@@ -243,14 +218,14 @@ static void image_barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from
 
 static void to_copy_destination(VkCommandBuffer cmd, VkImage image, bool has_content)
 {
-    image_barrier(cmd, image, has_content ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+    vela_image_barrier(cmd, image, has_content ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, SHOWN_STAGES, SHOWN_ACCESS, VK_PIPELINE_STAGE_2_COPY_BIT,
         VK_ACCESS_2_TRANSFER_WRITE_BIT);
 }
 
 static void to_shown(VkCommandBuffer cmd, VkImage image)
 {
-    image_barrier(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    vela_image_barrier(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, SHOWN_STAGES, SHOWN_ACCESS);
 }
 
@@ -497,7 +472,7 @@ static void start_pieces(struct vela_texture *texture, VkCommandBuffer cmd)
     struct vela_upload *upload = &texture->upload;
     if (upload->started) {
         // The pieces of an earlier submission come first.
-        image_barrier(cmd, upload->image ? upload->image : texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        vela_image_barrier(cmd, upload->image ? upload->image : texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
             VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
         return;
@@ -510,7 +485,7 @@ static void start_pieces(struct vela_texture *texture, VkCommandBuffer cmd)
     to_copy_destination(cmd, upload->image, false);
     if (!upload->copy_shown) return;
     // What the damage leaves out is what is shown now.
-    image_barrier(cmd, texture->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    vela_image_barrier(cmd, texture->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, SHOWN_STAGES, SHOWN_ACCESS, VK_PIPELINE_STAGE_2_COPY_BIT,
         VK_ACCESS_2_TRANSFER_READ_BIT);
     const VkImageCopy copy = {
@@ -520,8 +495,9 @@ static void start_pieces(struct vela_texture *texture, VkCommandBuffer cmd)
     };
     vkCmdCopyImage(cmd, texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, upload->image,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-    image_barrier(cmd, texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, SHOWN_STAGES, SHOWN_ACCESS);
+    vela_image_barrier(cmd, texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+        SHOWN_STAGES, SHOWN_ACCESS);
 }
 
 // The last piece is recorded: the texture shows the new image from the next

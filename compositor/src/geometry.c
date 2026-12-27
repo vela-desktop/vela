@@ -26,14 +26,9 @@ float vela_scale_for_dpi(double phys_width_mm, double phys_height_mm, int width,
     return (float)vela_clampd(round(*dpi / reference * 4.0) / 4.0, 1.0, 3.0);
 }
 
-static bool starts_with(const char *text, const char *prefix)
-{
-    return strncmp(text, prefix, strlen(prefix)) == 0;
-}
-
 bool vela_is_internal_panel(const char *name)
 {
-    return starts_with(name, "eDP") || starts_with(name, "LVDS") || starts_with(name, "DSI");
+    return vela_starts_with(name, "eDP") || vela_starts_with(name, "LVDS") || vela_starts_with(name, "DSI");
 }
 
 static float parse_scale(const char *text)

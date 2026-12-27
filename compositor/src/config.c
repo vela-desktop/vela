@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "config.h"
+#include "util.h"
 #include "../../common/configlock.h"
 #include "alloc/alloc.h"
 
@@ -58,27 +59,6 @@ static char *modernize(const char *line)
     }
     free(key);
     return result;
-}
-
-// The lines of a file, to rewrite it. Each line is allocated.
-struct lines {
-    char **items;
-    int count;
-    int capacity;
-};
-
-static void lines_push(struct lines *lines, char *line)
-{
-    lines->items = vela_grow(lines->items, &lines->capacity, lines->count + 1, sizeof(*lines->items));
-    lines->items[lines->count++] = line;
-}
-
-static void lines_free(struct lines *lines)
-{
-    for (int i = 0; i < lines->count; ++i) {
-        free(lines->items[i]);
-    }
-    free(lines->items);
 }
 
 FILE *vela_config_open(const char *path, bool *missing)
@@ -172,7 +152,7 @@ bool vela_ini_read(const char *path, const char *section, const char *const *key
 // The file line by line, already with the current names; *changed if some
 // still had the old ones. false when the file exists but could not be read
 // whole: nothing derived from it may be written back.
-static bool read_lines(const char *path, struct lines *lines, bool *changed)
+static bool read_lines(const char *path, struct vela_strings *lines, bool *changed)
 {
     bool missing = false;
     FILE *file = vela_config_open(path, &missing);
@@ -191,7 +171,7 @@ static bool read_lines(const char *path, struct lines *lines, bool *changed)
         if (modern && changed) {
             *changed = true;
         }
-        lines_push(lines, modern ? modern : vela_strdup(line));
+        vela_strings_take(lines, modern ? modern : vela_strdup(line));
     }
     free(line);
     fclose(file);
@@ -201,7 +181,7 @@ static bool read_lines(const char *path, struct lines *lines, bool *changed)
 // A new file in place of the old one: readers never see half a file.
 // If `path` is a symlink (e.g. dotfile managers), replace its resolved target
 // so the link is preserved.
-static bool write_lines(const char *path, const struct lines *lines)
+static bool write_lines(const char *path, const struct vela_strings *lines)
 {
     char resolved[PATH_MAX];
     const char *target = path;
@@ -265,10 +245,10 @@ void vela_config_read(struct vela_config *config)
     if (!vela_config_path("vela.conf", path, sizeof(path))) {
         return;
     }
-    struct lines lines = { 0 };
+    struct vela_strings lines = { 0 };
     if (!read_lines(path, &lines, NULL)) {
         // A partial read is no data: never some settings and defaults for the rest.
-        lines_free(&lines);
+        vela_strings_free(&lines);
         return;
     }
     for (int i = 0; i < lines.count; ++i) {
@@ -278,7 +258,7 @@ void vela_config_read(struct vela_config *config)
             set_entry(config, line, (size_t)(eq - line));
         }
     }
-    lines_free(&lines);
+    vela_strings_free(&lines);
 }
 
 void vela_config_finish(struct vela_config *config)
@@ -323,9 +303,9 @@ bool vela_config_write_checked(const char *key, const char *value)
 
     int lock = vela_config_lock_directory(dir);
     if (lock < 0) return false;
-    struct lines lines = { 0 };
+    struct vela_strings lines = { 0 };
     if (!read_lines(path, &lines, NULL)) {
-        lines_free(&lines);
+        vela_strings_free(&lines);
         close(lock);
         return false; // never replace a file we could not read
     }
@@ -349,14 +329,14 @@ bool vela_config_write_checked(const char *key, const char *value)
     }
     lines.count = kept;
     if (lines.count == 0) {
-        lines_push(&lines, vela_strdup("# Vela settings (written by the Settings app)"));
+        vela_strings_push(&lines, "# Vela settings (written by the Settings app)");
     }
     if (!found) {
-        lines_push(&lines, vela_strdup(wanted));
+        vela_strings_push(&lines, wanted);
     }
     free(wanted);
     bool ok = write_lines(path, &lines);
-    lines_free(&lines);
+    vela_strings_free(&lines);
     close(lock);
     return ok;
 }
@@ -374,11 +354,11 @@ void vela_config_migrate(void)
     }
     int lock = vela_config_lock_directory(dir);
     if (lock < 0) return;
-    struct lines lines = { 0 };
+    struct vela_strings lines = { 0 };
     bool changed = false;
     if (read_lines(path, &lines, &changed) && changed) {
         write_lines(path, &lines);
     }
-    lines_free(&lines);
+    vela_strings_free(&lines);
     close(lock);
 }

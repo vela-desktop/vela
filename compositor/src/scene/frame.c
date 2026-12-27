@@ -72,11 +72,6 @@ static bool same_fbox(const struct wlr_fbox *a, const struct wlr_fbox *b)
     return a->x == b->x && a->y == b->y && a->width == b->width && a->height == b->height;
 }
 
-static bool same_color(const struct wlr_render_color *a, const struct wlr_render_color *b)
-{
-    return a->r == b->r && a->g == b->g && a->b == b->b && a->a == b->a;
-}
-
 static bool same_blur_look(const struct vela_blur_look *a, const struct vela_blur_look *b)
 {
     return a->saturation == b->saturation && a->strength == b->strength && a->tint == b->tint && a->glass == b->glass;
@@ -756,7 +751,7 @@ static bool same_look(const struct vela_element *a, const struct vela_element *b
     bool same_texture = a->surface ? true : a->texture == b->texture;
     return a->surface == b->surface && same_texture && a->content == b->content && same_box(&a->box, &b->box)
         && same_fbox(&a->src, &b->src) && a->transform == b->transform && a->opacity == b->opacity
-        && a->linear == b->linear && same_color(&a->color, &b->color) && same_box(&a->shape_rect, &b->shape_rect)
+        && a->linear == b->linear && vela_same_color(&a->color, &b->color) && same_box(&a->shape_rect, &b->shape_rect)
         && a->shape_radius == b->shape_radius && same_box(&a->shadow_window, &b->shadow_window)
         && a->shadow_sigma == b->shadow_sigma && same_box(&a->blur_box, &b->blur_box)
         && a->blur_serial == b->blur_serial && a->acrylic == b->acrylic && same_blur_look(&a->look, &b->look);

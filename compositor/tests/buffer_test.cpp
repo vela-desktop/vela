@@ -106,6 +106,28 @@ TEST(Buffer, JsonReplacesInvalidUtf8)
     vela_buffer_finish(&buffer);
 }
 
+TEST(Buffer, Utf8Boundaries)
+{
+    const unsigned char last[] = { 0xf4, 0x8f, 0xbf, 0xbf };
+    for (size_t n = 0; n < sizeof(last); ++n) EXPECT_EQ(vela_utf8_char_length(last, n), 0u);
+    EXPECT_EQ(vela_utf8_char_length(last, sizeof(last)), 4u);
+    const unsigned char invalid[] = { 0xf4, 0x90, 0x80, 0x80 };
+    EXPECT_EQ(vela_utf8_char_length(invalid, sizeof(invalid)), 0u);
+}
+
+TEST(Strings, SplitPreservesOrderAndOptionalDuplicates)
+{
+    vela_strings list = {};
+    vela_strings_split(&list, ":a::b:a:", ':', false);
+    vela_strings_split(&list, "b,c,c", ',', true);
+    ASSERT_EQ(list.count, 4);
+    EXPECT_STREQ(list.items[0], "a");
+    EXPECT_STREQ(list.items[1], "b");
+    EXPECT_STREQ(list.items[2], "a");
+    EXPECT_STREQ(list.items[3], "c");
+    vela_strings_free(&list);
+}
+
 TEST(EnvOne, MatchesExactOne)
 {
     setenv("VELA_TEST_ENV_ONE", "1", 1);

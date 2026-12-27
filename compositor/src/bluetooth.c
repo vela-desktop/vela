@@ -2,15 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "bluetooth.h"
+#include "listen.h"
 
-#include "process.h"
-#include "server.h"
+#include "daemon.h"
 #include "util.h"
 
 #include <errno.h>
 #include <limits.h>
 #include <poll.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/util/log.h>
@@ -21,23 +20,7 @@
 
 static void start_daemon(struct vela_server *server)
 {
-    char command[PATH_MAX + 2] = "";
-    const char *custom = getenv("VELA_BLUETOOTH");
-    if (custom && *custom) {
-        if (strcmp(custom, "0") == 0) {
-            return;
-        }
-        snprintf(command, sizeof(command), "%s", custom);
-    } else {
-        if (!server->session) {
-            return;
-        }
-        if (!vela_find_program("vela-bluetooth", "bluetooth", command, sizeof(command))) {
-            return;
-        }
-    }
-    wlr_log(WLR_INFO, "Starting Bluetooth: %s", command);
-    vela_child_start(&server->bluetooth, server->loop, command);
+    vela_daemon_start(server, &server->bluetooth, "Bluetooth", getenv("VELA_BLUETOOTH"), "vela-bluetooth", "bluetooth");
 }
 
 #ifdef VELA_HAVE_LOGIND
@@ -49,14 +32,8 @@ static bool start_pending;
 
 static void stop_dispatch(void)
 {
-    if (bus_source) {
-        wl_event_source_remove(bus_source);
-        bus_source = NULL;
-    }
-    if (write_timer) {
-        wl_event_source_remove(write_timer);
-        write_timer = NULL;
-    }
+    vela_remove_source(&bus_source);
+    vela_remove_source(&write_timer);
 }
 
 static void finish_hint(struct vela_server *server, int result)

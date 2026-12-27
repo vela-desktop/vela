@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "command.h"
+#include "listen.h"
 #include "command_parse.h"
 #include "test_input.h"
 
@@ -112,18 +113,13 @@ struct vela_commands {
     bool test_commands;
 };
 
-static bool starts_with(const char *text, const char *prefix)
-{
-    return strncmp(text, prefix, strlen(prefix)) == 0;
-}
-
 // Apply a caffeine request on the compositor thread. The confirmed command
 // socket variant returns the authoritative resulting state to the shell.
 static bool set_caffeine_command(
     struct vela_server *server, const char *arg, const struct vela_caffeine_request *request)
 {
     if (request->action == VELA_CAFFEINE_INVALID) {
-        if (starts_with(arg, "on ")) {
+        if (vela_starts_with(arg, "on ")) {
             wlr_log(WLR_ERROR, "Invalid caffeine duration (expected >0 to 1440 minutes)");
         } else {
             wlr_log(WLR_ERROR, "Unknown caffeine command");
@@ -418,19 +414,14 @@ static struct wlr_render_color to_wlr_color(struct vela_command_color c)
     return (struct wlr_render_color) { c.r, c.g, c.b, c.a };
 }
 
-static bool same_color(const struct wlr_render_color *a, const struct wlr_render_color *b)
-{
-    return a->r == b->r && a->g == b->g && a->b == b->b && a->a == b->a;
-}
-
 // mica #active #inactive: the title bars' colors, computed by the shell
 // (common/src/mica.h, micaFromTint) in the apps' mode.
 static void mica(struct vela_server *server, const struct vela_mica_args *args)
 {
     const struct wlr_render_color active = to_wlr_color(args->active);
     const struct wlr_render_color inactive = to_wlr_color(args->inactive);
-    if (server->has_mica && same_color(&active, &server->mica_active)
-        && same_color(&inactive, &server->mica_inactive)) {
+    if (server->has_mica && vela_same_color(&active, &server->mica_active)
+        && vela_same_color(&inactive, &server->mica_inactive)) {
         return;
     }
     server->has_mica = true;
@@ -477,7 +468,7 @@ static void theme(struct vela_server *server, const struct vela_theme_args *args
     const bool apps_light = args->apps_light;
     const struct wlr_render_color accent = args->has_accent ? to_wlr_color(args->accent) : server->accent;
     if (shell_light == server->light_shell && apps_light == server->light_apps
-        && same_color(&accent, &server->accent)) {
+        && vela_same_color(&accent, &server->accent)) {
         return;
     }
     server->accent = accent;
@@ -912,8 +903,8 @@ static int handle_client(int fd, uint32_t mask, void *data)
         if (status == VELA_COMMAND_LINE_MALFORMED) {
             continue; // discard the entire malformed line
         }
-        if (starts_with(line, "power-")) {
-            if (starts_with(line, "power-portal ") && !client->power.portal && !portal_peer(client->pid)) {
+        if (vela_starts_with(line, "power-")) {
+            if (vela_starts_with(line, "power-portal ") && !client->power.portal && !portal_peer(client->pid)) {
                 client->reply = vela_strdup("error\n");
                 flush(client);
                 continue;
@@ -1112,9 +1103,7 @@ void vela_commands_stop(struct vela_server *server)
     wl_list_for_each_safe (client, next, &commands->clients, link) {
         client_destroy(client);
     }
-    if (commands->source) {
-        wl_event_source_remove(commands->source);
-    }
+    vela_remove_source(&commands->source);
     if (commands->fd >= 0) {
         close(commands->fd);
         unlink(commands->path);

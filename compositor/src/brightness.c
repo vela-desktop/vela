@@ -206,10 +206,7 @@ static void publish(struct vela_brightness *brightness)
 
 static void close_socket(struct helper *helper)
 {
-    if (helper->source) {
-        wl_event_source_remove(helper->source);
-        helper->source = NULL;
-    }
+    vela_remove_source(&helper->source);
     if (helper->fd >= 0) {
         close(helper->fd);
         helper->fd = -1;
@@ -219,9 +216,7 @@ static void close_socket(struct helper *helper)
 static void helper_free(struct helper *helper)
 {
     close_socket(helper);
-    if (helper->timer) {
-        wl_event_source_remove(helper->timer);
-    }
+    vela_remove_source(&helper->timer);
     wl_list_remove(&helper->link);
     free(helper);
 }
@@ -640,9 +635,7 @@ void vela_brightness_output_removed(struct vela_output *output)
     if (entry->brightness->osd == entry) {
         entry->brightness->osd = NULL;
     }
-    if (entry->timeout) {
-        wl_event_source_remove(entry->timeout);
-    }
+    vela_remove_source(&entry->timeout);
     stop_helper(entry);
     wl_list_remove(&entry->commit.link);
     wl_list_remove(&entry->link);
@@ -1006,9 +999,7 @@ void vela_brightness_destroy(struct vela_server *server)
     // Without telling the watchers: the session is ending.
     struct vela_brightness_output *output, *next_output;
     wl_list_for_each_safe (output, next_output, &brightness->outputs, link) {
-        if (output->timeout) {
-            wl_event_source_remove(output->timeout);
-        }
+        vela_remove_source(&output->timeout);
         stop_helper(output);
         wl_list_remove(&output->commit.link);
         wl_list_remove(&output->link);
@@ -1022,9 +1013,7 @@ void vela_brightness_destroy(struct vela_server *server)
         helper_free(helper);
     }
     wl_list_remove(&brightness->session_active_changed.link);
-    if (brightness->sync) {
-        wl_event_source_remove(brightness->sync);
-    }
+    vela_remove_source(&brightness->sync);
     free(brightness->published);
     free(brightness);
     server->brightness = NULL;

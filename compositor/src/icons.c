@@ -28,46 +28,6 @@
 #include <librsvg/rsvg.h>
 #endif
 
-// A list of allocated strings.
-struct strings {
-    char **items;
-    int count;
-    int capacity;
-};
-
-static void strings_push(struct strings *list, const char *text)
-{
-    list->items = vela_grow(list->items, &list->capacity, list->count + 1, sizeof(*list->items));
-    list->items[list->count++] = vela_strdup(text);
-}
-
-static void strings_free(struct strings *list)
-{
-    for (int i = 0; i < list->count; ++i) {
-        free(list->items[i]);
-    }
-    free(list->items);
-    memset(list, 0, sizeof(*list));
-}
-
-// The non-empty entries of "a,b,c" (or with another separator).
-static void strings_split(struct strings *list, const char *text, char separator)
-{
-    while (*text) {
-        const char *end = strchr(text, separator);
-        const size_t length = end ? (size_t)(end - text) : strlen(text);
-        if (length > 0) {
-            char *item = vela_strndup(text, length);
-            strings_push(list, item);
-            free(item);
-        }
-        if (!end) {
-            break;
-        }
-        text = end + 1;
-    }
-}
-
 // A name -> icon mapping, from .desktop files.
 struct icon_name {
     char *key; // lowercase
@@ -121,8 +81,8 @@ struct cached_theme_root {
 };
 
 struct vela_icons {
-    struct strings theme_chain; // the theme, those it inherits, hicolor
-    struct strings icon_dirs; // .../icons
+    struct vela_strings theme_chain; // the theme, those it inherits, hicolor
+    struct vela_strings icon_dirs; // .../icons
     bool desktop_loaded;
     bool theme_dirs_loaded;
     struct cached_theme_root *theme_roots;
@@ -150,39 +110,39 @@ static bool exists(const char *path)
 }
 
 // The XDG data directories, most important first.
-static void data_dirs(struct strings *dirs)
+static void data_dirs(struct vela_strings *dirs)
 {
     const char *home = getenv("HOME");
     const char *data_home = getenv("XDG_DATA_HOME");
     char path[PATH_MAX];
     if (data_home && *data_home) {
-        strings_push(dirs, data_home);
+        vela_strings_push(dirs, data_home);
     } else if (home) {
         snprintf(path, sizeof(path), "%s/.local/share", home);
-        strings_push(dirs, path);
+        vela_strings_push(dirs, path);
     }
     const char *system = getenv("XDG_DATA_DIRS");
-    strings_split(dirs, system && *system ? system : "/usr/local/share:/usr/share", ':');
+    vela_strings_split(dirs, system && *system ? system : "/usr/local/share:/usr/share", ':', false);
 }
 
 struct vela_icons *vela_icons_create(void)
 {
     struct vela_icons *icons = VELA_NEW(struct vela_icons);
     icons->cache = vela_icon_cache_create(VELA_ICON_CACHE_BUDGET);
-    struct strings dirs = { 0 };
+    struct vela_strings dirs = { 0 };
     data_dirs(&dirs);
     char path[PATH_MAX];
     // ~/.icons first, as the icon theme specification orders them: Settings
     // offers the themes installed there too.
     const char *home = getenv("HOME");
     if (home && *home == '/' && snprintf(path, sizeof(path), "%s/.icons", home) < (int)sizeof(path)) {
-        strings_push(&icons->icon_dirs, path);
+        vela_strings_push(&icons->icon_dirs, path);
     }
     for (int i = 0; i < dirs.count; ++i) {
         snprintf(path, sizeof(path), "%s/icons", dirs.items[i]);
-        strings_push(&icons->icon_dirs, path);
+        vela_strings_push(&icons->icon_dirs, path);
     }
-    strings_free(&dirs);
+    vela_strings_free(&dirs);
 
     // The theme chosen in KDE ([Icons] Theme in kdeglobals, a Global
     // Theme's or the system's included: kde_config.h), otherwise Breeze.
@@ -206,8 +166,8 @@ void vela_icons_destroy(struct vela_icons *icons)
         free(icons->theme_roots[i].dirs);
     }
     free(icons->theme_roots);
-    strings_free(&icons->theme_chain);
-    strings_free(&icons->icon_dirs);
+    vela_strings_free(&icons->theme_chain);
+    vela_strings_free(&icons->icon_dirs);
     icon_names_free(&icons->by_id);
     icon_names_free(&icons->by_class);
     icon_names_free(&icons->by_steam);
@@ -327,14 +287,14 @@ static void scan_applications(struct vela_icons *icons, const char *apps, const 
 static void load_desktop_entries(struct vela_icons *icons)
 {
     icons->desktop_loaded = true;
-    struct strings dirs = { 0 };
+    struct vela_strings dirs = { 0 };
     data_dirs(&dirs);
     for (int i = 0; i < dirs.count; ++i) {
         char apps[PATH_MAX];
         snprintf(apps, sizeof(apps), "%s/applications", dirs.items[i]);
         scan_applications(icons, apps, "");
     }
-    strings_free(&dirs);
+    vela_strings_free(&dirs);
 }
 
 // The app's icon name. From the safest rule: the .desktop name is the app_id,

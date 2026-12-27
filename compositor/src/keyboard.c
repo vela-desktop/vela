@@ -686,9 +686,7 @@ void vela_keyboard_destroy(struct vela_keyboard *keyboard)
     wl_list_remove(&keyboard->key.link);
     wl_list_remove(&keyboard->destroy.link);
     wl_list_remove(&keyboard->link);
-    if (keyboard->repeat) {
-        wl_event_source_remove(keyboard->repeat);
-    }
+    vela_remove_source(&keyboard->repeat);
     struct wlr_seat *seat = input->server->seat;
     // After the last keyboard the seat keeps its capability. Dropping it here
     // would make the focused window inactive: panels would close, and the next

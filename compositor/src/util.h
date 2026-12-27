@@ -4,12 +4,11 @@
 #ifndef VELA_UTIL_H
 #define VELA_UTIL_H
 
-// Small helpers with no dependencies, used across the compositor: time in
-// nanoseconds and environment variables.
-
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include <time.h>
 
 #define VELA_NS_PER_MS INT64_C(1000000)
@@ -55,10 +54,53 @@ bool vela_format(char *out, size_t size, const char *format, ...) __attribute__(
 // .desktop file as it is). false if it doesn't fit in `size`.
 bool vela_desktop_names(const char *current, char *out, size_t size);
 
+// An ordered list owning its strings. Start from { 0 }. Push copies the
+// string, take transfers ownership. Split skips empty entries.
+struct vela_strings {
+    char **items;
+    int count;
+    int capacity;
+};
+
+bool vela_strings_contains(const struct vela_strings *list, const char *text);
+void vela_strings_take(struct vela_strings *list, char *text);
+void vela_strings_push(struct vela_strings *list, const char *text);
+void vela_strings_split(struct vela_strings *list, const char *text, char separator, bool deduplicate);
+void vela_strings_free(struct vela_strings *list);
+
 static inline int vela_min(int a, int b) { return a < b ? a : b; }
 static inline int vela_max(int a, int b) { return a > b ? a : b; }
 static inline int vela_clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 static inline double vela_clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 static inline float vela_clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+static inline int vela_saturate_int(int64_t value)
+{
+    return value < INT_MIN ? INT_MIN : value > INT_MAX ? INT_MAX : (int)value;
+}
+
+static inline uint32_t vela_now_msec(void)
+{
+    return (uint32_t)(vela_now_ns() / VELA_NS_PER_MS);
+}
+
+static inline bool vela_starts_with(const char *text, const char *prefix)
+{
+    return strncmp(text, prefix, strlen(prefix)) == 0;
+}
+
+static inline int vela_hex_digit(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return 10 + (c - 'a');
+    }
+    if (c >= 'A' && c <= 'F') {
+        return 10 + (c - 'A');
+    }
+    return -1;
+}
 
 #endif

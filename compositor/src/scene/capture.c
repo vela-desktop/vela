@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "scene/capture.h"
+#include "listen.h"
 #include "region_wlr.h"
 
 #include "alloc/alloc.h"
@@ -211,10 +212,7 @@ static void render_and_emit(struct vela_window_capture *capture)
     if (capture->emit_timer) {
         wl_event_source_timer_update(capture->emit_timer, 0);
     }
-    if (capture->idle_emit) {
-        wl_event_source_remove(capture->idle_emit);
-        capture->idle_emit = NULL;
-    }
+    vela_remove_source(&capture->idle_emit);
     if (!update_constraints(capture)) {
         fail_waiting_frames(capture);
         return;
@@ -360,14 +358,8 @@ void vela_window_capture_destroy(struct vela_window_capture *capture)
     if (!capture) {
         return;
     }
-    if (capture->idle_emit) {
-        wl_event_source_remove(capture->idle_emit);
-        capture->idle_emit = NULL;
-    }
-    if (capture->emit_timer) {
-        wl_event_source_remove(capture->emit_timer);
-        capture->emit_timer = NULL;
-    }
+    vela_remove_source(&capture->idle_emit);
+    vela_remove_source(&capture->emit_timer);
     wlr_ext_image_capture_source_v1_finish(&capture->base);
     wlr_swapchain_destroy(capture->swapchain);
     free(capture->elements.items);

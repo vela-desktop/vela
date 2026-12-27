@@ -36,11 +36,6 @@ struct vela_test_input_devices {
 static const struct wlr_touch_impl touch_impl = { .name = "vela-test-touch" };
 static const struct wlr_tablet_impl tablet_impl = { .name = "vela-test-pen" };
 
-static uint32_t now_msec(void)
-{
-    return (uint32_t)(vela_now_ns() / VELA_NS_PER_MS);
-}
-
 static struct test_device *find(struct vela_test_input_devices *devices, const char *name)
 {
     struct test_device *device;
@@ -76,7 +71,7 @@ static const char *touch_command(struct test_device *device, const struct vela_t
         device->fingers |= bit;
         struct wlr_touch_down_event event = {
             .touch = &device->touch,
-            .time_msec = now_msec(),
+            .time_msec = vela_now_msec(),
             .touch_id = command->id,
             .x = command->x,
             .y = command->y,
@@ -90,7 +85,7 @@ static const char *touch_command(struct test_device *device, const struct vela_t
         }
         struct wlr_touch_motion_event event = {
             .touch = &device->touch,
-            .time_msec = now_msec(),
+            .time_msec = vela_now_msec(),
             .touch_id = command->id,
             .x = command->x,
             .y = command->y,
@@ -103,7 +98,9 @@ static const char *touch_command(struct test_device *device, const struct vela_t
             return "that finger is not down";
         }
         device->fingers &= ~bit;
-        struct wlr_touch_up_event event = { .touch = &device->touch, .time_msec = now_msec(), .touch_id = command->id };
+        struct wlr_touch_up_event event = {
+            .touch = &device->touch, .time_msec = vela_now_msec(), .touch_id = command->id
+        };
         wl_signal_emit_mutable(&device->touch.events.up, &event);
         break;
     }
@@ -112,7 +109,7 @@ static const char *touch_command(struct test_device *device, const struct vela_t
         for (int id = 0; id < 64; ++id) {
             if (device->fingers & (UINT64_C(1) << id)) {
                 struct wlr_touch_cancel_event event = {
-                    .touch = &device->touch, .time_msec = now_msec(), .touch_id = id
+                    .touch = &device->touch, .time_msec = vela_now_msec(), .touch_id = id
                 };
                 wl_signal_emit_mutable(&device->touch.events.cancel, &event);
             }
@@ -132,7 +129,7 @@ static void pen_axis(struct test_device *device, uint32_t axes, const struct vel
     struct wlr_tablet_tool_axis_event event = {
         .tablet = &device->tablet,
         .tool = &device->tool,
-        .time_msec = now_msec(),
+        .time_msec = vela_now_msec(),
         .updated_axes = axes,
         .x = device->x,
         .y = device->y,
@@ -151,7 +148,7 @@ static void pen_proximity(struct test_device *device, bool in)
     struct wlr_tablet_tool_proximity_event event = {
         .tablet = &device->tablet,
         .tool = &device->tool,
-        .time_msec = now_msec(),
+        .time_msec = vela_now_msec(),
         .x = device->x,
         .y = device->y,
         .state = in ? WLR_TABLET_TOOL_PROXIMITY_IN : WLR_TABLET_TOOL_PROXIMITY_OUT,
@@ -183,7 +180,7 @@ static const char *pen_command(struct test_device *device, const struct vela_tes
         struct wlr_tablet_tool_tip_event event = {
             .tablet = &device->tablet,
             .tool = &device->tool,
-            .time_msec = now_msec(),
+            .time_msec = vela_now_msec(),
             .x = device->x,
             .y = device->y,
             .state = command->verb == VELA_TEST_INPUT_TIP ? WLR_TABLET_TOOL_TIP_DOWN : WLR_TABLET_TOOL_TIP_UP,
@@ -195,7 +192,7 @@ static const char *pen_command(struct test_device *device, const struct vela_tes
         struct wlr_tablet_tool_button_event event = {
             .tablet = &device->tablet,
             .tool = &device->tool,
-            .time_msec = now_msec(),
+            .time_msec = vela_now_msec(),
             .button = command->button,
             .state = command->pressed ? WLR_BUTTON_PRESSED : WLR_BUTTON_RELEASED,
         };

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "process.h"
+#include "listen.h"
 
 #include "alloc/alloc.h"
 #include "util.h"
@@ -147,10 +148,7 @@ void vela_child_init(struct vela_child *child, const char *name, int death_signa
 
 static void stop_watching(struct vela_child *child)
 {
-    if (child->source) {
-        wl_event_source_remove(child->source);
-        child->source = NULL;
-    }
+    vela_remove_source(&child->source);
     if (child->pidfd >= 0) {
         close(child->pidfd);
     }
