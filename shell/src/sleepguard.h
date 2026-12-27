@@ -3,11 +3,12 @@
 
 #pragma once
 
+#include "compositorconnection.h"
+
 #include <QByteArray>
 #include <QDBusConnection>
 #include <QDBusUnixFileDescriptor>
 #include <QJsonObject>
-#include <QLocalSocket>
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -36,7 +37,6 @@ public:
     // socket (empty: the session's).
     SleepGuard(const QDBusConnection& bus, std::function<void()> lock, const QString& socketPath = {},
         QObject* parent = nullptr);
-    ~SleepGuard() override;
 
     // Watches PrepareForSleep and the lock, takes the delay and asks what
     // the computer can do.
@@ -56,7 +56,7 @@ public:
 
     // Power and lock share the same ordered connection. No queued request
     // is replayed across reconnects. Commands do not include a newline.
-    bool sendCommand(const QByteArray& command);
+    bool sendCommand(const QByteArray& command) { return m_connection.send(command); }
     void setCompositorGuard(bool ready);
     bool handedOver() const { return m_handedOver; }
 
@@ -87,8 +87,7 @@ private:
     void requestLock();
     void releaseDelay(bool confirmed);
     void call(const QString& method, const QString& action);
-    void connectToCompositor();
-    void readLockState();
+    void readState(const QByteArray& line);
     void setUnlocked(bool unlocked);
 
     QDBusConnection m_bus;
@@ -110,7 +109,5 @@ private:
     // unlock, so they don't count.
     bool m_awaitingState = false;
     QTimer m_limit; // logind's InhibitDelayMaxUSec, less a margin
-    QLocalSocket m_socket; // "watch lock"
-    QByteArray m_buffer;
-    QTimer m_retry;
+    CompositorConnection m_connection; // "watch lock"
 };

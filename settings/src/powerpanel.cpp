@@ -12,28 +12,20 @@
 PowerPanel::PowerPanel(QObject* parent)
     : QObject(parent)
 {
-    m_retry.setSingleShot(true);
-    m_retry.setInterval(2000);
     m_timeout.setSingleShot(true);
     m_timeout.setInterval(3000);
-    // The timeout also covers a shell that accepts and never says its state.
-    const auto connectShell = [this] {
-        m_timeout.start();
-        m_socket.connectToServer(compositor::socketPath() + QStringLiteral(".power"));
-    };
-    connect(&m_retry, &QTimer::timeout, this, connectShell);
-    connect(&m_timeout, &QTimer::timeout, this, &PowerPanel::disconnected);
-    connect(&m_socket, &QLocalSocket::readyRead, this, &PowerPanel::receive);
-    connect(&m_socket, &QLocalSocket::disconnected, this, &PowerPanel::disconnected);
-    connect(&m_socket, &QLocalSocket::errorOccurred, this, &PowerPanel::disconnected);
-    m_socket.setReadBufferSize(65536);
-    connectShell();
+    // The shell says its state first: one that accepts and never does, or
+    // never answers an edit, is as good as gone.
+    connect(&m_timeout, &QTimer::timeout, &m_shell, &CompositorConnection::drop);
+    connect(&m_shell, &CompositorConnection::connected, &m_timeout, qOverload<>(&QTimer::start));
+    connect(&m_shell, &CompositorConnection::line, this, &PowerPanel::receive);
+    connect(&m_shell, &CompositorConnection::disconnected, this, &PowerPanel::away);
+    connect(&m_shell, &CompositorConnection::unavailable, this, &PowerPanel::away);
+    m_shell.open(compositor::socketPath() + QStringLiteral(".power"));
 }
 
-void PowerPanel::disconnected()
+void PowerPanel::away()
 {
-    if (m_retry.isActive()) return;
-    m_retry.start();
     m_timeout.stop();
     m_error |= m_pending;
     m_pending = false;
@@ -45,7 +37,6 @@ void PowerPanel::disconnected()
     m_view.remove(QStringLiteral("revision"));
     m_view.insert(QStringLiteral("valid"), false);
     m_view.insert(QStringLiteral("online"), false);
-    m_socket.abort();
     emit changed();
 }
 
@@ -57,36 +48,31 @@ void PowerPanel::show()
     emit changed();
 }
 
-void PowerPanel::receive()
+void PowerPanel::receive(const QByteArray& line)
 {
-    while (m_socket.canReadLine()) {
-        const auto message = QJsonDocument::fromJson(m_socket.readLine()).object();
-        if (message.contains("revision")) {
-            const auto revision = QStringLiteral("revision");
-            // A newer policy than the one the edit failed on; the first after
-            // a reconnection is the news of the failure itself.
-            if (!m_pending && !m_state.isEmpty() && m_state.value(revision) != message.value(revision).toVariant())
-                m_error = false;
-            m_state = message.toVariantMap();
-            m_lost = false;
-            if (!m_pending) m_timeout.stop();
-        } else if (m_pending && message.value("id").toInteger() == m_id) {
-            m_timeout.stop();
-            m_pending = false;
-            m_error = !message.value("ok").toBool();
-            if (m_error)
-                m_edits.clear(); // made on top of the refused one
-            else
-                m_edits.removeFirst();
-            if (!m_edits.isEmpty()) send();
-            // Refused by a lost connection.
-            if (m_retry.isActive()) return;
-        } else {
-            continue;
-        }
-        show();
+    const auto message = QJsonDocument::fromJson(line).object();
+    if (message.contains("revision")) {
+        const auto revision = QStringLiteral("revision");
+        // A newer policy than the one the edit failed on; the first after
+        // a reconnection is the news of the failure itself.
+        if (!m_pending && !m_state.isEmpty() && m_state.value(revision) != message.value(revision).toVariant())
+            m_error = false;
+        m_state = message.toVariantMap();
+        m_lost = false;
+        if (!m_pending) m_timeout.stop();
+    } else if (m_pending && message.value("id").toInteger() == m_id) {
+        m_timeout.stop();
+        m_pending = false;
+        m_error = !message.value("ok").toBool();
+        if (m_error)
+            m_edits.clear(); // made on top of the refused one
+        else
+            m_edits.removeFirst();
+        if (!m_edits.isEmpty() && !send()) return;
+    } else {
+        return;
     }
-    if (m_socket.bytesAvailable() >= m_socket.readBufferSize()) disconnected();
+    show();
 }
 
 void PowerPanel::setValue(const QString& key, int value)
@@ -98,8 +84,7 @@ void PowerPanel::setValue(const QString& key, int value)
     }
     m_edits.append({ key, value });
     m_error = false;
-    if (!m_pending) send();
-    if (!m_retry.isActive()) show();
+    if (m_pending || send()) show();
 }
 
 void PowerPanel::clearError()
@@ -109,13 +94,13 @@ void PowerPanel::clearError()
     emit changed();
 }
 
-void PowerPanel::send()
+// False if the connection is lost: away() has cleaned up.
+bool PowerPanel::send()
 {
     const auto& [key, value] = m_edits.constFirst();
     const QJsonObject edit { { "key", key }, { "value", value }, { "id", ++m_id },
         { "revision", m_state.value(QStringLiteral("revision")).toString() } };
     m_pending = true;
     m_timeout.start();
-    const auto line = QJsonDocument(edit).toJson(QJsonDocument::Compact) + '\n';
-    if (m_socket.write(line) != line.size()) disconnected();
+    return m_shell.send(QJsonDocument(edit).toJson(QJsonDocument::Compact));
 }

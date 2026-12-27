@@ -3,6 +3,7 @@
 
 #include "systemstatus.h"
 
+#include "../../common/dbusproperties.h"
 #include "batteryicon.h"
 #include "bluetooth/bluetooth.h"
 #include "upowerbatteries.h"
@@ -23,42 +24,6 @@ namespace {
 const QString nm = QStringLiteral("org.freedesktop.NetworkManager");
 const QString nmPath = QStringLiteral("/org/freedesktop/NetworkManager");
 const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
-
-template <typename Callback>
-void asyncGetAll(QDBusConnection bus, const QString& service, const QString& path, const QString& interface,
-    QObject* receiver, Callback&& callback)
-{
-    if (!bus.isConnected()) {
-        return;
-    }
-    QDBusMessage call = QDBusMessage::createMethodCall(service, path, propertiesInterface, QStringLiteral("GetAll"));
-    call << interface;
-    auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(call), receiver);
-    QObject::connect(watcher, &QDBusPendingCallWatcher::finished, receiver,
-        [cb = std::forward<Callback>(callback)](QDBusPendingCallWatcher* w) {
-            w->deleteLater();
-            const QDBusPendingReply<QVariantMap> reply = *w;
-            cb(reply.isError() ? std::optional<QVariantMap>() : std::optional<QVariantMap>(reply.value()));
-        });
-}
-
-template <typename Callback>
-void asyncGet(QDBusConnection bus, const QString& service, const QString& path, const QString& interface,
-    const QString& name, QObject* receiver, Callback&& callback)
-{
-    if (!bus.isConnected()) {
-        return;
-    }
-    QDBusMessage call = QDBusMessage::createMethodCall(service, path, propertiesInterface, QStringLiteral("Get"));
-    call << interface << name;
-    auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(call), receiver);
-    QObject::connect(watcher, &QDBusPendingCallWatcher::finished, receiver,
-        [cb = std::forward<Callback>(callback)](QDBusPendingCallWatcher* w) {
-            w->deleteLater();
-            const QDBusPendingReply<QDBusVariant> reply = *w;
-            cb(reply.isError() ? std::optional<QVariant>() : std::optional<QVariant>(reply.value().variant()));
-        });
-}
 
 void dbusSet(QDBusConnection bus, const QString& service, const QString& path, const QString& interface,
     const QString& name, const QVariant& value)
@@ -123,7 +88,10 @@ void SystemStatus::refreshNetwork()
 {
     const int generation = ++m_networkGeneration;
     QDBusConnection system = QDBusConnection::systemBus();
-    asyncGetAll(system, nm, nmPath, nm, this, [this, system, generation](std::optional<QVariantMap> props) {
+    if (!system.isConnected()) {
+        return;
+    }
+    vela::dbus::getAll(system, nm, nmPath, nm, this, [this, system, generation](std::optional<QVariantMap> props) {
         if (generation != m_networkGeneration) {
             return;
         }
@@ -159,7 +127,7 @@ void SystemStatus::refreshNetwork()
         }
         emit networkChanged();
         const QString activeInterface = nm + QStringLiteral(".Connection.Active");
-        asyncGetAll(system, nm, primary.path(), activeInterface, this,
+        vela::dbus::getAll(system, nm, primary.path(), activeInterface, this,
             [this, system, generation](std::optional<QVariantMap> active) {
                 if (generation != m_networkGeneration) {
                     return;
@@ -187,8 +155,8 @@ void SystemStatus::refreshNetwork()
                     return;
                 }
                 emit networkChanged();
-                asyncGet(system, nm, ap.path(), nm + QStringLiteral(".AccessPoint"), QStringLiteral("Strength"), this,
-                    [this, generation](std::optional<QVariant> strength) {
+                vela::dbus::get(system, nm, ap.path(), nm + QStringLiteral(".AccessPoint"), QStringLiteral("Strength"),
+                    this, [this, generation](std::optional<QVariant> strength) {
                         if (generation != m_networkGeneration) {
                             return;
                         }
@@ -326,10 +294,13 @@ QString SystemStatus::batteryStateLabel() const
 
 void SystemStatus::refreshPowerProfile()
 {
+    if (!QDBusConnection::systemBus().isConnected()) {
+        return;
+    }
     const int generation = ++m_powerProfileGeneration;
     const QString service = QStringLiteral("org.freedesktop.UPower.PowerProfiles");
     const QString path = QStringLiteral("/org/freedesktop/UPower/PowerProfiles");
-    asyncGetAll(QDBusConnection::systemBus(), service, path, service, this,
+    vela::dbus::getAll(QDBusConnection::systemBus(), service, path, service, this,
         [this, generation](std::optional<QVariantMap> props) {
             if (generation != m_powerProfileGeneration) {
                 return;

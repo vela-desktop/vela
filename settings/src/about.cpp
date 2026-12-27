@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "about.h"
+#include "../../common/dbusproperties.h"
 #include "asyncprocess.h"
 #include "dates.h"
 #include "systeminfo.h"
@@ -21,6 +22,7 @@
 #include <fcntl.h>
 #include <pwd.h>
 #include <sys/stat.h>
+#include <optional>
 #include <unistd.h>
 #include <utility>
 
@@ -28,7 +30,6 @@ namespace {
 
 const QString hostnamed = QStringLiteral("org.freedesktop.hostname1");
 const QString hostnamedPath = QStringLiteral("/org/freedesktop/hostname1");
-constexpr QLatin1StringView propertiesInterface("org.freedesktop.DBus.Properties");
 
 QVariantMap row(const QString& label, const QString& value)
 {
@@ -132,18 +133,11 @@ void About::fetchHost()
     if (!m_bus.isConnected()) {
         return;
     }
-    QDBusMessage call =
-        QDBusMessage::createMethodCall(hostnamed, hostnamedPath, propertiesInterface, QStringLiteral("GetAll"));
-    call << hostnamed;
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* w) {
-        w->deleteLater();
-        const QDBusPendingReply<QVariantMap> reply = *w;
-        if (reply.isError()) {
+    vela::dbus::getAll(m_bus, hostnamed, hostnamedPath, hostnamed, this, [this](std::optional<QVariantMap> props) {
+        if (!props) {
             return;
         }
-        const QVariantMap props = reply.value();
-        const QString staticName = props.value(QStringLiteral("StaticHostname")).toString();
+        const QString staticName = props->value(QStringLiteral("StaticHostname")).toString();
         // A successful rename may have confirmed the static name before this snapshot arrived.
         bool hostnameUpdated = false;
         if (!m_staticHostnameKnown && !staticName.isEmpty()) {
@@ -151,10 +145,10 @@ void About::fetchHost()
             m_hostname = staticName;
             m_staticHostnameKnown = true;
         }
-        const QString vendor = props.value(QStringLiteral("HardwareVendor")).toString();
-        const QString hardware = props.value(QStringLiteral("HardwareModel")).toString();
+        const QString vendor = props->value(QStringLiteral("HardwareVendor")).toString();
+        const QString hardware = props->value(QStringLiteral("HardwareModel")).toString();
         const QString model = (vendor + u' ' + hardware).trimmed();
-        const QString chassis = props.value(QStringLiteral("Chassis")).toString();
+        const QString chassis = props->value(QStringLiteral("Chassis")).toString();
         const QString chassisIcon = chassis == QLatin1String("laptop") || chassis == QLatin1String("convertible")
             ? QStringLiteral("computer-laptop")
             : QStringLiteral("computer");

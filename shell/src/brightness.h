@@ -15,8 +15,9 @@
 // the slider back. A request the compositor never takes is dropped after
 // `timeoutMs`.
 
+#include "compositorconnection.h"
+
 #include <QHash>
-#include <QLocalSocket>
 #include <QObject>
 #include <QString>
 #include <QTimer>
@@ -39,12 +40,11 @@ class Brightness : public QObject {
 public:
     // `socketPath`: the compositor's command socket; empty for the session's.
     explicit Brightness(QObject* parent = nullptr, const QString& socketPath = {}, int timeoutMs = 3000);
-    ~Brightness() override;
 
     QVariantList outputs() const;
     bool live() const { return m_live; }
     void setLive(bool on);
-    bool connected() const { return m_connected; }
+    bool connected() const { return m_connection.isConnected(); }
 
     // The entry for an output, or an empty map.
     Q_INVOKABLE QVariantMap output(const QString& name) const;
@@ -79,20 +79,13 @@ private:
         qint64 deadline;
     };
 
-    void connectToCompositor();
-    void read();
     void apply(const QByteArray& line);
-    void send(const QByteArray& line);
     void expire();
     static bool available(const Output& output);
 
-    QString m_path;
     int m_timeout;
-    QLocalSocket m_socket;
-    QTimer m_retry;
+    CompositorConnection m_connection { CompositorConnection::Lines::Newest };
     QTimer m_expiry;
-    QByteArray m_buffer;
-    bool m_connected = false;
     bool m_initial = true;
     quint64 m_osdSerial = 0;
     double m_osdValue = -1;

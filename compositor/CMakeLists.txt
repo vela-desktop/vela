@@ -257,7 +257,7 @@ set_target_properties(vela-compositor-objects PROPERTIES C_STANDARD 17 C_STANDAR
 # Logind lock hints, initial lid state and session bus idle inhibition are best-effort.
 pkg_check_modules(VELA_COMPOSITOR_SYSTEMD IMPORTED_TARGET libsystemd)
 if(VELA_COMPOSITOR_SYSTEMD_FOUND)
-    target_sources(vela-compositor-objects PRIVATE src/screensaver.c)
+    target_sources(vela-compositor-objects PRIVATE src/buswatch.c src/screensaver.c)
     target_compile_definitions(vela-compositor-objects PRIVATE VELA_HAVE_LOGIND=1)
     target_link_libraries(vela-compositor-objects PUBLIC PkgConfig::VELA_COMPOSITOR_SYSTEMD)
 endif()
@@ -841,7 +841,15 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME compositor.output-recovery COMMAND vela-output-recovery-test)
 
     if(VELA_COMPOSITOR_SYSTEMD_FOUND)
-        add_executable(vela-sleep-test tests/sleep_test.c)
+        add_executable(vela-buswatch-test tests/buswatch_test.c src/buswatch.c)
+        target_include_directories(vela-buswatch-test PRIVATE src)
+        target_compile_options(vela-buswatch-test PRIVATE -Wall -Wextra -Wno-unused-parameter)
+        target_link_libraries(vela-buswatch-test PRIVATE vela-pure PkgConfig::WAYLAND_SERVER
+            PkgConfig::VELA_COMPOSITOR_SYSTEMD)
+        add_test(NAME compositor.buswatch COMMAND vela-buswatch-test)
+        set_tests_properties(compositor.buswatch PROPERTIES TIMEOUT 30)
+
+        add_executable(vela-sleep-test tests/sleep_test.c src/buswatch.c)
         target_include_directories(vela-sleep-test PRIVATE src ${VELA_GENERATED_DIR})
         target_compile_definitions(vela-sleep-test PRIVATE WLR_USE_UNSTABLE VELA_HAVE_LOGIND=1)
         target_link_libraries(vela-sleep-test PRIVATE vela-pure PkgConfig::WLROOTS
@@ -872,7 +880,7 @@ with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True,
             WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/tests/functional)
         set_tests_properties(compositor.screensaver PROPERTIES TIMEOUT 20)
 
-        add_executable(vela-bluetooth-hint-test tests/bluetooth_hint_test.c src/bluetooth.c)
+        add_executable(vela-bluetooth-hint-test tests/bluetooth_hint_test.c src/bluetooth.c src/buswatch.c)
         target_include_directories(vela-bluetooth-hint-test PRIVATE src ${VELA_GENERATED_DIR})
         target_compile_definitions(vela-bluetooth-hint-test PRIVATE WLR_USE_UNSTABLE VELA_HAVE_LOGIND=1)
         target_link_libraries(vela-bluetooth-hint-test PRIVATE vela-pure PkgConfig::WLROOTS

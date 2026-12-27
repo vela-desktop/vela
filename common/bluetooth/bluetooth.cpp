@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "bluetooth/bluetooth.h"
+#include "dbusproperties.h"
 
 #include <QDBusArgument>
 #include <QDBusConnectionInterface>
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <optional>
 
 namespace vela::bluetooth {
 
@@ -455,21 +457,12 @@ void Bluetooth::appeared()
     const quint64 generation = ++m_ownerGeneration;
     m_running = true;
     m_presentRetries = 0;
-    QDBusMessage getAll = QDBusMessage::createMethodCall(service, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"),
-        QStringLiteral("GetAll"));
-    getAll << service;
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(getAll, callTimeout), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation] {
-        if (generation != m_ownerGeneration) {
-            watcher->deleteLater();
-            return;
+    const auto update = [this, generation](const std::optional<QVariantMap>& properties) {
+        if (generation == m_ownerGeneration && properties) {
+            setProperties(*properties);
         }
-        watcher->deleteLater();
-        const QDBusMessage reply = watcher->reply();
-        if (reply.type() == QDBusMessage::ReplyMessage) {
-            setProperties(mapOf(reply.arguments().value(0)));
-        }
-    });
+    };
+    vela::dbus::getAll(m_bus, service, objectPath, service, this, update, callTimeout);
     // Reading isn't the user's doing: a refusal goes to the log.
     call(
         QStringLiteral("Devices"), {}, callTimeout,

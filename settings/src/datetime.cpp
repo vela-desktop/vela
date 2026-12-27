@@ -3,6 +3,8 @@
 
 #include "datetime.h"
 
+#include "../../common/dbusproperties.h"
+
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -11,11 +13,12 @@
 #include <QTimeZone>
 #include <QVariantMap>
 
+#include <optional>
+
 namespace {
 
 const QString timedated = QStringLiteral("org.freedesktop.timedate1");
 const QString timedatedPath = QStringLiteral("/org/freedesktop/timedate1");
-constexpr QLatin1StringView propertiesInterface("org.freedesktop.DBus.Properties");
 
 } // namespace
 
@@ -46,18 +49,12 @@ void DateTime::refresh()
         emit changed();
         return;
     }
-    QDBusMessage getAll =
-        QDBusMessage::createMethodCall(timedated, timedatedPath, propertiesInterface, QStringLiteral("GetAll"));
-    getAll << timedated;
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(getAll), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, generation](QDBusPendingCallWatcher* w) {
-        w->deleteLater();
+    const auto update = [this, generation](const std::optional<QVariantMap>& answer) {
         if (generation != m_generation) {
             return;
         }
-        const QDBusPendingReply<QVariantMap> reply = *w;
-        const QVariantMap props = reply.isError() ? QVariantMap() : reply.value();
-        m_available = !reply.isError();
+        const QVariantMap props = answer.value_or(QVariantMap());
+        m_available = answer.has_value();
         // Reopening the page or finishing one write can refresh both fields
         // while the other is still waiting for authorization.
         if (!m_timezoneWrite) {
@@ -71,7 +68,8 @@ void DateTime::refresh()
         }
         m_canNtp = props.value(QStringLiteral("CanNTP")).toBool();
         emit changed();
-    });
+    };
+    vela::dbus::getAll(m_bus, timedated, timedatedPath, timedated, this, update);
 }
 
 QStringList DateTime::timezones() const

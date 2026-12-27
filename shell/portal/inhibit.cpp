@@ -4,6 +4,7 @@
 // One activated backend per Vela session. Only the portal frontend exports
 // public requests. Their union owns a single compositor connection, which
 // is also the proof that this session actually routes Inhibit here.
+#include "compositorconnection.h"
 #include "compositorsocket.h"
 #include "../../common/privatefile.h"
 
@@ -75,8 +76,6 @@ class Portal final : public QObject, public QDBusContext {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.freedesktop.impl.portal.Inhibit")
 public:
-    ~Portal() override { socket.disconnect(this); }
-
     bool start()
     {
         if (!bus.isConnected()) return false;
@@ -123,11 +122,14 @@ public:
         timeout.setSingleShot(true);
         timeout.setInterval(3000);
         connect(&retry, &QTimer::timeout, this, &Portal::sync);
-        connect(&timeout, &QTimer::timeout, this, &Portal::lost);
-        connect(&socket, &QLocalSocket::connected, this, &Portal::sync);
-        connect(&socket, &QLocalSocket::readyRead, this, &Portal::receive);
-        connect(&socket, &QLocalSocket::disconnected, this, &Portal::lost);
-        connect(&socket, &QLocalSocket::errorOccurred, this, &Portal::lost);
+        connect(&timeout, &QTimer::timeout, &connection, &CompositorConnection::drop);
+        connect(&connection, &CompositorConnection::connected, this, [this] {
+            timeout.stop();
+            sync();
+        });
+        connect(&connection, &CompositorConnection::line, this, &Portal::receive);
+        connect(&connection, &CompositorConnection::disconnected, this, &Portal::lost);
+        connect(&connection, &CompositorConnection::unavailable, this, &Portal::lost);
         if (!restore()
             || !bus.registerObject(
                 desktop, this, QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals)
@@ -311,7 +313,8 @@ private:
             if (!owner.isEmpty() && owner != next) {
                 if (routed) QFile::remove(journal);
                 routed = false;
-                socket.abort();
+                connection.close();
+                lost();
                 // release() removes entries and can resynchronize the socket.
                 // Keep no iterator into handles across that call.
                 const auto keys = handles.keys();
@@ -411,12 +414,11 @@ private:
     void sync()
     {
         if (!routed || waiting || retry.isActive()) return;
-        if (socket.state() == QLocalSocket::UnconnectedState) {
-            timeout.start();
-            socket.connectToServer(path);
+        if (!connection.isConnected()) {
+            if (!timeout.isActive()) timeout.start();
+            connection.open(path);
             return;
         }
-        if (socket.state() != QLocalSocket::ConnectedState) return;
         // Even a second holder of an existing flag needs an acknowledgement:
         // the compositor may have committed to sleep since the first one.
         uint flags = 0;
@@ -431,7 +433,7 @@ private:
         sent = serial;
         requested = flags;
         timeout.start();
-        socket.write("power-portal " + QByteArray::number(flags) + '\n');
+        connection.send("power-portal " + QByteArray::number(flags));
     }
 
     void complete(quint64 through, bool ok)
@@ -456,20 +458,19 @@ private:
         for (const auto& key : std::as_const(failed)) release(key);
     }
 
-    void receive()
+    void receive(const QByteArray& reply)
     {
-        if (!waiting || !socket.canReadLine()) return;
-        const auto reply = socket.readLine();
+        if (!waiting) return;
         timeout.stop();
-        if (reply == "ok\n") {
+        if (reply == "ok") {
             registered = true;
             applied = requested;
             complete(sent, true);
-        } else if (reply == "busy\n") {
+        } else if (reply == "busy") {
             retry.start();
             complete(sent, false);
         } else {
-            lost();
+            connection.drop();
             return;
         }
         waiting = false;
@@ -478,10 +479,12 @@ private:
 
     void lost()
     {
-        timeout.stop();
         registered = waiting = false;
-        if (routed) retry.start();
-        socket.abort();
+        // The connection tries again by itself. A silent attempt ends too.
+        if (routed)
+            timeout.start();
+        else
+            timeout.stop();
         complete(serial, false); // committed handles survive for reconciliation
     }
 
@@ -494,7 +497,7 @@ private:
     const QString path = compositor::socketPath();
     const QString journal = path + QStringLiteral(".inhibit");
     QString busId;
-    QLocalSocket socket;
+    CompositorConnection connection;
     QTimer retry, timeout;
     bool routed = false, registered = false, waiting = false;
     uint applied = 0, requested = 0;

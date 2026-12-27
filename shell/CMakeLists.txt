@@ -31,7 +31,8 @@ add_library(vela-system-status STATIC src/systemstatus.cpp src/systemstatus.h)
 target_include_directories(vela-system-status PUBLIC ${PROJECT_SOURCE_DIR}/common/src)
 target_compile_options(vela-system-status PRIVATE -Wall -Wextra)
 target_link_libraries(vela-system-status PUBLIC vela-bluetooth-client vela-battery)
-vela_add_model(vela-brightness-model brightness Qt6::Network)
+vela_add_model(vela-compositor-connection compositorconnection Qt6::Network)
+vela_add_model(vela-brightness-model brightness vela-compositor-connection)
 vela_add_model(vela-thumbnails filethumbnails Qt6::Quick)
 
 add_library(vela-battery STATIC
@@ -52,13 +53,13 @@ vela_add_model(vela-transfer-monitor transfermonitor Qt6::DBus)
 vela_add_model(vela-launcher-entry launcherentry Qt6::DBus)
 vela_add_model(vela-taskbar-model taskbarmodel vela-launcher-entry vela-apps vela-shell-config vela-toplevels Qt6::Network)
 vela_add_model(vela-tray tray Qt6::DBus Qt6::Quick)
-vela_add_model(vela-sleep-guard sleepguard Qt6::DBus Qt6::Network)
+vela_add_model(vela-sleep-guard sleepguard Qt6::DBus vela-compositor-connection)
 vela_add_model(vela-power-policy powerpolicy Qt6::Core)
 vela_add_model(vela-battery-notices batterynotices vela-notifications vela-battery)
 vela_add_model(vela-search-results searchresults vela-apps vela-calculator vela-settings-catalog)
 vela_add_model(vela-desktop-model desktopmodel vela-apps vela-system-actions Qt6::Gui Qt6::Network)
 vela_add_model(vela-crash-notices crashnotices vela-notifications)
-vela_add_model(vela-screen-sharing screensharing Qt6::Gui Qt6::Network)
+vela_add_model(vela-screen-sharing screensharing Qt6::Gui vela-compositor-connection)
 vela_add_model(vela-accessibility accessibility Qt6::DBus Qt6::Gui Qt6::Network)
 vela_add_model(vela-sound-keys soundkeys vela-audio)
 vela_add_model(vela-bluetooth-prompts bluetoothprompts vela-notifications vela-bluetooth-client)
@@ -307,7 +308,7 @@ if(VELA_BUILD_TOOLS)
     qt_add_executable(vela-power-policy-test tests/powerpolicy_test.cpp
         ../settings/src/powerpanel.cpp ../settings/src/powerpanel.h)
     target_include_directories(vela-power-policy-test PRIVATE src ../settings/src)
-    target_link_libraries(vela-power-policy-test PRIVATE vela-power-policy Qt6::Network Qt6::Test)
+    target_link_libraries(vela-power-policy-test PRIVATE vela-power-policy vela-compositor-connection Qt6::Test)
     vela_add_qt_test(NAME shell-power-policy COMMAND vela-power-policy-test ISOLATE_XDG)
 
     # Battery notifications (docs/battery-notifications.md §9): the policy
@@ -636,6 +637,13 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-notification-image-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-notification-image-test PRIVATE vela-notifications Qt6::Test)
     vela_add_qt_test(NAME shell-notification-image COMMAND vela-notification-image-test PRIVATE_DBUS)
+
+    # The lasting connection to the compositor that the models below share.
+    qt_add_executable(vela-compositor-connection-test tests/compositorconnection_test.cpp)
+    target_include_directories(vela-compositor-connection-test PRIVATE src)
+    target_compile_options(vela-compositor-connection-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-compositor-connection-test PRIVATE vela-compositor-connection Qt6::Test)
+    vela_add_qt_test(NAME shell-compositor-connection COMMAND vela-compositor-connection-test TIMEOUT 60)
 
     # Who shares the screen, named, against a fake compositor (docs/screen-sharing.md §5).
     qt_add_executable(vela-screen-sharing-test tests/screensharing.cpp)

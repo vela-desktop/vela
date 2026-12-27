@@ -3,6 +3,7 @@
 
 #include "sleepguard.h"
 
+#include "../../common/dbusproperties.h"
 #include "compositorsocket.h"
 
 #include <QCoreApplication>
@@ -10,11 +11,11 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
-#include <QDBusVariant>
 #include <QJsonDocument>
 #include <QJsonObject>
 
 #include <algorithm>
+#include <optional>
 
 namespace {
 
@@ -44,32 +45,21 @@ SleepGuard::SleepGuard(
     m_limit.setSingleShot(true);
     m_limit.setInterval(defaultLimitMs - marginMs);
     connect(&m_limit, &QTimer::timeout, this, [this] { releaseDelay(false); });
-    m_retry.setSingleShot(true);
-    m_retry.setInterval(1000);
-    connect(&m_retry, &QTimer::timeout, this, &SleepGuard::connectToCompositor);
-    connect(&m_socket, &QLocalSocket::connected, this, [this] {
+    connect(&m_connection, &CompositorConnection::connected, this, [this] {
         m_awaitingState = false; // a new connection's first line is the state now
         emit controlConnected();
         if (sendCommand("watch lock") && m_sleeping && !m_handedOver) {
             requestLock();
         }
     });
-    connect(&m_socket, &QLocalSocket::readyRead, this, &SleepGuard::readLockState);
-    connect(&m_socket, &QLocalSocket::disconnected, this, [this] {
-        m_buffer.clear();
+    connect(&m_connection, &CompositorConnection::line, this, &SleepGuard::readState);
+    connect(&m_connection, &CompositorConnection::disconnected, this, [this] {
         m_hidden = false; // nothing it said holds any more
         setUnlocked(false);
         m_awaitingState = false;
         emit controlDisconnected();
         setCompositorGuard(false);
-        m_retry.start();
     });
-    connect(&m_socket, &QLocalSocket::errorOccurred, this, [this] { m_retry.start(); });
-}
-
-SleepGuard::~SleepGuard()
-{
-    disconnect(&m_socket, nullptr, this, nullptr);
 }
 
 void SleepGuard::start()
@@ -78,7 +68,7 @@ void SleepGuard::start()
     // backend. Older compositors only advertise windowed sessions.
     m_guest = qgetenv("VELA_LOCAL_POWER") == "0" || qEnvironmentVariableIsSet("VELA_NESTED")
         || qgetenv("WLR_BACKENDS").split(',').contains("headless");
-    connectToCompositor();
+    m_connection.open(m_socketPath);
     refresh();
     if (m_guest) {
         return;
@@ -102,20 +92,13 @@ void SleepGuard::start()
 void SleepGuard::loadDelayLimit()
 {
     m_limit.setInterval(defaultLimitMs - marginMs);
-    QDBusMessage get = QDBusMessage::createMethodCall(
-        service, path, QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
-    get << manager << QStringLiteral("InhibitDelayMaxUSec");
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(get), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, epoch = m_epoch](QDBusPendingCallWatcher* w) {
-        const QDBusPendingReply<QDBusVariant> reply = *w;
-        w->deleteLater();
-        if (epoch == m_epoch && reply.isValid()) {
-            const qulonglong usec = reply.value().variant().toULongLong();
-            if (usec > 0) {
-                m_limit.setInterval(int(std::clamp<qulonglong>(usec / 1000, marginMs * 2, 600000)) - marginMs);
-            }
+    const auto update = [this, epoch = m_epoch](const std::optional<QVariant>& limit) {
+        const qulonglong usec = limit.value_or(QVariant()).toULongLong();
+        if (epoch == m_epoch && usec > 0) {
+            m_limit.setInterval(int(std::clamp<qulonglong>(usec / 1000, marginMs * 2, 600000)) - marginMs);
         }
-    });
+    };
+    vela::dbus::get(m_bus, service, path, manager, QStringLiteral("InhibitDelayMaxUSec"), this, update);
 }
 
 void SleepGuard::refresh()
@@ -196,18 +179,6 @@ void SleepGuard::takeDelay()
     });
 }
 
-bool SleepGuard::sendCommand(const QByteArray& command)
-{
-    const QByteArray line = command + '\n';
-    if (m_socket.state() != QLocalSocket::ConnectedState || command.contains('\n') || m_socket.bytesToWrite() > 65536
-        || m_socket.write(line) != line.size()) {
-        m_socket.abort();
-        m_retry.start();
-        return false;
-    }
-    return true;
-}
-
 void SleepGuard::setCompositorGuard(bool ready)
 {
     m_compositorGuard = ready;
@@ -278,43 +249,27 @@ void SleepGuard::requestLock()
     }
 }
 
-void SleepGuard::connectToCompositor()
+void SleepGuard::readState(const QByteArray& line)
 {
-    if (m_socket.state() == QLocalSocket::UnconnectedState) {
-        m_socket.connectToServer(m_socketPath);
-    }
-}
-
-void SleepGuard::readLockState()
-{
-    m_buffer += m_socket.readAll();
-    if (!m_buffer.contains('\n') && m_buffer.size() > 65536) {
-        m_socket.abort();
-        return;
-    }
     // In order: the answer to "lock-state" sorts the lines from before it
     // from those after.
-    qsizetype end;
-    while ((end = m_buffer.indexOf('\n')) >= 0) {
-        const QJsonDocument document = QJsonDocument::fromJson(m_buffer.first(end));
-        m_buffer.remove(0, end + 1);
-        if (!document.isObject()) {
-            continue;
-        }
-        QJsonObject state = document.object();
-        if (state.value(QStringLiteral("answer")).toString() == QLatin1String("lock")) {
-            state = state.value(QStringLiteral("state")).toObject();
-            m_awaitingState = false;
-        } else if (!state.contains(QStringLiteral("hidden"))) {
-            emit controlMessage(state);
-            continue;
-        } else if (m_awaitingState) {
-            continue;
-        }
-        m_hidden = state.value(QStringLiteral("hidden")).toBool();
-        const QJsonValue locked = state.value(QStringLiteral("locked"));
-        setUnlocked(locked.isBool() && !locked.toBool());
+    const QJsonDocument document = QJsonDocument::fromJson(line);
+    if (!document.isObject()) {
+        return;
     }
+    QJsonObject state = document.object();
+    if (state.value(QStringLiteral("answer")).toString() == QLatin1String("lock")) {
+        state = state.value(QStringLiteral("state")).toObject();
+        m_awaitingState = false;
+    } else if (!state.contains(QStringLiteral("hidden"))) {
+        emit controlMessage(state);
+        return;
+    } else if (m_awaitingState) {
+        return;
+    }
+    m_hidden = state.value(QStringLiteral("hidden")).toBool();
+    const QJsonValue locked = state.value(QStringLiteral("locked"));
+    setUnlocked(locked.isBool() && !locked.toBool());
     if (m_hidden && m_sleeping) {
         releaseDelay(true);
     }

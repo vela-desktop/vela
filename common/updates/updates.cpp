@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "dbusproperties.h"
 #include "updates/updates.h"
 
 #include <QDBusArgument>
@@ -10,6 +11,7 @@
 #include <QDBusServiceWatcher>
 #include <QHash>
 
+#include <optional>
 #include <tuple>
 #include <utility>
 
@@ -23,11 +25,6 @@ const QString errorPrefix = QStringLiteral("org.vela.Updates.Error.");
 
 // The daemon answers at once: checks and installs go on after the reply.
 constexpr int callTimeout = 10000;
-
-QVariantMap mapOf(const QVariant& value)
-{
-    return value.canConvert<QDBusArgument>() ? qdbus_cast<QVariantMap>(value) : value.toMap();
-}
 
 // (ss)
 std::pair<QString, QString> pairOf(const QVariant& value)
@@ -314,20 +311,12 @@ void Updates::appeared()
 {
     const quint64 generation = ++m_ownerGeneration;
     m_running = true;
-    QDBusMessage getAll = QDBusMessage::createMethodCall(service, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"),
-        QStringLiteral("GetAll"));
-    getAll << service;
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(getAll, callTimeout), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation] {
-        watcher->deleteLater();
-        if (generation != m_ownerGeneration) {
-            return;
+    const auto update = [this, generation](const std::optional<QVariantMap>& properties) {
+        if (generation == m_ownerGeneration && properties) {
+            setProperties(*properties);
         }
-        const QDBusMessage reply = watcher->reply();
-        if (reply.type() == QDBusMessage::ReplyMessage) {
-            setProperties(mapOf(reply.arguments().value(0)));
-        }
-    });
+    };
+    vela::dbus::getAll(m_bus, service, objectPath, service, this, update, callTimeout);
     emit changed();
 }
 

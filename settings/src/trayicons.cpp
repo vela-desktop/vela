@@ -3,23 +3,20 @@
 
 #include "trayicons.h"
 
+#include "../../common/dbusproperties.h"
 #include "../../common/trayitem.h"
 
 #include <QDBusConnection>
-#include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
-#include <QDBusVariant>
 
 #include <memory>
+#include <optional>
 
 namespace {
 
 const QString watcherService = QStringLiteral("org.kde.StatusNotifierWatcher");
 const QString watcherPath = QStringLiteral("/StatusNotifierWatcher");
 const QString itemInterface = QStringLiteral("org.kde.StatusNotifierItem");
-const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
 
 } // namespace
 
@@ -59,18 +56,11 @@ void TrayIcons::refresh()
 {
     // Each refresh starts over; the answers of an older one are dropped.
     const int generation = ++m_generation;
-    QDBusConnection bus = QDBusConnection::sessionBus();
-    QDBusMessage get =
-        QDBusMessage::createMethodCall(watcherService, watcherPath, propertiesInterface, QStringLiteral("Get"));
-    get << watcherService << QStringLiteral("RegisteredStatusNotifierItems");
-    auto* call = new QDBusPendingCallWatcher(bus.asyncCall(get), this);
-    connect(call, &QDBusPendingCallWatcher::finished, this, [this, generation](QDBusPendingCallWatcher* call) {
-        call->deleteLater();
-        const QDBusPendingReply<QDBusVariant> reply = *call;
+    const auto read = [this, generation](const std::optional<QVariant>& registered) {
         if (generation != m_generation) {
             return;
         }
-        const QStringList addresses = reply.isError() ? QStringList() : reply.value().variant().toStringList();
+        const QStringList addresses = registered.value_or(QVariant()).toStringList();
         auto found = std::make_shared<QList<QVariantMap>>();
         found->resize(addresses.size());
         auto pending = std::make_shared<qsizetype>(addresses.size());
@@ -101,20 +91,13 @@ void TrayIcons::refresh()
             const qsizetype slash = address.indexOf(QLatin1Char('/'));
             const QString service = slash < 0 ? address : address.left(slash);
             const QString path = slash < 0 ? QStringLiteral("/StatusNotifierItem") : address.mid(slash);
-            QDBusMessage all =
-                QDBusMessage::createMethodCall(service, path, propertiesInterface, QStringLiteral("GetAll"));
-            all << itemInterface;
-            auto* item = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(all), this);
-            connect(item, &QDBusPendingCallWatcher::finished, this,
-                [i, found, pending, finish](QDBusPendingCallWatcher* item) {
-                    item->deleteLater();
-                    const QDBusPendingReply<QVariantMap> reply = *item;
-                    if (!reply.isError()) {
-                        const QVariantMap properties = reply.value();
-                        const QString icon = properties.value(QStringLiteral("IconName")).toString();
+            vela::dbus::getAll(QDBusConnection::sessionBus(), service, path, itemInterface, this,
+                [i, found, pending, finish](const std::optional<QVariantMap>& properties) {
+                    if (properties) {
+                        const QString icon = properties->value(QStringLiteral("IconName")).toString();
                         (*found)[i] = QVariantMap {
-                            { QStringLiteral("key"), vela::tray::key(properties) },
-                            { QStringLiteral("title"), vela::tray::title(properties) },
+                            { QStringLiteral("key"), vela::tray::key(*properties) },
+                            { QStringLiteral("title"), vela::tray::title(*properties) },
                             { QStringLiteral("icon"),
                                 icon.isEmpty() ? QStringLiteral("application-x-executable") : icon },
                         };
@@ -124,7 +107,9 @@ void TrayIcons::refresh()
                     }
                 });
         }
-    });
+    };
+    vela::dbus::get(QDBusConnection::sessionBus(), watcherService, watcherPath, watcherService,
+        QStringLiteral("RegisteredStatusNotifierItems"), this, read);
 }
 
 #include "moc_trayicons.cpp"

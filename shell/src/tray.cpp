@@ -3,6 +3,7 @@
 
 #include "tray.h"
 
+#include "../../common/dbusproperties.h"
 #include "../../common/trayitem.h"
 
 #include <QDBusArgument>
@@ -21,6 +22,7 @@
 #include <QtDebug>
 #include <QtEndian>
 
+#include <optional>
 #include <unistd.h>
 
 namespace {
@@ -342,24 +344,17 @@ void TrayModel::removeItem(const QString& address)
 
 void TrayModel::refresh(Item* item)
 {
-    QDBusMessage get = QDBusMessage::createMethodCall(item->service, item->path,
-        QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("GetAll"));
-    get << itemInterface;
-    auto* call = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(get), this);
-    const QString address = item->address;
-    connect(call, &QDBusPendingCallWatcher::finished, this, [this, address](QDBusPendingCallWatcher* call) {
-        call->deleteLater();
-        const QDBusPendingReply<QVariantMap> reply = *call;
+    const auto update = [this, address = item->address](const std::optional<QVariantMap>& answer) {
         Item* item = nullptr;
         for (const auto& candidate : m_items) {
             if (candidate->address == address) {
                 item = candidate.get();
             }
         }
-        if (!item || reply.isError()) {
+        if (!item || !answer) {
             return;
         }
-        const QVariantMap properties = reply.value();
+        const QVariantMap& properties = *answer;
         item->status = properties.value(QStringLiteral("Status")).toString();
         item->title = vela::tray::tooltipTitle(properties.value(QStringLiteral("ToolTip")));
         if (item->title.isEmpty()) {
@@ -395,7 +390,8 @@ void TrayModel::refresh(Item* item)
         item->loaded = true;
         const int row = rowOf(item);
         Q_EMIT dataChanged(index(row), index(row));
-    });
+    };
+    vela::dbus::getAll(QDBusConnection::sessionBus(), item->service, item->path, itemInterface, this, update);
 }
 
 QImage TrayModel::pixmap(const QString& key) const
