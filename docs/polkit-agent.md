@@ -238,12 +238,21 @@ is on screen.
     lid, or a monitor that disconnects when it turns off), the same dialog
     shows again on an output that is left, or on the first one to come back.
     The request stays open and what was typed stays in the field.
-    Until it is back the keyboard goes to nobody and the shortcuts stay off
+  - Meanwhile the keyboard goes to nobody and the shortcuts stay off
     (`vela_focus_modal_hold`): the keys of a password must not reach the window
-    underneath. What is typed meanwhile is lost. An overlay that opens
-    meanwhile gets the keyboard only after the dialog. The keyboard returns to
-    the windows if the prompt ends, or if it has had an output for 2 seconds
-    and didn't show the dialog. While there is no output there is no limit.
+    underneath. What is typed is lost.
+    - This hold is only for the dialog in front (§7). If another overlay with
+      an exclusive keyboard was in front of it on an output that is left, that
+      one had the keyboard and keeps it, and nothing is held for the dialog.
+    - It ends when the dialog is back, when the prompt ends, or about 2 seconds
+      after the last change to the outputs if there is one and the dialog isn't
+      back. Every change starts the 2 seconds again, also with an output there
+      all along. While there is no output there is no limit.
+    - An overlay that opens meanwhile and asks for the keyboard gets it after
+      the dialog. A panel that had it before the dialog gets it back once that
+      overlay closes, before or after the dialog's return.
+    - If the 2 seconds pass, that overlay gets the keyboard without the dialog.
+      The dialog still takes it if it comes back later.
 - **Animation.** The veils fade in, and the dialog fades in and grows
   slightly, using the shell's curves and durations. Both fade out on `done`,
   `cancel` or "No", and the process exits only once the fade is over.
@@ -438,7 +447,8 @@ None of them uses polkitd or PAM.
   Alt+Tab) and back on afterwards, a keyboard Move ended by the dialog and
   refused under it, dialog under the pointer and veils on the other outputs,
   the dialog's output unplugged or disabled with another one left, or unplugged
-  with none, and no window getting keys until it is back, Vulkan whatever Qt's
+  with none, no window getting keys until it is back,
+  the panel and the overlay that get them after it, Vulkan whatever Qt's
   default is, and a clean exit without an answer when the compositor crashes.
 - **Whole agent (functional, `test_polkit.py`).** The compositor starts the
   real `vela-polkit-agent` (`VELA_POLKIT_AGENT`), which registers with

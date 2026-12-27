@@ -3,6 +3,7 @@
 
 #include "focus.h"
 
+#include "alloc/alloc.h"
 #include "input.h"
 #include "interact.h"
 #include "layer.h"
@@ -47,9 +48,7 @@ static void end_modal_hold(struct vela_server *server)
     }
     server->modal_hold = NULL;
     wl_list_remove(&server->modal_hold_gone.link);
-    if (server->modal_hold_timer) {
-        wl_event_source_timer_update(server->modal_hold_timer, 0);
-    }
+    wl_event_source_timer_update(server->modal_hold_timer, 0);
 }
 
 // Nobody is coming back: the keyboard goes where it would have gone.
@@ -82,7 +81,7 @@ static int modal_hold_timeout(void *data)
 
 void vela_focus_modal_outputs_changed(struct vela_server *server)
 {
-    if (server->modal_hold && server->modal_hold_timer) {
+    if (server->modal_hold) {
         // Without outputs there is no window to type in either: wait for one.
         server->modal_hold_due = false;
         bool any = !wl_list_empty(&server->output_layout->outputs);
@@ -97,16 +96,17 @@ void vela_focus_modal_hold(struct vela_server *server, struct vela_layer_surface
     if (vela_focus_modal_held(server) || layer != vela_focus_modal_layer(server) || !layer->wlr->resource) {
         return;
     }
-    if (!server->modal_hold_timer) {
-        server->modal_hold_timer = wl_event_loop_add_timer(server->loop, modal_hold_timeout, server);
-        if (!server->modal_hold_timer) {
-            return; // it could never end
-        }
-    }
     server->modal_hold = wl_resource_get_client(layer->wlr->resource);
     server->modal_hold_gone.notify = handle_modal_client_gone;
     wl_client_add_destroy_listener(server->modal_hold, &server->modal_hold_gone);
     vela_focus_modal_outputs_changed(server);
+}
+
+void vela_focus_modal_init(struct vela_server *server)
+{
+    // Not when the output goes: without a timer the hold could never end, and
+    // without the hold the keys of a password would reach a window.
+    server->modal_hold_timer = VELA_MUST(wl_event_loop_add_timer(server->loop, modal_hold_timeout, server));
 }
 
 void vela_focus_modal_finish(struct vela_server *server)
@@ -397,6 +397,7 @@ static void focus_view(struct vela_server *server, struct vela_view *view, bool 
     }
     server->focused_layer = NULL;
     server->previous_layer = NULL;
+    server->deferred_layer = NULL;
     // The previously focused TOP panel no longer masks the fullscreen game.
     // The first restack above intentionally still handled modal early returns.
     if (layer) {
@@ -475,10 +476,11 @@ void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *lay
         return;
     }
     // Before that not even another client's overlay: the keys are for the
-    // dialog. One that asks for them gets them afterwards.
+    // dialog. One that asks for them gets them afterwards, before the panel
+    // the dialog took them from: it can close first.
     if (vela_focus_modal_held(server)) {
         if (layer->wlr->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
-            server->previous_layer = layer;
+            server->deferred_layer = layer;
         }
         return;
     }
@@ -508,6 +510,9 @@ void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *lay
         server->previous_layer = server->focused_layer;
     }
     server->focused_layer = layer;
+    if (server->deferred_layer == layer) {
+        server->deferred_layer = NULL;
+    }
     // The real shell surface is now mapped: its normal layer/focus policy
     // owns the taskbar, with no speculative deadline.
     server->start_preview = false;
@@ -562,16 +567,17 @@ void vela_focus_refocus(struct vela_server *server)
         return;
     }
     server->focused_layer = NULL;
-    // Nobody has the keyboard until the dialog is back; the panel it came from
-    // is still the one to return to.
+    // Nobody has the keyboard until the dialog is back; the panels waiting for
+    // it still are.
     bool held = vela_focus_modal_held(server);
-    struct vela_layer_surface *previous = held ? NULL : server->previous_layer;
-    if (!held) {
-        server->previous_layer = NULL;
-    }
-    if (previous && previous->wlr->surface->mapped && vela_layer_surface_wants_keyboard(previous)) {
-        vela_focus_layer(server, previous);
-        return;
+    struct vela_layer_surface **waiting[] = { &server->deferred_layer, &server->previous_layer };
+    for (size_t i = 0; !held && i < sizeof(waiting) / sizeof(waiting[0]); ++i) {
+        struct vela_layer_surface *layer = *waiting[i];
+        *waiting[i] = NULL;
+        if (layer && layer->wlr->surface->mapped && vela_layer_surface_wants_keyboard(layer)) {
+            vela_focus_layer(server, layer);
+            return;
+        }
     }
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
@@ -629,6 +635,9 @@ void vela_focus_forget_layer(struct vela_server *server, struct vela_layer_surfa
 {
     if (server->previous_layer == layer) {
         server->previous_layer = NULL;
+    }
+    if (server->deferred_layer == layer) {
+        server->deferred_layer = NULL;
     }
     if (server->focused_layer == layer) {
         vela_focus_refocus(server);

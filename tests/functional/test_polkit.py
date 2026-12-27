@@ -547,13 +547,47 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
         self.vela.input("key", "super+ctrl+d", "sleep", "40")
         self.vela.wait_for(lambda s: s["workspaces"] == desktops + 1, what="a new desktop")
 
-    def open_modal_panel(self):
-        panel = subprocess.Popen([tool("vela-panel"), "menu", "--modal"], env=self.vela.client_env, stderr=self.vela.log)
+    def open_panel(self, name, *options):
+        panel = subprocess.Popen([tool("vela-panel"), "menu", "--namespace", name, *options],
+                                 env=self.vela.client_env, stderr=self.vela.log)
         self.vela.clients.append(panel)
-        state = self.vela.wait_for(lambda s: layer(s, "vela-panel"), what="the other modal panel")
+        self.vela.wait_for(lambda s: layer(s, name), what=f"the panel {name}")
+        return panel
+
+    def close_panel(self, panel, name):
+        panel.kill()
+        panel.wait()
+        self.vela.wait_for(lambda s: layer(s, name) is None, what=f"no panel {name}")
+
+    def open_modal_panel(self):
+        panel = self.open_panel("vela-panel", "--modal")
+        state = self.vela.state()
         self.assertEqual(layer(state, "vela-panel")["keyboard"], 1)
         self.assertIsNone(state["focusedLayer"])
         return panel
+
+    def lose_the_dialog_over_a_panel(self):
+        """The panel had the keyboard before the dialog, on the output left."""
+        self.open_panel("start")
+        self.vela.wait_for(lambda s: s["focusedLayer"] == "start", what="the panel with the keyboard")
+        self.vela.command("test-output add 1920x1080")
+        state = self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
+        second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
+        self.vela.input("move", second["x"] + 100, second["y"] + 100, "sleep", "80")
+        self.assertEqual(layer(self.prompt.show(), "vela-polkit")["output"], "HEADLESS-2")
+        self.prompt.process.send_signal(signal.SIGSTOP)
+        self.vela.command("test-output remove HEADLESS-2")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 1 and layer(s, "vela-polkit") is None,
+                           what="the dialog gone with its output")
+
+    def keyboard_after_the_dialog(self, name):
+        """The dialog comes back, is answered, and the panel gets the keyboard."""
+        self.resume()
+        self.vela.wait_for(dialog_shown, what="the dialog back")
+        self.prompt.send("done")
+        self.assertEqual(self.prompt.wait_exit(), 0)
+        self.vela.wait_for(lambda s: s["focusedLayer"] == name, what=f"the panel {name} with the keyboard")
+        self.assertEqual(self.keys(), [])
 
     def test_another_overlay_gets_no_keys(self):
         self.lose_the_dialog(spare=True)
@@ -579,33 +613,38 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
 
     def test_an_overlay_opened_meanwhile_gets_the_keyboard_afterwards(self):
         self.lose_the_dialog(spare=True)
-        panel = subprocess.Popen([tool("vela-panel"), "menu", "--overlay"], env=self.vela.client_env,
-                                 stderr=self.vela.log)
-        self.vela.clients.append(panel)
-        name = "vela-panel"
-        self.vela.wait_for(lambda s: layer(s, name), what="the overlay")
+        self.open_panel("overlay", "--overlay")
         self.assertIsNone(self.vela.state()["focusedLayer"])
-        self.resume()
-        self.vela.wait_for(dialog_shown, what="the dialog back")
-        self.prompt.send("done")
-        self.assertEqual(self.prompt.wait_exit(), 0)
-        self.vela.wait_for(lambda s: s["focusedLayer"] == name, what="the overlay with the keyboard")
-        self.assertEqual(self.keys(), [])
+        self.keyboard_after_the_dialog("overlay")
+
+    def test_an_overlay_gets_the_keyboard_if_the_dialog_does_not_return(self):
+        self.lose_the_dialog(spare=True)
+        self.open_panel("overlay", "--overlay")
+        self.assertIsNone(self.vela.state()["focusedLayer"])
+        self.vela.wait_for(lambda s: s["focusedLayer"] == "overlay", timeout=4, what="the overlay with the keyboard")
+        # The dialog still takes it when it is back, however late.
+        self.keyboard_after_the_dialog("overlay")
 
     def test_the_panel_before_the_dialog_gets_the_keyboard_back(self):
-        panel = subprocess.Popen([tool("vela-panel"), "menu"], env=self.vela.client_env, stderr=self.vela.log)
-        self.vela.clients.append(panel)
-        name = self.vela.wait_for(lambda s: s["focusedLayer"], what="the panel with the keyboard")["focusedLayer"]
-        self.vela.command("test-output add 1920x1080")
-        state = self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
-        second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
-        self.vela.input("move", second["x"] + 100, second["y"] + 100, "sleep", "80")
-        self.assertEqual(layer(self.prompt.show(), "vela-polkit")["output"], "HEADLESS-2")
-        self.vela.command("test-output remove HEADLESS-2")
-        self.vela.wait_for(lambda s: len(s["outputs"]) == 1 and dialog_shown(s), what="the dialog on the other output")
-        self.prompt.send("done")
-        self.assertEqual(self.prompt.wait_exit(), 0)
-        self.vela.wait_for(lambda s: s["focusedLayer"] == name, what="the panel with the keyboard again")
+        self.lose_the_dialog_over_a_panel()
+        self.keyboard_after_the_dialog("start")
+
+    def test_an_overlay_closed_meanwhile_leaves_the_keyboard_to_the_panel(self):
+        self.lose_the_dialog_over_a_panel()
+        self.renew()
+        overlay = self.open_panel("overlay", "--overlay")
+        self.assertIsNone(self.vela.state()["focusedLayer"])
+        self.close_panel(overlay, "overlay")
+        self.keyboard_after_the_dialog("start")
+
+    def test_the_panel_gets_the_keyboard_after_the_overlay(self):
+        self.lose_the_dialog_over_a_panel()
+        self.renew()
+        overlay = self.open_panel("overlay", "--overlay")
+        self.keyboard_after_the_dialog("overlay")
+        self.close_panel(overlay, "overlay")
+        self.vela.wait_for(lambda s: s["focusedLayer"] == "start", what="the panel with the keyboard again")
+        self.assertEqual(self.keys(), [])
 
     def test_a_stalled_compositor_still_hears_the_prompt(self):
         # A modeset can take longer than the limit: the prompt gets its turn.

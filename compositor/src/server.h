@@ -233,6 +233,9 @@ struct vela_server {
     // it returns to when the one above closes.
     struct vela_layer_surface *focused_layer;
     struct vela_layer_surface *previous_layer;
+    // An overlay that asked for the keyboard while nobody could have it
+    // (modal_hold): it gets it before previous_layer, which stays.
+    struct vela_layer_surface *deferred_layer;
     // The client whose modal dialog went with its output (focus.h,
     // vela_focus_modal_hold). NULL: none.
     struct wl_client *modal_hold;

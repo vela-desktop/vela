@@ -309,6 +309,7 @@ static bool init(struct vela_server *server)
     vela_background_effects_init(display, server->scene);
     vela_discovery_init(&server->discovery, display);
     vela_layers_init(server); // the shell pieces (layer.c)
+    vela_focus_modal_init(server);
     // Seat, cursor, mice, keyboards, gestures (input.c).
     server->input = vela_input_create(server);
 
