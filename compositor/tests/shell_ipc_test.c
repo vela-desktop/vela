@@ -65,9 +65,8 @@ static int listener(const struct sockaddr_un *addr)
     return fd;
 }
 
-static void expect_command(struct vela_server *server, int fd, const char *expected)
+static void expect_frame(int fd, const char *expected)
 {
-    CHECK(vela_shell_send(server, "volume up"));
     int peer = accept(fd, NULL, NULL);
     CHECK(peer >= 0);
     char buf[256];
@@ -81,6 +80,12 @@ static void expect_command(struct vela_server *server, int fd, const char *expec
     buf[used] = '\0';
     CHECK(strcmp(buf, expected) == 0);
     close(peer);
+}
+
+static void expect_command(struct vela_server *server, int fd, const char *expected)
+{
+    CHECK(vela_shell_send(server, "volume up"));
+    expect_frame(fd, expected);
 }
 
 int main(void)
@@ -104,6 +109,8 @@ int main(void)
     focused = &view;
     window_output = &second;
     expect_command(server, fd, "active-output DP-2\tvolume up\n");
+    CHECK(vela_shell_send_to(server, &first, "task-view"));
+    expect_frame(fd, "active-output DP-1\ttask-view\n");
     expect_command(server, fd, "active-output DP-2\tvolume up\n");
 
     // Failed delivery and a replacement listener on the same display.

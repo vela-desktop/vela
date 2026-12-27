@@ -42,6 +42,7 @@ struct vela_client_policy;
 struct vela_scene;
 struct vela_tree;
 struct vela_view;
+struct vela_wine_recovery;
 struct vela_vulkan;
 struct vela_workspaces;
 struct vela_x11_root;
@@ -56,6 +57,7 @@ struct wlr_xwayland;
 struct wlr_backend;
 struct wlr_cursor;
 struct wlr_output_layout;
+struct vela_test_input_devices;
 struct wlr_renderer;
 struct wlr_seat;
 struct wlr_layer_shell_v1;
@@ -94,6 +96,14 @@ enum vela_cursor_mode {
     VELA_CURSOR_PASSTHROUGH,
     VELA_CURSOR_MOVE,
     VELA_CURSOR_RESIZE,
+};
+
+// A panel may receive several releases before it can request a token.
+// Bound the history even with several touchscreens on the same seat.
+#define VELA_MAX_TOUCH_GRANTS 16
+struct vela_touch_grant {
+    uint32_t serial;
+    int64_t released_ns;
 };
 
 struct vela_server {
@@ -172,6 +182,11 @@ struct vela_server {
     // test-title-line-box (functional tests only): titles drawn as they were
     // before their ink was kept, the line box and a column (decoration.c).
     bool test_title_line_box;
+    // test-output add WxH NAME (functional tests only): the name the next
+    // headless output takes, before it is announced (docs/touch.md §10).
+    char test_output_name[64];
+    // test-touch and test-pen devices (test_input.h).
+    struct vela_test_input_devices *test_input;
     struct vela_icons *icons;
     struct wl_list snapshot_animations; // the snapshot animations (snapshot.h)
     // In vela_server_animate's ticks: the frames they ask for are the
@@ -199,6 +214,9 @@ struct vela_server {
     // when it ends (vela_now_ns).
     pid_t x11_grant_pid;
     int64_t x11_grant_until;
+    struct vela_touch_grant touch_grants[VELA_MAX_TOUCH_GRANTS];
+    int touch_grant_count;
+    struct wl_listener touch_grant_destroy;
     struct wlr_xwayland *xwayland; // NULL without Xwayland
     struct wl_listener xwayland_ready;
     struct wl_listener xwayland_new_surface;
@@ -210,6 +228,7 @@ struct vela_server {
     // the state an app sets before mapping (xwayland.c)
     uint32_t xwayland_state_atoms[4];
     struct wl_event_source *xwayland_property_timer; // non-blocking property reply polling
+    struct vela_wine_recovery *wine_recovery; // a foreground game withdrawn during fullscreen exit
     // Paces the X11 windows that no output paces, while they ask for frames
     // (xwayland.c); armed: a tick is due.
     struct wl_event_source *xwayland_hidden_timer;

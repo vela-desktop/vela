@@ -136,14 +136,14 @@ int NotificationServer::rowOf(uint id) const
 
 // ------------------------------------------------------------------ QML --
 
-void NotificationServer::invoke(uint id, const QString& action, QWindow* clicked)
+void NotificationServer::invoke(uint id, const QString& action, QWindow* clicked, int contactId)
 {
     if (const int row = rowOf(id); row >= 0) {
-        run(id, action, QString(m_items[size_t(row)].sender), clicked);
+        run(id, action, QString(m_items[size_t(row)].sender), clicked, contactId);
     }
 }
 
-void NotificationServer::run(uint id, const QString& action, const QString& sender, QWindow* clicked)
+void NotificationServer::run(uint id, const QString& action, const QString& sender, QWindow* clicked, int contactId)
 {
     if (sender.isEmpty() || !m_activator) {
         Q_EMIT ActionInvoked(id, action);
@@ -153,7 +153,7 @@ void NotificationServer::run(uint id, const QString& action, const QString& send
     // It leaves the screen now; the app hears of the action, then of the
     // closing, once it can raise its window.
     close(id, Reason::Dismissed, false);
-    m_activator(sender, clicked, [self = QPointer(this), id, action, sender](const QString& token) {
+    m_activator(sender, clicked, contactId, [self = QPointer(this), id, action, sender](const QString& token) {
         if (!self) {
             return;
         }
@@ -440,10 +440,10 @@ void NotificationServer::setAutomaticDoNotDisturb(bool on)
     Q_EMIT silencedChanged();
 }
 
-void NotificationServer::invokeFromHistory(uint id, const QString& action, QWindow* clicked)
+void NotificationServer::invokeFromHistory(uint id, const QString& action, QWindow* clicked, int contactId)
 {
     if (const int row = historyRow(id); row >= 0) {
-        run(id, action, QString(m_history.m_items[size_t(row)].sender), clicked);
+        run(id, action, QString(m_history.m_items[size_t(row)].sender), clicked, contactId);
     }
 }
 

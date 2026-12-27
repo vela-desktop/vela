@@ -135,7 +135,7 @@ void testDefaultLogin()
     check(near(at(image, 5, 5), behind), "the login screen is on the blurred wallpaper, dimmed");
     check(near(at(image, 400, 195), look.accent), "the avatar in the accent");
     check(near(at(image, 400, 449), look.accent), "the field's accent line along its bottom");
-    check(near(at(image, 530, 425), over(Qt::white, 36, behind), 3), "the field's translucent white");
+    check(near(at(image, 490, 425), over(Qt::white, 36, behind), 3), "the field's translucent white");
 }
 
 void testExpressiveLogin()
@@ -144,7 +144,7 @@ void testExpressiveLogin()
     const QImage image = paint(look, loginScene());
     const QColor behind = dimmed(wallpaperBlurred, 110);
     check(near(at(image, 400, 195), look.primaryContainer), "the avatar in primary container");
-    check(near(at(image, 530, 434), look.surfaceContainerHighest), "the field on surface container highest");
+    check(near(at(image, 490, 434), look.surfaceContainerHighest), "the field on surface container highest");
     check(near(at(image, 400, 456), look.surfaceContainerHighest), "48 tall, with no accent line");
     check(!anyPixel(image, QRect(250, 450, 300, 9), look.accent), "nowhere the default look's line");
     check(near(at(image, 251, 411), behind), "a full pill: its corners show the wallpaper");
@@ -168,8 +168,8 @@ void testPasswordDots()
     }
     check(near(at(image, 274 + 3.5 + 3 * 12, 434), look.surfaceContainerHighest), "three dots, not four");
     image = paint(look, loginScene(40));
-    check(near(at(image, 274 + 3.5 + 20 * 12, 434), look.onSurface), "as many dots as fit in the field");
-    check(near(at(image, 274 + 3.5 + 21 * 12, 434), look.surfaceContainerHighest), "and no more");
+    check(near(at(image, 274 + 3.5 + 18 * 12, 434), look.onSurface), "as many dots as fit in the field");
+    check(near(at(image, 274 + 3.5 + 19 * 12, 434), look.surfaceContainerHighest), "and no more");
     check(vela::lock::passwordCharacters("p\xc3\xa0ss") == 4, "a multibyte character is one dot");
 }
 
@@ -269,28 +269,32 @@ void testCapsLock()
 // ask for a password it can't take yet.
 void testRecoveryHasNoField()
 {
-    const auto accentLine = [](Mode mode) {
-        Scene scene = clockScene();
-        scene.mode = mode;
-        // The field's bottom line, at both ends, clear of any text.
-        const QImage image = paint(defaultLook(), scene);
-        const QRect rows(0, 300, 800, 200);
-        int most = 0;
-        for (int y = rows.top(); y <= rows.bottom(); ++y) {
-            int run = 0;
-            for (int x = 0; x < image.width(); ++x) {
-                const QColor c = image.pixelColor(x, y);
-                const QColor a = defaultLook().accent;
-                run +=
-                    std::abs(c.red() - a.red()) + std::abs(c.green() - a.green()) + std::abs(c.blue() - a.blue()) < 12;
+    for (const Look& look : { defaultLook(), expressiveLook() }) {
+        Scene scene = loginScene(5);
+        scene.mode = Mode::Recovery;
+        scene.loginProgress = 0;
+        scene.keyboardAvailable = true;
+        scene.mediaControls = true;
+        scene.capsLock = true;
+        scene.layout = QStringLiteral("US");
+        for (const QSize size : { QSize(800, 600), QSize(240, 160) }) {
+            check(fieldRect(size, look, scene).isEmpty() && keyboardButtonRect(size, look, scene).isEmpty()
+                    && submitRect(size, look, scene).isEmpty() && mediaRect(size, look, scene).isEmpty(),
+                "recovery has no input targets");
+            const auto g = loginGeometry(size, look, scene);
+            const QRect title(0, int(g.field.top()), size.width(), int(g.field.height()));
+            for (const QColor& background : { wallpaperBlurred, QColor(Qt::white) }) {
+                const QImage image = paint(look, scene, size, 120, background);
+                const QColor ink = background == Qt::white ? Qt::black : Qt::white;
+                check(anyPixel(image, title, ink, 60), "recovery title visible");
+                check(anyPixel(image, g.feedback.toAlignedRect(), ink, 60), "recovery explanation visible");
+                // Both the default field's accent line and the expressive
+                // pill would cover the wallpaper below the title.
+                check(near(at(image, g.field.center().x(), g.field.bottom() - 1), dimmed(background, 110)),
+                    "recovery replaces the password field");
             }
-            most = std::max(most, run);
         }
-        return most;
-    };
-    check(accentLine(Mode::Login) > 250, "the login has a field");
-    // Only the avatar's circle is left, narrower than the field.
-    check(accentLine(Mode::Recovery) < 200, "waiting for the system has none");
+    }
 }
 
 // The Caps Lock display (docs/keyboard.md §8.3): a pill at the bottom in
@@ -386,33 +390,38 @@ void testCapsDisplay()
 }
 
 // The clock: the default look's white, the expressive primary on a dark
-// wallpaper and white where nothing lighter reads.
+// wallpaper and dark ink where the wallpaper stays light.
 void testClock()
 {
-    const QRect timeBox(0, 72, 800, 200);
+    // With no installed fonts Qt uses square glyphs. The time then shrinks
+    // to fit, bringing the white date into a fixed-height sample of the time.
+    Scene timeOnly = clockScene();
+    timeOnly.dateFormat.clear();
+    const QRect timeBox(0, 0, 800, 600);
     const QColor behind = dimmed(wallpaper, 60);
     const Look plain = defaultLook();
-    QImage image = paint(plain, clockScene());
+    QImage image = paint(plain, timeOnly);
     check(near(at(image, 5, 5), behind), "the clock is on the wallpaper, dimmed less");
     check(anyPixel(image, timeBox, over(Qt::white, 240, behind), 1), "the default time in white");
 
     const Look look = expressiveLook();
-    image = paint(look, clockScene());
+    image = paint(look, timeOnly);
     const QColor expected = vela::lock::clockColor(look.primary, dimmed(wallpaperBlurred, 60));
     check(expected == look.primary, "on a dark wallpaper the clock is primary");
     check(anyPixel(image, timeBox, look.primary), "the expressive time in primary");
     check(!anyPixel(image, timeBox, over(Qt::white, 240, behind), 1), "not in the default white");
 
-    image = paint(look, clockScene(), { 800, 600 }, 120, QColor(235, 235, 235), QColor(235, 235, 235));
-    check(anyPixel(image, timeBox, Qt::white), "behind it a light wallpaper: white");
+    image = paint(look, timeOnly, { 800, 600 }, 120, QColor(235, 235, 235), QColor(235, 235, 235));
+    check(anyPixel(image, timeBox, Qt::black), "dark ink on a uniformly light wallpaper");
     check(!anyPixel(image, timeBox, look.primary), "no primary there");
 
     // The clock is over the sharp wallpaper: its color is read against that
     // one, a small bright detail included, not against the blurred one.
-    image = paint(look, clockScene(), { 800, 600 }, 120, wallpaperBlurred, wallpaper, QRect(399, 100, 3, 3));
+    image = paint(look, timeOnly, { 800, 600 }, 120, wallpaperBlurred, wallpaper, QRect(399, 100, 3, 3));
     check(!anyPixel(image, timeBox, look.primary), "a bright detail behind the time: no primary");
-    image = paint(look, clockScene(), { 800, 600 }, 120, QColor(235, 235, 235));
-    check(anyPixel(image, timeBox, look.primary), "a light blurred wallpaper, not shown behind the clock, changes nothing");
+    image = paint(look, timeOnly, { 800, 600 }, 120, QColor(235, 235, 235));
+    check(anyPixel(image, timeBox, look.primary),
+        "a light blurred wallpaper, not shown behind the clock, changes nothing");
 }
 
 // A narrow output: the time and the date below it shrink to 90% of its
@@ -424,12 +433,12 @@ void testNarrowOutput()
         scene.timeFormat = QStringLiteral("hh:mm AP");
         QImage image = paint(look, scene, { 300, 600 });
         const QColor behind = dimmed(wallpaper, 60);
-        // The time's box and the date's: 72 to 266 by default, to 316 expressive.
+        // Check the edges through both lines, regardless of the font's height.
         const auto fits = [&behind](const QImage& picture) {
-            for (int y = 72; y < 320; ++y) {
+            for (int y = 72; y < picture.height(); ++y) {
                 for (const int x : { 0, 1, 2 }) {
                     if (!near(picture.pixelColor(x, y), behind, 1)
-                            || !near(picture.pixelColor(picture.width() - 1 - x, y), behind, 1)) {
+                        || !near(picture.pixelColor(picture.width() - 1 - x, y), behind, 1)) {
                         return false;
                     }
                 }
@@ -443,8 +452,7 @@ void testNarrowOutput()
         check(fits(paint(look, scene, { 250, 600 })),
             look.expressive ? "the expressive date fits a narrower output" : "the date fits a narrower output");
         check(inside, look.expressive ? "the expressive time fits a narrow output" : "the time fits a narrow output");
-        check(anyPixel(image, QRect(15, 72, 270, 200), behind, 0)
-                && image.pixelColor(150, 5) == image.pixelColor(5, 5),
+        check(anyPixel(image, QRect(15, 72, 270, 200), behind, 0) && image.pixelColor(150, 5) == image.pixelColor(5, 5),
             "the rest of the narrow output is the wallpaper");
     }
 }
@@ -456,8 +464,207 @@ void testScale()
     const QImage image = paint(look, loginScene(), { 800, 600 }, 240);
     check(image.size() == QSize(1600, 1200), "the buffer in physical pixels");
     check(near(at(image, 400, 195, 2), look.primaryContainer), "the avatar at its logical place");
-    check(near(at(image, 530, 434, 2), look.surfaceContainerHighest), "the field at its logical place");
+    check(near(at(image, 490, 434, 2), look.surfaceContainerHighest), "the field at its logical place");
     check(near(at(image, 251, 411, 2), dimmed(wallpaperBlurred, 110)), "the pill's corner at its logical place");
+}
+
+void testLoginGeometry()
+{
+    for (const Look& look : { defaultLook(), expressiveLook() }) {
+        Scene scene = loginScene(100);
+        scene.keyboardAvailable = true;
+        scene.layout = QStringLiteral("US");
+        scene.capsLock = true;
+        scene.capsDisplay = 1;
+        scene.message = QStringLiteral("The password is incorrect. Try again.");
+        scene.displayName = QString(200, QLatin1Char('A'));
+        for (const QSize size : { QSize(1920, 1080), QSize(260, 440), QSize(640, 320), QSize(300, 240) }) {
+            scene.keyboardHeight = size.height() == 240 ? 90 : 0;
+            const auto g = loginGeometry(size, look, scene);
+            const QRectF room(0, 0, size.width(), size.height() - scene.keyboardHeight);
+            if (size.width() == 1920) {
+                check(
+                    g.avatar == QRectF(885, 324, 150, 150) && g.field.top() == 554, "desktop login keeps its position");
+            }
+            const QRectF submit = submitRect(size, look, scene);
+            const QRectF toggle = keyboardButtonRect(size, look, scene);
+            const QRectF text = fieldRect(size, look, scene);
+            check(room.contains(submit) && room.contains(toggle) && room.contains(text), "controls fit above keyboard");
+            check(
+                !submit.intersects(toggle) && !submit.intersects(text) && !toggle.intersects(text), "distinct targets");
+            check(room.contains(g.feedback) && g.feedback.top() > g.field.bottom(), "feedback fits below field");
+            check(!g.avatar.intersects(loginDamage(size, look, scene)), "typing leaves the portrait alone");
+            const QImage image = paint(look, scene, size);
+            const QColor ink = look.expressive ? look.onSurface : QColor(Qt::white);
+            check(anyPixel(image, submit.toAlignedRect(), ink, 30) && anyPixel(image, toggle.toAlignedRect(), ink, 30),
+                "submit arrow and keyboard icon inside their targets");
+            check(anyPixel(image, g.feedback.toAlignedRect(), QColor(0xfc, 0xe1, 0x00), 50), "Caps warning fits");
+            check(anyPixel(image, g.feedback.toAlignedRect(), Qt::white, 60), "error visible with Caps warning");
+            const QRectF below(0, g.feedback.bottom(), size.width(), room.bottom() - g.feedback.bottom());
+            check(anyPixel(image, below.toAlignedRect(), ink, 40), "Caps pill clear of the warning");
+            if (scene.keyboardHeight > 0) {
+                const QRect reserved(0, int(room.bottom()), size.width(), int(scene.keyboardHeight));
+                check(!anyPixel(image, reserved, ink, 60), "no login text or buttons inside the keyboard");
+            }
+        }
+        scene.mode = Mode::Checking;
+        check(submitRect({ 800, 600 }, look, scene).isEmpty() && keyboardButtonRect({ 800, 600 }, look, scene).isEmpty()
+                && fieldRect({ 800, 600 }, look, scene).isEmpty(),
+            "checking cannot be clicked");
+    }
+}
+
+void testDamage()
+{
+    const QSize size(727, 523);
+    for (const Look& look : { defaultLook(), expressiveLook() }) {
+        for (const uint32_t scale : { 120u, 150u, 180u }) {
+            Scene scene = loginScene();
+            // Avoid differences between cold and cached font rasterization
+            // of the initial in the unchanged part of a fractional frame.
+            scene.avatar = QImage(12, 12, QImage::Format_RGB32);
+            scene.avatar.fill(Qt::cyan);
+            scene.layout = QStringLiteral("English (US)");
+            scene.message = QStringLiteral("The password is incorrect. Try again.");
+            scene.capsLock = true;
+            scene.capsDisplay = 1;
+            scene.keyboardAvailable = true;
+            QImage frame = paint(look, scene, size, scale);
+            QImage background(frame.size(), QImage::Format_RGB32);
+            background.fill(wallpaperBlurred);
+            scene.passwordEmpty = false;
+            scene.passwordChars = 80;
+            scene.passwordSelected = true;
+            scene.message.clear();
+            scene.layout = QStringLiteral("IT");
+            vela::lock::paint(frame, {}, background, size, scale, look, scene, loginDamage(size, look, scene));
+            check(frame == paint(look, scene, size, scale),
+                "clipped password edit equals a fresh frame at " + std::to_string(scale));
+        }
+    }
+}
+
+void testControlsAndAvatar()
+{
+    const Look look = defaultLook();
+    Scene scene = loginScene();
+    scene.avatar = QImage(200, 80, QImage::Format_RGB32);
+    scene.avatar.fill(Qt::red);
+    QPainter painter(&scene.avatar);
+    painter.fillRect(QRect(60, 0, 80, 80), Qt::cyan);
+    painter.end();
+    QImage image = paint(look, scene);
+    check(near(at(image, 400, 255), Qt::cyan) && near(at(image, 337, 255), Qt::cyan), "portrait center crop");
+    check(near(at(image, 330, 185), dimmed(wallpaperBlurred, 110)), "round portrait");
+    scene.layout = QStringLiteral("IT");
+    const QRect field = fieldRect({ 800, 600 }, look, scene).toAlignedRect();
+    check(image.copy(field) != paint(look, scene).copy(field), "keyboard layout in the field");
+    scene = clockScene();
+    const QSize size(800, 600);
+    check(mediaRect(size, look, scene).isEmpty(), "no media targets by default");
+    scene.mediaControls = true;
+    const QRectF media = mediaRect(size, look, scene);
+    image = paint(look, scene);
+    for (int i = 0; i < 3; ++i) {
+        const double segment = media.width() / 3;
+        const QRectF box(media.left() + i * segment, media.top(), segment, media.height());
+        check(anyPixel(image, box.toAlignedRect(), Qt::white, 40), "one icon per media button");
+    }
+    scene.battery = QStringLiteral("42%  1:55");
+    const QRect battery(600, 0, 200, 60);
+    check(image.copy(battery) != paint(look, scene).copy(battery), "battery in the top right");
+    image = paint(look, scene);
+    scene.charging = true;
+    check(image.copy(battery) != paint(look, scene).copy(battery), "charging changes the icon");
+    scene.mode = Mode::Login;
+    check(mediaRect(size, look, scene).isEmpty(), "media targets only on the clock");
+}
+
+void testTransition()
+{
+    const Look look = defaultLook();
+    Scene scene = loginScene();
+    scene.loginProgress = 0;
+    check(paint(look, scene) == paint(look, clockScene()), "transition starts at the clock");
+    scene.loginProgress = 0.5;
+    const QColor mixed = dimmed(over(wallpaperBlurred, 128, wallpaper), 85);
+    check(near(at(paint(look, scene), 5, 5), mixed), "transition blends the two cached wallpapers");
+    scene.mode = Mode::Checking;
+    QImage frame(800, 600, QImage::Format_RGB32);
+    frame.fill(Qt::red);
+    vela::lock::paint(frame, {}, {}, frame.size(), 120, look, scene);
+    check(near(at(frame, 5, 5), dimmed(QColor(6, 24, 45), 110)), "opaque fallback while artwork loads");
+    QImage sharp(frame.size(), QImage::Format_RGB32);
+    sharp.fill(wallpaper);
+    vela::lock::paint(frame, sharp, {}, frame.size(), 120, look, scene);
+    check(near(at(frame, 5, 5), dimmed(wallpaper, 110)), "sharp fallback before the blur is ready");
+}
+
+void testBrightClock()
+{
+    for (const Look& look : { defaultLook(), expressiveLook() }) {
+        for (const uint32_t scale : { 120u, 150u, 180u }) {
+            const QImage image = paint(look, clockScene(), { 800, 600 }, scale, wallpaperBlurred, Qt::white);
+            check(near(at(image, 5, 5), dimmed(Qt::white, 60)), "no extra dimming away from clock");
+            // Locate the date by comparing with a clock containing only the
+            // time. Both line heights depend on the platform font metrics.
+            Scene timeOnly = clockScene();
+            timeOnly.dateFormat.clear();
+            const QImage digits = paint(look, timeOnly, { 800, 600 }, scale, wallpaperBlurred, Qt::white);
+            const int background = qRed(image.pixel(5, 5));
+            int timeInk = background;
+            int dateInk = background;
+            int lastTimeRow = -1;
+            int firstDateRow = image.height();
+            for (int y = 0; y < image.height(); ++y) {
+                for (int x = 0; x < image.width(); ++x) {
+                    const int time = qRed(digits.pixel(x, y));
+                    const int full = qRed(image.pixel(x, y));
+                    if (time != background) {
+                        timeInk = std::min(timeInk, time);
+                        lastTimeRow = y;
+                    }
+                    if (time != full) {
+                        dateInk = std::min(dateInk, full);
+                        firstDateRow = std::min(firstDateRow, y);
+                    }
+                }
+            }
+            for (int ink : { timeInk, dateInk }) {
+                check(ink < 15 && background == 195
+                        && vela::lock::contrast(QColor(background, background, background), QColor(ink, ink, ink))
+                            >= 4.5,
+                    "time and date readable on white");
+            }
+            check(lastTimeRow >= 0 && firstDateRow > lastTimeRow && firstDateRow < image.height(),
+                "date is visible below the time");
+            if (firstDateRow < 2 || firstDateRow >= image.height()) {
+                continue;
+            }
+            const int width = int(30 * scale / 120);
+            const QRect stripe((image.width() - width) / 2, firstDateRow - 2, width,
+                std::min(width, image.height() - firstDateRow + 2));
+            const QImage mixed = paint(look, clockScene(), { 800, 600 }, scale, wallpaperBlurred, wallpaper, stripe);
+            const QColor shade = mixed.pixelColor(stripe.center().x(), firstDateRow - 1);
+            check(vela::lock::contrast(Qt::white, shade) >= 4.5, "bright stripe under the date is locally darkened");
+        }
+    }
+}
+
+void testBrightLogin()
+{
+    Scene scene = loginScene();
+    scene.message = QStringLiteral("The password is incorrect. Try again.");
+    scene.capsLock = true;
+    const Look look = defaultLook();
+    const QImage image = paint(look, scene, { 800, 600 }, 120, Qt::white);
+    const auto g = loginGeometry({ 800, 600 }, look, scene);
+    for (const QRectF& box : { g.name, fieldRect({ 800, 600 }, look, scene), g.feedback }) {
+        check(anyPixel(image, box.toAlignedRect(), Qt::black, 16), "dark login ink on a bright wallpaper");
+    }
+    check(
+        vela::lock::contrast(at(image, 5, 5), Qt::black) >= 4.5, "login ink contrasts against white dimmed for login");
+    check(near(at(paint(look, loginScene(1), { 800, 600 }, 120, Qt::white), 267, 430), Qt::black), "dark dot on white");
 }
 
 } // namespace
@@ -477,6 +684,12 @@ int main(int argc, char** argv)
     testClock();
     testNarrowOutput();
     testScale();
+    testLoginGeometry();
+    testDamage();
+    testControlsAndAvatar();
+    testTransition();
+    testBrightClock();
+    testBrightLogin();
     if (failures == 0) {
         std::cout << "lock drawing: all tests passed\n";
     }

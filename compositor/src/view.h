@@ -93,6 +93,7 @@ struct vela_view {
     bool sticky;
     uint64_t map_serial; // opening order, for the taskbar
     struct wlr_fbox restore; // position and size before maximizing or snapping
+    int restore_bar; // title height included in the saved X11 frame
     int restore_area_width, restore_area_height; // usable size when the free frame was saved
     uint32_t size_serial; // most recent XDG size request
     bool size_pending;
@@ -159,6 +160,10 @@ struct vela_view {
     bool x11_wine_style_dirty;
     // Only a fullscreen exit initiated by a Wine style change arms re-entry.
     bool x11_wine_restore_fullscreen;
+    int64_t x11_wine_exit_ns; // recent exit from a visible fullscreen popup, before withdrawal
+    bool x11_no_title;
+    int64_t x11_wine_title_ns; // Proton requested a title but kept the old popup style
+    uint64_t x11_remap_workspace; // an X11 map sent by Vela, even if its focus grant expires
     // The _NET_WM_STATE the app set before mapping, read at its MapRequest.
     unsigned int x11_initial_state_cookie;
     bool x11_initial_state_pending;
@@ -233,6 +238,8 @@ struct wlr_fbox vela_view_exact_frame(struct vela_view *view);
 struct wlr_box vela_round_frame(struct wlr_fbox frame);
 struct wlr_fbox vela_view_fit_frame(
     const struct vela_view *view, const struct vela_output *output, struct wlr_fbox frame);
+// Keep a grab area on screen after a move, restore or layout change.
+void vela_view_ensure_reachable(struct vela_view *view);
 // The output under the window's center, or the cursor's.
 struct vela_output *vela_view_output(struct vela_view *view);
 void vela_view_update_taskbar_output(struct vela_view *view);
@@ -340,6 +347,7 @@ void vela_view_sync_x11(struct vela_view *view);
 void vela_views_usable_changed(struct vela_server *server, struct vela_output *output);
 // A visible fullscreen app on that output (VRR "games").
 bool vela_views_fullscreen_on(struct vela_server *server, struct vela_output *output);
+struct vela_view *vela_views_front_fullscreen(struct vela_server *server, struct vela_output *output);
 // Outputs plugged and unplugged: the windows of an output that goes away move
 // to another, and come back when it does. "later": after everything has
 // settled (an output that goes away leaves the layout before being destroyed),
@@ -353,7 +361,8 @@ void vela_view_rescue(struct vela_view *view, const char *from, int old_x, int o
 
 // The common life cycle: map, unmap, commit (view.c).
 void vela_view_init(struct vela_view *view, struct vela_server *server);
-void vela_view_mapped(struct vela_view *view);
+// A nonzero desktop identity restores in the background without taking focus.
+void vela_view_mapped(struct vela_view *view, uint64_t background_workspace);
 void vela_view_unmapped(struct vela_view *view);
 void vela_view_committed(struct vela_view *view);
 void vela_view_destroy(struct vela_view *view);

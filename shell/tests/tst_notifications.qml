@@ -186,6 +186,50 @@ Item {
             compare(invoked.count, 2, "Close invokes nothing")
         }
 
+        function test_right_click_over_a_button_only_dismisses() {
+            const t = toast()
+            const invoked = createTemporaryObject(spy, root, { target: t, signalName: "invoked" })
+            const dismissed = createTemporaryObject(spy, root, { target: t, signalName: "dismissed" })
+            tryCompare(t, "opacity", 1, 5000)
+            const reply = findButton(t, "Reply")
+            mouseClick(reply, reply.width / 2, reply.height / 2, Qt.RightButton)
+            compare(dismissed.count, 1)
+            compare(invoked.count, 0)
+        }
+
+        function test_toast_swipe() {
+            const t = toast()
+            const invoked = createTemporaryObject(spy, root, { target: t, signalName: "invoked" })
+            const dismissed = createTemporaryObject(spy, root, { target: t, signalName: "dismissed" })
+            tryCompare(t.transform[0], "x", 0, 5000)
+            const finger = touchEvent(root)
+            for (const distance of [50, -45, 170]) {
+                finger.press(0, root, 120, 45).commit()
+                for (const step of [0.25, 0.6, 1])
+                    finger.move(0, root, 120 + step * distance, 45).commit()
+                compare(dismissed.count, 0)
+                finger.release(0, root, 120 + distance, 45).commit()
+                compare(invoked.count, 0)
+                if (distance < 100)
+                    tryCompare(t.transform[0], "x", 0, 5000)
+            }
+            compare(dismissed.count, 1)
+        }
+
+        function test_touch_on_an_invisible_close_button_opens_the_notification() {
+            const t = toast()
+            const invoked = createTemporaryObject(spy, root, { target: t, signalName: "invoked" })
+            const dismissed = createTemporaryObject(spy, root, { target: t, signalName: "dismissed" })
+            tryCompare(t.transform[0], "x", 0, 5000)
+            const close = findButton(t, "", "Close")
+            compare(close.opacity, 0)
+            const finger = touchEvent(t)
+            finger.press(0, close, 12, 12).commit()
+            finger.release(0, close, 12, 12).commit()
+            compare(invoked.count, 1)
+            compare(dismissed.count, 0)
+        }
+
         function test_toast_texts() {
             const t = toast({ body: "" })
             const texts = textsOf(t)
@@ -241,6 +285,39 @@ Item {
             mouseClick(close)
             compare(listDismissed.count, 2)
             compare(listDismissed.signalArguments[1][0], 3)
+        }
+
+        function test_hold_a_card_without_an_action() {
+            const card = Data.cards(list)[2]
+            const f = touchEvent(card)
+            f.press(0, card, 100, 12).commit()
+            wait(600)
+            compare(listDismissed.count, 0)
+            f.release(0, card, 100, 12).commit()
+            compare(listDismissed.count, 1)
+            compare(listDismissed.signalArguments[0][0], 2)
+            compare(listInvoked.count, 0)
+        }
+
+        function test_flick_history() {
+            list.height = 210
+            try {
+                waitForRendering(list)
+                const f = touchEvent(list)
+                f.press(0, list, 110, 150).commit()
+                for (const y of [134, 116, 94, 70, 45]) {
+                    wait(18)
+                    f.move(0, list, 110, y).commit()
+                }
+                f.release(0, list, 110, 40).commit()
+                tryVerify(() => list.contentY > list.originY + 45)
+                compare(listDismissed.count, 0)
+                compare(listInvoked.count, 0)
+            } finally {
+                list.cancelFlick()
+                list.height = 700
+                list.positionViewAtBeginning()
+            }
         }
 
         function test_card_texts_and_accessibility() {

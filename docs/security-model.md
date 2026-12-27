@@ -55,8 +55,9 @@ size limit: it comes from the icon theme the user chose, not from a client.
   process inside a Flatpak or Snap sandbox, is refused;
 - at most 32 connections are open at once, with capacity reserved for the
   supervised shell to establish its power channel;
-- `test-output`, `test-power`, `test-shell` and `test-title-line-box` exist
-  only for the functional tests: they are refused unless the compositor runs on the headless backend,
+- `test-output`, `test-power`, `test-shell`, `test-title-line-box`,
+  `test-touch` and `test-pen` exist only for the functional tests.
+  They are refused unless the compositor runs on the headless backend,
   outside a real session, with `VELA_TEST_COMMANDS=1`
   ([testing](testing.md)).
 

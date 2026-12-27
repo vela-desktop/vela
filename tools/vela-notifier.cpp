@@ -6,6 +6,9 @@
 // the line being its summary. Like Chromium, Electron and libnotify's apps,
 // it raises its window when the action comes, with the activation token that
 // came just before, if one did. QT_QPA_PLATFORM chooses Wayland or X11.
+// --button adds a second action, --brief requests a short timeout and
+// --ignore records the action without asking for activation.
+// --without-token asks for activation but ignores the received token.
 //
 // It prints "window <X11 id, or 0>", then "notified <id>", "token <id>",
 // "action <id> <key>" and "closed <id> <reason>" as they happen.
@@ -43,8 +46,13 @@ public:
     void notify(const QString &summary)
     {
         QDBusMessage call = QDBusMessage::createMethodCall(service, path, service, QStringLiteral("Notify"));
-        call << QStringLiteral("vela-notifier") << 0u << QString() << summary << QStringLiteral("Body")
-             << QStringList { QStringLiteral("default"), QStringLiteral("Open") } << QVariantMap() << 120000;
+        QStringList actions { QStringLiteral("default"), QStringLiteral("Open") };
+        if (QCoreApplication::arguments().contains(QStringLiteral("--button"))) {
+            actions << QStringLiteral("reply") << QStringLiteral("Reply");
+        }
+        const int timeout = QCoreApplication::arguments().contains(QStringLiteral("--brief")) ? 1200 : 120000;
+        call << QStringLiteral("vela-notifier") << 0u << QString() << summary << QStringLiteral("Body") << actions
+             << QVariantMap() << timeout;
         const QDBusMessage reply = QDBusConnection::sessionBus().call(call);
         std::printf("notified %u\n", reply.arguments().value(0).toUInt());
     }
@@ -53,12 +61,16 @@ public slots:
     void token(uint id, const QString &value)
     {
         std::printf("token %u\n", id);
-        qputenv("XDG_ACTIVATION_TOKEN", value.toUtf8()); // requestActivate() uses it
+        if (!QCoreApplication::arguments().contains(QStringLiteral("--without-token"))) {
+            qputenv("XDG_ACTIVATION_TOKEN", value.toUtf8()); // requestActivate() uses it
+        }
     }
     void action(uint id, const QString &key)
     {
         std::printf("action %u %s\n", id, qPrintable(key));
-        requestActivate();
+        if (!QCoreApplication::arguments().contains(QStringLiteral("--ignore"))) {
+            requestActivate();
+        }
     }
     void closed(uint id, uint reason) { std::printf("closed %u %u\n", id, reason); }
 

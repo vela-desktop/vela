@@ -1857,6 +1857,38 @@
         <source>suspend sleep standby idle timeout battery laptop</source>
         <translation>sospendi sospensione standby inattività batteria portatile</translation>
     </message>
+    <message>
+        <source>Lock screen</source>
+        <translation>Schermata di blocco</translation>
+    </message>
+    <message>
+        <source>lock screen background picture wallpaper media controls playback music</source>
+        <translation>blocco schermo sfondo immagine foto controlli multimediali riproduzione musica</translation>
+    </message>
+    <message>
+        <source>Touchscreen</source>
+        <translation>Touchscreen</translation>
+    </message>
+    <message>
+        <source>Touch</source>
+        <translation>Tocco</translation>
+    </message>
+    <message>
+        <source>touch screen pen display monitor input</source>
+        <translation>tocco schermo tattile penna monitor input</translation>
+    </message>
+    <message>
+        <source>Touchscreen gestures</source>
+        <translation>Gesti sul touchscreen</translation>
+    </message>
+    <message>
+        <source>swipe edges fullscreen three fingers four fingers</source>
+        <translation>scorrimento bordi schermo intero tre dita quattro dita</translation>
+    </message>
+    <message>
+        <source>touchscreen press and hold double tap time tolerance indicator</source>
+        <translation>touchscreen pressione prolungata tieni premuto doppio tocco durata tolleranza indicatore</translation>
+    </message>
 </context>
 <context>
     <name>Shell</name>

@@ -13,6 +13,7 @@
 #include <QGuiApplication>
 #include <QLocalSocket>
 #include <QTimer>
+#include <QTouchEvent>
 #include <QWindow>
 #include <QtDebug>
 #include <QtGui/qguiapplication_platform.h>
@@ -45,7 +46,7 @@ public:
         }
     }
 
-    void requestToken(QWindow* clicked)
+    void requestToken(QWindow* clicked, uint touchSerial)
     {
         auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
         if (!wayland || !wayland->lastInputSeat() || !clicked || !m_activation->isActive()) {
@@ -53,8 +54,17 @@ public:
             return;
         }
         // The click's, now: another may come before the surface does.
-        const uint serial = wayland->lastInputSerial();
         wl_seat* seat = wayland->lastInputSeat();
+        if (touchSerial) {
+            // A native touch on a popup leaves both pointer and keyboard
+            // where they are. Ask with the touch serial alone: wlroots
+            // rejects a source surface that has neither kind of focus.
+            init(m_activation->get_activation_token());
+            set_serial(touchSerial, seat);
+            commit();
+            return;
+        }
+        const uint serial = wayland->lastInputSerial();
         SurfaceWatch* watch = SurfaceWatch::get(clicked);
         if (wl_surface* surface = watch->surface()) {
             // Queue the token synchronously while the pointer is still on the
@@ -170,11 +180,74 @@ NotificationActivation::~NotificationActivation()
     }
 }
 
+void NotificationActivation::watch(QWindow* window, bool popups)
+{
+    if (popups) {
+        m_popups = window;
+    } else {
+        m_center = window;
+    }
+    window->installEventFilter(this);
+}
+
+// lastInputSerial() already names the last press in the batch when
+// Qt dispatches the first. Keep the actual serial for each contact.
+void NotificationActivation::touchDown(wl_surface* surface, int id, uint serial)
+{
+    if (surface && m_popups && SurfaceWatch::get(m_popups)->surface() == surface) {
+        m_popupInput.pending.insert(id, serial);
+    } else if (surface && m_center && SurfaceWatch::get(m_center)->surface() == surface) {
+        m_centerInput.pending.insert(id, serial);
+    }
+}
+
+// Observe the window before Quick turns a touch into a click, including
+// clicks on action buttons, whose clicked() carries no device.
+bool NotificationActivation::eventFilter(QObject* window, QEvent* event)
+{
+    Input& input = window == m_popups ? m_popupInput : m_centerInput;
+    switch (event->type()) {
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+    case QEvent::TouchEnd: {
+        // Several fingers may lift in this event. Quick tells us which
+        // one triggered the button when it invokes the action.
+        const auto* touch = static_cast<QTouchEvent*>(event);
+        input.released.clear();
+        for (const auto& point : touch->points()) {
+            if (point.state() == QEventPoint::State::Pressed) {
+                input.contacts.insert(point.id(), input.pending.take(point.id()));
+            } else if (point.state() == QEventPoint::State::Released) {
+                input.released.insert(point.id(), input.contacts.take(point.id()));
+            }
+        }
+        break;
+    }
+    case QEvent::TouchCancel:
+        // The Wayland listener may already have the next sequence.
+        // Cancel only the contacts that Qt has started delivering.
+        input.contacts.clear();
+        input.released.clear();
+        break;
+    case QEvent::Hide: input = {}; break;
+    default: break;
+    }
+    // TouchEnd is the last contact on this window, even over different
+    // buttons. A PointHandler on the stack would only follow the first.
+    if (window == m_popups
+        && (event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchEnd
+            || event->type() == QEvent::TouchCancel || event->type() == QEvent::Hide)) {
+        window->setProperty("touching", event->type() == QEvent::TouchBegin);
+    }
+    return false;
+}
+
 void NotificationActivation::prepare(
-    const QString& sender, QWindow* clicked, std::function<void(const QString& token)> done)
+    const QString& sender, QWindow* clicked, int contactId, std::function<void(const QString& token)> done)
 {
     auto* click = new Click(this, std::move(done));
-    click->requestToken(clicked);
+    Input& input = clicked == m_popups ? m_popupInput : m_centerInput;
+    click->requestToken(clicked, input.released.take(contactId));
     click->requestX11(sender);
 }
 

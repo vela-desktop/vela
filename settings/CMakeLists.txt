@@ -97,6 +97,10 @@ set(SETTINGS_QML_FILES
     qml/BrightnessCard.qml
     qml/CardGroup.qml
     qml/LinkCard.qml
+    qml/TouchChoice.qml
+    qml/TouchLink.qml
+    qml/TouchOptions.qml
+    qml/TouchOutputChoice.qml
     qml/Choice.qml
     qml/RadioButton.qml
     qml/LevelBar.qml
@@ -139,6 +143,7 @@ set(SETTINGS_QML_FILES
     qml/pages/NetworkPage.qml
     qml/pages/PersonalizationPage.qml
     qml/pages/BackgroundPage.qml
+    qml/pages/LockScreenPage.qml
     qml/pages/ColorsPage.qml
     qml/pages/ContextMenuPage.qml
     qml/pages/ThemesPage.qml
@@ -159,6 +164,8 @@ set(SETTINGS_QML_FILES
     qml/pages/AccessibilityPage.qml
     qml/pages/MousePage.qml
     qml/pages/TouchpadPage.qml
+    qml/pages/TouchPage.qml
+    qml/pages/TouchscreenPage.qml
     qml/pages/ClipboardPage.qml)
 
 foreach(file IN LISTS SETTINGS_QML_FILES)
@@ -186,6 +193,7 @@ target_link_libraries(vela-settings PRIVATE
     vela-system-status vela-brightness-model vela-keyboard-options vela-tray-icons
     vela-alloc
     vela-settings-catalog # Settings' pages (common/src/settingscatalog.h)
+    vela-touchscreen
     vela-shortcuts # the matcher and Vela's shortcut table (common/shortcuts)
     vela-terminal-lookup # Default apps > Terminal (common/terminal)
     PkgConfig::DISPLAYS_WAYLAND
@@ -312,11 +320,12 @@ if(VELA_BUILD_TOOLS)
         vela_add_qt_test(NAME settings-trayicons COMMAND vela-trayicons-test REQUIRE_PRIVATE_DBUS TIMEOUT 30)
 
         # Startup-sensitive backends: async D-Bus, deferred GPU probe and lazy loading.
-        qt_add_executable(vela-startup-backends-test tests/startup_backends_test.cpp src/systeminfo.h
+        qt_add_executable(vela-startup-backends-test tests/startup_backends_test.cpp src/systeminfo.h src/settingspages.h
             ${SHELL_SRC}/desktopexec.h)
         target_include_directories(vela-startup-backends-test PRIVATE src ${SHELL_SRC})
         target_compile_options(vela-startup-backends-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-startup-backends-test PRIVATE vela-startup-backends vela-apps vela-tray-icons Qt6::Qml Qt6::Test)
+        target_link_libraries(vela-startup-backends-test PRIVATE vela-startup-backends vela-apps vela-tray-icons
+            vela-settings-catalog Qt6::Qml Qt6::Test)
         vela_add_qt_test(NAME settings-startup-backends COMMAND vela-startup-backends-test
             REQUIRE_PRIVATE_DBUS TIMEOUT 30)
     endif()
