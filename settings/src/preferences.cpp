@@ -73,6 +73,81 @@ QSettings shellSettings()
     return QSettings(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
 }
 
+// QSettings caches by size and modification time. Parse a private copy
+// of the bytes under the writer lock for both ends of a delayed edit.
+// The same copy keeps a failed save out of the shared QSettings cache.
+struct ShellSnapshot {
+    explicit ShellSnapshot(const QString& path)
+        : source(path)
+        , lock(path + QStringLiteral(".lock"))
+    {
+    }
+
+    bool open()
+    {
+        // Never wait on a busy writer on the GUI thread.
+        if (!QDir().mkpath(QFileInfo(source).absolutePath()) || !lock.tryLock()) {
+            return false;
+        }
+        QByteArray original;
+        if (source.exists()) {
+            if (!source.open(QIODevice::ReadOnly)) {
+                return false;
+            }
+            original = source.readAll();
+            if (source.error() != QFileDevice::NoError) {
+                return false;
+            }
+            source.close();
+        }
+        originalSize = original.size();
+        if (!temporary.open() || temporary.write(original) != originalSize || !temporary.flush()) {
+            return false;
+        }
+        temporary.close();
+        return true;
+    }
+
+    QFile source;
+    QLockFile lock;
+    QTemporaryFile temporary { QDir::tempPath() + QStringLiteral("/vela-settings-XXXXXX.ini") };
+    qsizetype originalSize = 0;
+};
+
+// An invalid QVariant means the override is absent. An empty optional
+// means that we could not establish a safe baseline for the edit.
+std::optional<QVariant> savedLockWallpaper()
+{
+    ShellSnapshot snapshot(shellSettings().fileName());
+    if (!snapshot.open()) {
+        return std::nullopt;
+    }
+    QSettings staged(snapshot.temporary.fileName(), QSettings::IniFormat);
+    const auto value = staged.value(QStringLiteral("lock/wallpaper"));
+    if (staged.status() != QSettings::NoError) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+// An explicit empty override follows the desktop. When the override was
+// removed, read QSettings' fallback layers without consulting the stale
+// application file again.
+QString effectiveLockWallpaper(const QVariant& value)
+{
+    if (value.isValid()) {
+        return value.toString();
+    }
+    const auto key = QStringLiteral("lock/wallpaper");
+    QSettings organization(QSettings::UserScope, QStringLiteral("Vela"));
+    organization.setFallbacksEnabled(false);
+    if (organization.contains(key)) {
+        return organization.value(key).toString();
+    }
+    QSettings system(QSettings::SystemScope, QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+    return system.value(key).toString();
+}
+
 QString compositorConfigPath()
 {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/vela/vela.conf");
@@ -465,7 +540,13 @@ void Preferences::loadShell(const QSettings& settings)
         emit wallpaperChanged();
     }
 
-    const QString lockWallpaper = settings.value(QStringLiteral("lock/wallpaper")).toString();
+    QString lockWallpaper = settings.value(QStringLiteral("lock/wallpaper")).toString();
+    if (m_lockWallpaperRequest && lockWallpaper != m_lockWallpaper) {
+        // A refocus must not cancel the request or roll back a result
+        // observed under the lock based on stale cached data.
+        const auto saved = savedLockWallpaper();
+        lockWallpaper = saved ? effectiveLockWallpaper(*saved) : m_lockWallpaper;
+    }
     const bool media = vela::lock::mediaControlsEnabled(settings);
     if (lockWallpaper != m_lockWallpaper || media != m_lockMediaControls) {
         if (lockWallpaper != m_lockWallpaper) {
@@ -854,38 +935,12 @@ bool Preferences::saveShell(
     if (current.status() != QSettings::NoError) {
         return failed();
     }
-    if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
+    ShellSnapshot snapshot(path);
+    if (!snapshot.open()) {
         return failed();
     }
-    // Cooperate with other QSettings writers while reading and replacing
-    // this file. Do not wait on a busy writer on the GUI thread.
-    QLockFile lock(path + QStringLiteral(".lock"));
-    if (!lock.tryLock()) {
-        return failed();
-    }
-    QByteArray original;
-    QFile source(path);
-    if (source.exists()) {
-        if (!source.open(QIODevice::ReadOnly)) {
-            return failed();
-        }
-        original = source.readAll();
-        if (source.error() != QFileDevice::NoError) {
-            return failed();
-        }
-        source.close();
-    }
-
-    // QSettings cannot discard pending writes. Serialize into a unique
-    // temporary file instead, so a failed write has no pending mutations in
-    // the shared cache for vela-shell.conf, even after the path is repaired.
-    QTemporaryFile temporary(QDir::tempPath() + QStringLiteral("/vela-settings-XXXXXX.ini"));
-    if (!temporary.open() || temporary.write(original) != original.size() || !temporary.flush()) {
-        return failed();
-    }
-    temporary.close();
     {
-        QSettings staged(temporary.fileName(), QSettings::IniFormat);
+        QSettings staged(snapshot.temporary.fileName(), QSettings::IniFormat);
         (void)staged.allKeys(); // reject malformed input before changing it
         if (staged.status() != QSettings::NoError) {
             return failed();
@@ -899,7 +954,7 @@ bool Preferences::saveShell(
             return failed();
         }
     }
-    QFile serialized(temporary.fileName());
+    QFile serialized(snapshot.temporary.fileName());
     if (!serialized.open(QIODevice::ReadOnly)) {
         return failed();
     }
@@ -909,7 +964,7 @@ bool Preferences::saveShell(
     }
     // QSettings caches by size and timestamp. Ensure equal-size changes
     // made within one timestamp tick are still seen by existing readers.
-    if (data.size() == original.size()) {
+    if (data.size() == snapshot.originalSize) {
         data.append('\n');
     }
     QSaveFile destination(path);
@@ -1006,26 +1061,24 @@ void Preferences::finishLockWallpaper(quint64 request, const QString& path, cons
     // Compare just this key under the writer lock. Another process can
     // change the picture before the result arrives, without a UI reload.
     std::optional<QVariant> replacement;
-    const auto applies = [&](const QSettings& settings) {
-        const QVariant current = settings.value(key);
-        if (!path.isEmpty() && current != previous) {
-            replacement = current;
-            return false;
-        }
-        return true;
-    };
     if (readable) {
+        const auto applies = [&](const QSettings& settings) {
+            const QVariant current = settings.value(key);
+            if (!path.isEmpty() && current != previous) {
+                replacement = current;
+                return false;
+            }
+            return true;
+        };
         if (saveShell([&](QSettings& staged) { staged.setValue(key, path); }, applies)
             && request == m_lockWallpaperRequest) {
             m_lockWallpaper = path;
             emit lockScreenChanged();
         }
     } else if (!path.isEmpty()) {
-        QSettings current = shellSettings();
-        current.setFallbacksEnabled(false);
-        current.sync();
-        if (current.status() == QSettings::NoError) {
-            applies(current);
+        const auto current = savedLockWallpaper();
+        if (current && *current != previous) {
+            replacement = current;
         }
     }
     // A failed save can itself reload a newer choice.
@@ -1033,14 +1086,7 @@ void Preferences::finishLockWallpaper(quint64 request, const QString& path, cons
         return;
     }
     if (replacement) {
-        // An empty value follows the desktop. A removed override can
-        // expose a picture inherited from the system or organization.
-        if (!replacement->isValid()) {
-            QSettings current = shellSettings();
-            current.sync();
-            replacement = current.value(key);
-        }
-        m_lockWallpaper = replacement->toString();
+        m_lockWallpaper = effectiveLockWallpaper(*replacement);
         setLockWallpaperState(LockWallpaperState::Idle);
         emit lockScreenChanged();
         return;
@@ -1062,13 +1108,15 @@ void Preferences::setLockWallpaper(const QUrl& file)
 
     // The selection can start after an external edit but before refocus.
     // Snapshot the user file, which is what saveShell stages under lock.
-    QSettings current = shellSettings();
-    current.sync();
-    const auto key = QStringLiteral("lock/wallpaper");
-    const QString shown = current.value(key).toString();
-    current.setFallbacksEnabled(false);
-    const QVariant previous = current.value(key);
-    if (current.status() == QSettings::NoError && shown != m_lockWallpaper) {
+    const auto previous = savedLockWallpaper();
+    if (!previous) {
+        m_shellSaveFailed = true;
+        setLockWallpaperState(LockWallpaperState::Idle);
+        publishSaveError();
+        return;
+    }
+    const QString shown = effectiveLockWallpaper(*previous);
+    if (shown != m_lockWallpaper) {
         m_lockWallpaper = shown;
         emit lockScreenChanged();
         if (request != m_lockWallpaperRequest) {
@@ -1083,7 +1131,7 @@ void Preferences::setLockWallpaper(const QUrl& file)
     const auto result = std::make_shared<QPromise<bool>>();
     result->start();
     auto* watcher = new QFutureWatcher<bool>(this);
-    connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher, request, path, previous] {
+    connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher, request, path, previous = *previous] {
         watcher->deleteLater();
         finishLockWallpaper(request, path, previous, !watcher->isCanceled() && watcher->result());
     });

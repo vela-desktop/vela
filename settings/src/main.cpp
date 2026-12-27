@@ -246,7 +246,7 @@ int main(int argc, char* argv[])
     preferences.refreshStartIcon();
     QObject::connect(style, &Appearance::changed, &preferences, &Preferences::refreshStartIcon);
     engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
-    engine.addImageProvider(QStringLiteral("lockpreview"), new LockPreview);
+    engine.addImageProvider(QStringLiteral("lockpreview"), new LockPreview(preferences));
     QQmlContext* context = engine.rootContext();
     context->setContextProperty(QStringLiteral("Router"), &router);
     context->setContextProperty(QStringLiteral("Catalog"), &catalog);

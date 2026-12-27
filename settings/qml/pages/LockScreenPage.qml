@@ -30,6 +30,7 @@ Page {
                     objectName: "lockPreview"
                     anchors.fill: parent
                     property int revision: 0
+                    function refresh() { ++revision }
                     readonly property string clockFormat: page.prefs.timeFormat + Dates.fullDayMonth
                     onClockFormatChanged: ++revision
                     // The lock follows the shell mode even when Settings stays in the app mode.
@@ -40,7 +41,9 @@ Page {
                     Accessible.name: qsTr("Lock screen preview")
                     Connections {
                         target: page.prefs
-                        function onLockScreenChanged() { ++preview.revision }
+                        // The provider copies the new path from the same signal.
+                        // Wait for all listeners before starting the loader thread.
+                        function onLockScreenChanged() { Qt.callLater(preview.refresh) }
                         function onWallpaperChanged() {
                             if (!page.prefs.lockWallpaper) ++preview.revision
                         }

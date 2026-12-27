@@ -7,7 +7,9 @@
 #include "../../lock/drawing.h"
 #include "clockformat.h"
 #include "dates.h"
+#include "preferences.h"
 
+#include <QMutex>
 #include <QQuickImageProvider>
 
 // A snapshot of the lock's clock, using the lock's own painter and settings.
@@ -15,9 +17,16 @@
 // is contacted to show the preview.
 class LockPreview : public QQuickImageProvider {
 public:
-    LockPreview()
+    explicit LockPreview(const Preferences& prefs)
         : QQuickImageProvider(Image, ForceAsynchronousImageLoading)
+        , m_lockWallpaper(prefs.lockWallpaper())
     {
+        // Preferences can see a newer choice than Qt's file cache. Copy
+        // it on the GUI thread before the page requests its next image.
+        connect(&prefs, &Preferences::lockScreenChanged, this, [this, &prefs] {
+            QMutexLocker locker(&m_mutex);
+            m_lockWallpaper = prefs.lockWallpaper();
+        });
     }
 
     QImage requestImage(const QString& id, QSize* size, const QSize&) override
@@ -30,7 +39,8 @@ public:
         scene.mediaControls = vela::lock::mediaControlsEnabled(settings);
 
         // A 1280 × 720 desktop at half scale, twice the thumbnail's resolution.
-        const QImage background = vela::lock::wallpaperFor(vela::lock::wallpaperPath(settings), 640, 360);
+        const auto path = vela::lock::wallpaperPath(settings, lockWallpaper());
+        const QImage background = vela::lock::wallpaperFor(path, 640, 360);
         QImage image(640, 360, QImage::Format_RGB32);
         // Use the mode that requested this image. A temporary file change
         // between two watcher updates must not paint the wrong mode.
@@ -41,4 +51,14 @@ public:
         }
         return image;
     }
+
+private:
+    QString lockWallpaper()
+    {
+        QMutexLocker locker(&m_mutex);
+        return m_lockWallpaper;
+    }
+
+    QMutex m_mutex;
+    QString m_lockWallpaper;
 };

@@ -244,6 +244,75 @@ void testExtraKeys(xkb_context* context)
     }
 }
 
+void testMultipleSymbols(xkb_context* context)
+{
+    const char* source = R"xkb(xkb_keymap {
+        xkb_keycodes { include "evdev+aliases(qwerty)" };
+        xkb_types { include "complete" };
+        xkb_compatibility { include "complete" };
+        xkb_symbols {
+            include "pc+us"
+            replace key <AC01> { symbols[Group1] = [ { U0061, U0062 } ] };
+            replace key <AC02> { symbols[Group1] = [ { U0061, Tab } ] };
+            replace key <AE13> { symbols[Group1] = [ { U00E9, U20AC } ] };
+            replace key <AB11> { symbols[Group1] = [ { W, W, W, W, W, W } ] };
+        };
+    };)xkb";
+    auto* map = xkb_keymap_new_from_string(context, source, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    const State physical(map ? xkb_state_new(map) : nullptr, xkb_state_unref);
+    xkb_keymap_unref(map);
+    if (!physical) {
+        check(false, "multi-symbol keymap compiles");
+        return;
+    }
+
+    OnScreenKeyboard panel;
+    Compose compose;
+    compose.init(context);
+    PasswordField hardware;
+    PasswordField touch;
+    const auto box = OnScreenKeyboard::bounds({ 360, 640 });
+    const auto inner = box.adjusted(8, 8, -8, -8);
+    QImage image(360, 640, QImage::Format_RGB32);
+    image.fill(Qt::black);
+    QPainter painter(&image);
+    panel.draw(painter, box, physical.get(), Look {});
+    painter.end();
+    const auto compare = [&](const char* key, double column, double row, int columns, std::string_view expected) {
+        const auto code = xkb_keymap_key_by_name(xkb_state_get_keymap(physical.get()), key);
+        hardware.clear();
+        touch.clear();
+        compose.type(hardware, physical.get(), code);
+        check(hardware.view() == expected, "physical key emits the whole sequence or rejects it in full");
+        const double width = inner.width() / columns;
+        const auto center = inner.topLeft() + QPointF(width * column, inner.height() * row / 5);
+        int calls = 0;
+        panel.activate(
+            center, box, physical.get(),
+            [&](xkb_state* state, xkb_keycode_t pressed) {
+                ++calls;
+                compose.type(touch, state, pressed);
+            },
+            [] {}, [] {}, [] {});
+        check(calls == (expected.empty() ? 0 : 1) && touch.view() == hardware.view(),
+            "panel dispatches one printable sequence just like its physical key");
+        bool ink = false;
+        for (int y = int(center.y()) - 8; y <= int(center.y()) + 8; ++y) {
+            for (int x = int(center.x() - width / 2); x < center.x() + width / 2; ++x) {
+                if (qRed(image.pixel(x, y)) > 120) {
+                    ink = true;
+                    check(std::abs(x + 0.5 - center.x()) < width / 2 - 1, "the legend stays inside its key");
+                }
+            }
+        }
+        check(ink == !expected.empty(), "printable multi-symbol keys have visible legends on a narrow panel");
+    };
+    compare("AC01", 0.5, 2.5, 13, "ab");
+    compare("AC02", 1.5, 2.5, 13, "");
+    compare("AE13", 13.5, 0.5, 14, "é€");
+    compare("AB11", 13.5, 3.5, 14, "WWWWWW");
+}
+
 void testFallback(xkb_context* context, const QString& path)
 {
     QFile file(path);
@@ -387,6 +456,7 @@ int main(int argc, char** argv)
         testPanel(context, multiple.get());
         testDrawing(multiple.get());
         testExtraKeys(context);
+        testMultipleSymbols(context);
         testFallback(context, localed);
     }
     xkb_context_unref(context);

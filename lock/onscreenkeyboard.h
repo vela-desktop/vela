@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <span>
 #include <xkbcommon/xkbcommon.h>
 
 namespace vela::lock {
@@ -104,6 +105,11 @@ public:
                         painter, { rect.left() + icon, rect.center().y() }, "M3 8h17l-4-4M21 16H4l4 4", color, icon);
                     rect.adjust(icon * 1.8, 0, -4, 0);
                     text = QFontMetricsF(font).elidedText(text, Qt::ElideMiddle, rect.width());
+                } else if (key.action == Action::Text && text.size() > 1) {
+                    text = QFontMetricsF(font).elidedText(text, Qt::ElideMiddle, rect.width() - 2);
+                    if (text.isEmpty()) {
+                        text = QStringLiteral("…");
+                    }
                 }
                 painter.setFont(font);
                 painter.setPen(color);
@@ -149,7 +155,7 @@ public:
                 break;
             case Action::Text: {
                 const auto code = xkb_keymap_key_by_name(xkb_state_get_keymap(state.get()), key.name);
-                if (code != XKB_KEYCODE_INVALID && printable(xkb_state_key_get_one_sym(state.get(), code))) {
+                if (!printableSymbols(state.get(), code).empty()) {
                     resetModifiers();
                     onText(state.get(), code);
                 }
@@ -258,7 +264,8 @@ private:
         const auto levels = xkb_keymap_num_levels_for_key(map, code, group);
         for (xkb_level_index_t level = 0; level < levels; ++level) {
             const xkb_keysym_t* syms = nullptr;
-            if (xkb_keymap_key_get_syms_by_level(map, code, group, level, &syms) == 1 && printable(syms[0])) {
+            const int count = xkb_keymap_key_get_syms_by_level(map, code, group, level, &syms);
+            if (!printable(syms, count).empty()) {
                 return true;
             }
         }
@@ -395,27 +402,55 @@ private:
         }
     }
 
-    static bool printable(xkb_keysym_t sym)
+    // A level can emit a whole sequence. Compose handles a lone dead key,
+    // but every symbol in a sequence must produce printable text.
+    using Symbols = std::span<const xkb_keysym_t>;
+    static Symbols printable(const xkb_keysym_t* syms, int count)
     {
-        const char32_t ch = xkb_keysym_to_utf32(sym);
-        return (ch >= 0x20 && ch != 0x7f) || deadMark(sym);
+        if (count <= 0) {
+            return {};
+        }
+        const Symbols symbols(syms, size_t(count));
+        for (const auto sym : symbols) {
+            const auto ch = xkb_keysym_to_utf32(sym);
+            if (ch < 0x20 || ch == 0x7f) {
+                return count == 1 && deadMark(sym) ? symbols : Symbols {};
+            }
+        }
+        return symbols;
+    }
+
+    static Symbols printableSymbols(xkb_state* state, xkb_keycode_t code)
+    {
+        if (code == XKB_KEYCODE_INVALID) {
+            return {};
+        }
+        const xkb_keysym_t* syms = nullptr;
+        const int count = xkb_state_key_get_syms(state, code, &syms);
+        return printable(syms, count);
     }
 
     static QString legend(Key key, xkb_state* state)
     {
         const auto code = xkb_keymap_key_by_name(xkb_state_get_keymap(state), key.name);
-        if (code == XKB_KEYCODE_INVALID) {
-            return {};
+        const auto symbols = printableSymbols(state, code);
+        if (symbols.size() == 1) {
+            // Before xkbcommon 1.9 only get_one_sym applies Caps Lock.
+            const auto sym = xkb_state_key_get_one_sym(state, code);
+            if (sym == XKB_KEY_space) {
+                return QCoreApplication::translate("Lock", "Space");
+            }
+            if (const char* mark = deadMark(sym)) {
+                return QString::fromUtf8(mark);
+            }
+            const char32_t ch = xkb_keysym_to_utf32(sym);
+            return QString::fromUcs4(&ch, 1);
         }
-        const auto sym = xkb_state_key_get_one_sym(state, code);
-        if (sym == XKB_KEY_space) {
-            return QCoreApplication::translate("Lock", "Space");
+        QString text;
+        for (const auto sym : symbols) {
+            text.append(QChar::fromUcs4(xkb_keysym_to_utf32(sym)));
         }
-        if (const char* mark = deadMark(sym)) {
-            return QString::fromUtf8(mark);
-        }
-        const char32_t ch = xkb_keysym_to_utf32(sym);
-        return ch >= 0x20 && ch != 0x7f ? QString::fromUcs4(&ch, 1) : QString();
+        return text;
     }
 
     bool m_shift = false;

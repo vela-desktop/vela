@@ -16,16 +16,21 @@
 
 namespace vela::lock {
 
-inline QString wallpaperPath(const QSettings& settings)
+inline QString wallpaperPath(const QSettings& settings, const QString& lockWallpaper)
 {
     QString path = qEnvironmentVariable("VELA_WALLPAPER");
     if (path.isEmpty()) {
-        path = settings.value(QStringLiteral("lock/wallpaper")).toString();
+        path = lockWallpaper;
     }
     if (path.isEmpty()) {
         path = settings.value(QStringLiteral("appearance/wallpaper")).toString();
     }
     return path.isEmpty() ? vela::defaults::wallpaper() : path;
+}
+
+inline QString wallpaperPath(const QSettings& settings)
+{
+    return wallpaperPath(settings, settings.value(QStringLiteral("lock/wallpaper")).toString());
 }
 
 inline bool mediaControlsEnabled(const QSettings& settings)

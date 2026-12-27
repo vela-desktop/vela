@@ -607,12 +607,21 @@ private slots:
         QVERIFY(prefs.lockWallpaper().isEmpty());
         expectFreshShell({ { key, QString() } });
 
-        // A busy writer is a save failure. A superseded request after it
-        // is not a successful write and must not clear that error.
+        // A busy writer at selection time prevents a safe baseline.
         QLockFile busy(confPath() + QStringLiteral(".lock"));
         QVERIFY(busy.tryLock());
         prefs.setLockWallpaper(first);
-        QTRY_COMPARE(checked.count(), 4);
+        QVERIFY(!prefs.lockWallpaperPending());
+        QVERIFY(!prefs.saveError().isEmpty());
+        QCOMPARE(checked.count(), 3);
+        busy.unlock();
+        prefs.setLockWallpaper({});
+        QVERIFY(prefs.saveError().isEmpty());
+        // Contention after validation starts fails at commit instead.
+        // A later superseded request must not clear that save error.
+        prefs.setLockWallpaper(first);
+        QVERIFY(busy.tryLock());
+        QTRY_COMPARE(checked.count(), 5);
         busy.unlock();
         const auto failed = prefs.saveError();
         QVERIFY(!failed.isEmpty());
@@ -620,9 +629,82 @@ private slots:
         prefs.setLockWallpaper(first);
         chooseElsewhere();
         QTRY_VERIFY(!prefs.lockWallpaperPending());
-        QCOMPARE(checked.count(), 4);
+        QCOMPARE(checked.count(), 5);
         QCOMPARE(prefs.saveError(), failed);
         expectFreshShell({ { key, later } });
+    }
+
+    void lockWallpaperSelectedAfterSameSizeAndTimestampEdit()
+    {
+        const auto key = QStringLiteral("lock/wallpaper");
+        const auto initial = makeFile(QStringLiteral("photo-a.png"));
+        const auto external = makeFile(QStringLiteral("photo-b.png"));
+        QVERIFY(paint(external, Qt::green));
+        const auto latest = makeFile(QStringLiteral("my-choice.png"));
+        const auto timestamp = QDateTime::fromSecsSinceEpoch(1700000000);
+        const auto replace = [&](const QString& photo, bool remove = false) {
+            QByteArray data = "[appearance]\nappTheme=dark\n[lock]\nwallpaper=" + photo.toUtf8() + '\n';
+            if (remove) {
+                data.replace("[lock]", "[misc]");
+            }
+            QSaveFile file(confPath());
+            return file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.flush()
+                && file.setFileTime(timestamp, QFileDevice::FileModificationTime) && file.commit();
+        };
+        QVERIFY(replace(initial));
+        Preferences prefs;
+        LockPreview preview(prefs);
+        QCOMPARE(prefs.lockWallpaper(), initial);
+        // Keep Qt's shared reader cache alive across a replacement that
+        // preserves both pieces of metadata used by QSettings::sync().
+        QSettings cached(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+        QCOMPARE(cached.value(key).toString(), initial);
+        const auto size = QFileInfo(confPath()).size();
+        QCOMPARE(QFileInfo(confPath()).lastModified(), timestamp);
+        QVERIFY(replace(external));
+        QCOMPARE(QFileInfo(confPath()).size(), size);
+        QCOMPARE(QFileInfo(confPath()).lastModified(), timestamp);
+        expectFreshShell({ { key, external } });
+
+        QSignalSpy checked(&prefs, &Preferences::lockWallpaperChecked);
+        prefs.setLockWallpaper(QUrl::fromLocalFile(latest));
+        QCOMPARE(prefs.lockWallpaper(), external);
+        QLockFile busy(confPath() + QStringLiteral(".lock"));
+        QVERIFY(busy.tryLock());
+        prefs.reload();
+        busy.unlock();
+        QVERIFY(prefs.lockWallpaperPending());
+        prefs.reload();
+        QVERIFY(prefs.lockWallpaperPending());
+        QCOMPARE(prefs.lockWallpaper(), external);
+        QTRY_VERIFY(!prefs.lockWallpaperPending());
+        QCOMPARE(prefs.lockWallpaper(), latest);
+        QCOMPARE(checked.count(), 1);
+        QVERIFY(checked.constFirst().constFirst().toBool());
+        QVERIFY(prefs.saveError().isEmpty());
+        expectFreshShell({ { key, latest } });
+
+        // A later edit with unchanged metadata must still win when the
+        // pending result arrives, and stay visible on the next refocus.
+        QVERIFY(replace(initial));
+        prefs.reload();
+        QCOMPARE(prefs.lockWallpaper(), initial);
+        prefs.setLockWallpaper(QUrl::fromLocalFile(latest));
+        QVERIFY(replace(external));
+        QTRY_VERIFY(!prefs.lockWallpaperPending());
+        QCOMPARE(prefs.lockWallpaper(), external);
+        prefs.reload();
+        QCOMPARE(prefs.lockWallpaper(), external);
+        const auto image = preview.requestImage(QStringLiteral("dark/1"), nullptr, {});
+        QVERIFY(image.pixelColor(20, 180).green() > 150);
+        prefs.setLockWallpaper(QUrl::fromLocalFile(latest));
+        QVERIFY(replace(external, true));
+        QTRY_VERIFY(!prefs.lockWallpaperPending());
+        QVERIFY(prefs.lockWallpaper().isEmpty());
+        prefs.reload();
+        QVERIFY(prefs.lockWallpaper().isEmpty());
+        QCOMPARE(checked.count(), 1);
+        expectFreshShell({}, { key });
     }
 
     void lockWallpaperResetOverridesInheritedPicture()
@@ -671,7 +753,7 @@ private slots:
         QQmlEngine engine;
         vela::controls::install(engine, Appearance::Mode::Apps);
         engine.rootContext()->setContextProperty(QStringLiteral("Prefs"), &prefs);
-        engine.addImageProvider(QStringLiteral("lockpreview"), new LockPreview);
+        engine.addImageProvider(QStringLiteral("lockpreview"), new LockPreview(prefs));
         QQuickWindow window;
         window.resize(640, 600);
         QFile page(QStringLiteral(SETTINGS_QML_DIR "/pages/LockScreenPage.qml"));
@@ -799,9 +881,15 @@ private slots:
         QVERIFY(object->property("pendingPhoto").toBool());
         reset = object->findChild<QQuickItem*>(QStringLiteral("useDesktopBackground"));
         QVERIFY(reset && reset->isVisible());
+        preview = object->findChild<QQuickItem*>(QStringLiteral("lockPreview"));
+        QVERIFY(preview);
+        const auto beforeReset = preview->property("source").toUrl();
         QVERIFY(QMetaObject::invokeMethod(reset, "clicked"));
         QVERIFY(!object->property("pendingPhoto").toBool());
         QVERIFY(!reset->isVisible());
+        // Let the provider receive the new path before waking the image loader.
+        QCOMPARE(preview->property("source").toUrl(), beforeReset);
+        QTRY_VERIFY(preview->property("source").toUrl() != beforeReset);
         QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
         QCoreApplication::processEvents();
         QCOMPARE(checked.count(), 1);
