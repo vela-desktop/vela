@@ -264,7 +264,7 @@ if(VELA_BUILD_TOOLS)
     target_include_directories(vela-shell-controller-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/src)
     target_compile_options(vela-shell-controller-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-shell-controller-test PRIVATE vela-shell-controller Qt6::Test)
-    vela_add_qt_test(NAME shell-controller COMMAND vela-shell-controller-test TIMEOUT 15)
+    vela_add_qt_test(NAME shell-controller COMMAND vela-shell-controller-test PRIVATE_DBUS TIMEOUT 15)
     qt_add_executable(vela-transfer-monitor-test
         tests/transfers.cpp)
     target_include_directories(vela-transfer-monitor-test PRIVATE src)
