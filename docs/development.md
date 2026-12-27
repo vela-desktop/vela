@@ -8,6 +8,14 @@ For renderer design and frame scheduling, see [renderer.md](renderer.md). For th
 
 Vela requires CMake 3.22 or newer, Ninja, a C17 and C++20 compiler, wlroots 0.20, Qt 6.7 or newer with its Linguist tools, LayerShellQt, Vulkan headers and loader, `glslc`, GBM, libdrm, FreeType, HarfBuzz, Fontconfig and PAM. librsvg is optional (app icons in the title bar). The development tools and tests also need zlib, GoogleTest and Python 3.13 or newer. Distribution package lists are below in [distribution dependencies](#distribution-dependencies).
 
+The [standalone toolkit](ui-toolkit.md) and Files support Qt 6.7.
+Building the shell and authentication prompt also needs LayerShellQt
+with `Window::setScreen()` and `Window::setWantsToBeOnActiveScreen()`.
+These APIs select a specific monitor or let the compositor place the
+dialog. LayerShellQt 6.2.1 and 6.3.4 lack them. We verified the
+desktop with LayerShellQt 6.7.5 and Qt 6.11.2, and with LayerShellQt
+6.8.4 and Qt 6.12.1. Use matching Qt and LayerShellQt packages.
+
 ## Distribution dependencies
 
 These packages are for **building Vela from source**, not the runtime requirements of the [user installer](installation.md). Arch `vela-git` deliberately installs Core and Desktop together: Konsole, Breeze icons, `xdg-desktop-portal` and the wlr screen-capture backend are default dependencies. `xdg-desktop-portal-gtk` is installed for generic application portals, while `xdg-desktop-portal-kde` and Plasma Workspace are not required; an already installed KDE portal remains an optional fallback if GTK is missing. Optional extras include KDE Connect, BlueZ for native Bluetooth management, and Bluedevil plus BlueZ OBEX for file sending from Files. `vela-update --build` installs `base-devel` through pacman only when a local build is required; makepkg installs the selected PKGBUILD's other build dependencies. `git`, `curl`, `sudo` and `util-linux` are runtime dependencies of the updater. On unattended local builds pacman and makepkg use `--noconfirm` (sudo must already allow authentication without interaction). The Arch advisory after a Qt upgrade remains until the [package upgrade checks](qt-private-api.md) pass. Check that the distribution's LayerShellQt matches Qt before trying a local rebuild with `vela-update --force --build`.
@@ -150,7 +158,7 @@ To set an option when configuring a build, use `-DNAME=VALUE` (for example,
 | `VELA_BUILD_REPORT` | `ON` | Install the standalone diagnostic reporter; requires Python 3.13 or newer. |
 | `VELA_REPORT_GUI` | Same as `VELA_BUILD_SHELL` | Build the ordinary Qt Widgets reporting window, also usable in other desktops. |
 | `VELA_WLROOTS` | `wlroots-0.20` | pkg-config name used for wlroots. Only wlroots 0.20 is supported. |
-| `VELA_CPU_TARGET` | `x86-64-v3` | x86-64 ISA/codegen baseline; optional local override such as `native` or `znver5` for single-machine builds. The installed `vela-session` performs a v3 CPU preflight before launching the compositor. |
+| `VELA_CPU_TARGET` | `x86-64-v3` | x86-64 ISA/codegen baseline; optional local override such as `native` or `znver5` for single-machine builds. `x86-64-v2` and `x86-64` build for [older CPUs](hardware.md#older-cpus), which are not supported. The installed `vela-session` checks the CPU for the level of the build before launching the compositor. |
 
 For example:
 
@@ -327,7 +335,7 @@ The tools under `build/tools/` are small clients intended for development and fu
 | `vela-screen-record` | Record an output or region frame by frame, each with its presentation time, until SIGINT (`frames.raw` and `frames.txt` in a directory; `VELA_SCREEN_RECORD_DOWNSCALE=2` for full outputs at high refresh rates). |
 | `vela-share` | Capture like the apps that share the screen, for [screen sharing](screen-sharing.md): `ext-output [N]` and `ext-window ID` hold an ext-image-copy-capture session frame after frame (like the portal), `screencopy [N]` asks for wlr-screencopy frames one after the other (like wf-recorder), `screencopy-once` takes one frame of every output (like grim). Runs until stdin closes, or SIGTERM after `--forever`; the lines `window` and `close` on stdin open and close a window of its own (app id `org.vela.Share`). |
 | `vela-pattern` | Produce deterministic visual test content (`--decorated` asks for Vela's title bar, `--popup X,Y` opens a 200×150 magenta menu anchored at that point of the window; `--transient-sizes FIFO` resizes its dialog by itself). |
-| `vela-panel` | Fake shell pieces on wlr-layer-shell: `wallpaper`, `taskbar [--blur]` with a reserved area and background blur, and `menu [--no-keyboard \| --modal] [--wait]`, a panel like Start, a tooltip or a password prompt. |
+| `vela-panel` | Fake shell pieces on wlr-layer-shell: `wallpaper`, `taskbar [--blur]` with a reserved area and background blur, and `menu [--no-keyboard \| --modal \| --overlay] [--wait] [--sink]`, a panel like Start, a tooltip, a password prompt or a question over it. |
 | `vela-x11` | An X11 app (through Xwayland) for the X11 tests: an orange 300×200 window with class `vela.x11` that draws only on Expose, like most apps; `--menu X,Y` adds an override-redirect menu; `--wine-backdrop` adds Wine's black fullscreen backdrop (override-redirect, then managed with fullscreen, skip-taskbar and below). |
 | `vela-notifier` | An app that sends a notification for each line on stdin and raises its window when it is clicked, with the activation token it got, like Chromium and libnotify's apps; `QT_QPA_PLATFORM` chooses Wayland or X11. It prints what it hears on the bus. |
 | `vela-x11-present` | An X11 window that shows its frames with Present, like games: an orange pixmap until Xwayland flips it, then, after a line on stdin, a green one with an empty update region. |
@@ -803,26 +811,38 @@ Vela's Qt Quick interfaces share one module, `Vela.Controls` (`common/controls`)
 
 Every control and piece takes the theme's `controls-variant`: under `expressive` it draws Material 3 Expressive's shapes, sizes and state layers on `Theme`'s tonal roles (`Theme.primary`, `Theme.surfaceContainerLow` and the others, `Theme.expressive`), and a control's `styleVariant` overrides it for a preview ([configuration](configuration.md#expressive-look)). The roles come from `Style.tonal`, which `Appearance` (`common/src/appearance.cpp`) computes with `vela-color` (`common/color/`): a static C++20 library without Qt, a port of Material Color Utilities (Apache-2.0, [common/color/LICENSE](../common/color/LICENSE)) with the HCT color space, tonal palettes, the Tonal Spot scheme and the quantizer and score that find a wallpaper's color. `common/src/accentsource.h` holds the accent's one rule (the theme's, the wallpaper's, the chosen one), shared by `Appearance` and the lock screen.
 
-A control goes into `Vela.Controls` only when two programs use it; otherwise it stays with its program, built on Templates and `Fill`: the shell's `CheckBox` and `MenuTextBox` (a `TextBox` with the right-click menu of `TextMenu`), Settings' `RadioButton` and `Flyout`. Every shell panel is a `PanelMotion` holding its `Shadow` and its panel, in a window that leaves the shadow's `reach` around it; the shell's `ShadowRoom` makes a press in that room a press outside. A state color (hover, press, checked, selected) belongs to a `Fill`, and every duration is a `Theme` token: `scripts/check-qml-motion.py` (ctest `qml-motion`) fails on what doesn't, and a line that differs on purpose says why with a `// motion:` comment. A recycled delegate (`reuseItems`) sets its `Fill`'s `animated` to false when pooled and back to true when reused. The pieces are tested with Qt Quick Test (`common/tests`, ctest `controls` and `controls-no-effects`); the programs' own controls with the same runner (`shell/tests`, `settings/tests`) and Files' views with their own (`explorer/tests`, ctest `files-views`). Each suite's `tests/expressive/` folder holds the expressive look's tests, run under an expressive test theme by the `*-expressive` entries ([testing](testing.md)).
+A control goes into `Vela.Controls` only when two programs use it; otherwise it stays with its program, built on Templates and `Fill`: the shell's `CheckBox` and `MenuTextBox` (a `TextBox` with the right-click menu of `TextMenu`), Settings' `RadioButton` and `Flyout`. Every shell panel is a `PanelMotion` holding its `Shadow` and its panel, in a window that leaves the shadow's `reach` around it; the shell's `ShadowRoom` makes a press in that room a press outside. A state color (hover, press, checked, selected) belongs to a `Fill`, and every duration is a `Theme` token: `scripts/check-qml-motion.py` (ctest `qml-motion`) fails on what doesn't, and a line that differs on purpose says why with a `// motion:` comment. A recycled delegate (`reuseItems`) sets its `Fill`'s `animated` to false when pooled and back to true when reused. The pieces are tested with Qt Quick Test (`common/tests`, ctest `controls` and `controls-no-effects`); the programs' own controls with the same runner (`shell/tests`, `settings/tests`) and Files' views with their own (`explorer/tests`, ctest `-R '^files-views(-|$)'`). Each suite's `tests/expressive/` folder holds the expressive look's tests, run under an expressive test theme by the `*-expressive` entries ([testing](testing.md)).
 
 ## Debugging rendering
 
-The shell, Files, Settings and the polkit prompt call `vela::rendering::selectVulkan()` after creating
-the application and before constructing a window. On scene graph initialization
-`requireVulkan()` checks the actual renderer on the render thread. Look for
-`vela-files: Qt Quick renders with Vulkan` in the client log. The choice
-is local to the process. A desktop style, a Qt environment override or a
-different default on another desktop must never silently select software
-rendering. The Qt Quick unit tests run in separate offscreen processes.
+The shell, Files, Settings and the polkit prompt call
+`vela::rendering::selectVulkan()` after creating the application and before
+constructing a window. On scene graph initialization `requireVulkan()` checks
+the actual renderer on the render thread. Look for
+`vela-files: Qt Quick renders with Vulkan` in the client log. The choice is
+local to the process. A desktop style, a Qt environment override or a different
+default on another desktop must never silently select software rendering. The
+Qt Quick unit tests run in separate offscreen processes. The lock screen and
+the problem reporter draw on the CPU.
 
-The renderer and the dependency list answer different questions. On 0.3
-the client import check runs `readelf -d` as well as `nm`. Vela uses
-`--as-needed` to drop unused OpenGL libraries from its direct dependencies
-even in local builds. Distribution builds of Qt and wlroots can still
-load those libraries transitively. Their presence in `ldd` alone does
-not identify the rendering API. Check the first scene graph log for
-Vulkan and run the [application tests](../tests/functional/test_apps.py)
+`selectVulkan()` also asks for a swap interval of 0, which lets Qt choose
+mailbox presentation. A covered surface or one on a dark output gets no
+frame callbacks. Waiting for one in a FIFO present stopped a maximized
+Files when its folder changed with the screens off. Unplugging a monitor
+during the veil animation could freeze the prompt indefinitely. With
+mailbox, scrolling Files on an RX 9070 XT (Mesa 26.3.3) kept 60, 144 and
+240 frames per second. Frames later than one and a half periods went
+from none to 1.0% at 144 Hz and 1.5% at 240 Hz.
+
+Qt exports its optional graphics libraries to CMake consumers. Vela links
+with `--as-needed` and checks direct dependencies with `readelf -d` in the
+`*-qt-imports` tests. Qt can load OpenGL transitively. To identify the
+renderer, check the scene graph log and run the [application tests](../tests/functional/test_apps.py)
 with an alternate Qt default.
+
+`vela::controls::Application::loadWindow()` registers the root for
+[recovery on compositor restart](vulkan-device-loss.md#qt-quick-windows-across-a-restart).
+For immediate hide and show cycles, see [Mesa Venus](vulkan-device-loss.md#reopening-a-window-on-mesa-venus).
 
 `SIGUSR1` forces a full redraw for damage-tracking diagnostics. The real
 compositor is named `vela-compositor`; its session supervisor is named

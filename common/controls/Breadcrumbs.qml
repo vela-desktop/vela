@@ -14,6 +14,7 @@ FocusScope {
     required property var items
     required property string overflowLabel
     property bool heading: false
+    property int fontSize: heading ? Theme.fontTitle : Theme.fontBody
     property bool allowDrops: false
     property real corner: Theme.radius
     property string focusedKey
@@ -27,7 +28,7 @@ FocusScope {
     implicitHeight: heading ? Math.ceil(measure.height) + 2 : 32
     FontMetrics {
         id: measure
-        font.pixelSize: trail.heading ? Theme.fontTitle : Theme.fontBody
+        font.pixelSize: trail.fontSize
         font.weight: trail.heading ? Theme.weightEmphasis : Font.Normal
     }
     readonly property real moreWidth: Math.min(width, heading ? 44 : 32)

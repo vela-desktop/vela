@@ -15,14 +15,39 @@ under "Unreleased" in the pull request that makes a user-visible change.
   follows its calling window to the correct display. For sandboxed apps,
   choose "Allow editing" to let the app write back to the selected files.
   Apps can also follow Vela's colors and reduced motion preference.
+- In **System → Power & battery**, set separate screen-off and suspend
+  times on battery and when plugged in. Automatic suspend stays off until
+  you choose a time or accept the laptop defaults. File transfers, updates
+  and applications can keep the computer awake.
+- On a laptop the battery is a button of its own on the taskbar. Click it
+  to change the power mode or open the power settings, or point at it for
+  the charge and the power source.
+- The compositor protects the desktop across sleep and resume even when
+  the shell restarts. Display brightness keys show the level on the
+  selected monitor and keep that target while held.
+- Unplugging or disabling the monitor that shows the authentication dialog, or
+  closing a laptop's lid over it, no longer loses it. The dialog moves to
+  another monitor, or waits for one, with what you had typed. Before, it
+  disappeared, the app kept waiting and later requests queued behind it. While
+  Vela waits for the dialog to come back, what you type is discarded. If it
+  doesn't come back within about two seconds of having a monitor for it, the
+  windows get the keyboard again.
 
 - File Explorer finishes loading a slow folder even when other apps keep
   adding files. It groups changes into a follow-up refresh.
 
+- File Explorer keeps an unfinished name in the editor when more files
+  arrive and the list is rebuilt. F2 brings the Name column back into
+  view, and a delayed menu command cannot move the edit to another file.
+  A file that appears earlier in the list no longer shifts the editor or
+  adds a neighboring file to a new drag selection. The scroll bar reaches
+  the last row in large folders. A pasted file stays in view after a refresh.
+
 - Shift-click and Shift-arrow selection in File Explorer now follow the
   original file when the folder is sorted or new files appear. An active
-  selection rectangle stops when the rows move. A late folder listing
-  no longer replaces a newer choice.
+  selection rectangle stops when the rows move. Going up a folder
+  reveals the child at its final position even when entries arrive in
+  batches. A late folder listing no longer replaces a newer choice.
 
 - File Explorer no longer crashes when you type a name with no matching
   first letter before selecting a file.
@@ -45,13 +70,28 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - Deleting a file inside a folder in the Recycle Bin now preserves the
   restore information of a separate item with the same name.
 
-- File Explorer, Settings and the authentication prompt now use the same
-  required Vulkan renderer as the shell. Applications launched from Vela
-  keep their own graphics settings.
+- Vela can be compiled on x86-64 CPUs older than x86-64-v3. They are still not
+  supported, Vela may not run at full performance on them, and the packages do
+  not change. `vela-update` warns, asks whether to continue and builds for the
+  CPU, and the session then starts on it. An update to a Beta package, which
+  can't run there, stops before downloading it ([older CPUs](docs/hardware.md#older-cpus)). Thanks to @Samenal-sys for
+  part of the code (#502).
 
 - Steam, SDL games and media players can keep the screen on and prevent
   automatic locking through `org.freedesktop.ScreenSaver`. Closing the app
   releases its requests. You can still lock the screen at any time.
+
+- Quick Settings and the Power page show the power source separately from
+  the battery's charge and state. A laptop can be plugged in while charging
+  is paused or the battery is discharging. Selecting the battery in Quick
+  Settings opens Power. Battery alerts also follow the laptop's own packs
+  when UPower displays a UPS.
+
+- File Explorer, Settings and the authentication dialog now draw with Vulkan,
+  like the shell and the compositor, instead of OpenGL. Apps opened from File
+  Explorer and Settings keep their own graphics settings. Closing or
+  reopening a window on Qt 6.7 and 6.8 no longer crashes the app when
+  Wayland retires its Vulkan surface.
 
 - Tooltips, menus and window previews are no longer hidden. The tooltips of the
   icons in the taskbar's hidden icons panel appeared behind it and now rest

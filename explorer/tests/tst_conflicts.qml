@@ -4,37 +4,16 @@
 import QtQuick
 import QtTest
 import Vela.Controls
-import "../qml" as Files
 
 // Exercise the real window's shortcuts and the synchronous second question
 // from FileOps.resolveConflict. The test service never copies a file.
 Item {
-    id: root
     width: 800
     height: 600
 
-    Component { id: windowComponent; Files.Main {} }
-    SignalSpy { id: renames; target: Ops; signalName: "asked" }
-    SignalSpy { id: answers; target: Ops; signalName: "resolved" }
-
-    TestCase {
+    FileActionTestCase {
         name: "FilesConflicts"
-        when: windowShown
-        property var win
         property var prompt
-
-        function init() {
-            win = createTemporaryObject(windowComponent, null)
-            verify(win)
-            win.show()
-            win.requestActivate()
-            tryVerify(() => win.active)
-            win.newTab(TestFolder, "")
-            win.current.navigate(TestFolder + "/..")
-            win.current.focusView()
-            verify(!findChild(win, "fileConflict"))
-            answers.clear()
-        }
 
         function firstConflict() {
             Ops.conflict(1, "first.txt", TestFolder)
@@ -106,7 +85,7 @@ Item {
             const path = TestFolder + "/file-007.txt"
             const page = win.current
             page.navigate(TestFolder, path)
-            tryCompare(page.model, "selectionCount", 1)
+            tryVerify(() => !page.model.loading && page.model.selectionCount === 1)
             const key = page.model.listedKey(path)
             verify(key)
             const command = row.kind === "rename" ? "file.rename" : "file.delete"
@@ -122,77 +101,16 @@ Item {
                     && page.model.listedKey(path) !== key)
                 page.model.select(page.model.indexOf(path))
             }
-            renames.clear()
+            asked.clear()
             entry.action()
             if (row.kind === "rename") {
                 compare(page.renamingPath, row.changed ? "" : path)
                 page.cancelRename()
             } else {
-                compare(renames.count, row.changed ? 0 : 1)
+                compare(asked.count, row.changed ? 0 : 1)
                 entry.action()
-                compare(renames.count, row.changed ? 0 : 1)
+                compare(asked.count, row.changed ? 0 : 1)
             }
-        }
-
-        function test_replaced_while_renaming_data() {
-            return ["menu", "editor", "retry"].map(tag => ({ tag }))
-        }
-
-        function test_replaced_while_renaming(row) {
-            const path = TestFolder + "/file-007.txt"
-            const page = win.current
-            page.navigate(TestFolder, path)
-            tryCompare(page.model, "selectionCount", 1)
-            const key = page.model.listedKey(path)
-            verify(key)
-            const rename = page.itemEntries([path])[0].iconRow.find(entry => entry.key === "file.rename")
-            if (row.tag !== "menu") {
-                keyClick(Qt.Key_F2)
-                tryCompare(page, "renamingPath", path)
-                tryVerify(() => win.activeFocusItem?.selectAll !== undefined)
-                keyClick(Qt.Key_X)
-                if (row.tag === "retry") {
-                    keyClick(Qt.Key_Return)
-                    tryVerify(() => win.inputBlocked)
-                }
-            }
-            renames.clear()
-            verify(Ops.replaceFixture())
-            page.model.reload()
-            tryVerify(() => !page.model.loading && !!page.model.listedKey(path)
-                && page.model.listedKey(path) !== key)
-            if (row.tag === "retry") {
-                keyClick(Qt.Key_Return)
-                tryVerify(() => !win.inputBlocked)
-            } else if (row.tag === "menu") {
-                rename.action()
-            }
-            wait(0)
-            compare(page.renamingPath, "")
-            compare(renames.count, 0)
-        }
-
-        function test_rename_error_keeps_focus() {
-            win.current.navigate(TestFolder, TestFolder + "/file-001.txt")
-            tryCompare(win.current.model, "selectionCount", 1)
-            renames.clear()
-            keyClick(Qt.Key_F2)
-            tryCompare(win.current, "renamingPath", TestFolder + "/file-001.txt")
-            tryVerify(() => win.activeFocusItem && win.activeFocusItem.selectAll !== undefined)
-            keyClick(Qt.Key_A, Qt.ControlModifier)
-            keyClick(Qt.Key_X)
-            keyClick(Qt.Key_Return)
-            tryCompare(renames, "count", 1)
-            verify(win.inputBlocked)
-            keyClick(Qt.Key_Return)
-            if (win.inputBlocked)
-                compare(win.current.renamingPath, "")
-            tryVerify(() => !win.inputBlocked)
-            tryVerify(() => win.activeFocusItem?.selectedText === "x")
-            wait(2 * Theme.normal)
-            compare(renames.count, 1)
-            keyClick(Qt.Key_Escape)
-            compare(win.current.renamingPath, "")
         }
 
         function test_next_question_data() {

@@ -12,7 +12,10 @@ and tabs stay independent.
   to the current folder. **Ctrl+F** searches below the current folder.
   Escape first leaves an active editor. **Ctrl+H** toggles hidden files.
   **Alt+Up** goes to the parent. Back and Forward remember successful
-  visits only. A later visit supersedes a slow one.
+  visits only. A later visit supersedes a slow one. While a location
+  is opening, the sidebar and address bar still work. Rows from the
+  previous folder cannot become a new selection. A typed file address
+  brings its row into view, including in a long list.
 - Double-click a folder or press Enter on it to browse. In folder mode
   the action button or **Ctrl+Enter** confirms the selected folder, or
   the current one when there is no selection. Ctrl and Shift extend a
@@ -60,6 +63,7 @@ selects](https://flatpak.github.io/xdg-desktop-portal/docs/portals.conf.html).
 | FileChooser | Vela, then GTK and KDE |
 | Settings | Vela first, with GTK and KDE for other settings |
 | ScreenCast and Screenshot | wlr with Vela's [source chooser](screen-sharing.md) |
+| Inhibit | Vela's [power service](power-management.md) |
 | Other interfaces | GTK, then KDE |
 
 Selection happens when the frontend discovers the backends. If Vela's
@@ -67,7 +71,15 @@ descriptor is absent, a matching installed fallback can supply the
 interface. A failed or cancelled request ends there. The broker never
 opens a second prompt through another backend.
 
-Install the [descriptor](../portals/data/vela.portal), the D-Bus service
+Vela 0.3 uses two processes behind the same public portal. The
+`vela-apps` backend owns FileChooser and Settings under
+`org.freedesktop.impl.portal.desktop.vela.apps`. The [power
+backend](../shell/portal/vela.portal) keeps the `vela` name, its own
+request objects and its connection to the compositor. Restarting the
+file chooser service leaves active idle and suspend requests in place.
+A failure to restore power requests cannot block appearance queries.
+
+Install the [descriptor](../portals/data/vela-apps.portal), the D-Bus service
 file, the systemd user unit and the executable together with Files.
 The executable uses the configured installation path for Files. The
 session bus can activate it with or without systemd. The unit is part of
@@ -125,8 +137,10 @@ A display restart invalidates the parent handle. The child exits and
 the application can ask again on the new display.
 
 [Picker](../explorer/src/picker.cpp) owns request state. Workers check
-locations and selections. A new search, location or explicit selection
-invalidates obsolete work. Unrelated directory refreshes leave the
+locations and selections. Editing a new address or search in an open
+folder retires an unfinished visit, including a pending mount destination.
+A newer file name keeps its text and caret when the folder arrives.
+A new search, location or explicit selection invalidates obsolete work. Unrelated directory refreshes leave the
 current choice and any matching overwrite prompt intact. Opening a
 growing file is allowed when its identity can still be established.
 Replacement uses a stricter check including the destination version
@@ -197,6 +211,11 @@ builds tested and include later fixes to the dedicated chooser.
 
 Run the [automated and application checks](testing.md#desktop-portals)
 on the target build. The real frontend and permission store run on a
-private bus. GPU tests use headless outputs. For the Fedora Venus check,
+private bus. The combined test keeps idle and suspend inhibited while
+reading Settings, closing a chooser and stopping its backend. It then
+closes the Inhibit handle and checks both counters. In the reverse test
+the power service stops while a chooser is open. The client can still
+read Settings and accept the intended file. GPU tests use headless
+outputs. For the Fedora Venus check,
 use the same graphics environment as a Vela login when launching external
 clients. See [Vulkan recovery](vulkan-device-loss.md#reopening-a-window-on-mesa-venus).

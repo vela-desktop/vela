@@ -380,6 +380,7 @@ void Picker::setName(const QString& name)
         m_addressFile.clear();
         m_selectedSave.clear();
         m_name = name;
+        ++m_nameRevision;
         changed();
         emit nameChanged();
     }
@@ -432,6 +433,19 @@ void Picker::go(const QString& address)
     visit(address, false);
 }
 
+void Picker::cancelVisit()
+{
+    // A new address or search is relative to the folder still on screen.
+    // On startup let the first folder arrive, even if the draft is abandoned.
+    if (!m_visiting || m_done || m_folder.path().isEmpty()) {
+        return;
+    }
+    ++m_visit;
+    m_volume.clear();
+    m_visiting = false;
+    setBusy(false);
+}
+
 bool Picker::startVisit()
 {
     if (m_done || (m_busy && !m_visiting)) {
@@ -482,6 +496,7 @@ void Picker::visit(const QString& address, bool initial)
         return;
     }
     const auto ticket = m_visit;
+    const auto nameRevision = m_nameRevision;
     const auto base = m_folder.path();
     const auto preferred = m_request["folder"].toString();
     const bool save = m_request["method"] == QLatin1String("SaveFile");
@@ -501,7 +516,7 @@ void Picker::visit(const QString& address, bool initial)
             }
             return result;
         },
-        [this, save, initial, ticket](const Visit& next) {
+        [this, save, initial, ticket, nameRevision](const Visit& next) {
             if (m_done || ticket != m_visit) {
                 return;
             }
@@ -514,7 +529,9 @@ void Picker::visit(const QString& address, bool initial)
             m_folder.setVisitedPath(next.folder, next.id);
             m_folder.setCurrentIndex(-1);
             m_folder.clearSelection();
-            if (!next.selection.isEmpty()) {
+            // The folder may still be the requested destination after a
+            // slow lookup. A newer edit supersedes the basename and selection.
+            if (!next.selection.isEmpty() && (!save || nameRevision == m_nameRevision)) {
                 if (save && (!initial || m_name.isEmpty())) {
                     setName(QFileInfo(next.selection).fileName());
                 }
@@ -535,13 +552,10 @@ void Picker::selectAddress()
     if (m_done || m_addressFile.isEmpty() || m_folder.loading()) {
         return;
     }
-    const auto row = m_folder.indexOf(m_addressFile);
-    m_addressFile.clear();
-    // A suggested save name can be absent. Never keep a pending
-    // selection after this listing or replace a later edit on refresh.
-    if (row >= 0) {
-        m_folder.select(row);
-    } else if (m_request["method"] != QLatin1String("SaveFile")) {
+    // Resolve only against this complete listing. selectPath also tells
+    // the active view to reveal the selection after a model reset.
+    m_folder.selectPath(std::exchange(m_addressFile, {}));
+    if (!m_folder.selectionCount() && m_request["method"] != QLatin1String("SaveFile")) {
         setError(tr("This file is unavailable or hidden by the current filter."));
     }
 }
@@ -609,6 +623,12 @@ void Picker::check(bool replacing)
         || (!m_selectedSave.isEmpty() && !m_folder.selectedPaths().contains(m_selectedSave))) {
         setError(tr("The selection changed. Choose it again."));
         return;
+    }
+    // Save can start before the suggested file appears in the listing.
+    // Its late highlight must not change this choice or revoke a pending
+    // overwrite prompt. The worker checks the named destination itself.
+    if (m_request["method"] == QLatin1String("SaveFile")) {
+        m_addressFile.clear();
     }
     Selection input { m_folder.path(), m_folder.directoryId(), {}, m_request["method"].toString(),
         m_request["directory"].toBool(), m_name, m_request["files"].toArray(), replacing ? m_overwrite : QString(),

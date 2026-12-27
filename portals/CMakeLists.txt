@@ -18,19 +18,19 @@ target_link_libraries(vela-portals PUBLIC vela-look vela-chooser-wire Qt6::DBus 
 target_include_directories(vela-portals PUBLIC src)
 target_compile_options(vela-portals PRIVATE -Wall -Wextra)
 
-add_executable(xdg-desktop-portal-vela src/main.cpp)
-target_compile_definitions(xdg-desktop-portal-vela PRIVATE VELA_FILES_BINARY="${CMAKE_INSTALL_FULL_BINDIR}/vela-files")
-target_compile_options(xdg-desktop-portal-vela PRIVATE -Wall -Wextra)
-target_link_libraries(xdg-desktop-portal-vela PRIVATE vela-portals)
-install(TARGETS xdg-desktop-portal-vela RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
+add_executable(xdg-desktop-portal-vela-apps src/main.cpp)
+target_compile_definitions(xdg-desktop-portal-vela-apps PRIVATE VELA_FILES_BINARY="${CMAKE_INSTALL_FULL_BINDIR}/vela-files")
+target_compile_options(xdg-desktop-portal-vela-apps PRIVATE -Wall -Wextra)
+target_link_libraries(xdg-desktop-portal-vela-apps PRIVATE vela-portals)
+install(TARGETS xdg-desktop-portal-vela-apps RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
 
-set(portal_service org.freedesktop.impl.portal.desktop.vela.service)
+set(portal_service org.freedesktop.impl.portal.desktop.vela.apps.service)
 configure_file(data/${portal_service}.in ${portal_service} @ONLY)
-configure_file(data/xdg-desktop-portal-vela.service.in xdg-desktop-portal-vela.service @ONLY)
-install(FILES data/vela.portal DESTINATION ${CMAKE_INSTALL_DATADIR}/xdg-desktop-portal/portals)
+configure_file(data/xdg-desktop-portal-vela-apps.service.in xdg-desktop-portal-vela-apps.service @ONLY)
+install(FILES data/vela-apps.portal DESTINATION ${CMAKE_INSTALL_DATADIR}/xdg-desktop-portal/portals)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${portal_service}
     DESTINATION ${CMAKE_INSTALL_DATADIR}/dbus-1/services)
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/xdg-desktop-portal-vela.service
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/xdg-desktop-portal-vela-apps.service
     DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user)
 
 if(VELA_BUILD_TOOLS)
@@ -41,7 +41,7 @@ if(VELA_BUILD_TOOLS)
 
     qt_add_executable(vela-portal-settings-test tests/settings_test.cpp)
     target_link_libraries(vela-portal-settings-test PRIVATE vela-portals Qt6::Test)
-    target_compile_definitions(vela-portal-settings-test PRIVATE VELA_PORTAL_BINARY="$<TARGET_FILE:xdg-desktop-portal-vela>")
-    add_dependencies(vela-portal-settings-test xdg-desktop-portal-vela)
+    target_compile_definitions(vela-portal-settings-test PRIVATE VELA_PORTAL_BINARY="$<TARGET_FILE:xdg-desktop-portal-vela-apps>")
+    add_dependencies(vela-portal-settings-test xdg-desktop-portal-vela-apps)
     vela_add_qt_test(NAME portal-settings COMMAND vela-portal-settings-test REQUIRE_PRIVATE_DBUS ISOLATE_XDG)
 endif()

@@ -11,6 +11,7 @@
 #include "../../common/filetransferrequest.h"
 #include "fileops.h"
 #include "permanentremoval.h"
+#include "../../common/tests/fakeinhibitors.h"
 #include "systemactions.h"
 #include "../src/transferlocks.h"
 
@@ -1202,6 +1203,54 @@ private slots:
         QCOMPARE(fault.gate->arrivals.load(), 4);
         QVERIFY(busy);
         QVERIFY(prompted);
+    }
+
+    // The computer doesn't suspend by itself during a job, nor stays awake
+    // after it, canceled or not.
+    void keepsAwakeWhileWorking()
+    {
+        if (!qEnvironmentVariableIsSet("VELA_TEST_PRIVATE_BUS")) {
+            QSKIP("needs a private bus");
+        }
+        FakeInhibitors logind;
+        QVERIFY(logind.start());
+        write(path("a/file"), "new");
+        write(path("b/file"), "old");
+        fault.gate = std::make_unique<SyncGate>();
+        m_policy = QStringLiteral("replace");
+        m_ops->drop({ QUrl::fromLocalFile(path("a/file")).toString() }, path("b"), 1);
+        QVERIFY(QTest::qWaitFor([&] { return fault.gate->waiting.tryAcquire(); }, 5000));
+        QTRY_COMPARE(logind.held(), 1);
+        QCOMPARE(logind.requests.constFirst().constFirst(), QStringLiteral("idle"));
+        QVERIFY(!logind.requests.constFirst().join(u' ').contains(m_dir->path()));
+        fault.gate->resume.release(4);
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QTRY_COMPARE(logind.held(), 0);
+        QCOMPARE(read(path("b/file")), "new");
+
+        // The confirmation worker hands the approved items to a different
+        // pool. The hold must cover removal there, through the last unlink.
+        fault.cleanup = std::make_unique<SyncGate>();
+        const auto unblock = qScopeGuard([&] { fault.cleanup->resume.release(); });
+        m_ops->deletePermanently(planFor({ path("b/file") }));
+        QTRY_VERIFY(fault.cleanup->waiting.available() > 0);
+        QTRY_COMPARE(logind.held(), 1);
+        QVERIFY(!logind.requests.constLast().join(u' ').contains(m_dir->path()));
+        fault.cleanup->resume.release();
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QTRY_COMPARE(logind.held(), 0);
+        QVERIFY(!QFileInfo::exists(path("b/file")));
+
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            return;
+        }
+        const QString archive = path("waiting.tar");
+        QCOMPARE(::mkfifo(QFile::encodeName(archive).constData(), 0600), 0);
+        m_ops->extractAll(archive);
+        QTRY_COMPARE(logind.held(), 1);
+        m_ops->cancelJob(m_ops->jobs().constLast().toMap().value(QStringLiteral("id")).toInt());
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QTRY_COMPARE(logind.held(), 0);
     }
 
     void copyNewFile()
@@ -4160,7 +4209,7 @@ private slots:
             QCOMPARE(created.size(), 0);
             QVERIFY(m_ops->undoText().isEmpty());
         }
-        QVERIFY(QDir(folder).entryList({ ".vela-archive-*" }, QDir::Hidden | QDir::Dirs).isEmpty());
+        QTRY_VERIFY(QDir(folder).entryList({ ".vela-archive-*" }, QDir::Hidden | QDir::Dirs).isEmpty());
     }
 
     void archiveDuplicateNames_data()
@@ -4204,12 +4253,21 @@ private slots:
         QTRY_VERIFY(!m_ops->jobs().constLast().toMap().value("current").toString().isEmpty());
         const QVariantMap job = m_ops->jobs().constLast().toMap();
         QCOMPARE(job.value("total").toDouble(), 0.0);
+        const auto stages = [&] {
+            return QDir(m_dir->path()).entryInfoList({ ".vela-extract-*" }, QDir::Hidden | QDir::Dirs);
+        };
+        QTRY_COMPARE(stages().size(), 1);
+        const auto stage = stages().constFirst().absoluteFilePath();
+        QTRY_VERIFY(QFileInfo(stage + "/contents").isDir());
+        struct stat info { };
+        QCOMPARE(::lstat(QFile::encodeName(stage).constData(), &info), 0);
+        QCOMPARE(info.st_mode & (S_IRWXG | S_IRWXO), 0);
         QVERIFY(!QFileInfo::exists(path("waiting")));
         write(path("waiting/mine"), "keep");
         m_ops->cancelJob(job.value("id").toInt());
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
         QCOMPARE(read(path("waiting/mine")), QByteArray("keep"));
-        QVERIFY(QDir(m_dir->path()).entryList({ ".vela-extract-*" }, QDir::Hidden | QDir::Dirs).isEmpty());
+        QTRY_VERIFY(stages().isEmpty());
     }
 
     void createdKeepsRequestThroughConflictAndWorker()
@@ -4565,6 +4623,9 @@ private slots:
         m_ops->extractAll(archive);
         QVERIFY(createdSpy.wait(10000));
         const QString extracted = createdSpy.first().at(0).toString();
+        const auto sibling = m_ops->createFolder(QFileInfo(extracted).absolutePath());
+        QVERIFY(!sibling.isEmpty());
+        QCOMPARE(QFile::permissions(extracted), QFile::permissions(sibling));
         QCOMPARE(read(extracted + QStringLiteral("/alpha.txt")), QByteArray("alpha"));
         QCOMPARE(read(extracted + QStringLiteral("/beta.txt")), QByteArray("beta"));
 
@@ -5099,6 +5160,10 @@ private slots:
 int main(int argc, char* argv[])
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
+    // Never the computer's logind: only the fake one, if there is a bus for it.
+    qputenv("DBUS_SYSTEM_BUS_ADDRESS",
+        qEnvironmentVariableIsSet("VELA_TEST_PRIVATE_BUS") ? qgetenv("DBUS_SESSION_BUS_ADDRESS")
+                                                           : QByteArray("unix:path=/nonexistent"));
     QGuiApplication app(argc, argv);
     if (argc == 3 && QByteArray(argv[1]) == "--interrupt-removal") {
         using namespace vela::files::removal;
@@ -5138,6 +5203,14 @@ int main(int argc, char* argv[])
             return !jobs.isEmpty() && jobs.last().toMap().value(QStringLiteral("finished")).toBool();
         }, 30000);
         return finished ? 1 : 2;
+    }
+    // Undo moves created items to the Recycle Bin. Give these tests a
+    // private home bin on the same filesystem as their QTemporaryDir,
+    // even when the runner sets TMPDIR independently of XDG_DATA_HOME.
+    QTemporaryDir data;
+    if (!data.isValid() || !qputenv("XDG_DATA_HOME", QFile::encodeName(data.path()))) {
+        qCritical("Cannot set up the private test data directory");
+        return 1;
     }
     Transfers test;
     return QTest::qExec(&test, argc, argv);

@@ -11,9 +11,9 @@
       "confusing-expression-statement": 27,
       "id-shadows-member": 6,
       "import": 14,
-      "missing-property": 241,
+      "missing-property": 240,
       "property-override": 1,
-      "unqualified": 1716,
+      "unqualified": 1688,
       "unresolved-type": 1
     }
   }

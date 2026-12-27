@@ -28,8 +28,9 @@ Item {
     enabled: inputScope.current
     z: inputScope.layer
 
-    // The panels' background (MenuPanel.fill).
-    property color fill: Theme.popup
+    // In a window there is no compositor blur between a menu and the
+    // text under it. The shell sets the material for its own surface.
+    property color fill: Theme.flyout
     property var hiddenEntries: []
     Connections {
         target: inputScope.route

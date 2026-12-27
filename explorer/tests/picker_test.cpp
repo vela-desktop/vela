@@ -531,6 +531,30 @@ private slots:
         QTRY_COMPARE(picker.folder()->rowCount(), 1);
     }
 
+    void editLocationRetiresPendingVisit()
+    {
+        QTemporaryDir root;
+        QTemporaryDir other;
+        Picker picker({ { "method", "OpenFile" }, { "folder", root.path() } });
+        picker.begin();
+        picker.cancelVisit();
+        QTRY_VERIFY(!picker.busy() && !picker.folder()->loading());
+        QCOMPARE(picker.folder()->path(), root.path());
+
+        QSignalSpy entered(&picker, &Picker::entered);
+        picker.go(other.path());
+        picker.cancelVisit();
+        QVERIFY(!picker.busy());
+        picker.openVolume("usb");
+        picker.cancelVisit();
+        picker.mounted("usb", other.path(), {});
+        QTRY_VERIFY(!QThreadPool::globalInstance()->activeThreadCount());
+        QCoreApplication::processEvents();
+        QVERIFY(!picker.busy());
+        QCOMPARE(entered.size(), 0);
+        QCOMPARE(picker.folder()->path(), root.path());
+    }
+
     void hiddenOrFilteredAddress()
     {
         QTemporaryDir root;
@@ -637,6 +661,138 @@ private slots:
         picker.replace();
         QTRY_COMPARE(done.count(), 1);
         QCOMPARE(result(done).value("paths").toArray(), QJsonArray { encoded(QFile::encodeName(link)) });
+    }
+
+    void editDuringVisit_data()
+    {
+        QTest::addColumn<bool>("initial");
+        QTest::addColumn<bool>("existing");
+        QTest::newRow("initial-file") << true << true;
+        QTest::newRow("initial-name") << true << false;
+        QTest::newRow("address-file") << false << true;
+        QTest::newRow("address-name") << false << false;
+    }
+
+    void editDuringVisit()
+    {
+        QFETCH(bool, initial);
+        QFETCH(bool, existing);
+        QTemporaryDir root;
+        const auto sub = root.filePath("sub");
+        QVERIFY(QDir().mkdir(sub));
+        const auto suggestion = root.filePath("sub/first.txt");
+        if (existing) {
+            writeFile(suggestion);
+        }
+        Picker picker(
+            { { "method", "SaveFile" }, { "folder", root.path() }, { "file", initial ? suggestion : QString() } });
+        QSignalSpy done(&picker, &Picker::finished);
+        if (initial) {
+            picker.begin();
+        } else {
+            load(picker, root.path());
+            picker.go(suggestion);
+        }
+        QVERIFY(picker.visiting());
+        // Before dispatching the result, change the name in the editor.
+        picker.setName("mine.txt");
+        QTRY_VERIFY(!picker.busy() && !picker.folder()->loading());
+        QCOMPARE(picker.folder()->path(), sub);
+        QCOMPARE(picker.name(), QStringLiteral("mine.txt"));
+        QCOMPARE(picker.folder()->selectionCount(), 0);
+        picker.accept();
+        QTRY_COMPARE(done.count(), 1);
+        QCOMPARE(result(done).value("paths").toArray(),
+            QJsonArray { encoded(QFile::encodeName(root.filePath("sub/mine.txt"))) });
+    }
+
+    void revealAddress()
+    {
+        QTemporaryDir root;
+        const auto target = root.filePath("z.txt");
+        writeFile(target);
+        writeFile(root.filePath("a.txt"));
+        Picker picker({ { "method", "OpenFile" }, { "folder", root.path() } });
+        load(picker, root.path());
+        QSignalSpy appeared(picker.folder(), &FolderModel::pathAppeared);
+        picker.go(target);
+        QTRY_VERIFY(!picker.busy() && !picker.folder()->loading());
+        QCOMPARE(picker.folder()->selectedPaths(), QStringList { target });
+        QCOMPARE(appeared.size(), 1);
+        QCOMPARE(appeared.first().first().toInt(), picker.folder()->indexOf(target));
+        QVERIFY(!appeared.first().last().toBool());
+    }
+
+    void acceptBeforeListing_data()
+    {
+        QTest::addColumn<bool>("existing");
+        QTest::newRow("new file") << false;
+        QTest::newRow("replace") << true;
+    }
+
+    void acceptBeforeListing()
+    {
+        QFETCH(bool, existing);
+        QTemporaryDir root;
+        const auto suggestion = root.filePath("report.txt");
+        if (existing) {
+            writeFile(suggestion);
+        }
+        Picker picker({ { "method", "SaveFile" }, { "file", suggestion } });
+        QSignalSpy done(&picker, &Picker::finished);
+        QSignalSpy overwrite(&picker, &Picker::confirmReplace);
+        connect(&picker, &Picker::entered, &picker, [&] {
+            QVERIFY(picker.folder()->loading());
+            QCOMPARE(picker.name(), QStringLiteral("report.txt"));
+            picker.accept();
+        });
+        load(picker, root.path());
+        QCOMPARE(overwrite.count(), existing ? 1 : 0);
+        if (existing) {
+            QCOMPARE(done.count(), 0);
+            picker.replace();
+            QTRY_VERIFY(!picker.busy());
+        }
+        QCOMPARE(done.count(), 1);
+        QCOMPARE(result(done).value("paths").toArray(), QJsonArray { encoded(QFile::encodeName(suggestion)) });
+        QCOMPARE(QFileInfo::exists(suggestion), existing);
+        if (existing) {
+            QFile file(suggestion);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(file.readAll(), QByteArray("before"));
+        }
+    }
+
+    void missingSuggestionDuringSave_data()
+    {
+        QTest::addColumn<bool>("cursor");
+        QTest::newRow("empty") << false;
+        QTest::newRow("cursor only") << true;
+    }
+
+    void missingSuggestionDuringSave()
+    {
+        QFETCH(bool, cursor);
+        QTemporaryDir root;
+        writeFile(root.filePath("another.txt"));
+        const auto suggestion = root.filePath("future.txt");
+        Picker picker({ { "method", "SaveFile" }, { "file", suggestion } });
+        load(picker, root.path());
+        QSignalSpy done(&picker, &Picker::finished);
+        QSignalSpy edited(picker.folder(), &FolderModel::selectionEdited);
+        if (cursor) {
+            picker.folder()->setCurrentIndex(0);
+        }
+        QCOMPARE(picker.folder()->selectionCount(), 0);
+        picker.accept();
+        QVERIFY(picker.busy());
+        // A listing completing during validation can try to reveal a
+        // suggested name that does not exist yet. It changes no choice.
+        picker.folder()->selectPath(suggestion);
+        QCOMPARE(edited.count(), 0);
+        QTRY_COMPARE(done.count(), 1);
+        QCOMPARE(result(done).value("paths").toArray(), QJsonArray { encoded(QFile::encodeName(suggestion)) });
+        QVERIFY(!QFileInfo::exists(suggestion));
     }
 
     void lateSuggestion()

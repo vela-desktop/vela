@@ -10,6 +10,7 @@
 
 #include "appmodel.h"
 #include "foldermodel.h"
+#include "keepawake.h"
 #include "links.h"
 #include "peek.h"
 #include "systemactions.h"
@@ -64,6 +65,12 @@
 #include <utility>
 
 namespace {
+
+// For KeepAwake, seen by every user of the computer.
+QString awakeReason()
+{
+    return QCoreApplication::translate("Files", "Working on files");
+}
 
 QString trashDir()
 {
@@ -1515,6 +1522,7 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
     };
     auto& pool = transfer.recordUndo ? m_transferPool : m_restorePool;
     pool.start([self, job, transfer, policy, post] {
+        const KeepAwake awake(awakeReason());
         // Count every directory and symlink as one unit, and files by bytes.
         // This exactly matches copyOne(), including empty nested directories.
         // A same-device move may fall back to copying if rename fails.
@@ -2809,6 +2817,7 @@ void FileOps::trash(const QStringList& paths, const QVariant& snapshot)
     auto result = std::make_shared<UndoStep>();
     m_pendingTrash.append(result);
     m_metadataPool.start([self, job, targets, post, result] {
+        const KeepAwake awake(awakeReason());
         vela::files::removal::BinBatch batch;
         UndoStep& step = *result;
         step.label = QCoreApplication::translate("Files", "Delete");
@@ -3007,7 +3016,10 @@ void FileOps::deletePermanently(const QVariant& value)
         }
         QMetaObject::invokeMethod(qApp, [self, finish = std::move(finish)]() mutable {
             if (self) {
-                self->m_transferPool.start(std::move(finish));
+                self->m_transferPool.start([finish = std::move(finish)]() mutable {
+                    const KeepAwake awake(awakeReason());
+                    finish();
+                });
             }
         });
     });
@@ -3027,6 +3039,7 @@ void FileOps::restoreFromTrash(const QStringList& paths, const QVariant& snapsho
     QPointer<FileOps> self(this);
     ++m_pendingCommands;
     m_metadataPool.start([self, targets] {
+        const KeepAwake awake(awakeReason());
         using namespace vela::files::removal;
         auto batch = std::make_shared<BinBatch>();
         QList<Transfer> crossDevice;
@@ -3223,6 +3236,7 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
     };
     m_transferPool.start([self, job, arguments, destination, output, current, undoLabel, failure, post, extracting,
                              request, keys, fromDesktop] {
+        const KeepAwake awake(awakeReason());
         using namespace vela::files::removal;
         const auto cancelled = [] { return QCoreApplication::translate("Files", "Canceled"); };
         post(0, 0, current, false, QString());
@@ -3279,12 +3293,14 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             }
         });
         const auto source = QDir(scratch.anchored()).filePath(QStringLiteral("contents"));
-        const auto bytes = QFile::encodeName(source);
-        if (extracting && ::mkdir(bytes.constData(), 0777) != 0) {
+        // The staging directory stays private. Its child becomes the published
+        // folder, so use the same creation defaults as a new folder in Files.
+        if (extracting && !QDir().mkdir(source)) {
             post(0, 0, {}, true, failure);
             return;
         }
         // Normal creation permissions, narrowed by umask.
+        const auto bytes = QFile::encodeName(source);
         const int fd = ::open(bytes.constData(),
             O_CLOEXEC | O_NOFOLLOW | (extracting ? O_PATH | O_DIRECTORY : O_CREAT | O_EXCL | O_WRONLY),
             0666); // NOSONAR(cpp:S2612)
@@ -3496,6 +3512,7 @@ void FileOps::applyUndo(std::shared_ptr<const UndoStep> result)
     QPointer<FileOps> self(this);
     ++m_pendingCommands;
     m_metadataPool.start([self, result] {
+        const KeepAwake awake(awakeReason());
         using namespace vela::files::removal;
         const UndoStep& step = *result;
         const auto captured = [&](const QString& path) {

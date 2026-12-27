@@ -42,7 +42,10 @@ MouseArea {
         outline.y = top - viewport.contentY
         outline.width = right - left
         outline.height = bottom - top
-        const rows = rowsIn(left, top, right, bottom)
+        // Inserting before a scrolled ListView or GridView can move its
+        // origin. The outline uses content coordinates, rows start at zero.
+        const origin = viewport.originY
+        const rows = rowsIn(left, top - origin, right, bottom - origin)
         // The model takes the union in a set. No scan per added row.
         for (const row of base) rows.push(row)
         folder.selectRows(rows, false)

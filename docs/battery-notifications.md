@@ -5,7 +5,7 @@ own and the peripherals' (mice, keyboards, headsets, game controllers),
 whatever way they connect (a Logitech receiver, Bluetooth, USB). Only
 UPower is read; there is no backend for any one vendor.
 
-> **Status:** Implemented. **Checked:** 20 November 2026, `215337ef`.
+> **Status:** Implemented. **Checked:** 26 December 2026, 0.3 development branch.
 >
 > **Remaining:** a check in a real session, with a real mouse running low and a laptop. The tests are in §9.
 
@@ -43,11 +43,11 @@ is where they come back, for every device UPower knows.
 `UPowerBatteries` (shell/src/upowerbatteries.h) follows UPower on the
 system bus:
 
-- `EnumerateDevices` at start and whenever UPower gets a new owner, and the
-  **DisplayDevice**, which isn't enumerated: the PC's batteries together.
+- `EnumerateDevices` at start, after resume and whenever UPower gets a
+  new owner. Read the daemon and **DisplayDevice** separately.
 - `DeviceAdded` and `DeviceRemoved`.
-- Each device's `PropertiesChanged`, which refreshes **that device only**:
-  the signal's own path (QDBusContext), not every device.
+- Each `PropertiesChanged` refreshes its sender's object path. Inconsistent
+  source readings trigger bounded retries of the relevant power devices.
 - Each reading is a `GetAll`, async. A reply older than the last request
   for the device, or from a previous UPower, is dropped. Requests are
   numbered across devices, so a device removed and added again at the same
@@ -55,9 +55,14 @@ system bus:
 - A read that fails (UPower busy, a timeout) is asked again after 1, 2 and
   3 seconds, then left until the device's next signal.
 
-Never followed after their first reading: line power, UPSs and the power
-supply batteries (BAT0, BAT1), which are in the DisplayDevice already. A
-laptop's BAT0 changes often, and would otherwise cost a read each time.
+Starting with 0.3, the shell shares this observer with the taskbar and
+Quick Settings. It follows line power and the physical system packs
+(BAT0, BAT1) for [source detection](power-management.md#source-and-battery-state).
+System packs never generate individual alerts. When a UPS occupies
+DisplayDevice, the system reading comes from the laptop's packs. Multiple
+packs require valid energy and full capacity in Wh for each percentage
+calculation. A combined warning requires agreement across the packs.
+The stable system identity avoids duplicate alerts on a change of source.
 
 ## 4. When to tell
 
@@ -85,7 +90,8 @@ A device is not present when it is of unknown type, or a battery bay
 
 ### 4.2 The PC: the user's level
 
-The DisplayDevice is present when it is a battery and `IsPresent`. While it
+The system reading comes from a present DisplayDevice of type Battery
+or the physical packs when a UPS occupies that device (§3). While it
 discharges, low is **at or under the user's level** (`battery/lowLevel`,
 §6), not UPower's low warning: the user's choice wins. Critical is UPower's
 `WarningLevel` Critical or Action, just before UPower's critical action
@@ -179,14 +185,13 @@ level. A critical one is never closed by the level.
   already shows BlueZ's levels.
 - UPower's critical action itself: it's the system's (`UPower.conf`).
 - Remembering what was told across shell restarts (§4.4).
-- `SystemStatus` (the taskbar's battery) keeps its own reading of the
-  DisplayDevice.
 
 ## 8. Code
 
 | File | Role |
 |---|---|
 | shell/src/upowerbatteries.h | UPower on D-Bus, readings out (§3) |
+| shell/src/powerstate.h | Shared source, system charge and pack inventory |
 | shell/src/batteryalerts.h | the policy, pure (§4) |
 | shell/src/batterynotices.h | readings in, notifications out (§5) |
 | shell/src/batterysettings.h | the `[battery]` keys, read alike by the shell and Settings (§6) |
@@ -195,17 +200,17 @@ level. A critical one is never closed by the level.
 
 | Test | What it covers |
 |---|---|
-| `shell-battery-alerts` (unit) | reading UPower's properties (warning level, unknown coarse level, 0% before the first reading, presence, states, identity, what isn't followed); the policy: once, escalation, bouncing, charging, reconnecting, devices apart, the PC's level, the switches and the level moving |
-| `shell-battery-notices` | a fake UPower on a private bus, end to end: the notifications at start, only the sender read, BAT0 not followed, bouncing and reconnecting under another path, UPower restarting, a late reply dropped (also for a device added again at the same path), failed reads retried, the PC's battery and plugging in, settings live, Do not disturb and expiry, dismissed, an identity that stays, no UPower |
+| `shell-battery-alerts` | Source and charging state, pack inventory, weighted charge, warnings, unknown and coarse readings, identity, notification thresholds and deduplication |
+| `shell-battery-notices` | Fake UPower and logind on a private bus, source negotiation, UPS and pack replacement, delayed and failed reads, resume and restart, notification delivery, expiry, dismissal and settings changes |
+| `shell-requested-switches` | Status labels, source, unknown charge and icon state |
 | `shell-notification-silence` | `x-vela-expires`; a critical notification that stays kept on screen when the popups are full |
 | `shell-config`, `settings-preferences` | the `[battery]` keys, read and written, a bad level ignored |
 
-Each of these was checked by mutation: every rule above removed or
-inverted in turn (only the sender read, BAT0 unfollowed, the rearming
-rules, `x-vela-expires` sent and honored, the user's level, UPower's
-critical, the identity kept, the low one closed on critical, the two
-guesses, the switches and the level, stale replies and requests numbered
-across devices, failed reads retried and their bound, the DisplayDevice
-added, the level's range, no critical for the PC outside discharging, the
-level moved while unknown, a critical one that stays kept on screen) makes
-at least one of them fail.
+The original alert tests at `215337ef` used mutation checks on reading,
+rearming, thresholds, delivery and retry limits. The old expectation that
+the observer stops following BAT0 is superseded in 0.3. The sender-only
+test now changes BAT0 and verifies that the aggregate stays untouched.
+Two additional regressions were reproduced on a private bus before
+fixing them. A conflict with an offline supply needs a fresh reading of
+the pack when a UPS occupies DisplayDevice. Re-enabling alerts during
+resume must wait for the new percentage.

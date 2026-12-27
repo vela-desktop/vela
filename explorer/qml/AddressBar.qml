@@ -13,6 +13,7 @@ Item {
     id: bar
     property var tab
     property bool chooser: false
+    signal locationEdited()
     readonly property var operations: chooser ? null : Ops
     property var places: Places
     readonly property var hostWindow: Window.window
@@ -151,6 +152,7 @@ Item {
         TextInput {
             id: editor
             objectName: "addressEditor"
+            onTextEdited: if (bar.chooser) bar.locationEdited()
             Accessible.name: qsTr("Location")
             visible: bar.editing
             anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
@@ -212,6 +214,7 @@ Item {
         TextInput {
             id: search
             objectName: "searchInput"
+            onTextEdited: if (bar.chooser) bar.locationEdited()
             Accessible.name: qsTr("Search %1").arg(bar.tab.title)
             anchors { fill: parent; leftMargin: 10; rightMargin: 32 }
             verticalAlignment: TextInput.AlignVCenter

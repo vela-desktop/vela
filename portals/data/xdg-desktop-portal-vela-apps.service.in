@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 [Unit]
-Description=Vela desktop portal
+Description=Vela file chooser and settings portals
 PartOf=graphical-session.target vela-session.target
 After=graphical-session.target
 
 [Service]
 Type=dbus
-BusName=org.freedesktop.impl.portal.desktop.vela
-ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/xdg-desktop-portal-vela
+BusName=org.freedesktop.impl.portal.desktop.vela.apps
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/xdg-desktop-portal-vela-apps

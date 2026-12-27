@@ -29,6 +29,7 @@
 #include "levelmeter.h"
 #include "network.h"
 #include "preferences.h"
+#include "powerpanel.h"
 #include "settingspages.h"
 #include "trayicons.h"
 #include "servicemenus.h"
@@ -217,6 +218,7 @@ int main(int argc, char* argv[])
         [&layouts] { layouts.setLanguage(vela::language::effective()); });
     KeyboardPreview preview; // Keyboard > Layouts: a layout tried before it is added
     SystemStatus status(&bluetooth);
+    PowerPanel powerPanel;
     Brightness brightness;
     ServiceMenus serviceMenus; // read when Personalization > Context menu opens
     TrayIcons trayIcons(nullptr, false); // Personalization > Taskbar > Notification area
@@ -251,6 +253,7 @@ int main(int argc, char* argv[])
     context->setContextProperty(QStringLiteral("Shortcuts"), &shortcuts);
     context->setContextProperty(QStringLiteral("Preview"), &preview);
     context->setContextProperty(QStringLiteral("Status"), &status);
+    context->setContextProperty(QStringLiteral("PowerPanel"), &powerPanel);
     context->setContextProperty(QStringLiteral("Brightness"), &brightness);
     auto* window = ui.loadWindow(engine, QStringLiteral("Vela.Settings"), QStringLiteral("Main"));
     if (!window) {

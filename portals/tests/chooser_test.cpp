@@ -21,7 +21,7 @@ using namespace vela;
 
 namespace {
 
-constexpr QLatin1StringView service("org.freedesktop.impl.portal.desktop.vela");
+constexpr QLatin1StringView service("org.freedesktop.impl.portal.desktop.vela.apps");
 constexpr QLatin1StringView desktop("org.freedesktop.portal.Desktop");
 constexpr QLatin1StringView object("/org/freedesktop/portal/desktop");
 constexpr QLatin1StringView iface("org.freedesktop.impl.portal.FileChooser");
@@ -87,7 +87,7 @@ int simulated()
     }
     const auto filters = request.value("filters").toArray();
     if (title == "open"
-        && (request["method"] != "OpenFile" || request["folder"] != "/tmp" || request["modal"].toBool(true)
+        && (request["method"] != "OpenFile" || request["folder"] != "/test/a & b" || request["modal"].toBool(true)
             || request["filter"] != 1 || request["app"] != "org.example.App" || request["parent"] != "wayland:owner"
             || filters.size() != 2 || request["accept"] != "_Open"
             || filters[1].toObject().value("types").toArray() != QJsonArray { "image/*" }
@@ -114,7 +114,7 @@ int simulated()
         choices.append(choice.toObject().value("initial"));
     }
     const auto response = chooser::encode({ { "response", 0 }, { "paths", paths }, { "choices", choices },
-        { "filter", request.value("filter") }, { "writable", false } });
+        { "filter", request.value("filter") }, { "writable", title == "edit" } });
     if (title == "partial") {
         send(response.chopped(1));
     } else if (title == "duplicate") {
@@ -210,7 +210,7 @@ private slots:
         auto reply = invoke(makeCall("open", "options",
             {
                 { "accept_label", "_Open" },
-                { "current_folder", QByteArray("/tmp\0", 5) },
+                { "current_folder", QByteArray("/test/a & b") + '\0' },
                 { "modal", false },
                 { "multiple", true },
                 { "choices", QVariant::fromValue(choices) },
@@ -225,6 +225,13 @@ private slots:
         QCOMPARE(out["uris"].toStringList(),
             (QStringList { "file:///test/one%20%26%20%23%25.txt", "file:///test/%C3%A8.txt" }));
         QCOMPARE(out["writable"].typeId(), QMetaType::Bool);
+        QVERIFY(!out["writable"].toBool());
+
+        auto editable = invoke(makeCall("edit", "editable"));
+        expect(editable, 0);
+        const auto grant = editable.argumentAt<1>().value("writable");
+        QCOMPARE(grant.typeId(), QMetaType::Bool);
+        QVERIFY(grant.toBool());
     }
 
     void saves()

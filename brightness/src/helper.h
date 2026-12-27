@@ -33,6 +33,7 @@ struct vela_helper {
     // `power on` from the compositor (the fake monitors wake up then).
     void (*power_on)(void *data);
     void *power_data;
+    uint64_t sample; // acknowledge the latest one-shot read even if unchanged
     struct vela_line_reader reader;
 };
 

@@ -740,6 +740,13 @@
     </message>
 </context>
 <context>
+    <name>PowerController</name>
+    <message>
+        <source>The computer wasn&apos;t ready to suspend in time.</source>
+        <translation>Il computer non era pronto per la sospensione in tempo.</translation>
+    </message>
+</context>
+<context>
     <name>Properties</name>
     <message>
         <source>%1 (%2 bytes)</source>
@@ -1842,6 +1849,14 @@
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
         <translation>menu start tutte le app lettera alfabeto filtro rotella scorrimento tastiera</translation>
     </message>
+    <message>
+        <source>Suspend after</source>
+        <translation>Sospendi dopo</translation>
+    </message>
+    <message>
+        <source>suspend sleep standby idle timeout battery laptop</source>
+        <translation>sospendi sospensione standby inattività batteria portatile</translation>
+    </message>
 </context>
 <context>
     <name>Shell</name>
@@ -2154,6 +2169,45 @@
     <message>
         <source>; echo; read -r -p &apos;Press Enter to close&apos; _</source>
         <translation>; echo; read -r -p &apos;Premi Invio per chiudere&apos; _</translation>
+    </message>
+</context>
+<context>
+    <name>SystemStatus</name>
+    <message>
+        <source>On battery</source>
+        <translation>A batteria</translation>
+    </message>
+    <message>
+        <source>Plugged in</source>
+        <translation>Alimentazione esterna</translation>
+    </message>
+    <message>
+        <source>Charging</source>
+        <translation>In carica</translation>
+    </message>
+    <message>
+        <source>Discharging</source>
+        <translation>In scarica</translation>
+    </message>
+    <message>
+        <source>Empty</source>
+        <translation>Scarica</translation>
+    </message>
+    <message>
+        <source>Fully charged</source>
+        <translation>Carica completa</translation>
+    </message>
+    <message>
+        <source>Charging paused</source>
+        <translation>Ricarica in pausa</translation>
+    </message>
+    <message>
+        <source>Discharging paused</source>
+        <translation>Scarica in pausa</translation>
+    </message>
+    <message>
+        <source>Battery state unknown</source>
+        <translation>Stato batteria sconosciuto</translation>
     </message>
 </context>
 <context>
@@ -2517,6 +2571,26 @@
         <source>Show desktop</source>
         <translation>Mostra Desktop</translation>
     </message>
+    <message>
+        <source>Battery</source>
+        <translation>Batteria</translation>
+    </message>
+    <message>
+        <source>&amp;Energy saver</source>
+        <translation>&amp;Risparmio energia</translation>
+    </message>
+    <message>
+        <source>&amp;Balanced</source>
+        <translation>&amp;Bilanciata</translation>
+    </message>
+    <message>
+        <source>Best &amp;performance</source>
+        <translation>&amp;Prestazioni migliori</translation>
+    </message>
+    <message>
+        <source>Power &amp;&amp; battery &amp;settings</source>
+        <translation>&amp;Impostazioni di alimentazione e batteria</translation>
+    </message>
 </context>
 <context>
     <name>TaskbarApps</name>
@@ -2569,6 +2643,10 @@
     <message>
         <source>Microphone on</source>
         <translation>Microfono attivato</translation>
+    </message>
+    <message>
+        <source>Brightness unavailable</source>
+        <translation>Luminosità non disponibile</translation>
     </message>
 </context>
 <context>

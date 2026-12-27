@@ -25,7 +25,9 @@ except ImportError:
     Gio = None
 
 FRONT = "org.freedesktop.portal.Desktop"
-BACK = "org.freedesktop.impl.portal.desktop.vela"
+BACK = "org.freedesktop.impl.portal.desktop.vela.apps"
+POWER = "org.freedesktop.impl.portal.desktop.vela"
+INHIBIT = "org.freedesktop.portal.Inhibit"
 DESKTOP = "/org/freedesktop/portal/desktop"
 SETTINGS = "org.freedesktop.portal.Settings"
 CHOOSER = "org.freedesktop.portal.FileChooser"
@@ -33,6 +35,7 @@ REQUEST = "org.freedesktop.portal.Request"
 APPEARANCE = "org.freedesktop.appearance"
 FILES = Path(BUILD, "explorer", "vela-files")
 SERVICE = Path(BUILD, "portals", "vela-portal-test")
+POWER_SERVICE = Path(BUILD, "shell", "portal", "xdg-desktop-portal-vela")
 
 
 def system_program(name):
@@ -91,10 +94,11 @@ class Desktop:
         assert self.env["WAYLAND_DISPLAY"] != os.environ.get("WAYLAND_DISPLAY")
         assert self.env["DBUS_SESSION_BUS_ADDRESS"] == self.address
         # XDG_DESKTOP_PORTAL_DIR overrides both the descriptors and the
-        # search path for portals.conf. Expose only the backend under test.
+        # search path for portals.conf. Expose both Vela backends together.
         portals = self.root / "portals"
         portals.mkdir()
-        shutil.copy(Path(ROOT, "portals/data/vela.portal"), portals)
+        shutil.copy(Path(ROOT, "portals/data/vela-apps.portal"), portals)
+        shutil.copy(Path(ROOT, "shell/portal/vela.portal"), portals)
         shutil.copy(Path(ROOT, "session/vela-portals.conf"), portals)
         self.env.update(XDG_DESKTOP_PORTAL_DIR=str(portals), XDG_CURRENT_DESKTOP="Vela:KDE",
                         QT_FORCE_STDERR_LOGGING="1", GSETTINGS_BACKEND="memory", PIPEWIRE_REMOTE="vela-nonexistent")
@@ -117,6 +121,8 @@ class Desktop:
                  "UpdateActivationEnvironment", "(a{ss})", activation)
         else:
             self.backend = self.start(BACK, [SERVICE, "--serve", FILES], WAYLAND_DEBUG="client")
+        # The compositor checks the identity of this executable.
+        self.power = self.start(POWER, [POWER_SERVICE])
         self.front = self.start(FRONT, [XDP, "-v"])
         # Bring the seat up once, before the chooser gets focus. Replacing
         # its keyboard on each key sequence can deliver a leave first.
@@ -453,6 +459,44 @@ class Portals(unittest.TestCase):
         desk.answer(handle, 1)
         # Request.Close does not produce a public Response signal.
         self.assertEqual(set(desk.responses), {handle})
+
+    def test_picker_and_settings_survive_inhibit_backend_loss(self):
+        desk = self.desktop()
+        handle = desk.request()
+        desk.opened()
+        desk.power.kill()
+        desk.power.wait(timeout=5)
+        self.assertEqual(desk.setting("ReadOne", "(ss)", APPEARANCE, "color-scheme"), 1)
+        desk.keys("End", "Return")
+        self.assertEqual(paths(desk.answer(handle)), [os.fsencode(desk.folder / "Zeta.txt")])
+        desk.windows(0)
+
+    def test_inhibit_survives_picker_cancellation_and_backend_loss(self):
+        desk = self.desktop()
+
+        def held(count):
+            desk.vela.wait_for(lambda _: (s := desk.vela.query("watch power"))["portal"]
+                               and s["portalIdle"] == s["portalSuspend"] == count,
+                               read_state=False, what=f"{count} portal holds")
+
+        hold = call(desk.bus, FRONT, DESKTOP, INHIBIT, "Inhibit", "(sua{sv})", "", 12,
+                    {"handle_token": GLib.Variant("s", "power")})[0]
+        held(1)
+        first = desk.request()
+        desk.opened()
+        self.assertEqual(desk.setting("ReadOne", "(ss)", APPEARANCE, "color-scheme"), 1)
+        desk.close(first)
+        desk.windows(0)
+        held(1)
+        desk.request()
+        desk.opened()
+        desk.backend.kill()
+        desk.backend.wait(timeout=5)
+        desk.windows(0)
+        self.assertIsNone(desk.power.poll())
+        held(1)
+        desk.close(hold)
+        held(0)
 
     def test_lost_picker_and_lost_backend(self):
         desk = self.desktop()

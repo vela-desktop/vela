@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
@@ -10,7 +12,7 @@ Item {
     id: view
     property var tab
     property bool chooser: false
-    readonly property var operations: chooser ? null : Ops
+    property var operations: null
     readonly property var hostWindow: Window.window
     property var model: tab.model
     property string mode: "large" // large, medium, small
@@ -32,7 +34,21 @@ Item {
         if (key === Qt.Key_PageDown) return Math.min(n - 1, c + columns * rows)
         return c
     }
-    function ensureVisible(row) { grid.positionViewAtIndex(row, GridView.Contain) }
+    property Item renameTarget
+    readonly property alias viewport: grid
+    function renameRect() {
+        const item = renameTarget
+        if (!item) return Qt.rect(0, 0, 0, 0)
+        const compact = mode === "small"
+        return Qt.rect(item.x - grid.contentX + (compact ? 30 : 4),
+                       item.y - grid.contentY + (compact ? 2 : iconSize + 10),
+                       item.width - (compact ? 34 : 8), 0)
+    }
+    function ensureVisible(row) {
+        if (row < 0) return
+        position.pending = false
+        grid.positionViewAtIndex(row, GridView.Contain)
+    }
 
     GridView {
         id: grid
@@ -56,30 +72,7 @@ Item {
         currentIndex: view.model.currentIndex
         highlightFollowsCurrentItem: false
 
-        // Keep vertical scroll steady across bulk batch merges in the same folder/search.
-        property real savedContentY: 0
-        property string savedPath: ""
-        property string savedSearch: ""
-        Connections {
-            target: view.model
-            function onModelAboutToBeReset() {
-                grid.savedContentY = grid.contentY
-                grid.savedPath = view.model.path
-                grid.savedSearch = view.model.search
-            }
-            function onModelReset() {
-                if (view.model.path === grid.savedPath && view.model.search === grid.savedSearch) {
-                    const target = grid.savedContentY
-                    Qt.callLater(() => {
-                        if (!view.model || view.model.path !== grid.savedPath || view.model.search !== grid.savedSearch) return
-                        grid.forceLayout()
-                        const rows = Math.ceil(view.model.count / Math.max(1, view.columns))
-                        const max = Math.max(0, rows * view.cellHeight - grid.height + grid.bottomMargin)
-                        grid.contentY = Math.max(0, Math.min(max, target))
-                    })
-                }
-            }
-        }
+        ViewPosition { id: position; fileView: view }
 
         SelectionBand {
             viewport: grid
@@ -136,6 +129,11 @@ Item {
                 if (!pooled && enabled && visible && index >= 0 && view.model.pathAt(index) === path
                         && !view.hostWindow?.inputBlocked) view.tab.activate(index)
             }
+            readonly property bool editing: !view.chooser && view.tab.renamingPath === cell.path
+            onEditingChanged: {
+                if (editing) view.renameTarget = cell
+                else if (view.renameTarget === cell) view.renameTarget = null
+            }
             readonly property bool small: view.mode === "small"
             // A recycled cell takes its new file's state at once.
             GridView.onPooled: { pooled = true; fill.animated = false }
@@ -167,7 +165,7 @@ Item {
             }
             RoleText {
                 role: cell.small ? RoleText.Body : RoleText.Detail
-                visible: view.chooser || view.tab.renamingPath !== cell.path
+                visible: !cell.editing
                 x: cell.small ? 34 : 6
                 y: cell.small ? (parent.height - height) / 2 : icon.y + icon.height + 6
                 width: cell.small ? parent.width - 40 : parent.width - 12
@@ -179,23 +177,6 @@ Item {
                 maximumLineCount: cell.small ? 1 : 2
                 elide: cell.small ? Text.ElideRight : Text.ElideMiddle
             }
-            Loader {
-                active: !view.chooser && view.tab.renamingPath === cell.path
-                x: cell.small ? 30 : 4
-                y: cell.small ? 2 : icon.y + icon.height + 2
-                width: cell.small ? parent.width - 34 : parent.width - 8
-                z: 2
-                sourceComponent: RenameField {
-                    path: cell.path
-                    name: cell.name
-                    initialText: view.tab.retryRenamePath === cell.path ? view.tab.retryRenameText : ""
-                    isDir: cell.isDir
-                    centered: !cell.small
-                    onDone: newName => view.tab.finishRename(cell.path, newName)
-                    onCancelled: view.tab.cancelRename()
-                }
-            }
-
             Item {
                 id: proxy
                 Drag.active: cellMouse.drag.active
@@ -204,7 +185,11 @@ Item {
                 Drag.proposedAction: Qt.MoveAction
                 Drag.mimeData: view.chooser ? ({}) : ({ "text/uri-list": view.tab.dragUrls(cell.index).join("\r\n") })
                 Drag.imageSource: Theme.fileIcons + encodeURIComponent(cell.iconName)
-                Drag.imageSourceSize: Qt.size(48, 48)
+                Component.onCompleted: {
+                    // Qt 6.7 uses the image provider's natural size.
+                    if ("imageSourceSize" in proxy.Drag)
+                        proxy.Drag.imageSourceSize = Qt.size(48, 48)
+                }
             }
             MouseArea {
                 id: cellMouse
@@ -229,7 +214,7 @@ Item {
             DropArea {
                 id: cellDrop
                 anchors.fill: parent
-                enabled: !view.chooser && cell.isDir
+                enabled: !view.chooser && !!view.operations && cell.isDir
                 onEntered: drag => {
                     if (!drag.hasUrls || drag.urls.map(u => u.toString()).indexOf(cell.url) >= 0) drag.accepted = false
                 }
@@ -264,7 +249,7 @@ Item {
     }
 
     DropArea {
-        enabled: !view.chooser
+        enabled: !view.chooser && !!view.operations
         anchors.fill: grid
         z: -2
         onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }

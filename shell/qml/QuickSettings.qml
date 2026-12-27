@@ -19,6 +19,7 @@ import Vela.Controls
 // more displays that have one, its arrow opens a slider for each.
 Window {
     id: root
+    readonly property var systemStatus: Status
     visible: false
     // The panel with room for its shadow around it, cut where the window
     // meets the taskbar and the output's edge (docs/visual-coherence.md
@@ -45,6 +46,12 @@ Window {
         target: Brightness
         property: "live"
         value: root.visible
+    }
+    Binding {
+        target: Menus
+        property: "brightnessSliderOutput"
+        value: (root.page === "" || root.page === "brightness") && root.brightnessHere !== undefined
+            && root.brightnessHere.available ? root.brightnessHere.name : ""
     }
 
     function open() {
@@ -608,11 +615,11 @@ Window {
                             onToggled: Status.setAirplaneMode(!Status.airplane)
                         }
                         Tile {
-                            visible: Status.powerSaverAvailable
+                            visible: root.systemStatus.powerSaverAvailable
                             icon: "battery-profile-powersave"
                             label: qsTr("Energy saver")
-                            checked: Status.powerSaver
-                            onToggled: Status.setPowerSaver(!Status.powerSaver)
+                            checked: root.systemStatus.powerSaver
+                            onToggled: root.systemStatus.setPowerSaver(!root.systemStatus.powerSaver)
                             onContextMenu: root.openSettings("power")
                         }
                         Tile {
@@ -1191,22 +1198,43 @@ Window {
                 bottomLeftRadius: panel.radius
                 bottomRightRadius: panel.radius
 
-                Row {
-                    visible: Status.batteryPresent
-                    anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
-                    spacing: 8
-                    Icon {
-                        name: Status.batteryIconName
-                        size: 18
+                Button {
+                    id: batteryButton
+                    visible: root.systemStatus.batteryPresent
+                    anchors {
+                        left: parent.left; leftMargin: 6
+                        right: settingsButton.left; rightMargin: 6
+                        verticalCenter: parent.verticalCenter
                     }
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Status.batteryPercent + "%"
-                        color: Theme.text
-                        font.pixelSize: Theme.fontCaption
+                    height: 36
+                    outerRadius: panel.radius
+                    outerGap: 6
+                    subtle: true
+                    leftPadding: 10
+                    rightPadding: 10
+                    text: Menus.batteryText()
+                    onClicked: root.openSettings("power")
+                    contentItem: Row {
+                        spacing: 8
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: root.systemStatus.batteryIconName
+                            size: 18
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: batteryButton.availableWidth - 18 - parent.spacing
+                            text: batteryButton.text
+                            color: Theme.text
+                            font.pixelSize: Theme.fontCaption
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
                     }
                 }
                 Button {
+                    id: settingsButton
                     // 6 from the footer's edges, in the panel's corner.
                     anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
                     outerRadius: panel.radius

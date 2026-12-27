@@ -7,6 +7,7 @@
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -105,12 +106,13 @@ def fedora_spec_field(name):
 
 
 def arch_array(path, name):
-    match = re.search(rf"(?ms)^{name}=\((.*?)\n\)", read(path))
+    match = re.search(rf"(?m)^{name}=\(([^\n)]*)\)", read(path))
     if not match:
-        match = re.search(rf"(?m)^{name}=\(([^\n)]*)\)", read(path))
+        match = re.search(rf"(?ms)^{name}=\((.*?)\n\)", read(path))
     if not match:
         raise AssertionError(f"{name}=(...) not found in {path}")
-    return re.findall(r"'([^']+)'", match.group(1))
+    # Comments can contain apostrophes between quoted package names.
+    return shlex.split(match.group(1), comments=True)
 
 
 class ArchBuildFlags(unittest.TestCase):
@@ -220,8 +222,16 @@ class PortalRuntimeDependencies(unittest.TestCase):
 class CrossDistroPackagingParity(unittest.TestCase):
     """Runtime dependencies, optional features and build flags agree across distros."""
 
+    def test_upower_is_included_in_default_installs(self):
+        for path in ("packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.beta"):
+            self.assertIn("upower", arch_array(path, "depends"))
+        self.assertIn("upower", fedora_spec_field("Recommends") | fedora_spec_field("Requires"))
+        fields = deb_package_fields()
+        self.assertIn("upower", fields["DEPENDS"] | fields["RECOMMENDS"])
+        self.assertIn("services.upower.enable = lib.mkDefault true;", read("packaging/nix/module.nix"))
+
     def test_updater_runtime_tools_are_required_everywhere(self):
-        core = {"git", "curl", "sudo", "util-linux"}
+        core = {"git", "curl", "sudo", "util-linux", "systemd"}
         for path in ("packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.beta"):
             self.assertTrue(core <= set(arch_array(path, "depends")), path)
         self.assertTrue(core <= fedora_spec_field("Requires"))

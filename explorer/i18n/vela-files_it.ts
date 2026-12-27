@@ -438,6 +438,10 @@
         <translation>Impossibile ripristinare %1 elementi.</translation>
     </message>
     <message>
+        <source>Working on files</source>
+        <translation>Operazione sui file in corso</translation>
+    </message>
+    <message>
         <source>Compressing to %1</source>
         <translation>Compressione in %1</translation>
     </message>

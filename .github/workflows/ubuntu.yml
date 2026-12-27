@@ -264,11 +264,15 @@ jobs:
           test -x /usr/bin/vela-session
           test -x /usr/bin/vela-update
           test -x /usr/libexec/vela/xdg-desktop-portal-vela
+          test -x /usr/libexec/vela/xdg-desktop-portal-vela-apps
           test -f /usr/share/xdg-desktop-portal/portals/vela.portal
+          test -f /usr/share/xdg-desktop-portal/portals/vela-apps.portal
           grep -Fxq 'Exec=/usr/libexec/vela/xdg-desktop-portal-vela' /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.service
-          grep -Fxq 'ExecStart=/usr/libexec/vela/xdg-desktop-portal-vela' /usr/lib/systemd/user/xdg-desktop-portal-vela.service
-          grep -Fxq 'org.freedesktop.impl.portal.FileChooser=vela;gtk;kde' /usr/share/xdg-desktop-portal/vela-portals.conf
-          grep -Fxq 'org.freedesktop.impl.portal.Settings=vela;gtk;kde' /usr/share/xdg-desktop-portal/vela-portals.conf
+          grep -Fxq 'Exec=/usr/libexec/vela/xdg-desktop-portal-vela-apps' /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.apps.service
+          grep -Fxq 'ExecStart=/usr/libexec/vela/xdg-desktop-portal-vela-apps' /usr/lib/systemd/user/xdg-desktop-portal-vela-apps.service
+          grep -Fxq 'org.freedesktop.impl.portal.Inhibit=vela' /usr/share/xdg-desktop-portal/vela-portals.conf
+          grep -Fxq 'org.freedesktop.impl.portal.FileChooser=vela-apps;gtk;kde' /usr/share/xdg-desktop-portal/vela-portals.conf
+          grep -Fxq 'org.freedesktop.impl.portal.Settings=vela-apps;gtk;kde' /usr/share/xdg-desktop-portal/vela-portals.conf
           test -x /usr/libexec/vela/vela-bluetooth
           ldd /usr/libexec/vela/vela-bluetooth | grep -F libsystemd.so
           test -x /usr/libexec/vela/vela-update-daemon

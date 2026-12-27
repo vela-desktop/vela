@@ -5,7 +5,7 @@
 # Quick Controls style), to start fast. It reuses shell pieces: installed apps
 # ("Open with"), thumbnails, KDE service menus and system actions.
 # The shared menu stack comes from Vela.Controls.
-find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Svg WaylandClient)
 
 qt_standard_project_setup(REQUIRES 6.5)
 
@@ -94,6 +94,7 @@ set(FILES_QML_FILES
     qml/AddressBar.qml
     qml/CommandBar.qml
     qml/SelectionBand.qml
+    qml/ViewPosition.qml
     qml/DetailsView.qml
     qml/IconView.qml
     qml/HomePage.qml
@@ -141,14 +142,18 @@ if(VELA_BUILD_TOOLS)
     qt_add_executable(vela-files-peek-test tests/peek.cpp)
     target_link_libraries(vela-files-peek-test PRIVATE vela-files-core Qt6::Test)
     vela_add_qt_test(NAME files-peek COMMAND vela-files-peek-test ISOLATE_XDG)
+    # Keep transfers directly runnable under Memcheck. Only the fake logind
+    # case needs dbus-run-session, which wraps the test executable.
     vela_add_qt_test(NAME files-copies COMMAND vela-files-test ISOLATE_XDG TIMEOUT 120)
+    vela_add_qt_test(NAME files-copies-inhibit COMMAND vela-files-test keepsAwakeWhileWorking
+        REQUIRE_PRIVATE_DBUS ISOLATE_XDG TIMEOUT 60)
+
     # Selection and asynchronous navigation on a temporary filesystem.
     qt_add_executable(vela-files-picker-test tests/picker_test.cpp)
     target_compile_options(vela-files-picker-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-files-picker-test PRIVATE vela-files-core Qt6::Test)
     target_link_options(vela-files-picker-test PRIVATE "LINKER:--wrap=statx")
     vela_add_qt_test(NAME files-picker COMMAND vela-files-picker-test ISOLATE_XDG)
-
     # The icons the folder's entries show, on an icon theme of the test's own.
     qt_add_executable(vela-files-foldermodel-test tests/foldermodel_test.cpp)
     target_compile_options(vela-files-foldermodel-test PRIVATE -Wall -Wextra)
@@ -170,7 +175,19 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-files-views-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-files-views-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)
     target_link_libraries(vela-files-views-test PRIVATE vela-files-core vela-controls vela-controlsplugin Qt6::QuickTest)
-    vela_add_qt_test(NAME files-views COMMAND vela-files-views-test TIMEOUT 120)
+    # Give each default Qt Quick suite its own process and Memcheck budget.
+    # In particular the tab tests create a new Files window for each data row.
+    file(GLOB view_suites CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_*.qml")
+    foreach(suite IN LISTS view_suites)
+        get_filename_component(name "${suite}" NAME_WE)
+        string(REGEX REPLACE "^tst_" "" name "${name}")
+        if(name STREQUAL "views")
+            set(test files-views)
+        else()
+            set(test "files-views-${name}")
+        endif()
+        vela_add_qt_test(NAME ${test} COMMAND vela-files-views-test -input "${suite}" TIMEOUT 120)
+    endforeach()
     # Under a theme of expressive controls and motion (common/tests/quicktest.h,
     # VELA_TEST_THEME), on tests/expressive/ only.
     vela_add_qt_test(NAME files-views-expressive
@@ -182,9 +199,11 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME files-navigation-expressive
         COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_navigation.qml
         TIMEOUT 45 ENVIRONMENT "VELA_TEST_THEME=expressive")
-    vela_add_qt_test(NAME files-conflicts-expressive
-        COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_conflicts.qml
-        TIMEOUT 30 ENVIRONMENT "VELA_TEST_THEME=expressive" "VELA_TEST_ANIMATION_EFFECTS=no")
+    foreach(suite IN ITEMS conflicts rename renamelayout)
+        vela_add_qt_test(NAME files-${suite}-expressive
+            COMMAND vela-files-views-test -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_${suite}.qml"
+            TIMEOUT 30 ENVIRONMENT "VELA_TEST_THEME=expressive" "VELA_TEST_ANIMATION_EFFECTS=no")
+    endforeach()
     # The expressive controls alone.
     vela_add_qt_test(NAME files-views-expressive-controls
         COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive

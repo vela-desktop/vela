@@ -362,14 +362,15 @@ class TitleFollowsTheWidth(unittest.TestCase):
 BEFORE_TITLE_ROOM = 12 + 3 * BUTTON + 8
 
 
-def resize_right(vela, window, dx):
+def resize_right(vela, window, dx, *, send=None):
     """Drags the window's right border by `dx` units (its invisible border, 4
     units outside the edge, at half height)."""
     w = vela.state().window(window)
     x = w["x"] + w["w"] + 4
     y = w["y"] + w["h"] // 2
-    vela.input("move", x, y, "sleep", "50", "down", "sleep", "50", "move", x + dx // 2, y, "sleep", "50",
-               "move", x + dx, y, "sleep", "100", "up")
+    move = send or vela.input
+    move("move", x, y, "sleep", "50", "down", "sleep", "50", "move", x + dx // 2, y, "sleep", "50",
+         "move", x + dx, y, "sleep", "100", "up")
     vela.wait_for(lambda s: s.window(window)["w"] == w["w"] + dx, what=f"{dx} wider")
     vela.wait_still(window)
 

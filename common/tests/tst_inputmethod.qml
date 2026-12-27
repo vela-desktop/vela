@@ -145,6 +145,19 @@ Item {
             verify(keyboard.visible)
             compare(secret.item.length, 1)
             checkCursor(secret.item)
+
+            // Replace an active question while the keyboard stays open.
+            const previous = secret.editor
+            secret.reset()
+            secret.takeFocus()
+            verify(secret.editor !== previous)
+            tryCompare(secret.editor, "activeFocus", true)
+            compare(secret.editor.echoMode, TextInput.Password)
+            compare(secret.length, 0)
+            verify(!secret.editor.canUndo && !secret.composing)
+            verify(AccessibleProbe.privateInput(secret.editor))
+            checkCursor(secret.editor)
+
             secret.reset(false)
             secret.takeFocus()
             tryCompare(secret.item, "activeFocus", true)

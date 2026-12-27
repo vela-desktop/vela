@@ -67,15 +67,19 @@ AppWindow {
 
     PickerPage {
         id: page
+        objectName: "pickerPage"
         anchors.fill: parent
         controller: root.picker
         locations: root.locations
         menus: stack
         blocked: root.inputBlocked
         onNewFolder: root.newFolder()
-        onInitialFocus: {
-            if (root.saving) root.focusName()
-            else focusView()
+        onFocusAfterVisit: first => {
+            // A user may already be typing a name while a slow lookup
+            // completes. Keep the caret and any partial selection intact.
+            if (filename.activeFocus || root.inputBlocked) return
+            if (first && root.saving) root.focusName()
+            else page.focusView()
         }
 
         footer: Column {

@@ -18,6 +18,8 @@ extern "C" {
 }
 
 #include "batterysettings.h"
+#include "powerpolicy.h"
+#include "../../common/configlock.h"
 #include "clockformat.h"
 #include "dates.h"
 #include "iconprovider.h"
@@ -44,6 +46,7 @@ extern "C" {
 #include <QLockFile>
 #include <QProcess>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QDateTime>
 #include <QSettings>
 #include <QStandardPaths>
@@ -1889,10 +1892,24 @@ void Preferences::setSilenceWhileSharing(bool on)
     }
 }
 
+bool Preferences::markPowerDefaults()
+{
+    bool shellError;
+    const auto policy = PowerPolicy::load(&shellError);
+    if (shellError) {
+        m_shellSaveFailed = true;
+        publishSaveError();
+        return false;
+    }
+    if (policy.valid && (policy.marked || policy.edit(QStringLiteral("mark"), 0))) return true;
+    noteSaveFailure();
+    return false;
+}
+
 void Preferences::setBatteryNotify(bool on)
 {
     if (on != m_batteryNotify) {
-        if (setShell(QStringLiteral("battery/notify"), on)) {
+        if (markPowerDefaults() && setShell(QStringLiteral("battery/notify"), on)) {
             m_batteryNotify = on;
         }
         emit batteryChanged();
@@ -1905,7 +1922,7 @@ void Preferences::setBatteryLowLevel(int percent)
         return;
     }
     if (percent != m_batteryLowLevel) {
-        if (setShell(QStringLiteral("battery/lowLevel"), percent)) {
+        if (markPowerDefaults() && setShell(QStringLiteral("battery/lowLevel"), percent)) {
             m_batteryLowLevel = percent;
         }
         emit batteryChanged();
@@ -1932,7 +1949,7 @@ QVariantList Preferences::batteryLowLevels() const
 void Preferences::setDeviceBatteryNotify(bool on)
 {
     if (on != m_deviceBatteryNotify) {
-        if (setShell(QStringLiteral("battery/devices"), on)) {
+        if (markPowerDefaults() && setShell(QStringLiteral("battery/devices"), on)) {
             m_deviceBatteryNotify = on;
         }
         emit batteryChanged();
@@ -2031,6 +2048,17 @@ bool Preferences::saveCompositor(const QList<QPair<QString, QString>>& changes)
     // The file as it is now (the compositor may have changed it), with these
     // new keys.
     const QString path = compositorConfigPath();
+    QLockFile lock(path + QStringLiteral(".lock"));
+    if (!QDir().mkpath(QFileInfo(path).absolutePath()) || !lock.tryLock(0)) {
+        noteSaveFailure();
+        return false;
+    }
+    const int fd = vela_config_lock_directory(QFile::encodeName(QFileInfo(path).absolutePath()).constData());
+    if (fd < 0) {
+        noteSaveFailure();
+        return false;
+    }
+    const auto release = qScopeGuard([fd] { ::close(fd); });
     QStringList lines;
     {
         QFile in(path);

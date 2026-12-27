@@ -47,6 +47,7 @@ signals:
     void displayRestored();
 
 private:
+    void watchDisplay();
     void checkDisplay();
     void restoreWindows();
     bool m_reconnecting = false;

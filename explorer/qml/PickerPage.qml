@@ -31,14 +31,16 @@ PageLayout {
     readonly property bool canGoUp: isFolder && location !== "/"
     property string viewMode: "details"
     property bool firstVisit: true
+    property bool draftingLocation: false
     property int traversal: 0
     readonly property bool canNavigate: !controller.busy || controller.visiting
     signal newFolder()
-    signal initialFocus()
+    signal focusAfterVisit(bool first)
 
     function focusView() { if (!blocked) keys.forceActiveFocus() }
     function navigate(path, direction = 0) {
         if (!canNavigate) return
+        draftingLocation = false
         traversal = direction
         controller.go(path)
     }
@@ -76,6 +78,10 @@ PageLayout {
 
     LocationHistory { id: history }
     Connections {
+        target: page.model
+        function onPathAppeared(row, rename) { page.activeView?.ensureVisible(row) }
+    }
+    Connections {
         target: page.controller
         function onErrorChanged() {
             if (page.controller.error) page.traversal = 0
@@ -88,16 +94,14 @@ PageLayout {
             else
                 history.visit(path)
             page.traversal = 0
-            address.editing = false
+            const keepAddress = page.draftingLocation && address.editing
+            if (!keepAddress) address.editing = false
             address.resetSearch()
             selection.typed = ""
             selection.pendingSingle = ""
-            if (page.firstVisit) {
-                page.firstVisit = false
-                page.initialFocus()
-            } else {
-                page.focusView()
-            }
+            const first = page.firstVisit
+            page.firstVisit = false
+            if (!keepAddress) page.focusAfterVisit(first)
         }
     }
     FolderSelection {
@@ -109,6 +113,12 @@ PageLayout {
 
     header: AddressBar {
         id: address
+        onLocationEdited: {
+            if (!page.controller.visiting) return
+            page.traversal = 0
+            page.controller.cancelVisit()
+            page.draftingLocation = page.controller.visiting
+        }
         places: page.locations
         tab: page
         chooser: true
@@ -183,6 +193,7 @@ PageLayout {
             onOpenVolume: volume => {
                 if (page.canNavigate) {
                     page.traversal = 0
+                    page.draftingLocation = false
                     page.controller.openVolume(volume)
                 }
             }
@@ -194,6 +205,9 @@ PageLayout {
         }
         Loader {
             id: contentView
+            // These rows belong to the previous destination until the
+            // visit completes. Keep the address and sidebar available.
+            enabled: !page.blocked && !page.controller.busy
             anchors { left: nav.right; leftMargin: 1; right: parent.right; top: parent.top; bottom: parent.bottom }
             sourceComponent: page.viewMode === "details" ? details : icons
         }

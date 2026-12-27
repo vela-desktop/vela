@@ -4,4 +4,3 @@
 [D-BUS Service]
 Name=org.freedesktop.impl.portal.desktop.vela
 Exec=@CMAKE_INSTALL_FULL_LIBEXECDIR@/xdg-desktop-portal-vela
-SystemdService=xdg-desktop-portal-vela.service

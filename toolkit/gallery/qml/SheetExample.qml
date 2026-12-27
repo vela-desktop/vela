@@ -4,6 +4,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Vela.Controls
+import Vela.Gallery
 
 Example {
     id: page

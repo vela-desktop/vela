@@ -12,16 +12,40 @@ The CMake default is `-march=x86-64-v3`; official Beta packages and normal
 Experimental builds use this minimum. Local builders may explicitly select a
 more specific CPU target (for example `znver5` for AMD Zen 5) by setting
 `VELA_CPU_TARGET`. Such native packages are not portable to CPUs with fewer
-features. Below-v3 local builds are outside the supported hardware baseline.
+features.
+
+### Older CPUs
+
+CPUs below x86-64-v3 are **not supported**: no package is published for them,
+and Vela may not run at full performance. It can still be compiled on such a
+machine:
+
+```sh
+vela-update --channel experimental
+# If Vela isn't installed yet, from a clone of the repository:
+sh vela/packaging/vela-update --channel experimental
+```
+
+This warns, asks whether to continue, and builds for the highest level the CPU
+has, `x86-64-v2` or `x86-64` ([updates](updates.md#cpus-below-x86-64-v3)). Add
+`--force` if the current version is installed but doesn't start. When building by hand, set
+`-DVELA_CPU_TARGET=x86-64-v2`, `x86-64` or `native`. The Vulkan 1.4
+requirement does not change. The distribution's own packages, such as Qt and
+Mesa, must run on the CPU too.
+
+### Session preflight
 
 For installed desktop sessions, `vela-session` runs a POSIX-shell
 `vela-cpu-check` preflight **before** starting the optimized compositor.
 On an unsupported x86-64 CPU it exits with a readable error in
 `~/.local/state/vela/vela.log` (or `$XDG_STATE_HOME/vela/vela.log`)
 rather than knowingly launching a binary that may fault with `SIGILL`.
-This checks the official v3 minimum, not the additional features of locally
-specialized `native`, `x86-64-v4` or `znver5` builds. Starting the compositor
-directly bypasses the installed session preflight.
+It checks the x86-64 level the installed build was compiled for: v3 for the
+packages, `x86-64-v2` or `x86-64` for a local build on an older CPU. CMake asks
+the compiler which level `VELA_CPU_TARGET` includes, so `native` and CPU names
+work too. It does not check the additional features of locally specialized
+`native`, `x86-64-v4` or `znver5` builds. Starting the compositor directly
+bypasses the installed session preflight.
 
 The CPU requirement is independent of the **Vulkan 1.4** GPU/driver requirement.
 Adding a Vulkan-capable graphics card to an older computer does not guarantee

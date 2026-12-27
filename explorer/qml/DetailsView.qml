@@ -13,7 +13,7 @@ Item {
     id: view
     property var tab
     property bool chooser: false
-    readonly property var operations: chooser ? null : Ops
+    property var operations: null
     readonly property var hostWindow: Window.window
     property var model: tab.model
     readonly property int rowHeight: 32
@@ -79,10 +79,17 @@ Item {
         if (key === Qt.Key_PageDown) return Math.min(model.count - 1, c + visible)
         return c
     }
-    function ensureVisible(row) { list.positionViewAtIndex(row, ListView.Contain) }
-    function rowRect(row) {
-        const p = list.contentItem.mapToItem(view, 0, row * rowHeight)
-        return Qt.rect(p.x, p.y, list.width, rowHeight)
+    property Item renameTarget
+    readonly property alias viewport: list
+    function renameRect() {
+        const item = renameTarget
+        if (!item) return Qt.rect(0, 0, 0, 0)
+        return Qt.rect(columnX(0) + 26, item.y - list.contentY, nameWidth - 30, item.height)
+    }
+    function ensureVisible(row) {
+        if (row < 0) return
+        position.pending = false
+        list.positionViewAtIndex(row, ListView.Contain)
     }
 
     // The header.
@@ -188,31 +195,8 @@ Item {
             onSideways: distance => view.scrollHorizontalBy(distance)
         }
 
-        // Keep vertical scroll steady across bulk batch merges in the same folder/search.
-        property real savedContentY: 0
-        property string savedPath: ""
-        property string savedSearch: ""
-        Connections {
-            target: view.model
-            function onModelAboutToBeReset() {
-                list.savedContentY = list.contentY
-                list.savedPath = view.model.path
-                list.savedSearch = view.model.search
-            }
-            function onModelReset() {
-                if (view.model.path === list.savedPath && view.model.search === list.savedSearch) {
-                    const target = list.savedContentY
-                    Qt.callLater(() => {
-                        if (!view.model || view.model.path !== list.savedPath || view.model.search !== list.savedSearch) return
-                        list.forceLayout()
-                        const max = Math.max(0, view.model.count * view.rowHeight - list.height + list.bottomMargin)
-                        list.contentY = Math.max(0, Math.min(max, target))
-                    })
-                }
-            }
-        }
+        ViewPosition { id: position; fileView: view }
 
-        // The empty space: click, right button, rubber band, dropped files.
         SelectionBand {
             viewport: list
             folder: view.model
@@ -262,6 +246,11 @@ Item {
                 if (!pooled && enabled && visible && index >= 0 && view.model.pathAt(index) === path
                         && !view.hostWindow?.inputBlocked) view.tab.activate(index)
             }
+            readonly property bool editing: !view.chooser && view.tab.renamingPath === row.path
+            onEditingChanged: {
+                if (editing) view.renameTarget = row
+                else if (view.renameTarget === row) view.renameTarget = null
+            }
             // A recycled row takes its new file's state at once.
             ListView.onPooled: { pooled = true; fill.animated = false }
             ListView.onReused: { pooled = false; fill.animated = true }
@@ -293,27 +282,13 @@ Item {
                 link: row.isLink
             }
             RoleText {
-                visible: view.chooser || view.tab.renamingPath !== row.path
+                visible: !row.editing
                 x: view.columnX(0) + 30
                 width: view.nameWidth - 34
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.name
                 opacity: row.isCut ? 0.6 : 1
                 elide: Text.ElideRight
-            }
-            Loader {
-                active: !view.chooser && view.tab.renamingPath === row.path
-                x: view.columnX(0) + 26
-                width: view.nameWidth - 30
-                anchors.verticalCenter: parent.verticalCenter
-                sourceComponent: RenameField {
-                    path: row.path
-                    name: row.name
-                    initialText: view.tab.retryRenamePath === row.path ? view.tab.retryRenameText : ""
-                    isDir: row.isDir
-                    onDone: newName => view.tab.finishRename(row.path, newName)
-                    onCancelled: view.tab.cancelRename()
-                }
             }
             Repeater {
                 model: view.columns.slice(1)
@@ -342,7 +317,11 @@ Item {
                 Drag.proposedAction: Qt.MoveAction
                 Drag.mimeData: view.chooser ? ({}) : ({ "text/uri-list": view.tab.dragUrls(row.index).join("\r\n") })
                 Drag.imageSource: Theme.fileIcons + encodeURIComponent(row.iconName)
-                Drag.imageSourceSize: Qt.size(32, 32)
+                Component.onCompleted: {
+                    // Qt 6.7 uses the image provider's natural size.
+                    if ("imageSourceSize" in proxy.Drag)
+                        proxy.Drag.imageSourceSize = Qt.size(32, 32)
+                }
             }
             MouseArea {
                 id: rowMouse
@@ -368,7 +347,7 @@ Item {
             DropArea {
                 id: rowDrop
                 anchors.fill: parent
-                enabled: !view.chooser && row.isDir
+                enabled: !view.chooser && !!view.operations && row.isDir
                 onEntered: drag => {
                     if (!drag.hasUrls || drag.urls.map(u => u.toString()).indexOf(row.url) >= 0) drag.accepted = false
                 }
@@ -448,7 +427,7 @@ Item {
 
     // Files dropped in the folder's space.
     DropArea {
-        enabled: !view.chooser
+        enabled: !view.chooser && !!view.operations
         anchors.fill: list
         z: -2
         onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }

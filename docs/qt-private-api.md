@@ -324,7 +324,9 @@ timing or energy use.
    and CMake. For the recorder and all four applications, [CTest](../cmake/CheckQtImports.cmake.in)
    runs the toolchain's `nm` on an absolute target path and pipes its output
    to the [ELF check](../scripts/check-qt-imports.py). Either command failing
-   or an empty symbol list fails the test. The check rejects private version
+   or an empty symbol list fails the test. The lock screen and the problem
+   reporter are checked too, and none of them may need an OpenGL library
+   directly. The check rejects private version
    tags, `QQmlPrivate::AOT` and `QNativeInterface::Private`. GNU nm and
    llvm-nm passed on both builds. The previous four binaries fail the
    stricter check. For a packaged binary, use

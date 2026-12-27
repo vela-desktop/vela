@@ -60,7 +60,8 @@ class BackgroundEffects : public QObject {
 public:
     explicit BackgroundEffects(QObject* parent = nullptr);
     ~BackgroundEffects() override;
-    // The application calls these on either side of a Wayland reconnect.
+    // Either side of a Wayland reconnect (windowrecovery.cpp). Registered
+    // windows and their regions are kept.
     void shutdown();
     void bindDisplay();
 

@@ -564,8 +564,14 @@ Window {
                 Drag.proposedAction: Qt.MoveAction
                 Drag.mimeData: ({ "text/uri-list": icons.dragUrls.join("\r\n") })
                 Drag.imageSource: Theme.fileIcons + encodeURIComponent(icon.iconName)
-                Drag.imageSourceSize: Qt.size(Desktop.iconPixels, Desktop.iconPixels)
-                Drag.hotSpot: Qt.point(Desktop.iconPixels / 2, Desktop.iconPixels / 2)
+                Component.onCompleted: {
+                    // Qt 6.7 uses the image provider's natural size.
+                    if ("imageSourceSize" in icon.Drag)
+                        icon.Drag.imageSourceSize = Qt.binding(() => Qt.size(Desktop.iconPixels, Desktop.iconPixels))
+                }
+                Drag.hotSpot: "imageSourceSize" in icon.Drag
+                    ? Qt.point(Desktop.iconPixels / 2, Desktop.iconPixels / 2)
+                    : Qt.point(32, 32) // the provider defaults to 64 pixels
 
                 // A folder or the Recycle Bin: files can be dropped on it.
                 DropArea {

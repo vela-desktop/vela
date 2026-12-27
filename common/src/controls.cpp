@@ -6,10 +6,10 @@
 #include "iconprovider.h"
 #include "language.h"
 #include "renderingpolicy.h"
-#include "waylandpresence.h"
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -20,19 +20,15 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSaveFile>
-#include <QScreen>
-#include <QtGui/qguiapplication_platform.h>
-#include <wayland-client.h>
 #include <QTimer>
 
 #include <algorithm>
-#include <utility>
 
 namespace {
 
-// A fresh Wayland toplevel can start maximized, but its compositor
-// has no previous windowed size to restore. Keep that size on the
-// client across a reconnect. Never resize during a normal maximize.
+// A fresh Wayland toplevel can start maximized or fullscreen. Its
+// compositor has no previous windowed size to restore after a restart.
+// Remember that size on the client for the first return to windowed.
 class WindowSize final : public QObject {
 public:
     WindowSize(QQuickWindow* window, vela::controls::Application* application)
@@ -40,34 +36,57 @@ public:
         , m_window(window)
         , m_normal(window->size())
     {
-        const auto resized = [this] {
-            if (!m_recover && m_window->visibility() == QWindow::Windowed) {
-                m_normal = m_window->size();
-            }
-        };
-        // At configure time the state and the size can arrive in either order.
-        connect(window, &QWindow::widthChanged, this, resized, Qt::QueuedConnection);
-        connect(window, &QWindow::heightChanged, this, resized, Qt::QueuedConnection);
-        connect(application, &vela::controls::Application::displayLost, this, [this] {
+        window->installEventFilter(this);
+        connect(application, &vela::controls::Application::displayLost, this, [this, application] {
             const auto view = m_window->visibility();
+            if (m_recover && view == QWindow::Windowed) {
+                // A second disconnect interrupted the restore request.
+                // The next toplevel will start windowed, so supply its
+                // size before the application shows it again.
+                connect(application, &vela::controls::Application::displayRestored, this, &WindowSize::restoreSize,
+                    Qt::SingleShotConnection);
+            }
             m_recover = view == QWindow::Maximized || view == QWindow::FullScreen;
         });
-        connect(
-            window, &QWindow::windowStateChanged, this,
-            [this] {
-                if (!m_recover || m_window->visibility() != QWindow::Windowed) {
-                    return;
-                }
-                m_recover = false;
-                if (!m_normal.isEmpty()) {
-                    const auto* screen = m_window->screen();
-                    m_window->resize(screen ? m_normal.boundedTo(screen->availableSize()) : m_normal);
-                }
-            },
-            Qt::QueuedConnection);
     }
 
 private:
+    bool eventFilter(QObject*, QEvent* event) override
+    {
+        // A client can request a state change before the compositor
+        // answers. A server-initiated maximize can send the resize first.
+        // Check the state on both sides of Qt's platform event delivery.
+        // A configure with unchanged dimensions has no resize event.
+        const bool reply = m_recover && event->type() == QEvent::WindowStateChange && event->spontaneous();
+        if ((event->type() == QEvent::Resize || reply) && m_window->visibility() == QWindow::Windowed) {
+            QMetaObject::invokeMethod(this, &WindowSize::configured, Qt::QueuedConnection);
+        }
+        return false;
+    }
+
+    void configured()
+    {
+        if (m_window->visibility() != QWindow::Windowed) {
+            return;
+        }
+        if (m_recover) {
+            m_recover = false;
+            restoreSize();
+        } else {
+            m_normal = m_window->size();
+        }
+    }
+
+    void restoreSize()
+    {
+        if (m_normal.isEmpty()) {
+            return;
+        }
+        const auto* screen = m_window->screen();
+        const auto available = screen ? screen->availableSize() : QSize();
+        m_window->resize(available.isEmpty() ? m_normal : m_normal.boundedTo(available));
+    }
+
     QQuickWindow* const m_window;
     QSize m_normal;
     bool m_recover = false;
@@ -229,19 +248,7 @@ Application::Application(const QString& catalog, Appearance::Mode mode)
     , m_mode(mode)
 {
     navigation::Buttons::instance()->useRegisteredWindows();
-    if (qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()) {
-        connect(qGuiApp, &QGuiApplication::screenRemoved, this, &Application::checkDisplay);
-        // Qt has only a placeholder screen after the last output goes
-        // away. In that case reconnect removes no QScreen. Qt still
-        // retires the compositor global before resetting its windows.
-        auto* compositor = new WaylandPresence(&wl_compositor_interface, this);
-        connect(compositor, &QWaylandClientExtension::activeChanged, this, [this, compositor] {
-            if (!compositor->isActive()) {
-                checkDisplay();
-            }
-        });
-    }
-    connect(qGuiApp, &QCoreApplication::aboutToQuit, this, [this] { m_quitting = true; });
+    watchDisplay();
     language::install(catalog, [this] {
         dates::Dates::instance()->refresh();
         emit languageChanged();
@@ -277,90 +284,6 @@ QQuickWindow* Application::loadWindow(QQmlApplicationEngine& engine, const QStri
     m_windows.append(window);
     new WindowSize(window, this);
     return window;
-}
-
-void Application::checkDisplay()
-{
-    auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-    auto* display = wayland ? wayland->display() : nullptr;
-    if (m_quitting || m_reconnecting || !display || !wl_display_get_error(display)) {
-        return; // an ordinary monitor change keeps the connection and the swapchains
-    }
-
-    // QtWayland removes the screens before it replaces the connection.
-    // The scene graph can otherwise reuse a Vulkan swapchain pointing at
-    // the old display. Release the platform windows on this side of the
-    // change, retaining the engines, QML items and application models.
-    m_reconnecting = true;
-    emit displayLost();
-    if (EffectsForeign::instance) {
-        EffectsForeign::instance->shutdown();
-    }
-    auto windows = m_windows;
-    // Qt Quick Dialogs can have a Vulkan window of their own. Retire
-    // these before the native parent can send its transients a close.
-    const auto topLevels = QGuiApplication::topLevelWindows();
-    for (QWindow* candidate : topLevels) {
-        auto* child = qobject_cast<QQuickWindow*>(candidate);
-        if (child && !windows.contains(child)) {
-            windows.prepend(child);
-        }
-    }
-    auto* active = QGuiApplication::focusWindow();
-    for (const auto& window : windows) {
-        if (!window || !window->handle()) {
-            continue;
-        }
-        // The native helper is owned by a Qt dialog. Re-showing only
-        // its window leaves a visible dialog that cannot be dismissed.
-        // Follow its normal close path instead and let the owner reopen.
-        const bool helper = !m_windows.contains(window) && window->transientParent();
-        if (helper && window->isVisible()) {
-            window->close();
-            if (!window || !window->handle()) {
-                continue;
-            }
-        }
-        if (window->isVisible() && !helper) {
-            const auto view = qMakePair(window, window->visibility());
-            if (window == active) {
-                m_restore.append(view);
-            } else {
-                m_restore.prepend(view);
-            }
-        }
-        window->destroy();
-    }
-
-    // Re-enter Qt only after it has finished recreating the seat, registry
-    // and screens. A window or its entire engine may have gone away.
-    QTimer::singleShot(0, this, &Application::restoreWindows);
-}
-
-void Application::restoreWindows()
-{
-    if (m_quitting) {
-        return;
-    }
-    auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-    auto* display = wayland ? wayland->display() : nullptr;
-    if (!display || wl_display_get_error(display)) {
-        // A monitor might have vanished just before Qt noticed the
-        // disconnect, or the replacement connection may itself be down.
-        QTimer::singleShot(25, this, &Application::restoreWindows);
-        return;
-    }
-    const auto restore = std::exchange(m_restore, {});
-    m_reconnecting = false;
-    if (EffectsForeign::instance) {
-        EffectsForeign::instance->bindDisplay();
-    }
-    emit displayRestored();
-    for (const auto& [window, visibility] : restore) {
-        if (window && !window->isVisible()) {
-            window->setVisibility(visibility);
-        }
-    }
 }
 
 } // namespace vela::controls

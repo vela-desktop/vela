@@ -52,6 +52,7 @@ TestCase {
         verify(AccessibleProbe.press(item("source")))
         verify(!win.sourceShown)
         compare(win.example, page)
+        verify(page.start.activeFocus)
         keyClick(Qt.Key_R, Qt.ControlModifier)
         tryVerify(() => win.example && win.example !== page)
         compare(win.current, row.key)

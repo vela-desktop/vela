@@ -9,6 +9,7 @@ import Vela.Controls
 // left; the page on the right, with its path in the title.
 AppWindow {
     id: root
+    readonly property var preferences: Prefs
     width: 1100
     height: 760
     minimumWidth: 760
@@ -22,7 +23,7 @@ AppWindow {
         if (!active) {
             seenInactive = true
         } else if (seenInactive) {
-            Prefs.reload() // the shell may have changed something (Do not disturb...)
+            root.preferences.reload() // the shell may have changed something (Do not disturb...)
         }
     }
 
@@ -40,7 +41,9 @@ AppWindow {
         const raw = Catalog.pages
         for (const id in raw) {
             const page = raw[id]
-            out[id] = { title: catalogText(page.title, Qt.uiLanguage), parent: page.parent, file: page.file, icon: page.icon }
+            const title = id === "power" && (PowerPanel.state.laptop ?? Status.batteryPresent)
+                ? qsTr("Power & battery") : catalogText(page.title, Qt.uiLanguage)
+            out[id] = { title: title, parent: page.parent, file: page.file, icon: page.icon }
         }
         return out
     }
@@ -145,15 +148,15 @@ AppWindow {
     // Opening Settings later, or forwarding to an already-running instance,
     // must obey the same rule; the provisional backend is not consent.
     function showCredentialSetup() {
-        Prefs.reload()
+        root.preferences.reload()
         root.navigate("system")
-        if (Prefs.secretBackendChoiceNeeded) {
+        if (root.preferences.secretBackendChoiceNeeded) {
             credentialSetupDialog.open()
         }
     }
 
     Component.onCompleted: {
-        if (Router.initialPage === "credential-setup" && Prefs.secretBackendChoiceNeeded) {
+        if (Router.initialPage === "credential-setup" && root.preferences.secretBackendChoiceNeeded) {
             credentialSetupDialog.open()
         }
     }
@@ -177,6 +180,7 @@ AppWindow {
     SettingsSearch {
         id: settingsSearch
         catalog: Catalog
+        pages: root.pages
         query: search.text
     }
 
@@ -327,17 +331,18 @@ AppWindow {
             width: Math.max(0, parent.width - 24)
             menus: headingMenus
             crumbs: root.crumbs
+            maximumWidth: content.width - 24
             onNavigate: name => root.navigate(name)
         }
 
         commands: Card {
             id: saveErrorCard
-            visible: Prefs.saveError !== ""
+            visible: root.preferences.saveError !== ""
             y: Theme.inset
             width: Math.max(0, parent.width - Theme.pageInset)
             icon: "dialog-warning"
             title: qsTr("Could not save settings")
-            description: Prefs.saveError
+            description: root.preferences.saveError
         }
 
         body: Loader {
@@ -345,7 +350,10 @@ AppWindow {
             anchors { fill: parent; topMargin: 20 }
             source: Qt.resolvedUrl(root.pages[root.current].file)
             onLoaded: {
-                item.opacity = 0
+                const page = pageLoader.item as Item
+                if (!page)
+                    return
+                page.opacity = 0
                 slide.y = 24 * Theme.motion
                 enter.restart()
             }
@@ -353,7 +361,7 @@ AppWindow {
             ParallelAnimation {
                 id: enter
                 NumberAnimation { target: pageLoader.item; property: "opacity"; to: 1; duration: Theme.normal }
-                Eased { target: slide; property: "y"; to: 0; duration: Theme.long }
+                Eased { target: slide; property: "y"; to: 0; duration: Theme.longDuration }
             }
         }
 
@@ -381,15 +389,15 @@ AppWindow {
         dialogWidth: 560
         title: qsTr("Choose your password manager")
         text: qsTr("Both KWallet and GNOME's password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.")
-            .arg(Prefs.activeSecretBackend === "gnome" ? qsTr("GNOME Keyring or oo7") : qsTr("KWallet"))
+            .arg(root.preferences.activeSecretBackend === "gnome" ? qsTr("GNOME Keyring or oo7") : qsTr("KWallet"))
         buttons: [
-            { text: qsTr("KWallet (KDE)"), value: "kwallet", enabled: Prefs.isSecretBackendInstalled("kwallet") },
-            { text: qsTr("GNOME (Keyring/oo7)"), value: "gnome", enabled: Prefs.isSecretBackendInstalled("gnome") },
+            { text: qsTr("KWallet (KDE)"), value: "kwallet", enabled: root.preferences.isSecretBackendInstalled("kwallet") },
+            { text: qsTr("GNOME (Keyring/oo7)"), value: "gnome", enabled: root.preferences.isSecretBackendInstalled("gnome") },
             { text: qsTr("Decide later"), value: "cancel" }
         ]
         onChosen: value => {
             if (value === "kwallet" || value === "gnome") {
-                Prefs.secretBackend = value
+                root.preferences.secretBackend = value
                 // Failed writes are reported by the visible Settings page;
                 // no persisted key means the prompt returns on next login.
             }

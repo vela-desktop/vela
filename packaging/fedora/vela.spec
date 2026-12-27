@@ -82,6 +82,7 @@ Requires:       git
 Requires:       curl
 Requires:       sudo
 Requires:       util-linux
+Requires:       systemd
 # Settings > Updates runs vela-update in the user's terminal (docs/updates.md
 # §6.3): xdg-terminal-exec picks it, Konsole when there is none.
 Requires:       xdg-terminal-exec
@@ -123,6 +124,7 @@ Recommends:     udisks2
 Recommends:     kf6-kimageformats
 Recommends:     qt6-qtmultimedia
 Recommends:     power-profiles-daemon
+Recommends:     upower
 
 %description
 Vela is an experimental Wayland desktop environment with a custom compositor,
@@ -159,8 +161,10 @@ install -Dm755 packaging/vela-update-state %{buildroot}%{_libexecdir}/vela/vela-
 %{_datadir}/wayland-sessions/vela.desktop
 %{_datadir}/xdg-desktop-portal/vela-portals.conf
 %{_datadir}/xdg-desktop-portal/portals/vela.portal
+%{_datadir}/xdg-desktop-portal/portals/vela-apps.portal
 %{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.service
-%{_prefix}/lib/systemd/user/xdg-desktop-portal-vela.service
+%{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.apps.service
+%{_prefix}/lib/systemd/user/xdg-desktop-portal-vela-apps.service
 %{_datadir}/vela/
 %{_prefix}/lib/systemd/user/vela-session.target
 %{_prefix}/lib/systemd/user/vela-gnome-keyring-compat.service

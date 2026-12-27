@@ -39,7 +39,9 @@ target_compile_options(vela-rendering PRIVATE -Wall -Wextra)
 target_link_libraries(vela-rendering PUBLIC Qt6::Quick PRIVATE vela-process)
 # Some Qt packages export all graphics libraries on Qt6::Quick. Retain
 # only the ones the client uses, even without distribution linker flags.
-target_link_options(vela-rendering INTERFACE "LINKER:--as-needed")
+if(VELA_TOOLKIT_ONLY)
+    target_link_options(vela-rendering INTERFACE "LINKER:--as-needed")
+endif()
 
 # vela-color: Material's HCT color space, tonal palettes, the Tonal Spot
 # scheme and a wallpaper's source color, ported from Material Color
@@ -222,6 +224,11 @@ set(CONTROLS_QML_FILES
     controls/NavigationRow.qml
     controls/NavigationShortcuts.qml
     controls/WheelScroll.qml)
+# RectangularShadow joined QtQuick.Effects in Qt 6.9. On older Qt,
+# supply the same subset used by Shadow and the authentication dialog.
+if(Qt6_VERSION VERSION_LESS 6.9)
+    list(APPEND CONTROLS_QML_FILES controls/compat/RectangularShadow.qml)
+endif()
 foreach(file IN LISTS CONTROLS_QML_FILES)
     get_filename_component(name ${file} NAME)
     set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS ${name})
@@ -258,6 +265,8 @@ qt_add_qml_module(vela-controls
         src/velaconf.h
         src/wheelscroller.cpp
         src/wheelscroller.h
+        src/windowrecovery.cpp
+        src/waylandpresence.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c)
 
@@ -373,6 +382,13 @@ if(VELA_BUILD_TOOLS)
     target_compile_definitions(vela-dates-test PRIVATE SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
     target_link_libraries(vela-dates-test PRIVATE vela-dates Qt6::Test)
     vela_add_qt_test(NAME dates COMMAND vela-dates-test ISOLATE_XDG TIMEOUT 30)
+
+    # The automatic suspend inhibitor, against a fake logind.
+    qt_add_executable(vela-keepawake-test tests/keepawake_test.cpp tests/fakeinhibitors.h src/keepawake.h)
+    target_include_directories(vela-keepawake-test PRIVATE src)
+    target_compile_options(vela-keepawake-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-keepawake-test PRIVATE Qt6::DBus Qt6::Gui Qt6::Test)
+    vela_add_qt_test(NAME keepawake COMMAND vela-keepawake-test REQUIRE_PRIVATE_DBUS TIMEOUT 60)
 
     # KDE's configuration files without KDE; the D-Bus messages on a bus of
     # its own.

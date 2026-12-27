@@ -3,7 +3,7 @@
 
 # Shared by the desktop and applications built straight from this checkout.
 include_guard(DIRECTORY)
-find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
+find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools WaylandClient)
 include("${CMAKE_CURRENT_LIST_DIR}/VelaTranslations.cmake")
 
 function(vela_add_toolkit)

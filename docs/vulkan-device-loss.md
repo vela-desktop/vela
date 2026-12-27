@@ -58,7 +58,7 @@ Files and Settings builds when explicitly selecting Vulkan. A new surface
 may even have the same handle. Keeping a Qt window object alive is useful
 for its state, but it does not make the old swapchain reusable.
 
-[Application](../common/src/controls.cpp) observes screen removal and
+[Application](../common/src/windowrecovery.cpp) observes screen removal and
 retirement of the compositor global on Qt's registry queue. The latter
 covers Qt's placeholder screen when all monitors have gone. Only a
 connection error starts recovery. On that signal the application drops
@@ -70,6 +70,16 @@ surviving visible roots with the active one last. An ordinary monitor
 removal keeps the platform windows. A hidden window can remain a live
 document, so discard the document only on an accepted close.
 
+QtWayland 6.7 and 6.8 can release the surface during hide before
+Qt Quick has retired its swapchain. On Mesa this could abort even a
+normal close. On those versions [the rendering policy](../common/src/renderingpolicy.cpp)
+sends the platform surface retirement event at the start of the hide.
+It covers secondary Qt Quick windows as well as application roots.
+A refused close keeps the surface. Qt 6.9 and newer use their normal
+event order. The [window test](../common/tests/windows_test.cpp) checks
+a fresh frame after hide and show, a refused close and reopening after
+an accepted close. Run it under Vela through `test_apps.WindowEffects`.
+
 A transient in-process Qt file dialog owns a second Vulkan surface.
 Cancel it through its normal close path before destroying the parent.
 Restoring only its platform window can leave an unresponsive dialog.
@@ -77,19 +87,34 @@ The Background page test reopens it after reconnect and dismisses it
 with Escape. This check uses Qt's own dialog with portals disabled.
 
 Settings ends shortcut recording and creates a new output management
-client. It never replays a pending display preview. The app remembers the
-last normal size when a maximized window reconnects. Window placement and
-compositor-only state can change. In particular xdg-shell sends no
-minimized state to a client, so a minimized window can reappear.
+client. It never replays a pending display preview. Each maximized or
+fullscreen app window remembers its last normal size. A client shortcut
+can change the Qt window state before the compositor sends the size for
+the restored window. Vela 0.3 waits for Qt to deliver the compositor's
+reply before applying the saved size once. A platform state event covers
+the case where the dimensions stay the same. This keeps the default for
+other clients and leaves subsequent manual resizes alone.
+
+Window placement and compositor-only state can change. In particular
+xdg-shell sends no minimized state to a client, so a minimized window
+can reappear.
 
 [Recovery](../tests/functional/test_apps.py) kills only the disposable
 supervised child. It checks post-restart buffer attachments, new
 swapchains where Qt logs them, effects, tab state, independent journal
-windows and output management. Repeat while animating, after unplugging
-all outputs and with a second rapid restart. The 0.3 check used a Radeon
+windows and output management. It restores a window from the compositor
+and uses F10 and F11 in a resized test client to check both client
+requests. Repeat while animating, after unplugging all outputs and with
+a second rapid restart. The 0.3 check used a Radeon
 RX 9070 XT with RADV, virtual outputs from 60 to 360 Hz at 100%, 125% and
 150%, and Qt 6.12.1. It exercised connection loss, without resetting
 the GPU or testing physical hotplug.
+
+The authentication prompt uses Vulkan too. Its agent exits with the
+compositor. The prompt clears `QT_WAYLAND_RECONNECT` before starting Qt
+so a disconnect ends the request. [The prompt and agent tests](../tests/functional/test_polkit.py)
+check that a fresh request works after the supervisor restarts the
+compositor. See [queue and cancellation](polkit-agent.md#43-queue-and-cancellation).
 
 ## Reopening a window on Mesa Venus
 

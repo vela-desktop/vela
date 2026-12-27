@@ -78,7 +78,7 @@ Item {
     property int parentIndex: -1 // the parent's entry that opened it
     // The shell's menus are surfaces the compositor blurs; an app's are drawn
     // inside its window (Files: Theme.flyout).
-    property color fill: Theme.popup
+    property color fill: Theme.flyout
     readonly property color ink: Theme.legibleOn(fill, Theme.text)
     readonly property color detail: Theme.legibleOn(fill, Theme.textSecondary)
 

@@ -4,6 +4,8 @@
 #include "bindings.h"
 
 #include "a11y.h"
+#include "brightness.h"
+#include "keyboard.h"
 #include "command_parse.h"
 #include "focus.h"
 #include "input.h"
@@ -59,8 +61,9 @@ static bool snap(struct vela_server *server, xkb_keysym_t direction)
 }
 
 // A row of the table (common/shortcuts/table.c): true if the key was used.
-static bool run(struct vela_server *server, const struct vela_binding *row, const struct vela_press *press)
+static bool run(struct vela_keyboard *keyboard, const struct vela_binding *row, const struct vela_press *press)
 {
+    struct vela_server *server = keyboard->input->server;
     struct vela_a11y *a11y = server->a11y;
     struct vela_view *active = vela_views_focused(server);
     switch (row->action) {
@@ -70,6 +73,10 @@ static bool run(struct vela_server *server, const struct vela_binding *row, cons
         }
         return true;
     case VELA_ACTION_SHELL: return shell(server, row->arg);
+    case VELA_ACTION_BRIGHTNESS_UP:
+    case VELA_ACTION_BRIGHTNESS_DOWN:
+        vela_brightness_press(keyboard, row->action == VELA_ACTION_BRIGHTNESS_UP ? 1 : -1);
+        return true;
     case VELA_ACTION_LOCK: vela_lock_screen(server->lock); return true;
     case VELA_ACTION_QUIT: wl_display_terminate(server->display); return true;
     case VELA_ACTION_TERMINAL: {
@@ -131,8 +138,9 @@ static bool run(struct vela_server *server, const struct vela_binding *row, cons
     return false;
 }
 
-bool vela_bindings_handle(struct vela_server *server, const struct vela_press *press, bool *repeats)
+bool vela_bindings_handle(struct vela_keyboard *keyboard, const struct vela_press *press, bool *repeats)
 {
+    struct vela_server *server = keyboard->input->server;
     *repeats = false;
     const struct vela_modes modes = current_modes(server);
     const struct vela_binding *row = vela_binding_find(press, &modes, VELA_STAGE_ALWAYS);
@@ -143,7 +151,7 @@ bool vela_bindings_handle(struct vela_server *server, const struct vela_press *p
         // The polkit dialog waits for an answer: the other shortcuts (Start,
         // Alt+Tab, Win+D, snap, desktops...) stay off, like Windows' secure
         // desktop. Locking the screen is still possible (above).
-        if (!row && !vela_focus_modal_layer(server)) {
+        if (!row && !vela_focus_is_modal(server)) {
             row = vela_binding_find(press, &modes, VELA_STAGE_NORMAL);
             // Then the user's own, which Settings never lets take one of
             // Vela's: the shell reads the file and runs the line. Only the
@@ -164,11 +172,12 @@ bool vela_bindings_handle(struct vela_server *server, const struct vela_press *p
         return false;
     }
     *repeats = row->repeats;
-    return run(server, row, press);
+    return run(keyboard, row, press);
 }
 
-bool vela_bindings_handle_priority(struct vela_server *server, const struct vela_press *press, bool *repeats)
+bool vela_bindings_handle_priority(struct vela_keyboard *keyboard, const struct vela_press *press, bool *repeats)
 {
+    struct vela_server *server = keyboard->input->server;
     *repeats = false;
     const struct vela_modes modes = current_modes(server);
     const struct vela_binding *row = vela_binding_find(press, &modes, VELA_STAGE_ALWAYS);
@@ -179,12 +188,12 @@ bool vela_bindings_handle_priority(struct vela_server *server, const struct vela
         return false;
     }
     *repeats = row->repeats;
-    return run(server, row, press);
+    return run(keyboard, row, press);
 }
 
 void vela_window_menu_show(struct vela_server *server, struct vela_view *view, double lx, double ly, bool keyboard)
 {
-    if (!view || !view->ext_handle || server->locked || vela_focus_modal_layer(server)
+    if (!view || !view->ext_handle || server->locked || vela_focus_is_modal(server)
         || (vela_views_system_prompt(server) && !vela_view_is_system_prompt(view))) {
         return;
     }

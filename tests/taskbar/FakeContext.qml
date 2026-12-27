@@ -103,6 +103,8 @@ QtObject {
         property bool batteryPresent: false
         property bool batteryCharging: false
         property string batteryIconName: ""
+        property var powerProfiles: ["power-saver", "balanced", "performance"]
+        property string powerProfile: "balanced"
     }
     property QtObject notifications: QtObject {
         property bool automaticDoNotDisturb: false
@@ -124,6 +126,10 @@ QtObject {
         function capture(identifiers) {}
         function title(identifier) { return identifier }
         function appId(identifier) { return identifier }
+    }
+    property QtObject system: QtObject {
+        function available(name) { return true }
+        function trigger(name) {}
     }
     property QtObject jumps: QtObject {
         function pinned(id) { return [] }

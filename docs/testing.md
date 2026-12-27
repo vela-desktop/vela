@@ -48,7 +48,7 @@ the dependency to this target. Use the full build when collecting coverage.
 | **Benchmark P4 display fixtures** (`benchmark-p4-integration`, `benchmark-plasma-scaling-integration`, `benchmark-*corpus-integration`, `benchmark-*resource-interaction-integration`) | Five scales and five window states on isolated Vela and KWin, toolkit captures where available, and 24 capture-free maximize/restore actions. CMake registers the three Vela fixtures only when it finds `wlr-randr`. Virtual input and displays leave kernel input, physical monitor restoration and full-session resource accounting unverified. | Yes |
 | **Compositor / GoogleTest** | FrameClock, vblank grid, late latching, adaptive margin, learned host latency, animation curves, output scale selection, display arrangement (overlap repair, gaps closed after unplugging, saved positions kept), pixel geometry, night light, color filters, sunrise/sunset, `vela.conf` parsing and `outputs.conf` persistence. | No |
 | **App activation** (`compositor.activation`) | Real Wayland clients and wlroots token/serial validation: background tokens with missing seat or source, stale background input and invalid serials cannot raise windows; valid foreground grants survive focus changes and source destruction, remain single-use, and cannot be issued or used while locked. Legacy X11 requests preserve the focused app or panel, minimized state and workspace; foreground dialogs still work. A click on a panel without the keyboard gives a valid token, one on an ordinary window, a stale serial or the pointer merely over the panel don't; an X11 grant works once, for its process, until it ends. Final focus effects are stubbed. `shell-notification-activation` checks on a private bus that a clicked notification's app hears the token, the action and the closing in this order, and that no other app hears the token; also that the app still hears of the click when the compositor is silent or missing, or the sender has left. `functional-shell-notification-activation` clicks popups and the notification center in the real shell and expects a Wayland and an X11 app in front, also minimized, on another desktop and behind a fullscreen app. `functional-x11` also checks repeated `_NET_ACTIVE_WINDOW` requests against both Wayland and X11 fullscreen games, including unchanged pixels and explicit restoration of the background app. | Only the functional test |
-| **Files** (`files-copies`, `files-views`) | Copy/move behavior, atomic replacement across file/directory types, failed or unsupported exchanges, processes killed immediately before/after exchange, removal errors, and a simulated full disk with `RLIMIT_FSIZE`. Under Qt Quick Test, on a real `FolderModel` over 300 files: the Details and icon views' recycled delegates take their new file's state without a fade while scrolling, and the command bar's `ToolButton` (colors, `checked`, keys, focus, tooltip) ([visual coherence](visual-coherence.md#68-controls-qt-behaves-vela-looks-d12)). | No |
+| **Files** (`files-copies`, `files-views` and `files-views-*`) | Copy/move behavior, atomic replacement across file/directory types, failed or unsupported exchanges, processes killed immediately before/after exchange, removal errors, and a simulated full disk with `RLIMIT_FSIZE`. Under Qt Quick Test, on a real `FolderModel` over 300 files: the Details and icon views' recycled delegates take their new file's state without a fade while scrolling, and the command bar's `ToolButton` (colors, `checked`, keys, focus, tooltip) ([visual coherence](visual-coherence.md#68-controls-qt-behaves-vela-looks-d12)). | No |
 | **Shell** (`shell-*`) | `.desktop` `Exec=` parsing, default-app resolution, volume steps, the asynchronous network model with slow, failed or missing services, `Style` following `animation-effects` and `animation-duration` in `vela.conf`, and the Wi-Fi switch and airplane mode moving at once and turning back when a fake NetworkManager on a private bus refuses or never does it (`shell-requested-switches`). The shell's Bluetooth is in the Bluetooth suite. | No |
 | **Vela.Controls** (`controls`, `controls-no-effects`) | Qt Quick Test, offscreen, at three times Vela's durations, then with animation effects off: `Button`, `Switch` and `Slider` reach the color of each state combination, fade and turn back halfway from where they are, take the focus from Tab and not from a click, activate from Space and Enter and set their accessible role and state; a binding on `checked` or `value` survives input; the switch's knob follows a drag and slides only on its own (jumps with effects off); the slider's value is never animated and it reports when the user is done; `PanelMotion` enters, leaves, turns back when reopened without `closed()`, takes no input while leaving (mouse and keys), moves only with effects on, blurs its travel only while moving (cut to its window) and closes at once when asked; `Shadow`'s reach for each depth and its cut above and below; `ListItem`'s colors, keys and ring, `Icon`'s size and source, `Chevron`'s two shapes; `Dialog`'s buttons, Esc, Enter, one choice per opening and fade-out; `WheelScroll`'s distance a notch at any speed, its ends, strips and areas (and, in `wheelscroller`, the events Qt sends on Wayland for a wheel, a touchpad and a trackpoint) ([visual coherence](visual-coherence.md#68-controls-qt-behaves-vela-looks-d12)). The programs' own pieces have runners of their own, which add fakes of what their windows find in their context (`Vela.Bluetooth`, and the shell's `Shell` and `BluetoothPrompts`): the shell's `CheckBox`, Start's tiles, quick settings' tiles and Do not disturb (their role, name and check state read from their accessible interfaces through `AccessibleProbe`, `common/tests/accessibleprobe.h`, also when a screen reader starts later), the notification toasts and the notification center's list, quick settings' Bluetooth devices and the Bluetooth question dialog (`shell-controls`, `shell-controls-no-effects`); Settings' `RadioButton`, navigation list, theme tiles and accent swatches (their check state through `AccessibleProbe` too), brightness card and Bluetooth pieces: a device's card, a question of the agent for every kind, "Add a device" and the "still visible" line (`settings-controls`, `settings-controls-no-effects`). | No |
 | **Color and the expressive look** (`color`, `lock-look`, `lock-drawing`, `controls-expressive`, `shell-controls-expressive`, `settings-controls-expressive`, `files-views-expressive`, the first three of these with a `-no-effects` twin; the single pieces `controls-expressive-controls`, `-motion`, `-color`, `shell-controls-expressive-shell`, `-controls`, `settings-controls-expressive-controls`, `files-views-expressive-controls`) | `color`: `vela-color` (`common/color/`) against values made with Material Color Utilities: ARGB to HCT and back, the Tonal Spot roles of several sources in light and dark, the quantizer and score on synthetic pictures (one color, two at 70/30, grays falling back, a picture varying in green or in blue keeping its hue), M3's 3:1 between every pair of roles for every hue in both modes. `lock-look`: the lock screen's accent and expressive look on a private configuration, a broken one included. `lock-drawing`: the lock's drawing (`lock/drawing.h`) painted offscreen and read back, clock and login, both looks, the password's dots and their selection, the message, a narrow output, 200%. The `*-expressive` entries run each suite's `tests/expressive/` folder under an expressive test theme (`VELA_TEST_THEME=expressive`, `common/tests/quicktest.h`), checking every expressive control, card, tile and panel against the live `Theme` and `Styles` values: shapes, rest, hover and pressed colors, keys, accessibility, `Spatial`'s curves and `PanelMotion`'s overshoot, the notification center's grouped corners and toasts, Settings' and Files' navigation; under the default suites those tests skip. The `*-expressive-<piece>` entries run the same folder under a theme that sets one piece alone (`VELA_TEST_THEME=controls`, `motion`, `color`, `shell`): `tst_mixed.qml` checks what that piece changes and that the rest stays the default's, and the tests that need the whole look skip. Settings' default suite also covers the accent's source (`tst_accentcard`, `tst_themeinuse`), the expressive miniature (`tst_desktoppreview`) and `appearance/accentSource` (`settings-preferences`); `shell-appearance-effects` the wallpaper's color from broken, gray, transparent or colored pictures, a broken color cache, unknown sources and a theme with `primary` but no `accent`. | No |
@@ -104,21 +104,48 @@ ctest --test-dir build -R 'files-copies|shell-' --output-on-failure
 ### Delayed file commands in 0.3
 
 The [transfer suite](../explorer/tests/transfers.cpp) uses disposable
-paths and controlled pauses around publication and cleanup. Use a
-temporary folder on a different filesystem from `/dev/shm` for the
-cross-device cases. Check the skipped count as well as CTest's status.
-[View tests](../explorer/tests/tst_conflicts.qml) exercise selection
-changes with real menus and editors. The [desktop tests](../shell/tests/desktopclipboard.cpp)
-cover selection retirement, the shortcut wizard and Undo.
+paths and controlled pauses around publication and cleanup. It creates
+a private home Recycle Bin on the same filesystem as the temporary
+folders. Undo needs a usable bin even when the test runner sets
+`TMPDIR` and `XDG_DATA_HOME` on different volumes. Set `TMPDIR` to a
+directory on a different filesystem from `/dev/shm` for the cross-device
+cases. Check the skipped count as well as CTest's status.
+[Conflict tests](../explorer/tests/tst_conflicts.qml) exercise real menus
+and delayed commands. The [rename tests](../explorer/tests/tst_rename.qml)
+cover retries and replacement. The [layout tests](../explorer/tests/tst_renamelayout.qml)
+check the requested child is visible after the last batch, insert one file
+above it, then interleave 70 more entries while an editor has focus.
+A slow scan can return the requested child before entries that sort
+ahead of it. Keep showing each batch, then reveal the final row unless
+the user has already chosen something else. On a same-folder refresh,
+verify that Delete and F2 cannot act on the former selection while a
+new location is pending or unavailable.
+
+Check that the draft stays on the same row through a model reset in Details and
+all three icon sizes. Verify one submission on Enter or a click elsewhere,
+none on a refresh or Escape, and the same target after a retry.
+After a [paste](../explorer/tests/tst_tabarrivals.qml), wait for the model
+to report the new entry. A conflict dialog can outlive an entire refresh.
+Check that a later sort or directory change cannot revive an earlier
+scroll request. The [view tests](../explorer/tests/tst_views.qml) drag
+the scroll bar to both ends of a long folder. After an insertion above
+the viewport, compare the drag selection with the row under the pointer,
+including an incomplete last row in a two-column grid.
+The [desktop tests](../shell/tests/desktopclipboard.cpp) cover selection
+retirement, the shortcut wizard and Undo.
 
 - `archivePublishedOnce` and `archiveStageChanged` cover jobs that
   wait in the queue, a competing save, a renamed private directory and
   cancellation. Compression writes through a descriptor. Extraction uses
-  a private working directory. Publication claims a free name on the
-  chosen mount. A failed or interrupted job never authorizes deleting a
-  public name. Source checks cover the selected roots before starting
-  the child and before publication. Files does not take a consistent
-  snapshot of a tree being edited during compression.
+  a private working directory. `cancelExtractionKeepsUserFiles` checks
+  that other users cannot enter the staging directory while the child
+  waits. `compressAcrossFoldersAndExtractManagedJob` compares the result
+  with a new sibling folder under the same creation mask. Publication
+  claims a free name on the chosen mount. A failed or interrupted job
+  never authorizes deleting a public name. Source checks cover the
+  selected roots before starting the child and before publication.
+  Files does not take a consistent snapshot of a tree being edited
+  during compression.
 - `desktopCompression` checks the `--vela-transfer` handoff to Files.
   ZIP, TAR and 7z carry source and identity pairs. The desktop receives
   the published name and its keys only after the archive is complete.
@@ -272,6 +299,10 @@ verified folder from the temporary directory or the drop folder's parent
 with `RENAME_NOREPLACE`. This requires a usable location on the same
 mount. Files refuses the fallback if it cannot rule out setgid or default
 ACL inheritance that the rename could bypass.
+
+The `files-copies-inhibit` test checks the lifetime of the idle inhibitor
+during a copy, permanent deletion and archive cancellation on a private
+bus. Running that case separately keeps `files-copies` under Memcheck.
 
 The `files-copies` tests inject `EXDEV`, a competing writer and `syncfs`
 errors at the syscall boundaries. The scan hook covers both `lstat` and
@@ -472,8 +503,8 @@ Build the test helpers and run the first two levels without a desktop.
 
 ```sh
 cmake --build build --target vela-portal-test vela-portal-settings-test \
-  vela-files-picker-test vela-files-foldermodel-test
-ctest --test-dir build -R '^(portal-(chooser|settings)|files-(picker|foldermodel))$' \
+  vela-files-picker-test vela-files-foldermodel-test vela-files-views-test
+ctest --test-dir build -R '^(portal-(chooser|settings)|files-(picker|foldermodel|views-picker))$' \
   --output-on-failure
 ```
 
@@ -487,7 +518,10 @@ ctest --test-dir build -R '^(portal-(chooser|settings)|files-(picker|foldermodel
   [Picker](../explorer/tests/picker_test.cpp) controls listing and
   validation races with temporary folders. It checks growing files,
   redirected slow visits, search results, filters, changed destinations,
-  overwrite approval and unused names for a batch.
+  overwrite approval and unused names for a batch. The [window
+  tests](../explorer/tests/tst_picker.qml) deliver a visit between two
+  keystrokes, check the last row in both views and toggle write access
+  with the pointer and keyboard.
 
 The third level needs Vulkan, Python GObject bindings for Gio, the
 distribution's `xdg-desktop-portal` executable and permission store.
@@ -495,7 +529,7 @@ Build with `VELA_BUILD_GPU_TEST_TOOLS=ON` and use the headless harness.
 
 ```sh
 cmake --build build --target vela-gpu-tests
-ctest --test-dir build -R '^functional-(foreign|portals)$' --output-on-failure
+ctest --test-dir build -R '^(functional-(foreign|portals|inhibit-portal)|portal-public)$' --output-on-failure
 ```
 
 [Wayland clients](../tests/functional/test_foreign.py) check export and
@@ -554,6 +588,29 @@ displayed.
 The additional read-only-file case skips when running as root, which bypasses
 Unix permissions. Directory-path blockers cover failed writes on root CI runners
 too.
+
+### Replacing a protected answer
+
+The `controls` suite checks input method queries and focus when a new
+question replaces the active one. If Qt Virtual Keyboard is available,
+also run the [live panel test](../common/tests/LiveKeyboard.qml) with
+synthetic input. Use a private D-Bus session and temporary home and
+XDG directories. Run once in the default style and again with
+`VELA_TEST_THEME=expressive`.
+
+```sh
+QT_IM_MODULE=qtvirtualkeyboard QT_VIRTUALKEYBOARD_DESKTOP_DISABLE=1 \
+  build/common/vela-controls-test -input common/tests/LiveKeyboard.qml
+```
+
+The test loads the real input panel in the offscreen Qt Quick runner.
+It keeps the panel active through five replacements, checks that
+surrounding text and selection queries return empty strings and fails
+on binding loops. In Qt 6.12.1, reading a newly focused editor's echo
+mode could trigger a second input method update during that query.
+The concealed editor now sets its password mode directly. This check
+needs no authentication service. Compositor keyboard placement and
+rendering require separate tests.
 
 ### Qt Quick text rendering
 

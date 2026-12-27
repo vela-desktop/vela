@@ -10,6 +10,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QSaveFile>
+#include <QShortcut>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -148,6 +149,26 @@ private slots:
         QCOMPARE(engine.rootObjects().size(), 1);
     }
 
+    // Driven by Recovery on both sides of a supervised Wayland restart.
+    void clientRestore()
+    {
+        QQmlApplicationEngine engine;
+        auto* window = createWindow(engine);
+        QVERIFY(window);
+        const auto toggle = [window](QWindow::Visibility mode) {
+            window->setVisibility(window->visibility() == mode ? QWindow::Windowed : mode);
+        };
+        QShortcut maximize(QKeySequence(Qt::Key_F10), window, [toggle] { toggle(QWindow::Maximized); });
+        QShortcut fullscreen(QKeySequence(Qt::Key_F11), window, [toggle] { toggle(QWindow::FullScreen); });
+        // The functional harness owns the timeout and closes the last
+        // window. A nested signal wait misses lastWindowClosed in Qt.
+        qGuiApp->setQuitOnLastWindowClosed(true);
+        window->show();
+        const int result = QGuiApplication::exec();
+        qGuiApp->setQuitOnLastWindowClosed(false);
+        QCOMPARE(result, 0);
+    }
+
     void capabilities()
     {
         const int fd = qEnvironmentVariableIntValue("VELA_TEST_SURFACE_COMMANDS");
@@ -198,6 +219,54 @@ private slots:
         QCOMPARE(watch->surface(), surface);
         window->hide();
         QCOMPARE(lost.size(), 2);
+    }
+
+    void transientSurface()
+    {
+        // Qt Quick dialogs and shell panels can create a second window
+        // outside Application::loadWindow. Its platform surface has the
+        // same Vulkan lifetime, even without a registered toolkit root.
+        QQuickWindow parent;
+        parent.resize(440, 320);
+        Presentation first(&parent);
+        parent.show();
+        QTRY_VERIFY(parent.isExposed() && first.swapped);
+        QQuickWindow dialog;
+        dialog.setTransientParent(&parent);
+        dialog.resize(260, 140);
+        for (int i = 0; i < 3; ++i) {
+            Presentation frame(&dialog);
+            dialog.show();
+            QTRY_VERIFY(dialog.isExposed() && frame.swapped);
+            QCOMPARE(dialog.surfaceType(), QSurface::VulkanSurface);
+            if (i == 0) {
+                dialog.hide();
+            } else {
+                if (i == 1) {
+                    // A veto must leave this surface alive until a later
+                    // accepted close retires the swapchain.
+                    class Veto final : public QObject {
+                        bool eventFilter(QObject*, QEvent* event) override
+                        {
+                            if (event->type() != QEvent::Close) {
+                                return false;
+                            }
+                            event->ignore();
+                            return true;
+                        }
+                    } veto;
+                    dialog.installEventFilter(&veto);
+                    QVERIFY(!dialog.close());
+                    QVERIFY(dialog.isExposed());
+                    Presentation again(&dialog);
+                    dialog.update();
+                    QTRY_VERIFY(again.swapped);
+                    dialog.removeEventFilter(&veto);
+                }
+                QVERIFY(dialog.close());
+            }
+        }
+        QVERIFY(parent.close());
     }
 
     void discovery()

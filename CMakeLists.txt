@@ -62,6 +62,13 @@ if(VELA_LINKER_FULL_RELRO)
     add_link_options("LINKER:-z,relro,-z,now")
 endif()
 
+# Qt6::Gui and Qt6::Quick put OpenGL on the link line of everything that uses
+# them. Record only the libraries a program calls, as distribution flags do.
+check_linker_flag(C "LINKER:--as-needed" VELA_LINKER_AS_NEEDED)
+if(VELA_LINKER_AS_NEEDED)
+    add_link_options("LINKER:--as-needed")
+endif()
+
 option(VELA_BUILD_CAPTURE_TOOLS "Build the lightweight screen-dump CLI separately from the GPU test tools" OFF)
 option(VELA_BUILD_GPU_TEST_TOOLS "Build GPU-intensive test clients (only relevant when VELA_BUILD_TOOLS=ON)" ON)
 
@@ -122,9 +129,10 @@ if(VELA_BUILD_COMPOSITOR OR VELA_BUILD_SHELL)
     add_subdirectory(common/shortcuts)
     # The terminal lookup and vela-terminal (Win+Enter, the updater, Settings).
     add_subdirectory(common/terminal)
+    # Both the compositor and the shell's power controller use vela-sandbox.
+    add_subdirectory(common/caller)
 endif()
 if(VELA_BUILD_COMPOSITOR)
-    add_subdirectory(common/caller)
     add_subdirectory(compositor)
     add_subdirectory(brightness)
     add_subdirectory(bluetooth)
@@ -190,8 +198,10 @@ if(VELA_BUILD_SHELL)
         vela_configure_qml(${target})
     endforeach()
     if(VELA_BUILD_TOOLS)
-        foreach(app IN LISTS vela_qml_apps)
-            vela_add_qt_import_test(${app}-qt-imports ${app})
+        foreach(app IN LISTS vela_qml_apps ITEMS vela-lock vela-report-gui)
+            if(TARGET ${app})
+                vela_add_qt_import_test(${app}-qt-imports ${app})
+            endif()
         endforeach()
     endif()
 endif()
@@ -202,9 +212,9 @@ endif()
 # Build the desktop from a development tree without first building every
 # test executable. Keep optional components in sync with install(TARGETS).
 add_custom_target(vela-desktop)
-foreach(program IN ITEMS vela-compositor vela-brightness vela-bluetooth vela-update-daemon
+foreach(program IN ITEMS vela-compositor vela-brightness vela-bluetooth vela-update-daemon xdg-desktop-portal-vela
         vela-login-watch vela-terminal vela-shell vela-settings vela-files vela-lock
-        vela-polkit-agent vela-polkit-prompt vela-report-gui xdg-desktop-portal-vela)
+        vela-polkit-agent vela-polkit-prompt vela-report-gui xdg-desktop-portal-vela-apps)
     if(TARGET ${program})
         add_dependencies(vela-desktop ${program})
     endif()
@@ -355,7 +365,7 @@ if(VELA_PACKAGE_DEB)
     # for capture, including on installations without Recommends.
     # Compress and Extract All invoke bsdtar from libarchive-tools.
     set(CPACK_DEBIAN_PACKAGE_DEPENDS
-        "git, curl, apt, dpkg, sudo, util-linux, libarchive-tools, xdg-utils, xdg-terminal-exec, xdg-desktop-portal, xdg-desktop-portal-wlr, breeze-icon-theme, qt6-svg-plugins, qt6-wayland, layer-shell-qt, xwayland, pipewire, wireplumber, polkitd, dbus-user-session, python3 (>= 3.13), qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript")
+        "git, curl, apt, dpkg, sudo, util-linux, libarchive-tools, xdg-utils, xdg-terminal-exec, xdg-desktop-portal, xdg-desktop-portal-wlr, breeze-icon-theme, qt6-svg-plugins, qt6-wayland, layer-shell-qt, xwayland, pipewire, wireplumber, polkitd, systemd, dbus-user-session, python3 (>= 3.13), qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript")
     # Beta updates require cosign to verify signed release provenance, matching
     # Arch's PKGBUILD.beta (Ubuntu 26.10 ships cosign in universe).
     if(VELA_PACKAGE_CHANNEL STREQUAL "beta")
@@ -369,7 +379,7 @@ if(VELA_PACKAGE_DEB)
     # screen capture (session/vela-portals.conf). qml6-module-qtmultimedia
     # powers File Explorer's video/audio quick preview, matching Arch and Fedora.
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS
-        "bluez, konsole | x-terminal-emulator, qml6-module-qtmultimedia, xdg-desktop-portal-gtk")
+        "bluez, konsole | x-terminal-emulator, qml6-module-qtmultimedia, upower, xdg-desktop-portal-gtk")
     # Unlike the native Arch/Fedora specs, CPack installs these explicitly.
     if(VELA_BUILD_UPDATER)
         install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update"

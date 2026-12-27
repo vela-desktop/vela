@@ -41,6 +41,7 @@ public:
     Q_INVOKABLE void answer(int row, int option);
     Q_INVOKABLE void writable(bool requested);
     Q_INVOKABLE void go(const QString& address);
+    Q_INVOKABLE void cancelVisit();
     Q_INVOKABLE void openVolume(const QString& volume);
     void mounted(const QString& volume, const QString& path, const QString& error);
     Q_INVOKABLE void branches(const QString& path);
@@ -79,6 +80,7 @@ private:
     QString m_selectedSave;
     QString m_addressFile;
     quint64 m_visit = 0;
+    quint64 m_nameRevision = 0;
     bool m_visiting = false;
     QString m_volume;
     QSet<QString> m_mounts;

@@ -20,6 +20,8 @@
 #include "output.h"
 #include "output_manager.h"
 #include "path_security.h"
+#include "power.h"
+#include "process.h"
 #include "render/renderer.h"
 #include "security_policy.h"
 #include "scene/frame.h"
@@ -33,6 +35,7 @@
 #include "workspace.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
@@ -67,8 +70,10 @@ struct topic {
 };
 
 static const struct topic topics[] = {
-    { "brightness", vela_brightness_json }, { "capture", vela_capture_json }, // docs/screen-sharing.md §4.1
+    { "brightness", vela_brightness_json },
+    { "capture", vela_capture_json }, // docs/screen-sharing.md §4.1
     { "lock", vela_lock_json }, // docs/start-menu.md §7.1
+    { "power", vela_power_json },
 };
 #define TOPICS ((int)(sizeof(topics) / sizeof(topics[0])))
 
@@ -89,6 +94,9 @@ struct client {
     char *out;
     size_t out_length, out_done;
     bool brightness_live; // shows a brightness slider (brightness-live on)
+    struct vela_power_peer power;
+    pid_t shell; // supervised shell at connection time, zero for all other peers
+    pid_t pid;
 };
 
 struct vela_commands {
@@ -831,6 +839,7 @@ static void client_destroy(struct client *client)
 {
     bool live = client->brightness_live;
     wl_list_remove(&client->link);
+    vela_power_disconnect(client->server, &client->power);
     if (client->server->commands) {
         --client->server->commands->client_count;
     }
@@ -841,6 +850,18 @@ static void client_destroy(struct client *client)
         update_brightness_live(client->server);
     }
     free(client);
+}
+
+// Only the installed backend may declare that the Inhibit route works.
+// Check on its first request, never on an input or frame path.
+static bool portal_peer(pid_t pid)
+{
+    char expected[PATH_MAX], peer[64];
+    struct stat target, running;
+    snprintf(peer, sizeof(peer), "/proc/%d/exe", (int)pid);
+    return vela_find_executable("xdg-desktop-portal-vela", "shell/portal", expected, sizeof(expected))
+        && stat(expected, &target) == 0 && stat(peer, &running) == 0 && target.st_dev == running.st_dev
+        && target.st_ino == running.st_ino;
 }
 
 static int handle_client(int fd, uint32_t mask, void *data)
@@ -874,6 +895,21 @@ static int handle_client(int fd, uint32_t mask, void *data)
         if (status == VELA_COMMAND_LINE_MALFORMED) {
             continue; // discard the entire malformed line
         }
+        if (starts_with(line, "power-")) {
+            if (starts_with(line, "power-portal ") && !client->power.portal && !portal_peer(client->pid)) {
+                client->reply = vela_strdup("error\n");
+                flush(client);
+                continue;
+            }
+            const bool connected = !client->input_closed && !(mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR));
+            const char *answer = vela_power_command(
+                server, &client->power, connected && client->shell > 0 && client->shell == server->shell.pid, line);
+            if (answer) {
+                client->reply = vela_strdup(answer);
+                flush(client);
+            }
+            continue;
+        }
         struct vela_command_parsed command;
         vela_command_parse_line(line, &command);
         if (connection_line(client, &command) || answer(client, line, &command)) {
@@ -895,7 +931,7 @@ static int handle_client(int fd, uint32_t mask, void *data)
 // passed on, and the runtime directory may be reachable from a sandbox.
 // Every command acts on the whole session: only this user's unsandboxed
 // processes may talk to it.
-static bool peer_allowed(struct vela_server *server, int fd)
+static bool peer_allowed(struct vela_server *server, int fd, pid_t *shell, pid_t *pid)
 {
     struct ucred peer = { 0 };
     socklen_t length = sizeof(peer);
@@ -915,7 +951,24 @@ static bool peer_allowed(struct vela_server *server, int fd)
             sandbox == VELA_SANDBOX_UNKNOWN ? "unverifiable" : "sandboxed", (int)peer.pid);
         return false;
     }
-    if (server->commands->client_count >= MAX_CLIENTS) {
+    *pid = peer.pid;
+    *shell = vela_supervised_shell_peer(server, peer.pid) ? server->shell.pid : 0;
+    // Keep the last slot for the supervised shell until its power channel
+    // is established. A replacement gets that slot back on disconnect.
+    const int limit = *shell || vela_power_managed(server) ? MAX_CLIENTS : MAX_CLIENTS - 1;
+    if (*shell && server->commands->client_count == MAX_CLIENTS && !vela_power_managed(server)) {
+        // A different socket of this shell can win the race at startup.
+        // Give the incoming connection a chance to establish control.
+        struct client *client;
+        wl_list_for_each(client, &server->commands->clients, link)
+        {
+            if (client->shell && !client->power.control) {
+                client_destroy(client);
+                break;
+            }
+        }
+    }
+    if (server->commands->client_count >= limit) {
         wlr_log(WLR_ERROR, "Command socket: %d connections already open; refused another", MAX_CLIENTS);
         return false;
     }
@@ -953,13 +1006,16 @@ static int handle_connection(int fd, uint32_t mask, void *data)
     if (client_fd < 0) {
         return 0;
     }
-    if (!peer_allowed(server, client_fd)) {
+    pid_t shell = 0, pid = 0;
+    if (!peer_allowed(server, client_fd, &shell, &pid)) {
         close(client_fd);
         return 0;
     }
     struct client *client = VELA_NEW(struct client);
     client->server = server;
     client->fd = client_fd;
+    client->shell = shell;
+    client->pid = pid;
     client->source = wl_event_loop_add_fd(server->loop, client_fd, WL_EVENT_READABLE, handle_client, client);
     if (!client->source) {
         // Descriptors exhausted (epoll or the duplicate): drop this client.

@@ -11,6 +11,7 @@
 #include "focus.h"
 #include "switcher.h"
 #include "lock.h"
+#include "power.h"
 #include "interact.h"
 #include "config.h"
 #include "cursor_config.h"
@@ -392,6 +393,7 @@ static void set_lid_closed(struct vela_server *server, bool closed)
 {
     bool opened = server->lid_closed && !closed;
     server->lid_closed = closed;
+    vela_power_sleep_changed(server);
     vela_output_manager_schedule_lid_update(server);
     if (opened) {
         vela_lock_note_activity(server->lock);
@@ -667,6 +669,7 @@ static void handle_motion_absolute(struct wl_listener *listener, void *data)
 static void handle_button(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, button);
+    vela_lock_note_activity(input->server->lock);
     struct wlr_pointer_button_event *event = data;
     // Merge buttons before deciding who owns a press. While another
     // device holds it, neither a press nor a release changes the seat's
@@ -716,7 +719,7 @@ static void handle_swipe_begin(struct wl_listener *listener, void *data)
     input->swipe.action = event->fingers == 3 ? input->three_fingers
         : event->fingers == 4                 ? input->four_fingers
                                               : VELA_SWIPE_NONE;
-    input->swipe.ours = input->swipe.action != VELA_SWIPE_NONE && !server->locked && !vela_focus_modal_layer(server)
+    input->swipe.ours = input->swipe.action != VELA_SWIPE_NONE && !server->locked && !vela_focus_is_modal(server)
         && !vela_input_shortcuts_inhibited(input);
     if (!input->swipe.ours) {
         wlr_pointer_gestures_v1_send_swipe_begin(input->gestures, server->seat, event->time_msec, event->fingers);
@@ -726,6 +729,7 @@ static void handle_swipe_begin(struct wl_listener *listener, void *data)
 static void handle_swipe_update(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, swipe_update);
+    vela_lock_note_activity(input->server->lock);
     struct wlr_pointer_swipe_update_event *event = data;
     if (!input->swipe.ours) {
         wlr_pointer_gestures_v1_send_swipe_update(input->gestures, input->server->seat, event->time_msec, event->dx,
@@ -748,6 +752,7 @@ static void handle_swipe_update(struct wl_listener *listener, void *data)
 static void handle_swipe_end(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, swipe_end);
+    vela_lock_note_activity(input->server->lock);
     struct vela_server *server = input->server;
     struct wlr_pointer_swipe_end_event *event = data;
     if (!input->swipe.ours) {
@@ -786,6 +791,7 @@ static void handle_pinch_begin(struct wl_listener *listener, void *data)
 static void handle_pinch_update(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, pinch_update);
+    vela_lock_note_activity(input->server->lock);
     struct wlr_pointer_pinch_update_event *event = data;
     wlr_pointer_gestures_v1_send_pinch_update(input->gestures, input->server->seat, event->time_msec, event->dx,
         event->dy, event->scale, event->rotation);
@@ -794,6 +800,7 @@ static void handle_pinch_update(struct wl_listener *listener, void *data)
 static void handle_pinch_end(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, pinch_end);
+    vela_lock_note_activity(input->server->lock);
     struct wlr_pointer_pinch_end_event *event = data;
     wlr_pointer_gestures_v1_send_pinch_end(input->gestures, input->server->seat, event->time_msec, event->cancelled);
 }
@@ -801,6 +808,7 @@ static void handle_pinch_end(struct wl_listener *listener, void *data)
 static void handle_hold_begin(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, hold_begin);
+    vela_lock_note_activity(input->server->lock);
     struct wlr_pointer_hold_begin_event *event = data;
     wlr_pointer_gestures_v1_send_hold_begin(input->gestures, input->server->seat, event->time_msec, event->fingers);
 }
@@ -808,6 +816,7 @@ static void handle_hold_begin(struct wl_listener *listener, void *data)
 static void handle_hold_end(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, hold_end);
+    vela_lock_note_activity(input->server->lock);
     struct wlr_pointer_hold_end_event *event = data;
     wlr_pointer_gestures_v1_send_hold_end(input->gestures, input->server->seat, event->time_msec, event->cancelled);
 }
@@ -947,6 +956,9 @@ static bool popup_grab_authorized(struct vela_server *server, struct wl_client *
     if (modal) {
         return modal->wlr->surface->resource && wl_resource_get_client(modal->wlr->surface->resource) == grab_client;
     }
+    if (vela_focus_modal_held(server)) {
+        return false;
+    }
     struct vela_view *prompt = vela_views_system_prompt(server);
     if (prompt) {
         struct wlr_surface *ps = vela_view_surface(prompt);
@@ -1070,6 +1082,8 @@ void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *sur
         if (!surface || !wlr_session_lock_surface_v1_try_from_wlr_surface(surface)) {
             return;
         }
+    } else if (vela_focus_modal_held(server)) {
+        return; // the polkit dialog is changing output: nobody in the meantime
     }
 
     const bool privileged = surface_is_privileged_focus(server, surface);

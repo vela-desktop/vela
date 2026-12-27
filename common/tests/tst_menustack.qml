@@ -59,6 +59,12 @@ Item {
             mouseMove(panel, 62, y)
         }
 
+        function test_window_menu_covers_its_contents() {
+            open([entry("Documents")])
+            compare(stack.panels[0].fill, Theme.flyout)
+            compare(stack.panels[0].fill.a, 1)
+        }
+
         function test_only_the_stack_is_public() {
             let error = ""
             try {

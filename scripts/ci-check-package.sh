@@ -19,8 +19,10 @@ for path in \
     /usr/lib/vela/report/vela_report/cli.py \
     /usr/share/xdg-desktop-portal/vela-portals.conf \
     /usr/share/xdg-desktop-portal/portals/vela.portal \
+    /usr/share/xdg-desktop-portal/portals/vela-apps.portal \
     /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.service \
-    /usr/lib/systemd/user/xdg-desktop-portal-vela.service \
+    /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.apps.service \
+    /usr/lib/systemd/user/xdg-desktop-portal-vela-apps.service \
     /usr/share/libalpm/hooks/vela-qt-private-rebuild.hook \
     /usr/lib/systemd/user/vela-session.target \
     /usr/lib/udev/rules.d/70-vela-i2c.rules \
@@ -33,7 +35,7 @@ grep -Fq 'Exec=/usr/bin/vela-session' /usr/share/wayland-sessions/vela.desktop \
     || fail "Session entry does not launch /usr/bin/vela-session"
 vela-report --help >/dev/null || fail "The reporting CLI cannot load its Python modules"
 for helper in vela-bluetooth vela-brightness vela-login-watch vela-polkit-agent vela-polkit-prompt vela-report-gui \
-    vela-update-daemon vela-update-state xdg-desktop-portal-vela; do
+    vela-update-daemon vela-update-state xdg-desktop-portal-vela xdg-desktop-portal-vela-apps; do
     test -x "/usr/lib/vela/$helper" || fail "Missing helper: /usr/lib/vela/$helper"
 done
 # Without sd-bus the helper builds, but can't change a laptop's backlight.
@@ -76,18 +78,22 @@ grep -Fxq 'Target = qt6-base' /usr/share/libalpm/hooks/vela-qt-private-rebuild.h
     || fail 'Qt upgrade hook must match qt6-base'
 grep -Fxq 'Exec = /usr/lib/vela/vela-qt-rebuild-notice' /usr/share/libalpm/hooks/vela-qt-private-rebuild.hook \
     || fail 'Qt upgrade hook must run the installed notification helper'
-for executable in git curl sudo flock setsid xdg-open xdg-email; do
+for executable in git curl sudo flock setsid systemd-inhibit xdg-open xdg-email; do
     command -v "$executable" >/dev/null || fail "Missing vela-update prerequisite: $executable"
 done
+grep -Fxq 'org.freedesktop.impl.portal.Inhibit=vela' /usr/share/xdg-desktop-portal/vela-portals.conf \
+    || fail "Inhibit must reach the Vela portal"
 if ! grep -Fxq 'default=gtk;kde' /usr/share/xdg-desktop-portal/vela-portals.conf; then
     fail "Vela portal preferences must prefer GTK with an optional KDE fallback"
 fi
 grep -Fxq 'Exec=/usr/lib/vela/xdg-desktop-portal-vela' /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.service \
+    || fail "Invalid Inhibit portal activation path"
+grep -Fxq 'Exec=/usr/lib/vela/xdg-desktop-portal-vela-apps' /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.apps.service \
     || fail "Invalid portal activation path"
-grep -Fxq 'ExecStart=/usr/lib/vela/xdg-desktop-portal-vela' /usr/lib/systemd/user/xdg-desktop-portal-vela.service \
+grep -Fxq 'ExecStart=/usr/lib/vela/xdg-desktop-portal-vela-apps' /usr/lib/systemd/user/xdg-desktop-portal-vela-apps.service \
     || fail "Invalid portal unit path"
 for interface in FileChooser Settings; do
-    grep -Fxq "org.freedesktop.impl.portal.${interface}=vela;gtk;kde" /usr/share/xdg-desktop-portal/vela-portals.conf \
+    grep -Fxq "org.freedesktop.impl.portal.${interface}=vela-apps;gtk;kde" /usr/share/xdg-desktop-portal/vela-portals.conf \
         || fail "Vela must provide the $interface portal"
 done
 for interface in ScreenCast Screenshot; do

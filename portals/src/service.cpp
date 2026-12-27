@@ -12,17 +12,17 @@
 
 int vela::portal::run(int argc, char** argv, const QString& files)
 {
-    vela::install_new_handler("xdg-desktop-portal-vela");
+    vela::install_new_handler("xdg-desktop-portal-vela-apps");
     QCoreApplication app(argc, argv);
     const auto desktops = qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(u':');
     if (!desktops.contains(QStringLiteral("Vela"), Qt::CaseInsensitive)) {
-        qWarning("xdg-desktop-portal-vela: no Vela session");
+        qWarning("xdg-desktop-portal-vela-apps: no Vela session");
         return 1;
     }
 
     auto bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) {
-        qCritical("xdg-desktop-portal-vela: the session bus is unavailable");
+        qCritical("xdg-desktop-portal-vela-apps: the session bus is unavailable");
         return 1;
     }
     QObject desktop;
@@ -31,9 +31,9 @@ int vela::portal::run(int argc, char** argv, const QString& files)
     if (!bus.registerObject(
             QStringLiteral("/org/freedesktop/portal/desktop"), &desktop, QDBusConnection::ExportAdaptors)
         || !chooser.registerRequests()
-        || !bus.registerService(QStringLiteral("org.freedesktop.impl.portal.desktop.vela"))) {
+        || !bus.registerService(QStringLiteral("org.freedesktop.impl.portal.desktop.vela.apps"))) {
         qCritical(
-            "xdg-desktop-portal-vela: could not register on the session bus (%s)", qPrintable(bus.lastError().name()));
+            "xdg-desktop-portal-vela-apps: could not register on the session bus (%s)", qPrintable(bus.lastError().name()));
         return 1;
     }
     return app.exec();

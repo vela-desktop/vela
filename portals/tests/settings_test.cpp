@@ -15,7 +15,7 @@
 using namespace vela::portal;
 
 namespace {
-constexpr QLatin1StringView service("org.freedesktop.impl.portal.desktop.vela");
+constexpr QLatin1StringView service("org.freedesktop.impl.portal.desktop.vela.apps");
 constexpr QLatin1StringView object("/org/freedesktop/portal/desktop");
 constexpr QLatin1StringView iface("org.freedesktop.impl.portal.Settings");
 constexpr QLatin1StringView appearance("org.freedesktop.appearance");
