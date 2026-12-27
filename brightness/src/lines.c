@@ -3,29 +3,11 @@
 
 #include "lines.h"
 
+#include "../../common/brightness_protocol.h"
+
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
-
-// Digits only, no sign, no overflow; `*text` moves past them.
-static bool parse_u64(const char **text, uint64_t max, uint64_t *out)
-{
-    const char *c = *text;
-    if (*c < '0' || *c > '9') {
-        return false;
-    }
-    uint64_t n = 0;
-    for (; *c >= '0' && *c <= '9'; ++c) {
-        uint64_t digit = (uint64_t)(*c - '0');
-        if (n > (max - digit) / 10) {
-            return false;
-        }
-        n = n * 10 + digit;
-    }
-    *text = c;
-    *out = n;
-    return true;
-}
 
 // "<word> on|off" (or the two given words).
 static bool parse_switch(const char *rest, const char *yes, const char *no, bool *on)
@@ -40,41 +22,35 @@ static bool parse_switch(const char *rest, const char *yes, const char *no, bool
     return true;
 }
 
-static const char *after(const char *line, const char *word)
-{
-    size_t length = strlen(word);
-    return strncmp(line, word, length) == 0 && line[length] == ' ' ? line + length + 1 : NULL;
-}
-
 struct vela_command vela_parse_command(const char *line)
 {
     struct vela_command command = { .kind = VELA_COMMAND_INVALID };
     const char *rest;
     if (strcmp(line, "probe") == 0) {
         command.kind = VELA_COMMAND_PROBE;
-    } else if ((rest = after(line, "sample")) || (rest = after(line, "cancel"))) {
+    } else if ((rest = brightness_after(line, "sample")) || (rest = brightness_after(line, "cancel"))) {
         uint64_t seq;
-        if (parse_u64(&rest, UINT64_MAX, &seq) && seq > 0 && *rest == '\0') {
+        if (brightness_parse_u64(&rest, UINT64_MAX, &seq) && seq > 0 && *rest == '\0') {
             command.kind = line[0] == 's' ? VELA_COMMAND_SAMPLE : VELA_COMMAND_CANCEL;
             command.seq = seq;
         }
-    } else if ((rest = after(line, "set"))) {
+    } else if ((rest = brightness_after(line, "set"))) {
         uint64_t seq, value;
-        if (parse_u64(&rest, UINT64_MAX, &seq) && seq > 0 && *rest++ == ' '
-            && parse_u64(&rest, UINT32_MAX, &value) && *rest == '\0') {
+        if (brightness_parse_u64(&rest, UINT64_MAX, &seq) && seq > 0 && *rest++ == ' '
+            && brightness_parse_u64(&rest, UINT32_MAX, &value) && *rest == '\0') {
             command.kind = VELA_COMMAND_SET;
             command.seq = seq;
             command.value = (uint32_t)value;
         }
-    } else if ((rest = after(line, "live"))) {
+    } else if ((rest = brightness_after(line, "live"))) {
         if (parse_switch(rest, "on", "off", &command.on)) {
             command.kind = VELA_COMMAND_LIVE;
         }
-    } else if ((rest = after(line, "power"))) {
+    } else if ((rest = brightness_after(line, "power"))) {
         if (parse_switch(rest, "on", "off", &command.on)) {
             command.kind = VELA_COMMAND_POWER;
         }
-    } else if ((rest = after(line, "session"))) {
+    } else if ((rest = brightness_after(line, "session"))) {
         if (parse_switch(rest, "active", "inactive", &command.on)) {
             command.kind = VELA_COMMAND_SESSION;
         }

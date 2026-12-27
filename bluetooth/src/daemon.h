@@ -271,7 +271,6 @@ void vela_bt_operations_device_changed(struct vela_bt_daemon *d, struct vela_bt_
 void vela_bt_operations_adapter_off(struct vela_bt_daemon *d, const char *adapter);
 // The question on `device` closed with `reason` (§7.2).
 void vela_bt_operations_question_closed(struct vela_bt_daemon *d, struct vela_bt_device *device, const char *reason);
-bool vela_bt_operations_running(const struct vela_bt_daemon *d);
 
 // agent.c: the agent and its question (§6.4, §7.2).
 int vela_bt_agent_start(struct vela_bt_daemon *d);

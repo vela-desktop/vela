@@ -445,13 +445,3 @@ void vela_bt_operations_adapter_off(struct vela_bt_daemon *d, const char *adapte
         }
     }
 }
-
-bool vela_bt_operations_running(const struct vela_bt_daemon *d)
-{
-    for (size_t i = 0; i < d->device_count; ++i) {
-        if (d->devices[i]->operation) {
-            return true;
-        }
-    }
-    return false;
-}

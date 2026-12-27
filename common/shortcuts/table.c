@@ -138,12 +138,6 @@ static const struct vela_binding table[] = {
     CODE(NORMAL, SUPER, KEY_SPACE, VELA_WHEN_ANY_MODS, VELA_ACTION_NEXT_LAYOUT, NULL),
 };
 
-const struct vela_binding *vela_bindings_table(size_t *count)
-{
-    *count = sizeof(table) / sizeof(table[0]);
-    return table;
-}
-
 static bool applies(const struct vela_binding *row, const struct vela_modes *modes)
 {
     return (!(row->when & VELA_WHEN_NESTED) || modes->nested)
