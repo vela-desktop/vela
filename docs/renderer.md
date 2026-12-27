@@ -182,6 +182,20 @@ display keeps the drag attached to the same point. The hotplug tests in
 coordinates because a window outside the layout can still report the
 output under the pointer.
 
+On the 0.3 branch a floating window also needs a reachable top edge.
+When a move ends, a window returns to its normal size or the layout
+changes, Vela checks each output's usable area separately. The desktop's
+bounding box can include gaps between monitors. Keeping the whole frame
+inside one monitor would prevent intentional overhang and straddling.
+Instead, Vela keeps at least 32 × 16 logical units of the title within
+reach on one output, reduced for small windows and displays. It excludes
+the icon and caption buttons where space permits. For client decorations
+it uses the top of the visible frame, excluding shadow margins. The check
+also runs when a title appears or a client confirms a different size.
+The [interaction tests](../tests/functional/test_interaction.py) check
+mouse and keyboard moves. The output tests remove the monitor carrying
+just the title and check input over a fullscreen window after recovery.
+
 A restore or resize can change the scene before the Wayland client
 has drawn the requested size. Until the client commits that configure
 or a later one, Vela uses the requested size to choose the output, save

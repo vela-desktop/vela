@@ -10,6 +10,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Vela keeps a window's title within reach after a move, a restore or a
+  monitor change. It also brings back Wine and Proton games that disappear
+  when leaving fullscreen because their saved position is off screen.
+- Wine and Proton games no longer lose a title bar's worth of height
+  each time they switch back to a window.
 - The lock screen follows your desktop background or a picture you choose in
   Settings → Personalization → Lock screen. Preview the clock there and opt in
   to playback controls. The password stays on one display, accepts dead keys

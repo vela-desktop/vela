@@ -42,6 +42,7 @@ struct vela_client_policy;
 struct vela_scene;
 struct vela_tree;
 struct vela_view;
+struct vela_wine_recovery;
 struct vela_vulkan;
 struct vela_workspaces;
 struct vela_x11_root;
@@ -210,6 +211,7 @@ struct vela_server {
     // the state an app sets before mapping (xwayland.c)
     uint32_t xwayland_state_atoms[4];
     struct wl_event_source *xwayland_property_timer; // non-blocking property reply polling
+    struct vela_wine_recovery *wine_recovery; // a foreground game withdrawn during fullscreen exit
     // Paces the X11 windows that no output paces, while they ask for frames
     // (xwayland.c); armed: a tick is due.
     struct wl_event_source *xwayland_hidden_timer;
