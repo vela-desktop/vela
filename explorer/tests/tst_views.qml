@@ -95,15 +95,19 @@ Item {
             for (let i = 0; i < folder.count; i += 2) even.push(i)
             folder.selectRows(even, false)
             view.visible = true
+            flickable.positionViewAtBeginning()
+            flickable.forceLayout()
             const firstIndex = new Map() // delegate -> the file it was made for
             let reusedSelected = false
             let reusedUnselected = false
-            for (let pass = 0; pass < 6; ++pass) {
+            // Include jumps past both caches. Qt 6.7 and 6.8 can discard
+            // grid cells on a small scroll and reuse them only on a jump.
+            for (const distance of [1, 1, 1, 1, 1, 1, 4, -8]) {
                 tryVerify(() => shown(view, flickable, name).every(d => Colors.same(d.fill.color, expected(d.item))), 5000,
                           "settled before scrolling")
                 for (const d of shown(view, flickable, name))
                     if (!firstIndex.has(d.item)) firstIndex.set(d.item, d.item.index)
-                flickable.contentY += step
+                flickable.contentY += distance * step
                 flickable.forceLayout() // the new rows now, not at the next frame
                 const now = shown(view, flickable, name)
                 verify(now.length >= perScreen, "a full screen of delegates: " + now.length)
@@ -118,6 +122,7 @@ Item {
             }
             verify(reusedSelected, "the view recycled a delegate for a selected item")
             verify(reusedUnselected, "the view recycled a delegate for an unselected item")
+            tryVerify(() => shown(view, flickable, name).every(d => d.fill.animated))
             view.visible = false
         }
 

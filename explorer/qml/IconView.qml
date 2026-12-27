@@ -119,12 +119,24 @@ Item {
                 else if (view.renameTarget === cell) view.renameTarget = null
             }
             readonly property bool small: view.mode === "small"
-            // A recycled cell takes its new file's state at once.
-            GridView.onPooled: fill.animated = false
-            GridView.onReused: fill.animated = true
+            // Some GridViews (including Qt 6.7 and 6.8) reassign an index
+            // on a jump beyond the cache without emitting pooled or reused.
+            // Suppress the old cell's fade until the new roles have arrived.
+            property bool pooled: false
+            GridView.onPooled: { pooled = true; fill.animated = false }
+            GridView.onReused: { pooled = false; fill.animated = true }
+            function resumeFade() { if (!pooled) fill.animated = true }
+            onIndexChanged: {
+                if (fill?.animated) {
+                    fill.animated = false
+                    Qt.callLater(resumeFade)
+                }
+            }
 
             Fill {
                 id: fill
+                animated: false
+                Component.onCompleted: animated = true
                 objectName: "cellFill"
                 anchors { fill: parent; margins: 2 }
                 radius: Theme.radius

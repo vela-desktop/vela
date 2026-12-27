@@ -85,6 +85,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - Scrolling with the mouse wheel reaches the end of lists with uneven
   rows, even when the last row is taller than expected.
 
+- After a long scroll in File Explorer, selected icons show their own
+  highlight immediately, including on Qt 6.7 and 6.8.
+
 - Compressing files on the desktop now opens a Files progress window.
   Canceling leaves an unrelated save alone. Undo uses the completed
   archive's actual name. A restore that keeps its Recycle Bin record

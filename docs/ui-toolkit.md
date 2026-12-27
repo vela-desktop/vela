@@ -371,6 +371,17 @@ built-in `RectangularShadow`. Both paths use Vulkan. Check the
 on the older versions too. Standalone applications do not need the
 desktop's LayerShellQt dependency.
 
+In [Files](../explorer/qml/IconView.qml), the grid must show each
+file's selection before the first frame after a jump. On Qt 6.7.2
+and 6.8.2, selected cells briefly looked unselected. A Qt 6.7.2
+trace showed a cell changing from file 137 to 250 without the
+usual `pooled` and `reused` signals. A fade from the previous file
+left the new selection invisible. Keep the pool handlers and suspend
+fades on an index change outside the pool until the new roles have
+arrived. The [view test](../explorer/tests/tst_views.qml) checks
+colors immediately after layout, including jumps beyond both caches,
+then verifies that animations resume.
+
 For the built-in shadow, both [the strips](../common/controls/Shadow.qml)
 and the [authorization prompt](../polkit/prompt/qml/Dialog.qml) call
 `Effects.ownShadowMaterial` as soon as the loader finishes. Only call
