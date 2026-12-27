@@ -571,6 +571,12 @@ void vela_focus_refocus(struct vela_server *server)
     // Nobody has the keyboard until the dialog is back; the panels waiting for
     // it still are.
     bool held = vela_focus_modal_held(server);
+    // The overlay can have gone under the windows since. The panel from before
+    // the dialog can be there rightly: the desktop, clicked.
+    struct vela_layer_surface *deferred = server->deferred_layer;
+    if (deferred && deferred->wlr->current.layer < ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
+        server->deferred_layer = NULL;
+    }
     struct vela_layer_surface **waiting[] = { &server->deferred_layer, &server->previous_layer };
     for (size_t i = 0; !held && i < sizeof(waiting) / sizeof(waiting[0]); ++i) {
         struct vela_layer_surface *layer = *waiting[i];

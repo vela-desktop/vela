@@ -576,7 +576,8 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
 
     def open_panel(self, name, *options):
         panel = subprocess.Popen([tool("vela-panel"), "menu", "--namespace", name, *options],
-                                 env=self.vela.client_env, stderr=self.vela.log)
+                                 env=self.vela.client_env, stdin=subprocess.PIPE, stderr=self.vela.log)
+        self.addCleanup(panel.stdin.close)
         self.vela.clients.append(panel)
         self.vela.wait_for(lambda s: layer(s, name), what=f"the panel {name}")
         return panel
@@ -679,6 +680,17 @@ class KeyboardWithoutTheDialog(unittest.TestCase):
         overlay = self.open_panel("overlay", "--overlay")
         self.assertIsNone(self.vela.state()["focusedLayer"])
         self.close_panel(overlay, "overlay")
+        self.renew()
+        self.keyboard_after_the_dialog("start")
+
+    def test_an_overlay_gone_under_the_windows_leaves_the_keyboard_to_the_panel(self):
+        self.lose_the_dialog_over_a_panel()
+        self.renew()
+        overlay = self.open_panel("overlay", "--overlay", "--sink")
+        self.assertIsNone(self.vela.state()["focusedLayer"])
+        overlay.stdin.write(b"\n")
+        overlay.stdin.flush()
+        self.vela.wait_for(lambda s: layer(s, "overlay")["layer"] == 1, what="the overlay in the bottom layer")
         self.renew()
         self.keyboard_after_the_dialog("start")
 
