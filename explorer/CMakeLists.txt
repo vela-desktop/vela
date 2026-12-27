@@ -142,7 +142,19 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-files-views-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-files-views-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)
     target_link_libraries(vela-files-views-test PRIVATE vela-files-core vela-controls vela-controlsplugin Qt6::QuickTest)
-    vela_add_qt_test(NAME files-views COMMAND vela-files-views-test TIMEOUT 120)
+    # Give each default Qt Quick suite its own process and Memcheck budget.
+    # In particular the tab tests create a new Files window for each data row.
+    file(GLOB view_suites CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_*.qml")
+    foreach(suite IN LISTS view_suites)
+        get_filename_component(name "${suite}" NAME_WE)
+        string(REGEX REPLACE "^tst_" "" name "${name}")
+        if(name STREQUAL "views")
+            set(test files-views)
+        else()
+            set(test "files-views-${name}")
+        endif()
+        vela_add_qt_test(NAME ${test} COMMAND vela-files-views-test -input "${suite}" TIMEOUT 120)
+    endforeach()
     # Under a theme of expressive controls and motion (common/tests/quicktest.h,
     # VELA_TEST_THEME), on tests/expressive/ only.
     vela_add_qt_test(NAME files-views-expressive

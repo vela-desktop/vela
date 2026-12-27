@@ -3,41 +3,13 @@
 
 import QtQuick
 import QtTest
-import "../qml" as Files
 
 Item {
     width: 900
     height: 600
 
-    Component { id: windowComponent; Files.Main {} }
-    SignalSpy { id: asked; target: Ops; signalName: "asked" }
-
-    TestCase {
+    TabTestCase {
         name: "FilesTabs"
-        when: windowShown
-        property var win
-        property var a
-        property var b
-        property var c
-        readonly property string directory: TestFolder + "/.."
-
-        function init() {
-            win = createTemporaryObject(windowComponent, null)
-            verify(win)
-            win.show()
-            win.requestActivate()
-            tryVerify(() => win.active)
-            a = win.current
-            win.newTab(directory, "")
-            b = win.current
-            win.newTab(TestFolder, "")
-            c = win.current
-            asked.clear()
-            Ops.launchOK = true
-            waitForPolish(win.contentItem)
-        }
-
-        function cleanup() { Ops.jobs = [] }
 
         function openOnB() {
             const button = findChild(win.contentItem, "fileTab:1")
@@ -172,148 +144,6 @@ Item {
                 compare(win.tabs, [a, c])
                 compare(win.current, c)
             }
-        }
-
-        function test_destination_data() {
-            const cases = []
-            for (const command of ["folder", "file", "shortcut", "paste", "links"]) {
-                for (const change of ["navigate", "switch", "close", "remove", "clipboard"]) {
-                    if (change === "clipboard" && command !== "paste" && command !== "links")
-                        continue
-                    for (const when of ["inMenu", "queued"])
-                        cases.push({ tag: [command, change, when].join("-"), command, change, when })
-                }
-            }
-            return cases
-        }
-
-        function test_destination(data) {
-            Ops.clipboardToken = "first"
-            const origin = data.change === "remove" ? Ops.disposableDirectory(false) : TestFolder
-            verify(origin.length > 0)
-            if (origin !== TestFolder)
-                c.navigate(origin)
-            const menus = c.menus
-            const key = c.model.directoryId
-            const entries = c.backgroundEntries()
-            const create = entries.find(e => e.key === "folder.new")
-            const target = data.command === "paste" ? entries.find(e => e.key === "folder.paste")
-                : data.command === "links" ? entries.find(e => e.key === "folder.pasteShortcut")
-                : create.children[{ folder: 0, shortcut: 1, file: 3 }[data.command]]
-            menus.open([target], 20, 20, { keyboard: true })
-            const change = () => {
-                if (data.change === "navigate") c.navigate(directory)
-                if (data.change === "switch") win.currentIndex = 1
-                if (data.change === "close") win.closeTab(2)
-                if (data.change === "remove") compare(Ops.disposableDirectory(true), origin)
-                if (data.change === "clipboard") Ops.clipboardToken = "changed"
-            }
-            if (data.when === "inMenu") {
-                change()
-                wait(10)
-            }
-            menus.panels[0].trigger(0, true)
-            if (data.when === "queued")
-                change()
-            wait(20)
-            if (["close", "remove", "clipboard"].includes(data.change)) {
-                compare(asked.count, 0)
-            } else {
-                compare(asked.count, 1)
-                compare(asked.signalArguments[0][0], data.command)
-                compare(asked.signalArguments[0][1][0], origin)
-                if (data.command === "shortcut") {
-                    verify(key)
-                    compare(asked.signalArguments[0][1][1], key)
-                } else
-                    compare(asked.signalArguments[0][1][1], "", "no selection in a different view")
-            }
-        }
-
-        function test_arrival_data() {
-            return ["active", "rename", "switch", "navigate", "reopen", "superseded",
-                    "reorder", "earlier", "replace", "conflict"].map(tag => ({ tag }))
-        }
-
-        function test_arrival(data) {
-            const first = TestFolder + "/file-000.txt"
-            const second = TestFolder + "/file-001.txt"
-            const result = TestFolder + (data.tag === "replace" ? "/file-007.txt" : "/file-002.txt")
-            tryVerify(() => a.model.count === 300 && c.model.count === 300)
-            a.model.select(a.model.indexOf(first))
-            c.model.select(c.model.indexOf(second))
-            c.paste()
-            compare(asked.count, 1)
-            const request = asked.signalArguments[0][1][1]
-            verify(request.length > 0)
-            if (data.tag === "switch") {
-                win.currentIndex = 0
-                a.renamingPath = first
-            } else if (data.tag === "navigate") {
-                c.navigate(directory)
-                c.navigate(TestFolder, second)
-            } else if (data.tag === "reopen") {
-                win.closeTab(2)
-                win.newTab(TestFolder, second)
-                c = win.current
-            } else if (data.tag === "reorder") {
-                win.moveTab(2, 0)
-            } else if (data.tag === "earlier") {
-                win.closeTab(1)
-            } else if (data.tag === "replace") {
-                verify(Ops.replaceFixture())
-            } else if (data.tag === "conflict") {
-                Ops.conflict(1, "file-002.txt", TestFolder)
-                tryVerify(() => win.inputBlocked)
-            } else if (data.tag === "superseded") {
-                c.paste()
-                verify(asked.signalArguments[1][1][1] !== request)
-            }
-            tryVerify(() => c.model.selectedPaths()[0] === second)
-            if (data.tag === "conflict")
-                findChild(win, "fileConflict").close("keep")
-            Ops.arrive(result, data.tag === "rename", request)
-            if (data.tag === "conflict")
-                tryVerify(() => !win.inputBlocked)
-            const selected = ["active", "rename", "replace", "reorder", "earlier", "conflict"].includes(data.tag)
-            compare(a.model.selectedPaths(), [first])
-            if (data.tag === "replace")
-                wait(450)
-            tryVerify(() => c.model.selectedPaths()[0] === (selected ? result : second), 1500)
-            compare(c.renamingPath, data.tag === "rename" ? result : "")
-            if (data.tag === "switch") {
-                compare(a.renamingPath, first)
-                compare(win.current, a)
-            } else if (data.tag === "superseded") {
-                Ops.arrive(result, false, asked.signalArguments[1][1][1])
-                tryVerify(() => c.model.selectedPaths()[0] === result)
-            }
-            if (data.tag === "rename")
-                c.cancelRename()
-            if (data.tag === "switch") {
-                wait(350) // A filesystem refresh must leave the other editor alone.
-                compare(a.renamingPath, first)
-                a.cancelRename()
-            }
-            // Replaying the same notification cannot steal the selection.
-            c.model.select(c.model.indexOf(second))
-            Ops.arrive(result, false, request)
-            compare(c.model.selectedPaths(), [second])
-        }
-
-        function test_arrival_replaced_after_notification() {
-            const result = TestFolder + "/file-007.txt"
-            tryVerify(() => c.model.count === 300)
-            const selected = TestFolder + "/file-001.txt"
-            c.model.select(c.model.indexOf(selected))
-            c.createFolder()
-            compare(asked.count, 1)
-            const request = asked.signalArguments[0][1][1]
-            Ops.arrive(result, true, request)
-            verify(Ops.replaceFixture())
-            wait(500)
-            compare(c.renamingPath, "")
-            compare(c.model.selectedPaths(), [selected])
         }
 
         function test_preview_belongs_to_the_requested_tab() {
