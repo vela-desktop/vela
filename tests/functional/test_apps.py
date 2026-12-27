@@ -109,7 +109,11 @@ class Recovery(unittest.TestCase):
 
             vela.wait_for(mapped, what="all initial windows")
             normal = vela.wait_still(first)
-            if maximize:
+            if count > 1:
+                # Mark the active journal with a distinct window state.
+                vela.command(f"window {first} activate")
+                vela.wait_for(lambda s: s["focused"] == first, what="the original journal active")
+            if maximize or count > 1:
                 vela.command(f"window {first} maximize")
                 vela.wait_for(lambda s: s.window(first)["maximized"], what="the maximized app")
                 vela.wait_still(first)
@@ -161,21 +165,35 @@ class Recovery(unittest.TestCase):
             self.assertNotIn(child_compositor(vela.process.pid), (None, child))
             for window in state.windows:
                 vela.wait_still(window["id"])
-            # Count buffers attached to the new Wayland connection,
-            # even on Qt builds without the Vulkan swapchain debug log.
+
+            # Count only the new toplevels. Cursor and popup buffers also
+            # produce attach requests, even if a window has stopped drawing.
             def after_restart():
                 return trace()[before:].rsplit("Attempting wayland reconnect", 1)[-1]
 
+            def window_buffers():
+                events = after_restart()
+                surfaces = dict(re.findall(
+                    r"\.get_xdg_surface\(new id (xdg_surface[#@]\d+), (wl_surface[#@]\d+)\)", events))
+                roles = re.findall(r"(xdg_surface[#@]\d+)\.get_toplevel\(", events)
+                return {surfaces[role]: events.count(surfaces[role] + ".attach(wl_buffer")
+                        for role in roles if role in surfaces}
+
             def fresh_buffers(_):
-                return len(set(re.findall(r"wl_surface[#@]([0-9]+)\.attach\(wl_buffer", after_restart()))) >= count
+                return sum(n > 0 for n in window_buffers().values()) >= count
 
             vela.wait_for(fresh_buffers, read_state=False, what="new window buffers after reconnect")
             swaps = re.findall(r"Creating (\w+) swapchain of", after_restart())
             if swaps:
                 self.assertEqual(swaps[0], "new")
                 self.assertGreaterEqual(swaps.count("new"), count, swaps)
+            if count > 1:
+                self.assertEqual(sum(w["maximized"] for w in state.windows), 1)
+                current = vela.state()
+                self.assertTrue(current.window(current["focused"])["maximized"])
+            else:
+                self.assertEqual(state.windows[0]["maximized"], maximize)
             if maximize:
-                self.assertTrue(state.windows[0]["maximized"])
                 recovered = state.windows[0]["id"]
                 vela.command(f"window {recovered} restore")
                 vela.wait_for(lambda s: not s.window(recovered)["maximized"], what="restored")
@@ -183,6 +201,13 @@ class Recovery(unittest.TestCase):
             if count == 1:
                 vela.wait_for(lambda _: ".get_background_effect(" in trace()[before:], read_state=False,
                               what="a fresh effect on the new display")
+                # Files has Home selected in its second tab. Hover the next
+                # two rows, which also cover distinct entries in Settings.
+                x, y, _, _ = vela.wait_still(state.windows[0]["id"])
+                [(surface, drawn)] = window_buffers().items()
+                vela.input("move", x + 85, y + 238, "sleep", 200, "move", x + 85, y + 270, "sleep", 200)
+                vela.wait_for(lambda _: window_buffers().get(surface, 0) > drawn, read_state=False,
+                              what="a new frame on the restored window after input")
             if command[0] == FILES:
                 with vela.input_session() as send:
                     vela.wait_for(lambda _: re.search(r"wl_keyboard[#@]\d+\.enter\(", after_restart()),
