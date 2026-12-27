@@ -135,22 +135,33 @@ owner and check that it survives the refused login. Compare the session
 hook duration in the compositor log and the service's memory use on the
 same VM and build for both logins.
 
-The Fedora 45 prototype run used oo7 0.7.3, a virtual seat, the installed
-session entry and a real systemd user manager. It exercised classic KWallet,
-protected and unprotected GNOME keyrings, Chromium, `secret-tool`, restart
-and conflict handling. SDDM and Plasma Login both listed the two Vela
-sessions in test mode. On one synthetic account, signing in to ordinary
-Vela before and after the prototype kept KWallet as the saved and active
-provider. The tests did not authenticate through a display manager.
-The nested container needed exceptions for two
-kernel namespace protections and GCR icon loading. The daemon was also
-checked separately with the full unit protections on an isolated guest bus.
+The Fedora 45 prototype run used oo7 0.7.3 and a real systemd user manager.
+It exercised classic KWallet, protected and unprotected GNOME keyrings,
+Chromium, `secret-tool`, `git-credential-libsecret`, restart and conflict
+handling. Signing in to ordinary Vela before and after the prototype
+kept KWallet as the saved and active provider on the same test account.
+
+SDDM and Plasma Login both listed the two Vela sessions in test mode.
+In a separate offline container in the VM, a throwaway account authenticated
+through LightDM on a virtual seat. Selecting **Vela** started KWallet.
+Selecting **Vela Secrets (prototype)** started the private oo7 service
+with its login collection locked. Importing two records from each of
+the sample archives through the manager produced four usable credentials.
+Repeating an import skipped the two existing records. Both source
+checksums still matched. The test used the installed session entries and
+a wrapper to select the virtual input and display devices. It did not
+change the VM's login screen or use a physical seat.
+
+The rootless containers needed exceptions for two kernel namespace
+protections and GCR icon loading. The daemon was also checked separately
+with the full unit protections on an isolated guest bus.
 
 ## Limits
 
-- There is no PAM integration, KWallet native API emulation, GPG wallet
-  support, browser profile conversion or synchronization. The target is
-  applications using `org.freedesktop.secrets`. Browser-specific mappings
+- There is no automatic unlock using the PAM login password, KWallet native
+  API emulation, GPG wallet support, browser profile conversion or
+  synchronization. The target is applications using
+  `org.freedesktop.secrets`. Browser-specific mappings
   beyond Chromium still need end-to-end testing.
 - The dedicated launcher requires an actual seat session. The prototype
   refuses an existing Secret Service owner, a native KWallet bus owner
