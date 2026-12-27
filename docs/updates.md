@@ -220,6 +220,39 @@ and the largest link was 179 MiB. Link-time optimization, enabled by default in
 Arch's makepkg.conf, runs its own parallel link jobs that this limit does not
 cover. Issue #401 describes the serial build on stock Arch.
 
+### CPUs below x86-64-v3
+
+The packages of both channels are x86-64-v3 binaries, the baseline Vela
+supports ([hardware](hardware.md#cpu-baseline-x86-64-v3)). An older CPU can't
+run them, but can compile Vela for itself. `vela-update` reads the CPU's
+features with `vela-cpu-check`, the same helper the session runs at login. If
+any logical CPU lacks x86-64-v3:
+
+- **Experimental** never offers or downloads a package. Before it shows the
+  recipe or installs any build dependency, it warns that the architecture is
+  old and not supported, lists the missing features, says that Vela may not
+  run at full performance and asks whether to continue. Enter accepts. A no,
+  or a terminal closed without an answer, is recorded as `cancelled`. After a
+  yes it builds for `x86-64-v2` if the CPU has it, otherwise for `x86-64`. It
+  asks at every update.
+- Setting `VELA_CPU_TARGET` accepts in advance: the warning is printed without
+  the question. Without a terminal this is the only way to continue, and
+  otherwise the update ends as `unsupported`. A target of `x86-64-v2`, `v3` or
+  `v4` that the CPU lacks is refused before building.
+- A selected revision whose session accepts only x86-64-v3 is refused too: it
+  would compile and then not start at login.
+- **Beta** never compiles, so an install ends as `unsupported` before
+  downloading and links to how to compile Vela.
+
+`--check` never asks and still reports new versions. If the installed revision
+is current but came as an x86-64-v3 package, the updater can't tell from its
+version: it suggests `--force`, which compiles it for the CPU. If the CPU's
+features can't be read, nothing changes and the session's check decides.
+
+Publishing x86-64-v2 packages was the alternative (#502). It would double the
+package builds and suggest support for hardware nobody tests Vela on. Building
+without asking would hide the same fact until something fails.
+
 ### Build dependencies of local builds
 
 A local build installs only what the selected revision's recipe declares:
@@ -271,7 +304,7 @@ a stable code and exits. An unexpected exit (a command failing under
 | Code | Meaning |
 |---|---|
 | `busy` | another `vela-update` holds the lock |
-| `unsupported` | distribution or release not supported |
+| `unsupported` | distribution, release or CPU not supported |
 | `missing-tool` | a required program is missing (cosign, rpmbuild, flock...) |
 | `network` | the repository or GitHub could not be reached |
 | `rate-limited` | GitHub refused with 403 or 429 |
@@ -280,7 +313,7 @@ a stable code and exits. An unexpected exit (a command failing under
 | `verification-failed` | checksum or signed provenance rejected |
 | `build-failed` | the local build failed |
 | `install-failed` | the package manager failed or was refused |
-| `cancelled` | interrupted (Ctrl+C, the terminal closed) |
+| `cancelled` | interrupted (Ctrl+C, the terminal closed), or the user answered no on an unsupported CPU |
 | `failed` | anything else |
 
 The page translates the codes; the message is shown under them.
