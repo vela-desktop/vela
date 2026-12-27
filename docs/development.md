@@ -562,6 +562,31 @@ The isolated `test_x11.py` tests exercise both transitions, fullscreen
 at initial map, popup windows that must stay windowed, deleted style
 properties and unrelated style changes.
 
+### A game disappears on leaving fullscreen
+
+On the 0.3 branch Vela also handles a Wine window that disappears from
+the window list altogether. A Win32 client reproduced this on 0.2.1
+and on main with a 1080p monitor above a 1440p monitor at 125%. Adding
+the lower monitor's X11 origin of 1350 to a saved Y of 1838 put the
+window at 3188, below the root's 2790 pixels. Wine withdrew the X11
+window. Moving it alone left it withdrawn.
+
+Vela watches only a focused, visible Wine fullscreen popup during the
+exit, for up to 250 ms after withdrawal. It requires a move completely
+outside every X11 output and a transition to a captioned window. Proton
+can leave the popup style unchanged until the next map. In that case
+the Motif hints must have changed from no title to a requested title.
+The XWM checks visibility and map state asynchronously and makes one
+attempt to center and map the window on its previous output.
+
+Changing focus or desktops, minimizing, or a client map cancels a
+pending rescue. If the map has already gone out, a late surface can
+return in the background without taking focus. The
+[X11 tests](../tests/functional/test_x11.py) vary the order of the
+style, title and geometry changes and check the rendered pixels, keyboard
+focus and repeated fullscreen switches. They also leave hidden, minimized
+and partially visible windows alone.
+
 ### Wine/Proton fullscreen backdrop
 
 Wine puts a black, screen-sized window with the game's `WM_CLASS` under a

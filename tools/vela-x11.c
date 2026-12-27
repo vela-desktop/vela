@@ -11,6 +11,7 @@
 //        vela-x11 --activate XID
 //        vela-x11 --iconify XID (WM_CHANGE_STATE IconicState, as Wine sends;
 //                                fails unless a WM_STATE write answers it)
+//        vela-x11 --request-iconify XID (send only, for a withdrawn window)
 //        vela-x11 --map XID on|off (map or withdraw it from another client)
 //        vela-x11 --initial-fullscreen XID (_NET_WM_STATE_FULLSCREEN in the
 //                                           property, as a client sets it
@@ -24,7 +25,7 @@
 //        vela-x11 --set-wine-style XID HEX
 //        vela-x11 --delete-wine-style XID
 //        vela-x11 --geometry XID (root-relative X11 x y width height)
-//        vela-x11 --move XID X Y (a ConfigureRequest for the position alone)
+//        vela-x11 --move XID X Y [WIDTH HEIGHT] (one ConfigureRequest)
 //        vela-x11 --root-size (current X11 root width height)
 //        vela-x11 [--start-fullscreen] [WIDTH HEIGHT]
 //
@@ -204,13 +205,13 @@ int main(int argc, char** argv)
                       && (!strcmp(argv[1], "--fullscreen") || !strcmp(argv[1], "--set-wine-style")
                           || !strcmp(argv[1], "--override-redirect") || !strcmp(argv[1], "--urgency")
                           || !strcmp(argv[1], "--map") || !strcmp(argv[1], "--decorations")))
+        || ((argc == 5 || argc == 7) && !strcmp(argv[1], "--move"))
         || (argc == 5
-            && (!strcmp(argv[1], "--state") || !strcmp(argv[1], "--move") || !strcmp(argv[1], "--drag-move")
-                || !strcmp(argv[1], "--drag-resize")))
+            && (!strcmp(argv[1], "--state") || !strcmp(argv[1], "--drag-move") || !strcmp(argv[1], "--drag-resize")))
         || (argc == 3
             && (!strcmp(argv[1], "--delete-wine-style") || !strcmp(argv[1], "--geometry")
                 || !strcmp(argv[1], "--activate") || !strcmp(argv[1], "--iconify") || !strcmp(argv[1], "--wm-state")
-                || !strcmp(argv[1], "--initial-fullscreen")))
+                || !strcmp(argv[1], "--request-iconify") || !strcmp(argv[1], "--initial-fullscreen")))
         || (argc == 2 && !strcmp(argv[1], "--root-size"));
     int arg = 1;
     if (!control) {
@@ -382,7 +383,7 @@ int main(int argc, char** argv)
             event.data.data32[4] = 1; // application source
             cookie = xcb_send_event_checked(connection, 0, screen->root,
                 XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, (const char *)&event);
-        } else if (!strcmp(argv[1], "--iconify")) {
+        } else if (!strcmp(argv[1], "--iconify") || !strcmp(argv[1], "--request-iconify")) {
             // What XIconifyWindow sends (ICCCM 4.1.4). Watching the
             // window's properties first, so the answer cannot be missed.
             const uint32_t watch = XCB_EVENT_MASK_PROPERTY_CHANGE;
@@ -431,11 +432,14 @@ int main(int argc, char** argv)
             cookie = xcb_change_property_checked(
                 connection, XCB_PROP_MODE_REPLACE, target, XCB_ATOM_WM_HINTS, XCB_ATOM_WM_HINTS, 32, 9, hints);
         } else if (!strcmp(argv[1], "--move")) {
-            // Like an app moving itself (a dialog centering on another
-            // output): the size stays.
-            const int32_t position[2] = { atoi(argv[3]), atoi(argv[4]) };
-            cookie = xcb_configure_window_checked(
-                connection, target, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, (const uint32_t *)position);
+            uint16_t mask = XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y;
+            uint32_t geometry[4] = { (uint32_t)atoi(argv[3]), (uint32_t)atoi(argv[4]) };
+            if (argc == 7) {
+                mask |= XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT;
+                geometry[2] = (uint32_t)atoi(argv[5]);
+                geometry[3] = (uint32_t)atoi(argv[6]);
+            }
+            cookie = xcb_configure_window_checked(connection, target, mask, geometry);
         } else if (!strcmp(argv[1], "--override-redirect")) {
             if (strcmp(argv[3], "on") && strcmp(argv[3], "off")) {
                 fprintf(stderr, "vela-x11: expected on or off\n");

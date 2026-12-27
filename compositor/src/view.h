@@ -159,6 +159,10 @@ struct vela_view {
     bool x11_wine_style_dirty;
     // Only a fullscreen exit initiated by a Wine style change arms re-entry.
     bool x11_wine_restore_fullscreen;
+    int64_t x11_wine_exit_ns; // recent exit from a visible fullscreen popup, before withdrawal
+    bool x11_no_title;
+    int64_t x11_wine_title_ns; // Proton requested a title but kept the old popup style
+    uint64_t x11_remap_workspace; // an X11 map sent by Vela, even if its focus grant expires
     // The _NET_WM_STATE the app set before mapping, read at its MapRequest.
     unsigned int x11_initial_state_cookie;
     bool x11_initial_state_pending;
@@ -355,7 +359,8 @@ void vela_view_rescue(struct vela_view *view, const char *from, int old_x, int o
 
 // The common life cycle: map, unmap, commit (view.c).
 void vela_view_init(struct vela_view *view, struct vela_server *server);
-void vela_view_mapped(struct vela_view *view);
+// A nonzero desktop identity restores in the background without taking focus.
+void vela_view_mapped(struct vela_view *view, uint64_t background_workspace);
 void vela_view_unmapped(struct vela_view *view);
 void vela_view_committed(struct vela_view *view);
 void vela_view_destroy(struct vela_view *view);

@@ -1577,6 +1577,10 @@ void vela_view_set_fullscreen(struct vela_view *view, bool on)
     // Vela reconciled a popup -> decorated style change.
     if (on != view->fullscreen) {
         view->x11_wine_restore_fullscreen = false;
+        view->x11_wine_exit_ns = 0;
+        if (on) {
+            view->x11_wine_title_ns = 0;
+        }
     }
     if (on == view->fullscreen) {
         if (view->xdg) {
@@ -1840,7 +1844,7 @@ static void forget(struct vela_view *view)
     vela_focus_forget_view(server, view, was_focused);
 }
 
-void vela_view_mapped(struct vela_view *view)
+void vela_view_mapped(struct vela_view *view, uint64_t background_workspace)
 {
     struct vela_server *server = view->server;
     vela_view_sync_metadata(view);
@@ -1875,8 +1879,34 @@ void vela_view_mapped(struct vela_view *view)
     // Focus/restack must test the real output, not the default (0, 0)
     // position before the opening animation starts.
     vela_node_set_position(&view->tree->node, view->target_x, view->target_y);
-    wl_list_insert(&server->views, &view->link);
     vela_workspaces_view_mapped(server, view);
+    struct wl_list *after = &server->views;
+    if (background_workspace) {
+        view->activated = false;
+        struct vela_workspaces *ws = server->workspaces;
+        for (int i = 0; i < ws->count; ++i) {
+            if (ws->desktops[i].id == background_workspace) {
+                view->workspace = i;
+                break;
+            }
+        }
+        // A panel or the lock screen may have the keyboard. Leave the
+        // desktop's last active window first for the eventual refocus.
+        after = server->views.prev;
+        struct vela_view *other;
+        wl_list_for_each(other, &server->views, link)
+        {
+            if (!other->minimized && (other->workspace == view->workspace || other->sticky)
+                && !vela_view_stays_below(other)) {
+                after = &other->link;
+                if (other->tree->node.parent == view->tree->node.parent) {
+                    vela_node_place_below(&view->tree->node, &other->tree->node);
+                }
+                break;
+            }
+        }
+    }
+    wl_list_insert(after, &view->link);
     struct vela_view *parent = view_parent(view);
     if (parent && parent->mapped) {
         view->workspace = parent->workspace;
@@ -1892,7 +1922,7 @@ void vela_view_mapped(struct vela_view *view)
     view->taskbar_output = vela_view_output(view);
     if (vela_view_stays_below(view)) {
         vela_view_keep_below(view); // no keyboard either: it is a backdrop
-    } else {
+    } else if (!background_workspace) {
         vela_focus_new_view(server, view);
     }
     start_open_animation(view);
@@ -2007,7 +2037,7 @@ void vela_view_destroy(struct vela_view *view)
 static void handle_map(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, map);
-    vela_view_mapped(view);
+    vela_view_mapped(view, 0);
 }
 
 static void handle_unmap(struct wl_listener *listener, void *data)

@@ -29,6 +29,8 @@ class X11(unittest.TestCase):
             # Half-second frames make the final animation step large rather
             # than a subpixel correction, as on an overloaded remote host.
             self.vela = Session(size="1920x1080@2", env={"VELA_DEBUG_ANIMATION": "1"})
+        elif self._testMethodName == "test_wine_withdrawn_offscreen_recovers_on_previous_output":
+            self.vela = Session(scale=1.25, size="2560x1440@60")
         elif self._testMethodName.endswith("_during_desktop_slide"):
             self.vela = Session(env={"VELA_DEBUG_ANIMATION": "1"})
         else:
@@ -189,6 +191,120 @@ class X11(unittest.TestCase):
         self.vela.wait_for(lambda s: s.window(window)["h"] == h + 32, what="X11 title added")
         self.assertEqual(self.vela.wait_still(window), (x, 0, w, h + 32))
         self.assertEqual(self.x11_geometry(xid), (x, 32, w, h))
+
+    def test_wine_withdrawn_offscreen_recovers_on_previous_output(self):
+        # A saved root-relative Y of 1838 gets the lower output's origin
+        # added a second time. Wine withdraws the game without remapping it.
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="second output")
+        self.vela.randr("--output", "HEADLESS-2", "--pos", "0,-1080", "--scale", "1")
+        self.vela.input("move", 1000, 1600)
+        game, xid = self.open_x11_xid("game", "--wine-style", "0x96000000", "--start-fullscreen", 640, 480)
+        self.assertEqual(self.x11_geometry(xid), (0, 1350, 2560, 1440))
+        self.assertEqual(subprocess.check_output([tool("vela-x11"), "--root-size"], env=self.env,
+                                                 text=True).split(), ["2560", "2790"])
+        self.vela.input("move", 500, 300)  # a fresh map would open on the upper output
+        for timing in ("after-unmap", "after-move", "before-unmap", "motif-only", "motif-after-exit",
+                       "motif-after-move"):
+            with self.subTest(style=timing):
+                motif = timing.startswith("motif-")
+                if motif:
+                    # Proton can restore Motif decorations while the Wine
+                    # property still describes the fullscreen WS_POPUP.
+                    self.x11_control("--decorations", xid, "off")
+                    self.vela.wait_still(game)
+                    if timing == "motif-after-exit":
+                        self.x11_control("--fullscreen", xid, "off")
+                        self.vela.wait_for(lambda s: not s.window(game)["fullscreen"], interval=0.01,
+                                           what="explicit fullscreen exit before title")
+                    if timing != "motif-after-move":
+                        self.x11_control("--decorations", xid, "on")
+                elif timing == "before-unmap":
+                    self.x11_control("--set-wine-style", xid, "0x16ce0000")
+                    self.vela.wait_for(lambda s: not s.window(game)["fullscreen"], interval=0.01,
+                                       what="the style change reached Vela before the withdrawal")
+                self.x11_control("--map", xid, "off")
+                if timing == "after-unmap":
+                    self.x11_control("--set-wine-style", xid, "0x16ce0000")
+                self.vela.wait_for(lambda s: not s.has(game), interval=0.01, what="the game withdrawn")
+                self.x11_control("--move", xid, 799, 3188, 960, 508)
+                if timing.endswith("after-move"):
+                    self.vela.wait_for(lambda _: self.x11_geometry(xid) == (799, 3188, 960, 508),
+                                       read_state=False, interval=0.01, what="offscreen while still a popup")
+                    time.sleep(0.04)  # let the first style read return WS_POPUP
+                    if motif:
+                        self.x11_control("--decorations", xid, "on")
+                    else:
+                        self.x11_control("--set-wine-style", xid, "0x16ce0000")
+
+                state = self.vela.wait_for(lambda s: not s.window(s["focused"])["fullscreen"],
+                                           what="the game restored and focused in windowed mode")
+                game = state["focused"]
+                self.assertEqual(state.window(game)["output"], "HEADLESS-1")
+                self.vela.wait_still(game)
+                self.wait_wm_state(xid, "normal", "the game mapped again")
+                x, y, width, height = self.x11_geometry(xid)
+                self.assertEqual((width, height), (960, 508))
+                self.assertTrue(0 <= x <= 2560 - width and 1350 <= y <= 2790 - height, (x, y))
+                self.assertEqual(self.vela.pixels().at(x + width // 2, y - 1350 + height // 2), ORANGE)
+
+                if motif or timing == "before-unmap":
+                    self.x11_control("--fullscreen", xid, "on")
+                if not motif:
+                    self.x11_control("--set-wine-style", xid, "0x96000000")
+                self.vela.wait_for(lambda s: s["focused"] == game and s.window(game)["fullscreen"]
+                                   and self.x11_geometry(xid) == (0, 1350, 2560, 1440),
+                                   what="back to fullscreen on the lower output")
+
+    def test_wine_withdrawal_respects_client_intent(self):
+        styles = {"hidden": "0x06ce0000", "minimized": "0x36ce0000", "child": "0x56ce0000"}
+        for case in (*styles, "non-Wine", "still-popup", "one-pixel-visible", "iconify", "destroy", "late",
+                     "desktop-change"):
+            with self.subTest(case=case):
+                style = () if case == "non-Wine" else ("--wine-style", "0x96000000")
+                game, xid = self.open_x11_xid(case, *style, "--start-fullscreen", 640, 480)
+                self.assertEqual(self.vela.state()["focused"], game)
+                self.x11_control("--map", xid, "off")
+                if case not in ("non-Wine", "still-popup", "destroy"):
+                    self.x11_control("--set-wine-style", xid, styles.get(case, "0x16ce0000"))
+                self.vela.wait_for(lambda s: not s.has(game), interval=0.01, what="the game withdrawn")
+                if case == "iconify":
+                    self.x11_control("--request-iconify", xid)
+                elif case == "late":
+                    time.sleep(0.35)  # a later move is no longer part of the fullscreen exit
+                elif case == "desktop-change":
+                    self.vela.command("workspace new switch")
+                y = 1079 if case == "one-pixel-visible" else 1400
+                self.x11_control("--move", xid, 300, y, 960, 508)
+                self.vela.wait_for(lambda _: self.x11_geometry(xid) == (300, y, 960, 508), read_state=False,
+                                   interval=0.01, what="the withdrawn client's geometry")
+                if case == "destroy":
+                    # The client disappears while the XWM still awaits the new style.
+                    client = self.vela.clients[-1]
+                    client.terminate()
+                    client.wait(timeout=5)
+                time.sleep(0.35)  # outlast the recovery timer
+                self.assertFalse(self.vela.state().windows)
+                if case != "destroy":
+                    self.wait_wm_state(xid, "withdrawn", "the game stays withdrawn")
+
+    def test_wine_withdrawal_respects_focus_change(self):
+        first = self.vela.open_window()
+        second = self.vela.open_window()
+        game, xid = self.open_x11_xid("game", "--wine-style", "0x96000000", "--start-fullscreen", 640, 480)
+        self.assertEqual(self.vela.state()["focused"], game)
+        self.x11_control("--map", xid, "off")
+        # Automatic refocus on withdrawal is normal. Explicitly choosing a
+        # different window afterwards must prevent the game from returning.
+        self.vela.wait_for(lambda s: not s.has(game) and s["focused"] == second, interval=0.01,
+                           what="focus returned to the previous window")
+        self.vela.command(f"window {first} activate")
+        self.vela.wait_for(lambda s: s["focused"] == first, interval=0.01, what="explicit activation")
+        self.x11_control("--set-wine-style", xid, "0x16ce0000")
+        self.x11_control("--move", xid, 300, 1400, 960, 508)
+        time.sleep(0.35)
+        self.assertEqual(self.vela.state()["focused"], first)
+        self.wait_wm_state(xid, "withdrawn", "the game stays withdrawn after switching windows")
 
     def test_wine_popup_to_decorated_restores_fullscreen(self):
         # Wine can toggle a Windows fullscreen popup into a normal decorated
