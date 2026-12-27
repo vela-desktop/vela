@@ -93,6 +93,7 @@ struct vela_view {
     bool sticky;
     uint64_t map_serial; // opening order, for the taskbar
     struct wlr_fbox restore; // position and size before maximizing or snapping
+    int restore_bar; // title height included in the saved X11 frame
     int restore_area_width, restore_area_height; // usable size when the free frame was saved
     uint32_t size_serial; // most recent XDG size request
     bool size_pending;

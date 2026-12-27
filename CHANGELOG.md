@@ -13,6 +13,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - Vela keeps a window's title within reach after a move, a restore or a
   monitor change. It also brings back Wine and Proton games that disappear
   when leaving fullscreen because their saved position is off screen.
+- Wine and Proton games no longer lose a title bar's worth of height
+  each time they switch back to a window.
 - In **System → Power & battery**, set separate screen-off and suspend
   times on battery and when plugged in. Automatic suspend stays off until
   you choose a time or accept the laptop defaults. File transfers, updates

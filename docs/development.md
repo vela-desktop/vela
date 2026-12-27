@@ -546,6 +546,22 @@ intermediate non-popup Wine styles. Non-Wine windows, other style changes,
 and unknown initial styles are left alone. Property replies are polled
 asynchronously to avoid blocking the compositor's event loop.
 
+On the 0.3 branch Vela saves how much of an X11 frame was title bar.
+Wine can drop the title before entering fullscreen and request it again
+before leaving. Reusing the outer frame would then take another 32 logical
+units from the client on every cycle. Vela restores the client rectangle
+with the current title above it. It keeps fractional sizes even on the
+first exit from fullscreen, so 507 native pixels at 125% remain 507.
+
+Proton can wait for Motif title changes before requesting a fullscreen
+exit, then for a fresh `_NET_WM_STATE` notification before sending the
+windowed size. After the title returns, Vela gives the explicit request
+one property polling interval (5 ms) before applying the style fallback.
+An earlier configure can cause Wine to adopt the old size. If the style
+already changed the mode, Vela acknowledges a matching Wine fullscreen
+request without replaying the transition. The X11 tests check repeated
+switches both with and without a new client size request.
+
 The X11 geometry must agree with Vela's scene: when transitioning into
 fullscreen, maximizing, or restoring, Vela now places the scene node *before*
 calling `vela_view_configure_size` so the X11 configure request contains the

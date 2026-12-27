@@ -392,6 +392,8 @@ static bool poll_resources(struct vela_server *server, xcb_connection_t *connect
     return false;
 }
 
+#define PROPERTY_RETRY_MS 5
+
 static int poll_property_replies(void *data)
 {
     struct vela_server *server = data;
@@ -418,6 +420,14 @@ static int poll_property_replies(void *data)
         if (!view->x11 || !view->x11_wine_style_pending) {
             continue;
         }
+        // Proton waits for its Motif title update before requesting the
+        // fullscreen exit. Give that request one poll interval to arrive.
+        // An early ConfigureNotify can replace the size it intends to send.
+        if (view->fullscreen && view->x11_wine_title_ns
+            && vela_now_ns() - view->x11_wine_title_ns < PROPERTY_RETRY_MS * 1000000LL) {
+            waiting = true;
+            continue;
+        }
         polled = true;
         xcb_get_property_reply_t *reply = NULL;
         xcb_generic_error_t *error = NULL;
@@ -431,7 +441,11 @@ static int poll_property_replies(void *data)
         if (valid) {
             uint32_t style;
             memcpy(&style, xcb_get_property_value(reply), sizeof(style));
-            apply_wine_style(view, style);
+            // Keep the first sample as a baseline, but never switch modes
+            // on a reply superseded while waiting for the client's request.
+            if (!view->x11_wine_style_dirty || !view->x11_wine_style_known) {
+                apply_wine_style(view, style);
+            }
         } else {
             view->x11_wine_style_known = false;
             view->x11_wine_restore_fullscreen = false;
@@ -447,7 +461,7 @@ static int poll_property_replies(void *data)
         }
     }
     if (waiting) {
-        wl_event_source_timer_update(server->xwayland_property_timer, 5);
+        wl_event_source_timer_update(server->xwayland_property_timer, PROPERTY_RETRY_MS);
     }
     if (polled) {
         wake_window_manager(server);
@@ -657,11 +671,40 @@ static void recovery_changed(struct vela_wine_recovery *recovery)
     }
 }
 
-// Called by wlroots before its own XWM event processing; return false so it
-// still sees and handles every PropertyNotify itself.
+// Wine waits for a new _NET_WM_STATE notification before sending its
+// windowed geometry. If we acted on the style first, wlroots sees no
+// change and emits no request_fullscreen. Acknowledge the matching state
+// without replaying the transition or clearing the Wine restore hint.
+static void acknowledge_wine_fullscreen(struct vela_server *server, const xcb_client_message_event_t *event)
+{
+    const uint32_t *atoms = server->xwayland_state_atoms;
+    const uint32_t *data = event->data.data32;
+    if (event->format != 32 || !atoms[NET_WM_STATE] || event->type != atoms[NET_WM_STATE]
+        || !atoms[NET_WM_STATE_FULLSCREEN] || data[1] != atoms[NET_WM_STATE_FULLSCREEN] || data[2] != XCB_ATOM_NONE
+        || data[0] > 1) {
+        return; // leave toggles and changes involving two states to wlroots
+    }
+    struct vela_view *view;
+    wl_list_for_each(view, &server->views, link)
+    {
+        if (view->x11 && view->x11->window_id == event->window) {
+            if (view->x11_wine_style_known && view->fullscreen == (data[0] == 1)
+                && view->x11->fullscreen == view->fullscreen) {
+                wlr_xwayland_surface_set_fullscreen(view->x11, view->fullscreen);
+            }
+            return;
+        }
+    }
+}
+
+// Called before wlroots processes the event. Always let its XWM see it too.
 static bool handle_x11_event(struct wlr_xwayland *xwayland, xcb_generic_event_t *event)
 {
     struct vela_server *server = xwayland->data;
+    if ((event->response_type & 0x7f) == XCB_CLIENT_MESSAGE) {
+        acknowledge_wine_fullscreen(server, (const xcb_client_message_event_t *)event);
+        return false;
+    }
     if ((event->response_type & 0x7f) != XCB_PROPERTY_NOTIFY) {
         return false;
     }

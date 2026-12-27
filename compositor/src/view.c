@@ -743,6 +743,7 @@ void vela_view_save_restore(struct vela_view *view)
     }
     struct vela_output *output = vela_view_output(view);
     view->restore = vela_view_exact_frame(view);
+    view->restore_bar = vela_view_title_bar_height(view);
     view->restore_area_width = output ? output->usable.width : 0;
     view->restore_area_height = output ? output->usable.height : 0;
 }
@@ -755,6 +756,14 @@ struct wlr_fbox vela_view_restore_box(struct vela_view *view)
 {
     struct wlr_fbox saved = view->restore;
     if (!wlr_fbox_empty(&saved)) {
+        if (view->x11) {
+            // Wine can drop the title before entering fullscreen and ask for
+            // it again before leaving. Restore the same client rectangle,
+            // with the new bar above it, even without a ConfigureRequest.
+            int delta = (view->decoration ? VELA_DECORATION_HEIGHT : 0) - view->restore_bar;
+            saved.y -= delta;
+            saved.height += delta;
+        }
         // A smaller area can strand just the title bar buttons. Fit only
         // on restore so an unchanged or reverted layout preserves even a
         // window deliberately straddling two outputs.
@@ -772,24 +781,25 @@ struct wlr_fbox vela_view_restore_box(struct vela_view *view)
         return saved;
     }
     const struct wlr_box area = output->usable;
-    struct wlr_box frame = { 0, 0, area.width * 2 / 3, area.height * 2 / 3 };
+    struct wlr_fbox frame = { 0, 0, area.width * 2 / 3, area.height * 2 / 3 };
     // A game opened directly in fullscreen may report its monitor-sized
     // geometry as the "initial" X11 size. Restoring that would recreate the
     // same oversized window instead of making a usable normal window.
     struct wlr_box full = vela_output_box(output);
     // X11 sizes are in pixels of the output the window opened on.
     double density = view->x11 && view->x11_initial_density > 0.0 ? view->x11_initial_density : 1.0;
-    int initial_width = (int)lround(view->x11_initial.width / density);
-    int initial_height = (int)lround(view->x11_initial.height / density);
-    bool initial_fullscreen = view->x11 && initial_width >= full.width && initial_height >= full.height;
+    double initial_width = view->x11_initial.width / density;
+    double initial_height = view->x11_initial.height / density;
+    bool initial_fullscreen = view->x11 && lround(initial_width) >= full.width && lround(initial_height) >= full.height;
     if (view->x11 && !initial_fullscreen && initial_width > 0 && initial_height > 0) {
         frame.width = initial_width;
         frame.height = initial_height + (view->decoration ? VELA_DECORATION_HEIGHT : 0);
     }
-    frame = vela_output_fit(output, frame);
-    frame.x = area.x + (area.width - frame.width) / 2;
-    frame.y = area.y + (area.height - frame.height) / 2;
-    return (struct wlr_fbox) { frame.x, frame.y, frame.width, frame.height };
+    // Round only the placement. The client size must survive the round trip
+    // through logical units even on the first exit from fullscreen.
+    frame.x = area.x + (area.width - lround(frame.width)) / 2;
+    frame.y = area.y + (area.height - lround(frame.height)) / 2;
+    return vela_view_fit_frame(view, output, frame);
 }
 
 static struct vela_placement fixed_placement(struct vela_view *view, struct vela_output *output)
