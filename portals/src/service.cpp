@@ -32,8 +32,8 @@ int vela::portal::run(int argc, char** argv, const QString& files)
             QStringLiteral("/org/freedesktop/portal/desktop"), &desktop, QDBusConnection::ExportAdaptors)
         || !chooser.registerRequests()
         || !bus.registerService(QStringLiteral("org.freedesktop.impl.portal.desktop.vela.apps"))) {
-        qCritical(
-            "xdg-desktop-portal-vela-apps: could not register on the session bus (%s)", qPrintable(bus.lastError().name()));
+        qCritical("xdg-desktop-portal-vela-apps: could not register on the session bus (%s)",
+            qPrintable(bus.lastError().name()));
         return 1;
     }
     return app.exec();
