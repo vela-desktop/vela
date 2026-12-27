@@ -112,12 +112,17 @@ void testBrightestBehind()
             image.setPixel(x, y, qRgb(255, 255, 255));
         }
     }
-    // The clock's dimming: black at 60 alpha.
-    check(vela::lock::brightestBehind(image, QRect(0, 0, 100, 100), 60) == QColor(0, 0, 0), "a black area");
-    const QColor light = vela::lock::brightestBehind(image, QRect(100, 0, 100, 100), 60);
-    check(light.red() == 195 && light.green() == 195 && light.blue() == 195, "the white part, dimmed");
-    check(vela::lock::brightestBehind(image, QRect(300, 300, 10, 10), 60) == QColor(Qt::black), "outside: black");
-    check(vela::lock::brightestBehind(QImage(), QRect(0, 0, 10, 10), 60) == QColor(Qt::black), "no image: black");
+    using vela::lock::backgroundRange;
+    vela::lock::ContrastSample cache;
+    const QRect left(0, 0, 100, 100);
+    check(backgroundRange(image, left, 60, &cache).brightest == Qt::black, "cache starts on the dark area");
+    const auto both = backgroundRange(image, image.rect(), 60, &cache);
+    check(both.brightest == QColor(195, 195, 195) && both.minimum == 0, "new bounds include a bright detail");
+    image.fill(Qt::white);
+    check(backgroundRange(image, image.rect(), 60, &cache).minimum > 0.5, "a changed wallpaper invalidates the cache");
+    check(backgroundRange(image, image.rect(), 110, &cache).brightest.red() == 145, "the dimming is part of the key");
+    check(backgroundRange(image, QRect(300, 300, 10, 10), 60).brightest == Qt::black, "outside: black");
+    check(backgroundRange(QImage(), left, 60).brightest == Qt::black, "no image: black");
 }
 
 void write(const QString& path, const QByteArray& text)

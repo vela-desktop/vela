@@ -229,6 +229,8 @@ The shell's own choices (wallpaper, accent, mode, taskbar, Start, desktop) are i
 | Key | Default | Meaning |
 |---|---|---|
 | `clock/hours` | `24` | `24` or `12`: how the taskbar, the notification center, the lock screen and Settings' Date & time write the time (`13:45` or `1:45 PM`) |
+| `lock/wallpaper` | empty | Follow the desktop background or choose a separate local picture in Settings → Personalization → Lock screen. The preview and the next lock use `VELA_WALLPAPER` if set. An unreadable picture falls back to Vela's built-in wallpaper. |
+| `lock/mediaControls` | `false` | Show Previous, Play/Pause and Next on the clock. Anyone can operate them while locked. The lock screen never displays track details. |
 | `clock/date` | *(empty)* | The order of a date's day, month and year everywhere in Vela: `dmy` (`14/01/2026`), `mdy` (`01/14/2026`) or `ymd` (`2026-01-14`). Empty or anything else follows the interface language and its region ([dates](development.md#dates)) |
 | `taskbar/position` | `bottom` | The edge of every display the taskbar sits on: `bottom`, `top`, `left` or `right`. Start, the previews and the tray's panels open from that edge; on the left and the right the bar is a column at least 56 wide. |
 | `taskbar/windowsFrom` | `desktop` | `desktop` shows windows on the current desktop, `all` shows windows on every desktop. |

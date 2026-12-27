@@ -35,5 +35,17 @@
         <source>You can enter your password in a moment.</source>
         <translation>Potrai inserire la password tra un momento.</translation>
     </message>
+    <message>
+        <source>Authentication is unavailable. Try again.</source>
+        <translation>Autenticazione non disponibile. Riprova.</translation>
+    </message>
+    <message>
+        <source>AltGr</source>
+        <translation>AltGr</translation>
+    </message>
+    <message>
+        <source>Space</source>
+        <translation>Spazio</translation>
+    </message>
 </context>
 </TS>

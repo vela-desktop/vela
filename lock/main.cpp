@@ -5,12 +5,11 @@
 //
 // It uses ext-session-lock-v1: the compositor shows only our surfaces (one per
 // output) until we unlock, and if this program fails the screen stays locked.
-// Like Windows 11: first the big time and date over the wallpaper; a key or a
-// click shows the user and the password.
+// A key or a click opens the password field on one output at a time.
 //
 // It draws with QPainter into reused double-buffered wl_shm buffers, at each
-// output's exact scale (fractional-scale-v1 + viewporter). Qt is used only for
-// fonts and images ("offscreen" platform); the Wayland connection is ours. The
+// output's exact scale (fractional-scale-v1 + viewporter). Qt uses the offscreen
+// platform. The Wayland connection is ours. The
 // password is held in a fixed, explicit_bzero-wiped buffer and checked with
 // PAM (the "vela-lock" service, or "login" if not installed) on a managed
 // joinable worker thread: a failure makes you wait a few seconds.
@@ -20,18 +19,21 @@
 #include "fractional-scale-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 
+#include "artwork.h"
 #include "clockformat.h"
 #include "dates.h"
 #include "coredump.h"
-#include "defaults.h"
 #include "drawing.h"
+#include "handshake.h"
+#include "keyboard.h"
 #include "language.h"
+#include "onscreenkeyboard.h"
 #include "pam_auth.h"
 #include "password_field.h"
 #include "secret.h"
 #include "shm_pool.h"
 #include "velaconf.h"
-#include "wallpaperblur.h"
+#include "status.h"
 
 extern "C" {
 #include "shortcuts.h"
@@ -46,11 +48,12 @@ extern "C" {
 #include <QPainter>
 #include <QSettings>
 #include <QSocketNotifier>
-#include <QSvgRenderer>
 #include <QTimer>
 
+#include <linux/input-event-codes.h>
 #include <pwd.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
@@ -66,13 +69,15 @@ extern "C" {
 namespace {
 
 using vela::lock::Authenticator;
+using vela::lock::AuthResult;
 using vela::lock::KeyRepeat;
 using vela::lock::Mode;
+using vela::lock::OnScreenKeyboard;
 using vela::lock::PasswordField;
+using vela::lock::Scene;
 using vela::lock::SecretBuffer;
 using vela::lock::ShmPool;
 using vela::lock::ShmSlot;
-using vela::lock::wipeMemory;
 
 struct LockSession;
 
@@ -88,9 +93,13 @@ struct Screen {
     int height = 0;
     uint32_t scale120 = 120;
     bool configured = false;
-    QImage background; // wallpaper already scaled and darkened, for this size
-    QImage backgroundBlurred;
-    uint32_t blurredScale120 = 0; // blur radius depends on output scale, not only pixel dimensions
+    std::shared_ptr<vela::lock::Artwork> art;
+    vela::lock::ContrastCache contrastCache;
+    wl_callback* frame = nullptr;
+    uint64_t revision = 1;
+
+    QSizeF logical() const { return QSizeF(width, height); }
+
     ShmPool buffers;
     // A buffer that couldn't be allocated: the scene is drawn again a
     // second later, not only on the next key or clock tick.
@@ -98,6 +107,9 @@ struct Screen {
 
     ~Screen()
     {
+        if (frame) {
+            wl_callback_destroy(frame);
+        }
         buffers.destroyAll();
         if (lockSurface) {
             ext_session_lock_surface_v1_destroy(lockSurface);
@@ -126,6 +138,14 @@ struct LockSession {
     wl_seat* seat = nullptr;
     wl_keyboard* keyboard = nullptr;
     wl_pointer* pointer = nullptr;
+    wl_touch* touch = nullptr;
+    Screen* active = nullptr;
+    Screen* focused = nullptr;
+    Screen* hovered = nullptr;
+    QPointF cursor;
+    Screen* touched = nullptr;
+    int32_t touchId = 0;
+    QPointF touchOrigin;
     ext_session_lock_manager_v1* lockManager = nullptr;
     ext_session_lock_v1* lock = nullptr;
     wp_viewporter* viewporter = nullptr;
@@ -133,8 +153,7 @@ struct LockSession {
     std::vector<std::unique_ptr<Screen>> screens;
 
     xkb_context* xkb = nullptr;
-    xkb_keymap* keymap = nullptr;
-    xkb_state* xkbState = nullptr;
+    vela::lock::SeatKeyboard physical;
 
     Mode mode = Mode::Clock;
     PasswordField password;
@@ -143,27 +162,30 @@ struct LockSession {
     QTimer repeatTimer;
     Authenticator authenticator;
     QString message;
-    qint64 lastInputMs = 0;
-    bool unlocked = false;
-    // The compositor sent `locked`: from then on only unlock_and_destroy may
-    // end the lock object (a plain destroy is a protocol error).
-    bool locked = false;
-    // The compositor sent `finished` and we answered it: the reply must reach
-    // it before we disconnect.
-    bool finishedAnswered = false;
+    vela::lock::Compose compose;
+    OnScreenKeyboard panel;
+    bool panelVisible = false;
+    bool automaticPanel = false;
+    QTimer inactivity;
+    QTimer minute;
+    QElapsedTimer transition;
+    int transitionMs = 0;
+    vela::lock::ArtworkLoader loader;
+    QString wallpaper;
+    QImage avatar;
+    bool mediaControls = false;
+    vela::lock::BatteryMonitor battery;
+    vela::lock::LockHandshake handshake;
 
-    bool capsLock = false;
     // The Caps Lock display (docs/keyboard.md §8.3): the first modifiers event
     // says where Caps Lock starts; each change after it shows the display, for
     // `capsHoldMs` then fading in `capsFadeMs`, unless caps-lock-osd=no.
-    bool capsKnown = false;
     bool capsDisplayEnabled = true;
     bool capsDisplayOn = false;
-    double capsDisplay = 0;
     qint64 capsHoldMs = 1500;
     qint64 capsFadeMs = 200;
     QElapsedTimer capsShown;
-    QTimer* capsFrames = nullptr;
+    QTimer capsHold;
     std::string userName;
     QString displayName;
     // 24-hour or 12-hour, as the taskbar shows it (shell/src/clockformat.h).
@@ -176,14 +198,15 @@ struct LockSession {
 
     ~LockSession() { cleanup(); }
 
-    void cleanup()
+    bool cleanup()
     {
+        bool succeeded = false;
         // Stop any in-flight PAM thread before destroying Wayland/Qt state.
         authenticator.shutdown();
         password.clear();
         screens.clear();
         if (lock) {
-            if (locked) {
+            if (handshake.canAuthenticate()) {
                 // Leaving without the user's password (a local error): never
                 // unlock, and never send destroy (a protocol error once
                 // locked). Disconnecting keeps the session locked, as the
@@ -196,6 +219,7 @@ struct LockSession {
         }
         releaseKeyboard();
         releasePointer();
+        releaseTouch();
         if (seat) {
             if (wl_seat_get_version(seat) >= WL_SEAT_RELEASE_SINCE_VERSION) {
                 wl_seat_release(seat);
@@ -228,14 +252,6 @@ struct LockSession {
             wl_registry_destroy(registry);
             registry = nullptr;
         }
-        if (xkbState) {
-            xkb_state_unref(xkbState);
-            xkbState = nullptr;
-        }
-        if (keymap) {
-            xkb_keymap_unref(keymap);
-            keymap = nullptr;
-        }
         if (xkb) {
             xkb_context_unref(xkb);
             xkb = nullptr;
@@ -243,14 +259,15 @@ struct LockSession {
         if (display) {
             // Requests sent last (the reply to `finished`, the destructors
             // above) must reach the compositor before the socket closes.
-            if (finishedAnswered) {
-                wl_display_roundtrip(display);
+            if (handshake.answered()) {
+                succeeded = handshake.succeeded(wl_display_roundtrip(display));
             } else {
                 wl_display_flush(display);
             }
             wl_display_disconnect(display);
             display = nullptr;
         }
+        return succeeded;
     }
 
     void startRepeat(uint32_t key)
@@ -274,7 +291,7 @@ struct LockSession {
             return;
         }
         activity();
-        redrawAll();
+        redrawField();
         if (password.empty()) {
             stopRepeat();
         } else if (repeatTimer.interval() != repeat.interval()) {
@@ -283,10 +300,24 @@ struct LockSession {
         }
     }
 
+    void replaceKeymap(xkb_keymap* map)
+    {
+        // Neither the held key nor an unfinished tap or Compose sequence
+        // belongs to the new map. A missing map restores the panel fallback.
+        stopRepeat();
+        touched = nullptr;
+        compose.reset();
+        panel.reset();
+        physical.replace(map);
+        capsShown.invalidate();
+        capsHold.stop();
+        capsDisplayOn = false;
+    }
+
     void releaseKeyboard()
     {
-        // Its keys' releases may never arrive.
-        stopRepeat();
+        focused = nullptr;
+        replaceKeymap(nullptr);
         if (!keyboard) {
             return;
         }
@@ -300,6 +331,7 @@ struct LockSession {
 
     void releasePointer()
     {
+        hovered = nullptr;
         if (!pointer) {
             return;
         }
@@ -311,62 +343,163 @@ struct LockSession {
         pointer = nullptr;
     }
 
-    void activity() { lastInputMs = QDateTime::currentMSecsSinceEpoch(); }
-
-    void showLogin()
+    void releaseTouch()
     {
-        if (mode == Mode::Clock) {
-            mode = Mode::Login;
-            message.clear();
-            redrawAll();
+        touched = nullptr;
+        if (touch) {
+            if (wl_touch_get_version(touch) >= WL_TOUCH_RELEASE_SINCE_VERSION) {
+                wl_touch_release(touch);
+            } else {
+                wl_touch_destroy(touch);
+            }
+            touch = nullptr;
         }
     }
 
-    void draw(Screen& screen);
+    Screen* find(wl_surface* surface) const
+    {
+        for (const auto& screen : screens) {
+            if (screen->surface == surface) {
+                return screen.get();
+            }
+        }
+        return nullptr;
+    }
+
+    // The recovery locker only displays the wait message. The compositor
+    // replaces it with a fresh locker once the session can accept input.
+    bool acceptsInput() const { return mode == Mode::Clock || mode == Mode::Login; }
+
+    Mode modeFor(const Screen& screen) const
+    {
+        return mode == Mode::Recovery || active == &screen ? mode : Mode::Clock;
+    }
+
+    void activity()
+    {
+        if (mode == Mode::Login) {
+            inactivity.start();
+        }
+    }
+
+    void clock()
+    {
+        touched = nullptr;
+        stopRepeat();
+        compose.reset();
+        panel.reset();
+        panelVisible = false;
+        automaticPanel = false;
+        password.clear();
+        message.clear();
+        mode = Mode::Clock;
+        inactivity.stop();
+        transition.invalidate();
+        redrawAll();
+    }
+
+    void showLogin(Screen* screen, bool fromTouch = false)
+    {
+        if (!screen || !acceptsInput()) {
+            return;
+        }
+        if (mode == Mode::Clock || active != screen) {
+            active = screen;
+            mode = Mode::Login;
+            stopRepeat();
+            compose.reset();
+            panel.reset();
+            automaticPanel = panelVisible = fromTouch;
+            if (transitionMs > 0 && !fromTouch) {
+                transition.start();
+            } else {
+                transition.invalidate();
+            }
+            redrawAll();
+        }
+        // A non-left press also counts when this output already shows the form.
+        activity();
+    }
+
+    void redrawField()
+    {
+        if (active) {
+            draw(*active, true);
+        }
+    }
+
+    void scheduleMinute();
+    Scene sceneFor(Screen& screen) const;
+    void activate(Screen& screen, QPointF pos, bool fromTouch);
+    void draw(Screen& screen, bool edit = false);
     void redrawAll();
     void submit();
 
-    // The answer to `finished` leaves at once: cleanup() first waits for a
-    // PAM check still running, which can take seconds. A full socket
-    // (EAGAIN) is left to cleanup()'s roundtrip.
-    void flushFinishedReply() const
+    void finishLock()
     {
-        if (display) {
-            wl_display_flush(display);
+        using Reply = vela::lock::LockHandshake::Reply;
+        switch (handshake.finish()) {
+        case Reply::None: return;
+        case Reply::Destroy: ext_session_lock_v1_destroy(lock); break;
+        case Reply::UnlockAndDestroy: ext_session_lock_v1_unlock_and_destroy(lock); break;
         }
+        lock = nullptr;
+        // Flush before cleanup waits for any pending PAM check. Its roundtrip
+        // also handles a full socket and verifies delivery before we exit.
+        wl_display_flush(display);
+        QGuiApplication::quit();
     }
     void createLockSurface(Screen& screen);
 };
 
-// --------------------------------------------------------- wallpaper --
-
-QImage wallpaperFor(int width, int height)
+// Only animation frames use wl_surface.frame. An output that is asleep
+// never paces the others, and an outstanding callback never gates input.
+void frameDone(void* data, wl_callback* callback, uint32_t)
 {
-    const QString path = qEnvironmentVariable("VELA_WALLPAPER", vela::defaults::wallpaper());
-    QImage image(width, height, QImage::Format_RGB32);
-    image.fill(QColor(6, 24, 45));
-    QPainter p(&image);
-    p.setRenderHint(QPainter::SmoothPixmapTransform);
-    if (path.endsWith(QLatin1String(".svg"), Qt::CaseInsensitive)) {
-        QSvgRenderer svg(path);
-        if (svg.isValid()) {
-            // Fills by cropping the edges, like the shell's wallpaper.
-            const QSizeF size = svg.defaultSize().scaled(width, height, Qt::KeepAspectRatioByExpanding);
-            svg.render(&p, QRectF((width - size.width()) / 2, (height - size.height()) / 2, size.width(), size.height()));
+    auto* screen = static_cast<Screen*>(data);
+    wl_callback_destroy(callback);
+    screen->frame = nullptr;
+    screen->session->draw(*screen);
+}
+const wl_callback_listener frameListener { frameDone };
+
+Scene LockSession::sceneFor(Screen& screen) const
+{
+    Scene scene;
+    scene.mode = modeFor(screen);
+    scene.now = QDateTime::currentDateTime();
+    scene.timeFormat = timeFormat;
+    scene.dateFormat = dateFormat;
+    scene.contrastCache = &screen.contrastCache;
+    scene.mediaControls = mediaControls;
+    scene.battery = battery.reading.text;
+    scene.charging = battery.reading.charging;
+    scene.capsDisplayOn = capsDisplayOn;
+    if (capsShown.isValid()) {
+        scene.capsDisplay = vela::lock::capsDisplayOpacity(capsShown.elapsed(), capsHoldMs, capsFadeMs);
+    }
+    if (scene.mode != Mode::Clock) {
+        scene.displayName = displayName;
+        scene.avatar = avatar;
+        scene.passwordEmpty = password.empty();
+        scene.passwordChars = vela::lock::passwordCharacters(password.view());
+        scene.passwordSelected = password.selected();
+        scene.message = message;
+        scene.capsLock = physical.capsLock();
+        scene.layout = vela::lock::layoutName(physical.state());
+        scene.keyboardAvailable = true;
+        if (panelVisible && scene.mode == Mode::Login) {
+            scene.keyboardHeight = screen.height - OnScreenKeyboard::bounds(screen.logical()).top() + 4;
         }
-    } else {
-        const QImage source(path);
-        if (!source.isNull()) {
-            const QImage scaled = source.scaled(width, height, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-            p.drawImage((width - scaled.width()) / 2, (height - scaled.height()) / 2, scaled);
+        if (scene.mode == Mode::Login && transition.isValid() && transitionMs > 0) {
+            const double t = std::min(1.0, double(transition.elapsed()) / transitionMs);
+            scene.loginProgress = t * (2 - t);
         }
     }
-    return image;
+    return scene;
 }
 
-// ------------------------------------------------------------ drawing --
-
-void LockSession::draw(Screen& screen)
+void LockSession::draw(Screen& screen, bool edit)
 {
     if (!screen.configured || screen.width <= 0 || screen.height <= 0 || !shm) {
         return;
@@ -378,6 +511,11 @@ void LockSession::draw(Screen& screen)
     }
     const int w = int(scaledW);
     const int h = int(scaledH);
+    // Invalidate before acquiring: a busy pool can postpone a full update
+    // until the next keystroke.
+    if (!edit) {
+        ++screen.revision;
+    }
     screen.buffers.setShm(shm);
     // With every buffer still held by the compositor, the pool calls back on
     // the next wl_buffer.release and this draws the scene as it is then.
@@ -391,41 +529,54 @@ void LockSession::draw(Screen& screen)
     }
     screen.allocationRetry.stop();
 
-    if (screen.background.size() != QSize(w, h)) {
-        screen.background = wallpaperFor(w, h);
-        screen.backgroundBlurred = {};
+    const QSize size(w, h);
+    if (!screen.art || screen.art->size != size || screen.art->scale != screen.scale120) {
+        screen.art.reset();
+        for (const auto& other : screens) {
+            if (other->art && other->art->size == size && other->art->scale == screen.scale120) {
+                screen.art = other->art;
+                break;
+            }
+        }
+        if (!screen.art) {
+            screen.art = loader.request(wallpaper, size, screen.scale120);
+        }
+        edit = false;
     }
-    // A scale change can preserve the physical buffer size while changing
-    // logical dimensions. In that case the blur must still be regenerated.
-    if (screen.backgroundBlurred.isNull() || screen.blurredScale120 != screen.scale120) {
-        screen.backgroundBlurred = vela::lock::blurWallpaper(screen.background, screen.scale120);
-        screen.blurredScale120 = screen.scale120;
+    const Scene scene = sceneFor(screen);
+    const bool animate = scene.loginProgress < 1 || (scene.capsDisplay > 0 && !capsHold.isActive());
+    // Each SHM slot keeps its own history. After a full scene change both
+    // slots must be painted in full once, even when alternating rapidly.
+    const bool steadyEdit = edit && scene.mode == Mode::Login && !animate && !panelVisible;
+    const QRectF damage = steadyEdit && slot->sceneRevision == screen.revision
+        ? vela::lock::loginDamage(screen.logical(), look, scene)
+        : QRectF();
+    QImage image(static_cast<uchar*>(slot->data), w, h, slot->stride, QImage::Format_RGB32);
+    vela::lock::paint(
+        image, screen.art->sharp, screen.art->blurred, screen.logical(), screen.scale120, look, scene, damage);
+    if (scene.keyboardHeight > 0) {
+        QPainter painter(&image);
+        const double scale = double(screen.scale120) / 120;
+        painter.scale(scale, scale);
+        panel.draw(painter, OnScreenKeyboard::bounds(screen.logical()), physical.state(), look);
     }
-    {
-        QImage image(static_cast<uchar*>(slot->data), w, h, slot->stride, QImage::Format_RGB32);
-        vela::lock::Scene scene;
-        scene.mode = mode;
-        scene.now = QDateTime::currentDateTime();
-        scene.timeFormat = timeFormat;
-        scene.dateFormat = dateFormat;
-        scene.displayName = displayName;
-        scene.passwordEmpty = password.empty();
-        scene.passwordChars = vela::lock::passwordCharacters(password.view());
-        scene.passwordSelected = password.selected();
-        scene.message = message;
-        scene.capsLock = capsLock;
-        scene.capsDisplay = capsDisplay;
-        scene.capsDisplayOn = capsDisplayOn;
-        vela::lock::paint(image, screen.background, screen.backgroundBlurred, QSizeF(screen.width, screen.height),
-            screen.scale120, look, scene);
+    slot->sceneRevision = animate ? 0 : screen.revision;
+    if (animate && !screen.frame) {
+        screen.frame = wl_surface_frame(screen.surface);
+        if (screen.frame) {
+            wl_callback_add_listener(screen.frame, &frameListener, &screen);
+        }
     }
-
     if (screen.viewport) {
         wp_viewport_set_destination(screen.viewport, screen.width, screen.height);
     }
     wl_surface_attach(screen.surface, slot->buffer, 0, 0);
     if (wl_surface_get_version(screen.surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION) {
-        wl_surface_damage_buffer(screen.surface, 0, 0, w, h);
+        const double scale = double(screen.scale120) / 120;
+        const QRect pixels = damage.isEmpty()
+            ? image.rect()
+            : QTransform::fromScale(scale, scale).mapRect(damage).toAlignedRect().intersected(image.rect());
+        wl_surface_damage_buffer(screen.surface, pixels.x(), pixels.y(), pixels.width(), pixels.height());
     } else {
         // wl_surface before version 4: damage in surface coordinates, all of it.
         wl_surface_damage(screen.surface, 0, 0, INT32_MAX, INT32_MAX);
@@ -433,13 +584,20 @@ void LockSession::draw(Screen& screen)
     wl_surface_commit(screen.surface);
 }
 
+void LockSession::scheduleMinute()
+{
+    if (std::ranges::any_of(screens, [this](const auto& screen) { return modeFor(*screen) == Mode::Clock; })) {
+        minute.start(60000 - int(QDateTime::currentMSecsSinceEpoch() % 60000));
+    } else {
+        minute.stop();
+    }
+}
+
 void LockSession::redrawAll()
 {
+    scheduleMinute();
     for (auto& screen : screens) {
         draw(*screen);
-    }
-    if (display && wl_display_flush(display) < 0 && errno != EAGAIN) {
-        QGuiApplication::exit(1);
     }
 }
 
@@ -447,30 +605,35 @@ void LockSession::redrawAll()
 
 void LockSession::submit()
 {
-    if (mode != Mode::Login || password.empty()) {
+    compose.reset();
+    if (!handshake.canAuthenticate() || mode != Mode::Login || password.empty()) {
         return;
     }
     mode = Mode::Checking;
+    inactivity.stop();
+    stopRepeat();
+    panel.reset();
+    transition.invalidate();
     message.clear();
     SecretBuffer secret = password.take();
     redrawAll();
 
-    const bool started = authenticator.start(userName, std::move(secret), [this](bool ok) {
+    const bool started = authenticator.start(userName, std::move(secret), [this](AuthResult result) {
         QMetaObject::invokeMethod(
             app,
-            [this, ok] {
-                if (ok) {
-                    unlocked = true;
-                    if (lock) {
-                        ext_session_lock_v1_unlock_and_destroy(lock);
-                        lock = nullptr;
-                    }
-                    wl_display_roundtrip(display);
-                    QGuiApplication::quit();
+            [this, result] {
+                if (!handshake.canAuthenticate()) {
+                    return;
+                }
+                if (result == AuthResult::Accepted) {
+                    finishLock();
                     return;
                 }
                 mode = Mode::Login;
-                message = QCoreApplication::translate("Lock", "The password is incorrect. Try again.");
+                activity();
+                message = result == AuthResult::Rejected
+                    ? QCoreApplication::translate("Lock", "The password is incorrect. Try again.")
+                    : QCoreApplication::translate("Lock", "Authentication is unavailable. Try again.");
                 redrawAll();
             },
             Qt::QueuedConnection);
@@ -478,38 +641,40 @@ void LockSession::submit()
     if (!started) {
         fprintf(stderr, "vela-lock: failed to start PAM authentication\n");
         mode = Mode::Login;
-        message = QCoreApplication::translate("Lock", "The password is incorrect. Try again.");
+        activity();
+        message = QCoreApplication::translate("Lock", "Authentication is unavailable. Try again.");
         redrawAll();
     }
 }
 
 // ------------------------------------------------------------- input --
 
-void onKeymap(void* data, wl_keyboard*, uint32_t format, int fd, uint32_t size)
+xkb_keymap* readKeymap(xkb_context* context, uint32_t format, int fd, uint32_t size)
 {
-    auto* session = static_cast<LockSession*>(data);
-    // Another keyboard or other keys: the held one may mean something else.
-    session->stopRepeat();
-    if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0) {
-        close(fd);
-        return;
+    struct stat info { };
+    if (!context || format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0 || fstat(fd, &info) < 0
+        || info.st_size < size) {
+        return nullptr;
     }
-    char* map = static_cast<char*>(mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0));
-    close(fd);
+    auto* map = static_cast<char*>(mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0));
     if (map == MAP_FAILED) {
-        return;
+        return nullptr;
     }
     const size_t length = map[size - 1] == '\0' ? size - 1 : size;
     xkb_keymap* fresh =
-        xkb_keymap_new_from_buffer(session->xkb, map, length, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+        xkb_keymap_new_from_buffer(context, map, length, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
     munmap(map, size);
-    if (!fresh) {
-        return;
-    }
-    xkb_state_unref(session->xkbState);
-    xkb_keymap_unref(session->keymap);
-    session->keymap = fresh;
-    session->xkbState = xkb_state_new(session->keymap);
+    return fresh;
+}
+
+void onKeymap(void* data, wl_keyboard*, uint32_t format, int fd, uint32_t size)
+{
+    auto* session = static_cast<LockSession*>(data);
+    xkb_keymap* map = readKeymap(session->xkb, format, fd, size);
+    close(fd);
+    session->replaceKeymap(map);
+    xkb_keymap_unref(map);
+    session->redrawAll();
 }
 
 // Ctrl+A, and no other modifier: the A as Vela's shortcuts find it, with Caps
@@ -548,21 +713,28 @@ void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t 
     // As in the apps: another key pressed, or the held one released, ends
     // the repeat.
     if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+        session->touched = nullptr;
         session->stopRepeat();
     } else if (state == WL_KEYBOARD_KEY_STATE_RELEASED && session->repeat.release(key)) {
         session->stopRepeat();
     }
-    if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !session->xkbState) {
+    auto* keys = session->physical.state();
+    if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !keys || !session->acceptsInput()) {
         return;
     }
     session->activity();
     const xkb_keycode_t code = key + 8;
-    const xkb_keysym_t sym = xkb_state_key_get_one_sym(session->xkbState, code);
-    if (session->mode == Mode::Checking || session->mode == Mode::Recovery) {
-        return;
+    const xkb_keysym_t sym = xkb_state_key_get_one_sym(keys, code);
+    if (session->automaticPanel) {
+        session->automaticPanel = session->panelVisible = false;
+        session->panel.reset();
+        session->redrawAll();
     }
     if (session->mode == Mode::Clock) {
-        session->showLogin();
+        session->showLogin(session->focused ? session->focused : session->active);
+        if (session->mode == Mode::Clock) {
+            return;
+        }
         if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter || sym == XKB_KEY_Escape || sym == XKB_KEY_space) {
             return; // only to make the password appear
         }
@@ -570,16 +742,11 @@ void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t 
     switch (sym) {
     case XKB_KEY_Return:
     case XKB_KEY_KP_Enter: session->submit(); return;
-    case XKB_KEY_Escape:
-        session->password.clear();
-        session->message.clear();
-        session->mode = Mode::Clock;
-        session->redrawAll();
-        return;
+    case XKB_KEY_Escape: session->clock(); return;
     case XKB_KEY_BackSpace:
-        if (session->password.backspace()) {
-            session->redrawAll();
-            if (!session->password.empty() && xkb_keymap_key_repeats(session->keymap, code)) {
+        if (!session->compose.cancel() && session->password.backspace()) {
+            session->redrawField();
+            if (!session->password.empty() && xkb_keymap_key_repeats(xkb_state_get_keymap(keys), code)) {
                 session->startRepeat(key);
             }
         }
@@ -587,51 +754,53 @@ void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t 
     default:
         break;
     }
-    if (isModifierShortcut(session->xkbState, code)) {
-        if (isSelectAll(session->xkbState, code) && session->password.selectAll()) {
-            session->redrawAll();
+    if (isModifierShortcut(keys, code)) {
+        if (isSelectAll(keys, code)) {
+            session->compose.reset();
+            if (session->password.selectAll()) {
+                session->redrawField();
+            }
         }
         return;
     }
-    char text[16] {};
-    const int length = xkb_state_key_get_utf8(session->xkbState, code, text, sizeof(text));
-    if (length > 0 && size_t(length) < sizeof(text) && static_cast<unsigned char>(text[0]) >= 0x20 && text[0] != 0x7f) {
-        if (session->password.type(text, size_t(length))) {
-            session->message.clear();
-            session->redrawAll();
-        }
+    if (session->compose.type(session->password, keys, code)) {
+        session->message.clear();
+        session->redrawField();
     }
-    wipeMemory(text, sizeof(text));
 }
 
 void onModifiers(
     void* data, wl_keyboard*, uint32_t, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group)
 {
     auto* session = static_cast<LockSession*>(data);
-    if (session->xkbState) {
-        xkb_state_update_mask(session->xkbState, depressed, latched, locked, 0, 0, group);
-        // Caps Lock from the keyboard's real state, not guessed from letters.
-        const bool caps = xkb_state_mod_name_is_active(session->xkbState, XKB_MOD_NAME_CAPS, XKB_STATE_MODS_LOCKED) > 0;
-        const bool changed = session->capsKnown && caps != session->capsLock;
-        session->capsKnown = true;
-        if (changed && session->capsDisplayEnabled && session->capsFrames) {
-            session->capsDisplayOn = caps;
-            session->capsDisplay = 1;
-            session->capsShown.start();
-            session->capsFrames->start();
-        }
-        if (caps != session->capsLock || changed) {
-            session->capsLock = caps;
-            session->redrawAll();
-        }
+    const auto changed = session->physical.modifiers(depressed, latched, locked, group);
+    if (changed.layout) {
+        session->compose.reset();
+        session->panel.reset();
+    }
+    if (changed.showCaps && session->capsDisplayEnabled) {
+        session->capsDisplayOn = session->physical.capsLock();
+        session->capsShown.start();
+        session->capsHold.start();
+    }
+    if (changed.caps || changed.layout) {
+        session->touched = nullptr;
+        session->redrawAll();
     }
 }
 
-void onEnter(void*, wl_keyboard*, uint32_t, wl_surface*, wl_array*) { }
+void onEnter(void* data, wl_keyboard*, uint32_t, wl_surface* surface, wl_array*)
+{
+    auto* session = static_cast<LockSession*>(data);
+    session->focused = session->find(surface);
+}
 void onLeave(void* data, wl_keyboard*, uint32_t, wl_surface*)
 {
     // The release goes to whoever has the keyboard next.
-    static_cast<LockSession*>(data)->stopRepeat();
+    auto* session = static_cast<LockSession*>(data);
+    session->stopRepeat();
+    session->compose.reset();
+    session->focused = nullptr;
 }
 void onRepeat(void* data, wl_keyboard*, int32_t rate, int32_t delay)
 {
@@ -643,22 +812,131 @@ void onRepeat(void* data, wl_keyboard*, int32_t rate, int32_t delay)
 }
 const wl_keyboard_listener keyboardListener { onKeymap, onEnter, onLeave, onKey, onModifiers, onRepeat };
 
-void onPointerEnter(void*, wl_pointer*, uint32_t, wl_surface*, wl_fixed_t, wl_fixed_t) { }
-void onPointerLeave(void*, wl_pointer*, uint32_t, wl_surface*) { }
-void onPointerMotion(void* data, wl_pointer*, uint32_t, wl_fixed_t, wl_fixed_t)
+// Hit tests use the same logical rectangles as the painter. The first
+// press on a different output only moves the form, never submits it.
+void LockSession::activate(Screen& screen, QPointF pos, bool fromTouch)
 {
-    static_cast<LockSession*>(data)->activity();
+    if (!acceptsInput()) {
+        return;
+    }
+    activity();
+    stopRepeat();
+    const QSizeF size = screen.logical();
+    const Scene scene = sceneFor(screen);
+    if (scene.mode == Mode::Clock) {
+        const QRectF media = vela::lock::mediaRect(size, look, scene);
+        if (!media.isEmpty() && media.contains(pos)) {
+            vela::lock::mediaKey(std::min(2, int((pos.x() - media.left()) * 3 / media.width())));
+        } else {
+            showLogin(&screen, fromTouch);
+        }
+        return;
+    }
+
+    if (panelVisible
+        && panel.activate(
+            pos, OnScreenKeyboard::bounds(size), physical.state(),
+            [this](xkb_state* state, xkb_keycode_t code) {
+                if (compose.type(password, state, code)) {
+                    message.clear();
+                }
+            },
+            [this] {
+                if (!compose.cancel()) {
+                    password.backspace();
+                }
+            },
+            [this] { submit(); }, [this] { compose.reset(); })) {
+        if (mode == Mode::Login) {
+            draw(screen);
+        }
+        return;
+    }
+    const bool tapField = fromTouch && !panelVisible && vela::lock::fieldRect(size, look, scene).contains(pos);
+    if (tapField || vela::lock::keyboardButtonRect(size, look, scene).contains(pos)) {
+        panelVisible = !panelVisible;
+        automaticPanel = tapField;
+        transition.invalidate();
+        panel.reset();
+        compose.reset();
+        draw(screen);
+    } else if (vela::lock::submitRect(size, look, scene).contains(pos)) {
+        submit();
+    }
 }
-void onPointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t, uint32_t state)
+
+QPointF position(wl_fixed_t x, wl_fixed_t y)
+{
+    return QPointF(wl_fixed_to_double(x), wl_fixed_to_double(y));
+}
+
+void onPointerEnter(void* data, wl_pointer*, uint32_t, wl_surface* surface, wl_fixed_t x, wl_fixed_t y)
 {
     auto* session = static_cast<LockSession*>(data);
+    session->hovered = session->find(surface);
+    session->cursor = position(x, y);
+}
+void onPointerLeave(void* data, wl_pointer*, uint32_t, wl_surface*)
+{
+    static_cast<LockSession*>(data)->hovered = nullptr;
+}
+void onPointerMotion(void* data, wl_pointer*, uint32_t, wl_fixed_t x, wl_fixed_t y)
+{
+    auto* session = static_cast<LockSession*>(data);
+    session->cursor = position(x, y);
     session->activity();
-    if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
-        session->showLogin();
+}
+void onPointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button, uint32_t state)
+{
+    auto* session = static_cast<LockSession*>(data);
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED && session->hovered) {
+        session->touched = nullptr;
+        if (button == BTN_LEFT) {
+            session->activate(*session->hovered, session->cursor, false);
+        } else {
+            session->showLogin(session->hovered);
+        }
     }
 }
 void onPointerAxis(void*, wl_pointer*, uint32_t, uint32_t, wl_fixed_t) { }
 const wl_pointer_listener pointerListener { onPointerEnter, onPointerLeave, onPointerMotion, onPointerButton, onPointerAxis };
+
+// Only a completed tap activates a key. A drag, cancellation or output
+// removal between down and up must not submit or type anything.
+void touchDown(void* data, wl_touch*, uint32_t, uint32_t, wl_surface* surface, int32_t id, wl_fixed_t x, wl_fixed_t y)
+{
+    auto* session = static_cast<LockSession*>(data);
+    session->activity();
+    if (!session->touched && session->acceptsInput()) {
+        session->touched = session->find(surface);
+        session->touchId = id;
+        session->touchOrigin = position(x, y);
+    }
+}
+void touchUp(void* data, wl_touch*, uint32_t, uint32_t, int32_t id)
+{
+    auto* session = static_cast<LockSession*>(data);
+    if (session->touched && session->touchId == id) {
+        Screen* screen = session->touched;
+        session->touched = nullptr;
+        session->activate(*screen, session->touchOrigin, true);
+    }
+}
+void touchMotion(void* data, wl_touch*, uint32_t, int32_t id, wl_fixed_t x, wl_fixed_t y)
+{
+    auto* session = static_cast<LockSession*>(data);
+    if (id == session->touchId && (session->touchOrigin - position(x, y)).manhattanLength() > 12) {
+        session->touched = nullptr;
+    }
+}
+void touchFrame(void*, wl_touch*)
+{
+}
+void touchCancel(void* data, wl_touch*)
+{
+    static_cast<LockSession*>(data)->touched = nullptr;
+}
+const wl_touch_listener touchListener { touchDown, touchUp, touchMotion, touchFrame, touchCancel };
 
 void onSeatCapabilities(void* data, wl_seat*, uint32_t capabilities)
 {
@@ -668,6 +946,13 @@ void onSeatCapabilities(void* data, wl_seat*, uint32_t capabilities)
         wl_keyboard_add_listener(session->keyboard, &keyboardListener, session);
     } else if (!(capabilities & WL_SEAT_CAPABILITY_KEYBOARD) && session->keyboard) {
         session->releaseKeyboard();
+        session->redrawAll();
+    }
+    if ((capabilities & WL_SEAT_CAPABILITY_TOUCH) && !session->touch) {
+        session->touch = wl_seat_get_touch(session->seat);
+        wl_touch_add_listener(session->touch, &touchListener, session);
+    } else if (!(capabilities & WL_SEAT_CAPABILITY_TOUCH)) {
+        session->releaseTouch();
     }
     if ((capabilities & WL_SEAT_CAPABILITY_POINTER) && !session->pointer) {
         session->pointer = wl_seat_get_pointer(session->seat);
@@ -686,6 +971,9 @@ void onLockSurfaceConfigure(void* data, ext_session_lock_surface_v1* surface, ui
 {
     auto* screen = static_cast<Screen*>(data);
     ext_session_lock_surface_v1_ack_configure(surface, serial);
+    if (screen->session->touched == screen) {
+        screen->session->touched = nullptr;
+    }
     screen->width = int(width);
     screen->height = int(height);
     screen->configured = true;
@@ -722,33 +1010,20 @@ void LockSession::createLockSurface(Screen& screen)
 
 void onLocked(void* data, ext_session_lock_v1*)
 {
-    static_cast<LockSession*>(data)->locked = true;
+    static_cast<LockSession*>(data)->handshake.confirm();
 }
 void onFinished(void* data, ext_session_lock_v1*)
 {
     auto* session = static_cast<LockSession*>(data);
-    if (session->unlocked || !session->lock) {
+    if (!session->lock) {
         return;
     }
-    // The compositor is done with this lock object and asks for the
-    // destructor that matches what it told us: unlock_and_destroy if it had
-    // sent `locked` (it unlocks, or lets another client take over: its
-    // policy, not our decision), destroy if the lock was never granted.
-    session->finishedAnswered = true;
-    if (session->locked) {
+    if (session->handshake.canAuthenticate()) {
         fprintf(stderr, "vela-lock: the compositor ended the lock\n");
-        ext_session_lock_v1_unlock_and_destroy(session->lock);
-        session->lock = nullptr;
-        session->flushFinishedReply();
-        QGuiApplication::quit();
     } else {
-        // The compositor didn't give us the lock (another program already has it).
         fprintf(stderr, "vela-lock: the compositor refused the lock\n");
-        ext_session_lock_v1_destroy(session->lock);
-        session->lock = nullptr;
-        session->flushFinishedReply();
-        QGuiApplication::exit(1);
     }
+    session->finishLock();
 }
 const ext_session_lock_v1_listener lockListener { onLocked, onFinished };
 
@@ -787,6 +1062,10 @@ void onGlobal(void* data, wl_registry* registry, uint32_t name, const char* inte
         QObject::connect(&raw->allocationRetry, &QTimer::timeout, [raw] { raw->session->draw(*raw); });
         session->createLockSurface(*screen); // output plugged in while locked
         session->screens.push_back(std::move(screen));
+        if (!session->active) {
+            session->active = raw;
+        }
+        session->scheduleMinute();
     }
 }
 
@@ -795,7 +1074,30 @@ void onGlobalRemove(void* data, wl_registry*, uint32_t name)
     auto* session = static_cast<LockSession*>(data);
     for (auto it = session->screens.begin(); it != session->screens.end(); ++it) {
         if ((*it)->name == name) {
+            Screen* gone = it->get();
+            const bool move = gone == session->active;
+            if (gone == session->hovered) {
+                session->hovered = nullptr;
+            }
+            if (gone == session->focused) {
+                session->focused = nullptr;
+            }
+            // Moving the form can put a different control under a held finger.
+            if (move || gone == session->touched) {
+                session->touched = nullptr;
+            }
             session->screens.erase(it);
+            if (move) {
+                session->active = session->focused ? session->focused
+                    : session->screens.empty()     ? nullptr
+                                                   : session->screens.front().get();
+                session->stopRepeat();
+                session->compose.reset();
+                session->panel.reset();
+                session->redrawAll();
+            } else {
+                session->scheduleMinute();
+            }
             return;
         }
     }
@@ -809,7 +1111,7 @@ int main(int argc, char* argv[])
     vela::install_new_handler("vela-lock");
     vela::lock::limitCoreDumps();
 
-    // Qt only for fonts and images: no Qt window.
+    // The session lock owns its Wayland connection. No Qt windows.
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
     vela::language::install(QStringLiteral("vela-lock")); // draws every frame: nothing to retranslate
@@ -819,8 +1121,10 @@ int main(int argc, char* argv[])
         session.mode = Mode::Recovery;
     }
     session.app = &app;
-    session.timeFormat =
-        vela::clock::timeFormat(vela::clock::hour24(QSettings(QStringLiteral("Vela"), QStringLiteral("vela-shell"))));
+    const QSettings settings(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+    session.timeFormat = vela::clock::timeFormat(vela::clock::hour24(settings));
+    session.wallpaper = vela::lock::wallpaperPath(settings);
+    session.mediaControls = vela::lock::mediaControlsEnabled(settings);
     session.dateFormat = vela::dates::Dates::instance()->fullDayMonth();
     // A theme or cache that can't be read leaves the default look: the
     // screen locks whatever happens here.
@@ -838,6 +1142,49 @@ int main(int argc, char* argv[])
         }
     }
 
+    session.loader.changed = [&session](const vela::lock::Artwork& art) {
+        for (auto& screen : session.screens) {
+            if (screen->art.get() == &art && (art.blurred.isNull() || session.modeFor(*screen) != Mode::Clock)) {
+                session.draw(*screen);
+            }
+        }
+    };
+    session.loader.avatarReady = [&session](const QImage& image) {
+        session.avatar = image;
+        for (auto& screen : session.screens) {
+            if (session.modeFor(*screen) != Mode::Clock) {
+                session.draw(*screen);
+            }
+        }
+    };
+
+    const auto conf = vela::conf::read(vela::language::configPath());
+    session.capsDisplayEnabled = vela::conf::flag(conf, QStringLiteral("caps-lock-osd"), true);
+    const auto motion = vela::conf::motion(conf);
+    session.transitionMs = motion.effects ? qRound(200 * motion.duration) : 0;
+    session.capsHoldMs = qRound(1500 * (motion.effects ? motion.duration : 1.0));
+    session.capsFadeMs = session.transitionMs;
+    for (QTimer* timer : { &session.minute, &session.inactivity, &session.capsHold }) {
+        timer->setSingleShot(true);
+        timer->setTimerType(Qt::PreciseTimer);
+    }
+    session.inactivity.setInterval(30000);
+    session.capsHold.setInterval(int(session.capsHoldMs));
+    QObject::connect(&session.inactivity, &QTimer::timeout, &app, [&session] {
+        if (session.mode == Mode::Login) {
+            session.clock();
+        }
+    });
+    QObject::connect(&session.capsHold, &QTimer::timeout, &app, [&session] { session.redrawAll(); });
+    QObject::connect(&session.minute, &QTimer::timeout, &app, [&session] {
+        for (auto& screen : session.screens) {
+            if (session.modeFor(*screen) == Mode::Clock) {
+                session.draw(*screen);
+            }
+        }
+        session.scheduleMinute();
+    });
+
     session.display = wl_display_connect(nullptr);
     if (!session.display) {
         fprintf(stderr, "vela-lock: no Wayland compositor\n");
@@ -846,7 +1193,9 @@ int main(int argc, char* argv[])
     session.xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     session.registry = wl_display_get_registry(session.display);
     wl_registry_add_listener(session.registry, &registryListener, &session);
-    wl_display_roundtrip(session.display);
+    if (wl_display_roundtrip(session.display) < 0) {
+        return 1;
+    }
     if (!session.compositor || !session.shm || !session.lockManager) {
         fprintf(stderr, "vela-lock: the compositor doesn't offer ext-session-lock-v1\n");
         return 1;
@@ -857,18 +1206,21 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    session.compose.init(session.xkb);
+    session.panel.init(session.xkb, conf);
+    session.loader.loadAvatar(QString::fromLocal8Bit(session.userName.c_str()));
     session.lock = ext_session_lock_manager_v1_lock(session.lockManager);
     ext_session_lock_v1_add_listener(session.lock, &lockListener, &session);
     for (auto& screen : session.screens) {
         session.createLockSurface(*screen);
     }
-    wl_display_roundtrip(session.display);
+    if (wl_display_roundtrip(session.display) < 0) {
+        return 1;
+    }
     // `finished` usually comes right away (another locker holds the lock):
     // QGuiApplication::exit() does nothing before the loop runs, so leave here.
-    if (session.finishedAnswered) {
-        const bool ended = session.locked;
-        session.cleanup();
-        return ended ? 0 : 1;
+    if (session.handshake.answered()) {
+        return session.cleanup() ? 0 : 1;
     }
 
     // Wayland events inside Qt's loop.
@@ -878,67 +1230,47 @@ int main(int argc, char* argv[])
             QGuiApplication::exit(1);
         }
     });
-    QObject::connect(QAbstractEventDispatcher::instance(), &QAbstractEventDispatcher::aboutToBlock, &app, [&session] {
-        if (wl_display_dispatch_pending(session.display) < 0) {
+    // If the compositor fell behind, retry as soon as the socket drains.
+    // No periodic timer wakes an otherwise idle locker.
+    QSocketNotifier writable(wl_display_get_fd(session.display), QSocketNotifier::Write);
+    writable.setEnabled(false);
+    const auto flush = [&session, &writable] {
+        const int result = wl_display_flush(session.display);
+        if (result < 0 && errno != EAGAIN) {
             QGuiApplication::exit(1);
             return;
         }
-        if (wl_display_flush(session.display) < 0 && errno != EAGAIN) {
-            QGuiApplication::exit(1);
-        }
-    });
+        writable.setEnabled(result < 0);
+    };
+    QObject::connect(&writable, &QSocketNotifier::activated, &app, flush);
+    QObject::connect(
+        QAbstractEventDispatcher::instance(), &QAbstractEventDispatcher::aboutToBlock, &app, [&session, flush] {
+            if (wl_display_dispatch_pending(session.display) < 0) {
+                QGuiApplication::exit(1);
+                return;
+            }
+            flush();
+        });
 
     // The rate the user chose: a coarse timer is up to 5% off.
     session.repeatTimer.setTimerType(Qt::PreciseTimer);
     QObject::connect(&session.repeatTimer, &QTimer::timeout, &app, [&session] { session.repeatBackspace(); });
 
-    // The clock changes every minute; the password disappears after 30 s of
-    // nothing.
-    QTimer tick;
-    QString shownMinute;
-    QObject::connect(&tick, &QTimer::timeout, &tick, [&session, &shownMinute] {
-        if (session.mode == Mode::Login && QDateTime::currentMSecsSinceEpoch() - session.lastInputMs > 30000) {
-            session.password.clear();
-            session.message.clear();
-            session.mode = Mode::Clock;
-            session.redrawAll();
-            return;
-        }
-        const QString minute = QTime::currentTime().toString(QStringLiteral("HH:mm"));
-        if (session.mode == Mode::Clock && minute != shownMinute) {
-            shownMinute = minute;
+    QObject::connect(&session.battery, &vela::lock::BatteryMonitor::changed, &app, [&session] { session.redrawAll(); });
+    QObject::connect(&session.battery, &vela::lock::BatteryMonitor::sleepChanged, &app, [&session](bool starting) {
+        // Qt's relative timers pause in suspend. Discard any partial input
+        // and realign the wall clock on resume without cancelling a check.
+        if (session.mode == Mode::Login) {
+            session.clock();
+        } else if (!starting) {
             session.redrawAll();
         }
     });
-    tick.start(1000);
-
-    // The Caps Lock display: a second and a half at Vela's durations, then
-    // the shell's exit fade (Theme.normal), at once without animations.
-    {
-        const QHash<QString, QString> conf = vela::conf::read(vela::language::configPath());
-        session.capsDisplayEnabled = vela::conf::flag(conf, QStringLiteral("caps-lock-osd"), true);
-        const vela::conf::Motion motion = vela::conf::motion(conf);
-        session.capsHoldMs = qRound(1500 * (motion.effects ? motion.duration : 1.0));
-        session.capsFadeMs = motion.effects ? qRound(200 * motion.duration) : 0;
-    }
-    // Redrawn while it fades, still while it holds.
-    QTimer frames;
-    frames.setInterval(33);
-    session.capsFrames = &frames;
-    QObject::connect(&frames, &QTimer::timeout, &frames, [&session, &frames] {
-        const double opacity =
-            vela::lock::capsDisplayOpacity(session.capsShown.elapsed(), session.capsHoldMs, session.capsFadeMs);
-        if (opacity != session.capsDisplay) {
-            session.capsDisplay = opacity;
-            session.redrawAll();
-        }
-        if (opacity <= 0) {
-            frames.stop();
-        }
-    });
+    session.battery.start(QDBusConnection::systemBus());
 
     const int result = app.exec();
-    const bool unlocked = session.unlocked;
-    session.cleanup();
-    return unlocked ? 0 : result;
+    writable.setEnabled(false);
+    notifier.setEnabled(false);
+    const bool succeeded = session.cleanup();
+    return succeeded && result == 0 ? 0 : 1;
 }

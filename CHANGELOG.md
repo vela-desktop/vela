@@ -10,6 +10,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- The lock screen follows your desktop background or a picture you choose in
+  Settings → Personalization → Lock screen. Preview the clock there and opt in
+  to playback controls. The password stays on one display, accepts dead keys
+  and Compose, and has an on-screen keyboard. The clock shows battery status
+  when available.
+
 - In **System → Power & battery**, set separate screen-off and suspend
   times on battery and when plugged in. Automatic suspend stays off until
   you choose a time or accept the laptop defaults. File transfers, updates

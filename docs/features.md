@@ -49,7 +49,7 @@ changes as the desktop evolves. For the complete key reference see
 <table>
 <tr>
 <td width="31%" valign="top"><img src="../themes/screenshots/notifications/round-qs.png" alt="Quick Settings in the Round style, with rounded tiles inset from the curved panel"><br><sub><b>Round</b> quick settings: each corner tile follows the panel's curve, so the gap stays even around the bend.</sub></td>
-<td width="69%" valign="top"><img src="screenshots/expressive-clock.webp" alt="The same lock-screen clock in pale blue on a dark wallpaper and white on a lighter one"><br><sub><b>Expressive lock screen</b>: the same accent over two wallpapers. The clock checks the brightest pixel behind the time and lightens the digits when they need more contrast.</sub></td>
+<td width="69%" valign="top"><img src="screenshots/expressive-clock.webp" alt="The same lock-screen clock in pale blue on a dark wallpaper and white on a lighter one"><br><sub><b>Expressive lock screen</b> with the same accent over two wallpapers. The clock adjusts the contrast of the time and date to the picture behind them.</sub></td>
 </tr>
 </table>
 
@@ -200,7 +200,9 @@ changes as the desktop evolves. For the complete key reference see
 - After either recovery, a notification offers a [Vela Report](reporting.md) with the
   time of the failure filled in ([design](post-crash-notification.md)).
 - A **secure lock screen** (`ext-session-lock-v1`): if the locker dies, the screen stays
-  black and locked, and the locker is restarted.
+  black and locked, and the locker is restarted. Choose a background, preview the
+  clock and enable playback controls in Settings → Personalization → Lock screen.
+  The password field and [on-screen keyboard](keyboard.md) stay on one display.
 - **GPU resets are handled.** If the Vulkan device is lost, the compositor stops
   touching the GPU and exits cleanly, so the supervisor can start a new one
   ([policy](vulkan-device-loss.md)).
