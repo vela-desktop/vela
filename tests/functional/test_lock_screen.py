@@ -22,6 +22,7 @@ VELA_LOCK = os.path.join(BUILD, "lock", "vela-lock")
 # the step to the next one.
 DOT_X, DOT_Y, DOT_STEP = 827, 574, 12
 WHITE = (255, 255, 255)
+ACCENT = (91, 140, 255)
 
 # The key repeat wlroots gives a virtual keyboard (vela.conf's goes to the
 # real ones), and a hold that deletes about half of PASSWORD.
@@ -54,15 +55,20 @@ class PasswordEditing(unittest.TestCase):
         self.vela.command("test-output add 1920x1080")
         self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
         # Outputs are numbered as they come: the first keeps the focus.
-        self.vela.wait_for(lambda _: self.vela.pixels(1).at(960, 330) == self.vela.pixels(0).at(960, 330),
-                           read_state=False, what="the second output locked")
+        self.vela.wait_for(lambda _: self.clock_visible(1), read_state=False, what="clock on the second output")
+
+    def clock_visible(self, output):
+        image = self.vela.pixels(output)
+        # The clock's light digits must be present. A black screen or
+        # another copy of the password prompt must fail this check.
+        return image.at(960, 592) != ACCENT and any(
+            min(image.at(x, y)) > 210 for y in range(145, 265, 4) for x in range(740, 1180, 4))
 
     def password_asked(self):
         """Any key shows the field; Backspace leaves it empty."""
         self.send("key", "BackSpace", "sleep", 100)
         image = self.vela.pixels()
-        avatar, field, line = image.at(960, 330), image.at(1100, DOT_Y), image.at(960, 592)
-        return avatar == line != field
+        return image.at(960, 592) == ACCENT and image.at(1100, DOT_Y) != ACCENT
 
     def dots(self):
         """How many characters the field shows."""
@@ -152,6 +158,53 @@ class PasswordEditing(unittest.TestCase):
         self.wait_password_asked()
         self.type("ab")
 
+    def test_click_moves_the_only_password_field(self):
+        self.add_output()
+        self.type("abc")
+        self.assertTrue(self.clock_visible(1))
+        # A fresh pointer knows both outputs' extent. Click away from all
+        # controls, then wait for the other screen's transition to finish.
+        self.vela.input("move", 2200, 400, "click")
+        self.vela.wait_for(lambda _: self.vela.pixels(1).at(960, 592) == ACCENT,
+                           read_state=False, what="password moved to the other output")
+        self.assertTrue(self.clock_visible(0))
+        self.assertEqual(self.vela.pixels(1).at(DOT_X + 2 * DOT_STEP, DOT_Y), WHITE)
+
+    def test_click_keyboard_and_escape(self):
+        # The keyboard button, followed by two letters in the home row.
+        # Never click the bottom row (Enter) or the submit button.
+        self.send("move", 782, 574, "click", "sleep", 100, "move", 590, 918, "click",
+                  "move", 650, 918, "click", "move", 782, 488, "click")
+        self.wait_dots(2)
+        self.send("key", "Escape")
+        self.vela.wait_for(lambda _: self.clock_visible(0), read_state=False, what="clock after Escape")
+        self.wait_password_asked()
+        self.wait_dots(0)
+
+    def test_media_controls_only_on_the_clock(self):
+        shell = self.vela.fake_shell()
+        self.send("key", "Escape")
+        self.vela.wait_for(lambda _: self.clock_visible(0), read_state=False, what="clock after Escape")
+        self.send("move", 960, 940, "click")
+        self.vela.wait_for(lambda _: self.vela.pixels().at(960, 592) == ACCENT,
+                           read_state=False, what="no media target by default")
+        self.assertEqual(shell.received("media "), [])
+        # Restart the locker with explicit opt-in, still inside this
+        # compositor and talking only to its private test shell.
+        folder = os.path.join(self.vela.env["XDG_CONFIG_HOME"], "Vela")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "vela-shell.conf"), "w", encoding="utf-8") as file:
+            file.write("[lock]\nmediaControls=true\n")
+        with open(self.pid_file) as file:
+            crashed = file.read()
+        os.kill(int(crashed), signal.SIGKILL)
+        self.vela.wait_for(lambda _: self.clock_visible(0), timeout=10, read_state=False, what="restarted clock")
+        for x, action in ((904, "previous"), (960, "play-pause"), (1016, "next")):
+            self.send("move", x, 940, "click")
+            shell.wait_for("media " + action)
+        self.assertTrue(self.vela.state()["locked"])
+        self.assertTrue(self.clock_visible(0))
+
     def test_ctrl_types_nothing(self):
         self.type("abc")
         for combination in ("ctrl+1", "ctrl+comma", "ctrl+b", "ctrl+shift+1"):
@@ -184,6 +237,21 @@ class PasswordEditing(unittest.TestCase):
             self.assertEqual(self.assert_stopped(), 4, "Ctrl+1 typed something")
             custom("key", "x")
             self.wait_dots(5)
+
+    def test_dead_key_backspace_cancels_only_the_accent(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory(prefix="vela-lock-compose-"))
+        os.mkdir(os.path.join(directory, "symbols"))
+        with open(os.path.join(directory, "symbols", "veladead"), "w", encoding="utf-8") as file:
+            file.write('default xkb_symbols "basic" {\n'
+                       '    include "us(basic)"\n'
+                       '    key <AC11> { [ dead_acute, quotedbl ] };\n'
+                       '};\n')
+        self.vela.client_env.update(XKB_CONFIG_EXTRA_PATH=directory, VELA_TEST_XKB_LAYOUT="veladead")
+        with self.vela.input_session() as custom:
+            custom("key", "x", "key", "dead_acute", "key", "BackSpace", "key", "e")
+            self.wait_dots(2)
+            custom("key", "dead_acute", "key", "e")
+            self.wait_dots(3)
 
     def test_select_all(self):
         for name, prepare in (("plain", ()), ("Caps Lock", ("key", "Caps_Lock"))):

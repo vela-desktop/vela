@@ -12,6 +12,7 @@
 #include "kdeconfig.h"
 #include "language.h"
 #include "controls.h"
+#include "lockpreview.h"
 #include "preferences.h"
 #include "privatehome.h"
 #include "undervalgrind.h"
@@ -52,6 +53,7 @@
 #include <QtEndian>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThreadPool>
 #include <QUrl>
 
 Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
@@ -449,6 +451,156 @@ private slots:
         QCOMPARE(prefs.distributionLogo(), home().filePath(QStringLiteral("data/pixmaps/test-logo.png")));
     }
 
+    void lockScreenChoices()
+    {
+        Preferences prefs;
+        QVERIFY(prefs.lockWallpaper().isEmpty());
+        QVERIFY(!prefs.lockMediaControls());
+        const QString desktop = makeFile(QStringLiteral("desktop.png"));
+        const QString photo = makeFile(QStringLiteral("lock #1 %20.png"));
+        prefs.setWallpaper(desktop);
+        const QStringList recent = prefs.recentWallpapers();
+        prefs.setLockWallpaper(QUrl::fromLocalFile(photo));
+        QTRY_COMPARE(prefs.lockWallpaper(), photo);
+        prefs.setLockMediaControls(true);
+        QCOMPARE(prefs.wallpaper(), desktop);
+        QCOMPARE(prefs.recentWallpapers(), recent);
+        expectFreshShell({ { QStringLiteral("lock/wallpaper"), photo }, { QStringLiteral("lock/mediaControls"), true },
+            { QStringLiteral("appearance/wallpaper"), desktop } });
+
+        Preferences reopened;
+        QCOMPARE(reopened.lockWallpaper(), photo);
+        QVERIFY(reopened.lockMediaControls());
+        QSignalSpy checked(&reopened, &Preferences::lockWallpaperChecked);
+        reopened.setLockWallpaper(QUrl(QStringLiteral("https://example.org/photo.jpg")));
+        QCOMPARE(checked.count(), 1);
+        QVERIFY(!checked.takeFirst().first().toBool());
+        // Keep the PNG signature and complete IHDR, but none of the pixels.
+        const QString truncated = makeFile(QStringLiteral("truncated.png"));
+        QVERIFY(QFile::resize(truncated, 33));
+        reopened.setLockWallpaper(QUrl::fromLocalFile(truncated));
+        QTRY_COMPARE(checked.count(), 1);
+        QVERIFY(!checked.takeFirst().first().toBool());
+        QCOMPARE(reopened.lockWallpaper(), photo);
+        QCOMPARE(saved(QStringLiteral("lock/wallpaper")).toString(), photo);
+        BlockedDirectory blocked;
+        QVERIFY(blocked.block());
+        reopened.setLockWallpaper({});
+        QVERIFY(!reopened.saveError().isEmpty());
+        QCOMPARE(reopened.lockWallpaper(), photo);
+        QVERIFY(blocked.restore());
+        reopened.setLockWallpaper({});
+        QVERIFY(reopened.saveError().isEmpty());
+        prefs.reload();
+        QVERIFY(prefs.lockWallpaper().isEmpty());
+        QCOMPARE(prefs.wallpaper(), desktop);
+        QVERIFY(prefs.lockMediaControls());
+        write("[lock]\nmediaControls=invalid\n");
+        prefs.reload();
+        QVERIFY(!prefs.lockMediaControls());
+    }
+
+    void latestLockWallpaperWins()
+    {
+        Preferences prefs;
+        const QUrl first = QUrl::fromLocalFile(makeFile(QStringLiteral("first.png")));
+        const QUrl last = QUrl::fromLocalFile(makeFile(QStringLiteral("last.png")));
+        QSignalSpy checked(&prefs, &Preferences::lockWallpaperChecked);
+        // Even a fast worker cannot deliver until the GUI processes events.
+        prefs.setLockWallpaper(first);
+        prefs.setLockWallpaper(QUrl::fromLocalFile(home().filePath(QStringLiteral("gone.png"))));
+        prefs.setLockWallpaper(last);
+        QVERIFY(checked.isEmpty());
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+        QCoreApplication::processEvents();
+        QCOMPARE(checked.count(), 1);
+        QVERIFY(checked.takeFirst().first().toBool());
+        QCOMPARE(prefs.lockWallpaper(), last.toLocalFile());
+
+        prefs.setLockWallpaper(first);
+        prefs.setLockWallpaper({});
+        {
+            Preferences closing;
+            closing.setLockWallpaper(last);
+        }
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+        QCoreApplication::processEvents();
+        QCOMPARE(checked.count(), 1);
+        QVERIFY(prefs.lockWallpaper().isEmpty());
+        QVERIFY(saved(QStringLiteral("lock/wallpaper")).toString().isEmpty());
+    }
+
+    void lockScreenPage()
+    {
+        Preferences prefs;
+        const QString desktop = makeFile(QStringLiteral("desktop-red.png"));
+        const QString photo = home().filePath(QStringLiteral("lock-green.png"));
+        QVERIFY(paint(photo, Qt::green));
+        prefs.setWallpaper(desktop);
+        QQmlEngine engine;
+        vela::controls::install(engine, Appearance::Mode::Apps);
+        engine.rootContext()->setContextProperty(QStringLiteral("Prefs"), &prefs);
+        engine.addImageProvider(QStringLiteral("lockpreview"), new LockPreview);
+        QQuickWindow window;
+        window.resize(640, 600);
+        QFile page(QStringLiteral(SETTINGS_QML_DIR "/pages/LockScreenPage.qml"));
+        QVERIFY(page.open(QIODevice::ReadOnly));
+        QQmlComponent component(&engine);
+        component.setData(page.readAll(), QUrl::fromLocalFile(QStringLiteral(SETTINGS_QML_DIR "/LockScreenPage.qml")));
+        QScopedPointer<QObject> object(component.createWithInitialProperties(
+            { { QStringLiteral("width"), 640 }, { QStringLiteral("height"), 600 } }));
+        QVERIFY2(object, qPrintable(component.errorString()));
+        qobject_cast<QQuickItem*>(object.data())->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* preview = object->findChild<QQuickItem*>(QStringLiteral("lockPreview"));
+        auto* reset = object->findChild<QQuickItem*>(QStringLiteral("useDesktopBackground"));
+        auto* media = object->findChild<QQuickItem*>(QStringLiteral("lockMediaControls"));
+        QVERIFY(preview && reset && media);
+        QVERIFY(!reset->isVisible());
+        QVERIFY(!media->property("checked").toBool());
+        const auto pixel = [&](QPointF position) {
+            const QImage grab = window.grabWindow();
+            return grab.pixelColor((preview->mapToScene(position) * grab.devicePixelRatio()).toPoint());
+        };
+        const QPointF wallpaper(10, 90);
+        const QPointF betweenButtons(153, 145); // lock/drawing.h's mediaRect at quarter scale
+        QTRY_VERIFY(pixel(wallpaper).red() > 150);
+        auto* dialog = object->findChild<QObject*>(QStringLiteral("lockPhotoDialog"));
+        QVERIFY(dialog);
+        // A previous write failure must not mask a later decoding error.
+        BlockedDirectory blocked;
+        QVERIFY(blocked.block());
+        prefs.setLockMediaControls(true);
+        QVERIFY(!prefs.saveError().isEmpty());
+        QVERIFY(blocked.restore());
+        // Deliver the dialog's result without opening a native file picker.
+        const QString invalid = QStringLiteral("invalid-photo.png");
+        QVERIFY(writeFile(invalid, "not a picture"));
+        QVERIFY(dialog->setProperty("selectedFile", QUrl::fromLocalFile(home().filePath(invalid))));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "accepted"));
+        QTRY_VERIFY(object->property("invalidPhoto").toBool());
+        QVERIFY(!prefs.saveError().isEmpty());
+        QVERIFY(dialog->setProperty("selectedFile", QUrl::fromLocalFile(photo)));
+        QVERIFY(QMetaObject::invokeMethod(dialog, "accepted"));
+        QVERIFY(!object->property("invalidPhoto").toBool());
+        QVERIFY(object->property("pendingPhoto").toBool());
+        QVERIFY(reset->isVisible());
+        QTRY_VERIFY(!object->property("pendingPhoto").toBool());
+        QVERIFY(prefs.saveError().isEmpty());
+        QVERIFY(reset->isVisible());
+        QTRY_VERIFY(pixel(wallpaper).green() > 150);
+        QVERIFY(pixel(betweenButtons).green() > 150);
+        media->forceActiveFocus();
+        QTest::keyClick(&window, Qt::Key_Space);
+        QVERIFY(prefs.lockMediaControls());
+        QTRY_VERIFY(pixel(wallpaper).green() > 150 && pixel(betweenButtons).green() < 130);
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, reset->mapToScene({ 10, 10 }).toPoint());
+        QVERIFY(!reset->isVisible());
+        QVERIFY(prefs.lockWallpaper().isEmpty());
+        QTRY_VERIFY(pixel(wallpaper).red() > 150);
+    }
+
     void readsTheFile()
     {
         write("[appearance]\nappTheme=dark\n[desktop]\nshowIcons=false\n[start]\nshowPinned=false\nicon=distribution\n"
@@ -833,6 +985,7 @@ private slots:
             { "taskbarProgress", "taskbar/progress", false },
             { "taskbarNumberHints", "taskbar/numberHints", false },
             { "desktopIcons", "desktop/showIcons", false },
+            { "lockMediaControls", "lock/mediaControls", true },
             { "startPinned", "start/showPinned", false },
             { "clockDate", "taskbar/showDate", false },
             { "clock24", "clock/hours", false },

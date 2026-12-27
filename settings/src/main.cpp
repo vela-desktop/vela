@@ -29,6 +29,7 @@
 #include "keyboardpreview.h"
 #include "language.h"
 #include "levelmeter.h"
+#include "lockpreview.h"
 #include "network.h"
 #include "preferences.h"
 #include "settingspages.h"
@@ -243,6 +244,7 @@ int main(int argc, char* argv[])
     preferences.refreshStartIcon();
     QObject::connect(style, &Appearance::changed, &preferences, &Preferences::refreshStartIcon);
     engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
+    engine.addImageProvider(QStringLiteral("lockpreview"), new LockPreview);
     QQmlContext* context = engine.rootContext();
     context->setContextProperty(QStringLiteral("Router"), &router);
     context->setContextProperty(QStringLiteral("Catalog"), &catalog);

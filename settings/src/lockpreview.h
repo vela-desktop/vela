@@ -1,0 +1,41 @@
+// SPDX-FileCopyrightText: 2026 Brando Giuffrida
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include "../../lock/background.h"
+#include "../../lock/drawing.h"
+#include "clockformat.h"
+#include "dates.h"
+
+#include <QQuickImageProvider>
+
+// A snapshot of the lock's clock, using the lock's own painter and settings.
+// The image loader thread only reads files and paints. No session or player
+// is contacted to show the preview.
+class LockPreview : public QQuickImageProvider {
+public:
+    LockPreview()
+        : QQuickImageProvider(Image, ForceAsynchronousImageLoading)
+    {
+    }
+
+    QImage requestImage(const QString&, QSize* size, const QSize&) override
+    {
+        const QSettings settings(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+        vela::lock::Scene scene;
+        scene.now = QDateTime::currentDateTime();
+        scene.timeFormat = vela::clock::timeFormat(vela::clock::hour24(settings));
+        scene.dateFormat = vela::dates::formats(vela::dates::chosenOrder(settings), QLocale()).fullDayMonth;
+        scene.mediaControls = vela::lock::mediaControlsEnabled(settings);
+
+        // A 1280 × 720 desktop at half scale, twice the thumbnail's resolution.
+        const QImage background = vela::lock::wallpaperFor(vela::lock::wallpaperPath(settings), 640, 360);
+        QImage image(640, 360, QImage::Format_RGB32);
+        vela::lock::paint(image, background, {}, QSizeF(1280, 720), 60, vela::lock::configuredLook(), scene);
+        if (size) {
+            *size = image.size();
+        }
+        return image;
+    }
+};

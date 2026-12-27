@@ -27,6 +27,7 @@
 namespace {
 
 using vela::lock::Authenticator;
+using vela::lock::AuthResult;
 using vela::lock::CoreDumpOps;
 using vela::lock::freePamResponses;
 using vela::lock::KeyRepeat;
@@ -168,6 +169,27 @@ void testPamConversation()
 
 void testAuthenticatorLifecycle()
 {
+    using vela::lock::pamResult;
+    check(pamResult(PAM_SUCCESS) == AuthResult::Accepted, "a successful check");
+    check(pamResult(PAM_AUTH_ERR) == AuthResult::Rejected, "incorrect password");
+    check(pamResult(PAM_AUTHINFO_UNAVAIL) == AuthResult::Unavailable, "unavailable authentication");
+    check(pamResult(PAM_SYSTEM_ERR) == AuthResult::Unavailable, "PAM service failure");
+    check(pamResult(-1) == AuthResult::Unavailable, "unexpected PAM result");
+    for (const auto outcome : { AuthResult::Rejected, AuthResult::Unavailable }) {
+        Authenticator auth([outcome](const std::string&, SecretBuffer&) {
+            if (outcome == AuthResult::Unavailable) {
+                throw std::runtime_error("backend failure");
+            }
+            return outcome;
+        });
+        AuthResult delivered = AuthResult::Accepted;
+        check(
+            auth.start("alice", SecretBuffer {}, [&](AuthResult result) { delivered = result; }), "start failed check");
+        check(waitUntil([&] { return !auth.inFlight(); }), "failure is delivered");
+        auth.shutdown();
+        check(delivered == outcome, "unavailable and rejected are distinct");
+    }
+
     // 1. Successful auth passes username and secret, wipes secret before callback.
     {
         std::string observedUser;
@@ -178,17 +200,17 @@ void testAuthenticatorLifecycle()
         Authenticator auth([&](const std::string& user, SecretBuffer& secret) {
             observedUser = user;
             observedSecret = std::string(secret.view());
-            return true;
+            return AuthResult::Accepted;
         });
 
         SecretBuffer pass;
         check(pass.append("hunter2", 7), "build password");
         check(auth.start("alice", std::move(pass),
-                  [&](bool ok) {
+                  [&](AuthResult result) {
                       // A slow callback: inFlight() is already false, and a
                       // shutdown() meanwhile must wait for it, not drop it.
                       std::this_thread::sleep_for(std::chrono::milliseconds(20));
-                      callbackOk.store(ok);
+                      callbackOk.store(result == AuthResult::Accepted);
                       callbackCalls.fetch_add(1);
                   }),
             "starts auth");
@@ -207,11 +229,11 @@ void testAuthenticatorLifecycle()
         std::atomic<int> backendCalls { 0 };
         Authenticator auth([&](const std::string&, SecretBuffer&) {
             backendCalls.fetch_add(1);
-            return true;
+            return AuthResult::Accepted;
         });
         SecretBuffer pass;
         pass.append("secret", 6);
-        check(!auth.start("", std::move(pass), [](bool) {}), "rejects empty username");
+        check(!auth.start("", std::move(pass), [](AuthResult) {}), "rejects empty username");
         check(backendCalls.load() == 0, "never calls backend for empty username");
     }
 
@@ -227,12 +249,12 @@ void testAuthenticatorLifecycle()
             while (!release.load()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
             }
-            return true;
+            return AuthResult::Accepted;
         });
 
         SecretBuffer first;
         first.append("first", 5);
-        const bool started = auth.start("bob", std::move(first), [&](bool) { callbackCalls.fetch_add(1); });
+        const bool started = auth.start("bob", std::move(first), [&](AuthResult) { callbackCalls.fetch_add(1); });
         check(started, "starts slow auth");
         if (!started) {
             return;
@@ -245,7 +267,7 @@ void testAuthenticatorLifecycle()
 
         SecretBuffer second;
         second.append("second", 6);
-        check(!auth.start("bob", std::move(second), [&](bool) { callbackCalls.fetch_add(1); }),
+        check(!auth.start("bob", std::move(second), [&](AuthResult) { callbackCalls.fetch_add(1); }),
             "rejects overlapping auth while in-flight");
 
         // Release the worker only once shutdown() has disabled callbacks (it
@@ -267,7 +289,7 @@ void testAuthenticatorLifecycle()
 
         SecretBuffer afterShutdown;
         afterShutdown.append("late", 4);
-        check(!auth.start("bob", std::move(afterShutdown), [&](bool) { callbackCalls.fetch_add(1); }),
+        check(!auth.start("bob", std::move(afterShutdown), [&](AuthResult) { callbackCalls.fetch_add(1); }),
             "rejects auth after shutdown");
     }
 
@@ -278,10 +300,11 @@ void testAuthenticatorLifecycle()
         // auth is destroyed.
         std::atomic<bool> ran { false };
         std::atomic<int> busyInCallback { -1 };
-        Authenticator auth([](const std::string&, SecretBuffer&) { return true; });
+        Authenticator auth([](const std::string&, SecretBuffer&) { return AuthResult::Accepted; });
         SecretBuffer pass;
         pass.append("pw", 2);
-        const bool started = auth.start("carol", std::move(pass), [](bool) { throw std::runtime_error("callback"); });
+        const bool started =
+            auth.start("carol", std::move(pass), [](AuthResult) { throw std::runtime_error("callback"); });
         check(started, "starts auth with a throwing callback");
         if (started) {
             check(waitUntil([&] { return auth.callbackFailures() == 1; }),
@@ -290,7 +313,7 @@ void testAuthenticatorLifecycle()
             SecretBuffer again;
             again.append("pw", 2);
             check(auth.start("carol", std::move(again),
-                      [&](bool) {
+                      [&](AuthResult) {
                           busyInCallback.store(auth.inFlight() ? 1 : 0);
                           ran.store(true);
                       }),

@@ -15,6 +15,7 @@
 #include <QTimer>
 #include <QObject>
 #include <QStringList>
+#include <QUrl>
 #include <QVariantList>
 
 #include <functional>
@@ -37,6 +38,9 @@ class Preferences : public QObject {
     Q_PROPERTY(QStringList recentWallpapers READ recentWallpapers NOTIFY wallpaperChanged)
     Q_PROPERTY(QStringList systemWallpapers READ systemWallpapers CONSTANT)
     Q_PROPERTY(QString defaultWallpaper READ defaultWallpaper CONSTANT) // Vela's
+    // An empty lock wallpaper follows the desktop.
+    Q_PROPERTY(QString lockWallpaper READ lockWallpaper NOTIFY lockScreenChanged)
+    Q_PROPERTY(bool lockMediaControls READ lockMediaControls WRITE setLockMediaControls NOTIFY lockScreenChanged)
     Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY accentChanged)
     // Where the accent comes from (appearance/accentSource, common/src/accentsource.h):
     // "theme" (the theme decides: its own accent, the wallpaper's color or
@@ -247,6 +251,10 @@ public:
     QStringList recentWallpapers() const { return m_recentWallpapers; }
     QStringList systemWallpapers() const;
     Q_INVOKABLE void setWallpaper(const QString& pathOrUrl);
+    QString lockWallpaper() const { return m_lockWallpaper; }
+    Q_INVOKABLE void setLockWallpaper(const QUrl& file);
+    bool lockMediaControls() const { return m_lockMediaControls; }
+    void setLockMediaControls(bool on);
 
     QColor accent() const { return m_accent; }
     void setAccent(const QColor& color);
@@ -524,6 +532,9 @@ public:
 
 signals:
     void wallpaperChanged();
+    void lockScreenChanged();
+    // Only the latest selection reports its result. Write failures use saveError.
+    void lockWallpaperChecked(bool readable);
     void accentChanged();
     void appThemeChanged();
     void desktopThemesChanged();
@@ -614,6 +625,9 @@ private:
     bool m_reportingSaveFailure = false;
 
     QString m_wallpaper;
+    QString m_lockWallpaper;
+    quint64 m_lockWallpaperRequest = 0;
+    bool m_lockMediaControls = false;
     QStringList m_recentWallpapers;
     QColor m_accent;
     QString m_accentSource = QStringLiteral("theme");

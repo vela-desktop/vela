@@ -1842,6 +1842,14 @@
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
         <translation>menu start tutte le app lettera alfabeto filtro rotella scorrimento tastiera</translation>
     </message>
+    <message>
+        <source>Lock screen</source>
+        <translation>Schermata di blocco</translation>
+    </message>
+    <message>
+        <source>lock screen background picture wallpaper media controls playback music</source>
+        <translation>blocco schermo sfondo immagine foto controlli multimediali riproduzione musica</translation>
+    </message>
 </context>
 <context>
     <name>Shell</name>

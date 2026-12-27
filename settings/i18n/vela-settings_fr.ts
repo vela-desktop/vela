@@ -2428,6 +2428,33 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
 </context>
 <context>
+    <name>LockScreenPage</name>
+    <message>
+        <source>Lock screen preview</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Same as the desktop</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t open this picture. Choose another file.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use desktop background</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Media controls</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Anyone can play, pause or skip tracks without unlocking. Track details stay hidden.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>Main</name>
     <message>
         <source>Could not save settings</source>
@@ -2888,6 +2915,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Taskbar</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Background picture and media controls</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -3703,6 +3734,14 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Lock screen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>lock screen background picture wallpaper media controls playback music</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

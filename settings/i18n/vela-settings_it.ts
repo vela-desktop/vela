@@ -2433,6 +2433,33 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     </message>
 </context>
 <context>
+    <name>LockScreenPage</name>
+    <message>
+        <source>Lock screen preview</source>
+        <translation>Anteprima della schermata di blocco</translation>
+    </message>
+    <message>
+        <source>Same as the desktop</source>
+        <translation>Come il desktop</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t open this picture. Choose another file.</source>
+        <translation>Impossibile aprire questa immagine. Scegli un altro file.</translation>
+    </message>
+    <message>
+        <source>Use desktop background</source>
+        <translation>Usa lo sfondo del desktop</translation>
+    </message>
+    <message>
+        <source>Media controls</source>
+        <translation>Controlli multimediali</translation>
+    </message>
+    <message>
+        <source>Anyone can play, pause or skip tracks without unlocking. Track details stay hidden.</source>
+        <translation>Chiunque può avviare o mettere in pausa la riproduzione e cambiare brano senza sbloccare lo schermo. I dettagli dei brani restano nascosti.</translation>
+    </message>
+</context>
+<context>
     <name>Main</name>
     <message>
         <source>Could not save settings</source>
@@ -2894,6 +2921,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Taskbar</source>
         <translation>Barra delle applicazioni</translation>
+    </message>
+    <message>
+        <source>Background picture and media controls</source>
+        <translation>Immagine di sfondo e controlli multimediali</translation>
     </message>
 </context>
 <context>
@@ -3709,6 +3740,14 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
         <translation>menu start tutte le app lettera alfabeto filtro rotella scorrimento tastiera</translation>
+    </message>
+    <message>
+        <source>Lock screen</source>
+        <translation>Schermata di blocco</translation>
+    </message>
+    <message>
+        <source>lock screen background picture wallpaper media controls playback music</source>
+        <translation>blocco schermo sfondo immagine foto controlli multimediali riproduzione musica</translation>
     </message>
 </context>
 <context>

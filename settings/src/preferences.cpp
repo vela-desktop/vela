@@ -10,6 +10,7 @@
 
 #include "../../common/taskbarsettings.h"
 #include "../../common/privatefile.h"
+#include "../../lock/background.h"
 
 extern "C" {
 #include "color.h"
@@ -39,15 +40,18 @@ extern "C" {
 #include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
+#include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QLocalSocket>
 #include <QLockFile>
 #include <QProcess>
+#include <QPromise>
 #include <QSaveFile>
 #include <QDateTime>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTextStream>
+#include <QThreadPool>
 #include <QtEndian>
 
 #include <optional>
@@ -56,6 +60,7 @@ extern "C" {
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace {
 
@@ -455,6 +460,14 @@ void Preferences::loadShell(const QSettings& settings)
         m_wallpaper = wallpaper;
         m_recentWallpapers = recent;
         emit wallpaperChanged();
+    }
+
+    const QString lockWallpaper = settings.value(QStringLiteral("lock/wallpaper")).toString();
+    const bool media = vela::lock::mediaControlsEnabled(settings);
+    if (lockWallpaper != m_lockWallpaper || media != m_lockMediaControls) {
+        m_lockWallpaper = lockWallpaper;
+        m_lockMediaControls = media;
+        emit lockScreenChanged();
     }
 
     QColor accent(settings.value(QStringLiteral("appearance/accent")).toString());
@@ -961,6 +974,51 @@ void Preferences::setWallpaper(const QString& pathOrUrl)
     m_wallpaper = path;
     m_recentWallpapers = recent;
     emit wallpaperChanged();
+}
+
+void Preferences::setLockWallpaper(const QUrl& file)
+{
+    const QString path = file.toLocalFile();
+    const auto finish = [this, path, request = ++m_lockWallpaperRequest](bool readable) {
+        if (request != m_lockWallpaperRequest) {
+            return; // A later picture or a reset supersedes even a failed decode.
+        }
+        if (readable && setShell(QStringLiteral("lock/wallpaper"), path)) {
+            m_lockWallpaper = path;
+            emit lockScreenChanged();
+        }
+        emit lockWallpaperChecked(readable);
+    };
+    if (file.isEmpty() || !path.startsWith(u'/')) {
+        finish(file.isEmpty()); // Only an explicit reset follows the desktop.
+        return;
+    }
+
+    // A valid header alone does not mean the lock can decode the picture.
+    // The worker never touches Preferences, even if Settings closes mid-read.
+    // Keep the callable copyable for the Qt 6.5 thread pool.
+    const auto result = std::make_shared<QPromise<bool>>();
+    result->start();
+    auto* watcher = new QFutureWatcher<bool>(this);
+    connect(watcher, &QFutureWatcher<bool>::finished, this, [watcher, finish] {
+        watcher->deleteLater();
+        finish(!watcher->isCanceled() && watcher->result());
+    });
+    watcher->setFuture(result->future());
+    QThreadPool::globalInstance()->start([path, result] {
+        result->addResult(!vela::lock::readPicture(path, QSize(64, 36)).isNull());
+        result->finish();
+    });
+}
+
+void Preferences::setLockMediaControls(bool on)
+{
+    if (on != m_lockMediaControls) {
+        if (setShell(QStringLiteral("lock/mediaControls"), on)) {
+            m_lockMediaControls = on;
+        }
+        emit lockScreenChanged();
+    }
 }
 
 // --------------------------------------------------- colors and theme --

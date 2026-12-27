@@ -27,5 +27,17 @@
         <source>The password is incorrect. Try again.</source>
         <translation>Das Passwort ist falsch. Versuche es erneut.</translation>
     </message>
+    <message>
+        <source>Authentication is unavailable. Try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>AltGr</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Space</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 </TS>

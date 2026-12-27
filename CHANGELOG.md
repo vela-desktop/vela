@@ -10,6 +10,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- The lock screen follows your desktop background or a picture you choose in
+  Settings → Personalization → Lock screen. Preview the clock there and opt in
+  to playback controls. The password stays on one display, accepts dead keys
+  and Compose, and has an on-screen keyboard. The clock shows battery status
+  when available.
+
 - Vela can be compiled on x86-64 CPUs older than x86-64-v3. They are still not
   supported, Vela may not run at full performance on them, and the packages do
   not change. `vela-update` warns, asks whether to continue and builds for the

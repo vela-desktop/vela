@@ -1,4 +1,80 @@
-# Vela Lock: password-screen wallpaper blur quality
+# Vela lock screen and wallpaper quality
+
+## Lock screen in 0.3
+
+Settings → Personalization → Lock screen previews the clock with the
+locker's own painter. It follows the desktop picture by default. A separate
+picture lets you keep the desktop private. If that file disappears, the lock
+uses the bundled image. The [configuration guide](configuration.md#shell-settings)
+describes the overrides. The user picture comes from AccountsService or
+`~/.face.icon`, falling back to an initial.
+
+The clock and password form measure the brightest and darkest pixels behind
+the text after dimming. They can use dark text on a light picture or add
+local shading over mixed detail. On short displays the avatar and name
+yield space to the field, messages and [keyboard](keyboard.md). Only the
+active display shows the form. It distinguishes a rejected password from
+an unavailable authentication service. Both leave the session locked.
+
+The battery indicator uses UPower's aggregate device and includes the time
+remaining when UPower supplies an estimate while discharging. An absent
+device or service leaves the corner empty. Optional clock controls send
+the shell the same three playback commands as the media keys. They start
+disabled because anyone at the display can use them. The locker never asks
+for media metadata.
+
+### Rendering and scheduling
+
+- Commit an opaque frame without waiting for image decoding. Workers
+  deliver the sharp picture first, then the blur. Matching physical
+  dimensions and scale share one pair of images. A resize or unplug drops
+  the old request once its last display lets go.
+- Drive the clock-to-login transition from each surface's frame callbacks
+  so one sleeping display cannot delay the others. The transition follows
+  the session's motion preferences. Clock changes, inactivity and Caps Lock
+  use one-shot timers. A logind resume signal realigns the clock.
+- A password edit can repaint just the field and feedback once the current
+  shared-memory buffer has a complete copy of the static scene. Each slot
+  tracks its own revision. A stale slot, active animation or visible keyboard
+  gets a full paint. The clipped paint and Wayland damage cover the same
+  physical pixels, rounded outwards at fractional scales.
+
+### Verification
+
+The target for steady typing is under 1 ms per offscreen repaint at 4K
+with matching pixels against a full repaint of the same scene. On a
+Ryzen 9 9950X with the performance governor, GCC 16.2.1
+(`-O3 -DNDEBUG -march=x86-64-v3`) and Qt 6.12.1, the median elapsed
+microseconds per edit were as follows.
+
+| Output | Scale | Full paint on `1a64e755` | Clipped paint in 0.3 |
+|---|---:|---:|---:|
+| 1920 × 1080 | 100% | 464 | 63 |
+| 1920 × 1080 | 125% | 545 | 111 |
+| 1920 × 1080 | 150% | 630 | 165 |
+| 3840 × 2160 | 100% | 3417 | 62 |
+| 3840 × 2160 | 125% | 3788 | 115 |
+| 3840 × 2160 | 150% | 3935 | 166 |
+
+Use the default look, DejaVu Sans, a dark gradient and two alternating
+RGB32 images. Cycle the character count from zero to 16 and back twice
+to warm up, then time the same 64 edits. Take the median of five process
+means, alternating which build runs first. All 192 candidate comparisons
+(32 edits at each size and scale) matched a full repaint. This measures
+CPU painting alone. Startup, Wayland transfer, presentation and input
+latency need separate measurements.
+
+The headless compositor on a Radeon RX 9070 XT (RADV, Mesa 26.3.3) passed
+typing, replacement and Escape at 1080p with virtual modes of 60 Hz at
+100%, 120 and 240 Hz at 125%, and 144 and 360 Hz at 150%. See
+[testing](testing.md) for coverage. Physical displays, VRR, touch hardware,
+suspend and a real login still need manual verification.
+
+## Historical blur work
+
+The description below records the original blur change. The 0.3 design
+above supersedes its guidance on picture selection, overlays, cache
+ownership, input and scope. The blur filter still applies.
 
 > **Status:** Implemented in #149, merged 28 October 2026. **Checked:** 17 November 2026, `d784004`.
 >

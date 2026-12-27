@@ -134,6 +134,7 @@ set(SETTINGS_QML_FILES
     qml/pages/NetworkPage.qml
     qml/pages/PersonalizationPage.qml
     qml/pages/BackgroundPage.qml
+    qml/pages/LockScreenPage.qml
     qml/pages/ColorsPage.qml
     qml/pages/ContextMenuPage.qml
     qml/pages/ThemesPage.qml

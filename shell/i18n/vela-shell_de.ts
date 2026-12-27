@@ -1842,6 +1842,14 @@
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
         <translation>startmenü alle apps buchstabe alphabet filter mausrad wischen tastatur</translation>
     </message>
+    <message>
+        <source>Lock screen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>lock screen background picture wallpaper media controls playback music</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>Shell</name>

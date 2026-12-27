@@ -71,7 +71,9 @@ keyboard.
   [design #95](https://github.com/vela-desktop/vela/pull/95), K0–K5,
   with hardware layouts, manual and touch-triggered invocation,
   docked/floating and specialized layouts, variants/emoji/clipboard,
-  secure input and touch-only lock/polkit access.
+  secure input and touch-only lock/polkit access. The [lock screen](keyboard.md)
+  has its own local panel in 0.3. Pointer input works today. Native taps
+  need the compositor's touch support from #94.
 - **Keyboard, second pass** (deferred from the 0.2
   [keyboard design](keyboard.md#14-not-in-scope)): an editor for Vela's own
   shortcuts; a taskbar layout indicator and on-screen layout switcher; a
