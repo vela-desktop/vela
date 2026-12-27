@@ -15,6 +15,7 @@
 #include <QDBusObjectPath>
 #include <QDBusPendingCall>
 #include <QDBusVirtualObject>
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QSignalSpy>
 #include <QTest>
@@ -106,6 +107,10 @@ public:
             return true;
         }
         if (message.member() == QLatin1String("AboutToShow")) {
+            if (m_ignoreAboutToShow) {
+                message.setDelayedReply(true);
+                return true;
+            }
             m_connection.send(message.createReply(false));
             return true;
         }
@@ -127,6 +132,7 @@ public:
     }
     // The menu entries clicked, by id.
     QList<int> chosen() const { return m_chosen; }
+    void setIgnoreAboutToShow(bool ignore) { m_ignoreAboutToShow = ignore; }
     void setDelayLayout(bool delay) { m_delayLayout = delay; }
     int pendingLayoutCount() const { return m_pendingLayout.size(); }
     void setDelayActivateError(bool delay) { m_delayActivateError = delay; }
@@ -153,6 +159,7 @@ private:
     QVariantMap m_properties;
     QList<MenuNode> m_menu;
     QList<int> m_chosen;
+    bool m_ignoreAboutToShow = false;
     bool m_delayLayout = false;
     QList<QDBusMessage> m_pendingLayout;
     bool m_delayActivateError = false;
@@ -358,6 +365,37 @@ private slots:
             QVERIFY(status.at(0).toMap().value(QStringLiteral("radio")).toBool());
             QVERIFY(status.at(0).toMap().value(QStringLiteral("checked")).toBool());
         }
+    }
+
+    // An app that never says it's ready doesn't hold the shell, and its menu
+    // still comes.
+    void aStuckAppDoesNotHoldTheMenu()
+    {
+        TrayModel& tray = *m_tray;
+        const QList<MenuNode> menu { { 1, { { QStringLiteral("label"), QStringLiteral("Open") } }, {} } };
+        FakeItem app(QStringLiteral("stuck"), properties(QStringLiteral("stuck"), QStringLiteral("Stuck")), menu);
+        app.setIgnoreAboutToShow(true);
+        app.registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 1, 3000);
+        QSignalSpy menus(&tray, &TrayModel::menuReady);
+        QElapsedTimer waited;
+        waited.start();
+        tray.requestMenu(0, 10);
+        QVERIFY2(waited.elapsed() < 100, "the shell waited for the app"); // it would for 200
+        QTRY_COMPARE_WITH_TIMEOUT(menus.count(), 1, 3000);
+        QCOMPARE(menus.at(0).at(2).toList().size(), 1);
+    }
+
+    // With another registry in charge (Plasma's), the icons already there.
+    void theIconsOfAnotherRegistry()
+    {
+        FakeItem app(QStringLiteral("early"), properties(QStringLiteral("early"), QStringLiteral("Early")));
+        app.registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE_WITH_TIMEOUT(m_tray->entries().size(), 1, 3000);
+        TrayModel guest; // the name is taken: it reads m_tray's list
+        guest.start();
+        QTRY_COMPARE_WITH_TIMEOUT(guest.entries().size(), 1, 3000);
+        QVERIFY(!entryFor(guest, QStringLiteral("early")).isEmpty());
     }
 
     // An app that quits while its menu is open leaves its row to the next

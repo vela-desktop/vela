@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "about.h"
-#include "../../common/dbusproperties.h"
+#include "../../common/dbuscall.h"
 #include "asyncprocess.h"
 #include "dates.h"
 #include "systeminfo.h"
@@ -10,8 +10,6 @@
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -279,10 +277,7 @@ void About::rename(const QString& name)
     QDBusMessage call = QDBusMessage::createMethodCall(hostnamed, hostnamedPath, hostnamed, QStringLiteral("SetStaticHostname"));
     call << clean << true; // interactive: polkit asks for the password
     call.setInteractiveAuthorizationAllowed(true);
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call, 120000), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, clean](QDBusPendingCallWatcher* w) {
-        const QDBusPendingReply<> reply = *w;
-        w->deleteLater();
+    const auto renamed = [this, clean](const QDBusPendingReply<>& reply) {
         if (reply.isError()) {
             emit renameFailed(reply.error().name().contains(QLatin1String("InvalidArgs"))
                     ? QCoreApplication::translate("About", "The name can only contain letters, numbers and hyphens.")
@@ -296,7 +291,8 @@ void About::rename(const QString& name)
             emit detailsChanged();
         }
         emit hostnameChanged();
-    });
+    };
+    vela::dbus::call(m_bus, call, this, renamed, 120000);
 }
 
 QString About::asText()

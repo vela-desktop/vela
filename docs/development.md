@@ -827,7 +827,7 @@ to call it.
 |---|---|
 | a lasting connection to the compositor's [command socket](security-model.md#command-socket), or to another one that talks in lines | [`CompositorConnection`](../shell/src/compositorconnection.h): it connects again every second and limits what either side can pile up |
 | one command to the compositor and its reply | [`compositor::ask()`](../shell/src/compositorsocket.h) |
-| a D-Bus object's properties, in Qt | [`vela::dbus::get()` and `getAll()`](../common/dbusproperties.h): they never block and always answer |
+| a D-Bus call or an object's properties, in Qt | [`vela::dbus::call()`, `get()` and `getAll()`](../common/dbuscall.h): they never block and always answer |
 | an sd-bus connection inside the compositor | [`vela_bus_watch`](../compositor/src/buswatch.h): a few messages per turn of the event loop, no polling |
 | work the computer shouldn't suspend by itself during | [`KeepAwake`](../common/src/keepawake.h) in Qt, `systemd-inhibit --what=idle` in scripts |
 

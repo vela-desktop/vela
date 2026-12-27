@@ -2,12 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "bluetooth/bluetooth.h"
-#include "dbusproperties.h"
+#include "dbuscall.h"
 
 #include <QDBusArgument>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
 #include <QDBusServiceWatcher>
 #include <QDateTime>
 #include <QTimer>
@@ -376,14 +375,11 @@ void Bluetooth::call(const QString& name, const QVariantList& arguments, int tim
     const std::function<void(const QDBusMessage&)>& done, Refusal refusal)
 {
     const quint64 generation = m_ownerGeneration;
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(method(name, arguments), timeout), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, done, name, refusal, generation] {
+    const auto answered = [this, done, name, refusal, generation](const QDBusPendingCall& call) {
         if (generation != m_ownerGeneration) {
-            watcher->deleteLater();
             return;
         }
-        watcher->deleteLater();
-        const QDBusMessage reply = watcher->reply();
+        const QDBusMessage reply = call.reply();
         if (reply.type() == QDBusMessage::ErrorMessage && refusal == Refusal::Logged) {
             qWarning("vela-bluetooth: %s: %s: %s", qPrintable(name), qPrintable(reply.errorName()), qPrintable(reply.errorMessage()));
         } else if (reply.type() == QDBusMessage::ErrorMessage) {
@@ -392,7 +388,8 @@ void Bluetooth::call(const QString& name, const QVariantList& arguments, int tim
         if (done) {
             done(reply);
         }
-    });
+    };
+    vela::dbus::call(m_bus, method(name, arguments), this, answered, timeout);
 }
 
 void Bluetooth::deviceCall(const QString& name, const QString& path, const QVariantList& extra)

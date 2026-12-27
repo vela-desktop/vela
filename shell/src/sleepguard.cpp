@@ -3,13 +3,11 @@
 
 #include "sleepguard.h"
 
-#include "../../common/dbusproperties.h"
+#include "../../common/dbuscall.h"
 #include "compositorsocket.h"
 
 #include <QCoreApplication>
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -112,20 +110,17 @@ void SleepGuard::refresh()
     ++m_refresh;
     const auto ask = [this](const char* method, bool SleepGuard::*field) {
         const QDBusMessage message = QDBusMessage::createMethodCall(service, path, manager, QLatin1String(method));
-        auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this,
-            [this, field, id = m_refresh](QDBusPendingCallWatcher* w) {
-                const QDBusPendingReply<QString> reply = *w;
-                w->deleteLater();
-                if (id != m_refresh) {
-                    return;
-                }
-                const bool can = reply.isValid() && allowed(reply.value());
-                if (this->*field != can) {
-                    this->*field = can;
-                    emit abilitiesChanged();
-                }
-            });
+        const auto update = [this, field, id = m_refresh](const QDBusPendingReply<QString>& reply) {
+            if (id != m_refresh) {
+                return;
+            }
+            const bool can = reply.isValid() && allowed(reply.value());
+            if (this->*field != can) {
+                this->*field = can;
+                emit abilitiesChanged();
+            }
+        };
+        vela::dbus::call(m_bus, message, this, update);
     };
     ask("CanSuspend", &SleepGuard::m_canSuspend);
     ask("CanHibernate", &SleepGuard::m_canHibernate);
@@ -147,16 +142,14 @@ void SleepGuard::call(const QString& method, const QString& action)
     QDBusMessage message = QDBusMessage::createMethodCall(service, path, manager, method);
     message << true;
     message.setInteractiveAuthorizationAllowed(true);
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message, 120000), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, action](QDBusPendingCallWatcher* w) {
-        const QDBusPendingReply<> reply = *w;
-        w->deleteLater();
+    const auto answered = [this, action](const QDBusPendingReply<>& reply) {
         if (reply.isError()) {
             const QString reason = reply.error().message();
             qWarning("vela-shell: %s refused: %s", qPrintable(action), qPrintable(reason));
             emit failed(action, reason);
         }
-    });
+    };
+    vela::dbus::call(m_bus, message, this, answered, 120000);
 }
 
 void SleepGuard::takeDelay()
@@ -168,10 +161,7 @@ void SleepGuard::takeDelay()
     QDBusMessage message = QDBusMessage::createMethodCall(service, path, manager, QStringLiteral("Inhibit"));
     message << QStringLiteral("sleep") << QStringLiteral("Vela")
             << QCoreApplication::translate("Session", "Lock the screen before suspending") << QStringLiteral("delay");
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, epoch = m_epoch](QDBusPendingCallWatcher* w) {
-        const QDBusPendingReply<QDBusUnixFileDescriptor> reply = *w;
-        w->deleteLater();
+    const auto taken = [this, epoch = m_epoch](const QDBusPendingReply<QDBusUnixFileDescriptor>& reply) {
         if (epoch != m_epoch) {
             return;
         }
@@ -182,7 +172,8 @@ void SleepGuard::takeDelay()
         if (m_compositorGuard) {
             updateHandover();
         }
-    });
+    };
+    vela::dbus::call(m_bus, message, this, taken);
 }
 
 void SleepGuard::setCompositorGuard(bool ready)

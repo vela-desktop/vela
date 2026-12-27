@@ -3,7 +3,7 @@
 
 #include "trayicons.h"
 
-#include "../../common/dbusproperties.h"
+#include "../../common/dbuscall.h"
 #include "../../common/trayitem.h"
 
 #include <QDBusConnection>

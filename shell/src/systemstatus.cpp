@@ -3,7 +3,7 @@
 
 #include "systemstatus.h"
 
-#include "../../common/dbusproperties.h"
+#include "../../common/dbuscall.h"
 #include "batteryicon.h"
 #include "bluetooth/bluetooth.h"
 #include "upowerbatteries.h"
@@ -11,8 +11,6 @@
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDBusVariant>
 
 #include <cmath>
@@ -25,15 +23,10 @@ const QString nm = QStringLiteral("org.freedesktop.NetworkManager");
 const QString nmPath = QStringLiteral("/org/freedesktop/NetworkManager");
 const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
 
-void dbusSet(QDBusConnection bus, const QString& service, const QString& path, const QString& interface,
-    const QString& name, const QVariant& value)
+QDBusMessage setCall(const QString& service, const QString& path, const QString& name, const QVariant& value)
 {
-    if (!bus.isConnected()) {
-        return;
-    }
-    QDBusMessage call = QDBusMessage::createMethodCall(service, path, propertiesInterface, QStringLiteral("Set"));
-    call << interface << name << QVariant::fromValue(QDBusVariant(value));
-    bus.asyncCall(call);
+    return vela::dbus::propertiesCall(
+        service, path, QStringLiteral("Set"), { service, name, QVariant::fromValue(QDBusVariant(value)) });
 }
 
 } // namespace
@@ -177,15 +170,12 @@ void SystemStatus::setWifiEnabled(bool on)
         return;
     }
     const Requested::Id request = m_wifiRequest.ask(on);
-    QDBusMessage call = QDBusMessage::createMethodCall(nm, nmPath, propertiesInterface, QStringLiteral("Set"));
-    call << nm << QStringLiteral("WirelessEnabled") << QVariant::fromValue(QDBusVariant(on));
-    auto* reply = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(call), this);
-    connect(reply, &QDBusPendingCallWatcher::finished, this, [this, request](QDBusPendingCallWatcher* w) {
-        w->deleteLater();
-        if (w->isError()) {
-            m_wifiRequest.refused(request);
-        }
-    });
+    vela::dbus::call(QDBusConnection::systemBus(), setCall(nm, nmPath, QStringLiteral("WirelessEnabled"), on), this,
+        [this, request](const QDBusPendingCall& reply) {
+            if (reply.isError()) {
+                m_wifiRequest.refused(request);
+            }
+        });
 }
 
 QString SystemStatus::networkIcon() const
@@ -336,9 +326,8 @@ void SystemStatus::setPowerSaver(bool on)
 
 void SystemStatus::setPowerProfile(const QString& profile)
 {
-    dbusSet(QDBusConnection::systemBus(), QStringLiteral("org.freedesktop.UPower.PowerProfiles"),
-        QStringLiteral("/org/freedesktop/UPower/PowerProfiles"), QStringLiteral("org.freedesktop.UPower.PowerProfiles"),
-        QStringLiteral("ActiveProfile"), profile);
+    QDBusConnection::systemBus().asyncCall(setCall(QStringLiteral("org.freedesktop.UPower.PowerProfiles"),
+        QStringLiteral("/org/freedesktop/UPower/PowerProfiles"), QStringLiteral("ActiveProfile"), profile));
 }
 
 #include "moc_systemstatus.cpp"

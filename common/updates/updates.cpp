@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include "dbusproperties.h"
+#include "dbuscall.h"
 #include "updates/updates.h"
 
 #include <QDBusArgument>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
 #include <QDBusServiceWatcher>
 #include <QHash>
 
@@ -230,13 +229,11 @@ void Updates::call(const QString& name, const QVariantList& arguments, bool show
     QDBusMessage message = QDBusMessage::createMethodCall(service, objectPath, service, name);
     message.setArguments(arguments);
     const quint64 generation = m_ownerGeneration;
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message, callTimeout), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, done, name, shown, generation] {
-        watcher->deleteLater();
+    const auto answered = [this, done, name, shown, generation](const QDBusPendingCall& call) {
         if (generation != m_ownerGeneration) {
             return;
         }
-        const QDBusMessage reply = watcher->reply();
+        const QDBusMessage reply = call.reply();
         if (reply.type() == QDBusMessage::ErrorMessage && !shown) {
             qWarning("vela-update-daemon: %s: %s: %s", qPrintable(name), qPrintable(reply.errorName()),
                 qPrintable(reply.errorMessage()));
@@ -246,7 +243,8 @@ void Updates::call(const QString& name, const QVariantList& arguments, bool show
         if (done) {
             done(reply);
         }
-    });
+    };
+    vela::dbus::call(m_bus, message, this, answered, callTimeout);
 }
 
 void Updates::refused(const QDBusMessage& reply, const QString& method)

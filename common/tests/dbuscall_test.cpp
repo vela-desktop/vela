@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Properties read without waiting (dbusproperties.h), on a private bus.
+// Calls and properties without waiting (dbuscall.h), on a private bus.
 
-#include "dbusproperties.h"
+#include "dbuscall.h"
 
 #include <QTest>
 
@@ -20,7 +20,7 @@ public:
     QString name = QStringLiteral("Desk");
 };
 
-class DBusPropertiesTest : public QObject {
+class DBusCallTest : public QObject {
     Q_OBJECT
 
 private slots:
@@ -48,6 +48,34 @@ private slots:
             [&got](const std::optional<QVariant>& name) { got = name; });
         QTRY_VERIFY(got);
         QCOMPARE(*got, QVariant(QStringLiteral("Desk")));
+    }
+
+    void callsAndConverts()
+    {
+        const QDBusMessage message = QDBusMessage::createMethodCall(
+            m_service, m_path, QStringLiteral("org.freedesktop.DBus.Peer"), QStringLiteral("GetMachineId"));
+        QString id;
+        vela::dbus::call(m_client, message, this, [&id](const QDBusPendingReply<QString>& reply) {
+            QVERIFY(!reply.isError());
+            id = reply.value();
+        });
+        QVERIFY(id.isEmpty()); // later, never within the call
+        QTRY_VERIFY(!id.isEmpty());
+    }
+
+    // The error arrives as the service or Qt gave it, also without a bus.
+    void saysWhatWentWrong()
+    {
+        const QDBusMessage message =
+            QDBusMessage::createMethodCall(m_service, m_path, m_interface, QStringLiteral("Explode"));
+        QList<QDBusError::ErrorType> errors;
+        const auto failed = [&errors](const QDBusPendingCall& call) { errors.append(call.error().type()); };
+        vela::dbus::call(m_client, message, this, failed);
+        QTRY_COMPARE(errors.size(), 1);
+        vela::dbus::call(QDBusConnection(QStringLiteral("no such bus")), message, this, failed);
+        QCOMPARE(errors.size(), 1);
+        QTRY_COMPARE(errors.size(), 2);
+        QCOMPARE(errors, QList({ QDBusError::UnknownInterface, QDBusError::Disconnected }));
     }
 
     // Nothing to read is an answer too: a caller waiting for it goes on.
@@ -92,5 +120,5 @@ private:
     QDBusConnection m_client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("client"));
 };
 
-QTEST_GUILESS_MAIN(DBusPropertiesTest)
-#include "dbusproperties_test.moc"
+QTEST_GUILESS_MAIN(DBusCallTest)
+#include "dbuscall_test.moc"

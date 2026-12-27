@@ -3,11 +3,9 @@
 
 #include "upowerbatteries.h"
 
-#include "../../common/dbusproperties.h"
+#include "../../common/dbuscall.h"
 
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QTimer>
 
@@ -235,10 +233,7 @@ void UPowerBatteries::enumerate()
     const quint64 generation = m_generation;
     m_inventoryChanges.clear();
     const QDBusMessage call = QDBusMessage::createMethodCall(service, root, service, QStringLiteral("EnumerateDevices"));
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation] {
-        const QDBusPendingReply<QList<QDBusObjectPath>> reply = *watcher;
-        watcher->deleteLater();
+    const auto listed = [this, generation](const QDBusPendingReply<QList<QDBusObjectPath>>& reply) {
         if (generation != m_generation) {
             return;
         }
@@ -272,7 +267,8 @@ void UPowerBatteries::enumerate()
         m_inventoryChanges.clear();
         m_enumerated = true;
         updatePower();
-    });
+    };
+    vela::dbus::call(m_bus, call, this, listed);
 }
 
 void UPowerBatteries::deviceAdded(const QDBusObjectPath& path)

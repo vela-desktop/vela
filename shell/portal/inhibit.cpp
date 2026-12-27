@@ -6,13 +6,12 @@
 // is also the proof that this session actually routes Inhibit here.
 #include "compositorconnection.h"
 #include "compositorsocket.h"
+#include "../../common/dbuscall.h"
 #include "../../common/privatefile.h"
 
 #include <QCoreApplication>
 #include <QDBusConnectionInterface>
 #include <QDBusContext>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QDBusVirtualObject>
 #include <QFile>
@@ -185,11 +184,9 @@ public slots:
         }
         auto query = QDBusMessage::createMethodCall(delegateOwner, desktop, inhibit, call.member());
         query << QVariant::fromValue(monitor);
-        auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(query), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, call] {
-            watcher->deleteLater();
-            if (watcher->isError())
-                bus.send(call.createErrorReply(watcher->error()));
+        vela::dbus::call(bus, query, this, [this, call](const QDBusPendingCall& reply) {
+            if (reply.isError())
+                bus.send(call.createErrorReply(reply.error()));
             else
                 bus.send(call.createReply());
         });
@@ -292,10 +289,7 @@ private:
                 QStringLiteral("/org/freedesktop/DBus"), QStringLiteral("org.freedesktop.DBus"),
                 QStringLiteral("NameHasOwner"));
             check << client;
-            auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(check), this);
-            connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, client] {
-                watcher->deleteLater();
-                const QDBusPendingReply<bool> result = *watcher;
+            vela::dbus::call(bus, check, this, [this, client](const QDBusPendingReply<bool>& result) {
                 if (result.isError() || !result.value()) ownerChanged(client, client, {});
             });
         }
@@ -381,20 +375,18 @@ private:
         method.setArguments(arguments);
         const auto record = handles.value(key);
         const auto generation = delegateGeneration;
-        auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(method), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, call, key, record, generation] {
-            watcher->deleteLater();
+        const auto answered = [this, call, key, record, generation](const QDBusPendingCall& reply) {
             auto it = handles.find(key);
             if (it == handles.end() || it->serial != record.serial) {
                 // A close may have raced backend activation and export.
-                if (!watcher->isError() && it == handles.end() && generation == delegateGeneration) {
+                if (!reply.isError() && it == handles.end() && generation == delegateGeneration) {
                     closeDelegate(record.monitor.isEmpty() ? key : record.monitor, !record.monitor.isEmpty());
                 }
                 return;
             }
-            if (watcher->isError() || generation != delegateGeneration) {
-                if (watcher->isError())
-                    bus.send(call.createErrorReply(watcher->error()));
+            if (reply.isError() || generation != delegateGeneration) {
+                if (reply.isError())
+                    bus.send(call.createErrorReply(reply.error()));
                 else
                     fail(call, QStringLiteral("Generic portal unavailable"));
                 it->pending = {};
@@ -402,10 +394,11 @@ private:
                 return;
             }
             it->pending = {};
-            const auto args = watcher->reply().arguments();
+            const auto args = reply.reply().arguments();
             bus.send(call.createReply(args));
             if (!record.monitor.isEmpty() && (args.size() != 1 || args.first().toUInt() != 0)) release(key);
-        });
+        };
+        vela::dbus::call(bus, method, this, answered);
     }
 
     void sync()
