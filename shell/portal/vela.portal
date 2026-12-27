@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[portal]
+DBusName=org.freedesktop.impl.portal.desktop.vela
+Interfaces=org.freedesktop.impl.portal.Inhibit;
+UseIn=Vela

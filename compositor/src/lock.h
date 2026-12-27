@@ -65,6 +65,9 @@ struct vela_lock {
     int hidden_waiting_count;
     int hidden_waiting_capacity;
     bool hidden;
+    bool sleep_barrier; // no client may unlock until logind recovery
+    bool recovery_message; // only the built-in, non-authenticating locker
+    bool retiring; // deliberate revocation, outside the crash retry budget
     struct wl_list exiting_launchers; // clean unlocks waiting for their clients to finish
     pid_t launcher_pid; // child process group for a pending locker launch
     // The Wayland connection handed to that launch (WAYLAND_SOCKET). While
@@ -93,8 +96,12 @@ struct vela_lock {
     struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
     struct vela_screensaver *screensaver;
     bool dbus_inhibited; // owned by applications, independent of Caffeine
+    bool portal_idle;
+    bool screensaver_ready;
+    int64_t screen_origin_ns;
     struct wl_event_source *idle_timer; // only in the real session
     int screen_off_ms; // 0: never
+    bool screen_policy_received;
     bool lock_on_idle;
     bool locking; // locked for inactivity, outputs to turn off shortly
     bool screens_off;
@@ -122,10 +129,14 @@ void vela_lock_json(struct vela_server *server, struct vela_buffer *json);
 // Hides everything but the lock layer (black until vela-lock shows up) and
 // tells the supervisor.
 void vela_lock_engage(struct vela_lock *lock);
+// Revoke the current locker, including queued unlock requests. A recovery
+// client only explains why the password prompt is temporarily unavailable.
+void vela_lock_sleep_barrier(struct vela_lock *lock, bool active, bool message);
 // Re-evaluates active idle inhibitors + caffeine and updates ext-idle-notify.
 void vela_lock_update_idle_inhibit(struct vela_lock *lock);
 // The user is here: turns the outputs back on and restarts the wait.
 void vela_lock_note_activity(struct vela_lock *lock);
+void vela_lock_screen_timeout(struct vela_lock *lock, int ms, bool restart);
 // First/last D-Bus inhibitor or a SimulateUserActivity request.
 void vela_lock_screensaver_update(struct vela_lock *lock, bool inhibited);
 // Caffeine: no inactivity (no lock, outputs on, apps never told idle).

@@ -17,7 +17,15 @@ import termios
 import time
 import unittest
 
-from updater_fixture import CPU_V2, CPU_V3, install_test_cpu_check, install_test_verifier, set_cpu
+from updater_fixture import (
+    CPU_V2,
+    CPU_V3,
+    awake_released,
+    install_test_cpu_check,
+    install_test_inhibitor,
+    install_test_verifier,
+    set_cpu,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -410,6 +418,7 @@ class UpdateFixture(unittest.TestCase):
             .replace("build_root=/sys/fs/cgroup", f"build_root={self.cgroup_root}"))
         install_test_verifier(self.update_script, bin_dir)
         self.cpuinfo = install_test_cpu_check(self.directory)
+        self.awake = install_test_inhibitor(bin_dir)
         shutil.copyfile(ROOT / "packaging/vela-update-state", bin_dir / "vela-update-state")
         self.state = self.directory / "home/.local/state/vela-update"
         self.calls_file = self.directory / "calls.jsonl"
@@ -1553,6 +1562,32 @@ class UpdateConcurrency(UpdateFixture):
         self.assertFalse(list(self.mirror.parent.glob("build.*")))
         self.env.pop("TEST_PAUSE_BUILD", None)
         self.run_update("--check")
+
+    def test_computer_stays_awake_until_the_updater_ends(self):
+        self.run_update("--check")
+        self.assertFalse(self.awake.exists())
+        # However it ends: even killed, with no trap to run.
+        proc, release = self.start_paused_build()
+        try:
+            self.assertIn("--what=idle", self.awake.read_text())
+            time.sleep(1.5)  # more than one look at the updater
+            self.assertNotIn("released", self.awake.read_text())
+            proc.kill()
+            proc.wait(timeout=8)
+            self.assertTrue(awake_released(self.awake))
+        finally:
+            release.touch()
+            proc.communicate(timeout=8)
+
+    def test_download_and_failed_install_keep_awake_once(self):
+        self.env.update(TEST_CI_RUNS="101", TEST_FAIL_INSTALL="1")
+        self.run_update("--download", status=1)
+        self.assertTrue(awake_released(self.awake))
+
+    def test_update_without_an_inhibitor(self):
+        (self.awake.parent / "systemd-inhibit").write_text("#!/bin/sh\nexit 1\n")
+        self.run_update("--build")
+        self.assertTrue(self.calls("makepkg"))
 
     def test_interrupted_build_cleans_temp_directories_and_keeps_mirror(self):
         proc, release = self.start_paused_build()

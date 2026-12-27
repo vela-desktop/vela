@@ -18,6 +18,7 @@
 #include <stdbool.h>
 
 struct vela_buffer;
+struct vela_keyboard;
 struct vela_output;
 struct vela_server;
 
@@ -34,6 +35,13 @@ void vela_brightness_output_removed(struct vela_output *output);
 // The `brightness` answer, and what `watch brightness` receives:
 // {"outputs":[...]}, one entry per output that has a helper (§7.2).
 void vela_brightness_json(struct vela_server *server, struct vela_buffer *json);
+
+// A relative change requested by the keyboard. Repeat only on this press's
+// original output instance. A release stops repeats but keeps the tap.
+void vela_brightness_press(struct vela_keyboard *keyboard, int direction);
+bool vela_brightness_repeat(struct vela_keyboard *keyboard);
+void vela_brightness_keyboard_removed(struct vela_keyboard *keyboard);
+void vela_brightness_cancel_keys(struct vela_server *server);
 
 // From the command socket. False when the output has no brightness to set
 // now, or the value is not 0 to 1.

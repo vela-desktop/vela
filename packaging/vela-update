@@ -1190,11 +1190,23 @@ showRecipe() {
 
 showRecipe
 
+# The screen may turn off, but the computer doesn't suspend by itself until
+# this script is over, however it ends. Called again it does nothing.
+awake=0
+keepAwake() {
+    [ "$awake" = 0 ] || return 0
+    awake=1
+    # 9, the update lock, must not outlive the script.
+    systemd-inhibit --what=idle --who=Vela --why="Updating Vela" \
+        tail -f /dev/null --pid=$$ </dev/null >/dev/null 2>&1 3>&- 9>&- &
+}
+
 # Prefer a public release if its checksum AND signed build provenance verify.
 # Failed verification must never install or cache an untrusted package.
 if [ -n "$release_package" ]; then
     DOWNLOAD=$(mktemp -d "$CACHE/download.XXXXXXXX")
     printf '%s  %s\n' "$release_digest" "$release_package" > "$DOWNLOAD/SHA256SUMS"
+    keepAwake
     phase downloading
     echo ":: Downloading public alpha package for $latestFull"
     if curl -fsSL --retry 2 --connect-timeout 5 --max-time 180 \
@@ -1231,6 +1243,7 @@ if [ -n "$ciRun" ]; then
     b | B | build) ciRun="" ;;
     esac
 fi
+keepAwake
 if [ -n "$ciRun" ]; then
     DOWNLOAD=$(mktemp -d "$CACHE/download.XXXXXXXX")
     phase downloading

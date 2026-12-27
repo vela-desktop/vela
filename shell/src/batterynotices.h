@@ -29,6 +29,7 @@ public:
     // Starts following UPower; configure() first, so the first readings
     // already follow the user's settings.
     void start();
+    UPowerBatteries* monitor() const { return m_batteries; }
     void configure(const BatteryAlerts::Settings& settings);
 
     // The notification shown for a device's id, 0 if none (the tests').

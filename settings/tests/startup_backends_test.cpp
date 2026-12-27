@@ -175,6 +175,29 @@ private slots:
         QCOMPARE(first(), QStringLiteral("Network"));
     }
 
+    // A page is found under the name the window gives it.
+    void searchNamesAPageAsItsWindow()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../qml/SettingsSearch.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const QVariantMap entry { { QStringLiteral("text"), QStringLiteral("Power") },
+            { QStringLiteral("keys"), QStringLiteral("sleep") }, { QStringLiteral("page"), QStringLiteral("power") },
+            { QStringLiteral("reveal"), QString() } };
+        const auto titled = [](const char* title) {
+            return QVariantMap { { QStringLiteral("power"),
+                QVariantMap { { QStringLiteral("title"), QLatin1String(title) } } } };
+        };
+        const QVariantMap catalog { { QStringLiteral("entries"), QVariantList { entry } },
+            { QStringLiteral("pages"), titled("Power") } };
+        std::unique_ptr<QObject> search(component.createWithInitialProperties(
+            { { QStringLiteral("catalog"), catalog }, { QStringLiteral("pages"), titled("Power & battery") },
+                { QStringLiteral("query"), QStringLiteral("battery") } }));
+        QVERIFY2(search, qPrintable(component.errorString()));
+        QCOMPARE(search->property("results").value<QJSValue>().property(0).property(QStringLiteral("text")).toString(),
+            QStringLiteral("Power & battery"));
+    }
+
     void aboutIsAsyncAndDefersGraphicsUntilDetails()
     {
         Peer peer(QStringLiteral("hostnamed-peer"), hostnamed, hostnamedPath,

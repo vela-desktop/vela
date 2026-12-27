@@ -7,6 +7,7 @@
 
 #include "appmodel.h"
 #include "foldermodel.h"
+#include "keepawake.h"
 #include "links.h"
 #include "peek.h"
 #include "systemactions.h"
@@ -66,6 +67,12 @@
 #include <utility>
 
 namespace {
+
+// For KeepAwake, seen by every user of the computer.
+QString awakeReason()
+{
+    return QCoreApplication::translate("Files", "Working on files");
+}
 
 QString trashDir()
 {
@@ -1488,6 +1495,7 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
     };
     auto& pool = transfer.recordUndo ? m_transferPool : m_restorePool;
     pool.start([self, job, transfer, policy, post] {
+        const KeepAwake awake(awakeReason());
         // Count every directory and symlink as one unit, and files by bytes.
         // This exactly matches copyOne(), including empty nested directories.
         // A same-device move may fall back to copying if rename fails.
@@ -2483,6 +2491,7 @@ void FileOps::trash(const QStringList& paths)
     auto result = std::make_shared<UndoStep>();
     m_pendingTrash.append(result);
     m_metadataPool.start([self, job, paths, post, result] {
+        const KeepAwake awake(awakeReason());
         UndoStep& step = *result;
         step.label = QCoreApplication::translate("Files", "Delete");
         const qint64 total = paths.size();
@@ -2644,6 +2653,7 @@ void FileOps::restoreFromTrash(const QStringList& paths)
     QPointer<FileOps> self(this);
     ++m_pendingCommands;
     m_metadataPool.start([self, paths, trashBase] {
+        const KeepAwake awake(awakeReason());
         QList<Transfer> crossDevice;
         QStringList failures;
         for (const QString& path : paths) {
@@ -2798,6 +2808,7 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
     };
     m_transferPool.start(
         [self, job, arguments, workingDirectory, output, current, undoLabel, failure, post, extracting] {
+            const KeepAwake awake(awakeReason());
             post(0, 0, current, false, QString());
             QString published = output;
             QStringList args = arguments;
@@ -2920,6 +2931,7 @@ void FileOps::applyUndo(std::shared_ptr<const UndoStep> result)
     QPointer<FileOps> self(this);
     ++m_pendingCommands;
     m_metadataPool.start([self, result] {
+        const KeepAwake awake(awakeReason());
         const UndoStep& step = *result;
         QList<Transfer> crossDevice;
         int failedCount = 0;

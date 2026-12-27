@@ -15,6 +15,8 @@
 enum vela_action {
     VELA_ACTION_SWITCH_VT, // Ctrl+Alt+F1…F12: arg is unused, the VT is the key's
     VELA_ACTION_SHELL, // a line for the shell (arg)
+    VELA_ACTION_BRIGHTNESS_UP,
+    VELA_ACTION_BRIGHTNESS_DOWN,
     VELA_ACTION_LOCK,
     VELA_ACTION_QUIT,
     VELA_ACTION_TERMINAL,
@@ -72,7 +74,7 @@ struct vela_binding {
     uint16_t when;
     enum vela_action action;
     const char *arg;
-    bool repeats; // repeats while held (the volume keys)
+    bool repeats; // repeats while held (volume and brightness)
 };
 
 struct vela_modes {

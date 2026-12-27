@@ -23,6 +23,9 @@ Fill {
     property string description
     property bool clickable: false
     property bool chevron: false
+    // Where cutting the text would hide a choice, a page allows more lines.
+    property int titleLines: 1
+    property int descriptionLines: 3
     property bool first: true // rounded corners at the top
     property bool last: true // and at the bottom (in groups only the first and the last)
     property alias trailing: trailingRow.data
@@ -133,6 +136,8 @@ Fill {
                 textFormat: Text.PlainText
                 color: Theme.text
                 font.pixelSize: Theme.fontBody
+                wrapMode: card.titleLines > 1 ? Text.Wrap : Text.NoWrap
+                maximumLineCount: card.titleLines
                 elide: Text.ElideRight
             }
             Text {
@@ -143,7 +148,7 @@ Fill {
                 color: Theme.textSecondary
                 font.pixelSize: Theme.fontCaption
                 wrapMode: Text.Wrap
-                maximumLineCount: 3
+                maximumLineCount: card.descriptionLines
                 elide: Text.ElideRight
             }
         }
