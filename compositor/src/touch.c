@@ -199,6 +199,7 @@ static void op_pointer_button(
     interaction->touch = source == VELA_POINTER_SOURCE_FINGER;
     if (interaction->touch && touch->core.pointer_sequence) {
         const struct vela_touch_settings *settings = &touch->core.pointer_sequence->settings;
+        interaction->touch_seat_id = touch->core.pointer_sequence->first_seat_id;
         interaction->touch_double_tap_ms = settings->double_tap_ms;
         interaction->touch_tolerance = settings->tolerance;
     }

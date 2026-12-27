@@ -336,7 +336,9 @@ around it.
   as with the mouse. The drag starts past the touch tolerance (§5.10), larger
   than the mouse's threshold.
 - **Double tap** on the title: maximize or restore, with its own time and a
-  larger distance tolerance than double click (§5.10).
+  larger distance tolerance than double click (§5.10). On the window icon
+  it closes the window. Both taps must be consecutive, so dismissing the
+  window menu with a tap elsewhere breaks the pair.
 - **Press and hold** on the title or the icon: the window menu.
 - **Press and hold on Maximize:** the snap layouts, which the mouse gets by
   hovering.
@@ -515,8 +517,9 @@ release so it cannot also choose an item.
   Center, clipboard history, Settings and Files. In Files, tap to select,
   use Ctrl or Shift to extend a selection, and double tap to open. Tapping
   during a flick stops it. Two taps must be consecutive and on the same
-  item, also on the desktop. Activating an app breaks a pair of taps on a
-  desktop icon, even on a seat without keyboard focus events.
+  item, also on the desktop. Vela numbers contacts across the seat so a
+  tap on the taskbar breaks a pair even if Files keeps focus. Activating
+  an app also breaks a pair on a desktop icon.
   Dragging with a finger scrolls the lists in Files and Start. Use a
   mouse to drag files out or pin apps by dragging.
 - **Snap layouts.** Hold the title bar's maximize button, then tap a zone.

@@ -429,12 +429,16 @@ static bool second_click(
     uint32_t last_time = icon ? interaction->last_icon_click.time_msec : interaction->last_title_click.time_msec;
     double last_x = icon ? interaction->last_icon_click.x : interaction->last_title_click.x;
     double last_y = icon ? interaction->last_icon_click.y : interaction->last_title_click.y;
-    bool was_touch = icon ? interaction->last_icon_click.touch : interaction->last_title_click.touch;
-    if (last != view || was_touch != interaction->touch) {
+    int32_t last_id = icon ? interaction->last_icon_click.seat_id : interaction->last_title_click.seat_id;
+    if (last != view) {
         return false;
     }
     if (!interaction->touch) {
-        return time_msec - last_time < DOUBLE_CLICK_MS;
+        return last_id < 0 && time_msec - last_time < DOUBLE_CLICK_MS;
+    }
+    // A tap elsewhere (including in a native client) breaks the pair.
+    if (last_id < 0 || interaction->touch_seat_id != (last_id == INT32_MAX ? 0 : last_id + 1)) {
+        return false;
     }
     struct vela_touch_settings settings;
     vela_touch_settings_default(&settings);
@@ -464,7 +468,7 @@ static void decoration_press(struct vela_server *server, struct vela_view *view,
         bool double_click = second_click(interaction, view, time_msec, cursor->x, cursor->y, true);
         interaction->last_icon_click.view = view;
         interaction->last_icon_click.time_msec = time_msec;
-        interaction->last_icon_click.touch = interaction->touch;
+        interaction->last_icon_click.seat_id = interaction->touch ? interaction->touch_seat_id : -1;
         interaction->last_icon_click.x = cursor->x;
         interaction->last_icon_click.y = cursor->y;
         if (double_click) {
@@ -482,7 +486,7 @@ static void decoration_press(struct vela_server *server, struct vela_view *view,
         bool double_click = second_click(interaction, view, time_msec, cursor->x, cursor->y, false);
         interaction->last_title_click.view = view;
         interaction->last_title_click.time_msec = time_msec;
-        interaction->last_title_click.touch = interaction->touch;
+        interaction->last_title_click.seat_id = interaction->touch ? interaction->touch_seat_id : -1;
         interaction->last_title_click.x = cursor->x;
         interaction->last_title_click.y = cursor->y;
         if (double_click) {

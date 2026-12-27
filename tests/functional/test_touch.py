@@ -1220,6 +1220,18 @@ class Touch(TouchSession):
         self.shell.barrier()
         self.assertEqual(len(self.shell.received("snap-layouts ")), 1)
 
+    def test_native_tap_breaks_a_title_double_tap(self):
+        window, log = self.pattern("--decorated", "--log-touch")
+        add_screen(self.vela, log)
+        x, y, _, _ = self.vela.wait_still(window)
+        self.tap("screen", x + 100, y + 16)
+        self.tap("screen", x + 100, y + 100)
+        self.wait_log(log, lambda t: "touch-up" in t, "a tap in the window")
+        self.tap("screen", x + 100, y + 16)
+        self.assertFalse(self.vela.state().window(window)["maximized"])
+        self.tap("screen", x + 100, y + 16)
+        self.vela.wait_for(lambda s: s.window(window)["maximized"], what="the consecutive pair maximized the window")
+
     def test_mouse_and_touch_do_not_make_a_double_click(self):
         window = self.vela.open_window(400, 300, decorated=True)
         self.vela.touch("add", "screen")

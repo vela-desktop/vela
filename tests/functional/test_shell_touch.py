@@ -5,9 +5,12 @@
 
 import os
 import time
+import unittest
 
 from harness import TIME_SCALE, tool
+import test_decorations
 import test_shell
+from test_apps import FILES
 from test_touch import BUTTON, add_screen, device_point
 
 
@@ -116,6 +119,31 @@ class TouchShell(test_shell.RealShell):
         self.assertFalse(os.path.exists(marker))
         self.vela.touch("screen", "up", 0)
         self.vela.wait_for(lambda _: os.path.exists(marker), read_state=False, what="desktop shortcut opened")
+        self.check_desktop()
+
+    @unittest.skipUnless(os.path.exists(FILES), "vela-files not built")
+    def test_taskbar_tap_breaks_a_double_tap_in_files(self):
+        self.config("touch-double-tap-time=1500")
+        self.vela.touch("add", "screen")
+        folder = os.path.join(self.vela.client_env["HOME"], "TestFiles")
+        os.makedirs(os.path.join(folder, "NextFolder"))
+        env = dict(self.vela.client_env, QT_QPA_PLATFORM="wayland", LC_ALL="C.UTF-8")
+        with self.input_session() as send:
+            window = self.vela.open_focused(command=[FILES, folder], env=env, timeout=15)
+            x, y, _, _ = self.vela.wait_still(window)
+            send("move", 20, 20, "sleep", 300)
+            row = (x + 295, y + 216)
+            self.touch_at(*row)
+            self.touch_at(460, 1052)  # Empty taskbar space leaves the keyboard in Files.
+            self.touch_at(*row)
+            time.sleep(0.3)
+            state = self.vela.state()
+            self.assertEqual(state["focused"], window)
+            self.assertTrue(state.window(window)["title"].startswith("TestFiles"), state.window(window)["title"])
+            # The last tap starts a new pair.
+            self.touch_at(*row)
+            self.vela.wait_for(lambda s: s.window(window)["title"].startswith("NextFolder"),
+                               what="folder opened by consecutive taps")
         self.check_desktop()
 
     def test_drag_a_resized_desktop_icon_and_cancel(self):
@@ -235,6 +263,23 @@ class TouchShell(test_shell.RealShell):
         self.panel_on("vela-start-menu", "HEADLESS-1")
         self.vela.input("key", "Escape")
         self.vela.wait_for(lambda s: not self.mapped(s, "vela-start-menu"), what="Start closed by Escape")
+        self.check_desktop()
+
+    def test_dismissing_the_window_menu_breaks_an_icon_double_tap(self):
+        self.config("touch-double-tap-time=1500")
+        test_decorations.IconCache.write_icon(self.vela, test_decorations.IconCache.MAGENTA)
+        window = self.vela.open_focused(800, 440, app_id="vela.test.held", decorated=True)
+        x, y, _, _ = self.vela.wait_still(window)
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        menu = "vela-context-menu"
+        self.touch_at(x + 20, y + 16)
+        self.vela.wait_for(lambda s: self.mapped(s, menu), what="the window menu")
+        self.touch_at(x + 655, y + 300)
+        self.vela.wait_for(lambda s: not self.mapped(s, menu), what="menu dismissed by an outside tap")
+        self.touch_at(x + 20, y + 16)
+        self.vela.wait_for(lambda s: self.mapped(s, menu), what="the menu reopened instead of closing the window")
+        self.assertTrue(self.vela.state().has(window))
         self.check_desktop()
 
     def check_panel(self, name, key, x, y):

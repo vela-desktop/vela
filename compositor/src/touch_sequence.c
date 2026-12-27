@@ -35,7 +35,7 @@ static struct vela_touch_finger *finger_add(
     for (int i = 0; i < VELA_TOUCH_FINGERS; ++i) {
         struct vela_touch_finger *finger = &sequence->fingers[i];
         if (!finger->down) {
-            // The desktop uses consecutive seat ids to detect a tap in
+            // Double taps use consecutive seat ids to detect a tap in
             // another client. Skip only ids that are still down: after
             // wrapping, a long-held one may have an old id. Few fingers are
             // down, so few are skipped.
@@ -397,6 +397,7 @@ static void start_sequence(struct vela_touch_core *core, struct vela_touch_seque
     sequence->pair = false;
     sequence->pointer_refused = false;
     sequence->first_id = finger->id;
+    sequence->first_seat_id = finger->seat_id;
     sequence->press.state = VELA_TOUCH_PRESS_CANCELLED;
     const bool locked = core->ops.locked(core->ops.data);
     enum vela_touch_edge edge =

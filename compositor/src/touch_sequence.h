@@ -49,6 +49,7 @@ struct vela_touch_sequence {
     struct vela_touch_settings settings; // as when the sequence started
     bool pointer_refused; // the pointer was another device's: the sequence reaches nobody
     int32_t first_id; // the finger driving the emulated pointer
+    int32_t first_seat_id; // its place among contacts across all devices
     bool first_down;
     struct vela_touch_press press;
     bool pair; // two fingers before the button went down (§5.6)

@@ -58,12 +58,13 @@ struct vela_interaction {
         struct vela_view *view;
         uint32_t time_msec;
         double x, y; // where, for a double tap (docs/touch.md §5.5)
-        bool touch;
+        int32_t seat_id; // -1 for mouse or pen
     } last_title_click, last_icon_click;
     // The press or release being handled comes from a finger (touch.c): the
     // wider resize band, and double taps with their own time and distance
     // (docs/touch.md §5.5).
     bool touch;
+    int32_t touch_seat_id;
     uint32_t touch_double_tap_ms;
     double touch_tolerance;
     // The title pressed: the drag starts only if the mouse really moves.

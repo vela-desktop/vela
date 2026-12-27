@@ -700,19 +700,7 @@ Window {
 
                 MouseArea {
                     id: iconMouse
-                    TouchPress {
-                        id: iconTouch
-                        // Vela assigns consecutive contact ids across the seat.
-                        // Even if Qt delivers both releases after another app's
-                        // activation, a tap in that app leaves a gap.
-                        property int nextContact: -1
-                        function opensIcon() {
-                            if (contactId !== nextContact)
-                                previousTap = null
-                            nextContact = (contactId + 1) & 0x7fffffff
-                            return doubleTap(icon.path, Tasks.activationCount())
-                        }
-                    }
+                    TouchPress { id: iconTouch }
                     anchors.fill: parent
                     enabled: !icon.renaming
                     hoverEnabled: true
@@ -738,9 +726,8 @@ Window {
                         }
                         if (!contains(Qt.point(mouse.x, mouse.y)))
                             return
-                        // Without a keyboard, entering another app sends
-                        // no keyboard leave to the wallpaper.
-                        if (iconTouch.touching && iconTouch.opensIcon()) {
+                        // The wallpaper may never have had keyboard focus.
+                        if (iconTouch.touching && iconTouch.doubleTap(icon.path, Tasks.activationCount())) {
                             openIcon()
                         } else if (iconTouch.held()) {
                             menu(mouse)

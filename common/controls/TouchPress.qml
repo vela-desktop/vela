@@ -37,10 +37,15 @@ Item {
         else
             click()
     }
+    // Vela numbers contacts across the seat. A tap on the taskbar can
+    // leave Files focused but still creates a gap. Qt's synthetic input
+    // reuses ids, and other compositors need not assign them in order.
+    function follows(id) {
+        return contactId === id || contactId === ((id + 1) & 0x7fffffff) || !Effects.hasVelaSurfaceDiscovery()
+    }
     // Files and desktop icons open on the second release. A mouse double
     // click would open on the second press, before it could become a hold.
-    // The desktop also supplies a window activation count for seats
-    // without keyboard focus events.
+    // The desktop also tracks app activations while it lacks focus.
     function doubleTap(key, context) {
         const last = previousTap
         previousTap = null
@@ -48,10 +53,12 @@ Item {
             return false
         // A press anywhere else, even in the gap between icons, breaks a pair.
         if (last && last.key === key && last.context === context && ((sequence - last.sequence) >>> 0) === 1
+                && follows(last.contactId)
                 && ((began - last.time) >>> 0) <= Style.touchDoubleTapTime
                 && Math.hypot(origin.x - last.x, origin.y - last.y) <= 2 * tolerance)
             return true
-        previousTap = { key: key, context: context, sequence: sequence, time: began, x: origin.x, y: origin.y }
+        previousTap = { key: key, context: context, sequence: sequence, contactId: contactId,
+                        time: began, x: origin.x, y: origin.y }
         return false
     }
     function clear() {
