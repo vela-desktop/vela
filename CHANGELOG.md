@@ -53,6 +53,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
   doesn't come back within about two seconds of having a monitor for it, the
   windows get the keyboard again.
 
+- Quickly hiding and reopening a dialog while its last frame is still
+  rendering no longer disconnects the app or closes the desktop session
+  when Vela is waiting for that frame.
+
 - Opening and closing menus repeatedly uses less memory. Vela now
   releases the shader for each shadow strip when it removes the menu.
 

@@ -885,6 +885,34 @@ the surface keeps its previous, ready state, which is what every frame draws
   for reading, one per distinct plane fd), polled in the event loop;
 - shm buffers are always ready.
 
+**Reopening a window while the GPU is busy.** Qt can destroy an
+`xdg_surface`, commit a null buffer and request a new role on the same
+`wl_surface` in one flush. If a previous frame is waiting for the GPU,
+the detach would sit behind it. wlroots can then reject the new role
+because it sees the previous buffer, or apply the previous frame to the
+new role and fail an assertion when the detach arrives.
+
+Since 0.3 [Vela](../compositor/src/scene/ready.c) remembers the XDG
+role while its resource exists. Once that resource is gone and the
+surface is unmapped, an explicit detach releases Vela's waits in
+commit order. The old frames have no view to sample them. This avoids
+waiting for the GPU on the UI thread or destroying a swapchain on every
+hide. It leaves live roles, layer surfaces and the children's own waits
+alone. If another owner has a lock, for instance while wlroots waits
+for submission of a timeline point, Vela preserves the queue. An
+immediate reopen can still fail in that case. The separate
+[Mesa Venus workaround](vulkan-device-loss.md#reopening-a-window-on-mesa-venus)
+covers a client committing a buffer *after* detaching it.
+
+The [CPU test](../compositor/tests/ready_test.c) checks overlapping
+locks and frames queued behind an earlier commit. The
+[GPU test](../tests/functional/test_ready.py) reuses the surface,
+checks that the previous fence is still pending when the new role
+receives its configure and waits for more frames. On a Radeon RX 9070 XT
+with RADV 26.3.3 and wlroots 0.20.3, both explicit and implicit sync
+reproduced the disconnect on v0.2.1 and main at `649c6258`.
+Both passed in six consecutive pairs with the fix.
+
 **Shared-memory buffers: a budget for their copies (allocation policy,
 step 7).** A shm buffer is copied into an image of ours through
 host-visible staging, in pieces of whole rows of at most 8 MiB; all upload
