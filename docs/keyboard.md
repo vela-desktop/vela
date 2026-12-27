@@ -336,9 +336,8 @@ the drawing and try field of §5.4 use them too.
   and system defaults, with a US fallback. Losing the map also clears Caps
   Lock and cancels any unfinished tap or Compose sequence. A replacement
   map starts with its own Caps Lock state. The arrow submits like Enter.
-- With a compositor that delivers `wl_touch`, tapping the clock or field
-  opens the panel automatically. A physical key hides an automatically
-  opened panel. This depends on [touch support](roadmap.md) in Vela.
+- [Tapping the clock or field](touch.md#59-the-lock-screen) opens the panel
+  automatically. A physical key hides an automatically opened panel.
   Pointer clicks work independently of touch support.
 
 ## 7. Num Lock at startup

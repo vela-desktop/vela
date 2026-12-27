@@ -271,6 +271,33 @@ private slots:
         }
     }
 
+    void touchPagesFollowTheSeatDuringSearch()
+    {
+        AppModel apps;
+        SearchResults results(&apps);
+        QAbstractItemModelTester tester(&results, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QString opened;
+        results.setSettingsOpener([&opened](const QString& page) {
+            opened = page;
+            return true;
+        });
+        results.setQuery(QStringLiteral("touchscreen"));
+        QCOMPARE(results.rowCount(), 0);
+        results.setHasTouchscreen(true);
+        QVERIFY(titles(results).contains(QStringLiteral("Touch")));
+        QCOMPARE(results.index(0).data(SearchResults::TitleRole).toString(), QStringLiteral("Touchscreen"));
+        QVERIFY(results.activate(0));
+        QCOMPARE(opened, QStringLiteral("touchscreen"));
+        results.setQuery(QStringLiteral("tolerance"));
+        QCOMPARE(titles(results), (QStringList { "Touch" }));
+        QVERIFY(results.activate(0));
+        QCOMPARE(opened, QStringLiteral("touch"));
+        results.setHasTouchscreen(false);
+        QCOMPARE(results.rowCount(), 0);
+        results.setQuery(QStringLiteral("touchpad"));
+        QVERIFY(titles(results).contains(QStringLiteral("Touchpad")));
+    }
+
     // Open windows (§4.5): by the app's name and a word of the title,
     // after the apps, at most five; activating brings the window forward.
     void windows()

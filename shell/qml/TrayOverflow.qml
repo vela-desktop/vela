@@ -140,6 +140,7 @@ Window {
                         model: root.entries
                         delegate: TrayIcon {
                             id: icon
+                            inFlickable: viewport.interactive
                             required property int index
                             required property var modelData
                             objectName: "trayOverflowIcon-" + index

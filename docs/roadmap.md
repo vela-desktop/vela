@@ -60,11 +60,11 @@ keyboard.
 - **Wayland text input and IMEs:** text-input-v3, input-method-v2,
   focus and preedit/commit correctness, real fcitx5/IBus interoperability.
   Reconcile the input-method stages with the OSK design.
-- **Touch, pressure-sensitive pen and tablet mode:**
-  [design #94](https://github.com/vela-desktop/vela/pull/94), stages
-  T0–T5 (native wl_touch, pointer compatibility including X11, gestures,
-  decorations and hover-free UI), P1–P2 (tablet-v2 pressure, tilt, eraser,
-  buttons and curves) and M1 (tablet mode and sensor rotation).
+- **Touch, pressure-sensitive pen and tablet mode.**
+  [Steps 1 and 2](touch.md#11-steps) cover native `wl_touch`, pointer
+  compatibility including X11, pen buttons, gestures, decorations and
+  controls that work without hover. Step 3 covers pen pressure, tilt,
+  tablet mode and sensor rotation.
   Mapping multiple external touchscreens to outputs remains explicitly
   outside the initial design unless separately scoped.
 - **Native on-screen keyboard:**
@@ -72,8 +72,8 @@ keyboard.
   with hardware layouts, manual and touch-triggered invocation,
   docked/floating and specialized layouts, variants/emoji/clipboard,
   secure input and touch-only lock/polkit access. The [lock screen](keyboard.md)
-  has its own local panel in 0.3. Pointer input works today. Native taps
-  need the compositor's touch support from #94.
+  has its own local panel in 0.3. It accepts both pointer clicks and
+  [native taps](touch.md#59-the-lock-screen).
 - **Keyboard, second pass** (deferred from the 0.2
   [keyboard design](keyboard.md#14-not-in-scope)): an editor for Vela's own
   shortcuts; a taskbar layout indicator and on-screen layout switcher; a
@@ -176,7 +176,7 @@ own design, cost/maintenance analysis and definition of done.
 | **Always-on-top** | in PR | [#108](https://github.com/vela-desktop/vela/pull/108) | draft; review and test | unassigned (deferred from 0.2) |
 | **Desktop preferences** | [#236](https://github.com/vela-desktop/vela/issues/236) | [#235](https://github.com/vela-desktop/vela/pull/235) | open fix PR | 0.2.x / 0.3 candidate |
 | **Text input and IME** | reconcile with OSK | — | not implemented | 0.3 proposed |
-| **Touch, pen and tablet mode** | [#94](https://github.com/vela-desktop/vela/pull/94) | #94 (design) | design open, code pending | 0.3 proposed |
+| **Touch, pen and tablet mode** | [Touch and pen](touch.md) | [#94](https://github.com/vela-desktop/vela/pull/94) | steps 1 and 2 in draft, step 3 planned | 0.3 proposed |
 | **On-screen keyboard** | [#95](https://github.com/vela-desktop/vela/pull/95) | #95 (design) | design open, code pending | 0.3 proposed |
 | **Experimental HDR** (renderer S7) | [renderer §11](renderer.md#11-stages) | — | not implemented | 0.3 candidate |
 | **Benchmark suite** | in PR | [#109](https://github.com/vela-desktop/vela/pull/109) | P0–P2 merged ([#353](https://github.com/vela-desktop/vela/pull/353), [#355](https://github.com/vela-desktop/vela/pull/355), [#358](https://github.com/vela-desktop/vela/pull/358)); further stages ongoing | 0.3 / unassigned |

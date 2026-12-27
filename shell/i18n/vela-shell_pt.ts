@@ -1865,6 +1865,30 @@
         <source>lock screen background picture wallpaper media controls playback music</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Touchscreen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Touch</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>touch screen pen display monitor input</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Touchscreen gestures</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>swipe edges fullscreen three fingers four fingers</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>touchscreen press and hold double tap time tolerance indicator</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>Shell</name>

@@ -13,9 +13,11 @@
 
 #include "accessibleprobe.h"
 #include "controls.h"
+#include "language.h"
 #include "quicktest.h"
 
 #include <QAccessible>
+#include <QFile>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -48,6 +50,20 @@ public:
 class Setup : public QObject {
     Q_OBJECT
 
+    Appearance* style = nullptr;
+
+public:
+    Q_INVOKABLE bool setTouchTolerance(int pixels)
+    {
+        QFile conf(vela::language::configPath());
+        const auto line = "touch-tolerance=" + QByteArray::number(pixels) + '\n';
+        if (!conf.open(QIODevice::Append) || conf.write(line) != line.size() || !conf.flush()) {
+            return false;
+        }
+        style->watchAndReload();
+        return style->touchTolerance() == pixels;
+    }
+
 public slots:
     void qmlEngineAvailable(QQmlEngine* engine)
     {
@@ -55,7 +71,8 @@ public slots:
         // reader is there.
         QAccessible::setActive(true);
         vela::test::AccessibleProbe::install();
-        vela::controls::install(*engine, Appearance::Mode::Apps);
+        style = vela::controls::install(*engine, Appearance::Mode::Apps);
+        engine->rootContext()->setContextProperty(QStringLiteral("SettingsFile"), this);
         qmlRegisterSingletonType(QUrl::fromLocalFile(QStringLiteral(FAKE_BLUETOOTH)), "Vela.Bluetooth", 1, 0, "Bluetooth");
         // The shell's styles as the singleton they are in the shell: the
         // tests import its QML as a directory, where Styles.qml is a plain

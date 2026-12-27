@@ -136,7 +136,8 @@ changes as the desktop evolves. For the complete key reference see
   the lid opens.
 - **Sound** (outputs, inputs, per-app levels, device profiles, codecs and sample
   rates), **Notifications, Clipboard**, **mouse and touchpad** (tap to click, scroll
-  direction, three- and four-finger gestures), and Network.
+  direction, three- and four-finger gestures), **touchscreen** (display, gestures
+  and tap preferences) and Network.
 - **Power**: energy saver, balanced and performance modes where
   `power-profiles-daemon` offers them, when the screen turns off and whether it locks,
   and the low battery level.
@@ -190,6 +191,11 @@ changes as the desktop evolves. For the complete key reference see
   keys.
 - Familiar touchpad defaults and gestures: three or four fingers up for Task View,
   down for the desktop, sideways to switch apps or desktops.
+- [Touchscreens](touch.md) work with Wayland and X11 apps. Swipe in from the
+  right for Notification Center, from the left for Task View or from the
+  bottom for Start. Hold a taskbar button or file for its menu. Settings lets
+  you change the gestures, tap timing, movement tolerance and touch indicator.
+  A pen works as a pointer.
 
 ## A session you can rely on
 - **Crash recovery.** A tiny supervisor holds the Wayland socket. If the compositor

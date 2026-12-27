@@ -28,6 +28,11 @@
 
 bool vela_shell_send(struct vela_server *server, const char *line)
 {
+    return vela_shell_send_to(server, NULL, line);
+}
+
+bool vela_shell_send_to(struct vela_server *server, const struct vela_output *output, const char *line)
+{
     const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
     if (!runtime_dir || !server->socket_name[0]) {
         return false;
@@ -45,7 +50,9 @@ bool vela_shell_send(struct vela_server *server, const char *line)
     if (connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0) {
         // One newline-terminated frame: even if stream reads split or interleave,
         // the shell cannot dispatch the command with another frame's output.
-        struct vela_output *output = vela_active_output(server);
+        if (!output) {
+            output = vela_active_output(server);
+        }
         const char *name = output ? output->wlr->name : "";
         // "active-output <name>\t<line>\n"
         static const char prefix[] = "active-output ";

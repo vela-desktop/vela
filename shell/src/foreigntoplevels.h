@@ -38,6 +38,7 @@ public:
     bool fullscreen = false;
     ForeignToplevel* parentWindow = nullptr; // such as a dialog
     quint64 lastActivated = 0; // to know which of an app's windows is the most recent
+    static quint64 activationCount();
     bool ready = false; // received the first "done"
 
     // Virtual for the tests, which record them.
