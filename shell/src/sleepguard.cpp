@@ -53,6 +53,12 @@ SleepGuard::SleepGuard(
         }
     });
     connect(&m_connection, &CompositorConnection::line, this, &SleepGuard::readState);
+    // Not at each line: an unlock can already follow the one that says hidden.
+    connect(&m_connection, &CompositorConnection::caughtUp, this, [this] {
+        if (m_hidden && m_sleeping) {
+            releaseDelay(true);
+        }
+    });
     connect(&m_connection, &CompositorConnection::disconnected, this, [this] {
         m_hidden = false; // nothing it said holds any more
         setUnlocked(false);
@@ -270,9 +276,6 @@ void SleepGuard::readState(const QByteArray& line)
     m_hidden = state.value(QStringLiteral("hidden")).toBool();
     const QJsonValue locked = state.value(QStringLiteral("locked"));
     setUnlocked(locked.isBool() && !locked.toBool());
-    if (m_hidden && m_sleeping) {
-        releaseDelay(true);
-    }
 }
 
 void SleepGuard::setUnlocked(bool unlocked)

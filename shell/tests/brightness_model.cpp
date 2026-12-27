@@ -310,6 +310,19 @@ private slots:
         QTRY_VERIFY(received.contains("brightness-live off\n"));
     }
 
+    void startsBeforeTheCompositor()
+    {
+        server.close();
+        QLocalServer::removeServer(path);
+        Brightness model(nullptr, path);
+        QTest::qWait(100);
+        QVERIFY(!model.connected());
+        listen();
+        accept();
+        push({ State {} });
+        QTRY_COMPARE(model.outputs().size(), 1);
+    }
+
     void probe()
     {
         Brightness model(nullptr, path);

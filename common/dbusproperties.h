@@ -10,8 +10,9 @@
 //
 // The callback runs in the receiver's thread, unless the receiver is gone,
 // always later than the call, with nothing if the service refused, didn't
-// answer or isn't there, or without a bus. Replies can arrive after the service restarted or
-// after a later call's: a caller that cares compares a generation of its own.
+// answer or isn't there, or without a bus. Replies can arrive after the
+// service restarted or after a later call's: a caller that cares compares a
+// generation of its own.
 
 #include <QDBusConnection>
 #include <QDBusError>

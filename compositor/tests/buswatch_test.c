@@ -8,6 +8,7 @@
 
 #undef NDEBUG
 #include <assert.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -54,10 +55,10 @@ static int swallowed(sd_bus_message *message, void *data, sd_bus_error *error)
 static int replied(sd_bus_message *message, void *data, sd_bus_error *error)
 {
     struct peer *peer = data;
-    if (sd_bus_message_is_method_error(message, NULL)) {
-        ++peer->timeouts;
-    } else {
+    if (!sd_bus_message_is_method_error(message, NULL)) {
         ++peer->replies;
+    } else if (sd_bus_message_get_errno(message) == ETIMEDOUT) {
+        ++peer->timeouts;
     }
     return 0;
 }

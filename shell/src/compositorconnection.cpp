@@ -8,6 +8,7 @@
 namespace {
 
 constexpr int retryMs = 1000;
+constexpr int deadlineMs = 3000;
 // More than any state the compositor writes, and than the commands it can
 // leave unread while it works.
 constexpr qsizetype maxLine = 1024 * 1024;
@@ -22,7 +23,13 @@ CompositorConnection::CompositorConnection(Lines lines, QObject* parent)
     m_retry.setSingleShot(true);
     m_retry.setInterval(retryMs);
     connect(&m_retry, &QTimer::timeout, this, &CompositorConnection::attempt);
+    // The other side can be too stuck to take connections. Qt gives up on
+    // those after 30 seconds, without a signal.
+    m_deadline.setSingleShot(true);
+    m_deadline.setInterval(deadlineMs);
+    connect(&m_deadline, &QTimer::timeout, this, &CompositorConnection::drop);
     connect(&m_socket, &QLocalSocket::connected, this, [this] {
+        m_deadline.stop();
         m_connected = true;
         emit connected();
     });
@@ -36,6 +43,7 @@ CompositorConnection::CompositorConnection(Lines lines, QObject* parent)
         // Of a connection made, `disconnected` follows. Failing to connect,
         // the socket still says "connecting": attempt() starts it afresh.
         if (!m_connected && !m_path.isEmpty() && !m_retry.isActive()) {
+            m_deadline.stop();
             m_retry.start();
             emit unavailable();
         }
@@ -59,6 +67,7 @@ void CompositorConnection::close()
 {
     m_path.clear();
     m_retry.stop();
+    m_deadline.stop();
     m_connected = false;
     m_buffer.clear();
     m_socket.abort();
@@ -67,6 +76,7 @@ void CompositorConnection::close()
 void CompositorConnection::attempt()
 {
     m_socket.abort();
+    m_deadline.start(); // first: connecting can succeed or fail at once
     m_socket.connectToServer(m_path);
 }
 
@@ -77,6 +87,7 @@ void CompositorConnection::drop()
     }
     const bool wasConnected = std::exchange(m_connected, false);
     m_buffer.clear();
+    m_deadline.stop();
     m_retry.start();
     m_socket.abort();
     if (wasConnected) {
@@ -103,6 +114,7 @@ bool CompositorConnection::send(const QByteArray& line)
 void CompositorConnection::read()
 {
     m_buffer += m_socket.readAll();
+    const bool lines = m_buffer.contains('\n');
     if (m_lines == Lines::Newest) {
         const qsizetype end = m_buffer.lastIndexOf('\n');
         if (end > 0) {
@@ -117,5 +129,7 @@ void CompositorConnection::read()
     }
     if (m_buffer.size() > maxLine) {
         drop();
+    } else if (lines && m_connected) {
+        emit caughtUp();
     }
 }

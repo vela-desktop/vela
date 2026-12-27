@@ -48,9 +48,11 @@ public:
 signals:
     void connected();
     void line(const QByteArray& line); // without the newline
+    // Every line that arrived together was emitted: the state is up to date.
+    void caughtUp();
     // After `connected`: nothing the other side said holds any more.
     void disconnected();
-    // Couldn't connect.
+    // Couldn't connect, or not within three seconds.
     void unavailable();
 
 private:
@@ -61,6 +63,7 @@ private:
     QString m_path; // empty while closed
     QLocalSocket m_socket;
     QTimer m_retry;
+    QTimer m_deadline; // for connecting
     QByteArray m_buffer;
     bool m_connected = false;
 };

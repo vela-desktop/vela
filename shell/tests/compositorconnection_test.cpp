@@ -8,12 +8,17 @@
 #include "compositorconnection.h"
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QLocalServer>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <memory>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 
 namespace {
 
@@ -92,7 +97,9 @@ private slots:
         CompositorConnection connection(
             newest ? CompositorConnection::Lines::Newest : CompositorConnection::Lines::All);
         QByteArrayList got;
+        QList<qsizetype> caughtUp; // how many lines were out by then
         connect(&connection, &CompositorConnection::line, this, [&got](const QByteArray& line) { got.append(line); });
+        connect(&connection, &CompositorConnection::caughtUp, this, [&] { caughtUp.append(got.size()); });
         connection.open(m_path);
         QLocalSocket* client = server.accept();
         QVERIFY(client);
@@ -100,6 +107,7 @@ private slots:
         QTRY_VERIFY(got.contains("two"));
         client->write("ee\n");
         QTRY_COMPARE(got, expected);
+        QCOMPARE(caughtUp, QList<qsizetype>({ expected.size() - 1, expected.size() }));
     }
 
     // A line can make its reader give up: those behind it are gone too.
@@ -137,6 +145,34 @@ private slots:
         client->write(QByteArray(1024 * 1024 + 1, 'x'));
         QTRY_COMPARE(disconnected.count(), 1);
         QCOMPARE(line.count(), 0);
+    }
+
+    // Its queue of connections is full: nobody refuses, nobody answers.
+    void leavesAStuckServer()
+    {
+        const int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        QVERIFY(listener >= 0);
+        const auto closeListener = qScopeGuard([listener] { ::close(listener); });
+        sockaddr_un address {};
+        address.sun_family = AF_UNIX;
+        qstrncpy(address.sun_path, QFile::encodeName(m_path).constData(), sizeof(address.sun_path));
+        const auto* name = reinterpret_cast<const sockaddr*>(&address);
+        QCOMPARE(bind(listener, name, sizeof(address)), 0);
+        QCOMPARE(listen(listener, 0), 0);
+        const int first = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        const auto closeFirst = qScopeGuard([first] { ::close(first); });
+        QCOMPARE(::connect(first, name, sizeof(address)), 0);
+
+        CompositorConnection connection;
+        QSignalSpy unavailable(&connection, &CompositorConnection::unavailable);
+        connection.open(m_path);
+        QTest::qWait(100);
+        QCOMPARE(unavailable.count(), 0);
+        QVERIFY(!connection.isConnected());
+        QTRY_COMPARE_WITH_TIMEOUT(unavailable.count(), 1, 5000);
+        // Room again: the next attempt gets through.
+        ::close(accept(listener, nullptr, nullptr));
+        QTRY_VERIFY(connection.isConnected());
     }
 
     // One call is one command, or none.
@@ -194,6 +230,35 @@ private slots:
         QCOMPARE(disconnected.count(), 0);
         connection.open(m_path);
         QTRY_COMPARE(connected.count(), 2);
+    }
+
+    // Nothing left of what it was doing: neither the next attempt nor half
+    // a line.
+    void closesInTheMiddle()
+    {
+        CompositorConnection connection;
+        QSignalSpy connected(&connection, &CompositorConnection::connected);
+        QSignalSpy unavailable(&connection, &CompositorConnection::unavailable);
+        QByteArrayList got;
+        connect(&connection, &CompositorConnection::line, this, [&got](const QByteArray& line) { got.append(line); });
+        connection.open(m_path);
+        QTRY_COMPARE(unavailable.count(), 1);
+        connection.close();
+        Server server(m_path);
+        QTest::qWait(1200); // longer than a retry
+        QCOMPARE(connected.count(), 0);
+
+        connection.open(m_path);
+        QLocalSocket* client = server.accept();
+        QVERIFY(client);
+        client->write("one\nhal");
+        QTRY_COMPARE(got, QByteArrayList { "one" });
+        connection.close();
+        connection.open(m_path);
+        client = server.accept();
+        QVERIFY(client);
+        client->write("two\n");
+        QTRY_COMPARE(got, QByteArrayList({ "one", "two" }));
     }
 
     // As a member, it goes after the rest of its owner.

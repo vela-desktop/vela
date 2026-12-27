@@ -123,10 +123,7 @@ public:
         timeout.setInterval(3000);
         connect(&retry, &QTimer::timeout, this, &Portal::sync);
         connect(&timeout, &QTimer::timeout, &connection, &CompositorConnection::drop);
-        connect(&connection, &CompositorConnection::connected, this, [this] {
-            timeout.stop();
-            sync();
-        });
+        connect(&connection, &CompositorConnection::connected, this, &Portal::sync);
         connect(&connection, &CompositorConnection::line, this, &Portal::receive);
         connect(&connection, &CompositorConnection::disconnected, this, &Portal::lost);
         connect(&connection, &CompositorConnection::unavailable, this, &Portal::lost);
@@ -415,7 +412,6 @@ private:
     {
         if (!routed || waiting || retry.isActive()) return;
         if (!connection.isConnected()) {
-            if (!timeout.isActive()) timeout.start();
             connection.open(path);
             return;
         }
@@ -479,12 +475,8 @@ private:
 
     void lost()
     {
+        timeout.stop();
         registered = waiting = false;
-        // The connection tries again by itself. A silent attempt ends too.
-        if (routed)
-            timeout.start();
-        else
-            timeout.stop();
         complete(serial, false); // committed handles survive for reconciliation
     }
 
