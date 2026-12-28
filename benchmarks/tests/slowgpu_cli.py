@@ -19,7 +19,8 @@ class Failures(unittest.TestCase):
         self.assertIn(b'pending-after-client-flush-v1', help_result.stdout)
         self.assertIn(b'vulkan-driver-identity-v1', help_result.stdout)
         for args in (['150oops'],['nan'],['0'],['1001'],['--json'],['--until-stdin-eof'],
-                     ['--desktop-load'],['--desktop-load','--contention','--json','--until-stdin-eof'],
+                     ['--desktop-load'],['--remap','--json','--until-stdin-eof'],
+                     ['--desktop-load','--contention','--json','--until-stdin-eof'],
                      ['--desktop-load','--fullscreen','--json','--until-stdin-eof'],['--contention'],['5','--contention','--json','--until-stdin-eof'],
                      ['--contention','--implicit','--json','--until-stdin-eof'],['--timeout'],
                      ['--json','--until-stdin-eof','--timeout','0'],['--json','--until-stdin-eof','--timeout','241']):

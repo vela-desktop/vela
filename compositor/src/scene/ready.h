@@ -15,10 +15,12 @@
 // OpenGL). Shared-memory buffers are ready by definition.
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <wayland-server-core.h>
 
 struct wlr_compositor;
+struct wlr_surface;
 
 // One, the server's; each surface has its own state (an addon).
 struct vela_ready {
@@ -33,5 +35,9 @@ struct vela_ready {
 
 void vela_ready_init(struct vela_ready *ready, struct wlr_compositor *compositor);
 void vela_ready_finish(struct vela_ready *ready);
+
+// Would releasing our cached locks leave both the old frames and the
+// pending detach free to apply before a new role can be assigned?
+bool vela_ready_can_drain(const struct wlr_surface *surface, size_t held_count);
 
 #endif
