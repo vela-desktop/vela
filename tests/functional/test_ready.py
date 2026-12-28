@@ -39,7 +39,7 @@ class ReadyCommits(unittest.TestCase):
 
     def test_reopen_during_rendering(self):
         for args in ([], ["--implicit"]):
-            with self.subTest(args=args), Session() as vela:
+            with self.subTest(args=args), Session(env={"VELA_SYNC_FILE": "1"}) as vela:
                 path = vela.next_client_log()
                 with open(path, "w") as log:
                     client = subprocess.Popen([tool("vela-slowgpu"), "150", "--remap", *args],
