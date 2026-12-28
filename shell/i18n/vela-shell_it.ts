@@ -458,10 +458,6 @@
         <translation>Nuovo documento di testo.txt</translation>
     </message>
     <message>
-        <source>Compress</source>
-        <translation>Comprimi</translation>
-    </message>
-    <message>
         <source> - Shortcut.</source>
         <translation> - Collegamento.</translation>
     </message>
