@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "permanentremoval.h"
+
 #include <QAbstractListModel>
 #include <QByteArray>
 #include <QDateTime>
@@ -41,7 +43,10 @@ class DesktopModel : public QAbstractListModel {
     Q_PROPERTY(qreal areaHeight READ areaHeight WRITE setAreaHeight NOTIFY areaChanged)
     // "Undo …": the name of the last undoable action (empty: none).
     Q_PROPERTY(QString undoText READ undoText NOTIFY undoChanged)
+    Q_PROPERTY(QString undoToken READ undoToken NOTIFY undoChanged)
     Q_PROPERTY(bool canPaste READ canPaste NOTIFY clipboardChanged)
+    Q_PROPERTY(QString clipboardToken READ clipboardToken NOTIFY clipboardChanged)
+    Q_PROPERTY(QObject* trashSelection MEMBER m_trashSelection CONSTANT)
 
 public:
     enum Role {
@@ -84,6 +89,7 @@ public:
     void setAreaHeight(qreal height);
     QString undoText() const;
     bool canPaste() const;
+    QString clipboardToken() const { return QString::number(m_clipboardRevision); }
 
     // Sorts (Sort by): icons line up again in that order.
     Q_INVOKABLE void sortBy(int mode);
@@ -94,35 +100,43 @@ public:
 
     Q_INVOKABLE void open(const QStringList& paths);
     Q_INVOKABLE void openOnScreen(const QStringList& paths, const QString& screen);
-    Q_INVOKABLE bool rename(const QString& path, const QString& newName);
-    Q_INVOKABLE void trash(const QStringList& paths);
-    Q_INVOKABLE void emptyTrash();
+    Q_INVOKABLE QString listedKey(const QString& path) const;
+    Q_INVOKABLE bool canRename(const QString& path) const;
+    Q_INVOKABLE bool rename(const QString& path, const QString& newName, const QString& key);
+    Q_INVOKABLE QVariant trashPlan(const QStringList& paths) const;
+    Q_INVOKABLE void trash(const QStringList& paths, const QVariant& snapshot = {});
+    Q_INVOKABLE void emptyTrash(const QVariant& plan);
     Q_INVOKABLE bool trashEmpty() const;
     Q_INVOKABLE void undo();
+    QString undoToken() const { return QString::number(m_undoRevision); }
+    Q_INVOKABLE bool undoOffered(const QString& token);
     // Receive committed transfer steps from the separate vela-files process.
     void recordExternalTransfer(const QByteArray& json);
     void acknowledgeTransferStart(qint64 pid);
     // New: they return the path, to rename it right away.
-    Q_INVOKABLE QString createFolder();
-    Q_INVOKABLE QString createFile(const QString& templatePath); // empty: text document
+    Q_INVOKABLE QString createFolder(const QString& directoryId = {});
+    Q_INVOKABLE QString createFile(const QString& templatePath, const QString& templateKey = {},
+        const QString& directoryId = {}); // empty: text document
     // Document templates (XDG_TEMPLATES_DIR): [{name, icon, path}].
     Q_INVOKABLE QVariantList templates() const;
     Q_INVOKABLE void copy(const QStringList& paths);
     Q_INVOKABLE void cut(const QStringList& paths);
-    Q_INVOKABLE void paste();
+    Q_INVOKABLE void paste(const QString& directoryId = {});
     Q_INVOKABLE void copyAsPath(const QStringList& paths);
     // Files dropped here by an app (dragged): on the desktop at point (x, y),
     // in a folder, or in the Recycle Bin ("trash:/"). Like Windows: moved if
     // on the same disk, otherwise copied.
     Q_INVOKABLE void drop(const QStringList& urls, const QString& target, qreal x, qreal y);
     // Compress to: "zip", "7z" or "tar".
-    Q_INVOKABLE void compress(const QStringList& paths, const QString& format);
+    Q_INVOKABLE void compress(const QStringList& paths, const QString& format, const QVariant& snapshot);
 
 signals:
+    void trashRemovalFailed();
     void viewChanged();
     void areaChanged();
     void undoChanged();
     void clipboardChanged();
+    void retired(const QStringList& paths);
     // A file just created (New, Paste): the view selects it and, if asked, has
     // it renamed.
     void created(const QString& path, bool rename);
@@ -133,6 +147,7 @@ private:
     struct Item {
         QString name;
         QString path;
+        vela::files::removal::Identity identity;
         QString icon;
         QString type; // type description, for sorting
         bool isDir = false;
@@ -149,6 +164,9 @@ private:
         QStringList created; // to remove (to the bin)
         QStringList trashed; // paths in the bin, to put back in place
         QStringList originals;
+        QHash<QString, QString> entries;
+        QHash<QString, vela::files::removal::Identity> records;
+        vela::files::removal::Identity newFolder;
     };
 
     void reload();
@@ -159,9 +177,14 @@ private:
     QString uniqueName(const QString& name) const;
     static QString uniqueNameIn(const QString& dir, const QString& name);
     void pushUndo(UndoStep step);
-    bool startTrackedTransfer(const QStringList& sources, const QString& directory, int action);
+    QString createItem(const QString& name, bool folder, const QString& directoryId, const QString& source = {},
+        const QString& key = {});
+    QString itemCreated(const QString& name, bool folder, const vela::files::removal::Publication& item);
+    bool startTrackedTransfer(const QStringList& sources, const QString& directory, int action,
+        const QString& directoryId, const QString& format = {}, const QStringList& keys = {});
 
     AppModel* m_apps;
+    QObject* m_trashSelection;
     QString m_dir;
     QList<Item> m_items;
     QList<QPointF> m_layout; // where each icon shows
@@ -175,7 +198,10 @@ private:
     qreal m_areaWidth = 0;
     qreal m_areaHeight = 0;
     QList<UndoStep> m_undo;
+    quint64 m_undoRevision = 0;
+    quint64 m_clipboardRevision = 0;
     QSet<qint64> m_pendingTransferStarts;
     QString m_pendingSelect; // file just created, to announce when it appears
     bool m_pendingRename = false;
+    QString m_pendingKey;
 };

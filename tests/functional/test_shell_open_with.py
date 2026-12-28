@@ -17,6 +17,70 @@ import test_shell
 APPS = 60
 
 
+class FileProperties(test_shell.RealShell):
+    def test_rename_only_the_described_file(self):
+        # Properties also edits files outside the desktop model.
+        original = os.path.join(self.vela.directory, "original")
+        renamed = os.path.join(self.vela.directory, "renamed")
+        with open(original, "w") as file:
+            file.write("first")
+        with self.input_session() as send:
+            for replace in (True, False):
+                self.shell_command(f"properties {json.dumps([original])}")
+                state = self.vela.wait_for(lambda s: self.mapped(s, "vela-properties"), what="Properties")
+                layer = self.layer(state, "vela-properties")
+                x = layer["x"] + layer["w"] // 2
+                y = layer["y"] + layer["h"] // 2
+                # The name field in General and the OK button in the 440 × 600 panel.
+                send("sleep", 400, "move", x, y - 188, "click", "left", "key", "ctrl+a", "type", "renamed")
+                if replace:
+                    os.rename(original, original + ".old")
+                    with open(original, "w") as file:
+                        file.write("second")
+                send("move", x - 56, y + 264, "click", "left")
+                self.vela.wait_for(lambda s: not self.mapped(s, "vela-properties"), what="Properties closed")
+                self.assertEqual(os.path.exists(renamed), not replace)
+                self.assertEqual(os.path.exists(original), replace)
+        with open(renamed) as file:
+            self.assertEqual(file.read(), "second")
+        self.check_desktop()
+
+
+class NewShortcut(test_shell.RealShell):
+    def wizard(self, replace):
+        folder = os.path.join(self.vela.directory, "chosen")
+        os.mkdir(folder)
+        target = os.path.join(self.vela.directory, "document")
+        with open(target, "w") as file:
+            file.write("original")
+        with self.vela.input_session() as send:
+            # Even a legacy caller with no key captures the destination
+            # when the dialog opens.
+            self.shell_command(f"new-shortcut {json.dumps([folder])}")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-file-dialogs"), what="the shortcut wizard")
+            send("sleep", 400, "type", target, "key", "Return", "sleep", 150)
+            if replace:
+                os.rename(folder, folder + ".old")
+                os.mkdir(folder)
+            send("type", "link", "key", "Return")
+            if replace:
+                send("sleep", 400)
+                self.assertTrue(self.mapped(self.vela.state(), "vela-file-dialogs"))
+                self.assertEqual(os.listdir(folder), [])
+                self.assertEqual(os.listdir(folder + ".old"), [])
+                send("key", "Escape")
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-file-dialogs"), what="the wizard closed")
+            if not replace:
+                self.assertEqual(os.readlink(os.path.join(folder, "link")), target)
+        self.check_desktop()
+
+    def test_create(self):
+        self.wizard(False)
+
+    def test_replaced_directory(self):
+        self.wizard(True)
+
+
 class ChooseAnotherApp(test_shell.RealShell):
     def prepare_shell(self):
         applications = os.path.join(self.vela.env["XDG_DATA_HOME"], "applications")

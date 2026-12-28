@@ -17,9 +17,12 @@
 #include <QPointer>
 #include <QProcess>
 #include <QRunnable>
+#include <QScopeGuard>
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 
 namespace {
 
@@ -85,6 +88,8 @@ QString FileProperties::formatSize(double bytes) const
 
 QVariantMap FileProperties::describe(const QStringList& paths)
 {
+    using namespace vela::files::removal;
+    m_entries.clear();
     QVariantMap out;
     if (paths.isEmpty()) {
         return out;
@@ -98,6 +103,15 @@ QVariantMap FileProperties::describe(const QStringList& paths)
     QStringList types;
     for (const QString& path : paths) {
         const QFileInfo info(path);
+        const auto name = identify(path);
+        auto target = name;
+        if (info.isSymLink()) {
+            // Permissions follow the link, while rename addresses the link itself.
+            const int fd = ::open(QFile::encodeName(path).constData(), O_PATH | O_CLOEXEC);
+            target = identify(fd, name.parent);
+            if (fd >= 0) ::close(fd);
+        }
+        m_entries.append({ path, name, target });
         anyDir = anyDir || info.isDir();
         const QString type = info.isDir() ? QCoreApplication::translate("Properties", "File folder") : mimes.mimeTypeForFile(info).comment();
         if (!types.contains(type)) {
@@ -116,6 +130,7 @@ QVariantMap FileProperties::describe(const QStringList& paths)
     out.insert(QStringLiteral("readOnly"), readOnly);
 
     if (paths.size() == 1) {
+        out.insert(QStringLiteral("entryKey"), entryKey(m_entries.first().name));
         const QMimeType mime = mimes.mimeTypeForFile(first);
         out.insert(QStringLiteral("name"), first.fileName());
         out.insert(QStringLiteral("isDir"), first.isDir());
@@ -182,31 +197,40 @@ QVariantMap FileProperties::describe(const QStringList& paths)
     return out;
 }
 
-bool FileProperties::setReadOnly(const QStringList& paths, bool readOnly)
+QString FileProperties::setAttributes(int token, int readOnly, int permissions)
 {
-    bool ok = true;
-    for (const QString& path : paths) {
-        QFileDevice::Permissions permissions = QFileInfo(path).permissions();
-        if (readOnly) {
-            permissions &= ~(QFileDevice::WriteOwner | QFileDevice::WriteUser | QFileDevice::WriteGroup
-                | QFileDevice::WriteOther);
-        } else {
-            permissions |= QFileDevice::WriteOwner | QFileDevice::WriteUser;
+    using namespace vela::files::removal;
+    if (token != m_token || (readOnly < 0 && permissions < 0)) {
+        return {};
+    }
+    for (const auto& entry : std::as_const(m_entries)) {
+        if (!entry.name.valid() || !entry.target.valid()) {
+            continue;
         }
-        ok = QFile::setPermissions(path, permissions) && ok;
+        // Pin even unreadable files. A path-based chmod could follow a
+        // replacement between checking its identity and changing its mode.
+        const int fd = ::open(QFile::encodeName(entry.path).constData(), O_PATH | O_CLOEXEC);
+        if (fd < 0) {
+            continue;
+        }
+        const auto close = qScopeGuard([fd] { ::close(fd); });
+        struct stat st { };
+        if (::fstat(fd, &st) != 0 || identify(fd, entry.name.parent) != entry.target
+            || identify(entry.path) != entry.name) {
+            continue;
+        }
+        const auto mode = permissions >= 0 ? (st.st_mode & ~mode_t(0777)) | mode_t(permissions & 0777)
+            : readOnly                     ? st.st_mode & ~mode_t(0222)
+                                           : st.st_mode | mode_t(0200);
+        const auto pinned = QByteArray("/proc/self/fd/") + QByteArray::number(fd);
+        if (::chmod(pinned.constData(), mode) != 0 || m_entries.size() != 1) {
+            continue;
+        }
+        // chmod changes ctime. Only refresh the key from the very same object.
+        const auto current = entry.name == entry.target ? identify(fd, entry.name.parent) : entry.name;
+        return current == identify(entry.path) ? entryKey(current) : QString();
     }
-    return ok;
-}
-
-bool FileProperties::setPermissions(const QString& path, int bits)
-{
-    struct stat st {};
-    const QByteArray name = QFile::encodeName(path);
-    if (::stat(name.constData(), &st) != 0) {
-        return false;
-    }
-    // Only the 9 bits change: setuid, setgid and sticky stay as they were.
-    return ::chmod(name.constData(), (st.st_mode & ~mode_t(0777)) | mode_t(bits & 0777)) == 0;
+    return {};
 }
 
 void FileProperties::setDefaultApp(const QString& path, const QString& desktopId)

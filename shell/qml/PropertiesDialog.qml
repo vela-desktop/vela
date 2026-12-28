@@ -27,6 +27,7 @@ Window {
     property bool readOnly: false
     property int permissions: 0
     readonly property bool single: paths.length === 1
+    readonly property bool canRename: single && !!info.entryKey && Desktop.canRename(paths[0])
     readonly property bool changed: (single && newName !== info.name)
         || readOnly !== info.readOnly
         || (single && permissions !== info.permissions)
@@ -94,15 +95,16 @@ Window {
     }
 
     function apply() {
-        if (readOnly !== info.readOnly) {
-            Properties.setReadOnly(paths, readOnly)
+        let key = info.entryKey
+        if (readOnly !== info.readOnly || (single && permissions !== info.permissions)) {
+            key = Properties.setAttributes(info.token, readOnly === info.readOnly ? -1 : Number(readOnly),
+                                           single && permissions !== info.permissions ? permissions : -1)
         }
-        if (single && permissions !== info.permissions) {
-            Properties.setPermissions(paths[0], permissions)
-        }
-        if (single && newName !== info.name && Desktop.rename(paths[0], newName)) {
+        // Record Undo after any mode changes, using the updated key.
+        const name = newName.trim()
+        if (canRename && key && newName !== info.name && Desktop.rename(paths[0], name, key)) {
             const dir = paths[0].substring(0, paths[0].lastIndexOf("/") + 1)
-            paths = [dir + newName]
+            paths = [dir + name]
         }
         load(paths)
     }
@@ -245,7 +247,7 @@ Window {
                             id: nameField
                             anchors { left: parent.left; right: parent.right; leftMargin: 10; rightMargin: 10; verticalCenter: parent.verticalCenter }
                             text: root.newName
-                            readOnly: !root.single
+                            readOnly: !root.canRename
                             mapToScreen: (x, y) => root.screenPoint(nameField, x, y)
                             onTextEdited: root.newName = text
                         }

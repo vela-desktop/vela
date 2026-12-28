@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "permanentremoval.h"
+
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -23,11 +25,9 @@ public:
     // so counts from different windows don't mix.
     Q_INVOKABLE QVariantMap describe(const QStringList& paths);
 
-    // The "Read-only" attribute: removes (or gives back to the owner) write
-    // permission.
-    Q_INVOKABLE bool setReadOnly(const QStringList& paths, bool readOnly);
-    // Permissions: 9 bits like chmod (owner, group, others × rwx).
-    Q_INVOKABLE bool setPermissions(const QString& path, int bits);
+    // -1 leaves an attribute alone. Return the single entry's new key for
+    // a rename in the same Apply, or an empty string on failure.
+    Q_INVOKABLE QString setAttributes(int token, int readOnly, int permissions);
     // "Opens with" → Change: the default app for that file type.
     Q_INVOKABLE void setDefaultApp(const QString& path, const QString& desktopId);
     // Sizes in Windows' format: "1.23 MB (1,290,240 bytes)".
@@ -37,6 +37,12 @@ signals:
     void sizeCounted(int token, double bytes, double onDisk, int files, int folders);
 
 private:
+    struct Entry {
+        QString path;
+        vela::files::removal::Identity name;
+        vela::files::removal::Identity target;
+    };
+    QList<Entry> m_entries;
     QThreadPool m_pool;
     int m_token = 0;
 };

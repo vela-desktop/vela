@@ -2891,6 +2891,18 @@
         <source>Yes</source>
         <translation>Sì</translation>
     </message>
+    <message>
+        <source>Could not empty the Recycle Bin</source>
+        <translation>Impossibile svuotare il cestino</translation>
+    </message>
+    <message>
+        <source>Review the remaining items in File Explorer.</source>
+        <translation>Controlla gli elementi rimasti in Esplora file.</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>Controlla</translation>
+    </message>
 </context>
 <context>
     <name>vela::bluetooth::Bluetooth</name>

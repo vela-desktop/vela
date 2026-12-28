@@ -44,11 +44,16 @@ inline QStringList transferDevices(const QStringList& sources, const QString& de
     QStringList paths = sources;
     paths.append(destination);
     for (const QString& path : paths) {
-        const QStorageInfo immediate(path);
+        // QStorageInfo opens its argument on Linux. Opening a FIFO can
+        // block the GUI until another program writes to it. Only a
+        // directory needs a volume lookup on its own name.
+        const QFileInfo entry(path);
+        const QStorageInfo immediate(entry.isDir() ? path
+                : entry.isSymLink()                ? QFileInfo(entry.symLinkTarget()).absolutePath()
+                                                   : entry.absolutePath());
         if (immediate.isValid() && !immediate.device().isEmpty()) {
             devices.insert(canonicalDevice(QFile::decodeName(immediate.device())));
         }
-        const QFileInfo entry(path);
         if (entry.isSymLink()) {
             // Copying a symlink reads the link itself, not only its target.
             // Keep the filesystem containing that directory protected too.
