@@ -394,7 +394,9 @@ on the runners before opting in; ordinary manual GPU tests are unchanged.
 Codecov GPU flags are tied to the sampled commit SHA and not carried forward.
 
 With GCC and `--coverage`, CMake selects atomic profiling counters for C
-and C++. Several Files workers can record hits on the same line at once.
+and C++. This covers global and configuration-specific compiler flags.
+For example, coverage in `CMAKE_CXX_FLAGS_DEBUG` alone leaves Release builds
+and C sources unchanged. Several Files workers can record hits on the same line at once.
 A concurrent file identity probe reproduced lost increments and negative branch
 counts in gcov with plain counters. Atomic updates kept the counts consistent
 and allowed gcovr to parse the report with all error checks enabled. Release
