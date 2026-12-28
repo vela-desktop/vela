@@ -103,6 +103,7 @@ public:
     Q_INVOKABLE QString listedKey(const QString& path) const;
     Q_INVOKABLE bool canRename(const QString& path) const;
     Q_INVOKABLE bool rename(const QString& path, const QString& newName, const QString& key);
+    Q_INVOKABLE QString renameWithKey(const QString& path, const QString& newName, const QString& key);
     Q_INVOKABLE QVariant trashPlan(const QStringList& paths) const;
     Q_INVOKABLE void trash(const QStringList& paths, const QVariant& snapshot = {});
     Q_INVOKABLE void emptyTrash(const QVariant& plan);

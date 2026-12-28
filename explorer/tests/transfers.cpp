@@ -84,6 +84,7 @@ struct TransferFault {
     std::unique_ptr<SyncGate> gate;
     std::unique_ptr<SyncGate> cleanup;
     std::function<void(const char*)> beforeStat;
+    std::function<void(struct statx&)> adjustStatx;
     std::function<void()> beforePublication;
     std::function<void(const char*)> beforeClaim;
     std::function<bool(const char*)> beforeUnlink;
@@ -206,6 +207,9 @@ extern "C" int __wrap_statx(int fd, const char* path, int flags, unsigned mask, 
         transferFault().beforeStat(path);
     }
     const int result = __real_statx(fd, path, flags, mask, info);
+    if (result == 0 && transferFault().adjustStatx) {
+        transferFault().adjustStatx(*info);
+    }
     if (result == 0 && !transferFault().bindMount.isEmpty() && transferFault().bindMount == path) {
         info->stx_attributes |= STATX_ATTR_MOUNT_ROOT;
         info->stx_attributes_mask |= STATX_ATTR_MOUNT_ROOT;
@@ -3151,8 +3155,27 @@ private slots:
         QCOMPARE(m_ops->deletionResults(validId).constFirst().toMap().value("status").toString(), "changed");
     }
 
+    void recoveryAfterStageRename_data()
+    {
+        QTest::addColumn<bool>("hasBirth");
+        QTest::addColumn<bool>("legacyZero");
+        QTest::newRow("with-birth") << true << false;
+        QTest::newRow("without-birth") << false << false;
+        QTest::newRow("legacy-zero") << false << true;
+    }
+
     void recoveryAfterStageRename()
     {
+        QFETCH(bool, hasBirth);
+        QFETCH(bool, legacyZero);
+        fault.adjustStatx = [hasBirth](struct statx& st) {
+            if (!hasBirth) {
+                st.stx_mask &= ~STATX_BTIME;
+            } else if (!(st.stx_mask & STATX_BTIME)) {
+                st.stx_mask |= STATX_BTIME;
+                st.stx_btime = { 1, 0, 0 };
+            }
+        };
         const auto first = path("first");
         const auto moved = path("renamed-stage");
         write(first, "one");
@@ -3177,9 +3200,32 @@ private slots:
         QCOMPARE(read(first), "concurrent");
         QCOMPARE(read(moved + "/files/first"), "one");
         QCOMPARE(row.value("recovery").toString(), moved);
+        const auto journal = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+            + "/vela-files/deletion-recovery/" + QFileInfo(fault.originalStage).fileName().mid(13) + ".json";
+        auto record = QJsonDocument::fromJson(read(journal)).object();
+        QCOMPARE(record.value("folder").toString(), moved);
+        if (legacyZero) {
+            record.insert("birth", "0");
+            write(journal, QJsonDocument(record).toJson());
+        } else {
+            QCOMPARE(record.contains("birth"), hasBirth);
+        }
         const auto recovered = vela::files::removal::recoveryFolders();
-        QVERIFY(recovered.contains(moved));
+        QCOMPARE(recovered.contains(moved), hasBirth);
         QVERIFY(!recovered.contains(fault.originalStage));
+        if (!hasBirth) {
+            QVERIFY(QDir().rmdir(fault.originalStage));
+            QVERIFY(QDir().rename(moved, fault.originalStage));
+            record.insert("folder", fault.originalStage);
+            write(journal, QJsonDocument(record).toJson());
+            QVERIFY(vela::files::removal::recoveryFolders().contains(fault.originalStage));
+            for (const char* birth : { "invalid", "1" }) {
+                record.insert("birth", birth);
+                write(journal, QJsonDocument(record).toJson());
+                QVERIFY(!vela::files::removal::recoveryFolders().contains(fault.originalStage));
+            }
+            return;
+        }
         QVERIFY(QDir().rename(moved, path("elsewhere")));
         write(moved + "/files/unrelated", "keep");
         QVERIFY(!vela::files::removal::recoveryFolders().contains(moved));

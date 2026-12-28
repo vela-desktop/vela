@@ -784,6 +784,10 @@
         <translation>Impossibile modificare tutte le autorizzazioni.</translation>
     </message>
     <message>
+        <source>The selection changed. Review the current permissions.</source>
+        <translation>La selezione è cambiata. Controlla le autorizzazioni attuali.</translation>
+    </message>
+    <message>
         <source>Calculating…</source>
         <translation>Calcolo in corso…</translation>
     </message>

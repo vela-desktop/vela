@@ -97,12 +97,20 @@ Item {
             return false
         }
         let key = info.entryKey
+        let linkTarget
         let saved = true
-        if (readOnly !== info.readOnly || (single && permissions !== info.permissions)) {
-            const result = Properties.setAttributes(info.token, readOnly === info.readOnly ? -1 : Number(readOnly),
-                                                     single && permissions !== info.permissions ? permissions : -1)
+        const requestedReadOnly = readOnly === info.readOnly ? -1 : Number(readOnly)
+        const requestedMode = single && permissions !== info.permissions ? permissions : -1
+        if (requestedReadOnly >= 0 || requestedMode >= 0) {
+            const result = Properties.setAttributes(info.token, requestedReadOnly, requestedMode)
+            if (result.reloadRequired) {
+                load(paths)
+                error = qsTr("The selection changed. Review the current permissions.")
+                return false
+            }
             saved = !!result.success
             key = result.entryKey
+            linkTarget = result.linkTargetKey
             if (saved && single) {
                 // A failed rename can be retried without repeating chmod.
                 permissions = result.permissions
@@ -112,12 +120,19 @@ Item {
         }
         // Record Undo after any mode changes, using the updated key.
         if (rename && name !== info.name) {
-            if (!key || !Desktop.rename(paths[0], name, key)) {
+            const renamedKey = key && Desktop.renameWithKey(paths[0], name, key)
+            if (!renamedKey) {
                 error = saved ? qsTr("Could not rename this item.") : qsTr("Could not change permissions or rename this item.")
                 return false
             }
             const dir = paths[0].substring(0, paths[0].lastIndexOf("/") + 1)
             load([dir + name])
+            // Retry only the refused edits, and only on the renamed entry.
+            // A symlink can still have the same name but a new target.
+            if (!saved && info.entryKey === renamedKey && info.linkTargetKey === linkTarget) {
+                if (requestedReadOnly >= 0) readOnly = !!requestedReadOnly
+                if (requestedMode >= 0) permissions = requestedMode
+            }
         } else if (saved) {
             load(paths)
         }

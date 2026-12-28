@@ -12,6 +12,8 @@ QtObject {
     property string activeScreen: ""
     property var placed: []
     signal capsLockChanged(bool on)
+    signal propertiesRequested(var paths)
+    signal propertiesOnScreenRequested(var paths, string screen)
 
     function panelScreen() { return activeScreen !== "" ? activeScreen : primaryScreen }
     function placeOnScreen(window, name) { placed = placed.concat([name]) }

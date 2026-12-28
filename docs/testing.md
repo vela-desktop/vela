@@ -177,15 +177,34 @@ a mount, follows no symlinks and reports partial results on cancellation.
 Check [the confirmation cases](ui-toolkit.md#confirming-a-permanent-deletion).
 Recovery lists surviving staging directories. In `recoveryAfterStageRename`,
 a competing save prevents rollback after the private folder moves.
-The immediate report and the next lookup must both lead to the verified
-folder at its new location. A subsequent replacement at that location
-must not show up in recovery. A hard interruption can
+The immediate report uses the open directory descriptor to locate the
+survivors. A later lookup accepts the new name only with a matching,
+nonzero birth time. Without it, including old records with a zero value,
+recovery requires the original staging name as well as the device and
+inode. A replacement must not show up in recovery. A hard interruption can
 leave children in separate levels of a staged tree. There is no automatic
 purge. A process with the same user ID can still enter private storage or
 write through a previously opened descriptor. The tests cover process
 interruption and competing filesystem operations on local mounts.
 They do not establish power-loss recovery or behavior on every network
 filesystem.
+
+The [Properties tests](../shell/tests/tst_propertiesdialog.qml) retry
+refused permission edits after a rename. They check that the new name
+still identifies the renamed item and that a symlink still points to
+the same target. In `propertiesRetryUnavailableAlias`, one selected name
+is temporarily unreachable while another changes permissions on the same
+inode. A retry accepts the restored name and rejects a replaced link.
+In `propertiesRejectEditDuringModeChange`, a writer changes the file
+after `chmod` or just before the final name check. The new mode may
+already be on disk. A stale request must leave even an unrelated file
+in the selection untouched. Properties reloads the selection and waits
+for a new edit before changing permissions again. In
+`propertiesRecheckBeforeRename`, a writer edits the target just before
+or after the name check. Even if the selected symlink stays unchanged,
+the dialog must reload and skip the rename. The tests also combine
+Read-only and Execute, including a retry after a refused permission
+change and a successful rename.
 
 ### Copy and move publication
 

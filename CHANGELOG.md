@@ -16,6 +16,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
   choose "Allow editing" to let the app write back to the selected files.
   Apps can also follow Vela's colors and reduced motion preference.
 
+- Properties saves Read-only and Execute together. If another app edits
+  the file while permissions change, even through a symbolic link, you
+  can review the current permissions before trying again.
+
 - Touchscreens now work in Wayland and X11 apps. You can drag windows by
   their title bars, press and hold for a menu, and scroll with two fingers
   in apps that expect a mouse. A pen works as a pointer, including its
