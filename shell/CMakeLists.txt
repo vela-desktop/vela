@@ -447,7 +447,9 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-shell-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-shell-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)
     target_link_libraries(vela-shell-test PRIVATE vela-controls vela-controlsplugin vela-bluetooth-uiplugin Qt6::QuickTest)
-    vela_add_qt_test(NAME shell-controls COMMAND vela-shell-test TIMEOUT 60)
+    # This suite waits for real animations and press-and-hold gestures.
+    # It already took 58 s under ASan before the extra dialog cases.
+    vela_add_qt_test(NAME shell-controls COMMAND vela-shell-test TIMEOUT 90)
     vela_add_qt_test(NAME shell-controls-no-effects COMMAND vela-shell-test TIMEOUT 60
         ENVIRONMENT "VELA_TEST_ANIMATION_EFFECTS=no")
     # Under a theme of expressive controls and motion (common/tests/quicktest.h,
