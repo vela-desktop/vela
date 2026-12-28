@@ -9,6 +9,7 @@ import "../qml"
 import Vela.Shell.Test as ShellTest
 import "../../common/tests/colors.js" as Colors
 import "notifications.js" as Data
+import "../../common/tests/items.js" as Items
 
 // Notifications in the default look: the toasts (NotificationToast.qml) and
 // the notification center's list (NotificationList.qml). Their shape and
@@ -341,24 +342,12 @@ Item {
 
         // --- helpers ---
 
-        function walk(item, test) {
-            if (test(item))
-                return item
-            for (let i = 0; i < item.children.length; ++i) {
-                const found = walk(item.children[i], test)
-                if (found)
-                    return found
-            }
-            return null
-        }
         function findButton(item, text, name) {
-            return walk(item, x => x.clicked !== undefined && x.text === text
+            return Items.find(item, x => x.clicked !== undefined && x.text === text
                 && (name === undefined || x.Accessible.name === name))
         }
         function textsOf(item) {
-            const out = []
-            walk(item, x => { if (x.textFormat !== undefined && x.text !== undefined && x.font !== undefined) out.push(x); return false })
-            return out
+            return Items.matching(item, x => x.textFormat !== undefined && x.text !== undefined && x.font !== undefined)
         }
     }
     Component { id: spy; SignalSpy {} }

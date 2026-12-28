@@ -6,6 +6,7 @@ import QtTest
 import Vela.Controls
 import "../../qml"
 import "../../../common/tests/colors.js" as Colors
+import "../../../common/tests/items.js" as Items
 
 // The shell's controls under a theme with controls-variant=expressive (the
 // shell-controls-expressive ctest entries): the check box, a menu's rows
@@ -99,16 +100,7 @@ Item {
         }
 
         function fills() {
-            const list = []
-            const walk = item => {
-                for (let i = 0; i < item.children.length; ++i) {
-                    if (item.children[i].objectName === "rowFill")
-                        list.push(item.children[i])
-                    walk(item.children[i])
-                }
-            }
-            walk(menu)
-            return list
+            return Items.descendants(menu, child => child.objectName === "rowFill")
         }
 
         function test_menu_rows() {

@@ -8,6 +8,7 @@ import "../../qml"
 import Vela.Shell.Test as ShellTest
 import "../../../common/tests/colors.js" as Colors
 import "../notifications.js" as Data
+import "../../../common/tests/items.js" as Items
 
 // Notifications under the expressive variants (notifications-variant and
 // controls-variant=expressive, the shell-controls-expressive test theme):
@@ -120,19 +121,8 @@ Item {
             verify(Colors.same(c[1].color, Theme.control))
             mouseMove(c[1], 100, 10)
             tryVerify(() => Colors.same(c[1].color, Theme.controlHover), 5000)
-            const summary = walk(c[1], x => x.text === "Ada" && x.font !== undefined)
+            const summary = Items.find(c[1], x => x.text === "Ada" && x.font !== undefined)
             compare(summary.font.weight, Theme.weightEmphasis)
-        }
-
-        function walk(item, test) {
-            if (test(item))
-                return item
-            for (let i = 0; i < item.children.length; ++i) {
-                const found = walk(item.children[i], test)
-                if (found)
-                    return found
-            }
-            return null
         }
     }
 }
