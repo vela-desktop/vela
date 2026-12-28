@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "about.h"
+#include "../../common/src/dbusreply.h"
 #include "asyncprocess.h"
 #include "dates.h"
 #include "systeminfo.h"
@@ -28,7 +29,6 @@ namespace {
 
 const QString hostnamed = QStringLiteral("org.freedesktop.hostname1");
 const QString hostnamedPath = QStringLiteral("/org/freedesktop/hostname1");
-constexpr QLatin1StringView propertiesInterface("org.freedesktop.DBus.Properties");
 
 QVariantMap row(const QString& label, const QString& value)
 {
@@ -132,13 +132,7 @@ void About::fetchHost()
     if (!m_bus.isConnected()) {
         return;
     }
-    QDBusMessage call =
-        QDBusMessage::createMethodCall(hostnamed, hostnamedPath, propertiesInterface, QStringLiteral("GetAll"));
-    call << hostnamed;
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* w) {
-        w->deleteLater();
-        const QDBusPendingReply<QVariantMap> reply = *w;
+    vela::dbus::getAll(this, m_bus, hostnamed, hostnamedPath, hostnamed, [this](const auto& reply) {
         if (reply.isError()) {
             return;
         }
@@ -172,11 +166,6 @@ void About::fetchHost()
             emit detailsChanged();
         }
     });
-}
-
-void About::loadDetails()
-{
-    ensureDetails(true);
 }
 
 void About::ensureDetails(bool notify)

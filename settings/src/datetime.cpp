@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "datetime.h"
+#include "../../common/src/dbusreply.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDateTime>
 #include <QTimeZone>
 #include <QVariantMap>
@@ -15,7 +15,6 @@ namespace {
 
 const QString timedated = QStringLiteral("org.freedesktop.timedate1");
 const QString timedatedPath = QStringLiteral("/org/freedesktop/timedate1");
-constexpr QLatin1StringView propertiesInterface("org.freedesktop.DBus.Properties");
 
 } // namespace
 
@@ -46,16 +45,10 @@ void DateTime::refresh()
         emit changed();
         return;
     }
-    QDBusMessage getAll =
-        QDBusMessage::createMethodCall(timedated, timedatedPath, propertiesInterface, QStringLiteral("GetAll"));
-    getAll << timedated;
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(getAll), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, generation](QDBusPendingCallWatcher* w) {
-        w->deleteLater();
+    vela::dbus::getAll(this, m_bus, timedated, timedatedPath, timedated, [this, generation](const auto& reply) {
         if (generation != m_generation) {
             return;
         }
-        const QDBusPendingReply<QVariantMap> reply = *w;
         const QVariantMap props = reply.isError() ? QVariantMap() : reply.value();
         m_available = !reply.isError();
         // Reopening the page or finishing one write can refresh both fields

@@ -60,7 +60,7 @@ public:
     Q_INVOKABLE bool isFavorite(const QString& path) const;
     Q_INVOKABLE bool allFavorites(const QStringList& paths) const;
     Q_INVOKABLE void setFavorite(const QString& path, bool on);
-    Q_INVOKABLE bool isPinned(const QString& path) const;
+    Q_INVOKABLE bool isPinned(const QString& path) const { return m_pinned.contains(path); }
     Q_INVOKABLE void pin(const QString& path);
     Q_INVOKABLE void unpin(const QString& path);
     // The recently used files: [{name, path, icon, modified, location}], most

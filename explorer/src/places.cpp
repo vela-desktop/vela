@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "places.h"
+#include "../../common/src/dbusreply.h"
 
 #include "foldermodel.h"
 #include "links.h"
@@ -278,11 +279,6 @@ void Places::saveQuickAccess()
     loadQuickAccess();
 }
 
-bool Places::isPinned(const QString& path) const
-{
-    return m_pinned.contains(path);
-}
-
 void Places::pin(const QString& path)
 {
     if (!m_pinned.contains(path)) {
@@ -363,11 +359,8 @@ void Places::readVolumes()
     Q_UNUSED(registered);
     QDBusMessage call = QDBusMessage::createMethodCall(udisks, QStringLiteral("/org/freedesktop/UDisks2"),
         QStringLiteral("org.freedesktop.DBus.ObjectManager"), QStringLiteral("GetManagedObjects"));
-    auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(call), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
-        watcher->deleteLater();
+    vela::dbus::watch<ManagedObjects>(this, QDBusConnection::systemBus().asyncCall(call), [this](const auto& reply) {
         m_readingVolumes = false;
-        const QDBusPendingReply<ManagedObjects> reply = *watcher;
         if (reply.isError()) {
             return; // no udisks: only mounted drives
         }

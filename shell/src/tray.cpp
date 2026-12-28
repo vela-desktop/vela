@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "tray.h"
+#include "../../common/src/dbusreply.h"
 
 #include "../../common/trayitem.h"
 
@@ -10,7 +11,6 @@
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QDBusVariant>
 #include <QDateTime>
@@ -342,60 +342,55 @@ void TrayModel::removeItem(const QString& address)
 
 void TrayModel::refresh(Item* item)
 {
-    QDBusMessage get = QDBusMessage::createMethodCall(item->service, item->path,
-        QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("GetAll"));
-    get << itemInterface;
-    auto* call = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(get), this);
-    const QString address = item->address;
-    connect(call, &QDBusPendingCallWatcher::finished, this, [this, address](QDBusPendingCallWatcher* call) {
-        call->deleteLater();
-        const QDBusPendingReply<QVariantMap> reply = *call;
-        Item* item = nullptr;
-        for (const auto& candidate : m_items) {
-            if (candidate->address == address) {
-                item = candidate.get();
+    vela::dbus::getAll(this, QDBusConnection::sessionBus(), item->service, item->path, itemInterface,
+        [this, address = item->address](const auto& reply) {
+            Item* item = nullptr;
+            for (const auto& candidate : m_items) {
+                if (candidate->address == address) {
+                    item = candidate.get();
+                }
             }
-        }
-        if (!item || reply.isError()) {
-            return;
-        }
-        const QVariantMap properties = reply.value();
-        item->status = properties.value(QStringLiteral("Status")).toString();
-        item->title = vela::tray::tooltipTitle(properties.value(QStringLiteral("ToolTip")));
-        if (item->title.isEmpty()) {
-            item->title = properties.value(QStringLiteral("Title")).toString();
-        }
-        if (item->key.isEmpty() || vela::tray::hasId(properties)) {
-            item->key = vela::tray::key(properties);
-        }
-        item->itemIsMenu = properties.value(QStringLiteral("ItemIsMenu")).toBool();
-        item->menuPath = properties.value(QStringLiteral("Menu")).value<QDBusObjectPath>().path();
+            if (!item || reply.isError()) {
+                return;
+            }
+            const QVariantMap properties = reply.value();
+            item->status = properties.value(QStringLiteral("Status")).toString();
+            item->title = vela::tray::tooltipTitle(properties.value(QStringLiteral("ToolTip")));
+            if (item->title.isEmpty()) {
+                item->title = properties.value(QStringLiteral("Title")).toString();
+            }
+            if (item->key.isEmpty() || vela::tray::hasId(properties)) {
+                item->key = vela::tray::key(properties);
+            }
+            item->itemIsMenu = properties.value(QStringLiteral("ItemIsMenu")).toBool();
+            item->menuPath = properties.value(QStringLiteral("Menu")).value<QDBusObjectPath>().path();
 
-        // The icon: the "attention" one if the app asks for it; the theme
-        // name, otherwise the image the app sends.
-        const bool attention = item->status == QLatin1String("NeedsAttention");
-        const QString themePath = properties.value(QStringLiteral("IconThemePath")).toString();
-        QString name = properties.value(QLatin1String(attention ? "AttentionIconName" : "IconName")).toString();
-        QImage image;
-        if (name.isEmpty()) {
-            image = decodePixmaps(properties.value(QLatin1String(attention ? "AttentionIconPixmap" : "IconPixmap")));
-        }
-        if (attention && name.isEmpty() && image.isNull()) {
-            name = properties.value(QStringLiteral("IconName")).toString();
-            if (name.isEmpty()) image = decodePixmaps(properties.value(QStringLiteral("IconPixmap")));
-        }
-        if (!name.isEmpty()) {
-            item->pixmap = {};
-            item->icon = iconSource(name, themePath);
-        } else if (!image.isNull()) {
-            const QString key = QString::number(++m_serial);
-            item->pixmap = std::move(image);
-            item->icon = QStringLiteral("image://tray/") + key;
-        }
-        item->loaded = true;
-        const int row = rowOf(item);
-        Q_EMIT dataChanged(index(row), index(row));
-    });
+            // The icon: the "attention" one if the app asks for it; the theme
+            // name, otherwise the image the app sends.
+            const bool attention = item->status == QLatin1String("NeedsAttention");
+            const QString themePath = properties.value(QStringLiteral("IconThemePath")).toString();
+            QString name = properties.value(QLatin1String(attention ? "AttentionIconName" : "IconName")).toString();
+            QImage image;
+            if (name.isEmpty()) {
+                image =
+                    decodePixmaps(properties.value(QLatin1String(attention ? "AttentionIconPixmap" : "IconPixmap")));
+            }
+            if (attention && name.isEmpty() && image.isNull()) {
+                name = properties.value(QStringLiteral("IconName")).toString();
+                if (name.isEmpty()) image = decodePixmaps(properties.value(QStringLiteral("IconPixmap")));
+            }
+            if (!name.isEmpty()) {
+                item->pixmap = {};
+                item->icon = iconSource(name, themePath);
+            } else if (!image.isNull()) {
+                const QString key = QString::number(++m_serial);
+                item->pixmap = std::move(image);
+                item->icon = QStringLiteral("image://tray/") + key;
+            }
+            item->loaded = true;
+            const int row = rowOf(item);
+            Q_EMIT dataChanged(index(row), index(row));
+        });
 }
 
 QImage TrayModel::pixmap(const QString& key) const
@@ -430,11 +425,6 @@ TrayModel::Item* TrayModel::itemById(int id) const
         }
     }
     return nullptr;
-}
-
-int TrayModel::rowCount(const QModelIndex& parent) const
-{
-    return parent.isValid() ? 0 : int(m_items.size());
 }
 
 QVariant TrayModel::data(const QModelIndex& index, int role) const
