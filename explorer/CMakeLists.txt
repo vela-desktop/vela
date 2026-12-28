@@ -139,6 +139,7 @@ if(VELA_BUILD_TOOLS)
     qt_add_executable(vela-files-foldermodel-test tests/foldermodel_test.cpp)
     target_compile_options(vela-files-foldermodel-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-files-foldermodel-test PRIVATE vela-files-core Qt6::Test)
+    target_link_options(vela-files-foldermodel-test PRIVATE "LINKER:--wrap=statx")
     vela_add_qt_test(NAME files-foldermodel COMMAND vela-files-foldermodel-test ISOLATE_XDG)
 
     qt_add_executable(vela-files-places-test tests/places_test.cpp)

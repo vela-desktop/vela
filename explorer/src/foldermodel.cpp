@@ -357,6 +357,23 @@ void FolderModel::start(bool refresh)
         sinceFlush.start();
         bool first = true;
         auto flush = [&](bool finished) {
+            if (counter->load() != generation) {
+                return false;
+            }
+            // The path can start naming another folder between the
+            // identity read and opening the iterator, or between batches.
+            // Never publish the new entries with the previous parent key.
+            if (directory != vela::files::removal::directoryObject(path)) {
+                QMetaObject::invokeMethod(
+                    qApp,
+                    [self, generation] {
+                        if (self && self->m_generation->load() == generation) {
+                            self->start(false);
+                        }
+                    },
+                    Qt::QueuedConnection);
+                return false;
+            }
             QMetaObject::invokeMethod(
                 qApp,
                 [self, generation, directoryId, entries = std::move(batch), finished]() mutable {
@@ -368,6 +385,7 @@ void FolderModel::start(bool refresh)
             batch = {};
             sinceFlush.restart();
             first = false;
+            return true;
         };
         const QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System | QDir::Hidden;
         if (search.isEmpty()) {
@@ -382,8 +400,8 @@ void FolderModel::start(bool refresh)
                 // once in pieces.
                 // Also bound the first sort on fast local storage. A time
                 // limit alone can leave tens of thousands of rows for it.
-                if ((first && batch.size() >= 4096) || sinceFlush.elapsed() > (first ? 60 : 150)) {
-                    flush(false);
+                if (((first && batch.size() >= 4096) || sinceFlush.elapsed() > (first ? 60 : 150)) && !flush(false)) {
+                    return;
                 }
             }
         } else {
@@ -413,8 +431,8 @@ void FolderModel::start(bool refresh)
                         it.fileInfo(), inTrash, vela::files::removal::directoryObject(it.fileInfo().absolutePath())));
                     ++found;
                 }
-                if (!batch.isEmpty() && sinceFlush.elapsed() > 150) {
-                    flush(false);
+                if (!batch.isEmpty() && sinceFlush.elapsed() > 150 && !flush(false)) {
+                    return;
                 }
             }
         }

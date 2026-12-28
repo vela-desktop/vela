@@ -250,10 +250,11 @@ struct CopiedSource {
                     && st.st_ctim.tv_nsec == changed.tv_nsec));
     }
 
-    bool matches(bool removing, const Links& expected) const
+    bool matches(bool removing, const Links& expected, int fd = -1) const
     {
         struct stat st { };
-        if (::lstat(path.constData(), &st) != 0 || st.st_dev != device || st.st_ino != inode) {
+        const int result = fd < 0 ? ::lstat(path.constData(), &st) : ::fstat(fd, &st);
+        if (result != 0 || st.st_dev != device || st.st_ino != inode) {
             return false;
         }
         // Removing children changes the directory's timestamps and link count.
@@ -404,7 +405,8 @@ struct CleanupFolders {
 };
 
 bool removeCopiedSources(const QList<CopiedSource>& entries, const QString& destination, dev_t syncDevice,
-    const std::atomic_bool& stop, bool contentsVerified, const auto& sharedLink)
+    const std::atomic_bool& stop, bool contentsVerified, const auto& sharedLink, const auto& destinationFolder,
+    QString& recovery)
 {
     const auto target = QFile::encodeName(destination);
     // Exchanges already checked the bytes before discarding the old item.
@@ -421,6 +423,10 @@ bool removeCopiedSources(const QList<CopiedSource>& entries, const QString& dest
             destinations.folders.insert(publishedPath(entries, entry, target), { syncDevice, entry.publishedInode });
         }
     }
+    using namespace vela::files::removal;
+    const auto base = QFileInfo(QFile::decodeName(entries.first().path)).absolutePath();
+    const auto bin = trashDir();
+    SourceCleanup cleanup(base == bin + QStringLiteral("/files") ? bin : base);
     for (auto it = entries.crbegin(); it != entries.crend(); ++it) {
         const auto key = qMakePair(it->device, it->inode);
         const auto expected = unlinked.value(key, it->links);
@@ -428,27 +434,44 @@ bool removeCopiedSources(const QList<CopiedSource>& entries, const QString& dest
         if (expected.count != it->links.count && !sameContents(it->path, published, it->size, it->symlink, stop)) {
             return false;
         }
-        // Observe link-count changes through the original inode, even if a
-        // writer changes the name we just unlinked.
-        const bool shared = !it->directory && expected.count > 1;
-        const int fd = shared ? ::open(it->path.constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC) : -1;
-        if (shared && fd < 0) {
+        // Pin the entry before checking it. Copy fallback must not unlink
+        // a writer's later save at the original name. Keep the same pin
+        // through cleanup to observe link-count changes on hard links.
+        const int fd = ::open(it->path.constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0) {
             return false;
         }
-        const auto closeLink = qScopeGuard([fd] {
-            if (fd >= 0) {
-                ::close(fd);
-            }
-        });
+        const auto closeLink = qScopeGuard([fd] { ::close(fd); });
+        const auto path = QFile::decodeName(it->path);
+        const auto id = identify(fd, directoryObject(QFileInfo(path).absolutePath()));
         // A merge may publish into an approved bind mount on the same
         // device. Only the source tree is being removed.
         if (stop.load() || !sources.parentsMatch(entries.first().path, it->path)
             || !destinations.parentsMatch(target, published, true) || !it->publishedAt(published, syncDevice, &expected)
-            || !it->matches(true, expected) || stop.load()
-            || ::unlinkat(AT_FDCWD, it->path.constData(), it->directory ? AT_REMOVEDIR : 0) != 0) {
+            || !id.valid() || !it->matches(true, expected, fd) || stop.load()) {
             return false;
         }
-        if (shared) {
+        // The claim itself can race a save at the published name. Restore
+        // the source if its verified copy no longer occupies that name.
+        const auto result = cleanup.remove({ path, id }, stop, [&] {
+            auto current = expected;
+            if (it->device == syncDevice && it->publishedInode == it->inode) {
+                // A pre-existing hard link shares the claim's ctime change.
+                struct stat st { };
+                if (::fstat(fd, &st) != 0 || st.st_nlink != expected.count) {
+                    return false;
+                }
+                current.changed = st.st_ctim;
+            }
+            return destinationFolder.matches() && destinations.parentsMatch(target, published, true)
+                && it->publishedAt(published, syncDevice, &current);
+        });
+        struct stat replacement { };
+        if (result.status != Status::Deleted || ::lstat(it->path.constData(), &replacement) == 0 || errno != ENOENT) {
+            recovery = result.recovery;
+            return false;
+        }
+        if (!it->directory && expected.count > 1) {
             struct stat st { };
             if (::fstat(fd, &st) != 0 || st.st_dev != it->device || st.st_ino != it->inode
                 || st.st_nlink != expected.count - 1) {
@@ -2372,7 +2395,7 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                 if (!transfer.destination->matches() || (transfer.returning && !transfer.returning->current())
                     || !(linkedMove ? linkedMove->finish(copiedSources.first(), destination, job->cancelled, recovery)
                                     : removeCopiedSources(copiedSources, destination, syncDevice, job->cancelled,
-                                          synced, sharedLink))) {
+                                          synced, sharedLink, *transfer.destination, recovery))) {
                     error = QCoreApplication::translate("Files", "Copied %1, but couldn't remove the source %2")
                                 .arg(destination, source);
                     if (!recovery.isEmpty()) {

@@ -26,7 +26,7 @@ public:
 
 private:
     bool createdOnce(int watch, const QByteArray& name) const;
-    std::optional<ino_t> createInDrop(int fd, const QByteArray& name, const QString& sibling, dev_t device);
+    std::optional<ino_t> createInDrop(int fd, const QByteArray& name, dev_t device, mode_t mode);
 
     int events = -1;
     QString unverified;

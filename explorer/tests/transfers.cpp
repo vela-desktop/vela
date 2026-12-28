@@ -101,6 +101,8 @@ struct TransferFault {
     int failSync = 0;
     int syncs = 0;
     bool inserted = false;
+    bool swapped = false;
+    QString originalStage;
 };
 
 TransferFault& transferFault()
@@ -1336,6 +1338,43 @@ private slots:
         QVERIFY(!QFileInfo::exists(path("target/file.bin")));
     }
 
+    void parseFileMounts()
+    {
+        const auto table = path("mounts");
+        write(table,
+            "tmpfs /dev/shm tmpfs rw 0 0\n"
+            "/dev/mapper/archive\\040disk /dev/shm/a\\040file\\011\\043\\134040 ext4 rw,bind 0 0\n"
+            "/dev/other /dev/shm/next\\012line ext4 ro,bind 0 0\n");
+        const auto mounts = vela::files::mountedDevices(table);
+        QCOMPARE(mounts.size(), 3);
+        QCOMPARE(mounts.value("/dev/shm"), QStringLiteral("tmpfs"));
+        QCOMPARE(mounts.value("/dev/shm/a file\t#\\040"), QStringLiteral("/dev/mapper/archive disk"));
+        QCOMPARE(mounts.value("/dev/shm/next\nline"), QStringLiteral("/dev/other"));
+    }
+
+    void transferIncludesFileMount()
+    {
+        using namespace vela::files;
+        const auto file = path("source/mounted");
+        const auto other = path("source/mounted-too");
+        const auto link = path("alias");
+        const auto target = path("target");
+        write(file, "item");
+        write(other, "another");
+        QVERIFY(QDir().mkpath(target));
+        QVERIFY(QFile::link(file, link));
+        const QString device = path("mock-device");
+        const QMultiMap<QString, QString> mounts { { QFileInfo(file).canonicalFilePath(), device } };
+
+        QVERIFY(transferDevices({ file }, target, mounts).contains(device));
+        QVERIFY(transferDevices({ path("source") }, target, mounts).contains(device));
+        QVERIFY(!transferDevices({ other }, target, mounts).contains(device));
+        QVERIFY(!transferDevices({ link }, target, mounts).contains(device));
+        const auto fifo = path("pipe");
+        QCOMPARE(::mkfifo(QFile::encodeName(fifo).constData(), 0600), 0);
+        QVERIFY(!transferDevices({ fifo }, target, mounts).contains(device));
+    }
+
     void detectsFilesystemsMountedBelowCopiedFolders()
     {
         const QStorageInfo outer(QStringLiteral("/"));
@@ -2408,6 +2447,44 @@ private slots:
         QVERIFY(m_ops->undoText().isEmpty());
     }
 
+    void newFolderInDrop_data()
+    {
+        QTest::addColumn<bool>("crossMount");
+        QTest::newRow("temp") << false;
+        QTest::newRow("sibling") << true;
+    }
+
+    void newFolderInDrop()
+    {
+        QFETCH(bool, crossMount);
+        if (::geteuid() == 0) {
+            QSKIP("Root can read a write-only directory");
+        }
+        const auto drop = path("drop");
+        QVERIFY(QDir().mkpath(drop));
+        QVERIFY(QFile::setPermissions(drop, QFile::WriteOwner | QFile::ExeOwner));
+        const auto restore =
+            qScopeGuard([&] { QFile::setPermissions(drop, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner); });
+        fault.crossMountTemp = crossMount;
+        bool privateStage = false;
+        fault.afterRename = [&](const char* from, const char*, unsigned) {
+            struct stat stage { };
+            const auto parent = QFile::encodeName(QFileInfo(QFile::decodeName(from)).absolutePath());
+            privateStage = ::stat(parent.constData(), &stage) == 0 && (stage.st_mode & 0777) == 0700;
+        };
+        const mode_t previous = ::umask(0027);
+        const auto folder = m_ops->createFolder(drop);
+        ::umask(previous);
+        fault.afterRename = {};
+        QVERIFY(!folder.isEmpty());
+        QCOMPARE(fault.inserted, crossMount);
+        QVERIFY(privateStage);
+        struct stat created { };
+        QCOMPARE(::stat(QFile::encodeName(folder).constData(), &created), 0);
+        QCOMPARE(created.st_mode & 0777, 0750);
+        QVERIFY(leftovers(m_dir->path()).isEmpty());
+    }
+
     void dropFolderOnDifferentMount()
     {
         if (::geteuid() == 0) {
@@ -2552,11 +2629,12 @@ private slots:
         if (moving) {
             QVERIFY(QDir().mkpath(path("b")));
             fault.crossDeviceSource = QFile::encodeName(path("a/item"));
-            fault.onSync = [this] {
-                fault.oldLookup = fault.crossDeviceSource;
-                // Byte comparison, metadata pass, final pre-unlink check.
-                fault.lookupCountdown = 3;
-                return false;
+            // The final source check now uses a pinned descriptor. Pause
+            // when its name is about to be claimed, before any unlink.
+            fault.beforeClaim = [this](const char* name) {
+                if (!fault.inserted && QByteArrayView(name) == "item") {
+                    fault.inserted = fault.onLookup();
+                }
             };
         } else {
             QVERIFY(QDir().mkpath(path("b/item")));
@@ -3067,6 +3145,40 @@ private slots:
         QCOMPARE(read(second), QByteArray("different"));
         const int validId = jobs.last().toMap().value("id").toInt();
         QCOMPARE(m_ops->deletionResults(validId).constFirst().toMap().value("status").toString(), "changed");
+    }
+
+    void recoveryAfterStageRename()
+    {
+        const auto first = path("first");
+        const auto moved = path("renamed-stage");
+        write(first, "one");
+        fault.afterRename = [this, first, moved](const char* from, const char*, unsigned) {
+            if (QByteArrayView(from) != "first" || !fault.originalStage.isEmpty()) {
+                return;
+            }
+            const auto matches = QDir(m_dir->path()).entryList({ ".vela-remove-*" }, QDir::Hidden | QDir::Dirs);
+            if (matches.size() == 1) {
+                fault.originalStage = path(matches.constFirst());
+                fault.inserted = QDir().rename(fault.originalStage, moved) && QDir().mkdir(fault.originalStage)
+                    && createConcurrentFile(QFile::encodeName(first));
+            }
+        };
+        fault.beforeUnlink = [](const char* name) { return QByteArrayView(name) != "first"; };
+        m_ops->deletePermanently(planFor({ first }));
+        const auto id = m_ops->jobs().constLast().toMap().value("id").toInt();
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(fault.inserted);
+        const auto row = m_ops->deletionResults(id).constFirst().toMap();
+        QCOMPARE(row.value("status").toString(), "kept");
+        QCOMPARE(read(first), "concurrent");
+        QCOMPARE(read(moved + "/files/first"), "one");
+        QCOMPARE(row.value("recovery").toString(), moved);
+        const auto recovered = vela::files::removal::recoveryFolders();
+        QVERIFY(recovered.contains(moved));
+        QVERIFY(!recovered.contains(fault.originalStage));
+        QVERIFY(QDir().rename(moved, path("elsewhere")));
+        write(moved + "/files/unrelated", "keep");
+        QVERIFY(!vela::files::removal::recoveryFolders().contains(moved));
     }
 
     void permanentDeletionRace_data()
@@ -3742,6 +3854,98 @@ private slots:
         m_ops->undo();
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
         QCOMPARE(read(output), QByteArray("keep"));
+    }
+
+    void destinationReplacedDuringSourceClaim_data()
+    {
+        QTest::addColumn<bool>("fallback");
+        QTest::newRow("link") << false;
+        QTest::newRow("copy") << true;
+    }
+
+    void destinationReplacedDuringSourceClaim()
+    {
+        QFETCH(bool, fallback);
+        const auto source = path("a/file");
+        const auto output = path("b/file");
+        write(source, "source");
+        write(output, "old");
+        write(path("writer"), "latest save");
+        fault.linkError = fallback ? EOPNOTSUPP : 0;
+        fault.afterRename = [this, output](const char* from, const char*, unsigned flags) {
+            if (flags == RENAME_NOREPLACE && !fault.swapped && QByteArrayView(from) == "file") {
+                fault.swapped =
+                    __real_rename(QFile::encodeName(path("writer")).constData(), QFile::encodeName(output).constData())
+                    == 0;
+            }
+        };
+        const auto error = transfer({ source }, path("b"), 2);
+        QVERIFY(fault.swapped);
+        QCOMPARE(read(output), "latest save");
+        QCOMPARE(read(source), "source");
+        QVERIFY(!error.isEmpty());
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void copiedSourceReplacedDuringCleanup_data()
+    {
+        QTest::addColumn<QString>("phase");
+        for (const char* phase : { "before-claim", "before-unlink", "rollback-collision", "unlink-failure" }) {
+            QTest::newRow(phase) << QString::fromLatin1(phase);
+        }
+    }
+
+    void copiedSourceReplacedDuringCleanup()
+    {
+        QFETCH(QString, phase);
+        const auto source = path("a/file");
+        const auto output = path("b/file");
+        const auto before = QFile::encodeName(source);
+        const auto writer = QFile::encodeName(path("writer"));
+        write(source, "source");
+        write(output, "old");
+        write(path("writer"), "latest save");
+        fault.linkError = EOPNOTSUPP;
+        const auto save = [this, writer, before](const char* name) {
+            if (!fault.swapped && (QByteArrayView(name) == "file" || before == name)) {
+                fault.swapped = __real_rename(writer.constData(), before.constData()) == 0;
+            }
+        };
+        if (phase == "before-claim" || phase == "rollback-collision") {
+            fault.beforeClaim = save;
+        }
+        if (phase == "rollback-collision") {
+            fault.afterRename = [this, before](const char* from, const char*, unsigned) {
+                if (fault.swapped && QByteArrayView(from) == "file") {
+                    createConcurrentFile(before);
+                }
+            };
+        }
+        fault.beforeUnlink = [phase, save, before](const char* name) {
+            if (phase == "before-unlink") {
+                save(name);
+            }
+            return phase != "unlink-failure" || (QByteArrayView(name) != "file" && before != name);
+        };
+        const auto error = transfer({ source }, path("b"), 2);
+        QVERIFY(fault.inserted);
+        QCOMPARE(read(output), "source");
+        if (phase == "rollback-collision") {
+            QCOMPARE(read(source), "concurrent");
+            const auto folders = vela::files::removal::recoveryFolders();
+            const auto stage = std::find_if(
+                folders.cbegin(), folders.cend(), [&](const QString& folder) { return folder.startsWith(path("a/")); });
+            QVERIFY(stage != folders.cend());
+            QCOMPARE(read(*stage + "/files/file"), "latest save");
+            QVERIFY(error.contains(*stage));
+        } else if (phase == "unlink-failure") {
+            QCOMPARE(read(source), "source");
+        } else {
+            QVERIFY(fault.swapped);
+            QCOMPARE(read(source), "latest save");
+        }
+        QVERIFY(!error.isEmpty());
+        QVERIFY(m_ops->undoText().isEmpty());
     }
 
     void moveReplacingFile_data()
