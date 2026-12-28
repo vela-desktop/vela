@@ -78,18 +78,16 @@ Page {
     CardGroup {
         title: qsTr("Bluetooth devices")
         visible: Bluetooth.available || Bluetooth.platformBlocked
-        Card {
+        SwitchCard {
             icon: "preferences-system-bluetooth"
             title: qsTranslate("SettingsCatalog", "Bluetooth")
             // BlueZ's own Discoverable (docs/bluetooth.md §6.6, rule 2).
             description: !Bluetooth.powered ? qsTr("Off")
                 : Bluetooth.adapter.discoverable ? qsTr("Discoverable as \"%1\"").arg(Bluetooth.adapter.name)
                 : qsTr("On")
-            trailing: Switch {
-                checked: Bluetooth.powered
-                usable: Bluetooth.active
-                onToggled: Bluetooth.setPowered(checked)
-            }
+            checked: Bluetooth.powered
+            usable: Bluetooth.active
+            onToggled: Bluetooth.setPowered(checked)
         }
         LinkCard {
             icon: "list-add"

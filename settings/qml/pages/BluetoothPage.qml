@@ -48,18 +48,16 @@ Page {
 
     StillVisibleCard {}
 
-    Card {
+    ActionCard {
         objectName: "add"
         visible: Bluetooth.available
         icon: "list-add"
         title: qsTr("Devices")
         description: qsTr("Mouse, keyboard, pen, audio, displays and docks, other devices")
-        trailing: Button {
-            objectName: "addButton"
-            text: qsTranslate("SettingsCatalog", "Add device")
-            usable: Bluetooth.powered && Bluetooth.active
-            onClicked: addDialog.start()
-        }
+        buttonName: "addButton"
+        buttonText: qsTranslate("SettingsCatalog", "Add device")
+        usable: Bluetooth.powered && Bluetooth.active
+        onTriggered: addDialog.start()
     }
 
     BodyText {
@@ -94,15 +92,13 @@ Page {
     CardGroup {
         objectName: "deviceSettings"
         title: qsTr("Device settings")
-        Card {
+        SwitchCard {
             icon: "battery-caution"
             title: qsTr("Low battery notifications")
             description: qsTr("When a mouse, keyboard, headset or another wireless device is running out of battery")
-            trailing: Switch {
-                objectName: "deviceBatteryNotify"
-                checked: Prefs.deviceBatteryNotify
-                onToggled: Prefs.deviceBatteryNotify = checked
-            }
+            switchName: "deviceBatteryNotify"
+            checked: Prefs.deviceBatteryNotify
+            onToggled: Prefs.deviceBatteryNotify = checked
         }
     }
 
@@ -110,16 +106,14 @@ Page {
         objectName: "advanced"
         title: qsTr("Advanced")
         visible: Bluetooth.adapters.length >= 2
-        Card {
+        ChoiceCard {
             icon: "preferences-system-bluetooth"
             title: qsTr("Bluetooth adapter")
             description: qsTr("The one this PC uses")
-            trailing: Choice {
-                model: Bluetooth.adapters.map(a => ({ text: a.name !== "" ? a.name + " (" + a.address + ")" : a.address }))
-                currentIndex: Bluetooth.adapters.findIndex(a => a.inUse)
-                usable: Bluetooth.active
-                onChosen: index => Bluetooth.useAdapter(Bluetooth.adapters[index].address)
-            }
+            model: Bluetooth.adapters.map(a => ({ text: a.name !== "" ? a.name + " (" + a.address + ")" : a.address }))
+            currentIndex: Bluetooth.adapters.findIndex(a => a.inUse)
+            usable: Bluetooth.active
+            onChosen: index => Bluetooth.useAdapter(Bluetooth.adapters[index].address)
         }
     }
 

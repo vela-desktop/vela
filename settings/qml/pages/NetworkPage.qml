@@ -55,30 +55,26 @@ Page {
     }
 
     // --- Wi-Fi ---
-    Card {
+    SwitchCard {
         visible: Status.wifiAvailable
         icon: "network-wireless"
         title: qsTranslate("SettingsCatalog", "Wi-Fi")
         description: Status.wifiEnabled ? (page.wifiDevice && page.wifiDevice.connection !== "" ? qsTr("Connected to ") + page.wifiDevice.connection : qsTr("Not connected")) : qsTr("Off")
-        trailing: Switch {
-            checked: Status.wifiEnabled
-            onToggled: {
-                Status.setWifiEnabled(checked)
-                if (checked) scanLater.start()
-            }
+        checked: Status.wifiEnabled
+        onToggled: {
+            Status.setWifiEnabled(checked)
+            if (checked) scanLater.start()
         }
         Timer { id: scanLater; interval: 2000; onTriggered: Network.scan() }
     }
-    Card {
+    ActionCard {
         visible: Status.wifiAvailable && Status.wifiEnabled
         icon: "view-refresh"
         title: qsTr("Available networks")
         description: Network.scanning ? qsTr("Searching...") : Network.wifiNetworks.length + qsTr(" networks")
-        trailing: Button {
-            text: qsTr("Refresh")
-            usable: !Network.scanning
-            onClicked: Network.scan()
-        }
+        buttonText: qsTr("Refresh")
+        usable: !Network.scanning
+        onTriggered: Network.scan()
         contentItem: Column {
             width: parent.width
             spacing: 2

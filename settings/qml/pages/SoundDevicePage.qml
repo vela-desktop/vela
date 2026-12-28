@@ -92,24 +92,22 @@ Page {
     CardGroup {
         visible: page.device !== undefined
         title: page.device && page.device.bluetooth ? qsTr("Headset") : qsTr("Sound card")
-        Card {
+        SwitchCard {
             visible: page.offProfile !== undefined
             icon: "system-shutdown"
             title: qsTr("Use this device")
             description: page.device && page.device.profileError ? qsTr("Couldn't change it. The device may be busy.") : ""
-            trailing: Switch {
-                checked: page.device !== undefined && !page.device.off
-                usable: page.device !== undefined && !page.device.profilePending
-                    && (page.device.off ? page.bestProfile() !== undefined : true)
-                onToggled: {
-                    const p = checked ? page.bestProfile() : page.offProfile
-                    if (p !== undefined) {
-                        Audio.setProfile(page.device.name, p.index)
-                    }
+            checked: page.device !== undefined && !page.device.off
+            usable: page.device !== undefined && !page.device.profilePending
+                && (page.device.off ? page.bestProfile() !== undefined : true)
+            onToggled: {
+                const p = checked ? page.bestProfile() : page.offProfile
+                if (p !== undefined) {
+                    Audio.setProfile(page.device.name, p.index)
                 }
             }
         }
-        Card {
+        ChoiceCard {
             id: profileCard
             // Off is the switch above.
             readonly property var choices: page.device ? page.device.profiles.filter(p => p.name !== "off") : []
@@ -119,12 +117,10 @@ Page {
             description: page.device && page.device.bluetooth
                 ? qsTr("High quality for listening, or calls with the headset's microphone")
                 : qsTr("Which outputs and inputs the sound card offers")
-            trailing: Choice {
-                model: profileCard.choices.map(p => ({ text: p.description }))
-                usable: page.device !== undefined && !page.device.profilePending
-                currentIndex: page.device ? profileCard.choices.findIndex(p => p.index === page.device.profile) : -1
-                onChosen: index => Audio.setProfile(page.device.name, profileCard.choices[index].index)
-            }
+            model: profileCard.choices.map(p => ({ text: p.description }))
+            usable: page.device !== undefined && !page.device.profilePending
+            currentIndex: page.device ? profileCard.choices.findIndex(p => p.index === page.device.profile) : -1
+            onChosen: index => Audio.setProfile(page.device.name, profileCard.choices[index].index)
         }
     }
 
@@ -196,15 +192,13 @@ Page {
                 }
             }
         }
-        Card {
+        ActionCard {
             visible: page.output
             icon: "media-playback-start"
             title: qsTr("Test sound")
             description: qsTr("A chime on the left, then on the right")
-            trailing: Button {
-                text: page.playing ? qsTr("Stop") : qsTr("Test")
-                onClicked: page.playing ? Audio.stopTestSound() : Audio.playTestSound(page.endpoint.name)
-            }
+            buttonText: page.playing ? qsTr("Stop") : qsTr("Test")
+            onTriggered: page.playing ? Audio.stopTestSound() : Audio.playTestSound(page.endpoint.name)
         }
         Card {
             visible: !page.output
@@ -253,32 +247,28 @@ Page {
                 return now + " · " + qsTr("Converted: %1").arg(apps)
             }
         }
-        Card {
+        ChoiceCard {
             icon: "chronometer"
             title: qsTranslate("SettingsCatalog", "Sample rate")
             description: formatGroup.endpoint && formatGroup.endpoint.rateError
                 ? qsTr("Couldn't apply the sample rate. Please try again.")
                 : qsTr("Following the system, it changes with what plays")
-            trailing: Choice {
-                model: formatGroup.rateChoices
-                currentIndex: formatGroup.endpoint
-                    ? Math.max(0, formatGroup.rateChoices.findIndex(c => c.rate === formatGroup.endpoint.fixedRate)) : -1
-                onChosen: index => Audio.setEndpointRate(page.selected.kind, page.endpoint.name, formatGroup.rateChoices[index].rate)
-            }
+            model: formatGroup.rateChoices
+            currentIndex: formatGroup.endpoint
+                ? Math.max(0, formatGroup.rateChoices.findIndex(c => c.rate === formatGroup.endpoint.fixedRate)) : -1
+            onChosen: index => Audio.setEndpointRate(page.selected.kind, page.endpoint.name, formatGroup.rateChoices[index].rate)
         }
-        Card {
+        ChoiceCard {
             visible: formatGroup.formatChoices.length > 2
             icon: "audio-card"
             title: qsTr("Sample format")
             description: formatGroup.endpoint && formatGroup.endpoint.formatError
                 ? qsTr("Couldn't apply the sample format. Please try again.")
                 : qsTr("Choose another one only if the device has trouble with the best")
-            trailing: Choice {
-                model: formatGroup.formatChoices
-                currentIndex: formatGroup.endpoint
-                    ? Math.max(0, formatGroup.formatChoices.findIndex(c => c.name === formatGroup.endpoint.fixedFormat)) : -1
-                onChosen: index => Audio.setEndpointFormat(page.selected.kind, page.endpoint.name, formatGroup.formatChoices[index].name)
-            }
+            model: formatGroup.formatChoices
+            currentIndex: formatGroup.endpoint
+                ? Math.max(0, formatGroup.formatChoices.findIndex(c => c.name === formatGroup.endpoint.fixedFormat)) : -1
+            onChosen: index => Audio.setEndpointFormat(page.selected.kind, page.endpoint.name, formatGroup.formatChoices[index].name)
         }
     }
 

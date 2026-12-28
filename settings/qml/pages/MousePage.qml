@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import Vela.Controls
 
 // Bluetooth & devices > Mouse, like Windows 11: primary button, pointer speed,
 // "Enhance pointer precision", lines per wheel notch. The compositor applies
@@ -12,54 +11,36 @@ Page {
     readonly property var prefs: Prefs
 
     CardGroup {
-        Card {
+        ChoiceCard {
             icon: "input-mouse"
             title: qsTr("Primary mouse button")
-            trailing: Choice {
-                model: [qsTr("Left"), qsTr("Right")]
-                currentIndex: page.prefs.mouseLeftHanded ? 1 : 0
-                onChosen: index => page.prefs.mouseLeftHanded = index === 1
-            }
+            model: [qsTr("Left"), qsTr("Right")]
+            currentIndex: page.prefs.mouseLeftHanded ? 1 : 0
+            onChosen: index => page.prefs.mouseLeftHanded = index === 1
         }
-        Card {
+        IntegerCard {
             icon: "transform-move"
             title: qsTr("Mouse pointer speed")
-            trailing: Slider {
-                width: 220
-                from: 1
-                to: 20
-                stepSize: 1
-                live: false
-                value: page.prefs.mouseSpeed
-                onReleased: value => page.prefs.mouseSpeed = Math.round(value)
-            }
+            value: page.prefs.mouseSpeed
+            onReleased: value => page.prefs.mouseSpeed = value
         }
-        Card {
+        SwitchCard {
             icon: "edit-select"
             title: qsTr("Enhance pointer precision")
             description: qsTr("The pointer goes further when you move the mouse faster (acceleration)")
-            trailing: Switch {
-                checked: page.prefs.mousePrecision
-                onToggled: page.prefs.mousePrecision = checked
-            }
+            checked: page.prefs.mousePrecision
+            onToggled: page.prefs.mousePrecision = checked
         }
     }
 
     CardGroup {
         title: qsTr("Scrolling")
-        Card {
+        IntegerCard {
             icon: "input-mouse"
             title: qsTr("Lines to scroll at a time")
             description: qsTr("For each notch of the wheel")
-            trailing: Slider {
-                width: 220
-                from: 1
-                to: 20
-                stepSize: 1
-                live: false
-                value: page.prefs.wheelLines
-                onReleased: value => page.prefs.wheelLines = Math.round(value)
-            }
+            value: page.prefs.wheelLines
+            onReleased: value => page.prefs.wheelLines = value
         }
     }
 

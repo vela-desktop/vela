@@ -185,15 +185,13 @@ Page {
                 }
             }
         }
-        Card {
+        ActionCard {
             icon: "edit-undo"
             title: qsTr("Reset")
             description: qsTr("Every app uses the default output and input again")
-            trailing: Button {
-                text: qsTr("Reset")
-                usable: Audio.apps.some(a => a.output !== "" || a.input !== "")
-                onClicked: Audio.resetApps()
-            }
+            buttonText: qsTr("Reset")
+            usable: Audio.apps.some(a => a.output !== "" || a.input !== "")
+            onTriggered: Audio.resetApps()
         }
     }
 }

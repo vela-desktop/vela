@@ -19,33 +19,24 @@ Page {
 
     CardGroup {
         title: qsTr("Key repeat")
-        Card {
+        IntegerCard {
             icon: "chronometer"
             title: qsTr("Repeat delay")
             description: qsTr("How long to hold a key before it repeats: ") + Prefs.repeatDelay + " ms"
-            trailing: Slider {
-                width: 220
-                from: 150
-                to: 1000
-                stepSize: 50
-                live: false
-                value: Prefs.repeatDelay
-                onReleased: value => Prefs.repeatDelay = Math.round(value)
-            }
+            from: 150
+            to: 1000
+            stepSize: 50
+            value: Prefs.repeatDelay
+            onReleased: value => Prefs.repeatDelay = value
         }
-        Card {
+        IntegerCard {
             icon: "chronometer"
             title: qsTr("Repeat rate")
             description: Prefs.repeatRate + qsTr(" characters per second")
-            trailing: Slider {
-                width: 220
-                from: 5
-                to: 60
-                stepSize: 1
-                live: false
-                value: Prefs.repeatRate
-                onReleased: value => Prefs.repeatRate = Math.round(value)
-            }
+            from: 5
+            to: 60
+            value: Prefs.repeatRate
+            onReleased: value => Prefs.repeatRate = value
         }
         Card {
             icon: "edit-entry"
@@ -100,16 +91,14 @@ Page {
                 onPicked: value => Prefs.cornerKeys = value
             }
         }
-        Card {
+        SwitchCard {
             icon: "input-keyboard"
             title: qsTr("Numeric keypad always types digits")
             description: Prefs.numpadKeys === "custom" ? qsTr("An option in vela.conf changes the keypad")
                 : qsTr("Whatever Num Lock says, like on a Mac")
-            trailing: Switch {
-                objectName: "numpadDigits"
-                checked: Prefs.numpadKeys === "digits"
-                onToggled: Prefs.numpadKeys = checked ? "digits" : "default"
-            }
+            switchName: "numpadDigits"
+            checked: Prefs.numpadKeys === "digits"
+            onToggled: Prefs.numpadKeys = checked ? "digits" : "default"
         }
         Card {
             icon: "input-keyboard"
@@ -125,25 +114,21 @@ Page {
                 onPicked: value => Prefs.numLock = value
             }
         }
-        Card {
+        SwitchCard {
             icon: "input-keyboard"
             title: qsTranslate("SettingsCatalog", "Show Caps Lock on screen")
             description: qsTr("For a moment, each time Caps Lock turns on or off")
-            trailing: Switch {
-                objectName: "capsLockOsd"
-                checked: Prefs.capsLockOsd
-                onToggled: Prefs.capsLockOsd = checked
-            }
+            switchName: "capsLockOsd"
+            checked: Prefs.capsLockOsd
+            onToggled: Prefs.capsLockOsd = checked
         }
-        Card {
+        SwitchCard {
             icon: "start-here|start-here-kde"
             title: qsTr("Open Start with the Win key")
             description: qsTr("Pressing the Win key by itself opens Start; Win shortcuts work either way")
-            trailing: Switch {
-                objectName: "superOpensStart"
-                checked: Prefs.superOpensStart
-                onToggled: Prefs.superOpensStart = checked
-            }
+            switchName: "superOpensStart"
+            checked: Prefs.superOpensStart
+            onToggled: Prefs.superOpensStart = checked
         }
     }
 

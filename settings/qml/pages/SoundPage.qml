@@ -206,7 +206,7 @@ Page {
             destination: "volume-mixer"
             description: qsTr("Each app's volume, and the devices it uses")
         }
-        Card {
+        ChoiceCard {
             id: rateCard
             readonly property var choices: [{ text: qsTr("Automatic"), rate: 0 }]
                 .concat(Audio.sampleRates.map(r => ({ text: qsTr("%1 Hz").arg(r), rate: r })))
@@ -220,26 +220,22 @@ Page {
                 : Audio.sampleRateMode === "fixed"
                     ? qsTr("All sound is converted to %1 Hz").arg(Audio.sampleRate)
                     : qsTr("Set elsewhere: %1 Hz").arg(Audio.allowedRates.join(", "))
-            trailing: Choice {
-                model: rateCard.choices
-                currentIndex: rateCard.choices.findIndex(c => c.rate === Audio.sampleRate)
-                onChosen: index => {
-                    if (rateCard.choices[index].rate >= 0) {
-                        Audio.setSampleRate(rateCard.choices[index].rate)
-                    }
+            model: rateCard.choices
+            currentIndex: rateCard.choices.findIndex(c => c.rate === Audio.sampleRate)
+            onChosen: index => {
+                if (rateCard.choices[index].rate >= 0) {
+                    Audio.setSampleRate(rateCard.choices[index].rate)
                 }
             }
         }
-        Card {
+        ActionCard {
             icon: "view-refresh"
             title: qsTranslate("SettingsCatalog", "Restart audio")
             description: Audio.restartError ? qsTr("Couldn't restart audio. Check your systemd user services.")
                 : qsTr("If sound is stuck. Sound stops for a few seconds, and apps reconnect.")
-            trailing: Button {
-                text: qsTr("Restart")
-                usable: !Audio.restartPending
-                onClicked: Audio.restartAudio()
-            }
+            buttonText: qsTr("Restart")
+            usable: !Audio.restartPending
+            onTriggered: Audio.restartAudio()
         }
     }
 }

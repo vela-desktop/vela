@@ -189,28 +189,24 @@ Page {
                 : !page.policy.inhibition ? qsTr("Vela can't tell when an app, such as a video, needs the computer awake.")
                 : qsTr("The system doesn't allow suspending without confirmation.")
         }
-        Card {
+        SwitchCard {
             icon: "system-lock-screen"
             title: qsTr("Lock the screen when it turns off")
             titleLines: 2
             description: qsTr("You'll need your password to get back in")
-            trailing: Switch {
-                objectName: "lockOnIdle"
-                enabled: page.editable
-                checked: page.policy["lock-on-idle"] ?? page.prefs.lockOnIdle
-                onToggled: page.editor.setValue("lock-on-idle", checked ? 1 : 0)
-            }
+            switchName: "lockOnIdle"
+            usable: page.editable
+            checked: page.policy["lock-on-idle"] ?? page.prefs.lockOnIdle
+            onToggled: page.editor.setValue("lock-on-idle", checked ? 1 : 0)
         }
-        Card {
+        ChoiceCard {
             visible: page.profiles.length > 1
             icon: "battery-profile-performance"
             title: qsTr("Power mode")
             description: qsTr("Optimize your device based on power use and performance")
-            trailing: Choice {
-                model: page.profiles.map(p => page.profileNames[p])
-                currentIndex: page.profiles.indexOf(page.systemStatus.powerProfile)
-                onChosen: index => page.systemStatus.powerProfile = page.profiles[index]
-            }
+            model: page.profiles.map(p => page.profileNames[p])
+            currentIndex: page.profiles.indexOf(page.systemStatus.powerProfile)
+            onChosen: index => page.systemStatus.powerProfile = page.profiles[index]
         }
     }
 
@@ -218,27 +214,23 @@ Page {
         objectName: "battery"
         visible: page.systemStatus.batteryPresent
         title: qsTr("Battery")
-        Card {
+        SwitchCard {
             icon: "battery-caution"
             title: qsTr("Battery notifications")
             description: qsTr("Tell me when the battery is low, and when it's about to run out")
-            trailing: Switch {
-                objectName: "batteryNotify"
-                checked: page.prefs.batteryNotify
-                onToggled: page.prefs.batteryNotify = checked
-            }
+            switchName: "batteryNotify"
+            checked: page.prefs.batteryNotify
+            onToggled: page.prefs.batteryNotify = checked
         }
-        Card {
+        ChoiceCard {
             icon: "battery-low"
             title: qsTr("Low battery level")
             description: qsTr("The charge at which the low battery notification comes")
-            trailing: Choice {
-                objectName: "batteryLowLevel"
-                usable: page.prefs.batteryNotify
-                model: page.prefs.batteryLowLevels.map(level => level + "%")
-                currentIndex: page.prefs.batteryLowLevels.indexOf(page.prefs.batteryLowLevel)
-                onChosen: index => page.prefs.batteryLowLevel = page.prefs.batteryLowLevels[index]
-            }
+            choiceName: "batteryLowLevel"
+            usable: page.prefs.batteryNotify
+            model: page.prefs.batteryLowLevels.map(level => level + "%")
+            currentIndex: page.prefs.batteryLowLevels.indexOf(page.prefs.batteryLowLevel)
+            onChosen: index => page.prefs.batteryLowLevel = page.prefs.batteryLowLevels[index]
         }
     }
 }

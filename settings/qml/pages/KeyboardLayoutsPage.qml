@@ -31,7 +31,7 @@ Page {
 
     CardGroup {
         title: qsTranslate("SettingsCatalog", "Keyboard layout")
-        Card {
+        ActionCard {
             objectName: "layoutSource"
             icon: "input-keyboard"
             title: page.fromEnvironment ? qsTr("Set by environment variables")
@@ -43,12 +43,10 @@ Page {
                 : page.layouts.length > 1 && page.winSpaceSwitches ? qsTr("Win+Space to switch between layouts")
                 : page.layouts.length === 0 ? page.names(page.source.layouts)
                 : ""
-            trailing: Button {
-                objectName: "addLayout"
-                enabled: !page.full
-                text: qsTr("Add a keyboard")
-                onClicked: addDialog.openToAdd()
-            }
+            buttonName: "addLayout"
+            usable: !page.full
+            buttonText: qsTr("Add a keyboard")
+            onTriggered: addDialog.openToAdd()
         }
         Repeater {
             model: page.layouts

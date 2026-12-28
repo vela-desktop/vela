@@ -19,14 +19,12 @@ Page {
     }
 
     CardGroup {
-        Card {
+        ActionCard {
             icon: "redshift-status-on"
             title: qsTranslate("SettingsCatalog", "Night light")
             description: qsTr("Warmer colors in the evening, to ease eye strain and help you sleep")
-            trailing: Button {
-                text: Prefs.nightLight ? qsTr("Turn off now") : qsTr("Turn on now")
-                onClicked: Prefs.nightLight = !Prefs.nightLight
-            }
+            buttonText: Prefs.nightLight ? qsTr("Turn off now") : qsTr("Turn on now")
+            onTriggered: Prefs.nightLight = !Prefs.nightLight
         }
         Card {
             icon: "color-management"
@@ -52,22 +50,18 @@ Page {
                 }
             }
         }
-        Card {
+        SwitchCard {
             icon: "applications-graphics"
             title: qsTr("Experimental NVIDIA fix")
             description: qsTr("Use Vulkan instead of the monitor's gamma LUT if Night light causes broken colors. May disable direct scanout.")
-            trailing: Switch {
-                checked: Prefs.nightNvidiaFix
-                onToggled: Prefs.nightNvidiaFix = checked
-            }
+            checked: Prefs.nightNvidiaFix
+            onToggled: Prefs.nightNvidiaFix = checked
         }
-        Card {
+        SwitchCard {
             icon: "chronometer"
             title: qsTr("Schedule night light")
-            trailing: Switch {
-                checked: Prefs.nightSchedule !== "no"
-                onToggled: Prefs.nightSchedule = checked ? (Prefs.sunset !== "" ? "sunset" : "hours") : "no"
-            }
+            checked: Prefs.nightSchedule !== "no"
+            onToggled: Prefs.nightSchedule = checked ? (Prefs.sunset !== "" ? "sunset" : "hours") : "no"
             contentItem: Column {
                 visible: Prefs.nightSchedule !== "no"
                 x: 36

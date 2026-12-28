@@ -261,20 +261,12 @@ Window {
                             Drag.hotSpot.y: height / 2
                             property string windowId: card.modelData.id
 
-                            Row {
+                            PreviewHeading {
                                 x: 12
                                 y: 10
                                 width: parent.width - 52
-                                spacing: 8
-                                Icon {
-                                    name: card.modelData.icon
-                                }
-                                CaptionText {
-                                    width: parent.width - 24
-                                    text: card.modelData.title
-                                    color: Theme.text
-                                    elide: Text.ElideRight
-                                }
+                                icon: card.modelData.icon
+                                title: card.modelData.title
                             }
                             // The window's picture, 8 inside the card: where it
                             // reaches the card's corners, its own are the card's
@@ -313,25 +305,12 @@ Window {
                                 }
                             }
                             // Close, on hover.
-                            Fill {
+                            CloseButton {
                                 visible: hover.hovered && !cardMouse.drag.active
                                 anchors { right: parent.right; top: parent.top; margins: 6 }
-                                width: 28
-                                height: 24
                                 radius: Theme.nested(Theme.radiusOverlay, 6, Theme.radius) // 6 inside the card
-                                color: closeMouse.containsMouse ? "#c42b1c" : "#00c42b1c"
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "✕"
-                                    color: Theme.text
-                                    font.pixelSize: 12
-                                }
-                                MouseArea {
-                                    id: closeMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onClicked: Shell.windowAction(card.modelData.id, "close")
-                                }
+                                ink: Theme.text
+                                onClicked: Shell.windowAction(card.modelData.id, "close")
                             }
 
                             HoverHandler { id: hover }
@@ -435,26 +414,16 @@ Window {
                                     }
                                 }
                                 // Close the desktop, on hover.
-                                Fill {
+                                CloseButton {
                                     visible: deskHover.hovered && Desktops.count > 1
                                     anchors { right: parent.right; top: parent.top; margins: 6 }
                                     width: 24
-                                    height: 24
                                     radius: Theme.nested(Theme.radiusOverlay, 6, Theme.radius) // 6 inside the card
-                                    color: deskClose.containsMouse ? "#c42b1c" : Qt.rgba(0, 0, 0, 0.55)
                                     z: 2
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: "✕"
-                                        color: "white"
-                                        font.pixelSize: 11
-                                    }
-                                    MouseArea {
-                                        id: deskClose
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        onClicked: Desktops.remove(desk.index)
-                                    }
+                                    rest: Qt.rgba(0, 0, 0, 0.55)
+                                    ink: "white"
+                                    pixelSize: 11
+                                    onClicked: Desktops.remove(desk.index)
                                 }
                                 HoverHandler {
                                     id: deskHover

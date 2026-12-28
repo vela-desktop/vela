@@ -43,15 +43,13 @@ Page {
     }
 
     CardGroup {
-        Card {
+        SwitchCard {
             icon: "chronometer"
             title: qsTr("Set time automatically")
             description: DateTime.canNtp ? qsTr("Sync the clock with a time server on the Internet") : qsTr("No time sync service installed")
-            trailing: Switch {
-                usable: DateTime.canNtp
-                checked: DateTime.ntp
-                onToggled: DateTime.setNtp(checked)
-            }
+            usable: DateTime.canNtp
+            checked: DateTime.ntp
+            onToggled: DateTime.setNtp(checked)
         }
         Card {
             icon: "preferences-system-time"

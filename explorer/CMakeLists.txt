@@ -73,11 +73,14 @@ set(FILES_QML_FILES
     qml/FilesLayer.qml
     qml/AddressBar.qml
     qml/CommandBar.qml
+    qml/FolderView.qml
     qml/DetailsView.qml
     qml/IconView.qml
+    qml/FileDelegate.qml
     qml/FileItemArea.qml
     qml/FileDrop.qml
     qml/OpenArea.qml
+    qml/PlaceTile.qml
     qml/TouchScroll.qml
     qml/HomePage.qml
     qml/ThisPcPage.qml

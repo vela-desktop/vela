@@ -139,41 +139,21 @@ Window {
                         }
 
                         // Icon and title above the preview.
-                        Row {
+                        PreviewHeading {
                             id: header
                             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
-                            spacing: 8
-
-                            Icon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                name: card.icon
-                            }
-                            CaptionText {
-                                width: header.width - 24
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: card.title
-                                color: Theme.text
-                                elide: Text.ElideRight
-                            }
+                            centered: true
+                            icon: card.icon
+                            title: card.title
                         }
 
                         Item {
                             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; top: header.bottom; margins: 12 }
 
-                            Image {
-                                id: thumbnail
-                                anchors.fill: parent
-                                fillMode: Image.PreserveAspectFit
-                                source: card.revision > 0 ? "image://thumbnail/" + card.identifier + "/" + card.revision : ""
-                                cache: false
-                                smooth: true
-                            }
-                            // Until the preview exists: the big icon.
-                            Icon {
-                                anchors.centerIn: parent
-                                visible: thumbnail.status !== Image.Ready
-                                name: card.icon
-                                size: 48
+                            PreviewImage {
+                                identifier: card.identifier
+                                revision: card.revision
+                                icon: card.icon
                             }
                         }
                     }

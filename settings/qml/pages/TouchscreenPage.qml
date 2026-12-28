@@ -4,7 +4,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import Vela.Controls
 
 // Bluetooth & devices > Touchscreen. Native apps keep their own fingers
 // inside the display. An enabled edge can still open a panel above them.
@@ -41,14 +40,12 @@ TouchOptions {
 
     CardGroup {
         visible: page.available
-        Card {
+        SwitchCard {
             icon: "input-touchscreen-symbolic"
             title: qsTr("Touchscreen and pen input")
             description: qsTr("If you turn this off, use a mouse or keyboard to turn it back on.")
-            trailing: Switch {
-                checked: page.prefs.touchscreen
-                onToggled: page.prefs.touchscreen = checked
-            }
+            checked: page.prefs.touchscreen
+            onToggled: page.prefs.touchscreen = checked
         }
         Card {
             id: outputCard

@@ -39,21 +39,10 @@ Flickable {
             spacing: 4
             Repeater {
                 model: Places.quickAccess
-                delegate: Fill {
+                delegate: PlaceTile {
                     id: folder
-                    required property var modelData
-                    width: 220
                     height: 56
-                    radius: Theme.radius
-                    color: folderMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
-                    Accessible.role: Accessible.ListItem
-                    Accessible.name: folder.modelData.name
-                    Icon {
-                        x: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        size: 36
-                        source: Theme.fileIcons + encodeURIComponent(folder.modelData.icon)
-                    }
+                    iconSize: 36
                     BodyText {
                         x: 56
                         anchors.verticalCenter: parent.verticalCenter
@@ -61,15 +50,8 @@ Flickable {
                         text: folder.modelData.name
                         elide: Text.ElideRight
                     }
-                    OpenArea {
-                        id: folderMouse
-                        anchors.fill: parent
-                        itemKey: folder.modelData.path
-                        touch: folderTouch
-                        TouchPress { id: folderTouch; inFlickable: true }
-                        acceptedButtons: Qt.LeftButton
-                        onActivated: page.tab.navigate(folder.modelData.path)
-                    }
+                    acceptedButtons: Qt.LeftButton
+                    onActivated: page.tab.navigate(folder.modelData.path)
                 }
             }
         }
@@ -85,9 +67,8 @@ Flickable {
             spacing: 4
             Repeater {
                 model: Places.drives
-                delegate: Fill {
+                delegate: PlaceTile {
                     id: drive
-                    required property var modelData
                     readonly property bool mounted: modelData.mounted !== false
                     readonly property bool mounting: !mounted && (page.tab.mountingVolume === modelData.volume || page.tab.newTabMounts?.includes(modelData.volume))
                     readonly property real used: mounted && modelData.total > 0 ? 1 - modelData.free / modelData.total : 0
@@ -98,16 +79,6 @@ Flickable {
                     width: 300
                     height: 72
                     opacity: mounted ? 1 : 0.85
-                    radius: Theme.radius
-                    color: driveMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
-                    Accessible.role: Accessible.ListItem
-                    Accessible.name: drive.modelData.name
-                    Icon {
-                        x: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        size: 40
-                        source: Theme.fileIcons + encodeURIComponent(drive.modelData.icon)
-                    }
                     Column {
                         x: 60
                         anchors.verticalCenter: parent.verticalCenter
@@ -139,27 +110,21 @@ Flickable {
                                 : qsTr("%1 free of %2").arg(Ops.formatSize(drive.modelData.free)).arg(Ops.formatSize(drive.modelData.total))
                         }
                     }
-                    OpenArea {
-                        id: driveMouse
-                        anchors.fill: parent
-                        itemKey: drive.mounted ? drive.modelData.path : drive.modelData.volume
-                        touch: driveTouch
-                        TouchPress { id: driveTouch; inFlickable: true }
-                        onActivated: drive.open()
-                        onContextRequested: p => {
-                            const d = drive.modelData
-                            const entries = [{ text: qsTr("&Open"), icon: "document-open", action: () => drive.open() }]
-                            if (drive.mounted) {
-                                entries.push(
-                                    { text: qsTr("Open in new &tab"), icon: "tab-new", action: () => page.tab.openInNewTab(d.path) },
-                                    { separator: true },
-                                    { text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(d.path) })
-                                if (d.removable) entries.push({ text: qsTr("E&ject"), icon: "media-eject", action: () => Places.eject(d.device) })
-                                entries.push({ separator: true },
-                                    { text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([d.path]) })
-                            }
-                            page.tab.menus.open(entries, p.x, p.y)
+                    touchKey: drive.mounted ? drive.modelData.path : drive.modelData.volume
+                    onActivated: drive.open()
+                    onContextRequested: p => {
+                        const d = drive.modelData
+                        const entries = [{ text: qsTr("&Open"), icon: "document-open", action: () => drive.open() }]
+                        if (drive.mounted) {
+                            entries.push(
+                                { text: qsTr("Open in new &tab"), icon: "tab-new", action: () => page.tab.openInNewTab(d.path) },
+                                { separator: true },
+                                { text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(d.path) })
+                            if (d.removable) entries.push({ text: qsTr("E&ject"), icon: "media-eject", action: () => Places.eject(d.device) })
+                            entries.push({ separator: true },
+                                { text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([d.path]) })
                         }
+                        page.tab.menus.open(entries, p.x, p.y)
                     }
                 }
             }

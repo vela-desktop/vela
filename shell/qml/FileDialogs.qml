@@ -11,13 +11,13 @@ import Vela.Controls
 // - "Choose another app": suggested apps and all the others, "Just once" or
 //   "Always" (it becomes the default app for that file type);
 // - New > Shortcut: the two-step wizard (the item, then the name).
-Window {
+ShellDialog {
     id: root
-    visible: false
-    readonly property real room: motion.room
-    width: room + motion.width + room
-    height: room + motion.height + room
-    color: "transparent"
+    dialogPanel: panel
+    dialogWidth: root.mode === "openWith" ? 440 : root.mode === "shortcut" ? 500 : 420
+    dialogHeight: (root.mode === "share" ? share.height : root.mode === "openWith" ? openWith.height : shortcut.height) + 48
+    onOutside: root.close()
+    onDismissed: root.mode = ""
 
     property string mode: "" // "share", "openWith" or "shortcut"
     // Share
@@ -53,12 +53,10 @@ Window {
 
     function show(screen) {
         Shell.placeOnScreen(root, screen || Shell.primaryScreen)
-        visible = true
-        motion.open()
-        panel.forceActiveFocus()
+        present()
     }
     function close() {
-        motion.close()
+        root.dismiss()
     }
     function openShare(list, screen) {
         paths = list
@@ -137,14 +135,8 @@ Window {
         close()
     }
 
-    // In the center of the output: from window to output coordinates (menus).
-    function screenPoint(item, x, y) {
-        const p = item.mapToItem(null, x, y)
-        return Qt.point((Screen.width - root.width) / 2 + p.x, (Screen.height - root.height) / 2 + p.y)
-    }
-
     onActiveChanged: {
-        if (!active && motion.opened && !Menus.isOpen) {
+        if (!active && root.opened && !Menus.isOpen) {
             close()
         }
     }
@@ -196,276 +188,247 @@ Window {
         }
     }
 
-    // A click in the shadow's room closes it, like a click outside.
-    ShadowRoom {
-        panels: [panel]
-        onOutside: root.close()
-    }
+    OverlaySurface {
+        id: panel
+        focus: true
+        Keys.onEscapePressed: root.close()
 
-    OverlayMotion {
-        id: motion
-        surface: panel
-        width: root.mode === "openWith" ? 440 : root.mode === "shortcut" ? 500 : 420
-        height: (root.mode === "share" ? share.height : root.mode === "openWith" ? openWith.height : shortcut.height) + 48
-        onClosed: {
-            root.visible = false
-            root.mode = ""
+        // Close, at the top right.
+        CloseButton {
+            anchors { right: parent.right; top: parent.top; margins: 8 }
+            width: 32
+            height: 32
+            radius: Theme.nested(Theme.radiusOverlay, 8, Theme.radius) // 8 inside the dialog
+            onClicked: root.close()
         }
 
-        OverlaySurface {
-            id: panel
-            focus: true
-            Keys.onEscapePressed: root.close()
+        // ---------------------------------------------------------- Share --
+        Column {
+            id: share
+            visible: root.mode === "share"
+            x: 24
+            y: 24
+            width: parent.width - 48
+            spacing: 8
 
-            // Close, at the top right.
-            Fill {
-                anchors { right: parent.right; top: parent.top; margins: 8 }
-                width: 32
-                height: 32
-                radius: Theme.nested(Theme.radiusOverlay, 8, Theme.radius) // 8 inside the dialog
-                color: closeMouse.containsMouse ? "#c42b1c" : "#00c42b1c"
-                Text {
-                    anchors.centerIn: parent
-                    text: "✕"
-                    color: closeMouse.containsMouse ? "white" : Theme.text
-                    font.pixelSize: 12
+            Title { text: qsTr("Share") }
+            Row {
+                spacing: 10
+                Icon {
+                    size: 32
+                    source: root.paths.length === 1 ? Theme.fileIcons + encodeURIComponent(FileActions.iconFor(root.paths[0])) : Theme.icons + "document-multiple"
                 }
-                MouseArea {
-                    id: closeMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    onClicked: root.close()
+                BodyText {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: share.width - 42
+                    text: root.paths.length === 1 ? root.paths[0].substring(root.paths[0].lastIndexOf("/") + 1) : root.paths.length + qsTr(" items")
+                    elide: Text.ElideMiddle
                 }
             }
 
-            // ---------------------------------------------------------- Share --
-            Column {
-                id: share
-                visible: root.mode === "share"
-                x: 24
-                y: 24
-                width: parent.width - 48
+            Section { text: qsTr("Nearby sharing") }
+            Note {
+                visible: !FileActions.canKdeConnect()
+                text: qsTr("To send files to your phone or another computer, install KDE Connect and pair them.")
+            }
+            Note {
+                visible: FileActions.canKdeConnect() && FileActions.devices.length === 0
+                text: FileActions.searching ? qsTr("Looking for devices...")
+                    : qsTr("No devices nearby. Pair your phone or computer with KDE Connect.")
+            }
+            Flow {
+                width: parent.width
                 spacing: 8
-
-                Title { text: qsTr("Share") }
-                Row {
-                    spacing: 10
-                    Icon {
-                        size: 32
-                        source: root.paths.length === 1 ? Theme.fileIcons + encodeURIComponent(FileActions.iconFor(root.paths[0])) : Theme.icons + "document-multiple"
-                    }
-                    BodyText {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: share.width - 42
-                        text: root.paths.length === 1 ? root.paths[0].substring(root.paths[0].lastIndexOf("/") + 1) : root.paths.length + qsTr(" items")
-                        elide: Text.ElideMiddle
-                    }
-                }
-
-                Section { text: qsTr("Nearby sharing") }
-                Note {
-                    visible: !FileActions.canKdeConnect()
-                    text: qsTr("To send files to your phone or another computer, install KDE Connect and pair them.")
-                }
-                Note {
-                    visible: FileActions.canKdeConnect() && FileActions.devices.length === 0
-                    text: FileActions.searching ? qsTr("Looking for devices...")
-                        : qsTr("No devices nearby. Pair your phone or computer with KDE Connect.")
-                }
-                Flow {
-                    width: parent.width
-                    spacing: 8
-                    Repeater {
-                        model: FileActions.devices
-                        delegate: Fill {
-                            id: device
-                            required property var modelData
-                            width: 112
-                            height: 92
-                            radius: Theme.radius
-                            color: deviceMouse.containsMouse ? Theme.subtleHover : Theme.control
-                            border.width: 1
-                            border.color: Theme.stroke
-                            Icon {
-                                anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 14 }
-                                name: "smartphone"
-                                size: 32
-                            }
-                            CaptionText {
-                                anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 12 }
-                                width: parent.width - 12
-                                text: device.modelData.name
-                                color: Theme.text
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
-                            }
-                            MouseArea {
-                                id: deviceMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                onClicked: {
-                                    FileActions.sendToDevice(device.modelData.id, root.paths)
-                                    root.close()
-                                }
+                Repeater {
+                    model: FileActions.devices
+                    delegate: Fill {
+                        id: device
+                        required property var modelData
+                        width: 112
+                        height: 92
+                        radius: Theme.radius
+                        color: deviceMouse.containsMouse ? Theme.subtleHover : Theme.control
+                        border.width: 1
+                        border.color: Theme.stroke
+                        Icon {
+                            anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 14 }
+                            name: "smartphone"
+                            size: 32
+                        }
+                        CaptionText {
+                            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 12 }
+                            width: parent.width - 12
+                            text: device.modelData.name
+                            color: Theme.text
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
+                        }
+                        MouseArea {
+                            id: deviceMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: {
+                                FileActions.sendToDevice(device.modelData.id, root.paths)
+                                root.close()
                             }
                         }
                     }
                 }
-
-                Section { text: qsTr("Share using") }
-                Choice {
-                    visible: FileActions.canEmail()
-                    icon.name: "mail-message-new"
-                    text: qsTr("Email")
-                    onClicked: { FileActions.sendByEmail(root.paths); root.close() }
-                }
-                Note {
-                    visible: !FileActions.canEmail()
-                    text: qsTr("No apps to share with.")
-                }
             }
 
-            // -------------------------------------------- Choose another app --
-            Column {
-                id: openWith
-                visible: root.mode === "openWith"
-                x: 24
-                y: 24
-                width: parent.width - 48
+            Section { text: qsTr("Share using") }
+            Choice {
+                visible: FileActions.canEmail()
+                icon.name: "mail-message-new"
+                text: qsTr("Email")
+                onClicked: { FileActions.sendByEmail(root.paths); root.close() }
+            }
+            Note {
+                visible: !FileActions.canEmail()
+                text: qsTr("No apps to share with.")
+            }
+        }
+
+        // -------------------------------------------- Choose another app --
+        Column {
+            id: openWith
+            visible: root.mode === "openWith"
+            x: 24
+            y: 24
+            width: parent.width - 48
+            spacing: 8
+
+            Title {
+                width: parent.width - 32
+                text: qsTr("Select an app to open this file") + (FileActions.extension(root.path) !== "" ? " " + FileActions.extension(root.path) : "")
+            }
+            Note { text: FileActions.typeName(root.path) }
+
+            MenuTextBox {
+                id: appSearch
+                objectName: "appSearch"
+                width: parent.width
+                placeholderText: qsTr("Search apps")
+                mapToScreen: (x, y) => root.screenPoint(appSearch, x, y)
+                onTextChanged: if (root.mode === "openWith") root.filterApps()
+                onAccepted: if (root.chosen !== "") root.launchChosen(false)
+                Keys.onUpPressed: event => {
+                    if (root.apps.length === 0) return
+                    const cur = root.apps.findIndex(a => a.id === root.chosen)
+                    const next = cur <= 0 ? root.apps.length - 1 : cur - 1
+                    root.chosen = root.apps[next].id
+                    appList.positionViewAtIndex(next, ListView.Contain)
+                    event.accepted = true
+                }
+                Keys.onDownPressed: event => {
+                    if (root.apps.length === 0) return
+                    const cur = root.apps.findIndex(a => a.id === root.chosen)
+                    const next = cur < 0 || cur >= root.apps.length - 1 ? 0 : cur + 1
+                    root.chosen = root.apps[next].id
+                    appList.positionViewAtIndex(next, ListView.Contain)
+                    event.accepted = true
+                }
+            }
+            ListView {
+                id: appList
+                objectName: "appList"
+                width: parent.width
+                height: 340
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                WheelScroll {}
+                C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded }
+                spacing: 2
+                model: root.apps
+                section.property: "group"
+                section.delegate: Section {
+                    required property string section
+                    text: section === "suggested" ? qsTr("Suggested apps") : qsTr("Other apps")
+                    bottomPadding: 6
+                }
+                delegate: Choice {
+                    required property var modelData
+                    objectName: "app:" + modelData.id
+                    width: ListView.view ? ListView.view.width : 0
+                    icon.name: modelData.icon
+                    text: modelData.name
+                    checked: root.chosen === modelData.id
+                    onClicked: root.chosen = modelData.id
+                    onDoubleClicked: { root.chosen = modelData.id; root.launchChosen(false) }
+                }
+                Note {
+                    visible: appList.count === 0
+                    y: 8
+                    text: qsTr("No apps match your search.")
+                }
+            }
+            Row {
+                anchors.right: parent.right
                 spacing: 8
-
-                Title {
-                    width: parent.width - 32
-                    text: qsTr("Select an app to open this file") + (FileActions.extension(root.path) !== "" ? " " + FileActions.extension(root.path) : "")
-                }
-                Note { text: FileActions.typeName(root.path) }
-
-                MenuTextBox {
-                    id: appSearch
-                    objectName: "appSearch"
-                    width: parent.width
-                    placeholderText: qsTr("Search apps")
-                    mapToScreen: (x, y) => root.screenPoint(appSearch, x, y)
-                    onTextChanged: if (root.mode === "openWith") root.filterApps()
-                    onAccepted: if (root.chosen !== "") root.launchChosen(false)
-                    Keys.onUpPressed: event => {
-                        if (root.apps.length === 0) return
-                        const cur = root.apps.findIndex(a => a.id === root.chosen)
-                        const next = cur <= 0 ? root.apps.length - 1 : cur - 1
-                        root.chosen = root.apps[next].id
-                        appList.positionViewAtIndex(next, ListView.Contain)
-                        event.accepted = true
-                    }
-                    Keys.onDownPressed: event => {
-                        if (root.apps.length === 0) return
-                        const cur = root.apps.findIndex(a => a.id === root.chosen)
-                        const next = cur < 0 || cur >= root.apps.length - 1 ? 0 : cur + 1
-                        root.chosen = root.apps[next].id
-                        appList.positionViewAtIndex(next, ListView.Contain)
-                        event.accepted = true
-                    }
-                }
-                ListView {
-                    id: appList
-                    objectName: "appList"
-                    width: parent.width
-                    height: 340
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    WheelScroll {}
-                    C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded }
-                    spacing: 2
-                    model: root.apps
-                    section.property: "group"
-                    section.delegate: Section {
-                        required property string section
-                        text: section === "suggested" ? qsTr("Suggested apps") : qsTr("Other apps")
-                        bottomPadding: 6
-                    }
-                    delegate: Choice {
-                        required property var modelData
-                        objectName: "app:" + modelData.id
-                        width: ListView.view ? ListView.view.width : 0
-                        icon.name: modelData.icon
-                        text: modelData.name
-                        checked: root.chosen === modelData.id
-                        onClicked: root.chosen = modelData.id
-                        onDoubleClicked: { root.chosen = modelData.id; root.launchChosen(false) }
-                    }
-                    Note {
-                        visible: appList.count === 0
-                        y: 8
-                        text: qsTr("No apps match your search.")
-                    }
-                }
-                Row {
-                    anchors.right: parent.right
-                    spacing: 8
-                    Button { text: qsTr("Always"); accent: true; usable: root.chosen !== ""; onClicked: root.launchChosen(true) }
-                    Button { text: qsTr("Just once"); usable: root.chosen !== ""; onClicked: root.launchChosen(false) }
-                }
+                Button { text: qsTr("Always"); accent: true; usable: root.chosen !== ""; onClicked: root.launchChosen(true) }
+                Button { text: qsTr("Just once"); usable: root.chosen !== ""; onClicked: root.launchChosen(false) }
             }
+        }
 
-            // ------------------------------------------------ New shortcut --
-            Column {
-                id: shortcut
-                visible: root.mode === "shortcut"
-                x: 24
-                y: 24
-                width: parent.width - 48
-                spacing: 10
+        // ------------------------------------------------ New shortcut --
+        Column {
+            id: shortcut
+            visible: root.mode === "shortcut"
+            x: 24
+            y: 24
+            width: parent.width - 48
+            spacing: 10
 
-                Title {
-                    width: parent.width - 32
-                    text: root.step === 0 ? qsTr("What item would you like to create a shortcut for?") : qsTr("What would you like to name the shortcut?")
+            Title {
+                width: parent.width - 32
+                text: root.step === 0 ? qsTr("What item would you like to create a shortcut for?") : qsTr("What would you like to name the shortcut?")
+            }
+            Note {
+                visible: root.step === 0
+                text: qsTr("You can create shortcuts to files, folders and programs, on this computer or on a network, and to Internet addresses.")
+            }
+            BodyText {
+                text: root.step === 0 ? qsTr("Type the location of the item:") : qsTr("Type a name for this shortcut:")
+            }
+            MenuTextBox {
+                id: targetField
+                visible: root.step === 0
+                width: parent.width
+                mapToScreen: (x, y) => root.screenPoint(targetField, x, y)
+                onAccepted: root.shortcutNext()
+            }
+            MenuTextBox {
+                id: nameField
+                visible: root.step === 1
+                width: parent.width
+                mapToScreen: (x, y) => root.screenPoint(nameField, x, y)
+                onAccepted: root.shortcutNext()
+            }
+            CaptionText {
+                visible: root.error !== ""
+                width: parent.width
+                text: root.error
+                color: Theme.light ? "#c42b1c" : "#ff99a4"
+                wrapMode: Text.WordWrap
+            }
+            Item { width: 1; height: 8 }
+            Row {
+                anchors.right: parent.right
+                spacing: 8
+                Button {
+                    text: root.step === 0 ? qsTr("Next") : qsTr("Finish")
+                    accent: true
+                    usable: (root.step === 0 ? targetField.text : nameField.text).trim() !== ""
+                    onClicked: root.shortcutNext()
                 }
-                Note {
-                    visible: root.step === 0
-                    text: qsTr("You can create shortcuts to files, folders and programs, on this computer or on a network, and to Internet addresses.")
-                }
-                BodyText {
-                    text: root.step === 0 ? qsTr("Type the location of the item:") : qsTr("Type a name for this shortcut:")
-                }
-                MenuTextBox {
-                    id: targetField
-                    visible: root.step === 0
-                    width: parent.width
-                    mapToScreen: (x, y) => root.screenPoint(targetField, x, y)
-                    onAccepted: root.shortcutNext()
-                }
-                MenuTextBox {
-                    id: nameField
-                    visible: root.step === 1
-                    width: parent.width
-                    mapToScreen: (x, y) => root.screenPoint(nameField, x, y)
-                    onAccepted: root.shortcutNext()
-                }
-                CaptionText {
-                    visible: root.error !== ""
-                    width: parent.width
-                    text: root.error
-                    color: Theme.light ? "#c42b1c" : "#ff99a4"
-                    wrapMode: Text.WordWrap
-                }
-                Item { width: 1; height: 8 }
-                Row {
-                    anchors.right: parent.right
-                    spacing: 8
-                    Button {
-                        text: root.step === 0 ? qsTr("Next") : qsTr("Finish")
-                        accent: true
-                        usable: (root.step === 0 ? targetField.text : nameField.text).trim() !== ""
-                        onClicked: root.shortcutNext()
-                    }
-                    Button {
-                        text: root.step === 0 ? qsTr("Cancel") : qsTr("Back")
-                        onClicked: {
-                            if (root.step === 0) {
-                                root.close()
-                            } else {
-                                root.step = 0
-                                targetField.forceActiveFocus()
-                            }
+                Button {
+                    text: root.step === 0 ? qsTr("Cancel") : qsTr("Back")
+                    onClicked: {
+                        if (root.step === 0) {
+                            root.close()
+                        } else {
+                            root.step = 0
+                            targetField.forceActiveFocus()
                         }
                     }
                 }

@@ -219,23 +219,14 @@ Window {
         color: card.highlighted || cardHover.hovered ? Theme.subtleHover : Theme.subtleRest
 
         HoverHandler { id: cardHover }
-        Row {
+        PreviewHeading {
             id: header
             x: 10
             y: 8
             width: parent.width - 20 - (closable ? 24 : 0)
-            spacing: 8
-            Icon {
-                anchors.verticalCenter: parent.verticalCenter
-                name: card.icon
-            }
-            CaptionText {
-                width: header.width - 24
-                anchors.verticalCenter: parent.verticalCenter
-                text: card.title
-                color: Theme.text
-                elide: Text.ElideRight
-            }
+            centered: true
+            icon: card.icon
+            title: card.title
         }
         Item {
             id: previewArea
@@ -253,25 +244,12 @@ Window {
             }
         }
         // A group opened by touch has no hover to reveal Close.
-        Fill {
+        CloseButton {
             visible: card.closable && (cardHover.hovered || !!(Menus.preview && Menus.preview.touch))
             anchors { right: parent.right; top: parent.top; margins: 4 }
-            width: 28
-            height: 24
             radius: Theme.nested(parent.radius, 4, Theme.radius) // 4 inside the card
-            color: closeMouse.containsMouse ? "#c42b1c" : "#00c42b1c"
-            Text {
-                anchors.centerIn: parent
-                text: "✕"
-                color: closeMouse.containsMouse ? "white" : Theme.text
-                font.pixelSize: 11
-            }
-            MouseArea {
-                id: closeMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                onClicked: card.closeRequested()
-            }
+            pixelSize: 11
+            onClicked: card.closeRequested()
         }
     }
 
@@ -408,19 +386,11 @@ Window {
                                 }
                             }
 
-                            Image {
-                                id: thumbnail
-                                anchors.fill: parent
-                                fillMode: Image.PreserveAspectFit
-                                source: root.ready[windowCard.modelData.id] ? "image://thumbnail/" + windowCard.modelData.id + "/" + root.ready[windowCard.modelData.id] : ""
-                                cache: false
-                                smooth: true
-                            }
-                            Icon {
-                                anchors.centerIn: parent
-                                visible: thumbnail.status !== Image.Ready
-                                name: windowCard.modelData.icon
-                                size: 40
+                            PreviewImage {
+                                identifier: windowCard.modelData.id
+                                revision: root.ready[windowCard.modelData.id] || 0
+                                icon: windowCard.modelData.icon
+                                iconSize: 40
                             }
                         }
                     }
@@ -467,19 +437,12 @@ Window {
                                         width: (modelData.tile[2] - modelData.tile[0]) / 12 * screenShape.width - 2
                                         height: (modelData.tile[3] - modelData.tile[1]) / 12 * screenShape.height - 2
                                         clip: true
-                                        Image {
-                                            id: memberThumb
-                                            anchors.fill: parent
+                                        PreviewImage {
+                                            identifier: member.modelData.id
+                                            revision: root.ready[member.modelData.id] || 0
+                                            icon: member.modelData.icon
+                                            iconSize: 20
                                             fillMode: Image.PreserveAspectCrop
-                                            source: root.ready[member.modelData.id] ? "image://thumbnail/" + member.modelData.id + "/" + root.ready[member.modelData.id] : ""
-                                            cache: false
-                                            smooth: true
-                                        }
-                                        Icon {
-                                            anchors.centerIn: parent
-                                            visible: memberThumb.status !== Image.Ready
-                                            name: member.modelData.icon
-                                            size: 20
                                         }
                                     }
                                 }

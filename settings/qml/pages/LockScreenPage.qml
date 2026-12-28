@@ -59,14 +59,12 @@ Page {
     }
 
     CardGroup {
-        Card {
+        ActionCard {
             icon: "preferences-desktop-wallpaper"
             title: qsTranslate("SettingsCatalog", "Background")
             description: page.prefs.lockWallpaper || qsTr("Same as the desktop")
-            trailing: Button {
-                text: qsTranslate("BackgroundPage", "Browse photos")
-                onClicked: photo.open()
-            }
+            buttonText: qsTranslate("BackgroundPage", "Browse photos")
+            onTriggered: photo.open()
             contentItem: Column {
                 x: 36
                 width: parent.width - x
@@ -86,15 +84,13 @@ Page {
                 }
             }
         }
-        Card {
+        SwitchCard {
             icon: "media-playback-start"
             title: qsTr("Media controls")
             description: qsTr("Anyone can play, pause or skip tracks without unlocking. Track details stay hidden.")
-            trailing: Switch {
-                objectName: "lockMediaControls"
-                checked: page.prefs.lockMediaControls
-                onToggled: page.prefs.lockMediaControls = checked
-            }
+            switchName: "lockMediaControls"
+            checked: page.prefs.lockMediaControls
+            onToggled: page.prefs.lockMediaControls = checked
         }
     }
 

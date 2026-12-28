@@ -80,27 +80,23 @@ Page {
                 }
             }
         }
-        Card {
+        ActionCard {
             icon: "folder-pictures"
             title: qsTr("Choose a photo")
-            trailing: Button {
-                text: qsTr("Browse photos")
-                onClicked: fileDialog.open()
-            }
+            buttonText: qsTr("Browse photos")
+            onTriggered: fileDialog.open()
         }
     }
 
     CardGroup {
         title: qsTr("Desktop")
-        Card {
+        SwitchCard {
             icon: "user-desktop"
             title: qsTr("Show desktop icons")
             description: qsTr("The files and folders of your Desktop folder, on the main display (also from the desktop's menu)")
-            trailing: Switch {
-                objectName: "desktopIcons"
-                checked: Prefs.desktopIcons
-                onToggled: Prefs.desktopIcons = checked
-            }
+            switchName: "desktopIcons"
+            checked: Prefs.desktopIcons
+            onToggled: Prefs.desktopIcons = checked
         }
     }
 

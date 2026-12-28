@@ -15,18 +15,16 @@ Page {
     id: page
 
     CardGroup {
-        Card {
+        ActionCard {
             objectName: "shortcutsIntro"
             icon: "preferences-desktop-keyboard-shortcuts"
             title: Shortcuts.items.length > 0 ? qsTr("Your shortcuts") : qsTr("No custom shortcuts yet")
             description: Shortcuts.full ? qsTr("You have as many shortcuts as Vela can run. Remove one to add another.")
                 : qsTr("Open an app, run a command, or open a link or file with a key combination")
-            trailing: Button {
-                objectName: "addShortcut"
-                enabled: !Shortcuts.full
-                text: qsTr("Add a shortcut")
-                onClicked: editor.openFor(-1)
-            }
+            buttonName: "addShortcut"
+            usable: !Shortcuts.full
+            buttonText: qsTr("Add a shortcut")
+            onTriggered: editor.openFor(-1)
         }
         Repeater {
             model: Shortcuts.items

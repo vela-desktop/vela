@@ -186,20 +186,12 @@ Window {
                             border.width: cardMouse.containsMouse ? 2 : 1
                             border.color: cardMouse.containsMouse ? Theme.accent : Theme.stroke
                             Behavior on border.color { ColorFade {} }
-                            Row {
+                            PreviewHeading {
                                 x: 10
                                 y: 8
                                 width: parent.width - 20
-                                spacing: 8
-                                Icon {
-                                    name: card.modelData.icon
-                                }
-                                CaptionText {
-                                    width: parent.width - 24
-                                    text: card.modelData.title
-                                    color: Theme.text
-                                    elide: Text.ElideRight
-                                }
+                                icon: card.modelData.icon
+                                title: card.modelData.title
                             }
                             Image {
                                 x: 8

@@ -76,6 +76,11 @@ set(SETTINGS_QML_FILES
     qml/NetworkStartup.qml
     qml/NavigationEntry.qml
     qml/Card.qml
+    qml/ActionCard.qml
+    qml/ChoiceCard.qml
+    qml/ExpandingCard.qml
+    qml/IntegerCard.qml
+    qml/SwitchCard.qml
     qml/BrightnessCard.qml
     qml/CardGroup.qml
     qml/LinkCard.qml
