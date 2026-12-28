@@ -82,12 +82,12 @@ public:
     void setAreaWidth(qreal width);
     qreal areaHeight() const { return m_areaHeight; }
     void setAreaHeight(qreal height);
-    QString undoText() const;
+    QString undoText() const { return m_undo.isEmpty() ? QString() : m_undo.last().label; }
     bool canPaste() const;
 
     // Sorts (Sort by): icons line up again in that order.
     Q_INVOKABLE void sortBy(int mode);
-    Q_INVOKABLE void refresh();
+    Q_INVOKABLE void refresh() { reload(); }
     // Dragged there (logical coordinates of the area): it snaps to the nearest
     // free cell with "Align icons to grid".
     Q_INVOKABLE void moveTo(const QString& path, qreal x, qreal y);
@@ -101,7 +101,7 @@ public:
     Q_INVOKABLE void undo();
     // Receive committed transfer steps from the separate vela-files process.
     void recordExternalTransfer(const QByteArray& json);
-    void acknowledgeTransferStart(qint64 pid);
+    void acknowledgeTransferStart(qint64 pid) { m_pendingTransferStarts.remove(pid); }
     // New: they return the path, to rename it right away.
     Q_INVOKABLE QString createFolder();
     Q_INVOKABLE QString createFile(const QString& templatePath); // empty: text document

@@ -714,11 +714,6 @@ void AppModel::refreshRows(const QList<int>& roles)
     }
 }
 
-int AppModel::rowCount(const QModelIndex& parent) const
-{
-    return parent.isValid() ? 0 : count();
-}
-
 QVariant AppModel::data(const QModelIndex& index, int role) const
 {
     if (!index.isValid() || index.row() < 0 || index.row() >= m_visible.size()) {
@@ -1258,11 +1253,6 @@ bool AppModel::isLauncherUrl(const QUrl& url)
 {
     return url.isLocalFile() && url.host().isEmpty() && !url.hasQuery() && !url.hasFragment()
         && url.toLocalFile().endsWith(QLatin1String(".desktop"));
-}
-
-bool AppModel::isImportedLauncher(const QString& id)
-{
-    return id.startsWith(QLatin1String("vela-taskbar-"));
 }
 
 void AppModel::loadTaskbarLaunchers()

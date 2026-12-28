@@ -142,16 +142,6 @@ void SleepGuard::refresh()
     ask("CanHibernate", &SleepGuard::m_canHibernate);
 }
 
-void SleepGuard::suspend()
-{
-    call(QStringLiteral("Suspend"), QStringLiteral("suspend"));
-}
-
-void SleepGuard::hibernate()
-{
-    call(QStringLiteral("Hibernate"), QStringLiteral("hibernate"));
-}
-
 void SleepGuard::call(const QString& method, const QString& action)
 {
     // interactive = true: if authorization is needed, polkit asks for it.

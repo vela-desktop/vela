@@ -177,11 +177,6 @@ bool DesktopModel::startTrackedTransfer(const QStringList& sources, const QStrin
     return true;
 }
 
-void DesktopModel::acknowledgeTransferStart(qint64 pid)
-{
-    m_pendingTransferStarts.remove(pid);
-}
-
 DesktopModel::DesktopModel(AppModel* apps, QObject* parent)
     : QAbstractListModel(parent)
     , m_apps(apps)
@@ -361,11 +356,6 @@ void DesktopModel::sortBy(int mode)
     settings.setValue(QStringLiteral("desktop/sortMode"), m_sortMode);
     settings.remove(QStringLiteral("desktop-positions")); // sorted: all in a row
     emit viewChanged();
-    reload();
-}
-
-void DesktopModel::refresh()
-{
     reload();
 }
 
@@ -724,11 +714,6 @@ void DesktopModel::pushUndo(UndoStep step)
         m_undo.removeFirst();
     }
     emit undoChanged();
-}
-
-QString DesktopModel::undoText() const
-{
-    return m_undo.isEmpty() ? QString() : m_undo.last().label;
 }
 
 // Called by the shell command socket after vela-files commits a desktop

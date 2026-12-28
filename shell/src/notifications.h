@@ -49,7 +49,7 @@ class NotificationHistory : public QAbstractListModel {
 public:
     using QAbstractListModel::QAbstractListModel;
     int count() const { return int(m_items.size()); }
-    int rowCount(const QModelIndex& parent = {}) const override;
+    int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : count(); }
     QVariant data(const QModelIndex& index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
@@ -110,14 +110,14 @@ public:
 
     static constexpr int maxVisible = 4; // the oldest expire early
     int count() const { return int(m_items.size()); }
-    int rowCount(const QModelIndex& parent = {}) const override;
+    int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : count(); }
     QVariant data(const QModelIndex& index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
     // From QML, with the window and the finger that triggered the action
     // (-1 for a mouse or keyboard click).
     Q_INVOKABLE void invoke(uint id, const QString& action, QWindow* clicked = nullptr, int contactId = -1);
-    Q_INVOKABLE void dismiss(uint id);
+    Q_INVOKABLE void dismiss(uint id) { close(id, Reason::Dismissed); }
     // The mouse is over the notifications: they don't expire until it leaves.
     Q_INVOKABLE void setHovered(bool hovered);
     // The notification center opens: popups still on screen move into it, like
@@ -132,7 +132,7 @@ public:
     void setAutomaticDoNotDisturb(bool on);
     bool silenced() const { return m_doNotDisturb || m_automaticDoNotDisturb; }
     Q_INVOKABLE void invokeFromHistory(uint id, const QString& action, QWindow* clicked = nullptr, int contactId = -1);
-    Q_INVOKABLE void dismissFromHistory(uint id);
+    Q_INVOKABLE void dismissFromHistory(uint id) { close(id, Reason::Dismissed); }
     Q_INVOKABLE void clearHistory();
 
     QImage image(uint id) const { return m_images.value(id); }

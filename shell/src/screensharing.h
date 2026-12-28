@@ -55,7 +55,7 @@ public:
     void apply(const QByteArray& line);
 
     // The language changed (or Start's names): everything named again.
-    void refresh();
+    void refresh() { update(); }
 
     // The compositor's state, named (§5.1). `outputs`: how many the session
     // has (one: "Your screen").

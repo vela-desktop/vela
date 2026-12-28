@@ -73,7 +73,7 @@ public:
     explicit FolderModel(QObject* parent = nullptr);
     ~FolderModel() override;
 
-    int rowCount(const QModelIndex& parent = QModelIndex()) const override;
+    int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : count(); }
     QVariant data(const QModelIndex& index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
@@ -90,9 +90,9 @@ public:
     bool sortDescending() const { return m_sortDescending; }
     Q_INVOKABLE void sortBy(int column, bool descending);
 
-    Q_INVOKABLE void reload();
+    Q_INVOKABLE void reload() { start(!m_items.isEmpty() || !m_filtered.isEmpty()); }
     Q_INVOKABLE QString pathAt(int row) const;
-    Q_INVOKABLE bool isDirAt(int row) const;
+    Q_INVOKABLE bool isDirAt(int row) const { return row >= 0 && row < m_items.size() && m_items.at(row).isDir; }
     Q_INVOKABLE int indexOf(const QString& path) const;
     // The first entry after `from` whose name starts with `prefix` (typing in
     // the view).
@@ -104,12 +104,12 @@ public:
     int currentIndex() const { return m_current; }
     int selectionVersion() const { return m_selectionVersion; }
     void setCurrentIndex(int row);
-    Q_INVOKABLE bool isSelected(int row) const;
+    Q_INVOKABLE bool isSelected(int row) const { return m_selected.contains(row); }
     Q_INVOKABLE void select(int row); // only this one
     Q_INVOKABLE void toggle(int row);
     Q_INVOKABLE void selectRange(int from, int to, bool add);
     Q_INVOKABLE void selectRows(const QList<int>& rows, bool add);
-    Q_INVOKABLE void selectAll();
+    Q_INVOKABLE void selectAll() { selectRange(0, count() - 1, false); }
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void invertSelection();
     Q_INVOKABLE void selectPath(const QString& path); // as soon as it appears (new, pasted)

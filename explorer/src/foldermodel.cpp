@@ -140,11 +140,6 @@ FolderModel::~FolderModel()
     m_generation->fetch_add(1); // the job in progress stops
 }
 
-int FolderModel::rowCount(const QModelIndex& parent) const
-{
-    return parent.isValid() ? 0 : int(m_items.size());
-}
-
 QHash<int, QByteArray> FolderModel::roleNames() const
 {
     return {
@@ -248,11 +243,6 @@ void FolderModel::setSearch(const QString& search)
     m_search = search;
     emit searchChanged();
     start(false);
-}
-
-void FolderModel::reload()
-{
-    start(!m_items.isEmpty() || !m_filtered.isEmpty());
 }
 
 // The job in another thread. Results reach the main thread in batches; if
@@ -689,11 +679,6 @@ QString FolderModel::pathAt(int row) const
     return row >= 0 && row < m_items.size() ? m_items.at(row).path : QString();
 }
 
-bool FolderModel::isDirAt(int row) const
-{
-    return row >= 0 && row < m_items.size() && m_items.at(row).isDir;
-}
-
 int FolderModel::indexOf(const QString& path) const
 {
     for (int row = 0; row < m_items.size(); ++row) {
@@ -746,11 +731,6 @@ void FolderModel::setCurrentIndex(int row)
         m_current = row;
         emit currentIndexChanged();
     }
-}
-
-bool FolderModel::isSelected(int row) const
-{
-    return m_selected.contains(row);
 }
 
 void FolderModel::select(int row)
@@ -806,11 +786,6 @@ void FolderModel::selectRows(const QList<int>& rows, bool add)
         }
     }
     emitSelection(changed);
-}
-
-void FolderModel::selectAll()
-{
-    selectRange(0, int(m_items.size()) - 1, false);
 }
 
 void FolderModel::clearSelection()

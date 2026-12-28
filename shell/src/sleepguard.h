@@ -51,8 +51,8 @@ public:
     // Asks again, asynchronously; abilitiesChanged() when the answers differ.
     Q_INVOKABLE void refresh();
     // Interactive: polkit may ask. failed() if logind or polkit refuses.
-    Q_INVOKABLE void suspend();
-    Q_INVOKABLE void hibernate();
+    Q_INVOKABLE void suspend() { call(QStringLiteral("Suspend"), QStringLiteral("suspend")); }
+    Q_INVOKABLE void hibernate() { call(QStringLiteral("Hibernate"), QStringLiteral("hibernate")); }
 
     // Power and lock share the same ordered connection. No queued request
     // is replayed across reconnects. Commands do not include a newline.

@@ -114,11 +114,6 @@ QHash<int, QByteArray> NotificationData::roles(int extraRole, const QByteArray& 
     };
 }
 
-int NotificationServer::rowCount(const QModelIndex& parent) const
-{
-    return parent.isValid() ? 0 : int(m_items.size());
-}
-
 QVariant NotificationServer::data(const QModelIndex& index, int role) const
 {
     if (!index.isValid() || index.row() >= int(m_items.size())) {
@@ -177,11 +172,6 @@ void NotificationServer::run(uint id, const QString& action, const QString& send
         Q_EMIT self->ActionInvoked(id, action);
         Q_EMIT self->NotificationClosed(id, uint(Reason::Dismissed));
     });
-}
-
-void NotificationServer::dismiss(uint id)
-{
-    close(id, Reason::Dismissed);
 }
 
 void NotificationServer::collectPopups()
@@ -447,11 +437,6 @@ void NotificationServer::invokeFromHistory(uint id, const QString& action, QWind
     }
 }
 
-void NotificationServer::dismissFromHistory(uint id)
-{
-    close(id, Reason::Dismissed);
-}
-
 void NotificationServer::clearHistory()
 {
     std::vector<uint> ids;
@@ -464,11 +449,6 @@ void NotificationServer::clearHistory()
 }
 
 // ---------------------------------------------------- NotificationHistory --
-
-int NotificationHistory::rowCount(const QModelIndex& parent) const
-{
-    return parent.isValid() ? 0 : int(m_items.size());
-}
 
 QVariant NotificationHistory::data(const QModelIndex& index, int role) const
 {

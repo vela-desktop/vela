@@ -261,29 +261,9 @@ void Bluetooth::add(const QString& path)
         Refusal::OnDevice);
 }
 
-void Bluetooth::connectDevice(const QString& path)
-{
-    deviceCall(QStringLiteral("Connect"), path);
-}
-
-void Bluetooth::disconnectDevice(const QString& path)
-{
-    deviceCall(QStringLiteral("Disconnect"), path);
-}
-
-void Bluetooth::removeDevice(const QString& path)
-{
-    deviceCall(QStringLiteral("Remove"), path);
-}
-
 void Bluetooth::rename(const QString& path, const QString& name)
 {
     deviceCall(QStringLiteral("Rename"), path, { name });
-}
-
-void Bluetooth::cancel(const QString& path)
-{
-    deviceCall(QStringLiteral("Cancel"), path);
 }
 
 void Bluetooth::answer(const QString& id, const QString& response, const QString& value)
