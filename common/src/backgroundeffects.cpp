@@ -31,6 +31,7 @@ struct EffectCallbacks {
             self->updateAvailability();
         } else if (!strcmp(interface, vela_surface_discovery_v1_interface.name)) {
             self->m_discoveryName = name;
+            self->m_discoveryVersion = std::min(version, 2u);
             self->bindDiscovery();
         } else if (!strcmp(interface, ext_background_effect_manager_v1_interface.name)) {
             self->m_managerName = name;
@@ -52,9 +53,7 @@ struct EffectCallbacks {
                     entry->watch->setConnection(nullptr);
                 }
             }
-            if (self->m_connection.manager) {
-                vela_surface_discovery_v1_destroy(std::exchange(self->m_connection.manager, nullptr));
-            }
+            self->dropDiscovery();
         } else if (name == self->m_managerName) {
             self->m_managerName = 0;
             self->m_hasBlur = false;
@@ -66,6 +65,12 @@ struct EffectCallbacks {
         self->updateAvailability();
     }
     static constexpr wl_registry_listener registryListener { global, globalRemove };
+
+    static void pointerHover(void* data, vela_surface_discovery_v1*, uint32_t allowed)
+    {
+        emit static_cast<BackgroundEffects*>(data)->pointerHover(allowed != 0);
+    }
+    static constexpr vela_surface_discovery_v1_listener discoveryListener { pointerHover };
 
     static void capabilities(void* data, ext_background_effect_manager_v1*, uint32_t flags)
     {
@@ -114,9 +119,7 @@ void BackgroundEffects::shutdown()
             entry->watch->setConnection(nullptr);
         }
     }
-    if (m_connection.manager) {
-        vela_surface_discovery_v1_destroy(std::exchange(m_connection.manager, nullptr));
-    }
+    dropDiscovery();
     if (m_manager) {
         ext_background_effect_manager_v1_destroy(std::exchange(m_manager, nullptr));
     }
@@ -129,13 +132,22 @@ void BackgroundEffects::shutdown()
     m_compositorName = 0;
 }
 
+void BackgroundEffects::dropDiscovery()
+{
+    if (m_connection.manager) {
+        vela_surface_discovery_v1_destroy(std::exchange(m_connection.manager, nullptr));
+        emit pointerHoverEnded();
+    }
+}
+
 void BackgroundEffects::bindDiscovery()
 {
     if (!m_discoveryName || m_connection.manager || m_entries.isEmpty() || !m_registry) {
         return;
     }
     m_connection.manager = static_cast<vela_surface_discovery_v1*>(
-        wl_registry_bind(m_registry, m_discoveryName, &vela_surface_discovery_v1_interface, 1));
+        wl_registry_bind(m_registry, m_discoveryName, &vela_surface_discovery_v1_interface, m_discoveryVersion));
+    vela_surface_discovery_v1_add_listener(m_connection.manager, &EffectCallbacks::discoveryListener, this);
     const auto entries = m_entries;
     for (auto* entry : entries) {
         if (entry->watch) {

@@ -57,6 +57,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
   rendering no longer disconnects the app or closes the desktop session
   when Vela is waiting for that frame.
 
+- After a touch, moving the mouse over a taskbar button shows its
+  preview or tooltip again. Pressing a preview with a finger or pen
+  keeps it open until you release or cancel.
+
 - Opening and closing menus repeatedly uses less memory. Vela now
   releases the shader for each shadow strip when it removes the menu.
 

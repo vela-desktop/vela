@@ -7,6 +7,7 @@
 #include "navigationbuttons.h"
 
 #include <QCoreApplication>
+#include <QEnterEvent>
 #include <QKeyEvent>
 #include <QDragLeaveEvent>
 #include <QMetaObject>
@@ -16,6 +17,31 @@
 namespace {
 
 vela::navigation::Buttons* g_instance = nullptr;
+
+bool resumesHover(QObject* watched, QEvent* event)
+{
+    switch (event->type()) {
+    case QEvent::Enter: {
+        // Wayland can send only wl_pointer.enter when the mouse crosses
+        // into a window. An item gaining hover during a touch is different.
+        const auto* enter = dynamic_cast<const QEnterEvent*>(event);
+        return enter && enter->spontaneous() && qobject_cast<QWindow*>(watched)
+            && (enter->deviceType() == QInputDevice::DeviceType::Mouse
+                || enter->deviceType() == QInputDevice::DeviceType::TouchPad);
+    }
+    case QEvent::MouseMove: {
+        // Qt Quick also delivers MouseMove as a single-point event during
+        // a touch sequence. Only an actual mouse event has a source().
+        const auto* mouse = dynamic_cast<const QMouseEvent*>(event);
+        return mouse && mouse->source() == Qt::MouseEventNotSynthesized;
+    }
+    case QEvent::TabletMove: {
+        const auto* point = dynamic_cast<const QSinglePointEvent*>(event);
+        return point && !point->buttons();
+    }
+    default: return false;
+    }
+}
 
 } // namespace
 
@@ -135,24 +161,30 @@ Buttons* Buttons::instance()
     return g_instance;
 }
 
+void Buttons::setHoverAllowed(bool allowed)
+{
+    if (m_hoverAllowed != allowed) {
+        m_hoverAllowed = allowed;
+        emit hoverAllowedChanged();
+    }
+}
+
+void Buttons::setCompositorHover(bool allowed)
+{
+    m_compositorHover = true;
+    setHoverAllowed(allowed);
+}
+
 bool Buttons::eventFilter(QObject* watched, QEvent* event)
 {
     const QEvent::Type type = event->type();
-    // A stationary pointer can still be over a control when a finger
-    // touches another window. Dismiss its tip until real hover resumes.
-    // In particular, Qt can synthesize mouse moves from that same touch.
-    if (m_hoverAllowed && (type == QEvent::TouchBegin || type == QEvent::TabletPress)) {
-        m_hoverAllowed = false;
-        emit hoverAllowedChanged();
-    } else if (!m_hoverAllowed && (type == QEvent::MouseMove || type == QEvent::TabletMove)) {
-        // Qt Quick also delivers MouseMove as a single-point event during
-        // a touch sequence. Only an actual mouse event has a source().
-        const auto* mouse = dynamic_cast<const QMouseEvent*>(event);
-        const auto* point = dynamic_cast<const QSinglePointEvent*>(event);
-        if ((mouse && mouse->source() == Qt::MouseEventNotSynthesized)
-            || (type == QEvent::TabletMove && point && !point->buttons())) {
-            m_hoverAllowed = true;
-            emit hoverAllowedChanged();
+    // Without the Vela pointer hint, suppress synthetic mouse movement
+    // from a finger and wait for a mouse or pen to hover again.
+    if (!m_compositorHover) {
+        if (type == QEvent::TouchBegin || type == QEvent::TabletPress) {
+            setHoverAllowed(false);
+        } else if (!m_hoverAllowed && resumesHover(watched, event)) {
+            setHoverAllowed(true);
         }
     }
     if (type == QEvent::DragEnter || type == QEvent::DragMove || type == QEvent::DragLeave || type == QEvent::Drop) {

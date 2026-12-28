@@ -212,12 +212,16 @@ Appearance* install(QQmlEngine& engine, Appearance::Mode mode)
     if (!StyleForeign::instance) {
         StyleForeign::instance = new Appearance(QCoreApplication::instance(), mode);
     }
+    // Install the filter even in applications which do not use the
+    // Navigation singleton directly from QML.
+    auto* buttons = navigation::Buttons::instance();
     if (!EffectsForeign::instance) {
-        EffectsForeign::instance = new BackgroundEffects(QCoreApplication::instance());
+        auto* effects = new BackgroundEffects(QCoreApplication::instance());
+        EffectsForeign::instance = effects;
+        QObject::connect(effects, &BackgroundEffects::pointerHover, buttons, &navigation::Buttons::setCompositorHover);
+        QObject::connect(
+            effects, &BackgroundEffects::pointerHoverEnded, buttons, &navigation::Buttons::releaseCompositorHover);
     }
-    // Ensure the application-wide side-button filter is installed even if QML
-    // never accesses the Navigation singleton.
-    vela::navigation::Buttons::instance();
     if (!engine.imageProvider(QStringLiteral("icon"))) {
         engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
     }
