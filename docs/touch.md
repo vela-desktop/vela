@@ -507,7 +507,13 @@ release so it cannot also choose an item.
   Holding a selected file preserves a multiple selection.
 - **Taskbar.** Tap a group to show its previews, even when another app has
   focus. Tap again to hide them. Touch previews have a visible Close button.
-  Touching the taskbar does not show tooltips.
+  Touching the taskbar does not show tooltips. A touch in another shell
+  window also dismisses hover previews and tooltips. The mouse can restore
+  hover by entering the bar, even when Wayland sends only a pointer enter.
+  Moving inside the same button restarts its delay too.
+  A press inside a preview holds it open until release or cancellation.
+  Previews pinned by a tap stay open until dismissed. See the toolkit's
+  [pointer hint](qt-private-api.md#pointer-hover-in-03).
 - **Notifications.** A finger on the popup stack pauses expiry. Swipe a
   popup right by at least 30% of its width to dismiss it. A short drag or
   cancellation returns it to its place. Hold a card in Notification Center

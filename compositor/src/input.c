@@ -1504,6 +1504,22 @@ void vela_input_paste(struct vela_input *input)
 
 // -------------------------------------------------------------- creation --
 
+// Only focus and input-mode transitions matter. The compositor knows
+// whether a window moved under the hidden cursor. Qt cannot infer that
+// distinction from a pointer enter and can coalesce a real mouse motion.
+static void publish_hover(struct vela_input *input)
+{
+    struct vela_server *server = input->server;
+    struct wlr_seat_client *focused = server->seat->pointer_state.focused_client;
+    vela_discovery_hover(&server->discovery, focused && !input->cursor_hidden ? focused->client : NULL);
+}
+
+static void handle_pointer_focus(struct wl_listener *listener, void *data)
+{
+    struct vela_input *input = wl_container_of(listener, input, pointer_focus);
+    publish_hover(input);
+}
+
 struct vela_input *vela_input_create(struct vela_server *server)
 {
     struct vela_input *input = VELA_NEW(struct vela_input);
@@ -1552,6 +1568,7 @@ struct vela_input *vela_input_create(struct vela_server *server)
     // as add_device keeps it: a client that binds wl_pointer only when the
     // first device appears can miss that device's first button press.
     wlr_seat_set_capabilities(seat, WL_SEAT_CAPABILITY_POINTER);
+    vela_listen(&seat->pointer_state.events.focus_change, &input->pointer_focus, handle_pointer_focus);
     vela_listen(&seat->events.request_set_cursor, &input->request_set_cursor, handle_request_set_cursor);
     vela_listen(&seat->events.request_set_selection, &input->request_set_selection, handle_request_set_selection);
     vela_listen(&seat->events.request_set_primary_selection, &input->request_set_primary_selection,
@@ -1589,6 +1606,7 @@ void vela_input_destroy(struct vela_input *input)
     if (!input) {
         return;
     }
+    vela_unlisten(&input->pointer_focus);
     vela_unlisten(&input->app_cursor_destroy);
     free(input->custom);
     input->custom = NULL;
@@ -1717,6 +1735,7 @@ void vela_input_hide_cursor(struct vela_input *input)
 {
     if (!input->cursor_hidden) {
         input->cursor_hidden = true;
+        publish_hover(input);
         vela_snap_hover_maximize(input->server, NULL);
         wlr_cursor_unset_image(input->server->cursor);
     }
@@ -1728,6 +1747,7 @@ void vela_input_show_cursor(struct vela_input *input)
         return;
     }
     input->cursor_hidden = false;
+    publish_hover(input);
     struct vela_server *server = input->server;
     if (input->cursor_name) {
         wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, input->cursor_name);

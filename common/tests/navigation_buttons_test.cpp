@@ -4,6 +4,7 @@
 #include "navigationbuttons.h"
 
 #include <QCoreApplication>
+#include <QEnterEvent>
 #include <QList>
 #include <QMouseEvent>
 #include <QPair>
@@ -79,12 +80,35 @@ private slots:
         tablet(QEvent::TabletRelease, false);
         QTest::keyClick(&window, Qt::Key_A);
         QVERIFY(!buttons->hoverAllowed());
+        QEnterEvent synthetic(pos, pos, pos);
+        QCoreApplication::sendEvent(&window, &synthetic);
+        QVERIFY(!buttons->hoverAllowed());
         tablet(QEvent::TabletMove, false);
         QVERIFY(buttons->hoverAllowed());
         tablet(QEvent::TabletPress, true);
         tablet(QEvent::TabletRelease, false);
         move(Qt::MouseEventNotSynthesized);
         QVERIFY(buttons->hoverAllowed());
+    }
+
+    void compositorDeterminesHoverUntilDisconnected()
+    {
+        auto* buttons = vela::navigation::Buttons::instance();
+        RecordingWindow window;
+        QSignalSpy changes(buttons, &vela::navigation::Buttons::hoverAllowedChanged);
+        const QPointF pos(50, 20);
+        QMouseEvent move(QEvent::MouseMove, pos, pos, pos, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        buttons->setCompositorHover(false);
+        QCoreApplication::sendEvent(&window, &move);
+        QVERIFY(!buttons->hoverAllowed());
+        buttons->setCompositorHover(true);
+        buttons->setCompositorHover(true);
+        QVERIFY(buttons->hoverAllowed());
+        buttons->setCompositorHover(false);
+        buttons->releaseCompositorHover();
+        QCoreApplication::sendEvent(&window, &move);
+        QVERIFY(buttons->hoverAllowed());
+        QCOMPARE(changes.count(), 4);
     }
 
     void activeWindowDispatchesAndSwallowsSideButtons()

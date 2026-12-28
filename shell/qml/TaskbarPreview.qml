@@ -64,7 +64,6 @@ Window {
         function onAdvancePreview() {
             if (root.windows.length > 0) root.selected = (root.selected + 1) % root.windows.length
         }
-        function onPreviewHoveredChanged() { root.checkHover() }
         function onPreviewButtonHoveredChanged() { root.checkHover() }
     }
     Connections {
@@ -107,19 +106,25 @@ Window {
         }
     }
 
+    // A stationary pointer may still be over a card after a touch in
+    // another window. During a drag, DropArea owns previewHovered.
+    readonly property bool overCards: cardPress.active
+        || (Menus.previewHovered && (Navigation.hoverAllowed || !!Menus.preview?.spring))
+    onOverCardsChanged: checkHover()
+
     // The mouse leaves button and previews: they close after a moment (moving
     // from one to the other doesn't close them).
     Timer {
         id: hideTimer
         interval: 300
         onTriggered: {
-            if (!Menus.previewHovered && !Menus.previewButtonHovered && !root.latched) Menus.preview = null
+            if (!root.overCards && !Menus.previewButtonHovered && !root.latched) Menus.preview = null
         }
     }
     function checkHover() {
         if (latched) {
             hideTimer.stop()
-        } else if (!Menus.previewHovered && !Menus.previewButtonHovered) {
+        } else if (!overCards && !Menus.previewButtonHovered) {
             hideTimer.restart()
         } else {
             hideTimer.stop()
@@ -332,6 +337,18 @@ Window {
                 event.accepted = true
             }
 
+            // Observe above the delegates, before a MouseArea accepts the
+            // press. The button still owns its release after the pen or
+            // finger has hidden the cursor.
+            Item {
+                anchors.fill: parent
+                z: 1
+                PointHandler {
+                    id: cardPress
+                    target: null
+                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                }
+            }
             HoverHandler {
                 onHoveredChanged: Menus.previewHovered = hovered
             }

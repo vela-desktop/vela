@@ -54,6 +54,8 @@ class Buttons : public QObject {
 public:
     ~Buttons() override;
     bool hoverAllowed() const { return m_hoverAllowed; }
+    void setCompositorHover(bool allowed);
+    void releaseCompositorHover() { m_compositorHover = false; }
 
     // Returns the application-wide dispatcher, creating it and installing it
     // as an event filter on QCoreApplication::instance() on first use.
@@ -78,9 +80,11 @@ private:
         Qt::MouseButton button = Qt::NoButton;
     };
     void dispatch(const Press& press);
+    void setHoverAllowed(bool allowed);
 
     bool m_registeredOnly = false;
     bool m_hoverAllowed = true;
+    bool m_compositorHover = false;
     Press m_waiting;
     QElapsedTimer m_since;
 };

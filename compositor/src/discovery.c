@@ -4,6 +4,7 @@
 #include "discovery.h"
 
 #include "alloc/alloc.h"
+#include "listen.h"
 #include "vela-surface-discovery-v1-protocol.h"
 
 #include <stdbool.h>
@@ -156,6 +157,39 @@ static void watch_toplevel(struct wl_client *client, struct wl_resource *manager
     watch_role(client, manager, id, NULL, NULL);
 }
 
+static void clear_hover(struct wl_listener *listener, void *data)
+{
+    struct vela_discovery *discovery = wl_container_of(listener, discovery, hover_destroy);
+    vela_unlisten(listener);
+    discovery->hover_client = NULL;
+}
+
+void vela_discovery_hover(struct vela_discovery *discovery, struct wl_client *client)
+{
+    struct wl_client *previous = discovery->hover_client;
+    if (client == previous) {
+        return;
+    }
+    vela_unlisten(&discovery->hover_destroy);
+    discovery->hover_client = client;
+    if (client) {
+        wl_client_add_destroy_listener(client, &discovery->hover_destroy);
+    }
+    struct wl_resource *manager;
+    wl_resource_for_each(manager, &discovery->hover_managers)
+    {
+        struct wl_client *owner = wl_resource_get_client(manager);
+        if (owner == client || owner == previous) {
+            vela_surface_discovery_v1_send_pointer_hover(manager, owner == client);
+        }
+    }
+}
+
+static void remove_manager(struct wl_resource *resource)
+{
+    wl_list_remove(wl_resource_get_link(resource));
+}
+
 static void bind_discovery(struct wl_client *client, void *data, uint32_t version, uint32_t id)
 {
     static const struct vela_surface_discovery_v1_interface impl = {
@@ -165,12 +199,23 @@ static void bind_discovery(struct wl_client *client, void *data, uint32_t versio
     };
     struct wl_resource *resource =
         VELA_MUST(wl_resource_create(client, &vela_surface_discovery_v1_interface, version, id));
-    wl_resource_set_implementation(resource, &impl, data, NULL);
+    if (version >= VELA_SURFACE_DISCOVERY_V1_POINTER_HOVER_SINCE_VERSION) {
+        struct vela_discovery *discovery = data;
+        wl_resource_set_implementation(resource, &impl, data, remove_manager);
+        wl_list_insert(&discovery->hover_managers, wl_resource_get_link(resource));
+        vela_surface_discovery_v1_send_pointer_hover(resource, client == discovery->hover_client);
+    } else {
+        wl_resource_set_implementation(resource, &impl, data, NULL);
+    }
 }
 
 void vela_discovery_init(struct vela_discovery *discovery, struct wl_display *display)
 {
     wl_list_init(&discovery->roles);
     wl_list_init(&discovery->watches);
-    VELA_MUST(wl_global_create(display, &vela_surface_discovery_v1_interface, 1, discovery, bind_discovery));
+    wl_list_init(&discovery->hover_managers);
+    wl_list_init(&discovery->hover_destroy.link);
+    discovery->hover_destroy.notify = clear_hover;
+    discovery->hover_client = NULL;
+    VELA_MUST(wl_global_create(display, &vela_surface_discovery_v1_interface, 2, discovery, bind_discovery));
 }

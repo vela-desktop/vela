@@ -574,9 +574,123 @@ class TaskbarEdges(test_shell.RealShell):
                     self.assertFalse(self.mapped(state, layer), layer)
                 self.assertEqual(state["focused"], app)
                 send("move", x, y)
-                self.vela.wait_for(lambda s: self.mapped(s, hover), what=f"{hover} under the mouse")
+                self.vela.wait_for(lambda s: self.mapped(s, hover), what=f"{hover} under the mouse at {x},{y}")
                 send("move", 400, 450)
                 self.vela.wait_for(lambda s: not self.mapped(s, hover), what=f"{hover} gone")
+        self.check_desktop()
+
+    def test_hover_resumes_inside_the_same_button_after_touching_the_desktop(self):
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        self.vela.open_window(app_id="taskbar-touch")
+        self.move_to("bottom")
+        with self.input_session() as send:
+            # Repeat the same motion after another enter. Qt can coalesce
+            # it with the last move at that exact position.
+            for x, layer in ((1916, "vela-taskbar-tooltip"), (1916, "vela-taskbar-tooltip"),
+                             (1008, "vela-taskbar-preview")):
+                send("move", x, 1056)
+                self.vela.wait_for(lambda s: self.mapped(s, layer), what=f"initial {layer}")
+                # Touch another shell window while the pointer stays on the
+                # button. Wait past both the hide and the hover delays.
+                self.vela.touch("screen", "down", 0, 205 / 1920, 300 / 1080)
+                self.vela.touch("screen", "cancel")
+                time.sleep(0.72 * TIME_SCALE)
+                self.assertFalse(self.mapped(self.vela.state(), layer), layer)
+                send("move", x + 1, 1056)
+                self.vela.wait_for(lambda s: self.mapped(s, layer), what=f"{layer} back without leaving the button")
+                send("move", 400, 450)
+                self.vela.wait_for(lambda s: not self.mapped(s, layer), what=f"{layer} gone")
+        self.check_desktop()
+
+    def test_touch_dismisses_hover_over_the_preview_card(self):
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        self.vela.open_window(app_id="taskbar-touch")
+        self.move_to("bottom")
+        preview = "vela-taskbar-preview"
+        with self.input_session() as send:
+            send("move", 1008, 1056)
+            state = self.vela.wait_for(lambda s: self.mapped(s, preview), what="a hover preview")
+            card = self.layer(state, preview)
+            send("move", card["x"] + card["w"] // 2, card["y"] + card["h"] // 2)
+            time.sleep(0.55 * TIME_SCALE)
+            self.assertTrue(self.mapped(self.vela.state(), preview))
+            self.vela.touch("screen", "down", 0, 205 / 1920, 300 / 1080)
+            self.vela.touch("screen", "cancel")
+            self.vela.wait_for(lambda s: not self.mapped(s, preview), what="the hover preview closed")
+        self.check_desktop()
+
+    def test_a_press_keeps_the_preview_until_release_or_cancel(self):
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        app = self.vela.open_window(app_id="taskbar-touch")
+        self.move_to("bottom")
+        preview = "vela-taskbar-preview"
+        with self.input_session() as send:
+            send("move", 1008, 1056, "sleep", 80, "click", "left", "move", 400, 450)
+            self.vela.wait_for(lambda s: s.window(app)["minimized"], what="the test window minimized")
+            for action in ("cancel", "pen", "close"):
+                send("move", 1008, 1056)
+                state = self.vela.wait_for(lambda s: self.mapped(s, preview), what=f"a preview for {action}")
+                layer = self.layer(state, preview)
+                x = layer["x"] + layer["w"] // 2
+                y = layer["y"] + layer["h"] // 2
+                if action == "close":
+                    # Close is 18 px from the right and 16 from the top of
+                    # the 208 by 152 card. Below it are 6 px and a 12 px gap.
+                    x += 104 - 18
+                    y = layer["y"] + layer["h"] - 12 - 6 - 152 + 16
+                if action == "pen":
+                    self.vela.pen("add", "pen")
+                    self.vela.pen("pen", "in", x / 1920, y / 1080)
+                else:
+                    send("move", x, y)
+                time.sleep(0.35 * TIME_SCALE)
+                if action == "pen":
+                    self.vela.pen("pen", "down")
+                else:
+                    self.vela.touch("screen", "down", 0, x / 1920, y / 1080)
+                time.sleep(0.64 * TIME_SCALE)
+                state = self.vela.state()
+                self.assertTrue(self.mapped(state, preview), action)
+                self.assertEqual(state.window(app)["minimized"], action != "close")
+                if action == "pen":
+                    self.vela.pen("pen", "up")
+                    self.vela.pen("pen", "out")
+                elif action == "cancel":
+                    self.vela.touch("screen", "cancel")
+                else:
+                    self.vela.touch("screen", "up", 0)
+                state = self.vela.wait_for(lambda s: not self.mapped(s, preview), what=f"preview closed after {action}")
+                if action == "close":
+                    self.vela.wait_for(lambda s: not s.windows, what="Close removed the window")
+                elif action == "pen":
+                    self.vela.wait_for(lambda s: s["focused"] == app, what="pen release activated the window")
+                else:
+                    self.assertTrue(state.window(app)["minimized"])
+                send("move", 400, 450)
+        self.check_desktop()
+
+    def test_moving_the_taskbar_under_a_hidden_cursor_does_not_show_a_tip(self):
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        self.move_to("top")
+        tooltip = "vela-taskbar-tooltip"
+        with self.input_session() as send:
+            send("move", 1916, 1056)
+            self.vela.touch("screen", "down", 0, 205 / 1920, 300 / 1080)
+            self.vela.touch("screen", "cancel")
+            self.vela.wait_for(lambda s: s["cursorHidden"], what="the pointer hidden")
+            self.move_to("bottom")
+            self.vela.wait_for(lambda s: (self.layer(s, "vela-taskbar") or {}).get("y") == 1032,
+                               what="the bar under the stationary pointer")
+            time.sleep(0.72 * TIME_SCALE)
+            state = self.vela.state()
+            self.assertTrue(state["cursorHidden"])
+            self.assertFalse(self.mapped(state, tooltip))
+            send("move", 1917, 1056)
+            self.vela.wait_for(lambda s: self.mapped(s, tooltip), what="the tip after a real move")
         self.check_desktop()
 
     def test_tapping_a_task_group_toggles_previews_on_each_edge(self):

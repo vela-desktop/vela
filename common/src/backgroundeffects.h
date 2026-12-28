@@ -84,15 +84,19 @@ public:
 
 signals:
     void blurAvailableChanged();
+    void pointerHover(bool allowed);
+    void pointerHoverEnded();
 
 private:
     friend struct EffectCallbacks;
     void bindDiscovery();
+    void dropDiscovery();
     void updateAvailability();
     void apply(WindowEffect& entry, wl_surface* surface = nullptr);
     void drop(WindowEffect& entry);
 
     uint32_t m_discoveryName = 0;
+    uint32_t m_discoveryVersion = 0;
     SurfaceWatch::Connection m_connection;
     uint32_t m_managerName = 0;
     uint32_t m_compositorName = 0;

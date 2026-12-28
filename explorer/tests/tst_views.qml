@@ -53,6 +53,8 @@ Item {
         sourceComponent: PreviewPane { tab: fakeTab; mode: "preview" }
     }
 
+    SignalSpy { id: flicks; signalName: "flickStarted" }
+
     TestCase {
         name: "FilesViews"
         when: windowShown
@@ -474,17 +476,39 @@ Item {
             const view = row.view
             const list = flickable(view)
             const f = startTouch(view)
-            f.press(0, view, 100, 320).commit()
-            for (let y = 300; y >= 100; y -= 20) {
+            flicks.target = list
+            flicks.clear()
+            const start = 320, finish = 100
+            const end = list.contentY + start - finish
+            f.press(0, view, 100, start).commit()
+            // Qt estimates release speed from the last samples. Give the
+            // final stroke enough distance even when Memcheck takes much
+            // longer than 16 ms to deliver a move.
+            for (const y of [300, 280, finish]) {
                 wait(16)
                 f.move(0, view, 100, y).commit()
             }
-            f.release(0, view, 100, 100).commit()
+            // Qt can deliver the last move with the release. Only inertia
+            // can carry the list past the full distance of the drag.
+            f.release(0, view, 100, finish).commit()
             verify(list.contentY > 150)
-            const end = list.contentY
+            compare(flicks.count, 1)
             tryVerify(() => list.contentY > end + 10, 500, "continue after release")
+            compare(fakeTab.actions, [], "a swipe must not select or open a file")
+            list.cancelFlick()
+            view.visible = false
+        }
+        function test_touch_stops_flick_data() { return test_touch_items_data() }
+        function test_touch_stops_flick(row) {
+            const view = row.view
+            const list = flickable(view)
+            const f = startTouch(view)
+            // Start at a known speed so the list is moving at the press.
+            list.flick(0, -1200)
+            verify(list.flicking)
             f.press(0, view, 100, 200).commit()
             f.release(0, view, 100, 200).commit()
+            verify(!list.flicking)
             const stopped = list.contentY
             wait(70)
             compare(list.contentY, stopped)

@@ -233,6 +233,27 @@ the surface's owning `wl_client` against the subscriber for every match.
 The [global policy](security-model.md) hides discovery from sandboxed
 clients and Xwayland. Standard protocols remain available independently.
 
+### Pointer hover in 0.3
+
+Version 2 of the discovery manager also tells a client whether the seat
+pointer is over one of its surfaces and available for hover. A hidden
+cursor suppresses hover. The manager sends one bit on binding and when
+that client's value changes. The event is independent of blur, watches
+and the number of windows on the connection. There is no message per
+motion or for a change between two other clients.
+
+A single Wayland pointer enter can mean that the mouse reached a button
+or that the bar moved under a hidden pointer. Qt can also coalesce a
+motion ending at the same coordinates as the last one before a touch.
+In the real taskbar test the first case lost the preview, and treating
+every enter as motion showed a tip while the pointer was hidden.
+The compositor knows both focus and cursor state. The toolkit follows
+its hint until the manager goes away. Version 1 clients still work, and
+without the hint the toolkit uses Qt mouse, pen and touch events.
+In that fallback an enter can still come from a moving window.
+Files recovered across compositor restarts in both directions between
+versions 1 and 2 on Qt 6.7.2, 6.8.2, 6.11.2 and 6.12.1.
+
 ### Association and ordering
 
 | Request | Unique match among the client's live roles |
