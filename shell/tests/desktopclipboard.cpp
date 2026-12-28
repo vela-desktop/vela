@@ -16,6 +16,44 @@
 #include <QThreadPool>
 #include <QUrl>
 
+#include <cerrno>
+#include <functional>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace {
+thread_local quint64 mountInode = 0;
+thread_local bool refuseMode = false;
+thread_local const std::function<void()>* afterMode = nullptr;
+} // namespace
+
+// Exercise mount roots and non-owner permissions with ordinary temporary
+// files. No real mount, second user or elevated privileges are needed.
+extern "C" int __real_statx(int fd, const char* path, int flags, unsigned mask, struct statx* info);
+extern "C" int __wrap_statx(int fd, const char* path, int flags, unsigned mask, struct statx* info)
+{
+    const int result = __real_statx(fd, path, flags, mask, info);
+    if (result == 0 && mountInode && info->stx_ino == mountInode) {
+        info->stx_attributes |= STATX_ATTR_MOUNT_ROOT;
+        info->stx_attributes_mask |= STATX_ATTR_MOUNT_ROOT;
+    }
+    return result;
+}
+
+extern "C" int __real_chmod(const char* path, mode_t mode);
+extern "C" int __wrap_chmod(const char* path, mode_t mode)
+{
+    if (refuseMode && QByteArrayView(path).startsWith("/proc/self/fd/")) {
+        errno = EPERM;
+        return -1;
+    }
+    const int result = __real_chmod(path, mode);
+    if (result == 0 && afterMode && QByteArrayView(path).startsWith("/proc/self/fd/")) {
+        (*afterMode)();
+    }
+    return result;
+}
+
 class DesktopClipboardTest : public QObject {
     Q_OBJECT
 
@@ -111,14 +149,113 @@ private slots:
         QVERIFY(item.setPermissions(QFile::ReadOwner | QFile::WriteOwner));
         for (const bool readOnly : { true, false }) {
             const auto info = properties.describe({ path });
-            const auto key =
+            const auto result =
                 properties.setAttributes(info.value("token").toInt(), readOnly ? 1 : -1, readOnly ? -1 : 0600);
+            QVERIFY(result.value("success").toBool());
+            const auto key = result.value("entryKey").toString();
             QVERIFY(!key.isEmpty());
             QVERIFY(desktop.rename(path, "renamed", key));
             desktop.undo();
             QVERIFY(item.exists());
             QCOMPARE(bool(item.permissions() & QFile::WriteOwner), !readOnly);
         }
+    }
+
+    void propertiesRenameAfterModeRefusal()
+    {
+        DesktopModel desktop(nullptr);
+        FileProperties properties;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto path = root.filePath("chosen");
+        QFile item(path);
+        QVERIFY(item.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        item.close();
+        const auto info = properties.describe({ path });
+        refuseMode = true;
+        const auto reset = qScopeGuard([] { refuseMode = false; });
+        const auto result = properties.setAttributes(info.value("token").toInt(), 1, -1);
+        QVERIFY(!result.value("success").toBool());
+        QCOMPARE(result.value("entryKey"), info.value("entryKey"));
+        QVERIFY(desktop.rename(path, "renamed", result.value("entryKey").toString()));
+        QVERIFY(QFile::exists(root.filePath("renamed")));
+    }
+
+    void propertiesMountPermissions()
+    {
+        using namespace vela::files::removal;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto path = root.filePath("drive");
+        const auto link = root.filePath("alias");
+        QVERIFY(QDir().mkdir(path));
+        QVERIFY(QFile::link(path, link));
+        mountInode = directoryObject(path).inode;
+        const auto reset = qScopeGuard([] { mountInode = 0; });
+        QVERIFY(mountInode);
+        FileProperties properties;
+        QVERIFY(!identify(path).valid());
+        const auto info = properties.describe({ path });
+        QVERIFY(info.value("entryKey").toString().isEmpty());
+        QVERIFY(properties.setAttributes(info.value("token").toInt(), -1, 0500).value("success").toBool());
+        QVERIFY(!(QFile::permissions(path) & QFile::WriteOwner));
+        const auto alias = properties.describe({ link });
+        QVERIFY(!alias.value("entryKey").toString().isEmpty());
+        QVERIFY(properties.setAttributes(alias.value("token").toInt(), -1, 0700).value("success").toBool());
+        QVERIFY(QFile::permissions(path) & QFile::WriteOwner);
+        QVERIFY(!identify(path).valid());
+    }
+
+    void propertiesApplyOncePerTarget_data()
+    {
+        QTest::addColumn<bool>("symlink");
+        QTest::addColumn<bool>("replace");
+        QTest::newRow("hard-link") << false << false;
+        QTest::newRow("symlink") << true << false;
+        QTest::newRow("replaced-hard-link") << false << true;
+        QTest::newRow("replaced-symlink-same-target") << true << true;
+    }
+
+    void propertiesApplyOncePerTarget()
+    {
+        QFETCH(bool, symlink);
+        QFETCH(bool, replace);
+        FileProperties properties;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto path = root.filePath("file");
+        const auto alias = root.filePath("other/alias");
+        QVERIFY(QDir().mkdir(root.filePath("other")));
+        QFile item(path);
+        QVERIFY(item.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        item.close();
+        if (symlink) {
+            QVERIFY(QFile::link(path, alias));
+        } else {
+            QCOMPARE(::link(QFile::encodeName(path).constData(), QFile::encodeName(alias).constData()), 0);
+        }
+        const auto info = properties.describe({ path, alias });
+        int calls = 0;
+        const std::function<void()> observe = [&] {
+            if (++calls != 1 || !replace) {
+                return;
+            }
+            QVERIFY(QFile::rename(alias, alias + ".old"));
+            if (symlink) {
+                QVERIFY(QFile::link(path, alias));
+            } else {
+                QFile replacement(alias);
+                QVERIFY(replacement.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+                QVERIFY(replacement.setPermissions(QFile::ReadOwner | QFile::WriteOwner));
+            }
+        };
+        afterMode = &observe;
+        const auto reset = qScopeGuard([] { afterMode = nullptr; });
+        const auto result = properties.setAttributes(info.value("token").toInt(), 1, -1);
+        QCOMPARE(result.value("success").toBool(), !replace);
+        QCOMPARE(calls, 1);
+        QVERIFY(!(QFile::permissions(path) & QFile::WriteOwner));
+        QCOMPARE(bool(QFile::permissions(alias) & QFile::WriteOwner), replace && !symlink);
     }
 
     void propertiesRejectReplacements()
@@ -137,11 +274,11 @@ private slots:
         QVERIFY(item.open(QIODevice::NewOnly | QIODevice::WriteOnly));
         item.close();
         QVERIFY(item.setPermissions(QFile::ReadOwner | QFile::WriteOwner));
-        properties.setAttributes(info.value("token").toInt(), 1, -1);
+        QVERIFY(!properties.setAttributes(info.value("token").toInt(), 1, -1).value("success").toBool());
         // The QFile instance can cache the mode set before the external chmod.
         QVERIFY(QFile::permissions(path) & QFile::WriteOwner);
         const auto current = properties.describe({ link });
-        QVERIFY(!properties.setAttributes(current.value("token").toInt(), 1, -1).isEmpty());
+        QVERIFY(properties.setAttributes(current.value("token").toInt(), 1, -1).value("success").toBool());
         QVERIFY(!(QFile::permissions(path) & QFile::WriteOwner));
     }
 

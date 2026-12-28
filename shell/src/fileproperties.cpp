@@ -10,6 +10,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QImageReader>
 #include <QLocale>
 #include <QMetaObject>
@@ -22,7 +23,6 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <utility>
 
 namespace {
 
@@ -103,12 +103,12 @@ QVariantMap FileProperties::describe(const QStringList& paths)
     QStringList types;
     for (const QString& path : paths) {
         const QFileInfo info(path);
-        const auto name = identify(path);
+        const auto name = identifyForAttributes(path);
         auto target = name;
         if (info.isSymLink()) {
             // Permissions follow the link, while rename addresses the link itself.
             const int fd = ::open(QFile::encodeName(path).constData(), O_PATH | O_CLOEXEC);
-            target = identify(fd, name.parent);
+            target = identifyForAttributes(fd, name.parent);
             if (fd >= 0) ::close(fd);
         }
         m_entries.append({ path, name, target });
@@ -130,7 +130,11 @@ QVariantMap FileProperties::describe(const QStringList& paths)
     out.insert(QStringLiteral("readOnly"), readOnly);
 
     if (paths.size() == 1) {
-        out.insert(QStringLiteral("entryKey"), entryKey(m_entries.first().name));
+        // A mount root can be chmod'ed, but never offer it for rename.
+        const auto& name = m_entries.constFirst().name;
+        if (name.valid() && name == identify(paths.constFirst())) {
+            out.insert(QStringLiteral("entryKey"), entryKey(name));
+        }
         const QMimeType mime = mimes.mimeTypeForFile(first);
         out.insert(QStringLiteral("name"), first.fileName());
         out.insert(QStringLiteral("isDir"), first.isDir());
@@ -197,40 +201,85 @@ QVariantMap FileProperties::describe(const QStringList& paths)
     return out;
 }
 
-QString FileProperties::setAttributes(int token, int readOnly, int permissions)
+QVariantMap FileProperties::setAttributes(int token, int readOnly, int permissions)
 {
     using namespace vela::files::removal;
-    if (token != m_token || (readOnly < 0 && permissions < 0)) {
+    if (token != m_token || m_entries.isEmpty() || (readOnly < 0 && permissions < 0)) {
         return {};
     }
-    for (const auto& entry : std::as_const(m_entries)) {
+    QVariantMap result;
+    // A chmod also advances ctime for every other name of this inode.
+    // Accept only the transition observed on the pinned target in this batch.
+    QHash<QPair<quint64, quint64>, QPair<quint64, quint64>> changes;
+    const auto apply = [&](Entry& entry) {
         if (!entry.name.valid() || !entry.target.valid()) {
-            continue;
+            return false;
         }
         // Pin even unreadable files. A path-based chmod could follow a
         // replacement between checking its identity and changing its mode.
         const int fd = ::open(QFile::encodeName(entry.path).constData(), O_PATH | O_CLOEXEC);
         if (fd < 0) {
-            continue;
+            return false;
         }
         const auto close = qScopeGuard([fd] { ::close(fd); });
+        auto expected = entry.target;
+        const auto key = qMakePair(expected.item.device, expected.item.inode);
+        const auto previous = changes.constFind(key);
+        if (previous != changes.cend()) {
+            if (previous->first != expected.change) {
+                return false;
+            }
+            expected.change = previous->second;
+        }
+        const auto expectedName = entry.name == entry.target ? expected : entry.name;
         struct stat st { };
-        if (::fstat(fd, &st) != 0 || identify(fd, entry.name.parent) != entry.target
-            || identify(entry.path) != entry.name) {
-            continue;
+        if (::fstat(fd, &st) != 0 || identifyForAttributes(fd, entry.name.parent) != expected
+            || identifyForAttributes(entry.path) != expectedName) {
+            return false;
+        }
+        if (previous != changes.cend()) {
+            entry.name = expectedName;
+            entry.target = expected;
+            return true;
         }
         const auto mode = permissions >= 0 ? (st.st_mode & ~mode_t(0777)) | mode_t(permissions & 0777)
             : readOnly                     ? st.st_mode & ~mode_t(0222)
                                            : st.st_mode | mode_t(0200);
         const auto pinned = QByteArray("/proc/self/fd/") + QByteArray::number(fd);
-        if (::chmod(pinned.constData(), mode) != 0 || m_entries.size() != 1) {
-            continue;
+        const bool changed = ::chmod(pinned.constData(), mode) == 0;
+        // chmod changes ctime. Keep the updated identity for a retry
+        // after another item failed, without adopting a replacement.
+        const auto current = identifyForAttributes(fd, entry.name.parent);
+        const auto name = entry.name == entry.target ? current : entry.name;
+        if (current.item != entry.target.item || (!changed && current != entry.target)
+            || name != identifyForAttributes(entry.path)) {
+            return false;
         }
-        // chmod changes ctime. Only refresh the key from the very same object.
-        const auto current = entry.name == entry.target ? identify(fd, entry.name.parent) : entry.name;
-        return current == identify(entry.path) ? entryKey(current) : QString();
+        if (changed && m_entries.size() > 1) {
+            changes.insert(key, { entry.target.change, current.change });
+        }
+        entry.name = name;
+        entry.target = current;
+        if (m_entries.size() == 1) {
+            // Write access to the parent can still permit rename when
+            // the caller does not own the file and chmod was refused.
+            if (name == identify(entry.path)) {
+                result.insert(QStringLiteral("entryKey"), entryKey(name));
+            }
+            if (changed) {
+                result.insert(QStringLiteral("permissions"), int(mode & 0777));
+            }
+        }
+        return changed;
+    };
+    bool success = true;
+    for (auto& entry : m_entries) {
+        if (!apply(entry)) {
+            success = false;
+        }
     }
-    return {};
+    result.insert(QStringLiteral("success"), success);
+    return result;
 }
 
 void FileProperties::setDefaultApp(const QString& path, const QString& desktopId)

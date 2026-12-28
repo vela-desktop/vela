@@ -67,7 +67,20 @@ class FileProperties(test_shell.RealShell):
                     os.rename(original, original + ".old")
                     with open(original, "w") as file:
                         file.write("second")
+                else:
+                    with open(renamed, "w") as file:
+                        file.write("occupied")
                 send("move", x - 56, y + 264, "click", "left")
+                send("sleep", 400)
+                self.assertTrue(self.mapped(self.vela.state(), "vela-properties"))
+                if replace:
+                    send("key", "Escape")
+                else:
+                    # The occupied name is still in the field after the error.
+                    with open(renamed) as file:
+                        self.assertEqual(file.read(), "occupied")
+                    os.unlink(renamed)
+                    send("click", "left")
                 self.vela.wait_for(lambda s: not self.mapped(s, "vela-properties"), what="Properties closed")
                 self.assertEqual(os.path.exists(renamed), not replace)
                 self.assertEqual(os.path.exists(original), replace)
@@ -96,11 +109,12 @@ class NewShortcut(test_shell.RealShell):
             if replace:
                 send("sleep", 400)
                 self.assertTrue(self.mapped(self.vela.state(), "vela-file-dialogs"))
-                self.assertEqual(os.listdir(folder), [])
-                self.assertEqual(os.listdir(folder + ".old"), [])
                 send("key", "Escape")
             self.vela.wait_for(lambda s: not self.mapped(s, "vela-file-dialogs"), what="the wizard closed")
-            if not replace:
+            if replace:
+                self.assertEqual(os.listdir(folder), [])
+                self.assertEqual(os.listdir(folder + ".old"), [])
+            else:
                 self.assertEqual(os.readlink(os.path.join(folder, "link")), target)
         self.check_desktop()
 

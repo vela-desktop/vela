@@ -409,6 +409,7 @@ if(VELA_BUILD_TOOLS)
     target_include_directories(vela-desktop-clipboard-test PRIVATE src)
     target_compile_options(vela-desktop-clipboard-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-desktop-clipboard-test PRIVATE vela-desktop-model vela-dates Qt6::Test)
+    target_link_options(vela-desktop-clipboard-test PRIVATE "LINKER:--wrap=statx" "LINKER:--wrap=chmod")
     add_test(NAME shell-desktop-clipboard COMMAND vela-desktop-clipboard-test)
     set_tests_properties(shell-desktop-clipboard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
 

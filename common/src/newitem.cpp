@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <filesystem>
+#include <utility>
 
 namespace vela::files {
 
@@ -95,41 +96,73 @@ static bool plainInheritance(const QByteArray& path, const struct stat& folder)
         && (errno == ENODATA || errno == EOPNOTSUPP);
 }
 
-// Write-only folders cannot be watched. Move only an empty, verified
-// directory into place. TMPDIR may be on a different mount.
-std::optional<ino_t> DirectoryCreator::createInDrop(
-    int fd, const QByteArray& name, const QString& sibling, dev_t device)
+static QString pinnedPath(int parent, const QString& name)
 {
-    for (const auto& parent : { QDir::temp(), QDir(sibling) }) {
+    return QStringLiteral("/proc/self/fd/%1/").arg(parent) + name;
+}
+
+// Write-only folders cannot be watched. TMPDIR may be on a different
+// mount, so also try the real parent of the pinned drop folder.
+std::optional<ino_t> DirectoryCreator::createInDrop(int fd, const QByteArray& name, dev_t device, mode_t mode)
+{
+    QList<QDir> parents { QDir::temp() };
+    const auto drop = QFile::symLinkTarget(QStringLiteral("/proc/self/fd/%1").arg(fd));
+    if (!drop.isEmpty()) {
+        parents.append(QFileInfo(drop).dir());
+    }
+    for (const auto& parent : std::as_const(parents)) {
+        // Let mkdirat apply the process umask to the item inside a private
+        // staging directory. Never change permissions by name after publication.
         const auto temp = temporaryName(parent.filePath(QStringLiteral("folder")));
-        const auto inode = create(temp, device, 0700, false);
-        if (!inode) {
+        const auto stage = create(temp, device, 0700, false);
+        if (!stage) {
             if (!unverified.isEmpty()) {
                 return {};
             }
             continue;
         }
         const auto bytes = QFile::encodeName(temp);
-        const auto owned = [&] { return vela::files::matchesDirectory(bytes, { device, *inode }); };
         unverified = temp;
-        if (!owned()) {
+        const auto cleanup = [&] {
+            if (matchesDirectory(bytes, { device, *stage }) && ::rmdir(bytes.constData()) == 0) {
+                unverified.clear();
+            }
+        };
+        const int pin = ::open(bytes.constData(), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (pin < 0) {
+            cleanup();
             return {};
         }
-        if (::renameat2(AT_FDCWD, bytes.constData(), fd, name.constData(), RENAME_NOREPLACE) == 0) {
-            unverified.clear();
+        const auto closeStage = qScopeGuard([pin] { ::close(pin); });
+        struct stat info { };
+        if (::fstat(pin, &info) != 0 || info.st_dev != device || info.st_ino != *stage
+            || !matchesDirectory(bytes, { device, *stage })) {
+            return {};
+        }
+        const auto child = pinnedPath(pin, QStringLiteral("item"));
+        const auto inode = create(child, device, mode, false);
+        const auto source = QFile::encodeName(child);
+        if (!inode || !matchesDirectory(source, { device, *inode })) {
+            unverified = temp;
+            cleanup();
+            return {};
+        }
+        if (::renameat2(AT_FDCWD, source.constData(), fd, name.constData(), RENAME_NOREPLACE) == 0) {
+            cleanup();
             return inode;
         }
         const int failure = errno;
-        if (!owned() || ::rmdir(bytes.constData()) != 0) {
+        if (!matchesDirectory(source, { device, *inode }) || ::rmdir(source.constData()) != 0) {
             return {};
         }
-        unverified.clear();
-        if (failure != EXDEV) {
+        cleanup();
+        if (!unverified.isEmpty() || failure != EXDEV) {
             return {};
         }
     }
     return {};
 }
+
 DirectoryCreator::~DirectoryCreator()
 {
     if (events >= 0) {
@@ -167,7 +200,7 @@ std::optional<ino_t> DirectoryCreator::create(const QString& path, dev_t device,
         if (!allowDrop || errno != EACCES || !plainInheritance(pinned, folder)) {
             return {};
         }
-        return createInDrop(fd, name, QFileInfo(target.absolutePath()).dir().absolutePath(), device);
+        return createInDrop(fd, name, device, mode);
     }
     const auto child = pinned + '/' + name;
     struct stat item { };
@@ -181,11 +214,6 @@ std::optional<ino_t> DirectoryCreator::create(const QString& path, dev_t device,
         return {};
     }
     return item.st_ino;
-}
-
-static QString pinnedPath(int parent, const QString& name)
-{
-    return QStringLiteral("/proc/self/fd/%1/").arg(parent) + name;
 }
 
 removal::Publication newFolder(int parent, const QString& name)

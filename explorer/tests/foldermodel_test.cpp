@@ -23,7 +23,10 @@
 #include <QThreadPool>
 #include <QUrl>
 
+#include <atomic>
+#include <fcntl.h>
 #include <limits>
+#include <sys/stat.h>
 
 namespace {
 
@@ -59,7 +62,35 @@ QStringList namesIn(const FolderModel& model)
     return out;
 }
 
+struct ListingPause {
+    std::atomic<quint64> inode {};
+    QSemaphore captured;
+    QSemaphore resume;
+};
+
+ListingPause& pauseListing()
+{
+    static ListingPause pause;
+    return pause;
+}
+
 } // namespace
+
+// Hold the worker immediately after it read the parent identity.
+extern "C" int __real_statx(int fd, const char* path, int flags, unsigned mask, struct statx* info);
+extern "C" int __wrap_statx(int fd, const char* path, int flags, unsigned mask, struct statx* info)
+{
+    const int result = __real_statx(fd, path, flags, mask, info);
+    if (result == 0 && (flags & AT_EMPTY_PATH) && info->stx_ino != 0 && pauseListing().inode.load()
+        && QThread::currentThread() != qApp->thread()) {
+        auto expected = quint64(info->stx_ino);
+        if (pauseListing().inode.compare_exchange_strong(expected, 0)) {
+            pauseListing().captured.release();
+            pauseListing().resume.tryAcquire(1, 15000);
+        }
+    }
+    return result;
+}
 
 class FolderModelTest : public QObject {
     Q_OBJECT
@@ -458,6 +489,45 @@ private slots:
         QCOMPARE(model.find(QStringLiteral("zz"), -2), -1);
         QCOMPARE(model.find(QStringLiteral("ap"), -2), 0);
         QCOMPARE(model.find(QStringLiteral("ap"), std::numeric_limits<int>::max()), 0);
+    }
+
+    void replacedDuringListing()
+    {
+        using namespace vela::files::removal;
+        QTemporaryDir root;
+        const auto folder = root.filePath("current");
+        const auto path = root.filePath("current/report");
+        writeFile(path);
+        FolderModel model;
+        model.setPath(folder);
+        QTRY_VERIFY(!model.loading() && model.count() == 1);
+        const auto initial = model.directoryId();
+
+        // Check the first result, before a later watcher refresh could repair it.
+        QStringList results;
+        connect(&model, &FolderModel::loadingChanged, this, [&] {
+            if (!model.loading()) {
+                results.append(model.listedKey(path));
+            }
+        });
+        auto& pause = pauseListing();
+        pause.inode = directoryObject(folder).inode;
+        auto release = qScopeGuard([&] {
+            pause.inode = 0;
+            pause.resume.release();
+        });
+        model.reload();
+        QVERIFY(pause.captured.tryAcquire(1, 5000));
+        QVERIFY(QDir().rename(folder, root.filePath("previous")));
+        writeFile(path, "replacement");
+        const auto current = entryKey(path);
+        QVERIFY(!current.isEmpty());
+        release.dismiss();
+        pause.resume.release();
+        QTRY_VERIFY(!results.isEmpty());
+        QCOMPARE(results.constFirst(), current);
+        QVERIFY(model.directoryId() != initial);
+        QCOMPARE(model.directoryId(), directoryKey(directoryObject(folder)));
     }
 
     void coalesceChangesDuringListing()

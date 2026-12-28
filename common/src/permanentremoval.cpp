@@ -199,7 +199,6 @@ public:
     explicit Stage(const QString& base)
         : m_base(directory(base))
         , m_name(".vela-remove-" + QUuid::createUuid().toByteArray(QUuid::WithoutBraces))
-        , m_path(QDir(base).filePath(QString::fromLatin1(m_name)))
     {
     }
 
@@ -282,14 +281,20 @@ private:
 
     bool recordLocation()
     {
+        m_path.clear();
         struct stat st { };
         const QString location = QFile::symLinkTarget(QStringLiteral("/proc/self/fd/%1").arg(root()));
-        if (::fstat(root(), &st) != 0 || !QDir::isAbsolutePath(location)
-            || QFileInfo(location).fileName() != QString::fromLatin1(m_name)) {
+        // A competing rename can move the stage while it is pinned. Only
+        // report a path that still leads to that directory, without links.
+        const auto pinned = inspect(root(), {});
+        if (::fstat(root(), &st) != 0 || !pinned || !QDir::isAbsolutePath(location)
+            || location.contains(QChar::ReplacementCharacter)
+            || inspect(AT_FDCWD, QFile::encodeName(location)) != pinned) {
             return false;
         }
         m_path = location;
         const QByteArray body = QJsonDocument(QJsonObject { { QStringLiteral("folder"), m_path },
+                                                  { QStringLiteral("birth"), QString::number(pinned->id.birth) },
                                                   { QStringLiteral("device"), QString::number(st.st_dev) },
                                                   { QStringLiteral("inode"), QString::number(st.st_ino) } })
                                     .toJson(QJsonDocument::Compact);
@@ -448,7 +453,8 @@ struct Candidate {
     QByteArray orphanOf;
 };
 
-std::optional<Candidate> validate(const Target& target, const QString& trashBase, const std::atomic_bool& stop)
+std::optional<Candidate> validate(
+    const Target& target, const QString& trashBase, const std::atomic_bool& stop, bool recursive = true)
 {
     const QFileInfo file(target.path);
     if (!target.identity.valid() || !file.isAbsolute() || file.fileName().isEmpty()
@@ -480,7 +486,7 @@ std::optional<Candidate> validate(const Target& target, const QString& trashBase
             return std::nullopt;
         }
     }
-    if (!inventory(dir.get(), result.item, stop)) {
+    if (recursive && !inventory(dir.get(), result.item, stop)) {
         return std::nullopt;
     }
     if (!trashBase.isEmpty() && parent == files) {
@@ -507,7 +513,8 @@ std::optional<Candidate> validate(const Target& target, const QString& trashBase
     return result;
 }
 
-Result removeOne(const QString& path, const Candidate& target, const QString& trashBase, Stage& stage, Removal& removal)
+Result removeOne(const QString& path, const Candidate& target, const QString& trashBase, Stage& stage, Removal& removal,
+    const std::function<bool()>& published = {})
 {
     const Fd parent = directory(target.parent);
     if (!parent || !stage.owned()) {
@@ -541,7 +548,7 @@ Result removeOne(const QString& path, const Candidate& target, const QString& tr
     removal.stranded = false;
     const bool verified = !removal.stop && payload.take(approved)
         && (target.orphanOf.isEmpty() || (!inspect(AT_FDCWD, target.orphanOf) && errno == ENOENT));
-    if (verified && removal.erase(stage, stage.files(), target.item, *payload.staged)) {
+    if (verified && (!published || published()) && removal.erase(stage, stage.files(), target.item, *payload.staged)) {
         if (metadata) {
             // Cancellation after a complete deletion cannot restore the
             // file. Finish only its already claimed, matching record.
@@ -612,6 +619,38 @@ bool hasSurvivors(const QString& path)
 }
 
 } // namespace
+
+struct SourceCleanup::Storage {
+    explicit Storage(const QString& base)
+        : stage(base)
+        , ready(stage.create())
+    {
+    }
+
+    Stage stage;
+    bool ready;
+};
+
+SourceCleanup::SourceCleanup(const QString& base)
+    : m_storage(std::make_unique<Storage>(base))
+{
+}
+
+SourceCleanup::~SourceCleanup() = default;
+
+Result SourceCleanup::remove(const Target& target, const std::atomic_bool& stop, const std::function<bool()>& published)
+{
+    if (!m_storage->ready || stop) {
+        return { target.path, Status::Failed, {} };
+    }
+    const auto candidate = validate(target, {}, stop, false);
+    if (!candidate) {
+        return { target.path, Status::Changed, {} };
+    }
+    QList<Result> results;
+    Removal removal { stop, results, {} };
+    return removeOne(target.path, *candidate, {}, m_storage->stage, removal, published);
+}
 
 Object directoryObject(const QString& path)
 {
@@ -694,6 +733,17 @@ Identity identify(int fd, const Object& parent)
 {
     const auto item = fd >= 0 ? inspect(fd, {}) : std::nullopt;
     return item && !item->mount ? Identity { item->id, parent, item->change } : Identity {};
+}
+
+Identity identifyForAttributes(const QString& path)
+{
+    return pathIdentity(path, directoryObject(QFileInfo(path).absolutePath()), nullptr, true);
+}
+
+Identity identifyForAttributes(int fd, const Object& parent)
+{
+    const auto item = fd >= 0 ? inspect(fd, {}) : std::nullopt;
+    return item ? Identity { item->id, parent, item->change } : Identity {};
 }
 
 Identity identify(const QString& path)
@@ -992,8 +1042,12 @@ QStringList recoveryFolders()
         }
         const auto data = QJsonDocument::fromJson(record.read(65536)).object();
         const QString path = data.value(QStringLiteral("folder")).toString();
-        if (!QDir::isAbsolutePath(path)
-            || QFileInfo(path).fileName() != QStringLiteral(".vela-remove-") + entry.completeBaseName()) {
+        const auto birth = data.value(QStringLiteral("birth"));
+        // Old records lack the generation check. Keep their original
+        // name constraint. New records can point at a renamed stage.
+        if (!QDir::isAbsolutePath(path) || path.contains(QChar::Null) || path != QDir::cleanPath(path)
+            || (birth.isUndefined()
+                && QFileInfo(path).fileName() != QStringLiteral(".vela-remove-") + entry.completeBaseName())) {
             continue;
         }
         Fd stage(::open(QFile::encodeName(path).constData(), O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY));
@@ -1001,7 +1055,13 @@ QStringList recoveryFolders()
         if (stage && ::fstat(stage.get(), &st) == 0 && st.st_uid == ::geteuid()
             && QString::number(st.st_dev) == data.value(QStringLiteral("device")).toString()
             && QString::number(st.st_ino) == data.value(QStringLiteral("inode")).toString()
-            && ::flock(stage.get(), LOCK_EX | LOCK_NB) == 0 && hasSurvivors(path)) {
+            && ::flock(stage.get(), LOCK_EX | LOCK_NB) == 0) {
+            const auto pinned = inspect(stage.get(), {});
+            if (!pinned || (!birth.isUndefined() && QString::number(pinned->id.birth) != birth.toString())
+                || !hasSurvivors(QStringLiteral("/proc/self/fd/%1").arg(stage.get()))
+                || inspect(AT_FDCWD, QFile::encodeName(path)) != pinned) {
+                continue;
+            }
             folders.append(path);
         }
     }

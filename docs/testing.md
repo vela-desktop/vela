@@ -175,7 +175,11 @@ A selection is an approval of the listed top-level entries. Permanent
 removal inventories the selected trees in a worker. It refuses to cross
 a mount, follows no symlinks and reports partial results on cancellation.
 Check [the confirmation cases](ui-toolkit.md#confirming-a-permanent-deletion).
-Recovery lists surviving staging directories. A hard interruption can
+Recovery lists surviving staging directories. In `recoveryAfterStageRename`,
+a competing save prevents rollback after the private folder moves.
+The immediate report and the next lookup must both lead to the verified
+folder at its new location. A subsequent replacement at that location
+must not show up in recovery. A hard interruption can
 leave children in separate levels of a staged tree. There is no automatic
 purge. A process with the same user ID can still enter private storage or
 write through a previously opened descriptor. The tests cover process
@@ -198,8 +202,13 @@ power loss. Directory-to-directory replacements still merge file by file.
 
 For moves that require copying, Files records each source entry before
 copying it. After syncing the destination it checks the recorded identities
-and timestamps, unlinks only copied entries and removes only empty directories.
-A fresh recursive deletion could include files added during the transfer.
+and timestamps. Files claims each source name in a private folder, verifies
+the claimed entry and checks the published destination again. It removes
+only copied entries and empty directories. A fresh recursive deletion
+could include files added during the transfer. The tests
+`copiedSourceReplacedDuringCleanup` and `destinationReplacedDuringSourceClaim`
+force a copy when hard links are unavailable. They inject saves on each
+side of the move and verify that a failed rollback preserves both writers.
 Same-filesystem renames skip the list. New names use `RENAME_NOREPLACE`
 because an existence check alone cannot reserve them.
 

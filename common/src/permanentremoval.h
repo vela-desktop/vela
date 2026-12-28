@@ -101,6 +101,23 @@ Identity identifyForOpen(const QString& path, const Object& parent, Listing* lis
 Identity identify(const QString& path, const Object& parent, Listing* listing = nullptr);
 Identity identify(int fd, const Object& parent);
 Identity identify(const QString& path);
+// Permissions can change on an owned mount root. Deletion and rename
+// still use identify(), which excludes mount roots.
+Identity identifyForAttributes(const QString& path);
+Identity identifyForAttributes(int fd, const Object& parent);
+
+// One private stage per copied tree. Each call claims only the named
+// entry. A directory must already be empty, even if a child just arrived.
+class SourceCleanup {
+public:
+    explicit SourceCleanup(const QString& base);
+    ~SourceCleanup();
+    Result remove(const Target& target, const std::atomic_bool& stop, const std::function<bool()>& published);
+
+private:
+    struct Storage;
+    std::unique_ptr<Storage> m_storage;
+};
 
 // The payload and its .trashinfo form one choice. Keep the pair
 // across both worker queues and the interval before Undo.

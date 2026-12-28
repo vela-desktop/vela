@@ -16,21 +16,30 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Files workers can execute the same instrumented line concurrently.
-# Lost gcov updates make the reconstructed branch counts negative.
-foreach(language IN ITEMS C CXX)
-    if(CMAKE_${language}_COMPILER_ID STREQUAL "GNU"
-            AND CMAKE_${language}_FLAGS MATCHES "(^|[ \t])--coverage([ \t]|$)")
-        add_compile_options("$<$<COMPILE_LANGUAGE:${language}>:-fprofile-update=atomic>")
-    endif()
-endforeach()
-
 # CPU code generation and compiler feature probes (also tested standalone).
 include(cmake/VelaCpuTarget.cmake)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
 endif()
+
+# Files workers can execute the same instrumented line concurrently.
+# Lost gcov updates make the reconstructed branch counts negative.
+foreach(language IN ITEMS C CXX)
+    if(NOT CMAKE_${language}_COMPILER_ID STREQUAL "GNU")
+        continue()
+    endif()
+    if(CMAKE_${language}_FLAGS MATCHES "(^|[ \t])--coverage([ \t]|$)")
+        add_compile_options("$<$<COMPILE_LANGUAGE:${language}>:-fprofile-update=atomic>")
+        continue()
+    endif()
+    foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES CMAKE_BUILD_TYPE)
+        string(TOUPPER "${config}" config_upper)
+        if(CMAKE_${language}_FLAGS_${config_upper} MATCHES "(^|[ \t])--coverage([ \t]|$)")
+            add_compile_options("$<$<AND:$<COMPILE_LANGUAGE:${language}>,$<CONFIG:${config}>>:-fprofile-update=atomic>")
+        endif()
+    endforeach()
+endforeach()
 
 # When generating a Debian package without explicit install paths, match
 # CPack's /usr prefix and the libexec/vela helper directory that vela-update
