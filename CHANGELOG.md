@@ -96,6 +96,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
   Vela waits for the dialog to come back, what you type is discarded. If it
   doesn't come back within about two seconds of having a monitor for it, the
   windows get the keyboard again.
+
+- Quickly hiding and reopening a dialog while its last frame is still
+  rendering no longer disconnects the app or closes the desktop session
+  when Vela is waiting for that frame.
+
 - Vela can be compiled on x86-64 CPUs older than x86-64-v3. They are still not
   supported, Vela may not run at full performance on them, and the packages do
   not change. `vela-update` warns, asks whether to continue and builds for the
