@@ -183,47 +183,24 @@ static bool read_desktop_entry(
     icon[0] = '\0';
     wm_class[0] = '\0';
     steam_app[0] = '\0';
-    bool missing = false;
-    FILE *file = vela_config_open(path, &missing);
-    if (!file) {
+    struct vela_reader ini = vela_reader_open(path);
+    if (!ini.file) {
         return false;
     }
     bool inside = false;
-    char *line = NULL;
-    size_t capacity = 0;
-    ssize_t n = 0;
-    int status;
-    while ((status = vela_read_line(file, &line, &capacity, &n)) > 0) {
-        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
-            line[--n] = '\0';
-        }
-        if (line[0] == '[') {
-            inside = strcmp(line, "[Desktop Entry]") == 0;
-            continue;
-        }
-        char *eq = inside ? strchr(line, '=') : NULL;
-        if (!eq) {
-            continue;
-        }
-        *eq = '\0';
-        if (strcmp(line, "Icon") == 0) {
-            snprintf(icon, 256, "%s", eq + 1);
-        } else if (strcmp(line, "StartupWMClass") == 0) {
-            snprintf(wm_class, 256, "%s", eq + 1);
-        } else if (strcmp(line, "Exec") == 0) {
+    while (vela_ini_next(&ini)) {
+        if (!ini.value) {
+            inside = strcmp(ini.line, "[Desktop Entry]") == 0;
+        } else if (inside && strcmp(ini.line, "Icon") == 0) {
+            snprintf(icon, 256, "%s", ini.value);
+        } else if (inside && strcmp(ini.line, "StartupWMClass") == 0) {
+            snprintf(wm_class, 256, "%s", ini.value);
+        } else if (inside && strcmp(ini.line, "Exec") == 0) {
             steam_app[0] = '\0';
-            vela_steam_app_id(eq + 1, steam_app);
+            vela_steam_app_id(ini.value, steam_app);
         }
     }
-    free(line);
-    fclose(file);
-    if (status < 0) {
-        icon[0] = '\0';
-        wm_class[0] = '\0';
-        steam_app[0] = '\0';
-        return false;
-    }
-    return true;
+    return vela_reader_finish(&ini);
 }
 
 // The .desktop files under `dir` (relative: the part of the id after `apps`),

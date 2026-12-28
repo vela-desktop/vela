@@ -30,6 +30,7 @@
 // `--capture-dir DIR` also writes the old and new images as PGM files.
 
 // text.c itself, for the parts the old renderer shares with it.
+#include "test_check.h"
 #include "../src/text.c"
 
 #include <errno.h>
@@ -47,15 +48,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-// CTest builds with NDEBUG in RelWithDebInfo, so assert() would skip checks.
-#define CHECK(expr)                                                                                                    \
-    do {                                                                                                               \
-        if (!(expr)) {                                                                                                 \
-            fprintf(stderr, "FAILED: %s (%s:%d)\n", #expr, __FILE__, __LINE__);                                        \
-            exit(EXIT_FAILURE);                                                                                        \
-        }                                                                                                              \
-    } while (0)
 
 #define COUNT(array) (sizeof(array) / sizeof((array)[0]))
 #define WHITE 0xffffffffu

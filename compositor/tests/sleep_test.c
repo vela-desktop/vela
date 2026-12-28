@@ -3,6 +3,7 @@
 
 // Drive the real sd-bus and Wayland dispatch on a disposable private bus.
 // Stub the two scene operations, never the guard or its logind transport.
+#include "test_check.h"
 #include <stdio.h>
 
 #include "../src/sleep.c"
@@ -18,16 +19,6 @@ static bool hold_snapshot;
 static sd_bus_message *snapshot;
 static bool preparing, remote, second_active, refuse, lose_reply;
 static const char *blocks = "";
-
-static void check(bool ok, const char *expr, int line)
-{
-    if (!ok) {
-        fprintf(stderr, "%s:%d: %s\n", __FILE__, line, expr);
-        exit(1);
-    }
-}
-
-#define CHECK(expr) check((expr), #expr, __LINE__)
 
 void vela_power_sleep_changed(struct vela_server *server)
 {

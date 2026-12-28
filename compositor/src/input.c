@@ -83,12 +83,10 @@
 // never changes them in its own environment, so they stay the fallbacks.
 static struct wlr_xcursor_manager *configured_cursor_manager(struct vela_cursor_config *chosen)
 {
-    char **files = NULL;
-    const int count = vela_kde_config_files(
-        &files, "kcminputrc", getenv("XDG_CONFIG_HOME"), getenv("HOME"), getenv("XDG_CONFIG_DIRS"));
+    struct vela_strings files = vela_kde_session_files("kcminputrc");
     vela_cursor_config_resolve(
-        chosen, (const char *const *)files, count, getenv("XCURSOR_THEME"), getenv("XCURSOR_SIZE"));
-    vela_kde_files_free(files, count);
+        chosen, (const char *const *)files.items, files.count, getenv("XCURSOR_THEME"), getenv("XCURSOR_SIZE"));
+    vela_strings_free(&files);
     const char *theme = chosen->theme[0] ? chosen->theme : NULL;
     const uint32_t size = (uint32_t)chosen->size;
     wlr_log(WLR_INFO, "Cursor: %s at %u", theme ? theme : "default", size);
@@ -228,10 +226,12 @@ static void load_super_numbers(struct vela_input *input, const struct vela_confi
 static void load_custom_shortcuts(struct vela_input *input)
 {
     char path[4096];
-    bool missing = !vela_custom_path(path, sizeof(path));
-    FILE *file = missing ? NULL : vela_config_open(path, &missing);
-    if (!file) {
-        if (!missing) {
+    struct vela_reader in = { .missing = true };
+    if (vela_custom_path(path, sizeof(path))) {
+        in = vela_reader_open(path);
+    }
+    if (!in.file) {
+        if (!in.missing) {
             wlr_log(WLR_ERROR, "Custom shortcuts: %s can't be read", path);
         }
         free(input->custom);
@@ -243,16 +243,11 @@ static void load_custom_shortcuts(struct vela_input *input)
     struct vela_custom_shortcut *custom = NULL;
     size_t count = 0;
     size_t capacity_items = 0;
-    char *line = NULL;
-    size_t capacity = 0;
-    ssize_t length = 0;
     int number = 0;
-    int read = 0;
-    while ((read = vela_read_line(file, &line, &capacity, &length)) > 0) {
+    while (vela_reader_next(&in)) {
         ++number;
-        while (length > 0 && line[length - 1] == '\n') {
-            line[--length] = '\0';
-        }
+        char *line = in.line;
+        ssize_t length = in.length;
         if (length == 0 || line[0] == '#') {
             continue;
         }
@@ -271,9 +266,7 @@ static void load_custom_shortcuts(struct vela_input *input)
         custom = vela_grow(custom, &capacity_items, count + 1, sizeof(*custom));
         custom[count++] = shortcut;
     }
-    free(line);
-    fclose(file);
-    if (read < 0) {
+    if (!vela_reader_finish(&in)) {
         wlr_log(WLR_ERROR, "Custom shortcuts: reading %s failed, the previous ones stay", path);
         free(custom);
         return;

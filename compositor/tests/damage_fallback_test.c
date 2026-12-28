@@ -9,6 +9,7 @@
 // Function sections let the linker discard the rendering paths. Not built
 // with ASan, whose allocator this malloc would replace.
 
+#include "test_check.h"
 #include "../src/scene/frame.c"
 
 #include "region_wlr.h"
@@ -63,14 +64,6 @@ bool vela_texture_is_opaque(struct wlr_texture *texture)
     (void)texture;
     return true;
 }
-
-// CTest builds with NDEBUG in RelWithDebInfo, so assert() would skip checks.
-#define CHECK(expr) do { \
-    if (!(expr)) { \
-        fprintf(stderr, "FAILED: %s (%s:%d)\n", #expr, __FILE__, __LINE__); \
-        exit(EXIT_FAILURE); \
-    } \
-} while (0)
 
 // Force a broken native region without incrementing the frame failure counter.
 static void make_broken(struct vela_region *region)

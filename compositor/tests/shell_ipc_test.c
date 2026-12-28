@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Exercise the production focus selection and wire protocol without a GPU.
+#include "test_check.h"
 #include "focus.h"
 #include "layer.h"
 #include "output.h"
@@ -16,16 +17,6 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <wlr/types/wlr_output.h>
-
-static void check(bool ok, const char *expr, int line)
-{
-    if (!ok) {
-        fprintf(stderr, "%s:%d: %s\n", __FILE__, line, expr);
-        exit(1);
-    }
-}
-
-#define CHECK(expr) check((expr), #expr, __LINE__)
 
 static struct vela_view view;
 static struct vela_layer_surface layer;

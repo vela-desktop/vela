@@ -6,6 +6,7 @@
 // "Existing defects", 1). Runs under getline_fail_preload.so (CMake sets
 // LD_PRELOAD), which makes getline fail partway through a chosen file.
 
+#include "test_check.h"
 #include "config.h"
 #include "../../common/configlock.h"
 #include "desktop_conf.h"
@@ -23,14 +24,6 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
-
-// CTest builds with NDEBUG in RelWithDebInfo, so assert() would skip checks.
-#define CHECK(expr) do { \
-    if (!(expr)) { \
-        fprintf(stderr, "FAILED: %s (%s:%d)\n", #expr, __FILE__, __LINE__); \
-        exit(EXIT_FAILURE); \
-    } \
-} while (0)
 
 static char root[256];
 static char dir[512];
@@ -540,6 +533,14 @@ int main(void)
     CHECK(vela_read_line(file, &line, &capacity, &length) == 0);
     fclose(file);
     free(line);
+    // The shim replaces an existing buffer before returning EIO.
+    fail_getline("probe.conf", 2, "EIO");
+    struct vela_reader reader = vela_reader_open(probe);
+    CHECK(reader.file && vela_reader_next(&reader));
+    size_t previous = reader.capacity;
+    CHECK(!vela_reader_next(&reader) && reader.capacity > previous);
+    CHECK(!vela_reader_finish(&reader));
+    no_getline_failure();
     test_read_line_out_of_memory();
     remove_file("probe.conf");
 

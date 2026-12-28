@@ -40,7 +40,7 @@ static char *trim(char *text)
     return text;
 }
 
-static bool parse_number(const char *text, long min, long max, long *out)
+static bool parse_number(const char *text, long max, long *out)
 {
     if (!isdigit((unsigned char)*text)) {
         return false;
@@ -48,7 +48,7 @@ static bool parse_number(const char *text, long min, long max, long *out)
     errno = 0;
     char *end;
     long n = strtol(text, &end, 10);
-    if (errno || *end != '\0' || n < min || n > max) {
+    if (errno || *end != '\0' || n > max) {
         return false;
     }
     *out = n;
@@ -76,7 +76,7 @@ static bool parse_range(char *text, int *lo, int *hi)
         return false;
     }
     *dash = '\0';
-    if (!parse_number(trim(text), 0, 100000, &a) || !parse_number(trim(dash + 1), 0, 100000, &b) || a > b) {
+    if (!parse_number(trim(text), 100000, &a) || !parse_number(trim(dash + 1), 100000, &b) || a > b) {
         return false;
     }
     *lo = (int)a;
@@ -95,7 +95,7 @@ static bool parse_buttons(struct vela_fake_monitor *monitor, char *text)
             return false;
         }
         *colon = '\0';
-        if (!parse_number(trim(item), 0, 86400000, &at) || !parse_number(trim(colon + 1), 0, 65535, &value)) {
+        if (!parse_number(trim(item), 86400000, &at) || !parse_number(trim(colon + 1), 65535, &value)) {
             return false;
         }
         if (monitor->button_count > 0 && at < monitor->buttons[monitor->button_count - 1].at) {
@@ -110,50 +110,13 @@ static bool parse_buttons(struct vela_fake_monitor *monitor, char *text)
 
 static bool set_key(struct vela_fake_monitor *monitor, const char *key, char *value)
 {
-    long n;
-    if (strcmp(key, "max") == 0 || strcmp(key, "value") == 0) {
-        if (!parse_number(value, 0, 65535, &n)) {
-            return false;
-        }
-        *(key[0] == 'm' ? &monitor->max : &monitor->value) = (uint16_t)n;
-        return true;
+    if (strcmp(key, "ignore-write-gap") == 0) {
+        return parse_range(value, &monitor->ignore_gap_lo, &monitor->ignore_gap_hi);
     }
-    struct {
-        const char *key;
-        int *field;
-    } percents[] = {
-        { "drop-writes", &monitor->drop_writes },
-        { "bad-replies", &monitor->bad_replies },
-        { "null-replies", &monitor->null_replies },
-        { "io-errors", &monitor->io_errors },
-    };
-    for (size_t i = 0; i < sizeof(percents) / sizeof(percents[0]); ++i) {
-        if (strcmp(key, percents[i].key) == 0) {
-            if (!parse_number(value, 0, 100, &n)) {
-                return false;
-            }
-            *percents[i].field = (int)n;
-            return true;
-        }
+    if (strcmp(key, "buttons") == 0) {
+        return parse_buttons(monitor, value);
     }
-    struct {
-        const char *key;
-        int64_t *field;
-    } durations[] = {
-        { "settle", &monitor->settle },
-        { "asleep", &monitor->asleep },
-        { "bus-busy", &monitor->bus_busy },
-    };
-    for (size_t i = 0; i < sizeof(durations) / sizeof(durations[0]); ++i) {
-        if (strcmp(key, durations[i].key) == 0) {
-            if (!parse_number(value, 0, 86400000, &n)) {
-                return false;
-            }
-            *durations[i].field = n;
-            return true;
-        }
-    }
-    struct {
+    const struct {
         const char *key;
         bool *field;
     } flags[] = {
@@ -168,27 +131,37 @@ static bool set_key(struct vela_fake_monitor *monitor, const char *key, char *va
             return parse_bool(value, flags[i].field);
         }
     }
-    if (strcmp(key, "ignore-write-gap") == 0) {
-        return parse_range(value, &monitor->ignore_gap_lo, &monitor->ignore_gap_hi);
+
+    long n;
+    if (!parse_number(value, 2147483647, &n)) {
+        return false;
     }
-    if (strcmp(key, "buttons") == 0) {
-        return parse_buttons(monitor, value);
-    }
-    if (strcmp(key, "hang-after") == 0) {
-        if (!parse_number(value, 0, 1000000, &n)) {
-            return false;
-        }
+    if (strcmp(key, "max") == 0 && n <= UINT16_MAX) {
+        monitor->max = (uint16_t)n;
+    } else if (strcmp(key, "value") == 0 && n <= UINT16_MAX) {
+        monitor->value = (uint16_t)n;
+    } else if (strcmp(key, "drop-writes") == 0 && n <= 100) {
+        monitor->drop_writes = (int)n;
+    } else if (strcmp(key, "bad-replies") == 0 && n <= 100) {
+        monitor->bad_replies = (int)n;
+    } else if (strcmp(key, "null-replies") == 0 && n <= 100) {
+        monitor->null_replies = (int)n;
+    } else if (strcmp(key, "io-errors") == 0 && n <= 100) {
+        monitor->io_errors = (int)n;
+    } else if (strcmp(key, "settle") == 0 && n <= 86400000) {
+        monitor->settle = n;
+    } else if (strcmp(key, "asleep") == 0 && n <= 86400000) {
+        monitor->asleep = n;
+    } else if (strcmp(key, "bus-busy") == 0 && n <= 86400000) {
+        monitor->bus_busy = n;
+    } else if (strcmp(key, "hang-after") == 0 && n <= 1000000) {
         monitor->hang_after = (int)n;
-        return true;
-    }
-    if (strcmp(key, "seed") == 0) {
-        if (!parse_number(value, 0, 2147483647, &n)) {
-            return false;
-        }
+    } else if (strcmp(key, "seed") == 0) {
         monitor->seed = (uint64_t)n;
-        return true;
+    } else {
+        return false;
     }
-    return false;
+    return true;
 }
 
 // "card1-DP-3" matches [card1-DP-3] and [DP-3].
@@ -207,32 +180,32 @@ static bool section_matches(const char *section, const char *connector)
     return c > connector + 4 && *c == '-' && strcmp(section, c + 1) == 0;
 }
 
-// Calls `line` for each line without comments and blanks; stops when it
-// returns false.
-static bool each_line(const char *text, bool (*line)(void *data, char *line, int number), void *data)
+struct reader {
+    const char *text;
+    int number;
+    char line[512];
+};
+
+// Skip blanks and comments while counting every line for error messages.
+static char *next_line(struct reader *reader)
 {
-    char buffer[512];
-    int number = 0;
-    while (*text) {
-        const char *end = strchr(text, '\n');
-        size_t length = end ? (size_t)(end - text) : strlen(text);
-        ++number;
-        if (length >= sizeof(buffer)) {
-            length = sizeof(buffer) - 1;
+    while (*reader->text) {
+        size_t length = strcspn(reader->text, "\n");
+        size_t used = length < sizeof(reader->line) ? length : sizeof(reader->line) - 1;
+        memcpy(reader->line, reader->text, used);
+        reader->line[used] = '\0';
+        reader->text += length;
+        if (*reader->text) {
+            ++reader->text;
         }
-        memcpy(buffer, text, length);
-        buffer[length] = '\0';
-        text = end ? end + 1 : text + strlen(text);
-        char *hash = strchr(buffer, '#');
-        if (hash) {
-            *hash = '\0';
-        }
-        char *content = trim(buffer);
-        if (*content && !line(data, content, number)) {
-            return false;
+        ++reader->number;
+        reader->line[strcspn(reader->line, "#")] = '\0';
+        char *content = trim(reader->line);
+        if (*content) {
+            return content;
         }
     }
-    return true;
+    return NULL;
 }
 
 // "[name]": the name, trimmed, or NULL.
@@ -246,60 +219,46 @@ static char *section_name(char *line)
     return trim(line + 1);
 }
 
-struct parse_state {
-    struct vela_fake_monitor *monitor;
-    const char *connector;
-    char *error;
-    size_t size;
-    bool in_section;
-    bool found;
-};
-
-static bool parse_line(void *data, char *line, int number)
-{
-    struct parse_state *state = data;
-    char *name = section_name(line);
-    if (name) {
-        // The first matching section counts.
-        state->in_section = !state->found && section_matches(name, state->connector);
-        state->found = state->found || state->in_section;
-        return true;
-    }
-    char *equals = strchr(line, '=');
-    if (!equals) {
-        snprintf(state->error, state->size, "line %d: expected key = value", number);
-        return false;
-    }
-    *equals = '\0';
-    char *key = trim(line);
-    char *value = trim(equals + 1);
-    struct vela_fake_monitor probe;
-    vela_fake_defaults(&probe);
-    // Every section is checked, not only the one in use: a typo anywhere is
-    // an error.
-    if (!set_key(state->in_section ? state->monitor : &probe, key, value)) {
-        snprintf(state->error, state->size, "line %d: bad %s", number, key);
-        return false;
-    }
-    return true;
-}
-
 int vela_fake_parse(struct vela_fake_monitor *monitor, const char *text, const char *connector,
     char *error, size_t size)
 {
     vela_fake_defaults(monitor);
-    struct parse_state state = { .monitor = monitor, .connector = connector, .error = error, .size = size };
     if (size > 0) {
         error[0] = '\0';
     }
-    if (!each_line(text, parse_line, &state)) {
-        return -EINVAL;
+    struct reader reader = { .text = text };
+    bool found = false;
+    bool in_section = false;
+    for (char *line; (line = next_line(&reader));) {
+        char *name = section_name(line);
+        if (name) {
+            // The first matching section counts.
+            in_section = !found && section_matches(name, connector);
+            found = found || in_section;
+            continue;
+        }
+        char *equals = strchr(line, '=');
+        if (!equals) {
+            snprintf(error, size, "line %d: expected key = value", reader.number);
+            return -EINVAL;
+        }
+        *equals = '\0';
+        char *key = trim(line);
+        // A typo in any section is an error, even one we aren't loading.
+        struct vela_fake_monitor probe;
+        if (!in_section) {
+            vela_fake_defaults(&probe);
+        }
+        if (!set_key(in_section ? monitor : &probe, key, trim(equals + 1))) {
+            snprintf(error, size, "line %d: bad %s", reader.number, key);
+            return -EINVAL;
+        }
     }
     if (monitor->value > monitor->max) {
         snprintf(error, size, "[%s]: value above max", connector);
         return -EINVAL;
     }
-    return state.found ? 0 : -ENOENT;
+    return found ? 0 : -ENOENT;
 }
 
 int vela_fake_load(struct vela_fake_monitor *monitor, const char *path, const char *connector,
@@ -318,25 +277,15 @@ int vela_fake_load(struct vela_fake_monitor *monitor, const char *path, const ch
     return vela_fake_parse(monitor, text, connector, error, size);
 }
 
-struct sections_state {
-    void (*section)(void *data, const char *name);
-    void *data;
-};
-
-static bool section_line(void *data, char *line, int number)
-{
-    struct sections_state *state = data;
-    char *name = section_name(line);
-    if (name) {
-        state->section(state->data, name);
-    }
-    return true;
-}
-
 void vela_fake_sections(const char *text, void (*section)(void *data, const char *name), void *data)
 {
-    struct sections_state state = { section, data };
-    each_line(text, section_line, &state);
+    struct reader reader = { .text = text };
+    for (char *line; (line = next_line(&reader));) {
+        char *name = section_name(line);
+        if (name) {
+            section(data, name);
+        }
+    }
 }
 
 // ---------------------------------------------------------- the monitor --

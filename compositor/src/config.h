@@ -118,6 +118,27 @@ FILE *vela_config_open(const char *path, bool *missing);
 // -1 on a read error (I/O). No memory for the line aborts (vela_oom).
 int vela_read_line(FILE *file, char **line, size_t *capacity, ssize_t *length);
 
+// A streaming reader owns its file and line buffer. Only call next and
+// finish when file is non-NULL. Discard partial results if finish fails.
+// A missing file is distinct from an error.
+struct vela_reader {
+    FILE *file;
+    bool missing;
+    char *line;
+    size_t capacity;
+    ssize_t length;
+    int status;
+    const char *value;
+};
+
+struct vela_reader vela_reader_open(const char *path);
+// Strip the final LF. The line remains valid until the next step.
+bool vela_reader_next(struct vela_reader *reader);
+bool vela_reader_finish(struct vela_reader *reader);
+// For .ini files, also strip CRLF. Each step returns a section line
+// (including brackets, value NULL) or a key and its full value.
+bool vela_ini_next(struct vela_reader *reader);
+
 // The values of some keys in a [section] of an .ini or .desktop file (for
 // repeated keys the last line wins); values[i] stays empty if the key is
 // missing. false when the file cannot be opened or read to the end, with

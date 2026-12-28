@@ -43,21 +43,17 @@ bool vela_config_path(const char *name, char *out, size_t size)
 
 // The line with the current names (legacy_names.h): a new copy if it changed,
 // NULL if it's fine as it is. Comments and empty lines stay.
-static char *modernize(const char *line)
+static char *modernize(char *line)
 {
-    const char *eq = strchr(line, '=');
-    if (!*line || *line == '#' || !eq) {
+    char *eq = strchr(line, '=');
+    if (*line == '#' || !eq) {
         return NULL;
     }
-    char *key = vela_strndup(line, (size_t)(eq - line));
-    const char *value = eq + 1;
-    const char *new_key = vela_legacy_key(key);
-    const char *new_value = vela_legacy_value(new_key ? new_key : key, value);
-    char *result = NULL;
-    if (new_key || new_value) {
-        result = vela_asprintf("%s=%s", new_key ? new_key : key, new_value ? new_value : value);
-    }
-    free(key);
+    *eq = '\0';
+    const char *key = vela_legacy_key(line);
+    const char *value = vela_legacy_value(key ? key : line, eq + 1);
+    char *result = key || value ? vela_asprintf("%s=%s", key ? key : line, value ? value : eq + 1) : NULL;
+    *eq = '=';
     return result;
 }
 
@@ -97,47 +93,89 @@ int vela_read_line(FILE *file, char **line, size_t *capacity, ssize_t *length)
     return errno != 0 || ferror(file) ? -1 : 0;
 }
 
+struct vela_reader vela_reader_open(const char *path)
+{
+    struct vela_reader reader = { 0 };
+    reader.file = vela_config_open(path, &reader.missing);
+    return reader;
+}
+
+bool vela_reader_next(struct vela_reader *reader)
+{
+    // getline can replace its buffer even when it fails. Keep the new
+    // pointer and capacity together for the next read or for finish.
+    char *line = reader->line;
+    size_t capacity = reader->capacity;
+    reader->status = vela_read_line(reader->file, &line, &capacity, &reader->length);
+    reader->line = line;
+    reader->capacity = capacity;
+    if (reader->status > 0 && reader->length && reader->line[reader->length - 1] == '\n') {
+        reader->line[--reader->length] = '\0';
+    }
+    return reader->status > 0;
+}
+
+bool vela_reader_finish(struct vela_reader *reader)
+{
+    free(reader->line);
+    fclose(reader->file);
+    return reader->status >= 0;
+}
+
+// CRLF files written on Windows or by some theme tools must match
+// "[Icon Theme]" even when the line ends in "\r\n".
+static bool next_trimmed(struct vela_reader *reader)
+{
+    if (!vela_reader_next(reader)) {
+        return false;
+    }
+    while (reader->length && (reader->line[reader->length - 1] == '\r' || reader->line[reader->length - 1] == '\n')) {
+        reader->line[--reader->length] = '\0';
+    }
+    return true;
+}
+
+bool vela_ini_next(struct vela_reader *ini)
+{
+    while (next_trimmed(ini)) {
+        if (ini->line[0] == '[') {
+            ini->value = NULL;
+            return true;
+        }
+        char *eq = strchr(ini->line, '=');
+        if (eq) {
+            *eq = '\0';
+            ini->value = eq + 1;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool vela_ini_read(const char *path, const char *section, const char *const *keys, char (*values)[256], int count)
 {
     for (int i = 0; i < count; ++i) {
         values[i][0] = '\0';
     }
-    bool missing = false;
-    FILE *file = vela_config_open(path, &missing);
-    if (!file) {
+    struct vela_reader ini = vela_reader_open(path);
+    if (!ini.file) {
         return false;
     }
     size_t section_length = strlen(section);
     bool inside = false;
-    char *line = NULL;
-    size_t capacity = 0;
-    ssize_t n = 0;
-    int status;
-    while ((status = vela_read_line(file, &line, &capacity, &n)) > 0) {
-        // CRLF files (written on Windows or by some theme tools) end each
-        // line with "\r\n": drop both, or "[Icon Theme]\r" is no section.
-        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
-            line[--n] = '\0';
-        }
-        if (line[0] == '[') {
-            inside = (size_t)n == section_length + 2 && strncmp(line + 1, section, section_length) == 0
-                && line[n - 1] == ']';
-            continue;
-        }
-        char *eq = inside ? strchr(line, '=') : NULL;
-        if (!eq) {
-            continue;
-        }
-        *eq = '\0';
-        for (int i = 0; i < count; ++i) {
-            if (strcmp(line, keys[i]) == 0) {
-                snprintf(values[i], sizeof(values[i]), "%s", eq + 1);
+    while (vela_ini_next(&ini)) {
+        if (!ini.value) {
+            inside = (size_t)ini.length == section_length + 2 && strncmp(ini.line + 1, section, section_length) == 0
+                && ini.line[ini.length - 1] == ']';
+        } else if (inside) {
+            for (int i = 0; i < count; ++i) {
+                if (strcmp(ini.line, keys[i]) == 0) {
+                    snprintf(values[i], sizeof(values[i]), "%s", ini.value);
+                }
             }
         }
     }
-    free(line);
-    fclose(file);
-    if (status < 0) {
+    if (!vela_reader_finish(&ini)) {
         // A partial read is not a file without those keys that happens to be
         // short: report nothing rather than a mix.
         for (int i = 0; i < count; ++i) {
@@ -148,34 +186,23 @@ bool vela_ini_read(const char *path, const char *section, const char *const *key
     return true;
 }
 
-
 // The file line by line, already with the current names; *changed if some
 // still had the old ones. false when the file exists but could not be read
 // whole: nothing derived from it may be written back.
 static bool read_lines(const char *path, struct vela_strings *lines, bool *changed)
 {
-    bool missing = false;
-    FILE *file = vela_config_open(path, &missing);
-    if (!file) {
-        return missing;
+    struct vela_reader reader = vela_reader_open(path);
+    if (!reader.file) {
+        return reader.missing;
     }
-    char *line = NULL;
-    size_t capacity = 0;
-    ssize_t n = 0;
-    int status;
-    while ((status = vela_read_line(file, &line, &capacity, &n)) > 0) {
-        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
-            line[--n] = '\0';
-        }
-        char *modern = modernize(line);
+    while (next_trimmed(&reader)) {
+        char *modern = modernize(reader.line);
         if (modern && changed) {
             *changed = true;
         }
-        vela_strings_take(lines, modern ? modern : vela_strdup(line));
+        vela_strings_take(lines, modern ? modern : vela_strdup(reader.line));
     }
-    free(line);
-    fclose(file);
-    return status == 0;
+    return vela_reader_finish(&reader);
 }
 
 // A new file in place of the old one: readers never see half a file.
@@ -220,22 +247,14 @@ static bool write_lines(const char *path, const struct vela_strings *lines)
     return true;
 }
 
-static void set_entry(struct vela_config *config, const char *line, size_t key_length)
+static int entry_index(const struct vela_config *config, const char *key)
 {
-    char *entry = vela_strdup(line);
-    entry[key_length] = '\0';
     for (int i = 0; i < config->count; ++i) {
-        if (strcmp(config->entries[i].key, entry) == 0) {
-            free(config->entries[i].key);
-            config->entries[i].key = entry;
-            config->entries[i].value = entry + key_length + 1;
-            return;
+        if (strcmp(config->entries[i].key, key) == 0) {
+            return i;
         }
     }
-    config->entries = vela_grow(config->entries, &config->capacity, config->count + 1, sizeof(*config->entries));
-    config->entries[config->count].key = entry;
-    config->entries[config->count].value = entry + key_length + 1;
-    ++config->count;
+    return config->count;
 }
 
 void vela_config_read(struct vela_config *config)
@@ -246,16 +265,24 @@ void vela_config_read(struct vela_config *config)
         return;
     }
     struct vela_strings lines = { 0 };
-    if (!read_lines(path, &lines, NULL)) {
-        // A partial read is no data: never some settings and defaults for the rest.
-        vela_strings_free(&lines);
-        return;
-    }
-    for (int i = 0; i < lines.count; ++i) {
-        const char *line = lines.items[i];
-        const char *eq = strchr(line, '=');
-        if (*line && *line != '#' && eq) {
-            set_entry(config, line, (size_t)(eq - line));
+    // A partial read is no data, never some settings and defaults for the rest.
+    if (read_lines(path, &lines, NULL)) {
+        for (int i = 0; i < lines.count; ++i) {
+            char *line = lines.items[i];
+            char *eq = strchr(line, '=');
+            if (*line == '#' || !eq) {
+                continue;
+            }
+            *eq = '\0';
+            int index = entry_index(config, line);
+            if (index == config->count) {
+                config->entries = vela_grow(config->entries, &config->capacity, index + 1, sizeof(*config->entries));
+                ++config->count;
+            } else {
+                free(config->entries[index].key);
+            }
+            config->entries[index] = (struct vela_config_entry) { .key = line, .value = eq + 1 };
+            lines.items[i] = NULL; // transferred to config
         }
     }
     vela_strings_free(&lines);
@@ -272,12 +299,8 @@ void vela_config_finish(struct vela_config *config)
 
 const char *vela_config_get(const struct vela_config *config, const char *key, const char *fallback)
 {
-    for (int i = 0; i < config->count; ++i) {
-        if (strcmp(config->entries[i].key, key) == 0) {
-            return config->entries[i].value;
-        }
-    }
-    return fallback;
+    int index = entry_index(config, key);
+    return index == config->count ? fallback : config->entries[index].value;
 }
 
 bool vela_config_flag(const struct vela_config *config, const char *key, bool fallback)

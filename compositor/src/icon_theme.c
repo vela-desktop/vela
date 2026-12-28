@@ -47,15 +47,8 @@ static int parse_icon_size(const char *value)
 int vela_icon_theme_dirs_read(const char *index, struct vela_icon_theme_dir **out)
 {
     *out = NULL;
-    // Like every metadata file: a FIFO or a device is refused without
-    // waiting on it (path_security.h).
-    int fd = vela_path_open_read(index);
-    if (fd < 0) {
-        return 0;
-    }
-    FILE *file = fdopen(fd, "r");
-    if (!file) {
-        close(fd);
+    struct vela_reader ini = vela_reader_open(index);
+    if (!ini.file) {
         return 0;
     }
     struct vela_strings listed = { 0 };
@@ -64,15 +57,11 @@ int vela_icon_theme_dirs_read(const char *index, struct vela_icon_theme_dir **ou
     int capacity = 0;
     int current = -1; // the current section; -1: [Icon Theme] or none
     bool in_theme = false;
-    char *line = NULL;
-    size_t line_capacity = 0;
-    ssize_t n = 0;
-    int status;
-    while ((status = vela_read_line(file, &line, &line_capacity, &n)) > 0) {
-        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
-            line[--n] = '\0';
-        }
-        if (line[0] == '[') {
+    while (vela_ini_next(&ini)) {
+        char *line = ini.line;
+        const char *value = ini.value;
+        if (!value) {
+            ssize_t n = ini.length;
             in_theme = strcmp(line, "[Icon Theme]") == 0;
             current = -1;
             if (!in_theme && n >= 2 && line[n - 1] == ']') {
@@ -92,12 +81,6 @@ int vela_icon_theme_dirs_read(const char *index, struct vela_icon_theme_dir **ou
             }
             continue;
         }
-        char *eq = strchr(line, '=');
-        if (!eq) {
-            continue;
-        }
-        *eq = '\0';
-        const char *value = eq + 1;
         if (in_theme && strcmp(line, "Directories") == 0) {
             vela_strings_free(&listed);
             vela_strings_split(&listed, value, ',', false);
@@ -107,9 +90,7 @@ int vela_icon_theme_dirs_read(const char *index, struct vela_icon_theme_dir **ou
             dirs[current].scalable = strcmp(value, "Scalable") == 0;
         }
     }
-    free(line);
-    fclose(file);
-    if (status < 0 || listed.count == 0) {
+    if (!vela_reader_finish(&ini) || listed.count == 0) {
         // A partial index would list only some directories: treat it as no
         // index, like a missing one.
         vela_strings_free(&listed);
