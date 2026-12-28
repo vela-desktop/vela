@@ -19,33 +19,32 @@
 #include <QTest>
 #include <memory>
 
+using namespace Qt::StringLiterals;
+
 namespace {
 
 QJsonObject output(const QString& name, const QString& make = {}, const QString& model = {},
     const QString& description = {})
 {
-    return { { QStringLiteral("type"), QStringLiteral("output") }, { QStringLiteral("name"), name },
-        { QStringLiteral("make"), make }, { QStringLiteral("model"), model },
-        { QStringLiteral("description"), description } };
+    return { { u"type"_s, u"output"_s }, { u"name"_s, name }, { u"make"_s, make }, { u"model"_s, model },
+        { u"description"_s, description } };
 }
 
-QJsonObject window(const QString& appId, const QString& title = QStringLiteral("Title"))
+QJsonObject window(const QString& appId, const QString& title = u"Title"_s)
 {
-    return { { QStringLiteral("type"), QStringLiteral("window") }, { QStringLiteral("id"), QStringLiteral("w1") },
-        { QStringLiteral("app_id"), appId }, { QStringLiteral("title"), title } };
+    return { { u"type"_s, u"window"_s }, { u"id"_s, u"w1"_s }, { u"app_id"_s, appId }, { u"title"_s, title } };
 }
 
 QJsonObject client(const QString& binary, const QJsonArray& targets, const QString& appId = {},
     const QString& windowId = {}, bool portal = false)
 {
-    return { { QStringLiteral("pid"), 42 }, { QStringLiteral("binary"), binary }, { QStringLiteral("app_id"), appId },
-        { QStringLiteral("window"), windowId }, { QStringLiteral("portal"), portal },
-        { QStringLiteral("targets"), targets } };
+    return { { u"pid"_s, 42 }, { u"binary"_s, binary }, { u"app_id"_s, appId }, { u"window"_s, windowId },
+        { u"portal"_s, portal }, { u"targets"_s, targets } };
 }
 
 QJsonObject state(const QJsonArray& clients)
 {
-    return { { QStringLiteral("clients"), clients } };
+    return { { u"clients"_s, clients } };
 }
 
 QByteArray line(const QJsonObject& object)
@@ -58,12 +57,10 @@ ScreenSharing::App resolve(const QStringList& candidates)
 {
     for (const QString& c : candidates) {
         if (c == QLatin1String("com.obsproject.Studio") || c == QLatin1String("obs")) {
-            return { QStringLiteral("com.obsproject.Studio.desktop"), QStringLiteral("OBS Studio"),
-                QStringLiteral("com.obsproject.Studio") };
+            return { u"com.obsproject.Studio.desktop"_s, u"OBS Studio"_s, u"com.obsproject.Studio"_s };
         }
         if (c == QLatin1String("org.kde.konsole")) {
-            return { QStringLiteral("org.kde.konsole.desktop"), QStringLiteral("Konsole"),
-                QStringLiteral("utilities-terminal") };
+            return { u"org.kde.konsole.desktop"_s, u"Konsole"_s, u"utilities-terminal"_s };
         }
     }
     return {};
@@ -71,8 +68,7 @@ ScreenSharing::App resolve(const QStringList& candidates)
 
 QVariantMap firefox()
 {
-    return { { QStringLiteral("name"), QStringLiteral("Firefox") }, { QStringLiteral("icon"), QStringLiteral("firefox") },
-        { QStringLiteral("desktopId"), QStringLiteral("firefox.desktop") } };
+    return { { u"name"_s, u"Firefox"_s }, { u"icon"_s, u"firefox"_s }, { u"desktopId"_s, u"firefox.desktop"_s } };
 }
 
 QVariantMap user(const QVariantList& users, int index)
@@ -89,82 +85,72 @@ private Q_SLOTS:
     void namesAnAppByItsWindowOrBinary()
     {
         const QVariantList users = ScreenSharing::describe(
-            state({ client(QStringLiteral("obs"), { output(QStringLiteral("DP-3")) },
-                        QStringLiteral("com.obsproject.Studio"), QStringLiteral("w9")),
-                client(QStringLiteral("wf-recorder"), { output(QStringLiteral("DP-3")) }) }),
+            state({ client(u"obs"_s, { output(u"DP-3"_s) }, u"com.obsproject.Studio"_s, u"w9"_s),
+                client(u"wf-recorder"_s, { output(u"DP-3"_s) }) }),
             resolve, {}, 1);
         QCOMPARE(users.size(), 2);
-        QCOMPARE(user(users, 0).value("name").toString(), QStringLiteral("OBS Studio"));
-        QCOMPARE(user(users, 0).value("icon").toString(), QStringLiteral("com.obsproject.Studio"));
-        QCOMPARE(user(users, 0).value("desktopId").toString(), QStringLiteral("com.obsproject.Studio.desktop"));
-        QCOMPARE(user(users, 0).value("window").toString(), QStringLiteral("w9")); // to bring it forward
-        QCOMPARE(user(users, 0).value("what").toString(), QStringLiteral("Your screen"));
+        QCOMPARE(user(users, 0).value("name").toString(), u"OBS Studio"_s);
+        QCOMPARE(user(users, 0).value("icon").toString(), u"com.obsproject.Studio"_s);
+        QCOMPARE(user(users, 0).value("desktopId").toString(), u"com.obsproject.Studio.desktop"_s);
+        QCOMPARE(user(users, 0).value("window").toString(), u"w9"_s); // to bring it forward
+        QCOMPARE(user(users, 0).value("what").toString(), u"Your screen"_s);
         // Not installed: its binary, and a generic icon.
-        QCOMPARE(user(users, 1).value("name").toString(), QStringLiteral("wf-recorder"));
-        QCOMPARE(user(users, 1).value("icon").toString(), QStringLiteral("video-display"));
+        QCOMPARE(user(users, 1).value("name").toString(), u"wf-recorder"_s);
+        QCOMPARE(user(users, 1).value("icon").toString(), u"video-display"_s);
         QCOMPARE(user(users, 1).value("desktopId").toString(), QString());
     }
 
     void namesWhatIsCaptured()
     {
-        const QJsonArray targets { output(QStringLiteral("DP-3"), QStringLiteral("Dell"), QStringLiteral("U2720Q")),
-            output(QStringLiteral("HDMI-A-1"), {}, {}, QStringLiteral("LG FULL HD")),
-            output(QStringLiteral("HEADLESS-1")), window(QStringLiteral("org.kde.konsole")),
-            window(QStringLiteral("org.unknown.App")), window(QString()) };
-        const QVariantMap two = user(ScreenSharing::describe(state({ client(QStringLiteral("obs"), targets) }),
-                                         resolve, {}, 2),
-            0);
+        const QJsonArray targets { output(u"DP-3"_s, u"Dell"_s, u"U2720Q"_s),
+            output(u"HDMI-A-1"_s, {}, {}, u"LG FULL HD"_s), output(u"HEADLESS-1"_s), window(u"org.kde.konsole"_s),
+            window(u"org.unknown.App"_s), window(QString()) };
+        const QVariantMap two = user(ScreenSharing::describe(state({ client(u"obs"_s, targets) }), resolve, {}, 2), 0);
         QCOMPARE(two.value("targets").toStringList(),
-            QStringList({ QStringLiteral("Dell U2720Q"), QStringLiteral("LG FULL HD"), QStringLiteral("HEADLESS-1"),
-                QStringLiteral("A window of Konsole"), QStringLiteral("A window of org.unknown.App"),
-                QStringLiteral("A window") }));
+            QStringList({ u"Dell U2720Q"_s, u"LG FULL HD"_s, u"HEADLESS-1"_s, u"A window of Konsole"_s,
+                u"A window of org.unknown.App"_s, u"A window"_s }));
         QVERIFY(two.value("screen").toBool());
         // With one output there is only one screen to name.
-        const QVariantMap one = user(ScreenSharing::describe(
-                                         state({ client(QStringLiteral("obs"), { output(QStringLiteral("DP-3"),
-                                             QStringLiteral("Dell"), QStringLiteral("U2720Q")) }) }),
-                                         resolve, {}, 1),
-            0);
-        QCOMPARE(one.value("what").toString(), QStringLiteral("Your screen"));
+        const QVariantMap one =
+            user(ScreenSharing::describe(
+                     state({ client(u"obs"_s, { output(u"DP-3"_s, u"Dell"_s, u"U2720Q"_s) }) }), resolve, {}, 1),
+                0);
+        QCOMPARE(one.value("what").toString(), u"Your screen"_s);
     }
 
     void thePortalsAppsComeFromPipeWire()
     {
-        const QJsonObject portal = state({ client(QStringLiteral("xdg-desktop-portal-wlr"),
-            { window(QStringLiteral("org.kde.konsole")) }, {}, {}, true) });
+        const QJsonObject portal =
+            state({ client(u"xdg-desktop-portal-wlr"_s, { window(u"org.kde.konsole"_s) }, {}, {}, true) });
         // Not linked yet (or no PipeWire): an app.
         QVariantList users = ScreenSharing::describe(portal, resolve, {}, 1);
         QCOMPARE(users.size(), 1);
-        QCOMPARE(user(users, 0).value("name").toString(), QStringLiteral("An app"));
-        QCOMPARE(user(users, 0).value("what").toString(), QStringLiteral("A window of Konsole"));
+        QCOMPARE(user(users, 0).value("name").toString(), u"An app"_s);
+        QCOMPARE(user(users, 0).value("what").toString(), u"A window of Konsole"_s);
         QVERIFY(!user(users, 0).value("screen").toBool());
         // Linked: each app, with what the portal shares.
-        users = ScreenSharing::describe(portal, resolve,
-            { firefox(), QVariantMap { { QStringLiteral("name"), QStringLiteral("Discord") } } }, 1);
+        users = ScreenSharing::describe(portal, resolve, { firefox(), QVariantMap { { u"name"_s, u"Discord"_s } } }, 1);
         QCOMPARE(users.size(), 2);
-        QCOMPARE(user(users, 0).value("name").toString(), QStringLiteral("Firefox"));
-        QCOMPARE(user(users, 0).value("desktopId").toString(), QStringLiteral("firefox.desktop"));
-        QCOMPARE(user(users, 0).value("what").toString(), QStringLiteral("A window of Konsole"));
-        QCOMPARE(user(users, 1).value("name").toString(), QStringLiteral("Discord"));
-        QCOMPARE(user(users, 1).value("icon").toString(), QStringLiteral("video-display"));
+        QCOMPARE(user(users, 0).value("name").toString(), u"Firefox"_s);
+        QCOMPARE(user(users, 0).value("desktopId").toString(), u"firefox.desktop"_s);
+        QCOMPARE(user(users, 0).value("what").toString(), u"A window of Konsole"_s);
+        QCOMPARE(user(users, 1).value("name").toString(), u"Discord"_s);
+        QCOMPARE(user(users, 1).value("icon").toString(), u"video-display"_s);
     }
 
     void oneEntryPerApp()
     {
         // OBS through the portal and directly at once.
         const QVariantList users = ScreenSharing::describe(
-            state({ client(QStringLiteral("xdg-desktop-portal-wlr"), { window(QStringLiteral("org.kde.konsole")) }, {},
-                        {}, true),
-                client(QStringLiteral("obs"), { output(QStringLiteral("DP-3")) }, QStringLiteral("com.obsproject.Studio"),
-                    QStringLiteral("w9")) }),
+            state({ client(u"xdg-desktop-portal-wlr"_s, { window(u"org.kde.konsole"_s) }, {}, {}, true),
+                client(u"obs"_s, { output(u"DP-3"_s) }, u"com.obsproject.Studio"_s, u"w9"_s) }),
             resolve,
-            { QVariantMap { { QStringLiteral("name"), QStringLiteral("OBS Studio") },
-                { QStringLiteral("desktopId"), QStringLiteral("com.obsproject.Studio.desktop") } } },
+            { QVariantMap { { u"name"_s, u"OBS Studio"_s }, { u"desktopId"_s, u"com.obsproject.Studio.desktop"_s } } },
             1);
         QCOMPARE(users.size(), 1);
-        QCOMPARE(user(users, 0).value("what").toString(), QStringLiteral("A window of Konsole, Your screen"));
+        QCOMPARE(user(users, 0).value("what").toString(), u"A window of Konsole, Your screen"_s);
         QVERIFY(user(users, 0).value("screen").toBool());
-        QCOMPARE(user(users, 0).value("window").toString(), QStringLiteral("w9"));
+        QCOMPARE(user(users, 0).value("window").toString(), u"w9"_s);
     }
 
     void namesWhatTheCompositorLeavesOpen()
@@ -172,30 +158,26 @@ private Q_SLOTS:
         // Nothing to name it by: "An app". Two unknown clients with the same
         // binary: one entry, the window of the second kept. No targets: none.
         const QVariantList users = ScreenSharing::describe(
-            state({ client(QString(), { output(QStringLiteral("DP-3")) }),
-                client(QStringLiteral("recorder"), { output(QStringLiteral("DP-3")) }),
-                client(QStringLiteral("recorder"), { window(QStringLiteral("org.kde.konsole")) }, {},
-                    QStringLiteral("w2")),
-                client(QStringLiteral("idle"), {}) }),
+            state({ client(QString(), { output(u"DP-3"_s) }), client(u"recorder"_s, { output(u"DP-3"_s) }),
+                client(u"recorder"_s, { window(u"org.kde.konsole"_s) }, {}, u"w2"_s), client(u"idle"_s, {}) }),
             resolve, {}, 1);
         QCOMPARE(users.size(), 2);
-        QCOMPARE(user(users, 0).value("name").toString(), QStringLiteral("An app"));
-        QCOMPARE(user(users, 1).value("name").toString(), QStringLiteral("recorder"));
-        QCOMPARE(user(users, 1).value("what").toString(), QStringLiteral("Your screen, A window of Konsole"));
-        QCOMPARE(user(users, 1).value("window").toString(), QStringLiteral("w2"));
+        QCOMPARE(user(users, 0).value("name").toString(), u"An app"_s);
+        QCOMPARE(user(users, 1).value("name").toString(), u"recorder"_s);
+        QCOMPARE(user(users, 1).value("what").toString(), u"Your screen, A window of Konsole"_s);
+        QCOMPARE(user(users, 1).value("window").toString(), u"w2"_s);
         QVERIFY(user(users, 1).value("screen").toBool());
     }
 
     void summary()
     {
         QCOMPARE(ScreenSharing::summarize({}), QString());
-        QVariantMap a { { QStringLiteral("name"), QStringLiteral("Firefox") }, { QStringLiteral("screen"), true } };
-        QCOMPARE(ScreenSharing::summarize({ a }), QStringLiteral("Firefox is sharing your screen"));
-        a[QStringLiteral("screen")] = false;
-        QCOMPARE(ScreenSharing::summarize({ a }), QStringLiteral("Firefox is sharing a window"));
-        const QVariantMap b { { QStringLiteral("name"), QStringLiteral("OBS Studio") }, { QStringLiteral("screen"), true } };
-        QCOMPARE(ScreenSharing::summarize({ a, b }),
-            QStringLiteral("These apps are sharing your screen:\nFirefox\nOBS Studio"));
+        QVariantMap a { { u"name"_s, u"Firefox"_s }, { u"screen"_s, true } };
+        QCOMPARE(ScreenSharing::summarize({ a }), u"Firefox is sharing your screen"_s);
+        a[u"screen"_s] = false;
+        QCOMPARE(ScreenSharing::summarize({ a }), u"Firefox is sharing a window"_s);
+        const QVariantMap b { { u"name"_s, u"OBS Studio"_s }, { u"screen"_s, true } };
+        QCOMPARE(ScreenSharing::summarize({ a, b }), u"These apps are sharing your screen:\nFirefox\nOBS Studio"_s);
     }
 
     // The model against a fake compositor: shows at once, stays a second,
@@ -203,7 +185,7 @@ private Q_SLOTS:
     void followsTheCompositor()
     {
         QTemporaryDir dir;
-        const QString path = dir.filePath(QStringLiteral("vela.sock"));
+        const QString path = dir.filePath(u"vela.sock"_s);
         auto server = std::make_unique<QLocalServer>();
         QVERIFY(server->listen(path));
         ScreenSharing sharing(resolve, nullptr, path, 300);
@@ -219,7 +201,7 @@ private Q_SLOTS:
         QVERIFY(!sharing.active());
         // Not a state: ignored. A line in two pieces: read once whole.
         compositor->write("not json\n{\"outputs\":[]}\n");
-        const QByteArray whole = line(state({ client(QStringLiteral("obs"), { output(QStringLiteral("DP-3")) }) }));
+        const QByteArray whole = line(state({ client(u"obs"_s, { output(u"DP-3"_s) }) }));
         compositor->write(whole.left(10));
         QTest::qWait(50);
         QVERIFY(!sharing.active());
@@ -228,9 +210,9 @@ private Q_SLOTS:
         compositor->write(line(state({})));
         QTRY_VERIFY_WITH_TIMEOUT(!sharing.active(), 1000);
 
-        compositor->write(line(state({ client(QStringLiteral("obs"), { output(QStringLiteral("DP-3")) }) })));
+        compositor->write(line(state({ client(u"obs"_s, { output(u"DP-3"_s) }) })));
         QTRY_VERIFY(sharing.active());
-        QCOMPARE(sharing.summary(), QStringLiteral("OBS Studio is sharing your screen"));
+        QCOMPARE(sharing.summary(), u"OBS Studio is sharing your screen"_s);
 
         // It ends: still shown for the grace, then gone.
         compositor->write(line(state({})));
@@ -239,11 +221,11 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(!sharing.active(), 1000);
 
         // Back within the grace: never hidden.
-        compositor->write(line(state({ client(QStringLiteral("obs"), { output(QStringLiteral("DP-3")) }) })));
+        compositor->write(line(state({ client(u"obs"_s, { output(u"DP-3"_s) }) })));
         QTRY_VERIFY(sharing.active());
         compositor->write(line(state({})));
         QTest::qWait(150);
-        compositor->write(line(state({ client(QStringLiteral("obs"), { output(QStringLiteral("DP-3")) }) })));
+        compositor->write(line(state({ client(u"obs"_s, { output(u"DP-3"_s) }) })));
         QTest::qWait(300);
         QVERIFY(sharing.active());
 
@@ -258,7 +240,7 @@ private Q_SLOTS:
         compositor = server->nextPendingConnection();
         QTRY_VERIFY(compositor->bytesAvailable() || compositor->waitForReadyRead(100));
         QCOMPARE(compositor->readAll(), QByteArray("watch capture\n"));
-        compositor->write(line(state({ client(QStringLiteral("obs"), { output(QStringLiteral("DP-3")) }) })));
+        compositor->write(line(state({ client(u"obs"_s, { output(u"DP-3"_s) }) })));
         QTRY_VERIFY(sharing.active());
         QVERIFY(changed.count() > 0);
     }
@@ -266,12 +248,11 @@ private Q_SLOTS:
     void portalAppsArriveLater()
     {
         QTemporaryDir dir;
-        ScreenSharing sharing(resolve, nullptr, dir.filePath(QStringLiteral("none.sock")), 300);
-        sharing.apply(line(state({ client(QStringLiteral("xdg-desktop-portal-wlr"), { output(QStringLiteral("DP-3")) },
-            {}, {}, true) })));
-        QCOMPARE(sharing.summary(), QStringLiteral("An app is sharing your screen"));
+        ScreenSharing sharing(resolve, nullptr, dir.filePath(u"none.sock"_s), 300);
+        sharing.apply(line(state({ client(u"xdg-desktop-portal-wlr"_s, { output(u"DP-3"_s) }, {}, {}, true) })));
+        QCOMPARE(sharing.summary(), u"An app is sharing your screen"_s);
         sharing.setPortalApps({ firefox() });
-        QCOMPARE(sharing.summary(), QStringLiteral("Firefox is sharing your screen"));
+        QCOMPARE(sharing.summary(), u"Firefox is sharing your screen"_s);
         QSignalSpy changed(&sharing, &ScreenSharing::changed);
         sharing.setPortalApps({ firefox() }); // the same: nothing new
         QCOMPARE(changed.count(), 0);
@@ -282,16 +263,16 @@ private Q_SLOTS:
     void namedAgainAfterALanguageChange()
     {
         QTemporaryDir dir;
-        QString name = QStringLiteral("Registratore");
+        QString name = u"Registratore"_s;
         ScreenSharing sharing([&name](const QStringList&) { return ScreenSharing::App { {}, name, {} }; }, nullptr,
-            dir.filePath(QStringLiteral("none.sock")), 300);
-        sharing.apply(line(state({ client(QStringLiteral("recorder"), { output(QStringLiteral("DP-3")) }) })));
-        QCOMPARE(sharing.summary(), QStringLiteral("Registratore is sharing your screen"));
-        name = QStringLiteral("Recorder");
+            dir.filePath(u"none.sock"_s), 300);
+        sharing.apply(line(state({ client(u"recorder"_s, { output(u"DP-3"_s) }) })));
+        QCOMPARE(sharing.summary(), u"Registratore is sharing your screen"_s);
+        name = u"Recorder"_s;
         QSignalSpy changed(&sharing, &ScreenSharing::changed);
         sharing.refresh();
         QCOMPARE(changed.count(), 1);
-        QCOMPARE(sharing.summary(), QStringLiteral("Recorder is sharing your screen"));
+        QCOMPARE(sharing.summary(), u"Recorder is sharing your screen"_s);
         sharing.refresh(); // nothing new: nothing said
         QCOMPARE(changed.count(), 1);
     }
@@ -307,16 +288,15 @@ private Q_SLOTS:
         auto sharing = std::make_unique<ScreenSharing>(resolve, nullptr, QString(), 300);
         QTest::qWait(200); // refused: nobody listens yet
         QLocalServer server;
-        QVERIFY(server.listen(runtime.filePath(QStringLiteral("vela-wayland-test.sock"))));
+        QVERIFY(server.listen(runtime.filePath(u"vela-wayland-test.sock"_s)));
         QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(), 3000);
         QLocalSocket* compositor = server.nextPendingConnection();
         QTRY_VERIFY(compositor->bytesAvailable() || compositor->waitForReadyRead(100));
         QCOMPARE(compositor->readAll(), QByteArray("watch capture\n"));
         // One output on the offscreen platform: "Your screen".
-        compositor->write(line(state({ client(QStringLiteral("obs"), { output(QStringLiteral("DP-3"),
-            QStringLiteral("Dell"), QStringLiteral("U2720Q")) }) })));
+        compositor->write(line(state({ client(u"obs"_s, { output(u"DP-3"_s, u"Dell"_s, u"U2720Q"_s) }) })));
         QTRY_VERIFY(sharing->active());
-        QCOMPARE(sharing->users().first().toMap().value("what").toString(), QStringLiteral("Your screen"));
+        QCOMPARE(sharing->users().first().toMap().value("what").toString(), u"Your screen"_s);
         sharing.reset();
     }
 };

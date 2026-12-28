@@ -193,6 +193,17 @@ class DisplaysTest : public QObject {
         QVERIFY(client);
         QTRY_COMPARE_WITH_TIMEOUT(client->outputs().size(), 2, 2000);
     }
+    bool startReady(const QStringList& args = {}, bool blockedConfig = false)
+    {
+        start(args, blockedConfig);
+        return !QTest::currentTestFailed() && client && QTest::qWaitFor([this] { return client->available(); });
+    }
+    bool confirmPreview()
+    {
+        if (!QTest::qWaitFor([this] { return client->confirming(); })) return false;
+        client->confirm();
+        return QTest::qWaitFor([this] { return !client->pending(); });
+    }
     std::unique_ptr<Displays> connectClient()
     {
         auto* display = wl_display_connect(socket.toUtf8().constData());
@@ -241,9 +252,7 @@ private slots:
     }
     void nativeInventoryAndHotplug()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         QCOMPARE(output("HEADLESS-1")["current"].toMap()["refresh"].toDouble(), 60.0);
         QCOMPARE(output("HEADLESS-1")["modes"].toList().size(), 1);
         command("add");
@@ -255,13 +264,9 @@ private slots:
     }
     void laptopLidFollowsExternalDisplayAvailability()
     {
-        start({ "laptop" });
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady({ "laptop" }));
         QVERIFY(client->apply("HEADLESS-1", { { "scale", 1.25 }, { "transform", "180" } }));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         const auto panel = output("HEADLESS-1");
         const auto before = saved();
         QVERIFY(!before.isEmpty());
@@ -279,9 +284,7 @@ private slots:
         QVERIFY(!output("HEADLESS-1")["enabled"].toBool());
 
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 1.5 } }));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         QVERIFY(saved().contains("[HEADLESS-1]\nenabled=yes"));
         QVERIFY(saved().contains("rotation=180"));
 
@@ -299,9 +302,7 @@ private slots:
         command("lid open");
         QTRY_COMPARE(output("HEADLESS-1"), panel);
         QVERIFY(client->apply("HEADLESS-1", { { "enabled", false } }));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         command("lid close");
         command("lid open");
         QTRY_VERIFY(!output("HEADLESS-1")["enabled"].toBool());
@@ -362,8 +363,7 @@ private slots:
 
     void primaryDisplaySelectionAndHotplug()
     {
-        start();
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         // Qt does not define a stable primary-screen ordering on the
         // offscreen backend. With no explicit preference, either enabled
         // output may legitimately be chosen.
@@ -410,9 +410,7 @@ private slots:
 
     void confirmPersistsOnlyAfterAcceptance()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         QSignalSpy applied(client.get(), &Displays::confirmationRequested);
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 1.5 }, { "x", -1280 }, { "y", -100 }, { "transform", "90" } }));
         QVERIFY(client->pending());
@@ -469,13 +467,9 @@ private slots:
         QFETCH(QVariantMap, changes);
         QFETCH(int, expectedX);
         QFETCH(int, expectedY);
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         QVERIFY(client->apply("HEADLESS-2", { { "x", x }, { "y", y }, { "scale", oldScale } }));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         const auto before = client->outputs();
         const auto disk = saved();
         // The explicit-position test vector describes offsets relative to
@@ -515,9 +509,7 @@ private slots:
     {
         // 8 physical pixels at scale 16 produce 0 logical pixels. A request
         // must reach the compositor instead of failing Settings' layout check.
-        start({ "tiny" });
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady({ "tiny" }));
         const auto before = output("HEADLESS-2");
         QCOMPARE(before["current"].toMap()["width"].toInt(), 8);
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 16 } }));
@@ -527,13 +519,9 @@ private slots:
     }
     void scalingTheMiddleQhdDisplayMakesRoomForItsNeighbors()
     {
-        start({ "mixed" });
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady({ "mixed" }));
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 1.25 } }));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         command("add");
         QTRY_COMPARE(output("HEADLESS-3")["x"].toInt(), 3968);
         QCOMPARE(output("HEADLESS-2")["logicalWidth"].toInt(), 2048);
@@ -551,9 +539,7 @@ private slots:
         QTRY_COMPARE(client->outputs(), before);
 
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 1.0 } }));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         QVERIFY(saved().contains("position=4480,0"));
 
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 1.25 } }));
@@ -562,14 +548,10 @@ private slots:
     }
     void revertRestoresAllPropertiesAndSavedFile()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         const auto before = client->outputs();
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 1.25 } }));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         const auto confirmed = client->outputs();
         const auto disk = saved();
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 2 }, { "x", -960 }, { "y", -540 }, { "transform", "270" } }));
@@ -583,9 +565,7 @@ private slots:
     }
     void timeoutDoesNotNeedTheClientEventLoop()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         const auto before = client->outputs();
         QVERIFY(client->apply("HEADLESS-1", { { "scale", 2 } }));
         QTRY_VERIFY(client->confirming());
@@ -598,9 +578,7 @@ private slots:
     }
     void disconnectedClientRestoresImmediately()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         const auto before = client->outputs();
         auto other = connectClient();
         QTRY_VERIFY(other->available());
@@ -613,9 +591,7 @@ private slots:
     }
     void killedSettingsBackendRestoresImmediately()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         const auto before = client->outputs();
         QProcess settings;
         settings.start(QCoreApplication::applicationFilePath(), { "--preview-client", socket });
@@ -631,9 +607,7 @@ private slots:
     }
     void competingClientsCannotOverwriteAPreview()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         auto other = connectClient();
         QTRY_VERIFY(other->available());
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 1.5 } }));
@@ -649,18 +623,12 @@ private slots:
     }
     void reenableFromANewClientKeepsRememberedGeometry()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 2 }, { "x", -960 }, { "y", -540 }, { "transform", "90" } }));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         const auto enabled = output("HEADLESS-2");
         QVERIFY(client->apply("HEADLESS-2", { { "enabled", false } }));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         client.reset();
         client = connectClient();
         QTRY_VERIFY(client->available());
@@ -678,8 +646,7 @@ private slots:
     }
     void reenableAnOutputThatWasDetectedWithoutACurrentMode()
     {
-        start({ "inactive" });
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady({ "inactive" }));
         const auto disabled = output("DRM-QHD");
         QVERIFY(!disabled["enabled"].toBool());
         QVERIFY(disabled["current"].toMap().isEmpty());
@@ -706,17 +673,13 @@ private slots:
         QVERIFY(saved().isEmpty());
 
         QVERIFY(client->apply("DRM-QHD", { { "enabled", true } }));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         QVERIFY(saved().contains(
             "[DRM-QHD]\nenabled=yes\nmode=2560x1440@143.981\nscale=1.25\nrotation=180\nposition=1920,0"));
     }
     void failedCommitRestoresPartialChanges()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         const auto before = client->outputs();
         command("fail HEADLESS-2");
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 2 }, { "x", -960 } }));
@@ -729,9 +692,7 @@ private slots:
     }
     void failedCommitReportsFailedRollback()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         // One failed commit during apply, another during rollback.
         command("fail-twice HEADLESS-2");
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 2 }, { "x", -960 } }));
@@ -747,13 +708,9 @@ private slots:
         QFile blocker(runtime.path() + "/blocked-config");
         QVERIFY(blocker.open(QIODevice::WriteOnly));
         blocker.close();
-        start({}, true);
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady({}, true));
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 1.5 } }));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         QVERIFY2(client->error().contains("could not be saved"),
             qPrintable(client->error()));
         QTRY_COMPARE(output("HEADLESS-2")["scale"].toDouble(), 1.5);
@@ -761,9 +718,7 @@ private slots:
     }
     void hotplugDuringPreviewRestoresSurvivingOutputs()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         QVERIFY(client->apply("HEADLESS-1", { { "scale", 2 } }));
         QTRY_VERIFY(client->confirming());
         command("remove HEADLESS-2");
@@ -776,9 +731,7 @@ private slots:
     }
     void unpluggingTheDisabledDisplayCancelsItsPreview()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         command("add");
         QTRY_COMPARE(client->outputs().size(), 3);
         QVERIFY(client->apply("HEADLESS-2", { { "enabled", false } }));
@@ -793,22 +746,16 @@ private slots:
     }
     void movingAfterUnplugUsesTheNewNeighborsSavedOrigin()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         command("add");
         QTRY_COMPARE(output("HEADLESS-3")["x"].toInt(), 3840);
         // Save the full layout before the middle output goes away.
         QVERIFY(client->apply("HEADLESS-1", {}));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         command("remove HEADLESS-2");
         QTRY_COMPARE(output("HEADLESS-3")["x"].toInt(), 1920);
         QVERIFY(client->apply("HEADLESS-3", { { "x", 0 }, { "y", -1080 } }));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         QVERIFY(saved().contains("position=0,-1080"));
         QVERIFY(saved().contains("position=1920,0"));
     }
@@ -825,15 +772,11 @@ private slots:
         QFETCH(QString, absent);
         QFETCH(QString, survivor);
         QFETCH(int, savedX);
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         command("add");
         QTRY_COMPARE(output("HEADLESS-3")["x"].toInt(), 3840);
         QVERIFY(client->apply("HEADLESS-1", {}));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         command("remove " + absent.toUtf8());
         QTRY_COMPARE(client->outputs().size(), 2);
         QTRY_COMPARE(output(survivor)["x"].toInt(), 1920);
@@ -861,9 +804,7 @@ private slots:
 
     void disablingMiddleDisplayKeepsThePreferredArrangement()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         command("add");
         QTRY_COMPARE(output("HEADLESS-3")["x"].toInt(), 3840);
         QVERIFY(client->apply("HEADLESS-2", { { "enabled", false } }));
@@ -874,9 +815,7 @@ private slots:
         QTRY_COMPARE(output("HEADLESS-3")["x"].toInt(), 3840);
 
         QVERIFY(client->apply("HEADLESS-2", { { "enabled", false } }));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         QTRY_COMPARE(output("HEADLESS-3")["x"].toInt(), 1920);
         QVERIFY(saved().contains("position=3840,0"));
         QVERIFY(client->apply("HEADLESS-2", { { "enabled", true } }));
@@ -887,9 +826,7 @@ private slots:
 
     void overlappingPositionsAreRejected()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         const auto before = client->outputs();
         QVERIFY(client->apply("HEADLESS-2", { { "x", 0 }, { "y", 0 } }));
         QTRY_VERIFY(!client->pending());
@@ -899,16 +836,12 @@ private slots:
     }
     void advertisedResolutionAndFrequency()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         QVERIFY(!client->apply("HEADLESS-1", { { "width", 999 }, { "height", 777 } }));
         QVERIFY(!client->apply("HEADLESS-1", { { "scale", 0 } }));
         QVERIFY(!client->apply("HEADLESS-1", { { "transform", "sideways" } }));
         QVERIFY(client->apply("HEADLESS-1", { { "width", 1920 }, { "height", 1080 }, { "refresh", 60.0 } }));
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         QCOMPARE(output("HEADLESS-1")["current"].toMap()["refresh"].toDouble(), 60.0);
     }
     void unprotectedClientsKeepImmediateApplyBehavior()
@@ -925,9 +858,7 @@ private slots:
     }
     void unprotectedClientsCannotBypassActivePreview()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 1.5 } }));
         QTRY_VERIFY(client->confirming());
         RawOutputClient other(socket);
@@ -1004,9 +935,7 @@ private slots:
     void flushFailureDuringResultDispatch()
     {
         QFETCH(QString, result);
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         // clearRequest emits this signal inside the Wayland result callback,
         // immediately before flushing the outgoing destructor requests.
         connect(client.get(), &Displays::confirmationFinished, this, [] {
@@ -1033,17 +962,13 @@ private slots:
     }
     void flushEagainRetriesWithoutDisconnecting()
     {
-        start();
-        QVERIFY(client);
-        QTRY_VERIFY(client->available());
+        QVERIFY(startReady());
         flushError = EAGAIN;
         failNextFlush = true;
         QVERIFY(client->apply("HEADLESS-2", { { "scale", 1.5 } }));
         QCOMPARE(injectedFlushFailures, 1);
         QVERIFY(client->available());
-        QTRY_VERIFY(client->confirming());
-        client->confirm();
-        QTRY_VERIFY(!client->pending());
+        QVERIFY(confirmPreview());
         QVERIFY(client->available());
         QVERIFY(client->error().isEmpty());
         QVERIFY(saved().contains("scale=1.5"));

@@ -8,7 +8,6 @@
 #include "notifications.h"
 #include "privatehome.h"
 
-#include <QGuiApplication>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTest>
@@ -183,14 +182,7 @@ private slots:
 
 int main(int argc, char** argv)
 {
-    if (!isolate()) {
-        return 1;
-    }
-    QGuiApplication app(argc, argv);
-    QGuiApplication::setApplicationName(QStringLiteral("vela-shell"));
-    QGuiApplication::setOrganizationName(QStringLiteral("Vela"));
-    NotificationSilenceTest test;
-    return QTest::qExec(&test, argc, argv);
+    return runShellTest<NotificationSilenceTest>(argc, argv);
 }
 
 #include "notification_silence.moc"
