@@ -2465,6 +2465,12 @@ private slots:
         QVERIFY(QFile::setPermissions(drop, QFile::WriteOwner | QFile::ExeOwner));
         const auto restore =
             qScopeGuard([&] { QFile::setPermissions(drop, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner); });
+        // Use the kernel's normal creation mode as the control, without
+        // changing the umask shared with other test workers.
+        const auto control = path("ordinary");
+        QVERIFY(QDir().mkdir(control));
+        struct stat expected { };
+        QCOMPARE(::stat(QFile::encodeName(control).constData(), &expected), 0);
         fault.crossMountTemp = crossMount;
         bool privateStage = false;
         fault.afterRename = [&](const char* from, const char*, unsigned) {
@@ -2472,16 +2478,14 @@ private slots:
             const auto parent = QFile::encodeName(QFileInfo(QFile::decodeName(from)).absolutePath());
             privateStage = ::stat(parent.constData(), &stage) == 0 && (stage.st_mode & 0777) == 0700;
         };
-        const mode_t previous = ::umask(0027);
         const auto folder = m_ops->createFolder(drop);
-        ::umask(previous);
         fault.afterRename = {};
         QVERIFY(!folder.isEmpty());
         QCOMPARE(fault.inserted, crossMount);
         QVERIFY(privateStage);
         struct stat created { };
         QCOMPARE(::stat(QFile::encodeName(folder).constData(), &created), 0);
-        QCOMPARE(created.st_mode & 0777, 0750);
+        QCOMPARE(created.st_mode & 0777, expected.st_mode & 0777);
         QVERIFY(leftovers(m_dir->path()).isEmpty());
     }
 
