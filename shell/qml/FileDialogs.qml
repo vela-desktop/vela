@@ -33,6 +33,7 @@ Window {
     property var apps: []
     // New shortcut
     property string folder: ""
+    property string folderKey: ""
     property int step: 0
     property string error: ""
 
@@ -40,17 +41,16 @@ Window {
         target: Menus
         function onShareRequested(paths, screen) { root.openShare(paths, screen) }
         function onOpenWithRequested(path, screen) { root.openWith(path, screen) }
-        function onNewShortcutRequested(folder, screen) { root.openShortcut(folder, screen) }
+        function onNewShortcutRequested(folder, screen, directoryId) { root.openShortcut(folder, screen, directoryId) }
     }
     // From Explorer too.
     Connections {
         target: Shell
         function onShareRequested(paths) { root.openShare(paths, Shell.primaryScreen) }
         function onOpenWithRequested(path) { root.openWith(path, Shell.primaryScreen) }
-        function onNewShortcutRequested(folder) { root.openShortcut(folder, Shell.primaryScreen) }
+        function onNewShortcutRequested(folder, screen, directoryId) { root.openShortcut(folder, screen, directoryId) }
         function onShareOnScreenRequested(paths, screen) { root.openShare(paths, screen) }
         function onOpenWithOnScreenRequested(path, screen) { root.openWith(path, screen) }
-        function onNewShortcutOnScreenRequested(folder, screen) { root.openShortcut(folder, screen) }
     }
 
     function show(screen) {
@@ -102,8 +102,10 @@ Window {
         const row = apps.findIndex(a => a.id === chosen)
         if (row > 0) appList.positionViewAtIndex(row, ListView.Contain)
     }
-    function openShortcut(dir, screen) {
+    function openShortcut(dir, screen, directoryId) {
         folder = dir
+        // Legacy Files requests have no key. Capture it once at opening.
+        folderKey = directoryId || FileActions.directoryId(dir)
         step = 0
         error = ""
         targetField.text = ""
@@ -129,7 +131,7 @@ Window {
             return
         }
         if (nameField.text.trim() === "") return
-        const result = FileActions.createShortcut(folder, targetField.text, nameField.text)
+        const result = FileActions.createShortcut(folder, targetField.text, nameField.text, folderKey)
         if (result !== "") {
             error = result
             step = 0

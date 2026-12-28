@@ -112,10 +112,17 @@ void FileActions::setDefaultApp(const QString& appId, const QString& path) const
     }
 }
 
-QString FileActions::createShortcut(const QString& directory, const QString& target, const QString& name) const
+QString FileActions::directoryId(const QString& directory) const
+{
+    using namespace vela::files::removal;
+    return directoryKey(directoryObject(directory));
+}
+
+QString FileActions::createShortcut(
+    const QString& directory, const QString& target, const QString& name, const QString& directoryId) const
 {
     QString error;
-    const QString path = ::createShortcut(directory, target, name.trimmed(), &error);
+    const QString path = ::createShortcut(directory, target, name.trimmed(), &error, directoryId);
     return path.isEmpty() ? (error.isEmpty() ? QCoreApplication::translate("Desktop", "Couldn't create the shortcut.") : error) : QString();
 }
 
@@ -138,14 +145,19 @@ QString FileActions::shortcutName(const QString& target, const QString& director
     return info.isDir() ? info.fileName() : info.completeBaseName();
 }
 
-void FileActions::createLinks(const QStringList& paths, const QString& directory) const
+void FileActions::createLinks(const QStringList& paths, const QString& directory, const QVariant& snapshot) const
 {
-    for (const QString& path : paths) {
-        createLink(path, directory);
+    using namespace vela::files::removal;
+    const auto selected = commandTargets(paths, snapshot, false);
+    for (const auto& source : selected) {
+        if (source.identity.valid() && source.identity == identify(source.path)) {
+            linkSelected(
+                directory, source.path, linkNameFor(QFileInfo(source.path)), directoryKey(source.identity.parent));
+        }
     }
 }
 
-bool FileActions::pasteLinks(const QString& directory) const
+bool FileActions::pasteLinks(const QString& directory, const QString& directoryId) const
 {
     const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
     if (!mime || !mime->hasUrls()) {
@@ -155,10 +167,9 @@ bool FileActions::pasteLinks(const QString& directory) const
     for (const QUrl& url : mime->urls()) {
         if (url.isLocalFile() && QFileInfo::exists(url.toLocalFile())) {
             const QFileInfo info(url.toLocalFile());
-            any = !createLink(info.absoluteFilePath(), directory,
-                      info.absolutePath() == QDir(directory).absolutePath() ? QString() : info.fileName())
-                       .isEmpty()
-                || any;
+            const auto name =
+                info.absolutePath() == QDir(directory).absolutePath() ? linkNameFor(info) : info.fileName();
+            any = !linkSelected(directory, info.absoluteFilePath(), name, directoryId).isEmpty() || any;
         }
     }
     return any;

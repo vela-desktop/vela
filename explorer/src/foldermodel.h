@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "permanentremoval.h"
+
 #include <QAbstractListModel>
 #include <QDateTime>
 #include <QCollator>
@@ -21,6 +23,8 @@
 class FolderModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(QString path READ path WRITE setPath NOTIFY pathChanged)
+    Q_PROPERTY(bool arrivalsBlocked READ arrivalsBlocked WRITE setArrivalsBlocked NOTIFY arrivalsBlockedChanged)
+    Q_PROPERTY(QString directoryId READ directoryId NOTIFY pathChanged)
     Q_PROPERTY(QString search READ search WRITE setSearch NOTIFY searchChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(bool exists READ exists NOTIFY pathChanged)
@@ -56,10 +60,17 @@ public:
         CutRole, // cut (on the clipboard): shown faded
     };
 
+    struct TrashInfo {
+        QString originalLocation;
+        vela::files::removal::Identity record;
+        bool operator==(const TrashInfo&) const = default;
+    };
+
     struct Entry {
         QString name;
         QString path;
-        QString originalLocation;
+        std::shared_ptr<const TrashInfo> trash;
+        vela::files::removal::Identity identity;
         bool isDir = false;
         bool isLink = false;
         bool hidden = false;
@@ -91,9 +102,19 @@ public:
     Q_INVOKABLE void sortBy(int column, bool descending);
 
     Q_INVOKABLE void reload();
+    QString directoryId() const { return m_directoryId; }
+    Q_INVOKABLE bool matchesDirectory(const QString& path, const QString& id) const;
+    Q_INVOKABLE QVariant deletionPlan(const QStringList& paths) const;
+    bool arrivalsBlocked() const { return m_arrivalsBlocked; }
+    void setArrivalsBlocked(bool blocked);
+    Q_INVOKABLE QString expectArrival();
+    Q_INVOKABLE void cancelArrival();
+    Q_INVOKABLE void receiveArrival(
+        const QString& path, bool rename, const QString& request, bool active, const QString& entryKey);
     Q_INVOKABLE QString pathAt(int row) const;
     Q_INVOKABLE bool isDirAt(int row) const;
     Q_INVOKABLE int indexOf(const QString& path) const;
+    Q_INVOKABLE QString listedKey(const QString& path) const;
     // The first entry after `from` whose name starts with `prefix` (typing in
     // the view).
     Q_INVOKABLE int find(const QString& prefix, int from) const;
@@ -107,12 +128,13 @@ public:
     Q_INVOKABLE bool isSelected(int row) const;
     Q_INVOKABLE void select(int row); // only this one
     Q_INVOKABLE void toggle(int row);
-    Q_INVOKABLE void selectRange(int from, int to, bool add);
+    Q_INVOKABLE void extendSelection(int to, bool add, bool keyboard = false);
+    void selectRange(int from, int to, bool add);
     Q_INVOKABLE void selectRows(const QList<int>& rows, bool add);
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void invertSelection();
-    Q_INVOKABLE void selectPath(const QString& path); // as soon as it appears (new, pasted)
+    Q_INVOKABLE void selectPath(const QString& path); // reveal a child during the current visit
     Q_INVOKABLE QStringList selectedPaths() const;
     Q_INVOKABLE QList<int> selectedRows() const;
     Q_INVOKABLE QStringList selectedUrls() const;
@@ -120,26 +142,31 @@ public:
 
 signals:
     void pathChanged();
+    void arrivalsBlockedChanged();
     void searchChanged();
     void loadingChanged();
     void countChanged();
     void viewChanged();
     void selectionChanged();
     void currentIndexChanged();
-    // The awaited entry (selectPath) appeared: the view goes there and, if
-    // asked, has it renamed.
-    void pathAppeared(int row);
+    // Reveal an entry after the last batch. A completed file operation
+    // can also request inline editing.
+    void pathAppeared(int row, bool rename);
+    void entryRetiring(const QString& path);
 
 private:
+    void setRangeAnchor(int row);
+    void scheduleRefresh();
     void start(bool refresh);
-    void receive(quint64 generation, QList<Entry> entries, bool finished);
+    void receive(quint64 generation, const QString& directory, QList<Entry> entries, bool finished);
+    void finishArrival();
+    void watchDirectory(const QString& id);
     void merge(QList<Entry> fresh); // update: compares and changes only what's needed
     void insertSorted(const Entry& entry);
     void insertBatch(QList<Entry> entries);
     void mergeSortedBatch(QList<Entry> shown);
     void removeAt(int row);
     void resort(); // order or filter changed: everything is redone, keeping the selection
-    void checkPending(int row);
     void readClipboard(); // cut files are shown faded
     bool lessThan(const Entry& a, const Entry& b) const;
     void emitSelection(const QSet<int>& changed);
@@ -147,6 +174,7 @@ private:
     QString m_path;
     QString m_search;
     bool m_loading = false;
+    bool m_refreshAfterLoad = false;
     bool m_exists = true;
     bool m_showHidden = false;
     int m_sortColumn = 0;
@@ -158,9 +186,19 @@ private:
     bool m_refreshing = false;
     QSet<int> m_selected; // rows
     int m_current = -1;
+    QString m_anchorPath;
+    vela::files::removal::Identity m_anchorIdentity;
+    int m_anchorHint = -1;
     QSet<QString> m_cut;
     int m_selectionVersion = 0;
     QString m_pendingSelect;
+    QString m_directoryId;
+    QString m_arrival;
+    bool m_arrivalsBlocked = false;
+    QString m_arrived;
+    quint64 m_arrivalGeneration = 0;
+    QString m_arrivalEntry;
+    bool m_renameArrival = false;
 
     QCollator m_collator;
     std::shared_ptr<std::atomic<quint64>> m_generation;

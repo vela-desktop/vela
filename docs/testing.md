@@ -103,6 +103,113 @@ Files and shell tests:
 ctest --test-dir build -R 'files-copies|shell-' --output-on-failure
 ```
 
+### Delayed file commands in 0.3
+
+The [transfer suite](../explorer/tests/transfers.cpp) uses disposable
+paths and controlled pauses around publication and cleanup. It creates
+a private home Recycle Bin on the same filesystem as the temporary
+folders. Undo needs a usable bin even when the test runner sets
+`TMPDIR` and `XDG_DATA_HOME` on different volumes. Set `TMPDIR` to a
+directory on a different filesystem from `/dev/shm` for the cross-device
+cases. Check the skipped count as well as CTest's status.
+[Conflict tests](../explorer/tests/tst_conflicts.qml) exercise real menus
+and delayed commands. The [rename tests](../explorer/tests/tst_rename.qml)
+cover retries and replacement. The [layout tests](../explorer/tests/tst_renamelayout.qml)
+check the requested child is visible after the last batch, insert one file
+above it, then interleave 70 more entries while an editor has focus.
+A slow scan can return the requested child before entries that sort
+ahead of it. Keep showing each batch, then reveal the final row unless
+the user has already chosen something else. On a same-folder refresh,
+verify that Delete and F2 cannot act on the former selection while a
+new location is pending or unavailable.
+
+Check that the draft stays on the same row through a model reset in Details and
+all three icon sizes. Verify one submission on Enter or a click elsewhere,
+none on a refresh or Escape, and the same target after a retry.
+After a [paste](../explorer/tests/tst_tabarrivals.qml), wait for the model
+to report the new entry. A conflict dialog can outlive an entire refresh.
+Check that a later sort or directory change cannot revive an earlier
+scroll request. The [view tests](../explorer/tests/tst_views.qml) drag
+the scroll bar to both ends of a long folder. After an insertion above
+the viewport, compare the drag selection with the row under the pointer,
+including an incomplete last row in a two-column grid.
+The [desktop tests](../shell/tests/desktopclipboard.cpp) cover selection
+retirement, the shortcut wizard and Undo.
+
+- `replacedSourceWhileDeciding` changes the source while a conflict
+  waits for an answer. Copy and Move must preserve both the replacement
+  and the destination. Repeat with the original source still present
+  and with a conflict two levels below a folder being merged. Check
+  that renaming through an alias to the Recycle Bin cannot separate
+  an item from its restore record.
+- `archivePublishedOnce` and `archiveStageChanged` cover jobs that
+  wait in the queue, a competing save, a renamed private directory and
+  cancellation. Compression writes through a descriptor. Extraction uses
+  a private working directory. `cancelExtractionKeepsUserFiles` checks
+  that other users cannot enter the staging directory while the child
+  waits. `compressAcrossFoldersAndExtractManagedJob` compares the result
+  with a new sibling folder under the same creation mask. Publication
+  claims a free name on the chosen mount. A failed or interrupted job
+  never authorizes deleting a public name. Source checks cover the
+  selected roots before starting the child and before publication.
+  Files does not take a consistent snapshot of a tree being edited
+  during compression.
+- `desktopCompression` checks the `--vela-transfer` handoff to Files.
+  ZIP, TAR and 7z carry source and identity pairs. The desktop receives
+  the published name and its keys only after the archive is complete.
+  Older paste and drop requests still parse. A newer shell can also
+  specify `--folder=` before the path delimiter to reject a changed
+  destination. An older client can reject a newer operation. Undo for
+  a path-only reply stays in the original Files window.
+- `queuedBinCommand` and `restorePublication` replace both the payload
+  and its record, including between worker queues. The separate record
+  read only accepts a regular file up to 64 KiB. A malformed record
+  still has an identity for permanent deletion. An unrelated record
+  must survive. If cleanup fails after a move, report the actual name.
+- `shortcutOwnership` replaces the first new link before the last link
+  is ready and before the initiating view receives its result.
+  A selected name is literal, including trailing whitespace. Only the
+  interactive wizard parses user input as a path or URL.
+
+A selection is an approval of the listed top-level entries. Permanent
+removal inventories the selected trees in a worker. It refuses to cross
+a mount, follows no symlinks and reports partial results on cancellation.
+The [menu tests](../explorer/tests/tst_tabmenus.qml) replace an item
+between selection and confirmation. The transfer suite checks for
+replacements during removal, including between items in the same job.
+Recovery lists surviving staging directories. In `recoveryAfterStageRename`,
+a competing save prevents rollback after the private folder moves.
+The immediate report uses the open directory descriptor to locate the
+survivors. A later lookup accepts the new name only with a matching,
+nonzero birth time. Without it, including old records with a zero value,
+recovery requires the original staging name as well as the device and
+inode. A replacement must not show up in recovery. A hard interruption can
+leave children in separate levels of a staged tree. There is no automatic
+purge. A process with the same user ID can still enter private storage or
+write through a previously opened descriptor. The tests cover process
+interruption and competing filesystem operations on local mounts.
+They do not establish power-loss recovery or behavior on every network
+filesystem.
+
+The [Properties tests](../shell/tests/tst_propertiesdialog.qml) retry
+refused permission edits after a rename. They check that the new name
+still identifies the renamed item and that a symlink still points to
+the same target. In `propertiesRetryUnavailableAlias`, one selected name
+is temporarily unreachable while another changes permissions on the same
+inode. A retry accepts the restored name and rejects a replaced link.
+In `propertiesRejectEditDuringModeChange`, a writer changes the file
+after `chmod` or just before the final name check. The new mode may
+already be on disk. A stale request must leave even an unrelated file
+in the selection untouched. Properties reloads the selection and waits
+for a new edit before changing permissions again. In
+`propertiesRecheckBeforeRename`, a writer edits the target just before
+or after the name check. Even if the selected symlink stays unchanged,
+the dialog must reload and skip the rename. The tests also combine
+Read-only and Execute, including a retry after a refused permission
+change and a successful rename.
+
+### Copy and move publication
+
 For replacements between different item types, Explorer stages the complete copy
 and exchanges it with the destination using Linux `renameat2(RENAME_EXCHANGE)`.
 If the exchange fails (including unsupported kernels/filesystems), the old
@@ -116,8 +223,13 @@ power loss. Directory-to-directory replacements still merge file by file.
 
 For moves that require copying, Files records each source entry before
 copying it. After syncing the destination it checks the recorded identities
-and timestamps, unlinks only copied entries and removes only empty directories.
-A fresh recursive deletion could include files added during the transfer.
+and timestamps. Files claims each source name in a private folder, verifies
+the claimed entry and checks the published destination again. It removes
+only copied entries and empty directories. A fresh recursive deletion
+could include files added during the transfer. The tests
+`copiedSourceReplacedDuringCleanup` and `destinationReplacedDuringSourceClaim`
+force a copy when hard links are unavailable. They inject saves on each
+side of the move and verify that a failed rollback preserves both writers.
 Same-filesystem renames skip the list. New names use `RENAME_NOREPLACE`
 because an existence check alone cannot reserve them.
 
@@ -183,9 +295,22 @@ If cancellation interrupts that check, Files reports the path of the
 unverified temporary and keeps the existing destination.
 When a regular file replaces a folder, Copy checks its digest again after
 the exchange and sync. These reads use the original descriptor because
-the final mode may prevent reopening the copy. A regular file replacing
-another regular file uses a single rename that immediately replaces the
-old name.
+the final mode may prevent reopening the copy. File replacements also
+exchange names. Files reads the old regular file before and after the
+exchange so an intervening edit with the same size and timestamp cannot
+silently replace the approval. Filesystems without exchange support refuse
+the replacement. A newly arriving file or cancellation before cleanup
+causes a reverse exchange when both names can still be verified.
+
+On a same-device move over another file, Files publishes a hard link to
+the pinned source. This preserves metadata, other links and unreadable
+files. The worker claims and checks the original name before unlinking it.
+If linking is unsupported or denied, the worker can still attempt a
+verified copy. Interruption can leave two names for one inode. The
+`moveReplacingFile`, `cancelFileExchange` and
+`interruptedReplacementKeepsBothItems` tests cover replacement by
+another writer, the link fallback, a FIFO without a writer and a worker
+killed at the exchange or before claiming the source name.
 
 During cleanup of a displaced folder, Copy and Move recheck the published
 item's identity and metadata after scanning the old tree and before each
@@ -212,6 +337,10 @@ verified folder from the temporary directory or the drop folder's parent
 with `RENAME_NOREPLACE`. This requires a usable location on the same
 mount. Files refuses the fallback if it cannot rule out setgid or default
 ACL inheritance that the rename could bypass.
+
+The `files-copies-inhibit` test checks the lifetime of the idle inhibitor
+during a copy, permanent deletion and archive cancellation on a private
+bus. Running that case separately keeps `files-copies` under Memcheck.
 
 The `files-copies` tests inject `EXDEV`, a competing writer and `syncfs`
 errors at the syscall boundaries. The scan hook covers both `lstat` and

@@ -4,6 +4,7 @@
 import QtQuick
 import QtTest
 import "../qml"
+import Vela.Controls
 
 // A file's menu (TabPage.qml) acts on the files it was opened on: a copy that
 // ends, or a new file, takes the selection while the menu is open.
@@ -16,11 +17,11 @@ Item {
         id: win
         property bool showHidden: false
         property int navWidth: 200
+        property int paneWidth: 280
         property int colDateWidth: 160
         property int colTypeWidth: 170
         property int colSizeWidth: 100
         property int colPathWidth: 260
-        property int paneWidth: 280
         property string pane: ""
         property var confirmed: null
         property string question: ""
@@ -33,6 +34,7 @@ Item {
         function open(items, x, y, options) { entries = items }
     }
     TabPage { id: page; anchors.fill: parent; win: win; menus: menu }
+    MenuStack { id: stack; anchors.fill: parent }
     SignalSpy { id: asked; target: Ops; signalName: "asked" }
 
     TestCase {
@@ -51,32 +53,75 @@ Item {
             menu.entries = []
             asked.clear()
         }
-        function cleanup() { Places.trash = "trash:" }
+        function cleanup() {
+            stack.closeAll(false)
+            Places.trash = "trash:"
+        }
 
         function entry(text) {
             return page.itemEntries(page.model.selectedPaths()).find(e => e.text === text)
         }
         // As a paste or an extraction that ends (TabPage's onCreated).
         function anotherFileAppears() {
-            Ops.created(second, false)
-            compare(page.model.selectedPaths(), [second])
+            Ops.arrive(second, false, page.model.expectArrival())
+            tryVerify(() => page.model.selectedPaths()[0] === second)
         }
 
-        function test_touch_hold_keeps_the_whole_selection() {
-            const fill = findChild(page, "rowFill")
-            verify(fill)
-            const row = fill.parent.index
+        function test_undo_never_pops_a_newer_operation_data() {
+            return [{ tag: "unchanged" }, { tag: "inMenu" }, { tag: "queued" }]
+        }
+
+        function test_undo_never_pops_a_newer_operation(data) {
+            Ops.undoToken = "first"
+            stack.open(page.backgroundEntries(), 10, 10, { keyboard: true })
+            const menu = stack.panels[0]
+            const index = menu.visibleEntries.findIndex(e => e.key === "folder.undo")
+            verify(index >= 0)
+            if (data.tag === "inMenu")
+                Ops.undoToken = "second"
+            menu.trigger(index, false)
+            if (data.tag === "queued")
+                Ops.undoToken = "second"
+            wait(20)
+            compare(asked.count, data.tag === "unchanged" ? 1 : 0)
+            if (asked.count)
+                compare(asked.signalArguments[0][1], ["first"])
+            stack.closeAll(false)
+            page.focusView()
+            Ops.undoToken = "latest"
+            keyClick(Qt.Key_Z, Qt.ControlModifier)
+            compare(asked.signalArguments[asked.count - 1][1], ["latest"])
+        }
+
+        function test_touch_hold_keeps_the_whole_selection_data() {
+            return [{ tag: "top", row: 0 }, { tag: "scrolled", row: 120 }]
+        }
+
+        function test_touch_hold_keeps_the_whole_selection(data) {
+            // The first row found by name can be cached outside the viewport.
+            // Press the middle of a visible row and release at the same point.
+            const view = findChild(page, "folderContent").item
+            const list = view.viewport
+            const row = data.row
+            tryCompare(page.model, "loading", false)
             page.model.selectRows([row, row + 1, row + 2], false)
             const selected = page.model.selectedPaths()
             compare(selected.length, 3)
-            const f = touchEvent(fill)
-            f.press(0, fill, 60, 16).commit()
+            list.positionViewAtIndex(row, ListView.Beginning)
+            waitForPolish(list)
+            const y = view.rowHeight / 2
+            tryVerify(() => list.indexAt(list.contentX + 64, list.contentY + y) === row)
+            const f = touchEvent(list)
+            f.press(0, list, 64, y).commit()
             wait(600)
             compare(menu.entries.length, 0)
-            f.release(0, fill, 60, 16).commit()
+            f.release(0, list, 64, y).commit()
             compare(page.model.selectedPaths(), selected)
-            menu.entries.find(e => e.text === "&Open").action()
+            const open = menu.entries.find(e => e.key === "file.open")
+            verify(open, "A long press on the selection should offer Open")
+            open.action()
             compare(asked.count, 1)
+            compare(asked.signalArguments[0][0], "open")
             compare(asked.signalArguments[0][1], selected)
         }
 
@@ -100,6 +145,42 @@ Item {
             compare(asked.count, 0)
             page.openItems([TestFolder + "/gone.txt", first])
             compare(asked.signalArguments[0][1], [first])
+        }
+
+        function test_empty_trash_confirms_before_dispatch() {
+            page.askEmptyTrash()
+            tryVerify(() => !!win.confirmed)
+            compare(asked.count, 0)
+            win.confirmed()
+            compare(asked.count, 1)
+            compare(asked.signalArguments[0][0], "delete")
+            compare(asked.signalArguments[0][1].length, 1)
+            verify(asked.signalArguments[0][1][0].endsWith("/Trash/files/sample"))
+        }
+
+        function test_replaced_before_confirmation_data() {
+            return [{ tag: "menu" }, { tag: "confirmation" }]
+        }
+
+        function test_replaced_before_confirmation(data) {
+            Places.trash = TestFolder
+            const path = TestFolder + "/file-007.txt"
+            page.model.reload()
+            tryVerify(() => !page.model.loading)
+            page.model.select(page.model.indexOf(path))
+            const item = entry("&Delete permanently")
+            if (data.tag === "menu") {
+                verify(Ops.replaceFixture())
+                page.model.reload()
+                tryVerify(() => !page.model.loading)
+                compare(page.model.selectionCount, 0)
+            }
+            item.action()
+            if (data.tag === "confirmation")
+                verify(Ops.replaceFixture())
+            verify(win.confirmed)
+            win.confirmed()
+            compare(asked.count, 0)
         }
 
         function test_delete_permanently_keeps_its_file() {

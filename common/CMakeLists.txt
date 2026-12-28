@@ -36,6 +36,13 @@ if(NOT VELA_BUILD_UPDATER)
     target_compile_definitions(vela-settings-catalog PRIVATE VELA_UPDATES_MANAGED_BY_SYSTEM)
 endif()
 
+# Files and the desktop share item creation, Recycle Bin selection and removal.
+add_library(vela-removal STATIC src/permanentremoval.cpp src/permanentremoval.h src/newitem.cpp src/newitem.h)
+set_target_properties(vela-removal PROPERTIES AUTOMOC ON)
+target_include_directories(vela-removal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(vela-removal PRIVATE -Wall -Wextra)
+target_link_libraries(vela-removal PUBLIC Qt6::Core)
+
 # Explicit Qt Quick text policy, independent from the Vela.Controls module.
 add_library(vela-rendering STATIC src/renderingpolicy.cpp)
 target_include_directories(vela-rendering PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -188,6 +195,7 @@ set(CONTROLS_QML_FILES
     controls/Chevron.qml
     controls/FocusRing.qml
     controls/Button.qml
+    controls/AnswerButton.qml
     controls/Switch.qml
     controls/Slider.qml
     controls/TextBox.qml
