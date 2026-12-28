@@ -141,21 +141,9 @@ pkg_check_modules(SHELL_WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
 vela_add_model(vela-clipboard clipboard Qt6::Quick PRIVATE Qt6::DBus PkgConfig::SHELL_WAYLAND_CLIENT)
 set(SHELL_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/protocols)
-file(MAKE_DIRECTORY ${SHELL_GENERATED_DIR})
-foreach(name
-        ext-data-control/ext-data-control-v1)
-    get_filename_component(base ${name} NAME)
-    set(xml ${SHELL_WAYLAND_PROTOCOLS_DIR}/staging/${name}.xml)
-    set(header ${SHELL_GENERATED_DIR}/${base}-client-protocol.h)
-    set(code ${SHELL_GENERATED_DIR}/${base}-protocol.c)
-    add_custom_command(
-        OUTPUT ${header} ${code}
-        COMMAND ${WAYLAND_SCANNER} client-header ${xml} ${header}
-        COMMAND ${WAYLAND_SCANNER} private-code ${xml} ${code}
-        DEPENDS ${xml}
-        COMMENT "Generating the ${base} client")
-    target_sources(vela-clipboard PRIVATE ${header} ${code})
-endforeach()
+vela_client_sources(SHELL_CLIPBOARD_SOURCES ${WAYLAND_SCANNER} ${SHELL_GENERATED_DIR}
+    ${SHELL_WAYLAND_PROTOCOLS_DIR}/staging/ext-data-control/ext-data-control-v1.xml)
+target_sources(vela-clipboard PRIVATE ${SHELL_CLIPBOARD_SOURCES})
 target_include_directories(vela-clipboard PRIVATE ${SHELL_GENERATED_DIR})
 
 set(VELA_QML_FILES

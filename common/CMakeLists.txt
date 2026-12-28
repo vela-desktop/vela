@@ -146,25 +146,12 @@ target_include_directories(vela-theme-tokens INTERFACE ${THEME_TOKENS_DIR} ${CMA
 
 # The blur (ext-background-effect-v1), as in the shell.
 set(CONTROLS_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/protocols)
-file(MAKE_DIRECTORY ${CONTROLS_GENERATED_DIR})
-set(xml ${CONTROLS_WAYLAND_PROTOCOLS_DIR}/staging/ext-background-effect/ext-background-effect-v1.xml)
-add_custom_command(
-    OUTPUT ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
-           ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c
-    COMMAND ${WAYLAND_SCANNER} client-header ${xml} ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
-    COMMAND ${WAYLAND_SCANNER} private-code ${xml} ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c
-    DEPENDS ${xml}
-    COMMENT "Generating the ext-background-effect-v1 client")
-
-set(discovery_xml ${PROJECT_SOURCE_DIR}/protocols/vela-surface-discovery-v1.xml)
-set(discovery_protocol ${CONTROLS_GENERATED_DIR}/vela-surface-discovery-v1)
-add_custom_command(
-    OUTPUT ${discovery_protocol}-client-protocol.h ${discovery_protocol}-protocol.c
-    COMMAND ${WAYLAND_SCANNER} client-header ${discovery_xml} ${discovery_protocol}-client-protocol.h
-    COMMAND ${WAYLAND_SCANNER} private-code ${discovery_xml} ${discovery_protocol}-protocol.c
-    DEPENDS ${discovery_xml})
+vela_client_sources(BACKGROUND_EFFECT_SOURCES ${WAYLAND_SCANNER} ${CONTROLS_GENERATED_DIR}
+    ${CONTROLS_WAYLAND_PROTOCOLS_DIR}/staging/ext-background-effect/ext-background-effect-v1.xml)
+vela_client_sources(DISCOVERY_SOURCES ${WAYLAND_SCANNER} ${CONTROLS_GENERATED_DIR}
+    ${PROJECT_SOURCE_DIR}/protocols/vela-surface-discovery-v1.xml)
 add_library(vela-surface-discovery STATIC src/surfacewatch.cpp src/surfacewatch.h
-    ${discovery_protocol}-client-protocol.h ${discovery_protocol}-protocol.c)
+    ${DISCOVERY_SOURCES})
 target_compile_options(vela-surface-discovery PRIVATE -Wall -Wextra)
 target_include_directories(vela-surface-discovery PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR})
 target_link_libraries(vela-surface-discovery PUBLIC Qt6::Gui PRIVATE PkgConfig::CONTROLS_WAYLAND_CLIENT)
@@ -242,8 +229,7 @@ qt_add_qml_module(vela-controls
         src/windowrecovery.cpp
         src/windowrecovery.h
         src/waylandpresence.h
-        ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
-        ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c)
+        ${BACKGROUND_EFFECT_SOURCES})
 
 target_include_directories(vela-controls PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR} ${PROJECT_SOURCE_DIR}/compositor/src)
 target_compile_options(vela-controls PRIVATE -Wall -Wextra)

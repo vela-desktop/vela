@@ -15,19 +15,11 @@ pkg_get_variable(TOOLS_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
 
 set(TOOLS_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/protocols)
-file(MAKE_DIRECTORY ${TOOLS_GENERATED_DIR})
 
 # A protocol's header and client code, in a static library.
-function(vela_client_protocol target xml name)
-    set(header ${TOOLS_GENERATED_DIR}/${name}-client-protocol.h)
-    set(code ${TOOLS_GENERATED_DIR}/${name}-protocol.c)
-    add_custom_command(
-        OUTPUT ${header} ${code}
-        COMMAND ${WAYLAND_SCANNER} client-header ${xml} ${header}
-        COMMAND ${WAYLAND_SCANNER} private-code ${xml} ${code}
-        DEPENDS ${xml}
-        COMMENT "Generating the ${name} client")
-    add_library(${target} STATIC ${code} ${header})
+function(vela_client_protocol target xml)
+    vela_client_sources(protocol_sources ${WAYLAND_SCANNER} ${TOOLS_GENERATED_DIR} "${xml}")
+    add_library(${target} STATIC ${protocol_sources})
     target_include_directories(${target} PUBLIC ${TOOLS_GENERATED_DIR})
     target_link_libraries(${target} PUBLIC PkgConfig::TOOLS_WAYLAND_CLIENT)
 endfunction()
@@ -51,24 +43,20 @@ target_compile_options(vela-capture-probe PRIVATE -Wall -Wextra -Wno-unused-para
 
 # Shares the screen like the portal, wf-recorder and grim
 # (tests/functional/test_screen_sharing.py).
-vela_client_protocol(proto-screencopy ${PROTOCOLS}/wlr-screencopy-unstable-v1.xml wlr-screencopy-unstable-v1)
+vela_client_protocol(proto-screencopy ${PROTOCOLS}/wlr-screencopy-unstable-v1.xml)
 add_executable(vela-share vela-share.c)
 target_link_libraries(vela-share PRIVATE vela-capture proto-screencopy proto-xdg-shell)
 target_compile_options(vela-share PRIVATE -Wall -Wextra -Wno-unused-parameter)
 
-vela_client_protocol(proto-foreign-toplevel ${PROTOCOLS}/wlr-foreign-toplevel-management-unstable-v1.xml
-    wlr-foreign-toplevel-management-unstable-v1)
-vela_client_protocol(proto-virtual-pointer ${PROTOCOLS}/wlr-virtual-pointer-unstable-v1.xml
-    wlr-virtual-pointer-unstable-v1)
-vela_client_protocol(proto-virtual-keyboard ${PROTOCOLS}/virtual-keyboard-unstable-v1.xml
-    virtual-keyboard-unstable-v1)
+vela_client_protocol(proto-foreign-toplevel ${PROTOCOLS}/wlr-foreign-toplevel-management-unstable-v1.xml)
+vela_client_protocol(proto-virtual-pointer ${PROTOCOLS}/wlr-virtual-pointer-unstable-v1.xml)
+vela_client_protocol(proto-virtual-keyboard ${PROTOCOLS}/virtual-keyboard-unstable-v1.xml)
 vela_client_protocol(proto-xdg-output
-    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml
-    xdg-output-unstable-v1)
+    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml)
 
-vela_client_protocol(proto-xdg-shell ${TOOLS_WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml xdg-shell)
+vela_client_protocol(proto-xdg-shell ${TOOLS_WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml)
 vela_client_protocol(proto-presentation-time
-    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/stable/presentation-time/presentation-time.xml presentation-time)
+    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/stable/presentation-time/presentation-time.xml)
 add_executable(vela-bench-probe vela-bench-probe.c)
 target_link_libraries(vela-bench-probe PRIVATE proto-xdg-shell proto-presentation-time)
 target_compile_options(vela-bench-probe PRIVATE -Wall -Wextra -Wno-unused-parameter)
@@ -222,12 +210,11 @@ endif()
 add_test(NAME benchmark-probe-cli COMMAND ${Python3_EXECUTABLE}
     ${PROJECT_SOURCE_DIR}/benchmarks/tests/probe_cli.py $<TARGET_FILE:vela-bench-probe>)
 set_tests_properties(benchmark-probe-cli PROPERTIES TIMEOUT 15)
-vela_client_protocol(proto-viewporter ${TOOLS_WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml viewporter)
+vela_client_protocol(proto-viewporter ${TOOLS_WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml)
 vela_client_protocol(proto-fractional-scale
-    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/staging/fractional-scale/fractional-scale-v1.xml fractional-scale-v1)
+    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/staging/fractional-scale/fractional-scale-v1.xml)
 vela_client_protocol(proto-xdg-decoration
-    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
-    xdg-decoration-unstable-v1)
+    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml)
 
 add_executable(vela-windows vela-windows.c)
 target_link_libraries(vela-windows PRIVATE proto-foreign-toplevel)
@@ -237,7 +224,7 @@ target_link_libraries(vela-input PRIVATE
     proto-virtual-pointer proto-virtual-keyboard proto-xdg-output PkgConfig::TOOLS_XKBCOMMON)
 
 vela_client_protocol(proto-session-lock
-    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/staging/ext-session-lock/ext-session-lock-v1.xml ext-session-lock-v1)
+    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/staging/ext-session-lock/ext-session-lock-v1.xml)
 
 # Test lock program: locks and unlocks by itself, without a password.
 add_executable(vela-testlock vela-testlock.c)
@@ -245,23 +232,21 @@ target_link_libraries(vela-testlock PRIVATE proto-session-lock)
 
 # Sharpness test client (scripts/test-sharpness.sh).
 vela_client_protocol(proto-pointer-constraints
-    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml
-    pointer-constraints-unstable-v1)
+    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml)
 add_executable(vela-pattern vela-pattern.c)
 target_link_libraries(vela-pattern PRIVATE proto-xdg-shell proto-viewporter proto-fractional-scale
     proto-xdg-decoration proto-pointer-constraints proto-background-effect)
 
 # Fake shell pieces (wallpaper, blurred taskbar) for tests without the Qt
 # shell.
-vela_client_protocol(proto-layer-shell ${PROTOCOLS}/wlr-layer-shell-unstable-v1.xml wlr-layer-shell-unstable-v1)
+vela_client_protocol(proto-layer-shell ${PROTOCOLS}/wlr-layer-shell-unstable-v1.xml)
 vela_client_protocol(proto-background-effect
-    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/staging/ext-background-effect/ext-background-effect-v1.xml ext-background-effect-v1)
+    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/staging/ext-background-effect/ext-background-effect-v1.xml)
 add_executable(vela-panel vela-panel.c)
 target_link_libraries(vela-panel PRIVATE proto-layer-shell proto-background-effect proto-xdg-shell)
 
 # Output configuration like Settings > Display, without wlr-randr.
-vela_client_protocol(proto-output-management ${PROTOCOLS}/wlr-output-management-unstable-v1.xml
-    wlr-output-management-unstable-v1)
+vela_client_protocol(proto-output-management ${PROTOCOLS}/wlr-output-management-unstable-v1.xml)
 add_executable(vela-randr vela-randr.c)
 target_link_libraries(vela-randr PRIVATE proto-output-management vela-alloc)
 
@@ -297,9 +282,9 @@ pkg_check_modules(TOOLS_GBM REQUIRED IMPORTED_TARGET gbm)
 pkg_check_modules(TOOLS_DRM REQUIRED IMPORTED_TARGET libdrm)
 find_program(TOOLS_GLSLC NAMES glslc REQUIRED)
 vela_client_protocol(proto-linux-dmabuf
-    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/stable/linux-dmabuf/linux-dmabuf-v1.xml linux-dmabuf-v1)
+    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/stable/linux-dmabuf/linux-dmabuf-v1.xml)
 vela_client_protocol(proto-linux-drm-syncobj
-    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml linux-drm-syncobj-v1)
+    ${TOOLS_WAYLAND_PROTOCOLS_DIR}/staging/linux-drm-syncobj/linux-drm-syncobj-v1.xml)
 set(TOOLS_SHADER ${CMAKE_CURRENT_BINARY_DIR}/shaders/slow.comp.spv.inc)
 add_custom_command(
     OUTPUT ${TOOLS_SHADER}

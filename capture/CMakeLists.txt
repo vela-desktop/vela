@@ -9,24 +9,10 @@ pkg_get_variable(CAPTURE_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(CAPTURE_WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
 
 set(CAPTURE_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/protocols")
-file(MAKE_DIRECTORY "${CAPTURE_GENERATED_DIR}")
-set(CAPTURE_GENERATED_FILES)
-foreach(name
-        ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1
-        ext-image-capture-source/ext-image-capture-source-v1
-        ext-image-copy-capture/ext-image-copy-capture-v1)
-    get_filename_component(base "${name}" NAME)
-    set(xml "${CAPTURE_PROTOCOLS_DIR}/staging/${name}.xml")
-    set(header "${CAPTURE_GENERATED_DIR}/${base}-client-protocol.h")
-    set(code "${CAPTURE_GENERATED_DIR}/${base}-protocol.c")
-    add_custom_command(
-        OUTPUT "${header}" "${code}"
-        COMMAND "${CAPTURE_WAYLAND_SCANNER}" client-header "${xml}" "${header}"
-        COMMAND "${CAPTURE_WAYLAND_SCANNER}" private-code "${xml}" "${code}"
-        DEPENDS "${xml}"
-        COMMENT "Generating shared ${base} Wayland client protocol")
-    list(APPEND CAPTURE_GENERATED_FILES "${header}" "${code}")
-endforeach()
+vela_client_sources(CAPTURE_GENERATED_FILES ${CAPTURE_WAYLAND_SCANNER} ${CAPTURE_GENERATED_DIR}
+    ${CAPTURE_PROTOCOLS_DIR}/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml
+    ${CAPTURE_PROTOCOLS_DIR}/staging/ext-image-capture-source/ext-image-capture-source-v1.xml
+    ${CAPTURE_PROTOCOLS_DIR}/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml)
 
 add_library(vela-capture STATIC src/capture.c ${CAPTURE_GENERATED_FILES})
 target_include_directories(vela-capture PUBLIC

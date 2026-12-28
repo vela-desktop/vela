@@ -16,32 +16,17 @@ pkg_check_modules(XKBREGISTRY REQUIRED IMPORTED_TARGET xkbregistry)
 pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
 find_program(DISPLAYS_WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
 set(DISPLAYS_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/protocols)
-file(MAKE_DIRECTORY ${DISPLAYS_GENERATED_DIR})
-set(DISPLAYS_PROTOCOL_SOURCES)
-foreach(name wlr-output-management-unstable-v1 vela-output-preview-v1)
-    set(xml ${PROJECT_SOURCE_DIR}/protocols/${name}.xml)
-    set(header ${DISPLAYS_GENERATED_DIR}/${name}-client-protocol.h)
-    set(code ${DISPLAYS_GENERATED_DIR}/${name}-protocol.c)
-    add_custom_command(OUTPUT ${header} ${code}
-        COMMAND ${DISPLAYS_WAYLAND_SCANNER} client-header ${xml} ${header}
-        COMMAND ${DISPLAYS_WAYLAND_SCANNER} private-code ${xml} ${code}
-        DEPENDS ${xml})
-    list(APPEND DISPLAYS_PROTOCOL_SOURCES ${header} ${code})
-endforeach()
+vela_client_sources(DISPLAYS_PROTOCOL_SOURCES ${DISPLAYS_WAYLAND_SCANNER} ${DISPLAYS_GENERATED_DIR}
+    ${PROJECT_SOURCE_DIR}/protocols/wlr-output-management-unstable-v1.xml
+    ${PROJECT_SOURCE_DIR}/protocols/vela-output-preview-v1.xml)
 # Recording a custom shortcut: the compositor's shortcuts stay off for
 # Settings' window meanwhile (docs/keyboard.md §9.1).
 pkg_get_variable(SETTINGS_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
-set(SETTINGS_INHIBIT_XML
+vela_client_sources(SETTINGS_INHIBIT_SOURCES ${DISPLAYS_WAYLAND_SCANNER} ${DISPLAYS_GENERATED_DIR}
     ${SETTINGS_WAYLAND_PROTOCOLS_DIR}/unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml)
-set(SETTINGS_INHIBIT_HEADER ${DISPLAYS_GENERATED_DIR}/keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h)
-set(SETTINGS_INHIBIT_CODE ${DISPLAYS_GENERATED_DIR}/keyboard-shortcuts-inhibit-unstable-v1-protocol.c)
-add_custom_command(OUTPUT ${SETTINGS_INHIBIT_HEADER} ${SETTINGS_INHIBIT_CODE}
-    COMMAND ${DISPLAYS_WAYLAND_SCANNER} client-header ${SETTINGS_INHIBIT_XML} ${SETTINGS_INHIBIT_HEADER}
-    COMMAND ${DISPLAYS_WAYLAND_SCANNER} private-code ${SETTINGS_INHIBIT_XML} ${SETTINGS_INHIBIT_CODE}
-    DEPENDS ${SETTINGS_INHIBIT_XML})
 # One target compiles it, for Settings and its test: two targets with the
 # same custom command could run it at once.
-add_library(vela-settings-inhibit STATIC ${SETTINGS_INHIBIT_HEADER} ${SETTINGS_INHIBIT_CODE})
+add_library(vela-settings-inhibit STATIC ${SETTINGS_INHIBIT_SOURCES})
 target_include_directories(vela-settings-inhibit PUBLIC ${DISPLAYS_GENERATED_DIR})
 target_link_libraries(vela-settings-inhibit PUBLIC PkgConfig::DISPLAYS_WAYLAND)
 add_library(vela-displays STATIC src/displays.cpp src/displays.h ${DISPLAYS_PROTOCOL_SOURCES})
