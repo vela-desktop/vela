@@ -115,6 +115,49 @@
     </message>
 </context>
 <context>
+    <name>DeletionReport</name>
+    <message>
+        <source>Deleted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Changed or could not be verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Partly deleted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted. Recycle Bin record kept in %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remaining items kept in %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not delete</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deletion results</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>Desktop</name>
     <message>
         <source> - Shortcut.</source>
@@ -314,12 +357,28 @@
         <translation>Der Zielordner befindet sich im Quellordner.</translation>
     </message>
     <message>
+        <source>“%1” changed. Select it again to transfer it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Kept an unverified copy at %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Couldn&apos;t copy special file %1</source>
         <translation>Die Spezialdatei %1 konnte nicht kopiert werden</translation>
     </message>
     <message>
         <source>Canceled</source>
         <translation>Abgebrochen</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t verify the move from %1 to %2. Check both locations.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check the recovery folder at %1.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>“%1” is a program, but it can&apos;t be run. In Properties, turn on “Allow executing as a program”.</source>
@@ -354,6 +413,14 @@
         <translation>!Ein Name darf das Zeichen / nicht enthalten</translation>
     </message>
     <message>
+        <source>“%1” changed. Select it again to rename it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The item changed during the rename. Check both “%1” and “%2”.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>!This folder already contains an item named &quot;%1&quot;.</source>
         <translation>!Dieser Ordner enthält bereits ein Element mit dem Namen „%1“.</translation>
     </message>
@@ -386,24 +453,20 @@
         <translation>%1 Elemente konnten nicht in den Papierkorb verschoben werden.</translation>
     </message>
     <message>
+        <source>Deletion cancelled. Deleted %1 of %2.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted %1 of %2. Check the results.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Deleting %1</source>
         <translation>%1 wird gelöscht</translation>
     </message>
     <message>
         <source>Deleted %1</source>
         <translation>%1 gelöscht</translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t delete &quot;%1&quot;.</source>
-        <translation>„%1“ konnte nicht gelöscht werden.</translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t delete %1 items.</source>
-        <translation>%1 Elemente konnten nicht gelöscht werden.</translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t empty the Recycle Bin (%1 items could not be deleted).</source>
-        <translation>Der Papierkorb konnte nicht geleert werden (%1 Elemente konnten nicht gelöscht werden).</translation>
     </message>
     <message>
         <source>Couldn&apos;t restore &quot;%1&quot;.</source>
@@ -627,6 +690,22 @@
         <translation>Neuer Tab (Strg+T)</translation>
     </message>
     <message>
+        <source>An earlier deletion was interrupted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Review the remaining items before moving or deleting them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
@@ -797,6 +876,10 @@
 </context>
 <context>
     <name>ProgressPanel</name>
+    <message>
+        <source>Deletion results</source>
+        <translation type="unfinished"></translation>
+    </message>
     <message>
         <source>Dismiss</source>
         <translation>Entfernen</translation>

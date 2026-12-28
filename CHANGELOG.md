@@ -10,6 +10,50 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- File Explorer no longer crashes when you type a name with no matching
+  first letter before selecting a file.
+
+- File Explorer finishes loading a slow folder even when other apps keep
+  adding files. It groups changes into a follow-up refresh.
+
+- File Explorer keeps an unfinished name in the editor when more files
+  arrive and the list is rebuilt. F2 brings the Name column back into
+  view, and a delayed menu command cannot move the edit to another file.
+  A file that appears earlier in the list no longer shifts the editor or
+  adds a neighboring file to a new drag selection. The scroll bar reaches
+  the last row in large folders. A pasted file stays in view after a refresh.
+
+- Shift-click and Shift-arrow selection in File Explorer now follow the
+  original file when the folder is sorted or new files appear. An active
+  selection rectangle stops when the rows move. Going up a folder
+  reveals the child at its final position even when entries arrive in
+  batches. A late folder listing no longer replaces a newer choice.
+
+- When moving files, File Explorer preserves a new save that arrives
+  while it removes the copied source. Properties reports permission
+  errors and stays open so you can correct a name or retry.
+
+- File Explorer checks the source again after you confirm a replacement,
+  including when you merge folders. Properties also checks which file
+  you opened before renaming it or changing its permissions.
+
+- Compressing files on the desktop now opens a Files progress window.
+  Canceling leaves an unrelated save alone. Undo uses the completed
+  archive's actual name. A restore that keeps its Recycle Bin record
+  tells you where the file went.
+
+- File Explorer checks the selected items again before permanently deleting
+  them. It reports each outcome and offers to review files left behind by
+  interrupted deletions. Emptying the Recycle Bin from Files or the desktop
+  leaves later arrivals alone.
+
+- Deleting a file inside a folder in the Recycle Bin now preserves the
+  restore information of a separate item with the same name.
+
+- Properties saves Read-only and Execute together. If another app edits
+  the file while permissions change, even through a symbolic link, you
+  can review the current permissions before trying again.
+
 - Touchscreens now work in Wayland and X11 apps. You can drag windows by
   their title bars, press and hold for a menu, and scroll with two fingers
   in apps that expect a mouse. A pen works as a pointer, including its
@@ -55,6 +99,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
   Vela waits for the dialog to come back, what you type is discarded. If it
   doesn't come back within about two seconds of having a monitor for it, the
   windows get the keyboard again.
+
+- Quickly hiding and reopening a dialog while its last frame is still
+  rendering no longer disconnects the app or closes the desktop session
+  when Vela is waiting for that frame.
+
 - Vela can be compiled on x86-64 CPUs older than x86-64-v3. They are still not
   supported, Vela may not run at full performance on them, and the packages do
   not change. `vela-update` warns, asks whether to continue and builds for the

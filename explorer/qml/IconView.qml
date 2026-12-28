@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
@@ -9,6 +11,7 @@ import Vela.Controls
 Item {
     id: view
     property var tab
+    property var operations: null
     property var model: tab.model
     property string mode: "large" // large, medium, small
 
@@ -29,7 +32,21 @@ Item {
         if (key === Qt.Key_PageDown) return Math.min(n - 1, c + columns * rows)
         return c
     }
-    function ensureVisible(row) { grid.positionViewAtIndex(row, GridView.Contain) }
+    property Item renameTarget
+    readonly property alias viewport: grid
+    function renameRect() {
+        const item = renameTarget
+        if (!item) return Qt.rect(0, 0, 0, 0)
+        const compact = mode === "small"
+        return Qt.rect(item.x - grid.contentX + (compact ? 30 : 4),
+                       item.y - grid.contentY + (compact ? 2 : iconSize + 10),
+                       item.width - (compact ? 34 : 8), 0)
+    }
+    function ensureVisible(row) {
+        if (row < 0) return
+        position.pending = false
+        grid.positionViewAtIndex(row, GridView.Contain)
+    }
 
     GridView {
         id: grid
@@ -53,55 +70,21 @@ Item {
         currentIndex: view.model.currentIndex
         highlightFollowsCurrentItem: false
 
-        // Keep vertical scroll steady across bulk batch merges in the same folder/search.
-        property real savedContentY: 0
-        property string savedPath: ""
-        property string savedSearch: ""
-        Connections {
-            target: view.model
-            function onModelAboutToBeReset() {
-                grid.savedContentY = grid.contentY
-                grid.savedPath = view.model.path
-                grid.savedSearch = view.model.search
-            }
-            function onModelReset() {
-                if (view.model.path === grid.savedPath && view.model.search === grid.savedSearch) {
-                    const target = grid.savedContentY
-                    Qt.callLater(() => {
-                        if (!view.model || view.model.path !== grid.savedPath || view.model.search !== grid.savedSearch) return
-                        grid.forceLayout()
-                        const rows = Math.ceil(view.model.count / Math.max(1, view.columns))
-                        const max = Math.max(0, rows * view.cellHeight - grid.height + grid.bottomMargin)
-                        grid.contentY = Math.max(0, Math.min(max, target))
-                    })
-                }
-            }
-        }
+        ViewPosition { id: position; fileView: view }
 
-        MouseArea {
-            id: background
-            parent: grid
-            anchors.fill: parent
-            z: -1
+        SelectionBand {
+            scroll: touchScroll
+            viewport: grid
+            folder: view.model
+            tab: view.tab
+            scroller: scrollBar
+            scrollStep: 24
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            property point start
-            property bool banding: false
-            property real lastX: 0
-            property real lastY: 0
-            property var base: []
-            function updateBand(mx, my) {
-                const y = my + grid.contentY
-                band.x = Math.min(start.x, mx)
-                band.y = Math.min(start.y, y) - grid.contentY
-                band.width = Math.abs(mx - start.x)
-                band.height = Math.abs(y - start.y)
-                // The cells the rubber band touches.
-                const x0 = Math.min(start.x, mx) - grid.leftMargin
-                const x1 = Math.max(start.x, mx) - grid.leftMargin
-                const r0 = Math.max(0, Math.floor(Math.min(start.y, y) / view.cellHeight))
-                const r1 = Math.floor(Math.max(start.y, y) / view.cellHeight)
-                const c0 = Math.max(0, Math.floor(x0 / view.cellWidth))
-                const c1 = Math.min(view.columns - 1, Math.floor(x1 / view.cellWidth))
+            rowsIn: (left, top, right, bottom) => {
+                const r0 = Math.max(0, Math.floor(top / view.cellHeight))
+                const r1 = Math.floor(bottom / view.cellHeight)
+                const c0 = Math.max(0, Math.floor((left - grid.leftMargin) / view.cellWidth))
+                const c1 = Math.min(view.columns - 1, Math.floor((right - grid.leftMargin) / view.cellWidth))
                 const rows = []
                 for (let r = r0; r <= r1; ++r) {
                     for (let c = c0; c <= c1; ++c) {
@@ -109,62 +92,7 @@ Item {
                         if (i < view.model.count) rows.push(i)
                     }
                 }
-                for (const extra of base) if (rows.indexOf(extra) < 0 && extra >= 0) rows.push(extra)
-                view.model.selectRows(rows, false)
-            }
-            Timer {
-                interval: 30
-                repeat: true
-                running: background.banding
-                onTriggered: {
-                    const edge = 28
-                    const before = grid.contentY
-                    if (background.lastY < edge) {
-                        scrollBar.scrollBy(-24)
-                    } else if (background.lastY > grid.height - edge) {
-                        scrollBar.scrollBy(24)
-                    }
-                    if (grid.contentY !== before)
-                        background.updateBand(background.lastX, background.lastY)
-                }
-            }
-            onPressed: mouse => {
-                if (touchScroll.touch.touching)
-                    return
-                view.tab.focusView()
-                start = Qt.point(mouse.x, mouse.y + grid.contentY)
-                lastX = mouse.x
-                lastY = mouse.y
-                banding = false
-                base = (mouse.modifiers & Qt.ControlModifier) ? view.model.selectedRows() : []
-                if (mouse.button === Qt.LeftButton && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
-                    view.model.clearSelection()
-                }
-            }
-            onPositionChanged: mouse => {
-                if (touchScroll.touch.touching || !(mouse.buttons & Qt.LeftButton)) return
-                lastX = mouse.x
-                lastY = mouse.y
-                const y = mouse.y + grid.contentY
-                if (!banding && Math.abs(y - start.y) + Math.abs(mouse.x - start.x) < 6) return
-                banding = true
-                updateBand(mouse.x, mouse.y)
-            }
-            onReleased: { banding = false; band.width = 0 }
-            onCanceled: { banding = false; band.width = 0 }
-            onClicked: mouse => {
-                touchScroll.touch.previousTap = null
-                if (touchScroll.touch.touching) {
-                    if (touchScroll.stopping || touchScroll.touch.moved)
-                        return
-                    view.tab.focusView()
-                    if (!touchScroll.touch.held())
-                        view.model.clearSelection()
-                }
-                if (mouse.button === Qt.RightButton || touchScroll.touch.held()) {
-                    const p = mapToItem(null, mouse.x, mouse.y)
-                    view.tab.backgroundMenu(p.x, p.y)
-                }
+                return rows
             }
         }
 
@@ -185,17 +113,34 @@ Item {
             height: view.cellHeight
             Accessible.role: Accessible.ListItem
             Accessible.name: cell.name
+            readonly property bool editing: view.tab.renamingPath === cell.path
+            onEditingChanged: {
+                if (editing) view.renameTarget = cell
+                else if (view.renameTarget === cell) view.renameTarget = null
+            }
             readonly property bool small: view.mode === "small"
-            // A recycled cell takes its new file's state at once.
-            GridView.onPooled: fill.animated = false
-            GridView.onReused: fill.animated = true
+            // Some GridViews (including Qt 6.7 and 6.8) reassign an index
+            // on a jump beyond the cache without emitting pooled or reused.
+            // Suppress the old cell's fade until the new roles have arrived.
+            property bool pooled: false
+            GridView.onPooled: { pooled = true; fill.animated = false }
+            GridView.onReused: { pooled = false; fill.animated = true }
+            function resumeFade() { if (!pooled) fill.animated = true }
+            onIndexChanged: {
+                if (fill?.animated) {
+                    fill.animated = false
+                    Qt.callLater(resumeFade)
+                }
+            }
 
             Fill {
                 id: fill
+                animated: false
+                Component.onCompleted: animated = true
                 objectName: "cellFill"
                 anchors { fill: parent; margins: 2 }
                 radius: Theme.radius
-                color: cellDrop.containsDrag ? Theme.selectionHover
+                color: cellDrop.receiving ? Theme.selectionHover
                     : cell.selected ? (cellMouse.containsMouse ? Theme.selectionHover : Theme.selection)
                     : cellMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
                 border.width: view.model.currentIndex === cell.index && view.tab.viewFocused ? 1 : 0
@@ -215,11 +160,12 @@ Item {
                 link: cell.isLink
             }
             Text {
-                visible: view.tab.renamingPath !== cell.path
+                visible: !cell.editing
                 x: cell.small ? 34 : 6
                 y: cell.small ? (parent.height - height) / 2 : icon.y + icon.height + 6
                 width: cell.small ? parent.width - 40 : parent.width - 12
                 text: cell.name
+                textFormat: Text.PlainText
                 color: Theme.text
                 opacity: cell.isCut ? 0.6 : 1
                 font.pixelSize: cell.small ? Theme.fontBody : Theme.fontCaption + 1
@@ -228,23 +174,6 @@ Item {
                 maximumLineCount: cell.small ? 1 : 2
                 elide: cell.small ? Text.ElideRight : Text.ElideMiddle
             }
-            Loader {
-                active: view.tab.renamingPath === cell.path
-                x: cell.small ? 30 : 4
-                y: cell.small ? 2 : icon.y + icon.height + 2
-                width: cell.small ? parent.width - 34 : parent.width - 8
-                z: 2
-                sourceComponent: RenameField {
-                    path: cell.path
-                    name: cell.name
-                    initialText: view.tab.retryRenamePath === cell.path ? view.tab.retryRenameText : ""
-                    isDir: cell.isDir
-                    centered: !cell.small
-                    onDone: newName => view.tab.finishRename(cell.path, newName)
-                    onCancelled: view.tab.cancelRename()
-                }
-            }
-
             FileItemArea {
                 id: cellMouse
                 anchors { fill: parent; margins: 2 }
@@ -253,30 +182,21 @@ Item {
                 scroll: touchScroll
                 dragIconSize: 48
             }
-            DropArea {
+            FileDropArea {
                 id: cellDrop
                 anchors.fill: parent
-                enabled: cell.isDir
-                onEntered: drag => {
-                    if (!drag.hasUrls || drag.urls.map(u => u.toString()).indexOf(cell.url) >= 0) drag.accepted = false
+                enabled: !!view.operations && cell.isDir
+                onFilesEntered: drag => {
+                    if (drag.urls.map(u => u.toString()).indexOf(cell.url) >= 0) drag.accepted = false
                 }
-                onDropped: drop => {
+                onFilesDropped: drop => {
                     const urls = drop.urls.map(u => u.toString())
                     if (urls.indexOf(cell.url) >= 0) return
-                    const act = Ops.dropActionFromModifiers()
-                    Ops.drop(urls, cell.path, act)
+                    const act = view.operations.dropActionFromModifiers()
+                    view.operations.drop(urls, cell.path, act)
                     drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                 }
             }
-        }
-
-        Rectangle {
-            id: band
-            width: 0
-            visible: width > 0
-            color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.18)
-            border.width: 1
-            border.color: Theme.accent
         }
 
         Text {
@@ -291,7 +211,7 @@ Item {
 
     TouchScroll {
         id: touchScroll
-        view: grid
+        viewport: grid
         enabled: !view.tab.quickPeekVisible
         bars: [scrollBar]
     }
@@ -308,13 +228,14 @@ Item {
         onWheel: event => view.tab.zoom(event.angleDelta.y > 0 ? 1 : -1)
     }
 
-    DropArea {
+    FileDropArea {
+        enabled: !!view.operations
         anchors.fill: grid
         z: -2
-        onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
-        onDropped: drop => {
-            const act = Ops.dropActionFromModifiers()
-            Ops.drop(drop.urls.map(u => u.toString()), view.tab.location, act)
+        onFilesEntered: drag => { if (!view.tab.writable) drag.accepted = false }
+        onFilesDropped: drop => {
+            const act = view.operations.dropActionFromModifiers()
+            view.tab.dropHere(drop.urls.map(u => u.toString()), act)
             drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
         }
     }

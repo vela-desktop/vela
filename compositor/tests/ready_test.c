@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Real Wayland surfaces and synchronized subsurfaces on vela_ready: verifies
+// Check cached locks on real Wayland surfaces and verify
 // that walking committed subsurfaces (present in both current and pending
 // lists) stays linear in the number of subsurfaces rather than exponential.
 #undef NDEBUG
@@ -106,7 +106,39 @@ static void connect_client(struct server_fixture *server, struct client_fixture 
     assert(client->compositor && client->subcompositor);
 }
 
-static void test_nested_subsurfaces_linear(void)
+static void test_cached_locks(struct server_fixture *server, struct client_fixture *client)
+{
+    struct wl_surface *window = wl_compositor_create_surface(client->compositor);
+    pump(server, client);
+    uint32_t id = wl_proxy_get_id((struct wl_proxy *)window);
+    struct wlr_surface *surface = wlr_surface_from_resource(wl_client_get_object(client->server_side, id));
+    assert(vela_ready_can_drain(surface, 0));
+
+    // One lock per frame belongs to the readiness gate. An extra lock
+    // models wlroots waiting for the producer to submit a later point.
+    uint32_t first = wlr_surface_lock_pending(surface);
+    wl_surface_commit(window);
+    pump(server, client);
+    assert(vela_ready_can_drain(surface, 1));
+    uint32_t next = wlr_surface_lock_pending(surface);
+    assert(wlr_surface_lock_pending(surface) == next);
+    assert(!vela_ready_can_drain(surface, 1));
+    wl_surface_commit(window);
+    pump(server, client);
+    assert(!vela_ready_can_drain(surface, 2));
+    wlr_surface_unlock_cached(surface, next);
+    assert(vela_ready_can_drain(surface, 2));
+
+    // A later frame can be ready but queued behind the first one.
+    wlr_surface_unlock_cached(surface, next);
+    assert(vela_ready_can_drain(surface, 1));
+    wlr_surface_unlock_cached(surface, first);
+    assert(wl_list_empty(&surface->cached));
+    wl_surface_destroy(window);
+    pump(server, client);
+}
+
+static void test_surfaces(void)
 {
     assert(unsetenv("VELA_READY_WAIT") == 0);
     struct server_fixture server = { 0 };
@@ -121,6 +153,7 @@ static void test_nested_subsurfaces_linear(void)
 
     struct client_fixture client = { 0 };
     connect_client(&server, &client);
+    test_cached_locks(&server, &client);
 
     struct wl_surface *surfaces[CHAIN_DEPTH + 1] = { 0 };
     struct wl_subsurface *subs[CHAIN_DEPTH] = { 0 };
@@ -204,7 +237,7 @@ int main(void)
 {
     assert(signal(SIGALRM, on_alarm) != SIG_ERR);
     alarm(120); // room for Valgrind (VELA_TEST_TIMEOUT_SCALE)
-    test_nested_subsurfaces_linear();
+    test_surfaces();
     test_disabled_env();
     puts("ready passed");
     return 0;

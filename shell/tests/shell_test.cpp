@@ -80,8 +80,11 @@ public slots:
         qmlRegisterSingletonType(QUrl::fromLocalFile(QStringLiteral(QUICK_TEST_SOURCE_DIR "/../qml/Styles.qml")),
             "Vela.Shell.Test", 1, 0, "Styles");
         engine->addImageProvider(QStringLiteral("clipboard"), new FakeClipboardImages);
+        engine->addImageProvider(QStringLiteral("fileicon"), new FakeClipboardImages);
         for (const auto& [name, file] : {
                  std::pair { "Shell", "FakeShell.qml" },
+                 std::pair { "Desktop", "FakeDesktop.qml" },
+                 std::pair { "Properties", "FakeProperties.qml" },
                  std::pair { "BluetoothPrompts", "FakeBluetoothPrompts.qml" },
                  std::pair { "Sound", "FakeSound.qml" },
                  std::pair { "Brightness", "FakeBrightness.qml" },

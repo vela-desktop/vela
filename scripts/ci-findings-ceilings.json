@@ -3,18 +3,17 @@
     "clazy": {
       "detaching-temporary": 141,
       "non-pod-global-static": 86,
-      "range-loop-detach": 135
+      "range-loop-detach": 131
     },
     "qmllint": {
       "Quick.property-changes-parsed": 22,
       "comma": 1,
       "confusing-expression-statement": 32,
-      "id-shadows-member": 10,
+      "id-shadows-member": 6,
       "import": 14,
-      "incompatible-type": 1,
-      "missing-property": 246,
+      "missing-property": 235,
       "property-override": 1,
-      "unqualified": 1741,
+      "unqualified": 1671,
       "unresolved-type": 1
     }
   }

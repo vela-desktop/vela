@@ -14,6 +14,7 @@ Flickable {
     property string current // the open location, to highlight it
     signal navigate(string location)
     signal openInNewTab(string location)
+    signal emptyTrashRequested()
     signal openVolume(string volume) // an unmounted drive: mounted and opened
     signal openVolumeInNewTab(string volume)
     signal contextMenu(var entries, real x, real y)
@@ -42,7 +43,7 @@ Flickable {
         width: column.width
         height: 32
         radius: expressive ? height / 2 : Theme.radius
-        color: drop.containsDrag ? Theme.selectionHover : selected ? Theme.selection : mouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
+        color: drop.receiving ? Theme.selectionHover : selected ? Theme.selection : mouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
         Accessible.role: Accessible.ListItem
         Accessible.name: entry.label
 
@@ -101,12 +102,11 @@ Flickable {
                 }
             }
         }
-        DropArea {
+        FileDropArea {
             id: drop
             anchors.fill: parent
             enabled: entry.droppable
-            onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
-            onDropped: drop => {
+            onFilesDropped: drop => {
                 const act = Ops.dropActionFromModifiers()
                 Ops.drop(drop.urls.map(u => u.toString()), entry.location, act)
                 drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
@@ -117,8 +117,13 @@ Flickable {
     // An entry's menu: Open, Open in new tab, the pin, Properties.
     function entryMenu(entry) {
         const loc = entry.location
-        if (entry.volume !== "") {
-            return [{ text: qsTr("&Open"), icon: "document-open", action: () => pane.openVolume(entry.volume) }]
+        const volume = entry.volume
+        const device = entry.device
+        if (volume !== "") {
+            const available = () => Places.drives.some(d => d.volume === volume && !d.mounted)
+            return [{ text: qsTr("&Open"), icon: "document-open",
+                get enabled() { return available() },
+                action: () => { if (available()) pane.openVolume(volume) } }]
         }
         const entries = [
             { text: qsTr("&Open"), icon: "document-open", action: () => pane.navigate(loc) },
@@ -131,15 +136,18 @@ Flickable {
                 ? { text: qsTr("&Unpin from Quick access"), icon: "window-unpin", action: () => Places.unpin(loc) }
                 : { text: qsTr("Pin to &Quick access"), icon: "window-pin", action: () => Places.pin(loc) })
             entries.push({ text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(loc) })
-            if (entry.device !== "") {
-                entries.push({ text: qsTr("E&ject"), icon: "media-eject", action: () => Places.eject(entry.device) })
+            if (device !== "") {
+                const mounted = () => Places.drives.some(d => d.mounted && d.path === loc && d.device === device)
+                entries.push({ text: qsTr("E&ject"), icon: "media-eject",
+                    get enabled() { return mounted() },
+                    action: () => { if (mounted()) Places.eject(device) } })
             }
             entries.push({ separator: true })
             entries.push({ text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([loc]) })
         }
         if (loc === Places.trash) {
             entries.push({ separator: true })
-            entries.push({ text: qsTr("&Empty Recycle Bin"), icon: "trash-empty", action: () => Ops.emptyTrash() })
+            entries.push({ text: qsTr("&Empty Recycle Bin"), icon: "trash-empty", action: () => pane.emptyTrashRequested() })
         }
         return entries
     }

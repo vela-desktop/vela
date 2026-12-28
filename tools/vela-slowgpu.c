@@ -15,7 +15,8 @@
 // compositor waited for the fence in its frame, it would miss vblanks (Vela's
 // "state" counts them per output).
 //
-// Usage: vela-slowgpu [MS] [--implicit] [--fullscreen] [--monolithic] (150 ms by default)
+// Usage: vela-slowgpu [MS] [--implicit] [--remap] [--fullscreen] [--monolithic] (150 ms by default)
+// --remap: reopen the same surface while the next frame is still rendering.
 // --fullscreen: on an output of exactly 512x320, a direct scanout candidate.
 // --monolithic: keep the old single long dispatch for comparative testing.
 
@@ -802,7 +803,7 @@ static void flushPendingCommit(struct wl_display *display, int syncFile)
     requirePendingAcquire(syncFile);
 }
 
-static void draw(struct wl_display *display)
+static void draw(struct wl_display *display, int *pendingFence)
 {
     static const uint32_t colors[] = { 0xffd04040, 0xff40b040, 0xff4060d0, 0xffd0b040 };
     static unsigned frame;
@@ -849,7 +850,11 @@ static void draw(struct wl_display *display)
                ",\"fence_pending\":true}\n",
             pendingFrame, nowNs());
     }
-    close(syncFile);
+    if (pendingFence) {
+        *pendingFence = syncFile;
+    } else {
+        close(syncFile);
+    }
     frameDue = 0;
 }
 
@@ -914,15 +919,36 @@ static void runContention(struct wl_display *display)
     vkDeviceWaitIdle(device);
 }
 
+static void configureWindow(struct wl_display *display, const char *title)
+{
+    configured = 0;
+    xdgSurface = xdg_wm_base_get_xdg_surface(wmBase, surface);
+    xdg_surface_add_listener(xdgSurface, &surfaceListener, NULL);
+    toplevel = xdg_surface_get_toplevel(xdgSurface);
+    xdg_toplevel_add_listener(toplevel, &toplevelListener, NULL);
+    xdg_toplevel_set_title(toplevel, title);
+    xdg_toplevel_set_app_id(toplevel, "vela.slowgpu");
+    if (wantFullscreen) {
+        xdg_toplevel_set_fullscreen(toplevel, NULL);
+    }
+    wl_surface_commit(surface);
+    while (!configured) {
+        if (wl_display_dispatch(display) < 0) die("Wayland connection lost during configure");
+    }
+}
+
 int main(int argc, char* argv[])
 {
     double targetMs = 150.0;
     int monolithic = 0;
+    bool remap = false;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--contention")) {
             contention = 1;
         } else if (!strcmp(argv[i], "--implicit")) {
             implicitSync = 1;
+        } else if (!strcmp(argv[i], "--remap")) {
+            remap = true;
         } else if (!strcmp(argv[i], "--fullscreen")) {
             wantFullscreen = 1;
         } else if (!strcmp(argv[i], "--monolithic")) {
@@ -941,7 +967,8 @@ int main(int argc, char* argv[])
         } else if (!strcmp(argv[i], "--desktop-load")) {
             desktopLoad = 1;
         } else if (!strcmp(argv[i], "--help")) {
-            puts("Usage: vela-slowgpu [MS] [--implicit] [--fullscreen] [--monolithic] [--json --until-stdin-eof "
+            puts("Usage: vela-slowgpu [MS] [--implicit] [--remap] [--fullscreen] [--monolithic] [--json "
+                 "--until-stdin-eof "
                  "[--timeout 1..240]] [--contention] [--desktop-load]\n"
                  "JSON mode: bounded startup/runtime, GPU timestamps and fixed synchronization evidence.\n"
                  "Calibration: gpu-timestamp-calibration-v1 (bounded convergence before measurement).\n"
@@ -953,13 +980,15 @@ int main(int argc, char* argv[])
             double value = strtod(argv[i], &end);
             if (errno || !*argv[i] || *end || !isfinite(value) || value < 1 || value > 1000) {
                 fprintf(stderr,
-                    "usage: vela-slowgpu [MS] [--implicit] [--fullscreen] [--monolithic] [--json --until-stdin-eof]\n");
+                    "usage: vela-slowgpu [MS] [--implicit] [--remap] [--fullscreen] [--monolithic] [--json "
+                    "--until-stdin-eof]\n");
                 return 2;
             }
             targetMs = value;
         }
     }
     if (!isfinite(targetMs) || targetMs < 1 || targetMs > 1000 || jsonOutput != untilEof) return 2;
+    if (remap && jsonOutput) return 2;
     if (desktopLoad && (!jsonOutput || contention || wantFullscreen || monolithic)) return 2;
     if (contention) {
         if (!jsonOutput || implicitSync || wantFullscreen || monolithic || targetMs != 150.) return 2;
@@ -1038,23 +1067,31 @@ int main(int argc, char* argv[])
         acquireTimeline = newTimeline(&acquireHandle);
         releaseTimeline = newTimeline(&releaseHandle);
     }
-    xdgSurface = xdg_wm_base_get_xdg_surface(wmBase, surface);
-    xdg_surface_add_listener(xdgSurface, &surfaceListener, NULL);
-    toplevel = xdg_surface_get_toplevel(xdgSurface);
-    xdg_toplevel_add_listener(toplevel, &toplevelListener, NULL);
-    xdg_toplevel_set_title(toplevel, "vela-slowgpu");
-    xdg_toplevel_set_app_id(toplevel, "vela.slowgpu");
-    if (wantFullscreen) {
-        xdg_toplevel_set_fullscreen(toplevel, NULL);
-    }
-    wl_surface_commit(surface);
-    while (!configured && wl_display_dispatch(display) >= 0) {
+    configureWindow(display, "vela-slowgpu");
+    if (remap) {
+        // Map the first role, then hide with one more frame in flight.
+        draw(display, NULL);
+        while (!frameDue) {
+            if (wl_display_dispatch(display) < 0) die("Wayland connection lost before remap");
+        }
+        int pendingFence;
+        draw(display, &pendingFence);
+        xdg_toplevel_destroy(toplevel);
+        xdg_surface_destroy(xdgSurface);
+        wl_surface_attach(surface, NULL, 0, 0);
+        wl_surface_commit(surface);
+        configureWindow(display, "vela-slowgpu reopened");
+        // The second role has received its configure, so the compositor
+        // handled the detach while the previous frame was still in flight.
+        requirePendingAcquire(pendingFence);
+        close(pendingFence);
+        frameDue = 1;
     }
     progress("Wayland toplevel configured; submitting first frame");
 
     while (running && !stopping) {
         if (frameDue) {
-            draw(display);
+            draw(display, NULL);
         }
         if (!jsonOutput) {
             if (wl_display_dispatch(display) < 0) break;
