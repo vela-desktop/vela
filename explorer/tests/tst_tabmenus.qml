@@ -133,21 +133,35 @@ Item {
             compare(asked.signalArguments[asked.count - 1][1], ["latest"])
         }
 
-        function test_touch_hold_keeps_the_whole_selection() {
-            const fill = findChild(page, "rowFill")
-            verify(fill)
-            const row = fill.parent.index
+        function test_touch_hold_keeps_the_whole_selection_data() {
+            return [{ tag: "top", row: 0 }, { tag: "scrolled", row: 120 }]
+        }
+
+        function test_touch_hold_keeps_the_whole_selection(data) {
+            // The first row found by name can be cached outside the viewport.
+            // Press the middle of a visible row and release at the same point.
+            const view = findChild(page, "folderContent").item
+            const list = view.viewport
+            const row = data.row
+            tryCompare(page.model, "loading", false)
             page.model.selectRows([row, row + 1, row + 2], false)
             const selected = page.model.selectedPaths()
             compare(selected.length, 3)
-            const f = touchEvent(fill)
-            f.press(0, fill, 60, 16).commit()
+            list.positionViewAtIndex(row, ListView.Beginning)
+            waitForPolish(list)
+            const y = view.rowHeight / 2
+            tryVerify(() => list.indexAt(list.contentX + 64, list.contentY + y) === row)
+            const f = touchEvent(list)
+            f.press(0, list, 64, y).commit()
             wait(600)
             compare(menu.entries.length, 0)
-            f.release(0, fill, 60, 16).commit()
+            f.release(0, list, 64, y).commit()
             compare(page.model.selectedPaths(), selected)
-            menu.entries.find(e => e.text === "&Open").action()
+            const open = menu.entries.find(e => e.key === "file.open")
+            verify(open, "A long press on the selection should offer Open")
+            open.action()
             compare(asked.count, 1)
+            compare(asked.signalArguments[0][0], "open")
             compare(asked.signalArguments[0][1], selected)
         }
 
