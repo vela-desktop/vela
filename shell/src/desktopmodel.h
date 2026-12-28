@@ -101,6 +101,7 @@ public:
     Q_INVOKABLE void open(const QStringList& paths);
     Q_INVOKABLE void openOnScreen(const QStringList& paths, const QString& screen);
     Q_INVOKABLE QString listedKey(const QString& path) const;
+    Q_INVOKABLE bool canRename(const QString& path) const;
     Q_INVOKABLE bool rename(const QString& path, const QString& newName, const QString& key);
     Q_INVOKABLE QVariant trashPlan(const QStringList& paths) const;
     Q_INVOKABLE void trash(const QStringList& paths, const QVariant& snapshot = {});
@@ -180,7 +181,7 @@ private:
         const QString& key = {});
     QString itemCreated(const QString& name, bool folder, const vela::files::removal::Publication& item);
     bool startTrackedTransfer(const QStringList& sources, const QString& directory, int action,
-        const QString& format = {}, const QStringList& keys = {}, const QString& directoryId = {});
+        const QString& directoryId, const QString& format = {}, const QStringList& keys = {});
 
     AppModel* m_apps;
     QObject* m_trashSelection;

@@ -38,7 +38,9 @@ Window {
 
     function ask(heading, message, accept, callback, display) {
         // A late worker reply cannot change the action that owns Enter.
-        if (visible || !callback) return
+        // A fast failure can ask for review during the exit animation.
+        // Only a question still waiting for its answer owns the dialog.
+        if (action || !callback) return
         Shell.placeOnScreen(root, display || Shell.primaryScreen)
         title = heading
         text = message

@@ -82,7 +82,7 @@ Window {
         const clipboard = Desktop.clipboardToken
         const newEntries = [
             { get text() { return qsTr("&Folder") }, icon: "folder-new", action: () => folderKey && Desktop.createFolder(folderKey) },
-            { get text() { return qsTr("&Shortcut") }, icon: "insert-link", action: () => Menus.newShortcut(Desktop.directory, root.screen ? root.screen.name : Shell.primaryScreen, folderKey) },
+            { get text() { return qsTr("&Shortcut") }, icon: "insert-link", action: () => folderKey && Menus.newShortcut(Desktop.directory, root.screen ? root.screen.name : Shell.primaryScreen, folderKey) },
             { separator: true },
             { get text() { return qsTr("&Text Document") }, icon: "text-plain", action: () => folderKey && Desktop.createFile("", "", folderKey) }
         ]

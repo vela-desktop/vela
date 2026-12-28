@@ -2,16 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "desktopmodel.h"
+#include "fileproperties.h"
 #include "links.h"
 #include "permanentremoval.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThreadPool>
+#include <QUrl>
 
 class DesktopClipboardTest : public QObject {
     Q_OBJECT
@@ -40,6 +43,106 @@ private slots:
         QTRY_VERIFY(!initial.exists());
         QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
         QVERIFY(late.exists());
+    }
+
+    void dropCapturesDestination()
+    {
+        using namespace vela::files::removal;
+        if (QFileInfo(QCoreApplication::applicationDirPath() + "/vela-files").isExecutable()) {
+            QSKIP("A sibling vela-files would take precedence over the test double");
+        }
+        DesktopModel desktop(nullptr);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QFile tool(root.filePath("vela-files"));
+        QVERIFY(tool.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        tool.write("#!/bin/sh\nprintf '%s\\n' \"$@\" > .args && : > .done\n");
+        tool.close();
+        QVERIFY(tool.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+        const auto path = qgetenv("PATH");
+        const auto restore = qScopeGuard([path] { qputenv("PATH", path); });
+        QVERIFY(qputenv("PATH", root.path().toUtf8()));
+        const auto url = QUrl::fromLocalFile(tool.fileName()).toString();
+        QTemporaryDir folder(desktop.directory() + "/drop-XXXXXX");
+        QVERIFY(folder.isValid());
+        for (const auto& target : { folder.path(), QString() }) {
+            const auto directory = target.isEmpty() ? desktop.directory() : target;
+            const auto key = directoryKey(directoryObject(directory));
+            QVERIFY(!key.isEmpty());
+            desktop.drop({ url }, target, 0, 0);
+            QTRY_VERIFY(QFile::exists(directory + "/.done"));
+            QFile args(directory + "/.args");
+            QVERIFY(args.open(QIODevice::ReadOnly));
+            QCOMPARE(args.readAll().split('\n').value(3), QByteArray("--folder=") + key.toUtf8());
+            QVERIFY(args.remove());
+            QVERIFY(QFile::remove(directory + "/.done"));
+        }
+    }
+
+    void propertiesCannotRenameBinEntry()
+    {
+        DesktopModel desktop(nullptr);
+        const auto files = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/Trash/files";
+        QFile item(files + "/payload");
+        QVERIFY(item.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        item.close();
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto alias = root.filePath("bin-alias");
+        QVERIFY(QFile::link(files, alias));
+        for (const auto& path : { item.fileName(), alias + "/payload" }) {
+            QVERIFY(!desktop.canRename(path));
+            QVERIFY(!desktop.rename(path, "renamed", vela::files::removal::entryKey(path)));
+            QVERIFY(item.exists());
+        }
+        QVERIFY(item.remove());
+    }
+
+    void propertiesUndoAfterModeChange()
+    {
+        DesktopModel desktop(nullptr);
+        FileProperties properties;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto path = root.filePath("chosen");
+        QFile item(path);
+        QVERIFY(item.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        item.close();
+        QVERIFY(item.setPermissions(QFile::ReadOwner | QFile::WriteOwner));
+        for (const bool readOnly : { true, false }) {
+            const auto info = properties.describe({ path });
+            const auto key =
+                properties.setAttributes(info.value("token").toInt(), readOnly ? 1 : -1, readOnly ? -1 : 0600);
+            QVERIFY(!key.isEmpty());
+            QVERIFY(desktop.rename(path, "renamed", key));
+            desktop.undo();
+            QVERIFY(item.exists());
+            QCOMPARE(bool(item.permissions() & QFile::WriteOwner), !readOnly);
+        }
+    }
+
+    void propertiesRejectReplacements()
+    {
+        FileProperties properties;
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto path = root.filePath("chosen");
+        const auto link = root.filePath("link");
+        QFile item(path);
+        QVERIFY(item.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        item.close();
+        QVERIFY(QFile::link(path, link));
+        const auto info = properties.describe({ path, link });
+        QVERIFY(QFile::rename(path, path + ".old"));
+        QVERIFY(item.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        item.close();
+        QVERIFY(item.setPermissions(QFile::ReadOwner | QFile::WriteOwner));
+        properties.setAttributes(info.value("token").toInt(), 1, -1);
+        // The QFile instance can cache the mode set before the external chmod.
+        QVERIFY(QFile::permissions(path) & QFile::WriteOwner);
+        const auto current = properties.describe({ link });
+        QVERIFY(!properties.setAttributes(current.value("token").toInt(), 1, -1).isEmpty());
+        QVERIFY(!(QFile::permissions(path) & QFile::WriteOwner));
     }
 
     void shortcutKeepsDestination()

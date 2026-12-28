@@ -546,6 +546,10 @@
         <translation>Controlla la cartella di recupero in %1.</translation>
     </message>
     <message>
+        <source>“%1” changed. Select it again to transfer it.</source>
+        <translation>“%1” è cambiato. Selezionalo di nuovo per trasferirlo.</translation>
+    </message>
+    <message>
         <source>“%1” changed. Select it again to rename it.</source>
         <translation>«%1» è cambiato. Selezionalo di nuovo per rinominarlo.</translation>
     </message>

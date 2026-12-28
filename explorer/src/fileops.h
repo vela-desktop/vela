@@ -221,6 +221,7 @@ private:
         // Undo bring an item back under its original name).
         QString targetName;
         QHash<QString, Conflict> conflicts;
+        QHash<QString, vela::files::removal::Identity> promptedSources;
         QString request;
     };
 

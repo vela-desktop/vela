@@ -1332,6 +1332,11 @@ void FileOps::requestTransfer(Transfer transfer)
         }
     }
     if (conflicts > 0) {
+        // The entire job waits, including items without a conflict. Do
+        // not let a later occupant of a source name inherit that answer.
+        for (const auto& source : std::as_const(transfer.sources)) {
+            transfer.promptedSources.insert(source, vela::files::removal::identify(source));
+        }
         m_pendingQueue.append(transfer);
         promptNextConflict();
         return;
@@ -1387,7 +1392,8 @@ void FileOps::promptNextConflict()
         // A file appearing while the prompt is open must not become replaceable.
         QPointer<FileOps> self(this);
         m_conflictPool.start([self, merges, replacements, conflicts, first, stop = m_stopConflictScan,
-                                 names = std::exchange(next.conflicts, {})]() mutable {
+                                 names = std::exchange(next.conflicts, {}),
+                                 sources = std::exchange(next.promptedSources, {})]() mutable {
             for (const auto& dest : std::as_const(replacements)) {
                 if (stop->load()) {
                     return;
@@ -1405,6 +1411,8 @@ void FileOps::promptNextConflict()
                         continue;
                     }
                     names.insert(path, *entry);
+                    // Replacing a descendant need not touch the selected root.
+                    sources.insert(entries.filePath(), vela::files::removal::identify(entries.filePath()));
                     const QFileInfo target(path);
                     if (!entries.fileInfo().isSymLink() && entries.fileInfo().isDir() && !target.isSymLink()
                         && target.isDir()) {
@@ -1415,12 +1423,13 @@ void FileOps::promptNextConflict()
             if (stop->load()) {
                 return;
             }
-            QMetaObject::invokeMethod(qApp, [self, names, conflicts, first, stop] {
+            QMetaObject::invokeMethod(qApp, [self, names, sources, conflicts, first, stop] {
                 if (stop->load() || !self || self->m_pendingQueue.isEmpty()) {
                     return;
                 }
                 Transfer& pending = self->m_pendingQueue.first();
                 pending.conflicts = names;
+                pending.promptedSources = sources;
                 emit self->conflict(conflicts, first, pending.directory);
             });
         });
@@ -1690,10 +1699,26 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
         // name existed, it stays intact until that moment. Errors, a full disk
         // and cancelling remove only our own temporary. Folders are created (or, if
         // they exist, merged) and copied file by file.
+        const auto sourceMatches = [&](const QString& source, int fd = -1) {
+            const auto offered = transfer.promptedSources.constFind(source);
+            if (offered == transfer.promptedSources.cend()) {
+                return true;
+            }
+            using namespace vela::files::removal;
+            if (offered->valid() && offered->sameEntry(fd < 0 ? identify(source) : identify(fd, offered->parent))) {
+                return true;
+            }
+            error = QCoreApplication::translate("Files", "“%1” changed. Select it again to transfer it.")
+                        .arg(QFileInfo(source).fileName());
+            return false;
+        };
         using CopyOne = std::function<bool(const QString&, const QString&, const Conflict*, bool)>;
         CopyOne copyOne = [&](const QString& from, const QString& to, const Conflict* approval, bool staged) {
             if (!transfer.destination->matches()) {
                 error = QCoreApplication::translate("Files", "Couldn't write to %1").arg(transfer.directory);
+                return false;
+            }
+            if (approval && !sourceMatches(from)) {
                 return false;
             }
             const QFileInfo info(from);
@@ -1983,6 +2008,9 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                 error = QCoreApplication::translate("Files", "Couldn't read %1").arg(info.fileName());
                 return false;
             }
+            if (!sourceMatches(from, in.handle())) {
+                return false;
+            }
             const QString temporary = temporaryName(to);
             // Capture the bytes we wrote when an exchange might be
             // reversed. Keep the descriptor even if the final mode
@@ -2070,6 +2098,9 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
             }
             if (!transfer.destination->matches()) {
                 error = QCoreApplication::translate("Files", "Couldn't write to %1").arg(transfer.directory);
+                break;
+            }
+            if (!sourceMatches(source)) {
                 break;
             }
             if (transfer.returning && !transfer.returning->current()) {

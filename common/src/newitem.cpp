@@ -10,6 +10,7 @@
 #include <QPromise>
 #include <QThreadPool>
 #include <QScopeGuard>
+#include <QStandardPaths>
 #include <QTemporaryFile>
 #include <QUuid>
 
@@ -336,6 +337,12 @@ Rename renameItem(const QString& path, const QString& name, const QString& key)
     }
     const auto closeParent = qScopeGuard([parent] { ::close(parent); });
     const auto folder = removal::directoryObject(parent);
+    // A direct child's name also identifies its restore record. Check
+    // the opened parent because the bin may be reached through an alias.
+    const auto data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    if (folder == removal::directoryObject(data + QStringLiteral("/Trash/files"))) {
+        return { Rename::Failed };
+    }
     const int pin = ::openat(parent, from.constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
     if (pin < 0) {
         return { Rename::Changed };

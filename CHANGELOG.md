@@ -106,6 +106,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - After a long scroll in File Explorer, selected icons show their own
   highlight immediately, including on Qt 6.7 and 6.8.
 
+- File Explorer checks the source again after you confirm a replacement,
+  including when you merge folders. Properties also checks which file
+  you opened before renaming it or changing its permissions.
+
 - Compressing files on the desktop now opens a Files progress window.
   Canceling leaves an unrelated save alone. Undo uses the completed
   archive's actual name. A restore that keeps its Recycle Bin record

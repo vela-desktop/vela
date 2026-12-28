@@ -159,8 +159,11 @@ void notifyProgramLaunchFailure(const QString& filename, const QString& detail)
 } // namespace
 
 bool DesktopModel::startTrackedTransfer(const QStringList& sources, const QString& directory, int action,
-    const QString& format, const QStringList& keys, const QString& directoryId)
+    const QString& directoryId, const QString& format, const QStringList& keys)
 {
+    if (action != int(vela::files::TransferAction::Compress) && directoryId.isEmpty()) {
+        return false;
+    }
     const auto args = vela::files::transferArguments(
         static_cast<vela::files::TransferAction>(action), directory, sources, format, keys, directoryId);
     qint64 pid = 0;
@@ -692,12 +695,20 @@ QString DesktopModel::listedKey(const QString& path) const
     return {};
 }
 
+bool DesktopModel::canRename(const QString& path) const
+{
+    // The name of a direct child also identifies its .trashinfo record.
+    using namespace vela::files::removal;
+    const auto parent = directoryObject(QFileInfo(path).absolutePath());
+    return parent.inode && parent != directoryObject(trashFilesDir());
+}
+
 bool DesktopModel::rename(const QString& path, const QString& newName, const QString& key)
 {
     const QString name = newName.trimmed();
     const QFileInfo info(path);
     if (name.isEmpty() || name.contains(u'/') || name == QLatin1String(".") || name == QLatin1String("..")
-        || name == info.fileName()) {
+        || name == info.fileName() || !canRename(path)) {
         return false;
     }
     const QString target = info.absoluteDir().filePath(name);
@@ -888,12 +899,16 @@ void DesktopModel::undo()
         const auto key = step.entries.value(path);
         return !key.isEmpty() && key == vela::files::removal::publication(path).undo;
     };
+    using namespace vela::files::removal;
     for (const auto& [current, original] : step.moves) {
-        if (currentEntry(current) && !QFileInfo::exists(original) && !QFile::rename(current, original)) {
+        const auto directory = QFileInfo(original).absolutePath();
+        const auto folder = directoryKey(directoryObject(directory));
+        if (!folder.isEmpty() && currentEntry(current) && !QFileInfo::exists(original)
+            && !QFile::rename(current, original)) {
             // An inter-filesystem move cannot be reversed with rename().
             // Route it through the same tracked FileOps worker as any move.
-            if (QFileInfo::exists(current)) {
-                startTrackedTransfer({ current }, QFileInfo(original).absolutePath(), 2);
+            if (currentEntry(current)) {
+                startTrackedTransfer({ current }, directory, 2, folder);
             }
         }
     }
@@ -902,7 +917,6 @@ void DesktopModel::undo()
             QFile::moveToTrash(path);
         }
     }
-    using namespace vela::files::removal;
     BinBatch batch;
     for (qsizetype i = 0; i < step.trashed.size(); ++i) {
         const auto& path = step.trashed.at(i);
@@ -1060,7 +1074,7 @@ void DesktopModel::paste(const QString& directoryId)
         }
         sources.append(info.absoluteFilePath());
     }
-    if (startTrackedTransfer(sources, m_dir, cut ? 2 : 1, {}, {}, folder) && cut) {
+    if (startTrackedTransfer(sources, m_dir, cut ? 2 : 1, folder) && cut) {
         QGuiApplication::clipboard()->clear(); // only clear if handed to vela-files
     }
 }
@@ -1080,7 +1094,7 @@ void DesktopModel::compress(const QStringList& paths, const QString& format, con
     for (const auto& source : targets) {
         keys.append(removal::entryKey(source.identity));
     }
-    startTrackedTransfer(paths, m_dir, int(TransferAction::Compress), format, keys);
+    startTrackedTransfer(paths, m_dir, int(TransferAction::Compress), {}, format, keys);
 }
 
 // ----------------------------------------------------------- dragging --
@@ -1088,6 +1102,13 @@ void DesktopModel::compress(const QStringList& paths, const QString& format, con
 // Drag/drop and clipboard paste share exactly the same FileOps transport.
 void DesktopModel::drop(const QStringList& urls, const QString& target, qreal x, qreal y)
 {
+    using namespace vela::files::removal;
+    const QString dir = target.isEmpty() ? m_dir : target;
+    const auto folder = target == trashPath ? QString() : directoryKey(directoryObject(dir));
+    if (target != trashPath && folder.isEmpty()) {
+        qWarning("vela-shell: drop target is not a directory");
+        return;
+    }
     QStringList sources;
     for (const QString& text : urls) {
         const QUrl url(text);
@@ -1103,11 +1124,6 @@ void DesktopModel::drop(const QStringList& urls, const QString& target, qreal x,
         return;
     }
 
-    const QString dir = target.isEmpty() ? m_dir : target;
-    if (!QFileInfo(dir).isDir()) {
-        qWarning("vela-shell: drop target is not a directory");
-        return;
-    }
     QStringList valid;
     for (const QString& source : std::as_const(sources)) {
         // No self-drops or recursive copies. Same-folder drops are moves,
@@ -1118,7 +1134,7 @@ void DesktopModel::drop(const QStringList& urls, const QString& target, qreal x,
         }
         valid.append(source);
     }
-    if (!startTrackedTransfer(valid, dir, 0)) {
+    if (!startTrackedTransfer(valid, dir, 0, folder)) {
         return;
     }
     // Retain requested icon placement for conflict-free drops onto the desktop.

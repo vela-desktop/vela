@@ -405,10 +405,10 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-servicemenus-test PRIVATE vela-service-menus Qt6::Test)
     vela_add_qt_test(NAME shell-service-menus COMMAND vela-servicemenus-test TIMEOUT 15)
 
-    qt_add_executable(vela-desktop-clipboard-test tests/desktopclipboard.cpp)
+    qt_add_executable(vela-desktop-clipboard-test tests/desktopclipboard.cpp src/fileproperties.cpp src/fileproperties.h)
     target_include_directories(vela-desktop-clipboard-test PRIVATE src)
     target_compile_options(vela-desktop-clipboard-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-desktop-clipboard-test PRIVATE vela-desktop-model Qt6::Test)
+    target_link_libraries(vela-desktop-clipboard-test PRIVATE vela-desktop-model vela-dates Qt6::Test)
     add_test(NAME shell-desktop-clipboard COMMAND vela-desktop-clipboard-test)
     set_tests_properties(shell-desktop-clipboard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
 

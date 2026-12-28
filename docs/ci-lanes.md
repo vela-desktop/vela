@@ -251,7 +251,7 @@ the theme file replay. Moving whole executables keeps each test program in
 one build. Without `--split` a local Qt run on a full build includes both groups.
 
 Files registers each `explorer/tests/tst_*.qml` suite as a separate CTest
-entry. Run `ctest --test-dir build -R '^files-views(-|$)'` for the group.
+entry. Run `ctest --test-dir build -R '^files-'` for the full group.
 The tab, destination and arrival cases share [one fixture](../explorer/tests/TabTestCase.qml)
 and start a new window for every row. Together they used most of a
 single 1,200 second Memcheck timeout on the hosted runner. Separate

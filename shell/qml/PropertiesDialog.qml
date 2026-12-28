@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
@@ -26,6 +28,7 @@ Item {
     property bool readOnly: false
     property int permissions: 0
     readonly property bool single: paths.length === 1
+    readonly property bool canRename: single && !!info.entryKey && Desktop.canRename(paths[0])
     readonly property bool changed: (single && newName !== info.name)
         || readOnly !== info.readOnly
         || (single && permissions !== info.permissions)
@@ -85,15 +88,16 @@ Item {
     }
 
     function apply() {
-        if (readOnly !== info.readOnly) {
-            Properties.setReadOnly(paths, readOnly)
+        let key = info.entryKey
+        if (readOnly !== info.readOnly || (single && permissions !== info.permissions)) {
+            key = Properties.setAttributes(info.token, readOnly === info.readOnly ? -1 : Number(readOnly),
+                                           single && permissions !== info.permissions ? permissions : -1)
         }
-        if (single && permissions !== info.permissions) {
-            Properties.setPermissions(paths[0], permissions)
-        }
-        if (single && newName !== info.name && Desktop.rename(paths[0], newName)) {
+        // Record Undo after any mode changes, using the updated key.
+        const name = newName.trim()
+        if (canRename && key && newName !== info.name && Desktop.rename(paths[0], name, key)) {
             const dir = paths[0].substring(0, paths[0].lastIndexOf("/") + 1)
-            paths = [dir + newName]
+            paths = [dir + name]
         }
         load(paths)
     }
@@ -237,7 +241,7 @@ Item {
                             id: nameField
                             anchors { left: parent.left; right: parent.right; leftMargin: 10; rightMargin: 10; verticalCenter: parent.verticalCenter }
                             text: root.newName
-                            readOnly: !root.single
+                            readOnly: !root.canRename
                             mapToScreen: (x, y) => root.screenPoint(nameField, x, y)
                             onTextEdited: root.newName = text
                         }
@@ -350,14 +354,15 @@ Item {
                 Repeater {
                     model: [{ who: qsTr("Owner"), shift: 6 }, { who: qsTr("Group"), shift: 3 }, { who: qsTr("Others"), shift: 0 }]
                     delegate: Row {
+                        id: permissionRow
                         required property var modelData
                         spacing: 16
-                        Label { text: modelData.who; width: 104 }
+                        Label { text: permissionRow.modelData.who; width: 104 }
                         Repeater {
                             model: [{ what: qsTr("Read"), bit: 4 }, { what: qsTr("Write"), bit: 2 }, { what: root.info.isDir ? qsTr("Open") : qsTr("Execute"), bit: 1 }]
                             delegate: CheckBox {
                                 required property var modelData
-                                readonly property int mask: modelData.bit << parent.modelData.shift
+                                readonly property int mask: modelData.bit << permissionRow.modelData.shift
                                 text: modelData.what
                                 usable: !!root.info.mine
                                 checked: (root.permissions & mask) !== 0

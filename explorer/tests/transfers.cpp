@@ -3307,6 +3307,11 @@ private slots:
         write(nested, "nested");
         write(record, metadata);
         QCOMPARE(m_ops->originalLocation(top), QStringLiteral("/original/report.txt"));
+        // A symlink to the bin must not let Rename detach an entry from its record.
+        QVERIFY(QFile::link(path("Trash/files"), path("alias")));
+        const auto alias = path("alias/report.txt");
+        QVERIFY(m_ops->rename(alias, "lost", vela::files::removal::entryKey(alias)).value("path").toString().isEmpty());
+        QCOMPARE(read(top), QByteArray("keep"));
         const QString nestedLocation = m_ops->originalLocation(nested);
         m_ops->deletePermanently(planFor({ nested }));
         QTRY_VERIFY(!QFileInfo::exists(nested) && m_ops->activeJobCount() == 0);
@@ -4001,6 +4006,52 @@ private slots:
         QVERIFY(!error.isEmpty());
         QCOMPARE(created.size(), 0);
         QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void replacedSourceWhileDeciding_data()
+    {
+        QTest::addColumn<int>("action");
+        QTest::addColumn<bool>("replace");
+        QTest::addColumn<bool>("nested");
+        QTest::newRow("copy") << 1 << true << false;
+        QTest::newRow("move") << 2 << true << false;
+        QTest::newRow("unchanged-copy") << 1 << false << false;
+        QTest::newRow("unchanged-move") << 2 << false << false;
+        QTest::newRow("merge-copy") << 1 << true << true;
+        QTest::newRow("merge-move") << 2 << true << true;
+        QTest::newRow("unchanged-merge-copy") << 1 << false << true;
+        QTest::newRow("unchanged-merge-move") << 2 << false << true;
+    }
+
+    void replacedSourceWhileDeciding()
+    {
+        QFETCH(int, action);
+        QFETCH(bool, replace);
+        QFETCH(bool, nested);
+        const auto root = path(nested ? "a/tree" : "a/report");
+        const auto source = nested ? path("a/tree/sub/report") : root;
+        const auto destination = path(nested ? "b/tree/sub/report" : "b/report");
+        write(source, "source");
+        write(destination, "original");
+        disconnect(m_ops, &FileOps::conflict, this, nullptr);
+        QSignalSpy asked(m_ops, &FileOps::conflict);
+        m_ops->drop({ QUrl::fromLocalFile(root).toString() }, path("b"), action);
+        QTRY_COMPARE(asked.count(), 1);
+        if (replace) {
+            QVERIFY(QFile::rename(source, path("a/saved")));
+            write(source, "replacement");
+        }
+        m_ops->resolveConflict(QStringLiteral("replace"));
+        QTRY_VERIFY(m_ops->activeJobCount() == 0 && m_ops->jobs().size() == 1);
+        QCOMPARE(read(destination), replace ? QByteArray("original") : QByteArray("source"));
+        QCOMPARE(m_ops->jobs().constFirst().toMap().value("error").toString().isEmpty(), !replace);
+        if (replace) {
+            QCOMPARE(read(source), QByteArray("replacement"));
+            QCOMPARE(read(path("a/saved")), QByteArray("source"));
+            QVERIFY(m_ops->undoText().isEmpty());
+        } else {
+            QCOMPARE(QFile::exists(source), action == 1);
+        }
     }
 
     void staleNewAndPasteDoNotRebind()

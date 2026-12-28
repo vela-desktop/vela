@@ -17,7 +17,7 @@ Grid {
     readonly property int tabIndex: {
         let first = -1
         for (let i = 0; i < tiles.count; ++i) {
-            const tile = tiles.itemAt(i)
+            const tile = tiles.itemAt(i) as PictureTile
             if (tile && tile.enabled) {
                 if (tile.selected)
                     return i

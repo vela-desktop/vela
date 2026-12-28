@@ -136,6 +136,12 @@ including an incomplete last row in a two-column grid.
 The [desktop tests](../shell/tests/desktopclipboard.cpp) cover selection
 retirement, the shortcut wizard and Undo.
 
+- `replacedSourceWhileDeciding` changes the source while a conflict
+  waits for an answer. Copy and Move must preserve both the replacement
+  and the destination. Repeat with the original source still present
+  and with a conflict two levels below a folder being merged. Check
+  that renaming through an alias to the Recycle Bin cannot separate
+  an item from its restore record.
 - `archivePublishedOnce` and `archiveStageChanged` cover jobs that
   wait in the queue, a competing save, a renamed private directory and
   cancellation. Compression writes through a descriptor. Extraction uses

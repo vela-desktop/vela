@@ -12,6 +12,22 @@ Item {
         name: "DesktopConfirmation"
         when: windowShown
 
+        function test_review_after_immediate_failure() {
+            let answers = []
+            prompt.ask("Delete", "First", "Delete", () => {
+                answers.push("first")
+                prompt.ask("Review", "Check items", "Review", () => answers.push("review"), "second")
+            }, "first")
+            prompt.answer(true)
+            tryCompare(prompt, "title", "Review")
+            verify(prompt.visible)
+            compare(answers, ["first"])
+            prompt.answer(true)
+            tryVerify(() => !prompt.visible)
+            tryVerify(() => answers.length === 2)
+            compare(answers, ["first", "review"])
+        }
+
         function test_late_question_cannot_replace_the_current_action() {
             let answers = []
             prompt.ask("Review", "Earlier result", "Review", () => answers.push("first"), "first")

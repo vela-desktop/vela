@@ -57,6 +57,15 @@ Item {
             compare(answers.count, 2)
         }
 
+        function test_literal_file_name() {
+            const name = "<b>report.txt"
+            Ops.conflict(1, name, TestFolder)
+            const body = findChild(findChild(win, "fileConflict"), "text")
+            verify(body.text.includes(name))
+            compare(body.textFormat, Text.PlainText)
+            keyClick(Qt.Key_Escape)
+        }
+
         function test_error_above_pending_conflict() {
             firstConflict()
             win.showError("Failed elsewhere")
