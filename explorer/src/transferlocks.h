@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QList>
+#include <QMultiMap>
 #include <QSet>
 #include <QStandardPaths>
 #include <QStorageInfo>
@@ -35,20 +36,51 @@ inline bool pathContains(const QString& parent, const QString& child)
         ? QStringLiteral("/") : parent + u'/');
 }
 
+// Read the kernel list directly. QStorageInfo::mountedVolumes() filters
+// some mounts (including /dev/shm) and may open individual mount points.
+inline QMultiMap<QString, QString> mountedDevices(const QString& path = QStringLiteral("/proc/self/mounts"))
+{
+    QMultiMap<QString, QString> mounts;
+    QFile table(path);
+    if (!table.open(QIODevice::ReadOnly)) {
+        return mounts;
+    }
+    // The first two fields are the device and mount point. Decode a
+    // literal backslash last to avoid treating it as another escape.
+    const auto decode = [](QByteArray field) {
+        field.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n");
+        field.replace("\\043", "#").replace("\\134", "\\");
+        return QFile::decodeName(field);
+    };
+    for (auto line = table.readLine(); !line.isEmpty(); line = table.readLine()) {
+        const auto start = line.indexOf(' ') + 1;
+        const auto end = line.indexOf(' ', start);
+        if (start > 1 && end > start && line.at(start) == '/') {
+            mounts.insert(decode(line.mid(start, end - start)), decode(line.left(start - 1)));
+        }
+    }
+    return mounts;
+}
+
 // Check the immediate volumes and mountpoints nested below a recursive source
 // or destination (folder merges can touch those nested filesystems too).
-inline QStringList transferDevices(const QStringList& sources, const QString& destination)
+inline QStringList transferDevices(const QStringList& sources, const QString& destination,
+    const QMultiMap<QString, QString>& mounts = mountedDevices())
 {
     QSet<QString> devices;
-    const QList<QStorageInfo> volumes = QStorageInfo::mountedVolumes();
     QStringList paths = sources;
     paths.append(destination);
     for (const QString& path : paths) {
-        const QStorageInfo immediate(path);
+        // QStorageInfo opens its argument on Linux. Opening a FIFO can
+        // block the GUI until another program writes to it. Only a
+        // directory needs a volume lookup on its own name.
+        const QFileInfo entry(path);
+        const QStorageInfo immediate(entry.isDir() ? path
+                : entry.isSymLink()                ? QFileInfo(entry.symLinkTarget()).absolutePath()
+                                                   : entry.absolutePath());
         if (immediate.isValid() && !immediate.device().isEmpty()) {
             devices.insert(canonicalDevice(QFile::decodeName(immediate.device())));
         }
-        const QFileInfo entry(path);
         if (entry.isSymLink()) {
             // Copying a symlink reads the link itself, not only its target.
             // Keep the filesystem containing that directory protected too.
@@ -58,20 +90,22 @@ inline QStringList transferDevices(const QStringList& sources, const QString& de
             }
             continue;
         }
-        if (!entry.isDir()) {
-            continue;
-        }
         const QString root = entry.canonicalFilePath();
         if (root.isEmpty()) {
             continue;
         }
-        for (const QStorageInfo& volume : volumes) {
-            if (!volume.isValid() || volume.device().isEmpty()) {
-                continue;
+        if (!entry.isDir()) {
+            // A file bind mount can be on a different device from its
+            // parent. Match the mount table without opening the file.
+            const auto [first, last] = mounts.equal_range(root);
+            for (auto it = first; it != last; ++it) {
+                devices.insert(canonicalDevice(it.value()));
             }
-            const QString mount = QFileInfo(volume.rootPath()).canonicalFilePath();
-            if (!mount.isEmpty() && pathContains(root, mount)) {
-                devices.insert(canonicalDevice(QFile::decodeName(volume.device())));
+            continue;
+        }
+        for (auto it = mounts.cbegin(); it != mounts.cend(); ++it) {
+            if (pathContains(root, it.key())) {
+                devices.insert(canonicalDevice(it.value()));
             }
         }
     }

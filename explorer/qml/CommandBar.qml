@@ -55,7 +55,16 @@ Item {
 
         // In the Recycle Bin.
         ToolButton { visible: bar.tab.isTrash; icon.name: "trash-empty"; text: qsTr("Empty Recycle Bin"); usable: bar.tab.model && bar.tab.model.count > 0; onClicked: bar.tab.askEmptyTrash() }
-        ToolButton { visible: bar.tab.isTrash; icon.name: "edit-undo"; text: qsTr("Restore the selected items"); usable: bar.hasSelection; onClicked: Ops.restoreFromTrash(bar.tab.model.selectedPaths()) }
+        ToolButton {
+            visible: bar.tab.isTrash
+            icon.name: "edit-undo"
+            text: qsTr("Restore the selected items")
+            usable: bar.hasSelection
+            onClicked: {
+                const paths = bar.tab.model.selectedPaths()
+                Ops.restoreFromTrash(paths, bar.tab.model.deletionPlan(paths))
+            }
+        }
 
         Item { width: 4; height: 1 }
         Rectangle { width: 1; height: 24; anchors.verticalCenter: parent.verticalCenter; color: Theme.divider }

@@ -12,6 +12,7 @@ import Vela.Controls
 Item {
     id: view
     property var tab
+    property var operations: null
     property var model: tab.model
     readonly property int rowHeight: 32
     readonly property bool searching: model.search !== ""
@@ -73,15 +74,22 @@ Item {
         if (key === Qt.Key_PageDown) return Math.min(model.count - 1, c + visible)
         return c
     }
-    function ensureVisible(row) { list.positionViewAtIndex(row, ListView.Contain) }
-    function rowRect(row) {
-        const p = list.contentItem.mapToItem(view, 0, row * rowHeight)
-        return Qt.rect(p.x, p.y, list.width, rowHeight)
+    property Item renameTarget
+    readonly property alias viewport: list
+    function renameRect() {
+        const item = renameTarget
+        if (!item) return Qt.rect(0, 0, 0, 0)
+        return Qt.rect(columnX(0) + 26, item.y - list.contentY, nameWidth - 30, item.height)
+    }
+    function ensureVisible(row) {
+        if (row < 0) return
+        position.pending = false
+        list.positionViewAtIndex(row, ListView.Contain)
     }
 
     // The header.
     Item {
-        id: header
+        id: columnHeaders
         width: parent.width
         height: 32
         clip: true
@@ -93,7 +101,7 @@ Item {
                 required property int index
                 x: view.columnX(index)
                 width: view.columnWidth(modelData.key)
-                height: header.height
+                height: columnHeaders.height
                 // The border's handle reaches into the next column: above it.
                 z: view.columns.length - index
                 Fill {
@@ -147,7 +155,7 @@ Item {
 
     ListView {
         id: list
-        anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom }
+        anchors { left: parent.left; right: parent.right; top: columnHeaders.bottom; bottom: parent.bottom }
         model: view.model
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -165,107 +173,22 @@ Item {
             onSideways: distance => view.scrollHorizontalBy(distance)
         }
 
-        // Keep vertical scroll steady across bulk batch merges in the same folder/search.
-        property real savedContentY: 0
-        property string savedPath: ""
-        property string savedSearch: ""
-        Connections {
-            target: view.model
-            function onModelAboutToBeReset() {
-                list.savedContentY = list.contentY
-                list.savedPath = view.model.path
-                list.savedSearch = view.model.search
-            }
-            function onModelReset() {
-                if (view.model.path === list.savedPath && view.model.search === list.savedSearch) {
-                    const target = list.savedContentY
-                    Qt.callLater(() => {
-                        if (!view.model || view.model.path !== list.savedPath || view.model.search !== list.savedSearch) return
-                        list.forceLayout()
-                        const max = Math.max(0, view.model.count * view.rowHeight - list.height + list.bottomMargin)
-                        list.contentY = Math.max(0, Math.min(max, target))
-                    })
-                }
-            }
-        }
+        ViewPosition { id: position; fileView: view }
 
-        // The empty space: click, right button, rubber band, dropped files.
-        MouseArea {
-            id: background
-            parent: list
-            anchors.fill: parent
-            z: -1
+        SelectionBand {
+            scroll: touchScroll
+            viewport: list
+            folder: view.model
+            tab: view.tab
+            scroller: scrollBar
+            scrollStep: 18
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            property point start
-            property bool banding: false
-            property real lastX: 0
-            property real lastY: 0
-            property var base: []
-            function updateBand(mx, my) {
-                const y = my + list.contentY
-                band.x = Math.min(start.x, mx)
-                band.y = Math.min(start.y, y) - list.contentY
-                band.width = Math.abs(mx - start.x)
-                band.height = Math.abs(y - start.y)
-                const first = Math.max(0, Math.floor(Math.min(start.y, y) / view.rowHeight))
-                const last = Math.min(view.model.count - 1, Math.floor(Math.max(start.y, y) / view.rowHeight))
+            rowsIn: (left, top, right, bottom) => {
+                const first = Math.max(0, Math.floor(top / view.rowHeight))
+                const last = Math.min(view.model.count - 1, Math.floor(bottom / view.rowHeight))
                 const rows = []
                 for (let r = first; r <= last; ++r) rows.push(r)
-                view.model.selectRows(view.base(rows, base), false)
-            }
-            Timer {
-                interval: 30
-                repeat: true
-                running: background.banding
-                onTriggered: {
-                    const edge = 28
-                    const before = list.contentY
-                    if (background.lastY < edge) {
-                        scrollBar.scrollBy(-18)
-                    } else if (background.lastY > list.height - edge) {
-                        scrollBar.scrollBy(18)
-                    }
-                    if (list.contentY !== before)
-                        background.updateBand(background.lastX, background.lastY)
-                }
-            }
-            onPressed: mouse => {
-                if (touchScroll.touch.touching)
-                    return
-                view.tab.focusView()
-                start = Qt.point(mouse.x, mouse.y + list.contentY)
-                lastX = mouse.x
-                lastY = mouse.y
-                banding = false
-                base = (mouse.modifiers & Qt.ControlModifier) ? view.model.selectedRows() : []
-                if (mouse.button === Qt.LeftButton && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
-                    view.model.clearSelection()
-                }
-            }
-            onPositionChanged: mouse => {
-                if (touchScroll.touch.touching || !(mouse.buttons & Qt.LeftButton)) return
-                lastX = mouse.x
-                lastY = mouse.y
-                const y = mouse.y + list.contentY
-                if (!banding && Math.abs(y - start.y) + Math.abs(mouse.x - start.x) < 6) return
-                banding = true
-                updateBand(mouse.x, mouse.y)
-            }
-            onReleased: { banding = false; band.width = 0 }
-            onCanceled: { banding = false; band.width = 0 }
-            onClicked: mouse => {
-                touchScroll.touch.previousTap = null
-                if (touchScroll.touch.touching) {
-                    if (touchScroll.stopping || touchScroll.touch.moved)
-                        return
-                    view.tab.focusView()
-                    if (!touchScroll.touch.held())
-                        view.model.clearSelection()
-                }
-                if (mouse.button === Qt.RightButton || touchScroll.touch.held()) {
-                    const p = mapToItem(null, mouse.x, mouse.y)
-                    view.tab.backgroundMenu(p.x, p.y)
-                }
+                return rows
             }
         }
 
@@ -291,6 +214,11 @@ Item {
             height: view.rowHeight
             Accessible.role: Accessible.ListItem
             Accessible.name: row.name
+            readonly property bool editing: view.tab.renamingPath === row.path
+            onEditingChanged: {
+                if (editing) view.renameTarget = row
+                else if (view.renameTarget === row) view.renameTarget = null
+            }
             // A recycled row takes its new file's state at once.
             ListView.onPooled: fill.animated = false
             ListView.onReused: fill.animated = true
@@ -303,7 +231,7 @@ Item {
                 height: parent.height - 2
                 y: 1
                 radius: Theme.radius
-                color: rowDrop.containsDrag ? Theme.selectionHover
+                color: rowDrop.receiving ? Theme.selectionHover
                     : row.selected ? (rowMouse.containsMouse ? Theme.selectionHover : Theme.selection)
                     : rowMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
                 border.width: view.model.currentIndex === row.index && view.tab.viewFocused ? 1 : 0
@@ -322,29 +250,16 @@ Item {
                 link: row.isLink
             }
             Text {
-                visible: view.tab.renamingPath !== row.path
+                visible: !row.editing
                 x: view.columnX(0) + 30
                 width: view.nameWidth - 34
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.name
+                textFormat: Text.PlainText
                 color: Theme.text
                 opacity: row.isCut ? 0.6 : 1
                 font.pixelSize: Theme.fontBody
                 elide: Text.ElideRight
-            }
-            Loader {
-                active: view.tab.renamingPath === row.path
-                x: view.columnX(0) + 26
-                width: view.nameWidth - 30
-                anchors.verticalCenter: parent.verticalCenter
-                sourceComponent: RenameField {
-                    path: row.path
-                    name: row.name
-                    initialText: view.tab.retryRenamePath === row.path ? view.tab.retryRenameText : ""
-                    isDir: row.isDir
-                    onDone: newName => view.tab.finishRename(row.path, newName)
-                    onCancelled: view.tab.cancelRename()
-                }
             }
             Repeater {
                 model: view.columns.slice(1)
@@ -353,7 +268,7 @@ Item {
                     required property int index
                     x: view.columnX(index + 1) + 8
                     width: view.columnWidth(modelData.key) - 16
-                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                    anchors.verticalCenter: row.verticalCenter
                     text: modelData.key === 1 ? row.modifiedText : modelData.key === 2 ? row.type
                         : modelData.key === 3 ? row.sizeText
                         : view.tab.isTrash ? row.originalLocation : row.location
@@ -373,30 +288,21 @@ Item {
                 dragIconSize: 32
             }
             // Folders accept dragged files (even when selected, unless the drag contains this folder itself).
-            DropArea {
+            FileDropArea {
                 id: rowDrop
                 anchors.fill: parent
-                enabled: row.isDir
-                onEntered: drag => {
-                    if (!drag.hasUrls || drag.urls.map(u => u.toString()).indexOf(row.url) >= 0) drag.accepted = false
+                enabled: !!view.operations && row.isDir
+                onFilesEntered: drag => {
+                    if (drag.urls.map(u => u.toString()).indexOf(row.url) >= 0) drag.accepted = false
                 }
-                onDropped: drop => {
+                onFilesDropped: drop => {
                     const urls = drop.urls.map(u => u.toString())
                     if (urls.indexOf(row.url) >= 0) return
-                    const act = Ops.dropActionFromModifiers()
-                    Ops.drop(urls, row.path, act)
+                    const act = view.operations.dropActionFromModifiers()
+                    view.operations.drop(urls, row.path, act)
                     drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                 }
             }
-        }
-
-        Rectangle {
-            id: band
-            width: 0
-            visible: width > 0
-            color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.18)
-            border.width: 1
-            border.color: Theme.accent
         }
 
         Text {
@@ -411,7 +317,7 @@ Item {
 
     TouchScroll {
         id: touchScroll
-        view: list
+        viewport: list
         enabled: !view.tab.quickPeekVisible
         bars: [scrollBar, hScrollBar]
         onSideways: distance => view.scrollHorizontalBy(distance)
@@ -473,21 +379,15 @@ Item {
         onWheel: event => view.tab.zoom(event.angleDelta.y > 0 ? 1 : -1)
     }
 
-    // With Ctrl: the previous selection plus the rubber band's.
-    function base(rows, extra) {
-        const all = rows.slice()
-        for (const r of extra) if (all.indexOf(r) < 0 && r >= 0) all.push(r)
-        return all
-    }
-
     // Files dropped in the folder's space.
-    DropArea {
+    FileDropArea {
+        enabled: !!view.operations
         anchors.fill: list
         z: -2
-        onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
-        onDropped: drop => {
-            const act = Ops.dropActionFromModifiers()
-            Ops.drop(drop.urls.map(u => u.toString()), view.tab.location, act)
+        onFilesEntered: drag => { if (!view.tab.writable) drag.accepted = false }
+        onFilesDropped: drop => {
+            const act = view.operations.dropActionFromModifiers()
+            view.tab.dropHere(drop.urls.map(u => u.toString()), act)
             drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
         }
     }

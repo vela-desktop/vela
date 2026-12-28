@@ -36,6 +36,17 @@ private slots:
             socket.disconnectFromServer();
         };
 
+        QSignalSpy shortcuts(&shell, &ShellController::newShortcutRequested);
+        send("new-shortcut {\"paths\":[\"/chosen\"],\"screen\":\"DP-2\",\"directoryId\":\"0:5:123\"}\n");
+        QTRY_COMPARE(shortcuts.size(), 1);
+        QCOMPARE(shortcuts.first().at(0).toString(), "/chosen");
+        QCOMPARE(shortcuts.first().at(1).toString(), "DP-2");
+        QCOMPARE(shortcuts.first().at(2).toString(), "0:5:123");
+        send("new-shortcut [\"/first\"]\n");
+        QTRY_COMPARE(shortcuts.size(), 2);
+        QCOMPARE(shortcuts.last().at(0).toString(), "/first");
+        QVERIFY(shortcuts.last().at(2).toString().isEmpty());
+
         QCOMPARE(shell.panelScreen(), shell.primaryScreen());
         send("active-output DP-2\tvolume up\n");
         QTRY_COMPARE(seen.size(), 1);

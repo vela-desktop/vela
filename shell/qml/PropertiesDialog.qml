@@ -27,6 +27,7 @@ Window {
     property bool readOnly: false
     property int permissions: 0
     readonly property bool single: paths.length === 1
+    readonly property bool canRename: single && !!info.entryKey && Desktop.canRename(paths[0])
     readonly property bool changed: (single && newName !== info.name)
         || readOnly !== info.readOnly
         || (single && permissions !== info.permissions)
@@ -35,6 +36,7 @@ Window {
     property string contentText: ""
     property string defaultApp: ""
     property string defaultAppIcon: ""
+    property string error: ""
 
     Connections {
         target: Menus
@@ -63,6 +65,7 @@ Window {
     }
 
     function load(list) {
+        error = ""
         paths = list
         info = Properties.describe(list)
         newName = info.name
@@ -94,17 +97,57 @@ Window {
     }
 
     function apply() {
-        if (readOnly !== info.readOnly) {
-            Properties.setReadOnly(paths, readOnly)
+        const name = newName.trim()
+        const rename = single && newName !== info.name
+        if (rename && (!canRename || !name || name === "." || name === ".." || name.includes("/"))) {
+            error = qsTr("Choose a valid name.")
+            return false
         }
-        if (single && permissions !== info.permissions) {
-            Properties.setPermissions(paths[0], permissions)
+        let key = info.entryKey
+        let linkTarget
+        let saved = true
+        const requestedReadOnly = readOnly === info.readOnly ? -1 : Number(readOnly)
+        const requestedMode = single && permissions !== info.permissions ? permissions : -1
+        if (requestedReadOnly >= 0 || requestedMode >= 0) {
+            const result = Properties.setAttributes(info.token, requestedReadOnly, requestedMode)
+            if (result.reloadRequired) {
+                load(paths)
+                error = qsTr("The selection changed. Review the current permissions.")
+                return false
+            }
+            saved = !!result.success
+            key = result.entryKey
+            linkTarget = result.linkTargetKey
+            if (saved && single) {
+                // A failed rename can be retried without repeating chmod.
+                permissions = result.permissions
+                readOnly = !(permissions & 0o200)
+                info = Object.assign({}, info, { entryKey: key, permissions: permissions, readOnly: readOnly })
+            }
         }
-        if (single && newName !== info.name && Desktop.rename(paths[0], newName)) {
+        // Record Undo after any mode changes, using the updated key.
+        if (rename && name !== info.name) {
+            const renamedKey = key && Desktop.renameWithKey(paths[0], name, key)
+            if (!renamedKey) {
+                error = saved ? qsTr("Could not rename this item.") : qsTr("Could not change permissions or rename this item.")
+                return false
+            }
             const dir = paths[0].substring(0, paths[0].lastIndexOf("/") + 1)
-            paths = [dir + newName]
+            load([dir + name])
+            // Retry only the refused edits, and only on the renamed entry.
+            // A symlink can still have the same name but a new target.
+            if (!saved && info.entryKey === renamedKey && info.linkTargetKey === linkTarget) {
+                if (requestedReadOnly >= 0) readOnly = !!requestedReadOnly
+                if (requestedMode >= 0) permissions = requestedMode
+            }
+        } else if (saved) {
+            load(paths)
         }
-        load(paths)
+        if (!saved) {
+            error = qsTr("Could not change all permissions.")
+            return false
+        }
+        return true
     }
 
     // Where the window is (in the center of the output): for menus.
@@ -171,7 +214,7 @@ Window {
             border.color: Theme.stroke
             focus: true
             Keys.onEscapePressed: root.close()
-            Keys.onReturnPressed: { root.apply(); root.close() }
+            Keys.onReturnPressed: event => { if (!event.isAutoRepeat && root.apply()) root.close() }
 
             Text {
                 x: 24
@@ -245,7 +288,7 @@ Window {
                             id: nameField
                             anchors { left: parent.left; right: parent.right; leftMargin: 10; rightMargin: 10; verticalCenter: parent.verticalCenter }
                             text: root.newName
-                            readOnly: !root.single
+                            readOnly: !root.canRename
                             mapToScreen: (x, y) => root.screenPoint(nameField, x, y)
                             onTextEdited: root.newName = text
                         }
@@ -388,14 +431,23 @@ Window {
                 Row { Label { text: qsTr("File size:") } Value { text: root.sizeText } }
             }
 
+            Text {
+                anchors { left: parent.left; right: parent.right; bottom: actions.top; leftMargin: 24; rightMargin: 24; bottomMargin: 6 }
+                visible: root.error !== ""
+                text: root.error
+                color: Theme.light ? "#c42b1c" : "#ff99a4"
+                font.pixelSize: Theme.fontCaption
+                wrapMode: Text.WordWrap
+            }
             Row {
+                id: actions
                 anchors { right: parent.right; bottom: parent.bottom; margins: 20 }
                 spacing: 8
 
                 Button {
                     text: "OK"
                     accent: true
-                    onClicked: { root.apply(); root.close() }
+                    onClicked: if (root.apply()) root.close()
                 }
                 Button {
                     text: qsTr("Cancel")

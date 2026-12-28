@@ -56,7 +56,7 @@ vela_add_model(vela-sleep-guard sleepguard Qt6::DBus Qt6::Network)
 vela_add_model(vela-power-policy powerpolicy Qt6::Core)
 vela_add_model(vela-battery-notices batterynotices vela-notifications vela-battery)
 vela_add_model(vela-search-results searchresults vela-apps vela-calculator vela-settings-catalog)
-vela_add_model(vela-desktop-model desktopmodel vela-apps vela-system-actions Qt6::Gui Qt6::Network)
+vela_add_model(vela-desktop-model desktopmodel vela-apps vela-system-actions vela-removal Qt6::Gui Qt6::Network)
 vela_add_model(vela-crash-notices crashnotices vela-notifications)
 vela_add_model(vela-screen-sharing screensharing Qt6::Gui Qt6::Network)
 vela_add_model(vela-accessibility accessibility Qt6::DBus Qt6::Gui Qt6::Network)
@@ -400,10 +400,11 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-servicemenus-test PRIVATE vela-service-menus Qt6::Test)
     vela_add_qt_test(NAME shell-service-menus COMMAND vela-servicemenus-test TIMEOUT 15)
 
-    qt_add_executable(vela-desktop-clipboard-test tests/desktopclipboard.cpp)
+    qt_add_executable(vela-desktop-clipboard-test tests/desktopclipboard.cpp src/fileproperties.cpp src/fileproperties.h)
     target_include_directories(vela-desktop-clipboard-test PRIVATE src)
     target_compile_options(vela-desktop-clipboard-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-desktop-clipboard-test PRIVATE vela-desktop-model Qt6::Test)
+    target_link_libraries(vela-desktop-clipboard-test PRIVATE vela-desktop-model vela-dates Qt6::Test)
+    target_link_options(vela-desktop-clipboard-test PRIVATE "LINKER:--wrap=statx" "LINKER:--wrap=chmod")
     add_test(NAME shell-desktop-clipboard COMMAND vela-desktop-clipboard-test)
     set_tests_properties(shell-desktop-clipboard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
 
@@ -440,7 +441,9 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-shell-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-shell-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)
     target_link_libraries(vela-shell-test PRIVATE vela-controls vela-controlsplugin vela-bluetooth-uiplugin Qt6::QuickTest)
-    vela_add_qt_test(NAME shell-controls COMMAND vela-shell-test TIMEOUT 60)
+    # This suite waits for real animations and press-and-hold gestures.
+    # It already took 58 s under ASan before the extra dialog cases.
+    vela_add_qt_test(NAME shell-controls COMMAND vela-shell-test TIMEOUT 90)
     vela_add_qt_test(NAME shell-controls-no-effects COMMAND vela-shell-test TIMEOUT 60
         ENVIRONMENT "VELA_TEST_ANIMATION_EFFECTS=no")
     # Under a theme of expressive controls and motion (common/tests/quicktest.h,
