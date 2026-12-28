@@ -31,7 +31,8 @@ QtObject {
             if (target) result.linkTargetKey = target
             return result
         }
-        mode = permissions >= 0 ? permissions : (readOnly ? mode & ~0o222 : mode | 0o200)
+        if (permissions >= 0) mode = permissions
+        if (readOnly >= 0) mode = readOnly ? mode & ~0o222 : mode | 0o200
         return { success: true, entryKey: "updated", permissions: mode }
     }
 }

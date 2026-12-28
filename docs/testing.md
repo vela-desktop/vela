@@ -201,7 +201,12 @@ In `propertiesRejectEditDuringModeChange`, a writer changes the file
 after `chmod` or just before the final name check. The new mode may
 already be on disk. A stale request must leave even an unrelated file
 in the selection untouched. Properties reloads the selection and waits
-for a new edit before changing permissions again.
+for a new edit before changing permissions again. In
+`propertiesRecheckBeforeRename`, a writer edits the target just before
+or after the name check. Even if the selected symlink stays unchanged,
+the dialog must reload and skip the rename. The tests also combine
+Read-only and Execute, including a retry after a refused permission
+change and a successful rename.
 
 ### Copy and move publication
 

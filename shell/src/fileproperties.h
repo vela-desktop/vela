@@ -25,7 +25,8 @@ public:
     // so counts from different windows don't mix.
     Q_INVOKABLE QVariantMap describe(const QStringList& paths);
 
-    // -1 leaves an attribute alone. The result separates permission
+    // -1 leaves an attribute alone. An explicit Read-only change sets
+    // the write bits after applying permissions. The result separates mode
     // changes from the key for an independent rename in the same Apply.
     Q_INVOKABLE QVariantMap setAttributes(int token, int readOnly, int permissions);
     // "Opens with" → Change: the default app for that file type.
@@ -41,6 +42,7 @@ private:
         QString path;
         vela::files::removal::Identity name;
         vela::files::removal::Identity target;
+        bool canRename = false;
     };
     QList<Entry> m_entries;
     QThreadPool m_pool;

@@ -10,10 +10,13 @@ Item {
         when: windowShown
 
         function test_rename_after_permission_refusal_data() {
-            return [{ tag: "read-only" }, { tag: "permissions", mode: 0o750 },
-                    { tag: "updated-target", link: true },
-                    { tag: "replaced-name", replacement: "name" },
-                    { tag: "replaced-target", link: true, replacement: "target" }]
+            return [{ tag: "read-only", readOnly: true, expected: 0o500 },
+                    { tag: "permissions", mode: 0o750, expected: 0o750 },
+                    { tag: "read-only-and-execute", initial: 0o666, readOnly: true, mode: 0o777, expected: 0o555 },
+                    { tag: "writable-and-no-execute", initial: 0o555, readOnly: false, mode: 0o444, expected: 0o644 },
+                    { tag: "updated-target", link: true, readOnly: true, expected: 0o500 },
+                    { tag: "replaced-name", replacement: "name", readOnly: true },
+                    { tag: "replaced-target", link: true, replacement: "target", readOnly: true }]
         }
 
         function propertiesDialog() {
@@ -55,7 +58,7 @@ Item {
             const dialog = propertiesDialog()
             verify(dialog)
             Properties.attempts = []
-            Properties.mode = 0o700
+            Properties.mode = row.initial ?? 0o700
             Properties.replacement = row.replacement || ""
             Properties.target = row.link ? "initial" : ""
             dialog.load(["/old"])
@@ -64,9 +67,12 @@ Item {
             // target key since the dialog was first loaded.
             if (row.link) Properties.target = "target"
             dialog.newName = "new"
-            if (row.mode) dialog.permissions = row.mode
-            else dialog.readOnly = true
+            if (row.mode !== undefined) dialog.permissions = row.mode
+            if (row.readOnly !== undefined) dialog.readOnly = row.readOnly
+            const readOnly = row.readOnly === undefined ? -1 : Number(row.readOnly)
+            const permissions = row.mode ?? -1
             verify(!dialog.apply())
+            compare(Properties.attempts[0], { id: first, readOnly, permissions })
             compare(dialog.paths, ["/new"])
             compare(dialog.newName, "new")
             verify(dialog.error !== "")
@@ -76,8 +82,10 @@ Item {
             verify(dialog.apply())
             compare(Properties.attempts.length, row.replacement ? 1 : 2)
             if (!row.replacement) {
-                compare(Properties.attempts[1], { id: retry, readOnly: row.mode ? -1 : 1, permissions: row.mode || -1 })
-                compare(Properties.mode, row.mode || 0o500)
+                compare(Properties.attempts[1], { id: retry, readOnly, permissions })
+                compare(Properties.mode, row.expected)
+                compare(dialog.permissions, row.expected)
+                compare(dialog.readOnly, !(row.expected & 0o200))
             }
             verify(!dialog.changed)
             compare(dialog.error, "")

@@ -131,10 +131,12 @@ QVariantMap FileProperties::describe(const QStringList& paths)
 
     if (paths.size() == 1) {
         // A mount root can be chmod'ed, but never offer it for rename.
-        const auto& name = m_entries.constFirst().name;
+        auto& entry = m_entries.first();
+        const auto& name = entry.name;
         if (name.valid() && name == identify(paths.constFirst())) {
+            entry.canRename = true;
             out.insert(QStringLiteral("entryKey"), entryKey(name));
-            const auto& target = m_entries.constFirst().target;
+            const auto& target = entry.target;
             if (name != target) {
                 out.insert(QStringLiteral("linkTargetKey"), entryKey(target));
             }
@@ -258,15 +260,31 @@ QVariantMap FileProperties::setAttributes(int token, int readOnly, int permissio
         if (previous != changes.cend()) {
             return true;
         }
-        const auto mode = permissions >= 0 ? (st.st_mode & ~mode_t(0777)) | mode_t(permissions & 0777)
-            : readOnly                     ? st.st_mode & ~mode_t(0222)
-                                           : st.st_mode | mode_t(0200);
+        auto mode = st.st_mode;
+        if (permissions >= 0) {
+            mode = (mode & ~mode_t(0777)) | mode_t(permissions & 0777);
+        }
+        if (readOnly >= 0) {
+            mode = readOnly ? mode & ~mode_t(0222) : mode | mode_t(0200);
+        }
         const auto pinned = QByteArray("/proc/self/fd/") + QByteArray::number(fd);
         const bool changed = ::chmod(pinned.constData(), mode) == 0;
         // chmod changes ctime. Keep the updated identity for a retry
         // after another item failed, without adopting a replacement.
         const auto current = identifyForAttributes(fd, entry.name.parent);
         if (!changed && current != entry.target) {
+            return false;
+        }
+        const auto name = entry.name == entry.target ? current : entry.name;
+        // Validate the name and its rename key in a single lookup.
+        // Only a selection offered for rename needs to exclude mount roots.
+        const auto observed = entry.canRename ? identify(entry.path) : identifyForAttributes(entry.path);
+        // A write to the target leaves a symlink's identity unchanged.
+        // Check the pinned file again after looking up the name.
+        if (identifyForAttributes(fd, entry.name.parent) != current) {
+            if (changed) {
+                reloadRequired = true;
+            }
             return false;
         }
         if (changed) {
@@ -282,10 +300,8 @@ QVariantMap FileProperties::setAttributes(int token, int readOnly, int permissio
                 changes.insert(key, { current.item.birth, entry.target.change, current.change });
             }
         }
-        const auto name = entry.name == entry.target ? current : entry.name;
-        const auto observed = identifyForAttributes(entry.path);
         if (name != observed) {
-            if (changed && name.item == observed.item && name.parent == observed.parent) {
+            if (changed && (m_entries.size() == 1 || (name.item == observed.item && name.parent == observed.parent))) {
                 reloadRequired = true;
             }
             return false;
@@ -295,7 +311,7 @@ QVariantMap FileProperties::setAttributes(int token, int readOnly, int permissio
         if (m_entries.size() == 1) {
             // Write access to the parent can still permit rename when
             // the caller does not own the file and chmod was refused.
-            if (name == identify(entry.path)) {
+            if (entry.canRename) {
                 result.insert(QStringLiteral("entryKey"), entryKey(name));
                 if (name != current) {
                     result.insert(QStringLiteral("linkTargetKey"), entryKey(current));

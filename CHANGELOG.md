@@ -50,8 +50,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - Deleting a file inside a folder in the Recycle Bin now preserves the
   restore information of a separate item with the same name.
 
-- If another app edits a file while you change its permissions, Properties
-  shows the current permissions so you can review them before trying again.
+- Properties saves Read-only and Execute together. If another app edits
+  the file while permissions change, even through a symbolic link, you
+  can review the current permissions before trying again.
 
 - Touchscreens now work in Wayland and X11 apps. You can drag windows by
   their title bars, press and hold for a menu, and scroll with two fingers
