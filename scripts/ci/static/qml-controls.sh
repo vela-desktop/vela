@@ -40,12 +40,12 @@ from pathlib import Path
 GAP = r"(?:\s|//[^\n]*\n|/\*(?:[^*]|\*(?!/))*\*/)*"
 PRIVATE = {
     rf"\bToolTip{GAP}(?:\{{|\.{GAP}[a-z])": "Use Vela.Controls' HoverTip for a tooltip",
-    rf"\b(?:Popup|Menu){GAP}\{{": "Use Settings' Flyout for what opens over the page",
+    rf"\b(?:Popup|Menu){GAP}\{{": "Use Vela.Controls' Flyout for what opens over the page",
 }
 found = False
 for name in subprocess.check_output(["git", "ls-files", "-z", "*.qml"], text=True).split("\0"):
     path = Path(name)
-    if not path.is_file() or name == "settings/qml/Flyout.qml":
+    if not path.is_file() or name == "common/controls/Flyout.qml":
         continue
     source = path.read_text(encoding="utf-8")
     for pattern, message in PRIVATE.items():

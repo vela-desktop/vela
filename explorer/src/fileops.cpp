@@ -18,7 +18,6 @@
 #include "../../common/shellquote.h"
 
 #include <QClipboard>
-#include <QCollator>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDBusConnection>
@@ -3893,19 +3892,7 @@ QString FileOps::formatSize(double bytes) const
 
 QStringList FileOps::subfolders(const QString& path, bool hidden) const
 {
-    QDir::Filters filters = QDir::Dirs | QDir::NoDotAndDotDot;
-    if (hidden) {
-        filters |= QDir::Hidden;
-    }
-    QStringList names = QDir(path).entryList(filters);
-    QCollator collator;
-    if (collator.locale() == QLocale::c()) {
-        collator.setLocale(QLocale(QLocale::English));
-    }
-    collator.setNumericMode(true);
-    collator.setCaseSensitivity(Qt::CaseInsensitive);
-    std::sort(names.begin(), names.end(), collator);
-    return names;
+    return FolderModel::subfolders(path, hidden);
 }
 
 QString FileOps::resolve(const QString& text, const QString& base) const

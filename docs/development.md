@@ -25,8 +25,9 @@ The Fedora and Ubuntu development lists include private Qt headers for the RHI g
 Install the `libudev` development files for automatic matching of built-in touchscreens and pens to laptop panels. CMake warns if they are missing. That build treats all physical digitizers as external devices and uses the [single-output or configured mapping](touch.md#52-which-output-a-device-belongs-to).
 
 For manual source installations, build dependencies alone are insufficient:
-install the runtime portal backends separately, especially
-`xdg-desktop-portal-wlr` for screen sharing and screenshots. See the
+install the [portal frontend](desktop-portals.md) and the GTK and wlr
+backends separately. Vela builds its own FileChooser and Settings backend.
+See the
 [manual installation notes](installation.md#other-distributions).
 
 <details>
@@ -727,6 +728,7 @@ bluetooth/          vela-bluetooth, its pairing agent and client library (docs/b
 brightness/         vela-brightness: DDC/CI and backlights (docs/brightness.md)
 capture/            the screen capture engine shared by tools and recorders
 updates/            vela-update-daemon (docs/updates.md)
+portals/            desktop portal backend and private file chooser protocol
 session/            login entry, systemd target and portal integration
 packaging/          cross-distro vela-update and shared updater tests
 packaging/arch/     Arch Linux PKGBUILD

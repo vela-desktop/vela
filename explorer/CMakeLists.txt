@@ -28,6 +28,8 @@ add_library(vela-files-core OBJECT
     src/fileops.h
     src/foldermodel.cpp
     src/foldermodel.h
+    src/picker.cpp
+    src/picker.h
     src/peek.cpp
     src/peek.h
     src/places.cpp
@@ -46,7 +48,7 @@ if(FILES_HAVE_MEDIA)
 endif()
 target_link_libraries(vela-files-core PUBLIC
     vela-apps vela-system-actions vela-removal vela-service-menus vela-thumbnails
-    vela-dates vela-process
+    vela-dates vela-process vela-chooser-wire
     Qt6::DBus
     Qt6::Gui
     Qt6::Network
@@ -54,7 +56,22 @@ target_link_libraries(vela-files-core PUBLIC
     Qt6::Quick
     Qt6::Svg)
 
-qt_add_executable(vela-files src/main.cpp)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(FILES_WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+pkg_get_variable(FILES_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
+set(foreign_xml ${FILES_WAYLAND_PROTOCOLS_DIR}/unstable/xdg-foreign/xdg-foreign-unstable-v2.xml)
+set(foreign_protocol ${CMAKE_CURRENT_BINARY_DIR}/xdg-foreign-unstable-v2)
+add_custom_command(
+    OUTPUT ${foreign_protocol}-client-protocol.h ${foreign_protocol}-protocol.c
+    COMMAND ${WAYLAND_SCANNER} client-header ${foreign_xml} ${foreign_protocol}-client-protocol.h
+    COMMAND ${WAYLAND_SCANNER} private-code ${foreign_xml} ${foreign_protocol}-protocol.c
+    DEPENDS ${foreign_xml})
+
+qt_add_executable(vela-files src/main.cpp src/foreignparent.cpp src/foreignparent.h
+    src/pickerprocess.cpp src/pickerprocess.h
+    ${foreign_protocol}-client-protocol.h ${foreign_protocol}-protocol.c)
+target_include_directories(vela-files PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
 set(PEEK_PDF_QML "")
 if(FILES_HAVE_PDF)
@@ -67,7 +84,11 @@ endif()
 
 set(FILES_QML_FILES
     qml/Main.qml
+    qml/PickerWindow.qml
+    qml/PickerPage.qml
+    qml/PickerOptions.qml
     qml/TabPage.qml
+    qml/FolderSelection.qml
     qml/NavPane.qml
     qml/FilesLayer.qml
     qml/AddressBar.qml
@@ -107,7 +128,7 @@ qt_add_qml_module(vela-files
 
 target_compile_options(vela-files PRIVATE -Wall -Wextra)
 target_link_libraries(vela-files PRIVATE vela-alloc
-    vela-files-core
+    vela-files-core PkgConfig::FILES_WAYLAND_CLIENT
     Vela::Controls)
 
 # The tests (ctest): copies and moves without a UI, with the cases that must
@@ -129,6 +150,13 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME files-copies COMMAND vela-files-test ISOLATE_XDG TIMEOUT 120)
     vela_add_qt_test(NAME files-copies-inhibit COMMAND vela-files-test keepsAwakeWhileWorking
         REQUIRE_PRIVATE_DBUS ISOLATE_XDG TIMEOUT 60)
+
+    # Selection and asynchronous navigation on a temporary filesystem.
+    qt_add_executable(vela-files-picker-test tests/picker_test.cpp)
+    target_compile_options(vela-files-picker-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-files-picker-test PRIVATE vela-files-core Qt6::Test)
+    target_link_options(vela-files-picker-test PRIVATE "LINKER:--wrap=statx")
+    vela_add_qt_test(NAME files-picker COMMAND vela-files-picker-test ISOLATE_XDG)
     # The icons the folder's entries show, on an icon theme of the test's own.
     qt_add_executable(vela-files-foldermodel-test tests/foldermodel_test.cpp)
     target_compile_options(vela-files-foldermodel-test PRIVATE -Wall -Wextra)

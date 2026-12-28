@@ -166,8 +166,9 @@ QVariantList readRecentFiles(const QString& xbelPath, int limit)
 
 } // namespace
 
-Places::Places(QObject* parent)
+Places::Places(QObject* parent, Use use)
     : QObject(parent)
+    , m_use(use)
     , m_drivesGeneration(std::make_shared<std::atomic<quint64>>(0))
     , m_recentGeneration(std::make_shared<std::atomic<quint64>>(0))
 {
@@ -263,7 +264,9 @@ void Places::loadQuickAccess()
     }
     m_quickAccess.clear();
     for (const QString& path : std::as_const(m_pinned)) {
-        if (!QFileInfo(path).isDir()) {
+        // A pinned share may be asleep. The picker validates it in
+        // Picker::visit on a worker only when the user asks to go there.
+        if (!QDir::isAbsolutePath(path) || (m_use == Use::Files && !QFileInfo(path).isDir())) {
             continue;
         }
         m_quickAccess.append(QVariantMap { { QStringLiteral("name"), displayName(path) },

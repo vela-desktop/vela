@@ -11,6 +11,9 @@ import Vela.Controls
 // accept file drops.
 NavigationPane {
     id: placesPane
+    property bool chooser: false
+    readonly property var operations: chooser ? null : Ops
+    property var places: Places
     property string current // the open location, to highlight it
     signal navigate(string location)
     signal openInNewTab(string location)
@@ -47,6 +50,7 @@ NavigationPane {
         }
 
         function openMenu(x, y, keyboard) {
+            if (placesPane.chooser) return
             const p = entry.mapToItem(null, x, y)
             placesPane.contextMenu(placesPane.entryMenu(entry), p.x, p.y, keyboard)
         }
@@ -57,11 +61,11 @@ NavigationPane {
             if (volume !== "") placesPane.openVolume(volume)
             else placesPane.navigate(location)
         }
-        hasMenu: true
+        hasMenu: !placesPane.chooser
         onKeyboardMenu: openMenu(width / 2, height, true)
         MouseArea {
             anchors.fill: parent
-            acceptedButtons: Qt.MiddleButton | Qt.RightButton
+            acceptedButtons: placesPane.chooser ? Qt.NoButton : Qt.MiddleButton | Qt.RightButton
             property string start
             onPressed: start = entry.destination
             onClicked: mouse => {
@@ -78,11 +82,11 @@ NavigationPane {
         DropArea {
             id: drop
             anchors.fill: parent
-            enabled: entry.droppable
+            enabled: !placesPane.chooser && entry.droppable
             onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
             onDropped: drop => {
-                const act = Ops.dropActionFromModifiers()
-                Ops.drop(drop.urls.map(u => u.toString()), entry.location, act)
+                const act = placesPane.operations.dropActionFromModifiers()
+                placesPane.operations.drop(drop.urls.map(u => u.toString()), entry.location, act)
                 drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
             }
         }
@@ -90,44 +94,45 @@ NavigationPane {
 
     // An entry's menu: Open, Open in new tab, the pin, Properties.
     function entryMenu(entry) {
+        if (chooser) return []
         const loc = entry.location
         const volume = entry.volume
         const device = entry.device
         if (volume !== "") {
             return [{ get text() { return qsTr("&Open") }, icon: "document-open",
-                get enabled() { return Places.drives.some(d => d.volume === volume && !d.mounted) },
+                get enabled() { return placesPane.places.drives.some(d => d.volume === volume && !d.mounted) },
                 action: () => placesPane.openVolume(volume) }]
         }
         const entries = [
             { get text() { return qsTr("&Open") }, icon: "document-open", action: () => placesPane.navigate(loc) },
             { get text() { return qsTr("Open in new &tab") }, icon: "tab-new", action: () => placesPane.openInNewTab(loc) },
-            { get text() { return qsTr("Open in new &window") }, icon: "window-new", action: () => Ops.newWindow(loc) }
+            { get text() { return qsTr("Open in new &window") }, icon: "window-new", action: () => placesPane.operations.newWindow(loc) }
         ]
-        if (loc.startsWith("/") && loc !== Places.trash) {
+        if (loc.startsWith("/") && loc !== placesPane.places.trash) {
             entries.push({ separator: true })
-            entries.push(Places.isPinned(loc)
-                ? { get text() { return qsTr("&Unpin from Quick access") }, icon: "window-unpin", action: () => Places.unpin(loc) }
-                : { get text() { return qsTr("Pin to &Quick access") }, icon: "window-pin", action: () => Places.pin(loc) })
+            entries.push(placesPane.places.isPinned(loc)
+                ? { get text() { return qsTr("&Unpin from Quick access") }, icon: "window-unpin", action: () => placesPane.places.unpin(loc) }
+                : { get text() { return qsTr("Pin to &Quick access") }, icon: "window-pin", action: () => placesPane.places.pin(loc) })
             entries.push({ get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", action: () => System.openTerminal(loc) })
             if (device !== "") {
                 entries.push({ get text() { return qsTr("E&ject") }, icon: "media-eject",
-                    get enabled() { return Places.drives.some(d => d.mounted && d.path === loc && d.device === device) },
-                    action: () => Places.eject(device) })
+                    get enabled() { return placesPane.places.drives.some(d => d.mounted && d.path === loc && d.device === device) },
+                    action: () => placesPane.places.eject(device) })
             }
             entries.push({ separator: true })
-            entries.push({ get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([loc]) })
+            entries.push({ get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => placesPane.operations.showProperties([loc]) })
         }
-        if (loc === Places.trash) {
+        if (loc === placesPane.places.trash) {
             entries.push({ separator: true })
             entries.push({ get text() { return qsTr("&Empty Recycle Bin") }, icon: "trash-empty", action: () => placesPane.emptyTrashRequested() })
         }
         return entries
     }
 
-    Entry { icon.name: "go-home"; text: qsTr("Home"); location: "home:" }
+    Entry { icon.name: "go-home"; text: qsTr("Home"); location: placesPane.chooser ? placesPane.places.home : "home:" }
     Item { width: 1; height: 8 }
     Repeater {
-        model: Places.quickAccess
+        model: placesPane.places.quickAccess
         delegate: Entry {
             required property var modelData
             icon.name: modelData.icon
@@ -137,9 +142,13 @@ NavigationPane {
         }
     }
     Rectangle { width: placesPane.rowWidth; height: 1; color: Theme.divider }
-    Entry { icon.name: "computer"; text: qsTr("This PC"); location: "thispc:" }
+    Entry {
+        icon.name: "computer"
+        text: placesPane.chooser ? qsTr("Local Disk") : qsTr("This PC")
+        location: placesPane.chooser ? "/" : "thispc:"
+    }
     Repeater {
-        model: Places.drives
+        model: placesPane.chooser ? placesPane.places.drives.filter(d => d.path !== "/") : placesPane.places.drives
         delegate: Entry {
             required property var modelData
             icon.name: modelData.icon
@@ -151,7 +160,7 @@ NavigationPane {
             indent: 16
         }
     }
-    Entry { icon.name: "user-home"; text: Places.userName; location: Places.home; indent: 16 }
-    Rectangle { width: placesPane.rowWidth; height: 1; color: Theme.divider }
-    Entry { icon.name: "user-trash"; text: qsTr("Recycle Bin"); location: Places.trash }
+    Entry { visible: !placesPane.chooser; icon.name: "user-home"; text: placesPane.places.userName; location: placesPane.places.home; indent: 16 }
+    Rectangle { visible: !placesPane.chooser; width: placesPane.rowWidth; height: 1; color: Theme.divider }
+    Entry { visible: !placesPane.chooser; icon.name: "user-trash"; text: qsTr("Recycle Bin"); location: placesPane.places.trash }
 }

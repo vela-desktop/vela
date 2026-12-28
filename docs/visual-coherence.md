@@ -178,7 +178,7 @@ and `Link`; Settings `Toggle.qml` and `Slider.qml`; Properties a `Check`; the
 night light page a `Radio`; the file dialogs a `Field`; the Notification Center
 a `SmallButton`; Files a `ToolButton`. Each copy decides alone whether to
 animate, and most don't. Yet `TextBox` (a `QtQuick.Controls.Basic` `TextField`)
-and Settings' `Choice` (a `ComboBox`) already show the other way: Qt's
+and the shared `Choice` (a `ComboBox`) already show the other way: Qt's
 behavior, Vela's look.
 
 **D13. Quick Settings doesn't move** [§6.10]. It enters with a fade and 12 units
@@ -1267,7 +1267,7 @@ that runs while the view is stopping.
 
 Nothing may move the view while the wheel does: a row that passes under a
 still pointer becomes the current one of a menu or a drop-down, and bringing it
-into view stopped the wheel there. Settings' `Choice` ignores the hover while
+into view stopped the wheel there. The shared `Choice` ignores the hover while
 its rows move, and a menu brings only the keyboard's row into view.
 
 It tells the devices apart by the event's source, which QML's `WheelEvent`

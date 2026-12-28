@@ -247,7 +247,13 @@ target_link_libraries(vela-testlock PRIVATE proto-session-lock)
 vela_client_protocol(proto-pointer-constraints
     ${TOOLS_WAYLAND_PROTOCOLS_DIR}/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml
     pointer-constraints-unstable-v1)
-add_executable(vela-pattern vela-pattern.c)
+foreach(version v1 v2)
+    vela_client_protocol(proto-xdg-foreign-${version}
+        ${TOOLS_WAYLAND_PROTOCOLS_DIR}/unstable/xdg-foreign/xdg-foreign-unstable-${version}.xml
+        xdg-foreign-unstable-${version})
+endforeach()
+add_executable(vela-pattern vela-pattern.c pattern-foreign.c)
+target_link_libraries(vela-pattern PRIVATE proto-xdg-foreign-v1 proto-xdg-foreign-v2)
 target_link_libraries(vela-pattern PRIVATE proto-xdg-shell proto-viewporter proto-fractional-scale
     proto-xdg-decoration proto-pointer-constraints proto-background-effect)
 

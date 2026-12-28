@@ -36,7 +36,8 @@ class Places : public QObject {
     Q_PROPERTY(QString userName READ userName CONSTANT)
 
 public:
-    explicit Places(QObject* parent = nullptr);
+    enum class Use { Files, Picker };
+    explicit Places(QObject* parent = nullptr, Use use = Use::Files);
     ~Places() override;
     void setTransferGuard(std::function<bool(const QString&)> guard);
     QStringList ejectingDevices() const { return m_ejecting.values(); }
@@ -91,6 +92,7 @@ private:
     void publishDrives();
     void applyRemovableFlags();
 
+    const Use m_use;
     QStringList m_pinned;
     QVariantList m_quickAccess;
     QVariantList m_drives;

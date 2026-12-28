@@ -264,7 +264,7 @@ private slots:
         QQmlEngine engine;
         vela::controls::install(engine, Appearance::Mode::Apps);
         engine.rootContext()->setContextProperty(QStringLiteral("Prefs"), &prefs);
-        // The Settings module flattens pages/ next to Choice.qml.
+        // The Settings module flattens pages/ next to its row types.
         QFile page(QStringLiteral(SETTINGS_QML_DIR "/pages/TimeLanguagePage.qml"));
         QVERIFY(page.open(QIODevice::ReadOnly));
         QQmlComponent component(&engine);

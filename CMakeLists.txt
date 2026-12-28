@@ -164,6 +164,7 @@ if(VELA_BUILD_SHELL)
     add_subdirectory(shell)
     add_subdirectory(settings)
     add_subdirectory(explorer)
+    add_subdirectory(portals)
     add_subdirectory(lock)
     # Theme and style files and the styles' pictures (docs/configuration.md,
     # "Theme files"): theme= and the *-style= keys of vela.conf pick them.
@@ -213,7 +214,7 @@ endif()
 add_custom_target(vela-desktop)
 foreach(program IN ITEMS vela-compositor vela-brightness vela-bluetooth vela-update-daemon xdg-desktop-portal-vela
         vela-login-watch vela-terminal vela-shell vela-settings vela-files vela-lock
-        vela-polkit-agent vela-polkit-prompt vela-report-gui)
+        vela-polkit-agent vela-polkit-prompt vela-report-gui xdg-desktop-portal-vela-apps)
     if(TARGET ${program})
         add_dependencies(vela-desktop ${program})
     endif()
@@ -231,7 +232,8 @@ if(VELA_BUILD_TOOLS)
             vela-compositor-alloc-count vela-compositor-region-fail vela-compositor-surface-changes
             vela-getline-fail-preload vela-libc-fail-preload)
         if(VELA_BUILD_SHELL)
-            add_dependencies(vela-gpu-tests vela-displays-test vela-customshortcuts-test vela-windows-test vela-notebook vela-gallery)
+            add_dependencies(vela-gpu-tests vela-displays-test vela-customshortcuts-test vela-windows-test vela-notebook vela-gallery
+                vela-portal-test)
         endif()
         get_property(clients DIRECTORY tools PROPERTY BUILDSYSTEM_TARGETS)
         foreach(client IN LISTS clients)
@@ -359,10 +361,11 @@ if(VELA_PACKAGE_DEB)
     # Executables, icon themes and launch scripts require these at runtime
     # even when not linked as ELF libraries (shlibdeps handles the rest).
     # Vela uses Breeze by default; Qt needs the SVG icon engine to render it.
-    # ScreenCast and Screenshot use wlr; this is required even without Recommends.
+    # The portal frontend selects Vela for Files and Settings and wlr
+    # for capture, including on installations without Recommends.
     # Compress and Extract All invoke bsdtar from libarchive-tools.
     set(CPACK_DEBIAN_PACKAGE_DEPENDS
-        "git, curl, apt, dpkg, sudo, util-linux, libarchive-tools, xdg-utils, xdg-terminal-exec, xdg-desktop-portal-wlr, breeze-icon-theme, qt6-svg-plugins, qt6-wayland, layer-shell-qt, xwayland, pipewire, wireplumber, polkitd, systemd, dbus-user-session, python3 (>= 3.13), qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript")
+        "git, curl, apt, dpkg, sudo, util-linux, libarchive-tools, xdg-utils, xdg-terminal-exec, xdg-desktop-portal, xdg-desktop-portal-wlr, breeze-icon-theme, qt6-svg-plugins, qt6-wayland, layer-shell-qt, xwayland, pipewire, wireplumber, polkitd, systemd, dbus-user-session, python3 (>= 3.13), qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript")
     # Beta updates require cosign to verify signed release provenance, matching
     # Arch's PKGBUILD.beta (Ubuntu 26.10 ships cosign in universe).
     if(VELA_PACKAGE_CHANNEL STREQUAL "beta")
@@ -376,7 +379,7 @@ if(VELA_PACKAGE_DEB)
     # screen capture (session/vela-portals.conf). qml6-module-qtmultimedia
     # powers File Explorer's video/audio quick preview, matching Arch and Fedora.
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS
-        "bluez, konsole | x-terminal-emulator, qml6-module-qtmultimedia, upower, xdg-desktop-portal, xdg-desktop-portal-gtk")
+        "bluez, konsole | x-terminal-emulator, qml6-module-qtmultimedia, upower, xdg-desktop-portal-gtk")
     # Unlike the native Arch/Fedora specs, CPack installs these explicitly.
     if(VELA_BUILD_UPDATER)
         install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update"

@@ -507,6 +507,77 @@ They install file types of their own, so the result does not depend on the
 version of shared-mime-info. `functional-shell-open-with` searches for such an
 app in the real dialog and opens a file with it.
 
+### Desktop portals
+
+[The 0.3 portal backend](desktop-portals.md) has tests at three levels.
+Build the test helpers and run the first two levels without a desktop.
+
+```sh
+cmake --build build --target vela-portal-test vela-portal-settings-test \
+  vela-files-picker-test vela-files-foldermodel-test vela-files-views-test
+ctest --test-dir build -R '^(portal-(chooser|settings)|files-(picker|foldermodel|views-picker))$' \
+  --output-on-failure
+```
+
+- [Settings](../portals/tests/settings_test.cpp) uses a private session
+  bus and temporary configuration. Check D-Bus types, namespaces,
+  changes, broken inheritance and wallpaper accent updates.
+- [FileChooser](../portals/tests/chooser_test.cpp) uses child processes
+  that control when and how they reply. Cover cancellation before startup,
+  malformed or partial messages, a complete answer followed by a hang,
+  a lost owner, concurrent callers and a stopped broker.
+  [Picker](../explorer/tests/picker_test.cpp) controls listing and
+  validation races with temporary folders. It checks growing files,
+  redirected slow visits, search results, filters, changed destinations,
+  overwrite approval and unused names for a batch. The [window
+  tests](../explorer/tests/tst_picker.qml) deliver a visit between two
+  keystrokes, check the last row in both views and toggle write access
+  with the pointer and keyboard.
+
+The third level needs Vulkan, Python GObject bindings for Gio, the
+distribution's `xdg-desktop-portal` executable and permission store.
+Build with `VELA_BUILD_GPU_TEST_TOOLS=ON` and use the headless harness.
+
+```sh
+cmake --build build --target vela-gpu-tests
+ctest --test-dir build -R '^(functional-(foreign|portals|inhibit-portal)|portal-public)$' --output-on-failure
+```
+
+[Wayland clients](../tests/functional/test_foreign.py) check export and
+import, parenting across outputs, attention on a different workspace,
+late association and releasing a handle. The
+[frontend tests](../tests/functional/test_portals.py) call the real
+desktop portal on a private session bus, including activation. They
+exercise keyboard and pointer input, selection, saving, app options,
+settings changes, parent retirement and process loss. Verify that the
+Wayland trace sets the parent before the first buffer at 100%, 125%
+and 150%. The picker child owns no other Files window. A crash or
+cancellation must end only its own request.
+
+For an installed build use a disposable session with a private bus,
+private XDG directories, a test Wayland socket and synthetic files.
+Keep the system bus disconnected. Check the process path of the D-Bus
+owner against the installed helper. Start the frontend separately in
+`Vela:KDE`, `Vela:GNOME`, `KDE` and `GNOME`. Inspect its verbose selection
+log. Only the Vela sessions should start the Vela implementation. Check
+the GTK font setting as well as Vela appearance values. Keep both
+capture interfaces on wlr.
+
+- Use GTK's FileChooserNative and Qt's QFileDialog through their portal
+  integrations. Open an existing file and save to a new name. Check
+  the dialog's parent, the exact returned paths and the unchanged files.
+  Open a local document through a browser and check its contents.
+- With a private Documents portal, run a Flatpak editor without host
+  filesystem access. Open a file outside the app's data directory and
+  try saving in place with and without **Allow editing**. Use separate
+  permission stores and inspect the original file after each attempt.
+- Stop the server of a disposable read-only FUSE mount during navigation.
+  Redirect to Home. Check a successful selection and a cancellation
+  while the server is still stopped. Always resume that server at cleanup.
+- Inspect the selected and focused row with AT-SPI. With a screen reader
+  and a silent speech output, open and save by keyboard. Check the spoken
+  file name, selection details, initial save name and validation error.
+
 ### Settings preferences
 
 `settings-preferences` covers missing and broken folder openers with private

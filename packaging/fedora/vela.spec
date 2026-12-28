@@ -104,7 +104,8 @@ Requires:       bsdtar
 Requires:       hicolor-icon-theme
 # The icons Vela names, whatever theme is chosen (as on Arch and Ubuntu).
 Requires:       breeze-icon-theme
-# ScreenCast and Screenshot use the wlr backend selected in vela-portals.conf.
+# The portal frontend selects Vela for Files and Settings and wlr for capture.
+Requires:       xdg-desktop-portal
 Requires:       xdg-desktop-portal-wlr
 
 # Public, attested binary downloads (curl + cosign) and local RPM build fallback.
@@ -160,7 +161,10 @@ install -Dm755 packaging/vela-update-state %{buildroot}%{_libexecdir}/vela/vela-
 %{_datadir}/wayland-sessions/vela.desktop
 %{_datadir}/xdg-desktop-portal/vela-portals.conf
 %{_datadir}/xdg-desktop-portal/portals/vela.portal
+%{_datadir}/xdg-desktop-portal/portals/vela-apps.portal
 %{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.service
+%{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.apps.service
+%{_prefix}/lib/systemd/user/xdg-desktop-portal-vela-apps.service
 %{_datadir}/vela/
 %{_prefix}/lib/systemd/user/vela-session.target
 %{_prefix}/lib/systemd/user/vela-gnome-keyring-compat.service

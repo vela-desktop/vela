@@ -173,6 +173,11 @@ target_compile_options(vela-surface-discovery PRIVATE -Wall -Wextra)
 target_include_directories(vela-surface-discovery PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR})
 target_link_libraries(vela-surface-discovery PUBLIC Qt6::Gui PRIVATE PkgConfig::CONTROLS_WAYLAND_CLIENT)
 
+add_library(vela-look STATIC src/looksettings.cpp src/looksettings.h)
+target_compile_options(vela-look PRIVATE -Wall -Wextra)
+target_include_directories(vela-look PRIVATE "${PROJECT_BINARY_DIR}/i18n")
+target_link_libraries(vela-look PUBLIC vela-theme-tokens Qt6::Gui)
+
 # Only Settings and the shell follow the touch capability across reconnects.
 add_library(vela-touchscreen STATIC src/touchscreenwatch.cpp src/touchscreenwatch.h)
 target_compile_options(vela-touchscreen PRIVATE -Wall -Wextra)
@@ -211,6 +216,8 @@ set(CONTROLS_QML_FILES
     controls/RoundClip.qml
     controls/Shadow.qml
     controls/PanelMotion.qml
+    controls/Choice.qml
+    controls/Flyout.qml
     controls/Dialog.qml
     controls/HoverTip.qml
     controls/MenuStack.qml
@@ -276,6 +283,7 @@ target_include_directories(vela-controls PUBLIC src "${PROJECT_BINARY_DIR}/i18n"
     ${CMAKE_CURRENT_SOURCE_DIR}/../compositor/src)
 target_compile_options(vela-controls PRIVATE -Wall -Wextra)
 target_link_libraries(vela-controls PUBLIC
+    vela-look
     vela-color # Style.tonal (appearance.cpp)
     vela-dates # Dates (controls.h)
     vela-rendering

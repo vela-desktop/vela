@@ -10,6 +10,10 @@ QtObject {
     property string initial
     property var state: initial ? { items: [initial], index: 0 } : { items: [], index: -1 }
     readonly property string current: state.items[state.index] ?? ""
+    // Asynchronous visitors can try these destinations first, then
+    // commit back() or forward() only if opening the location succeeds.
+    readonly property string previous: state.items[state.index - 1] ?? ""
+    readonly property string next: state.items[state.index + 1] ?? ""
     readonly property bool canGoBack: state.index > 0
     readonly property bool canGoForward: state.index + 1 < state.items.length
     signal revisited(string key)

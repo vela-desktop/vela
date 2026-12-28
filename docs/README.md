@@ -54,6 +54,7 @@ Each design document opens with a status header (see [below](#status-headers)).
   - [Brightness](brightness.md): DDC/CI monitors and backlights.
   - [Laptop power management](power-management.md) covers 0.3 power sources, inactivity, protected sleep, inhibitors and brightness keys, plus plans for profiles and battery care.
   - [Battery notifications](battery-notifications.md): peripherals and the PC.
+  - [Desktop portals](desktop-portals.md) cover the Files chooser, appearance settings, parent windows and fallback in Vela 0.3.
   - [Screen sharing](screen-sharing.md): the indicator and Do not disturb while sharing.
   - [Authorization prompt](polkit-agent.md): Vela's polkit agent and dialog.
   - [Updates](updates.md): the update daemon, Settings page and notifications.

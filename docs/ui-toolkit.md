@@ -47,7 +47,7 @@ The following work is in `main` for 0.3, ahead of the published 0.2 series.
 | [Files actions](../explorer/tests/tst_tabmenus.qml), [taskbar keys](../shell/qml/Taskbar.qml) and [tray requests](../shell/tests/tray_test.cpp) | Opening a file or choosing a tray action still reaches its original target after a selection change or row reorder. Stale replies cannot replace a newer tray menu. |
 | [Files startup](../explorer/src/main.cpp) | After the first swap, [watchAndReload()](../common/src/appearance.cpp) installs watches and reads the configuration again. A change to the theme or hidden menu entries during startup takes effect without a second edit. |
 | [Named card controls](../settings/tests/tst_card.qml) and [service requests](../shell/tests/requested_switches.cpp) | Nested controls can inherit a card title. A newer switch request supersedes the older one. Losing the service cancels the request. |
-| [Tooltip and popup placement](visual-coherence.md#614-what-shows-in-front-and-where-it-fits) | Apps share `HoverTip`. Settings keeps its own `Flyout`. Both respect the window edges. |
+| [Tooltip and popup placement](visual-coherence.md#614-what-shows-in-front-and-where-it-fits) | Apps share `HoverTip`. Settings and Files share `Flyout`. Both respect the window edges. |
 
 [PR #484](https://github.com/vela-desktop/vela/pull/484) covers further
 menu, switch and accessibility cases. [PR #488](https://github.com/vela-desktop/vela/pull/488)
@@ -104,12 +104,12 @@ that should catch a regression in the shared part.
 |---|---|---|
 | Text, icons and surfaces | Shared roles, `Icon`, `Fill`, corners, shadows, focus rings and motion | Shell panels and Settings cards. Check accent contrast, clipping, focus and interrupted motion. |
 | Buttons, toolbars and shortcuts | Shared `Button` and command layout. The [tool button](../common/controls/ToolButton.qml) in Files and the journal uses Qt Templates. | Files and Start. Move a command into overflow and activate it once. |
-| Switches, sliders and choices | Shared `Switch` and `Slider`. The shell owns `CheckBox`. Settings owns `RadioButton` and the Qt combo box adaptation in `Choice`. | Quick Settings and Settings. Check disabled states, radio exclusivity, refusal, continuous drag and release. |
+| Switches, sliders and choices | Shared `Switch`, `Slider` and `Choice`. The shell owns `CheckBox` and Settings owns `RadioButton`. | Quick Settings, Settings and the Files picker. Check disabled states, radio exclusivity, refusal, continuous drag and release. |
 | Editing, search and validation | Shared `TextBox` and Qt text editing. Hosts supply validation, search results and protected prompts. | Start, Settings, Files rename and the mock polkit prompt. Try composition, invalid input and cancellation. |
 | Lists, grids and multiple selection | Qt views, shared `ListItem` and `WheelScroll`. Hosts own selection models and custom delegates. | Shell lists and Files [icons](../explorer/qml/IconView.qml) and [details](../explorer/qml/DetailsView.qml). Recycle rows, reorder and switch views with several items selected. |
 | Tables and trees | Use Qt's `TableView` and `TreeView` with the same delegate rules and [shared scrolling](#scrolling-in-tables-and-trees). Keep Files' column and sort behavior local. | Use synthetic models to sort a column and collapse a branch containing the current row. Verify selection by key and a visible focus destination. |
 | Tabs, sidebars and breadcrumbs | Files owns tabs. Share navigation rows, history controls, page slots and adaptive layout. | Files and Settings. Resize across the collapse point, go Back and close a tab without changing another tab's history. |
-| Menus, flyouts, tooltips and dialogs | Shared menu stack, `HoverTip` and `Dialog`. Settings owns `Flyout`. The shell owns layer positioning. | Files, Settings and shell. Check edge placement, mixed input, focus return and dismissal. |
+| Menus, flyouts, tooltips and dialogs | Shared menu stack, `HoverTip` and `Dialog`. The Files picker and Settings share `Flyout`. The shell owns layer positioning. | Files, Settings and shell. Check edge placement, mixed input, focus return and dismissal. |
 | Progress, transient messages and page states | Reuse feedback and loading, empty, error and retry layouts. Keep job lifetimes, undo and notification policy with their owners. | Files [transfers](../explorer/qml/ProgressPanel.qml), Settings [undo](../settings/qml/UndoBar.qml) and shell [notifications](../shell/qml/NotificationToast.qml). Cancel a job and expire a message while another is active. |
 | Windows, overlays and focus | Shared per-window context, overlay host, effects fallback and input routing | Files, Settings and the reference application. Open a modal in one window and continue working in another. |
 
@@ -968,7 +968,7 @@ must leave the label legible. Keep ordinary cards for custom content.
    client. Emit one request per user action and none on a binding update.
    Closing the page disconnects the view while the client owns the request.
 2. Try `ChoiceRow` with the fixed [taskbar positions](../settings/qml/pages/TaskbarPage.qml)
-   and the changing Bluetooth adapter list. Both use [Choice](../settings/qml/Choice.qml).
+   and the changing Bluetooth adapter list. Both use [Choice](../common/controls/Choice.qml).
    The picker holds its open list steady. It resolves a captured key
    against the live model on activation.
    Reorder and remove adapters between those events. Select the original

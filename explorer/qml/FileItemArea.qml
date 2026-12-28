@@ -12,12 +12,13 @@ OpenArea {
     required property var tab
     required property var entry
     required property TouchScroll scroll
+    required property bool chooser
     required property int dragIconSize
     itemKey: entry.path
     touch: scroll.touch
     stopping: scroll.stopping
-    acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-    drag.target: touch.touching ? null : proxy
+    acceptedButtons: chooser ? Qt.LeftButton : Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+    drag.target: chooser || touch.touching ? null : proxy
     drag.threshold: 8
 
     Item {
@@ -26,7 +27,7 @@ OpenArea {
         Drag.dragType: Drag.Automatic
         Drag.supportedActions: Qt.CopyAction | Qt.MoveAction | Qt.LinkAction
         Drag.proposedAction: Qt.MoveAction
-        Drag.mimeData: ({ "text/uri-list": area.tab.dragUrls(area.entry.index).join("\r\n") })
+        Drag.mimeData: area.chooser ? ({}) : ({ "text/uri-list": area.tab.dragUrls(area.entry.index).join("\r\n") })
         Drag.imageSource: Theme.fileIcons + encodeURIComponent(area.entry.iconName)
         // Qt 6.7 has no imageSourceSize. An unconditional binding keeps
         // both file views from loading, even for touch-only interaction.
@@ -47,11 +48,12 @@ OpenArea {
     }
     onCanceled: { proxy.x = 0; proxy.y = 0 }
     onTapped: (button, modifiers) => {
+        if (!(button & acceptedButtons)) return
         tab.pressItem(entry.index, button, modifiers)
         if (button === Qt.LeftButton)
             tab.releaseItem(entry.index, button, modifiers)
     }
     onActivated: tab.activate(entry.index)
-    onContextRequested: p => tab.itemMenu(entry.index, p.x, p.y)
-    onMiddleClicked: if (entry.isDir) tab.openInNewTab(entry.path)
+    onContextRequested: p => { if (!chooser) tab.itemMenu(entry.index, p.x, p.y) }
+    onMiddleClicked: if (!chooser && entry.isDir) tab.openInNewTab(entry.path)
 }

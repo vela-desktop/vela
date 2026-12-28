@@ -99,11 +99,9 @@ set(SETTINGS_QML_FILES
     qml/TouchLink.qml
     qml/TouchOptions.qml
     qml/TouchOutputChoice.qml
-    qml/Choice.qml
     qml/RadioButton.qml
     qml/LevelBar.qml
     qml/MoreMenu.qml
-    qml/Flyout.qml
     qml/BluetoothDevice.qml
     qml/AddDeviceDialog.qml
     qml/StillVisibleCard.qml

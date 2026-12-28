@@ -24,11 +24,16 @@
 #include <QThreadPool>
 #include <QUrl>
 #include <QUuid>
-#include <sys/stat.h>
 
 #include <algorithm>
 #include <iterator>
 #include <utility>
+
+#include <fcntl.h>
+#include <fnmatch.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 
@@ -67,13 +72,73 @@ struct FileType {
 
 class Listing {
 public:
+    Listing(bool picker, bool directoriesOnly, const QStringList& globs, const QStringList& types)
+        : m_picker(picker)
+        , m_directoriesOnly(directoriesOnly)
+        , m_wanted(types)
+    {
+        for (const auto& pattern : globs) {
+            m_globs.append(QFile::encodeName(pattern));
+        }
+    }
+
+    bool accepts(const FolderModel::Entry& entry)
+    {
+        if (entry.isDir || (!m_directoriesOnly && m_globs.isEmpty() && m_wanted.isEmpty())) {
+            return true;
+        }
+        if (m_directoriesOnly) {
+            return false;
+        }
+        if (!m_globs.isEmpty()) {
+            const QByteArray name = QFile::encodeName(entry.name);
+            for (const auto& pattern : std::as_const(m_globs)) {
+                if (fnmatch(pattern.constData(), name.constData(), 0) == 0) {
+                    return true;
+                }
+            }
+        }
+        if (!m_wanted.isEmpty()) {
+            auto mime = m_mimes.mimeTypeForFile(entry.name, QMimeDatabase::MatchExtension);
+            if (mime.isDefault() && !entry.isLink && !m_wanted.contains(QStringLiteral("*/*"))) {
+                // Extensionless documents are common. Only sample an
+                // ordinary file, on the listing worker, with a bound on
+                // bytes read. In particular never wait for a pipe writer.
+                const auto path = QFile::encodeName(entry.path);
+                struct stat st { };
+                if (::lstat(path.constData(), &st) == 0 && S_ISREG(st.st_mode)) {
+                    const int fd = ::open(path.constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+                    if (fd >= 0) {
+                        if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+                            char sample[4096];
+                            const auto size = ::read(fd, sample, sizeof(sample));
+                            if (size > 0) {
+                                mime = m_mimes.mimeTypeForData(QByteArray::fromRawData(sample, size));
+                            }
+                        }
+                        ::close(fd);
+                    }
+                }
+            }
+            for (const auto& type : std::as_const(m_wanted)) {
+                if (type == QLatin1String("*/*")
+                    || (type.endsWith(QLatin1String("/*")) ? mime.name().startsWith(type.chopped(1))
+                                                           : mime.inherits(type))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     FolderModel::Entry describe(const QFileInfo& info, bool inTrash, const vela::files::removal::Object& parent)
     {
         FolderModel::Entry e;
         e.name = info.fileName();
         e.path = info.absoluteFilePath();
         vela::files::removal::Listing metadata;
-        e.identity = vela::files::removal::identify(e.path, parent, &metadata);
+        e.identity = m_picker ? vela::files::removal::identifyForOpen(e.path, parent, &metadata)
+                              : vela::files::removal::identify(e.path, parent, &metadata);
         if (inTrash) {
             vela::files::removal::Identity record;
             const QString original = trashOriginalLocation(e.path, &record);
@@ -115,6 +180,10 @@ public:
     }
 
 private:
+    bool m_picker;
+    bool m_directoriesOnly;
+    QStringList m_wanted;
+    QByteArrayList m_globs;
     QMimeDatabase m_mimes;
     QHash<QString, FileType> m_types;
 };
@@ -138,8 +207,9 @@ QString formatSize(qint64 bytes)
     return locale.toString(value, 'f', unit == 0 ? 0 : 1) + u' ' + QLatin1String(units[unit]);
 }
 
-FolderModel::FolderModel(QObject* parent)
+FolderModel::FolderModel(QObject* parent, Use use)
     : QAbstractListModel(parent)
+    , m_use(use)
     , m_generation(std::make_shared<std::atomic<quint64>>(0))
 {
     // Natural numeric, case-insensitive sorting ("file2" before "file10").
@@ -165,13 +235,15 @@ FolderModel::FolderModel(QObject* parent)
             scheduleRefresh();
         }
     });
-    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &FolderModel::readClipboard);
+    if (m_use == Use::Files) {
+        connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &FolderModel::readClipboard);
+        readClipboard();
+    }
     connect(vela::dates::Dates::instance(), &vela::dates::Dates::changed, this, [this] {
         if (!m_items.isEmpty()) {
             emit dataChanged(index(0), index(int(m_items.size()) - 1), { ModifiedTextRole });
         }
     });
-    readClipboard();
 }
 
 FolderModel::~FolderModel()
@@ -253,6 +325,34 @@ QVariant FolderModel::data(const QModelIndex& index, int role) const
 
 // -------------------------------------------------------------- folder --
 
+// QFileSystemWatcher::addPath resolves the name on the calling thread.
+// A portal client can suggest a slow mount. Open the watch together with
+// the listing on its worker, then pass only a non-blocking fd to Qt.
+struct FolderModel::Watch {
+    explicit Watch(const QString& path)
+    {
+        if (fd >= 0
+            && ::inotify_add_watch(fd, QFile::encodeName(path).constData(),
+                   IN_ONLYDIR | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_MOVE_SELF | IN_DELETE_SELF
+                       | IN_ATTRIB | IN_CLOSE_WRITE)
+                < 0) {
+            ::close(fd);
+            fd = -1;
+        }
+    }
+
+    Watch(const Watch&) = delete;
+    Watch& operator=(const Watch&) = delete;
+    ~Watch()
+    {
+        if (fd >= 0) {
+            ::close(fd);
+        }
+    }
+
+    int fd = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+};
+
 void FolderModel::watchDirectory(const QString& id)
 {
     if (!m_watcher.directories().isEmpty()) {
@@ -260,7 +360,8 @@ void FolderModel::watchDirectory(const QString& id)
     }
     m_directoryId = id;
     m_exists = !id.isEmpty();
-    if (m_exists) {
+    m_notification.reset();
+    if (m_exists && m_use == Use::Files) {
         m_watcher.addPath(m_path);
     }
     emit pathChanged();
@@ -273,18 +374,24 @@ bool FolderModel::matchesDirectory(const QString& path, const QString& id) const
 
 void FolderModel::setPath(const QString& path)
 {
+    setVisitedPath(path, {});
+}
+
+void FolderModel::setVisitedPath(const QString& path, const QString& id)
+{
     QString clean = QDir::cleanPath(path);
     if (clean.isEmpty()) {
         clean = QDir::homePath();
     }
-    if (clean == m_path && m_search.isEmpty()) {
+    if (clean == m_path && m_search.isEmpty() && (id.isEmpty() || id == m_directoryId)) {
         return;
     }
     cancelArrival();
     m_path = clean;
     const bool hadSearch = !m_search.isEmpty();
     m_search.clear();
-    watchDirectory(vela::files::removal::directoryKey(vela::files::removal::directoryObject(m_path)));
+    watchDirectory(
+        m_use == Use::Files ? vela::files::removal::directoryKey(vela::files::removal::directoryObject(m_path)) : id);
     if (hadSearch) {
         emit searchChanged();
     }
@@ -300,6 +407,20 @@ void FolderModel::setSearch(const QString& search)
     m_search = search;
     emit searchChanged();
     start(false);
+}
+
+void FolderModel::setFileFilter(bool directoriesOnly, const QStringList& globs, const QStringList& types)
+{
+    if (m_directoriesOnly == directoriesOnly && m_globs == globs && m_types == types) {
+        return;
+    }
+    cancelArrival();
+    m_directoriesOnly = directoriesOnly;
+    m_globs = globs;
+    m_types = types;
+    if (!m_path.isEmpty()) {
+        start(false);
+    }
 }
 
 void FolderModel::scheduleRefresh()
@@ -343,13 +464,21 @@ void FolderModel::start(bool refresh)
     const QString path = m_path;
     const QString search = m_search;
     const bool hidden = m_showHidden;
+    const bool directoriesOnly = m_directoriesOnly;
+    const bool picker = m_use != Use::Files;
+    const QStringList globs = m_globs;
+    const QStringList types = m_types;
     const bool inTrash = path
         == QDir::cleanPath(
             QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/Trash/files"));
     auto counter = m_generation;
     QPointer<FolderModel> self(this);
     QThreadPool::globalInstance()->start([=] {
-        Listing listing;
+        if (counter->load() != generation) {
+            return;
+        }
+        Listing listing(picker, directoriesOnly, globs, types);
+        auto watch = picker && search.isEmpty() ? std::make_shared<Watch>(path) : nullptr;
         const auto directory = vela::files::removal::directoryObject(path);
         const auto directoryId = vela::files::removal::directoryKey(directory);
         QList<Entry> batch;
@@ -357,17 +486,32 @@ void FolderModel::start(bool refresh)
         sinceFlush.start();
         bool first = true;
         auto flush = [&](bool finished) {
+            // Deliver the watch exactly once, with the first batch.
             QMetaObject::invokeMethod(
                 qApp,
-                [self, generation, directoryId, entries = std::move(batch), finished]() mutable {
+                [self, generation, directoryId, watch = std::exchange(watch, nullptr), entries = std::move(batch),
+                    finished]() mutable {
                     if (self) {
-                        self->receive(generation, directoryId, std::move(entries), finished);
+                        self->receive(generation, directoryId, std::move(watch), std::move(entries), finished);
                     }
                 },
                 Qt::QueuedConnection);
             batch = {};
             sinceFlush.restart();
             first = false;
+        };
+        const auto append = [&](const QFileInfo& info, const vela::files::removal::Object& parent) {
+            // The Files model exposes QString paths. Never turn malformed
+            // local bytes into a different name in a chooser response.
+            if (picker && info.fileName().contains(QChar::ReplacementCharacter)) {
+                return false;
+            }
+            Entry entry = listing.describe(info, inTrash, parent);
+            if (!listing.accepts(entry)) {
+                return false;
+            }
+            batch.append(std::move(entry));
+            return true;
         };
         const QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System | QDir::Hidden;
         if (search.isEmpty()) {
@@ -377,7 +521,7 @@ void FolderModel::start(bool refresh)
                     return;
                 }
                 it.next();
-                batch.append(listing.describe(it.fileInfo(), inTrash, directory));
+                append(it.fileInfo(), directory);
                 // A normal folder arrives in one batch; a huge one shows up at
                 // once in pieces.
                 // Also bound the first sort on fast local storage. A time
@@ -409,9 +553,9 @@ void FolderModel::start(bool refresh)
                     }
                 }
                 if (wildcard ? pattern.match(name).hasMatch() : name.contains(search, Qt::CaseInsensitive)) {
-                    batch.append(listing.describe(
-                        it.fileInfo(), inTrash, vela::files::removal::directoryObject(it.fileInfo().absolutePath())));
-                    ++found;
+                    if (append(it.fileInfo(), vela::files::removal::directoryObject(it.fileInfo().absolutePath()))) {
+                        ++found;
+                    }
                 }
                 if (!batch.isEmpty() && sinceFlush.elapsed() > 150) {
                     flush(false);
@@ -422,7 +566,8 @@ void FolderModel::start(bool refresh)
     });
 }
 
-void FolderModel::receive(quint64 generation, const QString& directory, QList<Entry> entries, bool finished)
+void FolderModel::receive(
+    quint64 generation, const QString& directory, std::shared_ptr<Watch> watch, QList<Entry> entries, bool finished)
 {
     if (generation != m_generation->load()) {
         return;
@@ -432,6 +577,17 @@ void FolderModel::receive(quint64 generation, const QString& directory, QList<En
         // old one, but let a fresh command use the new listing and watcher.
         cancelArrival();
         watchDirectory(directory);
+    }
+    if (watch && watch->fd >= 0) {
+        m_notification = std::make_unique<QSocketNotifier>(watch->fd, QSocketNotifier::Read);
+        connect(m_notification.get(), &QSocketNotifier::activated, this, [this, watch] {
+            char events[4096];
+            // Use one bounded read per turn, even under a steady stream
+            // of changes. Coalesce the next refresh without starving it.
+            if (::read(watch->fd, events, sizeof(events)) > 0 && m_search.isEmpty()) {
+                scheduleRefresh();
+            }
+        });
     }
     if (m_refreshing) {
         m_incoming.append(std::move(entries));
@@ -646,7 +802,7 @@ void FolderModel::removeAt(int row)
     m_selected = shifted;
     const bool affectedCurrent = m_current >= row;
     if (m_current == row) {
-        m_current = std::min(row, int(m_items.size()) - 1);
+        m_current = m_use == Use::Files ? std::min(row, int(m_items.size()) - 1) : -1;
     } else if (m_current > row) {
         --m_current;
     }
@@ -668,6 +824,7 @@ void FolderModel::merge(QList<Entry> fresh)
         byPath.insert(e.path, std::move(e));
     }
     // Gone or changed.
+    bool reorder = false;
     for (int row = int(m_items.size()) - 1; row >= 0; --row) {
         const Entry& old = m_items.at(row);
         auto it = byPath.find(old.path);
@@ -689,8 +846,14 @@ void FolderModel::merge(QList<Entry> fresh)
             // not remove and reinsert an unchanged sort key on chmod.
             if ((m_sortColumn == 1 && it->modified != old.modified) || (m_sortColumn == 2 && it->type != old.type)
                 || (m_sortColumn == 3 && it->size != old.size) || it->isDir != old.isDir) {
-                removeAt(row);
-                continue; // it stays in byPath: put back in the right place
+                if (m_use != Use::Files && m_selected.contains(row) && it->isDir == old.isDir) {
+                    // A growing log can move in a size-sorted picker. Keep
+                    // the selection on the same entry through the reorder.
+                    reorder = true;
+                } else {
+                    removeAt(row);
+                    continue; // it stays in byPath: put back in the right place
+                }
             }
             if (it->identity != old.identity) {
                 emit entryRetiring(old.path);
@@ -702,6 +865,9 @@ void FolderModel::merge(QList<Entry> fresh)
     }
     // Arrived.
     m_filtered.clear();
+    if (reorder) {
+        resort();
+    }
     QList<Entry> arrived;
     for (Entry& e : byPath) {
         if (e.hidden && !m_showHidden) {
@@ -761,7 +927,13 @@ void FolderModel::setShowHidden(bool on)
     if (on != m_showHidden) {
         m_showHidden = on;
         emit viewChanged();
-        resort();
+        // Search skips entire hidden ancestors. Toggling visibility must
+        // rerun the walk even for otherwise visible names inside them.
+        if (!m_search.isEmpty()) {
+            start(false);
+        } else {
+            resort();
+        }
     }
 }
 
@@ -798,8 +970,12 @@ int FolderModel::indexOf(const QString& path) const
 
 QString FolderModel::listedKey(const QString& path) const
 {
-    const auto row = indexOf(path);
-    return row < 0 ? QString() : vela::files::removal::entryKey(m_items.at(row).identity);
+    return vela::files::removal::entryKey(listedIdentity(indexOf(path)));
+}
+
+vela::files::removal::Identity FolderModel::listedIdentity(int row) const
+{
+    return row < 0 || row >= m_items.size() ? vela::files::removal::Identity {} : m_items.at(row).identity;
 }
 
 int FolderModel::find(const QString& prefix, int from) const
@@ -829,6 +1005,9 @@ void FolderModel::emitSelection(const QSet<int>& changed)
     }
     ++m_selectionVersion;
     emit selectionChanged();
+    if (m_use != Use::Files) {
+        emit selectionEdited();
+    }
 }
 
 qint64 FolderModel::selectionSize() const
@@ -870,10 +1049,31 @@ void FolderModel::select(int row)
     emitSelection(changed);
 }
 
+// In multiple-file mode folders are navigation targets. Highlight
+// them on a single click, never count them in a batch returned as files.
+bool FolderModel::selectableInBatch(int row) const
+{
+    return m_use != Use::PickMany || m_directoriesOnly || !isDirAt(row);
+}
+
 void FolderModel::toggle(int row)
 {
     cancelArrival();
     if (row < 0 || row >= m_items.size()) {
+        return;
+    }
+    if (m_use == Use::PickOne) {
+        select(m_selected.contains(row) ? -1 : row);
+        return;
+    }
+    if (!selectableInBatch(row)) {
+        if (m_selected.contains(row)) {
+            select(-1);
+        }
+        return;
+    }
+    if (m_selected.size() == 1 && !selectableInBatch(*m_selected.cbegin())) {
+        select(row);
         return;
     }
     if (!m_selected.remove(row)) {
@@ -917,14 +1117,21 @@ void FolderModel::extendSelection(int to, bool add, bool keyboard)
 
 void FolderModel::selectRange(int from, int to, bool add)
 {
+    if (m_use == Use::PickOne) {
+        select(to);
+        return;
+    }
     cancelArrival();
     QSet<int> changed = m_selected;
-    if (!add) {
+    if (!add || (m_selected.size() == 1 && !selectableInBatch(*m_selected.cbegin()))) {
         m_selected.clear();
     }
     const int lo = std::max(0, std::min(from, to));
     const int hi = std::min(int(m_items.size()) - 1, std::max(from, to));
     for (int row = lo; row <= hi; ++row) {
+        if (!selectableInBatch(row)) {
+            continue;
+        }
         m_selected.insert(row);
         changed.insert(row);
     }
@@ -935,13 +1142,17 @@ void FolderModel::selectRange(int from, int to, bool add)
 
 void FolderModel::selectRows(const QList<int>& rows, bool add)
 {
+    if (m_use == Use::PickOne) {
+        select(rows.isEmpty() ? -1 : rows.last());
+        return;
+    }
     cancelArrival();
     QSet<int> changed = m_selected;
-    if (!add) {
+    if (!add || (m_selected.size() == 1 && !selectableInBatch(*m_selected.cbegin()))) {
         m_selected.clear();
     }
     for (int row : rows) {
-        if (row >= 0 && row < m_items.size()) {
+        if (row >= 0 && row < m_items.size() && selectableInBatch(row)) {
             m_selected.insert(row);
             changed.insert(row);
         }
@@ -954,6 +1165,9 @@ void FolderModel::selectRows(const QList<int>& rows, bool add)
 
 void FolderModel::selectAll()
 {
+    if (m_use == Use::PickOne) {
+        return;
+    }
     selectRange(0, int(m_items.size()) - 1, false);
 }
 
@@ -968,10 +1182,13 @@ void FolderModel::clearSelection()
 
 void FolderModel::invertSelection()
 {
+    if (m_use == Use::PickOne) {
+        return;
+    }
     cancelArrival();
     QSet<int> inverted;
     for (int row = 0; row < m_items.size(); ++row) {
-        if (!m_selected.contains(row)) {
+        if (!m_selected.contains(row) && selectableInBatch(row)) {
             inverted.insert(row);
         }
     }
@@ -1165,4 +1382,21 @@ void FolderModel::readClipboard()
     if (!m_items.isEmpty()) {
         emit dataChanged(index(0), index(int(m_items.size()) - 1), { CutRole });
     }
+}
+
+QStringList FolderModel::subfolders(const QString& path, bool hidden)
+{
+    QDir::Filters filters = QDir::Dirs | QDir::NoDotAndDotDot;
+    if (hidden) {
+        filters |= QDir::Hidden;
+    }
+    QStringList names = QDir(path).entryList(filters);
+    QCollator collator;
+    if (collator.locale() == QLocale::c()) {
+        collator.setLocale(QLocale(QLocale::English));
+    }
+    collator.setNumericMode(true);
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    std::sort(names.begin(), names.end(), collator);
+    return names;
 }

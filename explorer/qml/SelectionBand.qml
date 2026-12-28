@@ -104,7 +104,7 @@ MouseArea {
             tab.focusView()
             if (!scroll.touch.held()) folder.clearSelection()
         }
-        if (mouse.button === Qt.RightButton || scroll.touch.held()) {
+        if ((acceptedButtons & Qt.RightButton) && (mouse.button === Qt.RightButton || scroll.touch.held())) {
             const p = mapToItem(null, mouse.x, mouse.y)
             tab.backgroundMenu(p.x, p.y)
         }

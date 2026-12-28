@@ -10,6 +10,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- In a Vela session, applications using the desktop portal can open and
+  save files with File Explorer's navigation and views. A Wayland dialog
+  follows its calling window to the correct display. For sandboxed apps,
+  choose "Allow editing" to let the app write back to the selected files.
+  Apps can also follow Vela's colors and reduced motion preference.
+
 - Touchscreens now work in Wayland and X11 apps. You can drag windows by
   their title bars, press and hold for a menu, and scroll with two fingers
   in apps that expect a mouse. A pen works as a pointer, including its

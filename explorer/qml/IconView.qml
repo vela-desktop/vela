@@ -11,7 +11,9 @@ import Vela.Controls
 Item {
     id: view
     property var tab
+    property bool chooser: false
     property var operations: null
+    readonly property var hostWindow: Window.window
     property var model: tab.model
     property string mode: "large" // large, medium, small
 
@@ -79,7 +81,7 @@ Item {
             tab: view.tab
             scroller: scrollBar
             scrollStep: 24
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            acceptedButtons: view.chooser ? Qt.LeftButton : Qt.LeftButton | Qt.RightButton
             rowsIn: (left, top, right, bottom) => {
                 const r0 = Math.max(0, Math.floor(top / view.cellHeight))
                 const r1 = Math.floor(bottom / view.cellHeight)
@@ -109,11 +111,26 @@ Item {
             required property string iconName
             required property bool hasThumbnail
             required property var modified
+            required property string modifiedText
+            required property string type
+            required property string sizeText
+            required property string location
             width: view.cellWidth
             height: view.cellHeight
             Accessible.role: Accessible.ListItem
             Accessible.name: cell.name
-            readonly property bool editing: view.tab.renamingPath === cell.path
+            property bool pooled: false
+            Accessible.ignored: pooled
+            Accessible.description: [type, sizeText, modifiedText, view.model.search ? location : ""].filter(Boolean).join(", ")
+            Accessible.selectable: true
+            Accessible.selected: selected
+            Accessible.focusable: true
+            Accessible.focused: !pooled && !!view.tab.viewFocused && view.model.currentIndex === index
+            Accessible.onPressAction: {
+                if (!pooled && enabled && visible && index >= 0 && view.model.pathAt(index) === path
+                        && !view.hostWindow?.inputBlocked) view.tab.activate(index)
+            }
+            readonly property bool editing: !view.chooser && view.tab.renamingPath === cell.path
             onEditingChanged: {
                 if (editing) view.renameTarget = cell
                 else if (view.renameTarget === cell) view.renameTarget = null
@@ -122,7 +139,6 @@ Item {
             // Some GridViews (including Qt 6.7 and 6.8) reassign an index
             // on a jump beyond the cache without emitting pooled or reused.
             // Suppress the old cell's fade until the new roles have arrived.
-            property bool pooled: false
             GridView.onPooled: { pooled = true; fill.animated = false }
             GridView.onReused: { pooled = false; fill.animated = true }
             function resumeFade() { if (!pooled) fill.animated = true }
@@ -179,12 +195,13 @@ Item {
                 tab: view.tab
                 entry: cell
                 scroll: touchScroll
+                chooser: view.chooser
                 dragIconSize: 48
             }
             DropArea {
                 id: cellDrop
                 anchors.fill: parent
-                enabled: !!view.operations && cell.isDir
+                enabled: !view.chooser && !!view.operations && cell.isDir
                 onEntered: drag => {
                     if (!drag.hasUrls || drag.urls.map(u => u.toString()).indexOf(cell.url) >= 0) drag.accepted = false
                 }
@@ -208,7 +225,7 @@ Item {
     TouchScroll {
         id: touchScroll
         viewport: grid
-        enabled: !view.tab.quickPeekVisible
+        enabled: view.chooser || !view.tab.quickPeekVisible
         bars: [scrollBar]
     }
     ScrollBar {
@@ -225,7 +242,7 @@ Item {
     }
 
     DropArea {
-        enabled: !!view.operations
+        enabled: !view.chooser && !!view.operations
         anchors.fill: grid
         z: -2
         onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
