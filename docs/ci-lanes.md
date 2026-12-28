@@ -250,6 +250,23 @@ cores for controls, taskbar (including clock formats), custom shortcuts and
 the theme file replay. Moving whole executables keeps each test program in
 one build. Without `--split` a local Qt run on a full build includes both groups.
 
+Files registers each `explorer/tests/tst_*.qml` suite as a separate CTest
+entry. Run `ctest --test-dir build -R '^files-'` for the full group.
+The tab, destination and arrival cases share [one fixture](../explorer/tests/TabTestCase.qml)
+and start a new window for every row. Together they used most of a
+single 1,200 second Memcheck timeout on the hosted runner. Separate
+entries let CTest schedule them in parallel with the same time limit
+and leak checks. [Conflicts](../explorer/tests/tst_conflicts.qml) and
+[rename commands](../explorer/tests/tst_rename.qml) share a
+[fixture](../explorer/tests/FileActionTestCase.qml) with the
+[rename layout tests](../explorer/tests/tst_renamelayout.qml). Each
+suite runs in its own process and repeats with expressive controls
+and motion disabled. The layout tests insert files above a selection
+and rebuild the view during editing. Keeping them separate leaves
+room for slower workers without changing the Memcheck timeout.
+The earlier combined expressive test took up to 280 of its 300 seconds
+on the hosted runner before the new rename coverage.
+
 The full Arch build runs `ci-lanes.py check BUILD --memcheck-targets`
 to catch new programs missing from the partial builds. When adding a helper,
 declare the dependency on its test target. To verify the split, compare

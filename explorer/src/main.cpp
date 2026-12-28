@@ -118,6 +118,13 @@ int main(int argc, char* argv[])
         });
     } else {
         for (const QString& arg : args) {
+            if (arg == QLatin1String("--this-pc")) {
+                startLocations.append(QVariantMap {
+                    { QStringLiteral("location"), QStringLiteral("thispc:") },
+                    { QStringLiteral("select"), QString() },
+                });
+                continue;
+            }
             const QUrl url = QUrl::fromUserInput(arg, QDir::currentPath(), QUrl::AssumeLocalFile);
             const QFileInfo info(url.isLocalFile() ? url.toLocalFile() : arg);
             if (info.isDir()) {
@@ -193,7 +200,7 @@ int main(int argc, char* argv[])
         QStringList urls;
         for (const QString& source : externalTransfer.sources) {
             const QFileInfo info(source);
-            if (info.exists()) {
+            if (info.exists() || info.isSymLink()) {
                 urls.append(QUrl::fromLocalFile(info.absoluteFilePath()).toString());
             }
         }
@@ -204,7 +211,12 @@ int main(int argc, char* argv[])
             return 2;
         }
         QTimer::singleShot(0, &ops, [&ops, urls, externalTransfer] {
-            ops.dropFromDesktop(urls, externalTransfer.directory, static_cast<int>(externalTransfer.action));
+            if (externalTransfer.action == vela::files::TransferAction::Compress) {
+                ops.compressFromDesktop(externalTransfer.sources, externalTransfer.format, externalTransfer.sourceKeys);
+            } else {
+                ops.dropFromDesktop(urls, externalTransfer.directory, static_cast<int>(externalTransfer.action),
+                    externalTransfer.directoryId);
+            }
             vela::files::acknowledgeTransferStartup();
         });
     }
@@ -212,15 +224,16 @@ int main(int argc, char* argv[])
     vela::rendering::requireVulkan(window);
     vela::controls::recoverAfterReconnect(window);
     QObject::connect(
-        window, &QQuickWindow::frameSwapped, &app,
-        [&, timing] {
+        window, &QQuickWindow::frameSwapped, window,
+        [window, timing, sinceMain, apps = &apps, style, ops = &ops] {
             if (timing) {
                 std::fprintf(stderr, "vela-files: first frame %.0f ms after main, %.0f ms after process start\n",
                     double(sinceMain.nsecsElapsed()) / 1e6, sinceProcessStart());
             }
             // What the first frame doesn't need.
-            QTimer::singleShot(0, &app, [&apps, style] {
-                apps.reload();
+            QTimer::singleShot(0, window, [apps, style, ops] {
+                ops->checkInterruptedDeletions();
+                apps->reload();
                 style->watchAndReload();
             });
         },

@@ -53,6 +53,8 @@ Item {
         sourceComponent: PreviewPane { tab: fakeTab; mode: "preview" }
     }
 
+    SignalSpy { id: flicks; signalName: "flickStarted" }
+
     TestCase {
         name: "FilesViews"
         when: windowShown
@@ -95,15 +97,19 @@ Item {
             for (let i = 0; i < folder.count; i += 2) even.push(i)
             folder.selectRows(even, false)
             view.visible = true
+            flickable.positionViewAtBeginning()
+            flickable.forceLayout()
             const firstIndex = new Map() // delegate -> the file it was made for
             let reusedSelected = false
             let reusedUnselected = false
-            for (let pass = 0; pass < 6; ++pass) {
+            // Include jumps past both caches. Qt 6.7 and 6.8 can discard
+            // grid cells on a small scroll and reuse them only on a jump.
+            for (const distance of [1, 1, 1, 1, 1, 1, 4, -8]) {
                 tryVerify(() => shown(view, flickable, name).every(d => Colors.same(d.fill.color, expected(d.item))), 5000,
                           "settled before scrolling")
                 for (const d of shown(view, flickable, name))
                     if (!firstIndex.has(d.item)) firstIndex.set(d.item, d.item.index)
-                flickable.contentY += step
+                flickable.contentY += distance * step
                 flickable.forceLayout() // the new rows now, not at the next frame
                 const now = shown(view, flickable, name)
                 verify(now.length >= perScreen, "a full screen of delegates: " + now.length)
@@ -118,6 +124,7 @@ Item {
             }
             verify(reusedSelected, "the view recycled a delegate for a selected item")
             verify(reusedUnselected, "the view recycled a delegate for an unselected item")
+            tryVerify(() => shown(view, flickable, name).every(d => d.fill.animated))
             view.visible = false
         }
 
@@ -126,6 +133,146 @@ Item {
             for (let i = 0; i < view.children.length; ++i)
                 if (view.children[i].reuseItems !== undefined) return view.children[i]
             return null
+        }
+
+        function test_selection_band_data() {
+            return [ { tag: "Details", item: details }, { tag: "Icons", item: icons } ]
+        }
+
+        function test_selection_band_insert_data() {
+            return test_selection_band_data().concat([{ tag: "two columns", item: icons, wide: true }])
+        }
+
+        function test_selection_band_insert(data) {
+            const view = data.item
+            const items = flickable(view)
+            const width = view.width
+            if (data.wide) view.width = 600
+            view.visible = true
+            try {
+                folder.sortBy(0, false)
+                folder.path = Ops.renameBatch(false)
+                tryVerify(() => !folder.loading && folder.count === 70)
+                waitForPolish(items)
+                items.positionViewAtEnd()
+                items.forceLayout()
+                verify(Ops.insertBeforeRename())
+                folder.reload()
+                tryVerify(() => !folder.loading && folder.count === 71)
+                waitForPolish(items)
+                items.forceLayout()
+                items.contentY = items.originY + items.contentHeight - items.height + items.bottomMargin
+                items.forceLayout()
+                // An insert before the viewport can move its origin. Match
+                // the row under the pointer, not a row counted from y = 0.
+                const x = 40
+                const y = items.height - 16
+                const dest = y - 50
+                const row = items.indexAt(x + items.contentX, dest + items.contentY)
+                compare(items.indexAt(x + items.contentX, y + items.contentY), -1)
+                verify(row >= 0)
+                mousePress(items, x, y, Qt.LeftButton)
+                mouseMove(items, 88, dest, 20, Qt.LeftButton)
+                mouseRelease(items, 88, dest, Qt.LeftButton)
+                const expected = []
+                const columns = view === icons ? view.columns : 1
+                compare(columns, data.wide ? 2 : 1)
+                for (let i = row; i < folder.count; i += columns) expected.push(i)
+                compare(folder.selectedRows(), expected)
+                dragToEnds(view, items)
+
+                // A reset in the same folder keeps the scroll position
+                // relative to the beginning, even if the origin moves back.
+                items.contentY = items.originY + 320
+                items.forceLayout()
+                const offset = items.contentY - items.originY
+                verify(offset > 0)
+                folder.sortBy(0, true)
+                folder.sortBy(0, false)
+                wait(0)
+                tryVerify(() => Math.abs(items.contentY - items.originY - offset) <= 1)
+            } finally {
+                waitForRendering(view)
+                // A new folder cancels the previous folder's queued restore.
+                folder.sortBy(0, true)
+                folder.path = TestFolder
+                folder.sortBy(0, false)
+                tryVerify(() => !folder.loading && folder.count === 300)
+                tryVerify(() => items.atYBeginning)
+                view.visible = false
+                view.width = width
+            }
+        }
+
+        function dragToEnds(view, items) {
+            const bar = view.children.find(child => child.flickable === items && child.scrollBy)
+            verify(bar && bar.visible)
+            items.positionViewAtBeginning()
+            items.forceLayout()
+            const x = bar.width / 2
+            mousePress(bar, x, 8)
+            mouseMove(bar, x, bar.height - 1, 20, Qt.LeftButton)
+            mouseRelease(bar, x, bar.height - 1)
+            tryVerify(() => items.atYEnd)
+            mousePress(bar, x, bar.height - 8)
+            mouseMove(bar, x, 1, 20, Qt.LeftButton)
+            mouseRelease(bar, x, 1)
+            tryVerify(() => items.atYBeginning)
+        }
+
+        function test_scrollbar_ends_data() { return test_selection_band_data() }
+
+        function test_scrollbar_ends(data) {
+            const view = data.item
+            const items = flickable(view)
+            view.visible = true
+            try {
+                waitForPolish(items)
+                // The minimum thumb height exceeds a page's fraction of this folder.
+                dragToEnds(view, items)
+            } finally {
+                items.positionViewAtBeginning()
+                view.visible = false
+            }
+        }
+
+        function test_selection_band(data) {
+            const view = data.item
+            const items = flickable(view)
+            view.visible = true
+            try {
+                for (const reorder of [false, true]) {
+                    folder.sortBy(0, false)
+                    folder.select(0)
+                    const first = folder.pathAt(0)
+                    wait(0)
+                    items.positionViewAtEnd()
+                    items.forceLayout()
+                    waitForPolish(items)
+                    items.contentY = items.originY + items.contentHeight - items.height + items.bottomMargin
+                    items.forceLayout()
+                    const y = items.height - 16
+                    compare(items.indexAt(40, y + items.contentY), -1)
+                    mousePress(items, 40, y, Qt.LeftButton, Qt.ControlModifier)
+                    if (reorder) {
+                        folder.sortBy(0, true)
+                        wait(0)
+                        items.forceLayout()
+                    }
+                    mouseMove(items, 88, y - 50, 20, Qt.LeftButton)
+                    mouseRelease(items, 88, y - 50, Qt.LeftButton, Qt.ControlModifier)
+                    if (reorder) {
+                        compare(folder.selectedPaths(), [first])
+                    } else {
+                        verify(folder.isSelected(0))
+                        verify(folder.isSelected(folder.count - 1))
+                    }
+                }
+            } finally {
+                folder.sortBy(0, false)
+                items.positionViewAtBeginning()
+                view.visible = false
+            }
         }
 
         function test_details_view() {
@@ -256,17 +403,39 @@ Item {
             const view = row.view
             const list = flickable(view)
             const f = startTouch(view)
-            f.press(0, view, 100, 320).commit()
-            for (let y = 300; y >= 100; y -= 20) {
+            flicks.target = list
+            flicks.clear()
+            const start = 320, finish = 100
+            const end = list.contentY + start - finish
+            f.press(0, view, 100, start).commit()
+            // Qt estimates release speed from the last samples. Give the
+            // final stroke enough distance even when Memcheck takes much
+            // longer than 16 ms to deliver a move.
+            for (const y of [300, 280, finish]) {
                 wait(16)
                 f.move(0, view, 100, y).commit()
             }
-            f.release(0, view, 100, 100).commit()
+            // Qt can deliver the last move with the release. Only inertia
+            // can carry the list past the full distance of the drag.
+            f.release(0, view, 100, finish).commit()
             verify(list.contentY > 150)
-            const end = list.contentY
+            compare(flicks.count, 1)
             tryVerify(() => list.contentY > end + 10, 500, "continue after release")
+            compare(fakeTab.actions, [], "a swipe must not select or open a file")
+            list.cancelFlick()
+            view.visible = false
+        }
+        function test_touch_stops_flick_data() { return test_touch_items_data() }
+        function test_touch_stops_flick(row) {
+            const view = row.view
+            const list = flickable(view)
+            const f = startTouch(view)
+            // Start at a known speed so the list is moving at the press.
+            list.flick(0, -1200)
+            verify(list.flicking)
             f.press(0, view, 100, 200).commit()
             f.release(0, view, 100, 200).commit()
+            verify(!list.flicking)
             const stopped = list.contentY
             wait(70)
             compare(list.contentY, stopped)

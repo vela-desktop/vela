@@ -28,22 +28,49 @@ Window {
     property string text
     property string yesText: qsTr("Yes")
     property var action: null
+    property var pendingReview: null
 
     Connections {
         target: Menus
         function onConfirmRequested(title, text, yesText, action, screen) {
-            Shell.placeOnScreen(root, screen || Shell.primaryScreen)
-            root.title = title
-            root.text = text
-            root.yesText = yesText || qsTr("Yes")
-            root.action = action
-            root.visible = true
-            motion.open()
-            panel.forceActiveFocus()
+            root.ask(title, text, yesText, action, screen)
+        }
+        function onReviewRequested(title, text, yesText, action, screen) {
+            root.review(title, text, yesText, action, screen)
         }
     }
 
+    // Only the Recycle Bin report can wait. Never queue a destructive
+    // action for a later Enter. All reports open the same remaining items.
+    function review(heading, message, accept, callback, display) {
+        pendingReview = () => ask(heading, message, accept, callback, display)
+        showReview()
+    }
+
+    function showReview() {
+        if (action || !pendingReview) return
+        const show = pendingReview
+        pendingReview = null
+        show()
+    }
+
+    function ask(heading, message, accept, callback, display) {
+        // A late worker reply cannot change the action that owns Enter.
+        // A fast failure can ask for review during the exit animation.
+        // Only a question still waiting for its answer owns the dialog.
+        if (action || !callback) return
+        Shell.placeOnScreen(root, display || Shell.primaryScreen)
+        title = heading
+        text = message
+        yesText = accept || qsTr("Yes")
+        action = callback
+        visible = true
+        motion.open()
+        panel.forceActiveFocus()
+    }
+
     function answer(yes) {
+        if (!action) return
         const run = yes ? action : null
         motion.close()
         action = null
@@ -73,7 +100,10 @@ Window {
         height: root.panelHeight
         scaleFrom: 1.05
         duration: Theme.normal
-        onClosed: root.visible = false
+        onClosed: {
+            root.visible = false
+            if (root.pendingReview) Qt.callLater(root.showReview)
+        }
 
         Shadow {
             id: shadow
@@ -92,8 +122,8 @@ Window {
             border.color: Theme.stroke
             focus: true
             Keys.onEscapePressed: root.answer(false)
-            Keys.onReturnPressed: root.answer(true)
-            Keys.onEnterPressed: root.answer(true)
+            Keys.onReturnPressed: event => { if (!event.isAutoRepeat) root.answer(true) }
+            Keys.onEnterPressed: event => { if (!event.isAutoRepeat) root.answer(true) }
 
             Text {
                 id: titleText
@@ -101,6 +131,7 @@ Window {
                 x: 24
                 y: root.expressive ? 24 : 20
                 width: root.expressive ? parent.width - 48 : implicitWidth
+                textFormat: Text.PlainText
                 text: root.title
                 color: Theme.text
                 font.pixelSize: root.expressive ? Math.round(Theme.fontBody * 24 / 14) : Theme.fontBody + 2
@@ -113,6 +144,7 @@ Window {
                 // M3: 16 between the headline and the body.
                 y: root.expressive ? titleText.y + titleText.height + 16 : 52
                 width: parent.width - 48
+                textFormat: Text.PlainText
                 text: root.text
                 color: root.expressive ? Theme.textSecondary : Theme.text
                 font.pixelSize: Theme.fontBody
@@ -125,17 +157,19 @@ Window {
                 // Expressive: "Yes" closest to the trailing edge.
                 layoutDirection: root.expressive ? Qt.RightToLeft : Qt.LeftToRight
 
-                Button {
+                AnswerButton {
+                    request: root.action
                     objectName: "confirmYes"
                     text: root.yesText
                     accent: !root.expressive
-                    onClicked: root.answer(true)
+                    onAnswered: root.answer(true)
                 }
-                Button {
+                AnswerButton {
+                    request: root.action
                     objectName: "confirmNo"
                     text: qsTr("No")
                     subtle: root.expressive
-                    onClicked: root.answer(false)
+                    onAnswered: root.answer(false)
                 }
             }
         }
