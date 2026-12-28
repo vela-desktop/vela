@@ -35,7 +35,14 @@ FolderView {
         if (key === Qt.Key_PageDown) return Math.min(n - 1, c + columns * rows)
         return c
     }
-    function ensureVisible(row) { grid.positionViewAtIndex(row, GridView.Contain) }
+    function renameRect() {
+        const item = renameTarget
+        if (!item) return Qt.rect(0, 0, 0, 0)
+        const compact = mode === "small"
+        return Qt.rect(item.x - grid.contentX + (compact ? 30 : 4),
+                       item.y - grid.contentY + (compact ? 2 : iconSize + 10),
+                       item.width - (compact ? 34 : 8), 0)
+    }
 
     GridView {
         id: grid
@@ -64,24 +71,32 @@ FolderView {
             folder: icons
             width: icons.cellWidth
             readonly property bool small: icons.mode === "small"
-            // A recycled cell takes its new file's state at once.
-            GridView.onPooled: animated = false
-            GridView.onReused: animated = true
+            // Some GridViews (including Qt 6.7 and 6.8) reassign an index
+            // on a jump beyond the cache without emitting pooled or reused.
+            // Suppress the old cell's fade until the new roles have arrived.
+            property bool pooled: false
+            animated: false
+            Component.onCompleted: animated = true
+            GridView.onPooled: { pooled = true; animated = false }
+            GridView.onReused: { pooled = false; animated = true }
+            function resumeFade() { if (!pooled) animated = true }
+            onIndexChanged: {
+                if (animated) {
+                    animated = false
+                    Qt.callLater(resumeFade)
+                }
+            }
 
             icon.x: small ? 10 : (width - icon.width) / 2
             icon.y: small ? (height - icon.height) / 2 : 8
             icon.size: icons.iconSize
-            centered: !small
-            editor.x: small ? 30 : 4
-            editor.y: small ? 2 : icon.y + icon.height + 2
-            editor.width: small ? width - 34 : width - 8
-            editor.z: 2
             Text {
-                visible: icons.tab.renamingPath !== cell.path
+                visible: !cell.editing
                 x: cell.small ? 34 : 6
                 y: cell.small ? (parent.height - height) / 2 : cell.icon.y + cell.icon.height + 6
                 width: cell.small ? parent.width - 40 : parent.width - 12
                 text: cell.name
+                textFormat: Text.PlainText
                 color: Theme.text
                 opacity: cell.isCut ? 0.6 : 1
                 font.pixelSize: cell.small ? Theme.fontBody : Theme.fontCaption + 1
@@ -103,7 +118,7 @@ FolderView {
 
     TouchScroll {
         id: touchScroll
-        view: grid
+        viewport: grid
         enabled: !icons.tab.quickPeekVisible
         bars: [scrollBar]
     }

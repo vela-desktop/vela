@@ -105,7 +105,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: crumbContent.width + 12
                             radius: Theme.nested(address.radius, 3, Theme.radius) // 3 inside the bar
-                            color: crumbMouse.containsMouse || crumbDrop.containsDrag ? Theme.hoverLayer : Theme.restLayer
+                            color: crumbMouse.containsMouse || crumbDrop.receiving ? Theme.hoverLayer : Theme.restLayer
                             Accessible.role: Accessible.Button
                             Accessible.name: crumb.modelData.label
                             Row {
@@ -134,6 +134,7 @@ Item {
                             FileDrop {
                                 id: crumbDrop
                                 enabled: crumb.modelData.location.startsWith("/")
+                                operations: Ops
                                 destination: crumb.modelData.location
                             }
                         }

@@ -114,13 +114,25 @@ Flickable {
                     onActivated: drive.open()
                     onContextRequested: p => {
                         const d = drive.modelData
-                        const entries = [{ text: qsTr("&Open"), icon: "document-open", action: () => drive.open() }]
+                        const mounted = drive.mounted
+                        const stillPresent = () => Places.drives.some(item => mounted
+                            ? item.path === d.path && item.device === d.device && item.mounted !== false
+                            : item.volume === d.volume && !item.mounted)
+                        const entries = [{ text: qsTr("&Open"), icon: "document-open",
+                            get enabled() { return stillPresent() },
+                            action: () => {
+                                if (!stillPresent()) return
+                                if (mounted) page.tab.navigate(d.path)
+                                else page.tab.openVolume(d.volume)
+                            } }]
                         if (drive.mounted) {
                             entries.push(
                                 { text: qsTr("Open in new &tab"), icon: "tab-new", action: () => page.tab.openInNewTab(d.path) },
                                 { separator: true },
                                 { text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(d.path) })
-                            if (d.removable) entries.push({ text: qsTr("E&ject"), icon: "media-eject", action: () => Places.eject(d.device) })
+                            if (d.removable) entries.push({ text: qsTr("E&ject"), icon: "media-eject",
+                                get enabled() { return stillPresent() },
+                                action: () => { if (stillPresent()) Places.eject(d.device) } })
                             entries.push({ separator: true },
                                 { text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([d.path]) })
                         }

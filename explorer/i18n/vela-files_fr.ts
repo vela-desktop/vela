@@ -115,6 +115,49 @@
     </message>
 </context>
 <context>
+    <name>DeletionReport</name>
+    <message>
+        <source>Deleted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Changed or could not be verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Partly deleted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted. Recycle Bin record kept in %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remaining items kept in %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not delete</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deletion results</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>Desktop</name>
     <message>
         <source> - Shortcut.</source>
@@ -318,6 +361,22 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>“%1” changed. Select it again to transfer it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Kept an unverified copy at %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t verify the move from %1 to %2. Check both locations.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check the recovery folder at %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Restored %1, but couldn&apos;t remove its Recycle Bin record.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -354,6 +413,14 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>“%1” changed. Select it again to rename it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The item changed during the rename. Check both “%1” and “%2”.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>!This folder already contains an item named &quot;%1&quot;.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -386,23 +453,19 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Deletion cancelled. Deleted %1 of %2.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted %1 of %2. Check the results.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Deleting %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Deleted %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t delete &quot;%1&quot;.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t delete %1 items.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t empty the Recycle Bin (%1 items could not be deleted).</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -627,6 +690,22 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>An earlier deletion was interrupted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Review the remaining items before moving or deleting them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation type="unfinished"></translation>
     </message>
@@ -797,6 +876,10 @@
 </context>
 <context>
     <name>ProgressPanel</name>
+    <message>
+        <source>Deletion results</source>
+        <translation type="unfinished"></translation>
+    </message>
     <message>
         <source>Dismiss</source>
         <translation type="unfinished"></translation>

@@ -75,11 +75,15 @@ FolderView {
         if (key === Qt.Key_PageDown) return Math.min(model.count - 1, c + visible)
         return c
     }
-    function ensureVisible(row) { list.positionViewAtIndex(row, ListView.Contain) }
+    function renameRect() {
+        const item = renameTarget
+        if (!item) return Qt.rect(0, 0, 0, 0)
+        return Qt.rect(columnX(0) + 26, item.y - list.contentY, nameWidth - 30, item.height)
+    }
 
     // The header.
     Item {
-        id: header
+        id: columnHeaders
         width: parent.width
         height: 32
         clip: true
@@ -91,7 +95,7 @@ FolderView {
                 required property int index
                 x: details.columnX(index)
                 width: details.columnWidth(modelData.key)
-                height: header.height
+                height: columnHeaders.height
                 // The border's handle reaches into the next column: above it.
                 z: details.columns.length - index
                 Fill {
@@ -143,7 +147,7 @@ FolderView {
 
     ListView {
         id: list
-        anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom }
+        anchors { left: parent.left; right: parent.right; top: columnHeaders.bottom; bottom: parent.bottom }
         model: details.model
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -177,15 +181,13 @@ FolderView {
             icon.x: details.columnX(0) + 4
             icon.anchors.verticalCenter: row.verticalCenter
             icon.size: 16
-            editor.x: details.columnX(0) + 26
-            editor.width: details.nameWidth - 30
-            editor.anchors.verticalCenter: row.verticalCenter
             BodyText {
-                visible: details.tab.renamingPath !== row.path
+                visible: !row.editing
                 x: details.columnX(0) + 30
                 width: details.nameWidth - 34
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.name
+                textFormat: Text.PlainText
                 opacity: row.isCut ? 0.6 : 1
                 elide: Text.ElideRight
             }
@@ -196,7 +198,7 @@ FolderView {
                     required property int index
                     x: details.columnX(index + 1) + 8
                     width: details.columnWidth(modelData.key) - 16
-                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                    anchors.verticalCenter: row.verticalCenter
                     text: modelData.key === 1 ? row.modifiedText : modelData.key === 2 ? row.type
                         : modelData.key === 3 ? row.sizeText
                         : details.tab.isTrash ? row.originalLocation : row.location
@@ -219,7 +221,7 @@ FolderView {
 
     TouchScroll {
         id: touchScroll
-        view: list
+        viewport: list
         enabled: !details.tab.quickPeekVisible
         bars: [scrollBar, hScrollBar]
         onSideways: distance => details.scrollHorizontalBy(distance)

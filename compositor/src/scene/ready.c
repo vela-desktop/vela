@@ -18,6 +18,7 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/addon.h>
 #include <wlr/util/log.h>
 #include <xf86drm.h>
@@ -74,6 +75,8 @@ struct gate {
     struct wl_listener client_commit;
     struct wl_list held; // struct held.link
     int held_count;
+    bool role_checked;
+    bool xdg;
     uint64_t visited_gen;
 };
 
@@ -401,11 +404,48 @@ static int client_held_count(const struct vela_ready *ready, const struct wl_cli
     return count;
 }
 
+// Each entry in gate->held owns one lock on an earlier cached commit.
+// wlroots may also hold a lock, for instance while an explicit acquire
+// point is still waiting for submission. A partial drain could then replay
+// an unfinished frame after another role has been assigned.
+bool vela_ready_can_drain(const struct wlr_surface *surface, size_t held_count)
+{
+    size_t remaining = held_count;
+    const struct wlr_surface_state *state;
+    wl_list_for_each(state, &surface->cached, cached_state_link)
+    {
+        if (state->cached_state_locks > remaining) {
+            return false;
+        }
+        remaining -= state->cached_state_locks;
+    }
+    return remaining == 0 && !surface->pending.cached_state_locks;
+}
+
 static void handle_client_commit(struct wl_listener *listener, void *data)
 {
     struct gate *gate = wl_container_of(listener, gate, client_commit);
     struct wlr_surface *surface = gate->surface;
     const struct wlr_surface_state *pending = &surface->pending;
+
+    // The role is permanent but its resource can go away between commits.
+    // Remember it while wlroots can still identify the xdg_surface.
+    if (!gate->role_checked && surface->role_resource) {
+        gate->role_checked = true;
+        gate->xdg = wlr_xdg_surface_try_from_wlr_surface(surface) != NULL;
+    }
+    if (gate->xdg && !surface->role_resource && !surface->mapped && (pending->committed & WLR_SURFACE_STATE_BUFFER)
+        && !pending->buffer && vela_ready_can_drain(surface, gate->held_count)) {
+        // Qt can destroy the role, detach the buffer and request a new role
+        // in one flush. Drain our waits while the old frames have no view.
+        // Otherwise the detach queues behind them and wlroots sees the old
+        // buffer at role creation or replays it on the new role. Leave the
+        // children's own waits and any locks taken by wlroots intact.
+        while (!wl_list_empty(&gate->held)) {
+            release_oldest(gate);
+        }
+        return;
+    }
 
     struct wl_event_loop *loop = wl_display_get_event_loop(wl_client_get_display(gate->client));
     struct held *held = VELA_NEW(struct held);

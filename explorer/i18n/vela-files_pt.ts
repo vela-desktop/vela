@@ -115,6 +115,49 @@
     </message>
 </context>
 <context>
+    <name>DeletionReport</name>
+    <message>
+        <source>Deleted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Changed or could not be verified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Partly deleted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancelled</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted. Recycle Bin record kept in %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remaining items kept in %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not delete</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deletion results</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>Desktop</name>
     <message>
         <source> - Shortcut.</source>
@@ -314,12 +357,28 @@
         <translation>A pasta de destino está dentro da pasta de origem.</translation>
     </message>
     <message>
+        <source>“%1” changed. Select it again to transfer it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Kept an unverified copy at %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Couldn&apos;t copy special file %1</source>
         <translation>Não foi possível copiar o arquivo especial %1</translation>
     </message>
     <message>
         <source>Canceled</source>
         <translation>Cancelado</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t verify the move from %1 to %2. Check both locations.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check the recovery folder at %1.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>“%1” is a program, but it can&apos;t be run. In Properties, turn on “Allow executing as a program”.</source>
@@ -354,6 +413,14 @@
         <translation>!Um nome não pode conter o caractere /</translation>
     </message>
     <message>
+        <source>“%1” changed. Select it again to rename it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The item changed during the rename. Check both “%1” and “%2”.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>!This folder already contains an item named &quot;%1&quot;.</source>
         <translation>!Esta pasta já contém um item chamado &quot;%1&quot;.</translation>
     </message>
@@ -386,24 +453,20 @@
         <translation>Não foi possível mover %1 itens para a Lixeira.</translation>
     </message>
     <message>
+        <source>Deletion cancelled. Deleted %1 of %2.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted %1 of %2. Check the results.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Deleting %1</source>
         <translation>Excluindo %1</translation>
     </message>
     <message>
         <source>Deleted %1</source>
         <translation>%1 excluído(s)</translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t delete &quot;%1&quot;.</source>
-        <translation>Não foi possível excluir &quot;%1&quot;.</translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t delete %1 items.</source>
-        <translation>Não foi possível excluir %1 itens.</translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t empty the Recycle Bin (%1 items could not be deleted).</source>
-        <translation>Não foi possível esvaziar a Lixeira (%1 itens não puderam ser excluídos).</translation>
     </message>
     <message>
         <source>Couldn&apos;t restore &quot;%1&quot;.</source>
@@ -627,6 +690,22 @@
         <translation>Nova aba (Ctrl+T)</translation>
     </message>
     <message>
+        <source>An earlier deletion was interrupted</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Review the remaining items before moving or deleting them.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>
@@ -797,6 +876,10 @@
 </context>
 <context>
     <name>ProgressPanel</name>
+    <message>
+        <source>Deletion results</source>
+        <translation type="unfinished"></translation>
+    </message>
     <message>
         <source>Dismiss</source>
         <translation>Dispensar</translation>

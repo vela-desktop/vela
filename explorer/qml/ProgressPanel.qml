@@ -8,6 +8,7 @@ import Vela.Controls
 // visible even if an implicit size or Repeater layout would otherwise collapse.
 Item {
     id: root
+    signal showDeletionResults(int job)
     objectName: "transferProgressPanel"
     width: Math.min(380, Math.max(220, parent ? parent.width - 32 : 380))
     // The backend maintains active jobs first with granular row updates.
@@ -54,7 +55,8 @@ Item {
             BodyText {
                 x: 16
                 y: 12
-                width: parent.width - 64
+                width: parent.width - 64 - (results.visible ? results.width + 4 : 0)
+                textFormat: Text.PlainText
                 height: 36
                 text: card.modelData.error !== "" ? card.modelData.error
                     : card.modelData.finished ? card.modelData.doneTitle
@@ -63,6 +65,17 @@ Item {
                 maximumLineCount: 2
                 wrapMode: Text.Wrap
                 elide: Text.ElideRight
+            }
+            ToolButton {
+                id: results
+                objectName: "deletionResults:" + card.modelData.id
+                anchors { right: parent.right; top: parent.top; rightMargin: 44; topMargin: 8 }
+                visible: card.modelData.hasResults === true
+                width: 32
+                height: 32
+                icon.name: "view-list-details"
+                tooltip: qsTr("Deletion results")
+                onClicked: root.showDeletionResults(card.modelData.id)
             }
             ToolButton {
                 objectName: "transferCancelButton:" + card.modelData.id
@@ -78,6 +91,7 @@ Item {
                 x: 16
                 y: 53
                 width: parent.width - 32
+                textFormat: Text.PlainText
                 text: card.modelData.finished
                     ? (card.modelData.error !== "" ? qsTr("Transfer incomplete") : qsTr("Completed"))
                     : card.indeterminate ? (card.modelData.current || qsTr("Preparing transfer…"))

@@ -46,7 +46,7 @@ if(FILES_HAVE_MEDIA)
     target_compile_definitions(vela-files-core PUBLIC VELA_FILES_MEDIA)
 endif()
 target_link_libraries(vela-files-core PUBLIC
-    vela-apps vela-system-actions vela-service-menus vela-thumbnails
+    vela-apps vela-system-actions vela-removal vela-service-menus vela-thumbnails
     vela-dates vela-process
     Qt6::DBus
     Qt6::Gui
@@ -74,11 +74,14 @@ set(FILES_QML_FILES
     qml/AddressBar.qml
     qml/CommandBar.qml
     qml/FolderView.qml
+    qml/SelectionBand.qml
+    qml/ViewPosition.qml
     qml/DetailsView.qml
     qml/IconView.qml
     qml/FileDelegate.qml
     qml/FileItemArea.qml
     qml/FileDrop.qml
+    qml/FileDropArea.qml
     qml/OpenArea.qml
     qml/PlaceTile.qml
     qml/TouchScroll.qml
@@ -86,6 +89,7 @@ set(FILES_QML_FILES
     qml/ThisPcPage.qml
     qml/StatusBar.qml
     qml/ProgressPanel.qml
+    qml/DeletionReport.qml
     qml/ToolButton.qml
     qml/FileIcon.qml
     qml/RenameField.qml
@@ -125,15 +129,20 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-files-test PRIVATE vela-files-core Qt6::Test)
     # Inject competing writers and disk errors at the actual syscall boundaries.
     target_link_options(vela-files-test PRIVATE "LINKER:--wrap=renameat2" "LINKER:--wrap=rename"
-        "LINKER:--wrap=syncfs" "LINKER:--wrap=unlinkat" "LINKER:--wrap=fdatasync"
+        "LINKER:--wrap=linkat" "LINKER:--wrap=syncfs" "LINKER:--wrap=unlinkat" "LINKER:--wrap=fdatasync"
         "LINKER:--wrap=lstat" "LINKER:--wrap=lstat64" "LINKER:--wrap=statx")
     qt_add_executable(vela-files-peek-test tests/peek.cpp)
     target_link_libraries(vela-files-peek-test PRIVATE vela-files-core Qt6::Test)
     vela_add_qt_test(NAME files-peek COMMAND vela-files-peek-test ISOLATE_XDG)
-    vela_add_qt_test(NAME files-copies COMMAND vela-files-test PRIVATE_DBUS ISOLATE_XDG TIMEOUT 120)
+    # Keep transfers directly runnable under Memcheck. Only the fake logind
+    # case needs dbus-run-session, which wraps the test executable.
+    vela_add_qt_test(NAME files-copies COMMAND vela-files-test ISOLATE_XDG TIMEOUT 120)
+    vela_add_qt_test(NAME files-copies-inhibit COMMAND vela-files-test keepsAwakeWhileWorking
+        REQUIRE_PRIVATE_DBUS ISOLATE_XDG TIMEOUT 60)
     # The icons the folder's entries show, on an icon theme of the test's own.
     vela_qt_unit(vela-files-foldermodel-test files-foldermodel SOURCES tests/foldermodel_test.cpp
         LIBRARIES vela-files-core OPTIONS ISOLATE_XDG)
+    target_link_options(vela-files-foldermodel-test PRIVATE "LINKER:--wrap=statx")
 
     vela_qt_unit(vela-files-places-test files-places SOURCES tests/places_test.cpp LIBRARIES vela-files-core
         OPTIONS PRIVATE_DBUS ISOLATE_XDG)
@@ -146,12 +155,29 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-files-views-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-files-views-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)
     target_link_libraries(vela-files-views-test PRIVATE vela-files-core vela-controls vela-controlsplugin Qt6::QuickTest)
-    vela_add_qt_test(NAME files-views COMMAND vela-files-views-test TIMEOUT 120)
+    # Give each default Qt Quick suite its own process and Memcheck budget.
+    # In particular the tab tests create a new Files window for each data row.
+    file(GLOB view_suites CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_*.qml")
+    foreach(suite IN LISTS view_suites)
+        get_filename_component(name "${suite}" NAME_WE)
+        string(REGEX REPLACE "^tst_" "" name "${name}")
+        if(name STREQUAL "views")
+            set(test files-views)
+        else()
+            set(test "files-views-${name}")
+        endif()
+        vela_add_qt_test(NAME ${test} COMMAND vela-files-views-test -input "${suite}" TIMEOUT 120)
+    endforeach()
     # Under a theme of expressive controls and motion (common/tests/quicktest.h,
     # VELA_TEST_THEME), on tests/expressive/ only.
     vela_add_qt_test(NAME files-views-expressive
         COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive
         TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=expressive")
+    foreach(suite IN ITEMS conflicts rename renamelayout)
+        vela_add_qt_test(NAME files-${suite}-expressive
+            COMMAND vela-files-views-test -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/tst_${suite}.qml"
+            TIMEOUT 30 ENVIRONMENT "VELA_TEST_THEME=expressive" "VELA_TEST_ANIMATION_EFFECTS=no")
+    endforeach()
     # The expressive controls alone.
     vela_add_qt_test(NAME files-views-expressive-controls
         COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive

@@ -7,7 +7,7 @@ import QtQuick
 import Vela.Controls
 
 // Details rows and grid cells own the same file, selection and drag
-// interaction. Each view places the icon, name and inline editor.
+// interaction. Each view places the icon and name and locates the rename field.
 Item {
     id: file
     required property FolderView folder
@@ -25,8 +25,11 @@ Item {
     readonly property bool gridCell: folder.itemWidth > 0
     property alias animated: fill.animated
     property alias icon: picture
-    property alias editor: rename
-    property bool centered: false
+    readonly property bool editing: folder.tab.renamingPath === file.path
+    onEditingChanged: {
+        if (editing) folder.renameTarget = file
+        else if (folder.renameTarget === file) folder.renameTarget = null
+    }
     height: folder.itemHeight
     Accessible.role: Accessible.ListItem
     Accessible.name: file.name
@@ -39,7 +42,7 @@ Item {
         anchors.leftMargin: file.gridCell ? 2 : 4
         anchors.rightMargin: file.gridCell ? 2 : 0
         radius: Theme.radius
-        color: drop.containsDrag ? Theme.selectionHover
+        color: drop.receiving ? Theme.selectionHover
             : file.selected ? (area.containsMouse ? Theme.selectionHover : Theme.selection)
             : area.containsMouse ? Theme.hoverLayer : Theme.restLayer
         border.width: file.folder.model.currentIndex === file.index && file.folder.tab.viewFocused ? 1 : 0
@@ -55,19 +58,6 @@ Item {
         cut: file.isCut
         link: file.isLink
     }
-    Loader {
-        id: rename
-        active: file.folder.tab.renamingPath === file.path
-        sourceComponent: RenameField {
-            path: file.path
-            name: file.name
-            initialText: file.folder.tab.retryRenamePath === file.path ? file.folder.tab.retryRenameText : ""
-            isDir: file.isDir
-            centered: file.centered
-            onDone: newName => file.folder.tab.finishRename(file.path, newName)
-            onCancelled: file.folder.tab.cancelRename()
-        }
-    }
 
     FileItemArea {
         id: area
@@ -80,7 +70,8 @@ Item {
     }
     FileDrop {
         id: drop
-        enabled: file.isDir
+        operations: file.folder.operations
+        enabled: !!operations && file.isDir
         destination: file.path
         excludeUrl: file.url
     }

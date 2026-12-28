@@ -10,14 +10,18 @@
 // one to a web address is a .desktop file of type Link, as KDE and GNOME do.
 // Favorites (the section of Explorer's Home) are in Explorer's settings.
 
+#include "permanentremoval.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QStringList>
 #include <QUrl>
 
+#include <fcntl.h>
 #include <unistd.h>
 
 // "photo.jpg" -> "photo - Shortcut.jpg"; "Documents" -> "Documents -
@@ -62,7 +66,13 @@ inline QString createLink(const QString& target, const QString& directory, const
 
 // New > Shortcut: `target` is a path (also "~/...") or a web address. The path
 // created; otherwise empty and `error` says why.
-inline QString createShortcut(const QString& directory, const QString& target, QString name, QString* error)
+inline bool validShortcutName(const QString& text)
+{
+    return !text.contains(u'/') && !text.contains(QChar::Null) && !text.contains(u'\n') && !text.contains(u'\r')
+        && text != "." && text != "..";
+}
+
+inline QString createShortcutIn(const QString& directory, const QString& target, QString name, QString* error)
 {
     QString text = target.trimmed();
     if (text.startsWith(u'"') && text.endsWith(u'"') && text.size() > 1) {
@@ -94,18 +104,63 @@ inline QString createShortcut(const QString& directory, const QString& target, Q
     if (name.isEmpty()) {
         name = url.host().isEmpty() ? text : url.host();
     }
+    if (!validShortcutName(name)) {
+        return {};
+    }
     const QString file = freeNameIn(directory, name + QStringLiteral(".desktop"));
     const QString path = QDir(directory).filePath(file);
     QFile out(path);
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Text)) {
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::NewOnly)) {
         if (error) {
             *error = QCoreApplication::translate("Desktop", "Couldn't create the shortcut here.");
         }
         return {};
     }
-    out.write("[Desktop Entry]\nType=Link\nName=" + name.toUtf8() + "\nURL=" + url.toString().toUtf8()
-        + "\nIcon=text-html\n");
-    return path;
+    const auto data =
+        "[Desktop Entry]\nType=Link\nName=" + name.toUtf8() + "\nURL=" + url.toEncoded() + "\nIcon=text-html\n";
+    return out.write(data) == data.size() && out.flush() ? path : QString();
+}
+
+inline QString inShortcutFolder(const QString& directory, const QString& directoryId, const auto& create)
+{
+    using namespace vela::files::removal;
+    if (directoryId.isEmpty()) {
+        return {};
+    }
+    const int fd = ::open(QFile::encodeName(directory).constData(), O_DIRECTORY | O_PATH | O_CLOEXEC);
+    if (fd < 0) {
+        return {};
+    }
+    const auto closeParent = qScopeGuard([fd] { ::close(fd); });
+    if (directoryId != directoryKey(directoryObject(fd))) {
+        return {};
+    }
+    const auto pinned = QStringLiteral("/proc/self/fd/%1").arg(fd);
+    const auto created = create(pinned);
+    if (created.isEmpty() || directoryKey(directoryObject(directory)) != directoryId) {
+        return {};
+    }
+    return QDir(directory).filePath(QFileInfo(created).fileName());
+}
+
+inline QString createShortcut(
+    const QString& directory, const QString& target, const QString& name, QString* error, const QString& directoryId)
+{
+    // A name in the wizard is one directory entry, even for a URL.
+    if (!validShortcutName(name)) {
+        return {};
+    }
+    return inShortcutFolder(
+        directory, directoryId, [&](const QString& pinned) { return createShortcutIn(pinned, target, name, error); });
+}
+
+// Listed names are literal, including whitespace and dangling links.
+// Only text entered in the wizard needs URL and extension handling.
+inline QString linkSelected(
+    const QString& directory, const QString& target, const QString& name, const QString& directoryId)
+{
+    return inShortcutFolder(
+        directory, directoryId, [&](const QString& pinned) { return createLink(target, pinned, name); });
 }
 
 // ------------------------------------------------------------ Favorites --

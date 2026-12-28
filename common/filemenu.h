@@ -5,6 +5,8 @@
 #pragma once
 
 // The file actions shared by the desktop and Files.
+#include "src/permanentremoval.h"
+
 #include <QClipboard>
 #include <QDir>
 #include <QGuiApplication>
@@ -27,7 +29,11 @@ inline QVariantList templates()
     }
     static const QMimeDatabase mimes;
     for (const QFileInfo& info : QDir(dir).entryInfoList(QDir::Files, QDir::Name)) {
-        out.append(QVariantMap { { QStringLiteral("name"), info.completeBaseName() },
+        const auto key = removal::entryKey(info.absoluteFilePath());
+        if (key.isEmpty()) {
+            continue;
+        }
+        out.append(QVariantMap { { QStringLiteral("name"), info.completeBaseName() }, { QStringLiteral("key"), key },
             { QStringLiteral("icon"), mimes.mimeTypeForFile(info).iconName() },
             { QStringLiteral("path"), info.absoluteFilePath() } });
     }
