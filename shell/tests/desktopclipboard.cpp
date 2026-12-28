@@ -25,6 +25,7 @@ namespace {
 thread_local quint64 mountInode = 0;
 thread_local bool refuseMode = false;
 thread_local const std::function<void()>* afterMode = nullptr;
+thread_local const std::function<void()>* beforeNameCheck = nullptr;
 } // namespace
 
 // Exercise mount roots and non-owner permissions with ordinary temporary
@@ -32,6 +33,11 @@ thread_local const std::function<void()>* afterMode = nullptr;
 extern "C" int __real_statx(int fd, const char* path, int flags, unsigned mask, struct statx* info);
 extern "C" int __wrap_statx(int fd, const char* path, int flags, unsigned mask, struct statx* info)
 {
+    if (beforeNameCheck && *path) {
+        const auto write = beforeNameCheck;
+        beforeNameCheck = nullptr;
+        (*write)();
+    }
     const int result = __real_statx(fd, path, flags, mask, info);
     if (result == 0 && mountInode && info->stx_ino == mountInode) {
         info->stx_attributes |= STATX_ATTR_MOUNT_ROOT;
@@ -338,8 +344,16 @@ private slots:
         QVERIFY(!(QFile::permissions(alias) & QFile::WriteOwner));
     }
 
+    void propertiesRejectEditDuringModeChange_data()
+    {
+        QTest::addColumn<bool>("late");
+        QTest::newRow("after-chmod") << false;
+        QTest::newRow("before-name-check") << true;
+    }
+
     void propertiesRejectEditDuringModeChange()
     {
+        QFETCH(bool, late);
         FileProperties properties;
         QTemporaryDir root;
         QVERIFY(root.isValid());
@@ -347,19 +361,46 @@ private slots:
         QVERIFY(item.open(QIODevice::NewOnly | QIODevice::WriteOnly));
         const auto alias = root.filePath("alias");
         QVERIFY(QFile::link(item.fileName(), alias));
-        const int token = properties.describe({ item.fileName(), alias }).value("token").toInt();
+        QFile other(root.filePath("other"));
+        QVERIFY(other.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        other.close();
+        const QStringList paths { other.fileName(), item.fileName(), alias };
+        const int token = properties.describe(paths).value("token").toInt();
         // An existing writer can still edit the file after chmod.
         const std::function<void()> edit = [&] {
             QCOMPARE(item.write("edit"), 4);
             QVERIFY(item.flush());
         };
-        afterMode = &edit;
-        const auto reset = qScopeGuard([] { afterMode = nullptr; });
-        QTest::qWait(12);
-        QVERIFY(!properties.setAttributes(token, 1, -1).value("success").toBool());
+        int calls = 0;
+        const std::function<void()> inject = [&] {
+            if (++calls != 2) {
+                return;
+            }
+            QTest::qWait(12);
+            if (late) {
+                beforeNameCheck = &edit;
+            } else {
+                edit();
+            }
+        };
+        const auto reset = qScopeGuard([] {
+            afterMode = nullptr;
+            beforeNameCheck = nullptr;
+        });
+        afterMode = &inject;
+        const auto result = properties.setAttributes(token, 1, -1);
         afterMode = nullptr;
+        QCOMPARE(item.size(), 4);
+        QVERIFY(!result.value("success").toBool());
+        QVERIFY(result.value("reloadRequired").toBool());
         QVERIFY(!properties.setAttributes(token, 0, -1).value("success").toBool());
+        QVERIFY(!(QFile::permissions(other.fileName()) & QFile::WriteOwner));
         QVERIFY(!(QFile::permissions(alias) & QFile::WriteOwner));
+        const auto fresh = properties.describe(paths);
+        QVERIFY(fresh.value("readOnly").toBool());
+        QVERIFY(properties.setAttributes(fresh.value("token").toInt(), 0, -1).value("success").toBool());
+        QVERIFY(QFile::permissions(other.fileName()) & QFile::WriteOwner);
+        QVERIFY(QFile::permissions(alias) & QFile::WriteOwner);
     }
 
     void propertiesRejectReplacements()

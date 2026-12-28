@@ -110,6 +110,11 @@ Window {
         const requestedMode = single && permissions !== info.permissions ? permissions : -1
         if (requestedReadOnly >= 0 || requestedMode >= 0) {
             const result = Properties.setAttributes(info.token, requestedReadOnly, requestedMode)
+            if (result.reloadRequired) {
+                load(paths)
+                error = qsTr("The selection changed. Review the current permissions.")
+                return false
+            }
             saved = !!result.success
             key = result.entryKey
             linkTarget = result.linkTargetKey

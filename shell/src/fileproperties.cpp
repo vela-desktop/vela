@@ -233,6 +233,7 @@ QVariantMap FileProperties::setAttributes(int token, int readOnly, int permissio
     };
     const auto inode = [](const Entry& entry) { return qMakePair(entry.target.item.device, entry.target.item.inode); };
     QHash<QPair<quint64, quint64>, ModeChange> changes;
+    bool reloadRequired = false;
     const auto apply = [&](Entry& entry) {
         if (!entry.name.valid() || !entry.target.valid()) {
             return false;
@@ -265,14 +266,16 @@ QVariantMap FileProperties::setAttributes(int token, int readOnly, int permissio
         // chmod changes ctime. Keep the updated identity for a retry
         // after another item failed, without adopting a replacement.
         const auto current = identifyForAttributes(fd, entry.name.parent);
-        if (current.item != entry.target.item || (!changed && current != entry.target)) {
+        if (!changed && current != entry.target) {
             return false;
         }
         if (changed) {
             // Do not attribute a concurrent edit to our chmod.
             struct stat after { };
-            if (::fstat(fd, &after) != 0 || after.st_size != st.st_size || after.st_mtim.tv_sec != st.st_mtim.tv_sec
-                || after.st_mtim.tv_nsec != st.st_mtim.tv_nsec || (after.st_mode & 0777) != (mode & 0777)) {
+            if (current.item != entry.target.item || ::fstat(fd, &after) != 0 || after.st_size != st.st_size
+                || after.st_mtim.tv_sec != st.st_mtim.tv_sec || after.st_mtim.tv_nsec != st.st_mtim.tv_nsec
+                || (after.st_mode & 0777) != (mode & 0777)) {
+                reloadRequired = true;
                 return false;
             }
             if (m_entries.size() > 1) {
@@ -280,7 +283,11 @@ QVariantMap FileProperties::setAttributes(int token, int readOnly, int permissio
             }
         }
         const auto name = entry.name == entry.target ? current : entry.name;
-        if (name != identifyForAttributes(entry.path)) {
+        const auto observed = identifyForAttributes(entry.path);
+        if (name != observed) {
+            if (changed && name.item == observed.item && name.parent == observed.parent) {
+                reloadRequired = true;
+            }
             return false;
         }
         entry.name = name;
@@ -306,7 +313,12 @@ QVariantMap FileProperties::setAttributes(int token, int readOnly, int permissio
             success = false;
         }
     }
-    if (!success && !changes.isEmpty()) {
+    if (reloadRequired) {
+        // The mode may already be on disk. Retire this snapshot before
+        // another Apply can operate on any part of the selection.
+        m_entries.clear();
+        result.insert(QStringLiteral("reloadRequired"), true);
+    } else if (!success && !changes.isEmpty()) {
         // An alias may have been unreachable before another name changed
         // its inode. Carry that change into retries without trusting its path.
         for (auto& entry : m_entries) {

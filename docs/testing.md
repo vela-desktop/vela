@@ -197,6 +197,11 @@ still identifies the renamed item and that a symlink still points to
 the same target. In `propertiesRetryUnavailableAlias`, one selected name
 is temporarily unreachable while another changes permissions on the same
 inode. A retry accepts the restored name and rejects a replaced link.
+In `propertiesRejectEditDuringModeChange`, a writer changes the file
+after `chmod` or just before the final name check. The new mode may
+already be on disk. A stale request must leave even an unrelated file
+in the selection untouched. Properties reloads the selection and waits
+for a new edit before changing permissions again.
 
 ### Copy and move publication
 

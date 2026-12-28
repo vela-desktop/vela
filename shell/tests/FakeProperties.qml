@@ -23,11 +23,15 @@ QtObject {
     function setAttributes(id, readOnly, permissions) {
         attempts = attempts.concat([{ id, readOnly, permissions }])
         if (attempts.length === 1) {
+            if (replacement === "write") {
+                mode = 0o500
+                return { success: false, reloadRequired: true }
+            }
             const result = { success: false, entryKey: "original" }
             if (target) result.linkTargetKey = target
             return result
         }
-        mode = permissions >= 0 ? permissions : mode & ~0o222
+        mode = permissions >= 0 ? permissions : (readOnly ? mode & ~0o222 : mode | 0o200)
         return { success: true, entryKey: "updated", permissions: mode }
     }
 }

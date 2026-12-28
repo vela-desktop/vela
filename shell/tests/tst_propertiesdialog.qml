@@ -26,6 +26,31 @@ Item {
             return createTemporaryObject(Qt.createComponent(form), this)
         }
 
+        function test_concurrent_write_refreshes_the_form() {
+            const dialog = propertiesDialog()
+            verify(dialog)
+            Properties.attempts = []
+            Properties.mode = 0o700
+            Properties.replacement = "write"
+            Properties.target = ""
+            dialog.load(["/old"])
+            const first = dialog.info.token
+            dialog.newName = "new"
+            dialog.readOnly = true
+            verify(!dialog.apply())
+            const fresh = dialog.info.token
+            verify(fresh !== first)
+            compare(dialog.newName, "old")
+            verify(dialog.readOnly)
+            compare(dialog.permissions, 0o500)
+            verify(!dialog.changed)
+            verify(dialog.error !== "")
+            dialog.readOnly = false
+            verify(dialog.apply())
+            compare(Properties.attempts[1], { id: fresh, readOnly: 0, permissions: -1 })
+            compare(Properties.mode, 0o700)
+        }
+
         function test_rename_after_permission_refusal(row) {
             const dialog = propertiesDialog()
             verify(dialog)
