@@ -705,16 +705,21 @@ bool DesktopModel::canRename(const QString& path) const
 
 bool DesktopModel::rename(const QString& path, const QString& newName, const QString& key)
 {
+    return !renameWithKey(path, newName, key).isEmpty();
+}
+
+QString DesktopModel::renameWithKey(const QString& path, const QString& newName, const QString& key)
+{
     const QString name = newName.trimmed();
     const QFileInfo info(path);
     if (name.isEmpty() || name.contains(u'/') || name == QLatin1String(".") || name == QLatin1String("..")
         || name == info.fileName() || !canRename(path)) {
-        return false;
+        return {};
     }
     const QString target = info.absoluteDir().filePath(name);
     const auto result = vela::files::renameItem(path, name, key);
     if (result.status != vela::files::Rename::Renamed) {
-        return false;
+        return {};
     }
     // The position follows the file.
     QSettings settings;
@@ -729,7 +734,7 @@ bool DesktopModel::rename(const QString& path, const QString& newName, const QSt
     step.entries.insert(target, result.item.undo);
     pushUndo(step);
     reload();
-    return true;
+    return vela::files::removal::entryKey(result.item.identity);
 }
 
 QVariant DesktopModel::trashPlan(const QStringList& paths) const

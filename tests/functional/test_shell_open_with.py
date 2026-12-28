@@ -13,11 +13,28 @@ import os
 import time
 
 import test_shell
+from harness import Image
 
 APPS = 60
 
 
 class FileProperties(test_shell.RealShell):
+    def rename_error(self, x, y):
+        # The error line above the buttons uses red text in both themes.
+        # Only the shell painting that line confirms it handled the click.
+        shot = os.path.join(self.vela.directory, "properties-error.png")
+        self.vela.screenshot(shot, region=(x - 196, y + 212, 392, 34))
+        image = Image.read(shot)
+        red = 0
+        for row in range(image.height):
+            for col in range(image.width):
+                r, g, b = image.at(col, row)
+                if r > max(g, b) + 60:
+                    red += 1
+                    if red >= 12:
+                        return True
+        return False
+
     def test_rename_only_the_described_file(self):
         # Properties also edits files outside the desktop model.
         original = os.path.join(self.vela.directory, "original")
@@ -40,8 +57,10 @@ class FileProperties(test_shell.RealShell):
                 else:
                     with open(renamed, "w") as file:
                         file.write("occupied")
+                self.assertFalse(self.rename_error(x, y))
                 send("move", x - 56, y + 264, "click", "left")
-                send("sleep", 400)
+                self.vela.wait_for(lambda _: self.rename_error(x, y), read_state=False,
+                                   what="Properties showing the rename refusal")
                 self.assertTrue(self.mapped(self.vela.state(), "vela-properties"))
                 if replace:
                     send("key", "Escape")

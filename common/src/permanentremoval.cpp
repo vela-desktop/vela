@@ -293,11 +293,13 @@ private:
             return false;
         }
         m_path = location;
-        const QByteArray body = QJsonDocument(QJsonObject { { QStringLiteral("folder"), m_path },
-                                                  { QStringLiteral("birth"), QString::number(pinned->id.birth) },
-                                                  { QStringLiteral("device"), QString::number(st.st_dev) },
-                                                  { QStringLiteral("inode"), QString::number(st.st_ino) } })
-                                    .toJson(QJsonDocument::Compact);
+        QJsonObject data { { QStringLiteral("folder"), m_path },
+            { QStringLiteral("device"), QString::number(st.st_dev) },
+            { QStringLiteral("inode"), QString::number(st.st_ino) } };
+        if (pinned->id.birth) {
+            data.insert(QStringLiteral("birth"), QString::number(pinned->id.birth));
+        }
+        const QByteArray body = QJsonDocument(data).toJson(QJsonDocument::Compact);
         QSaveFile record(m_record);
         return record.open(QIODevice::WriteOnly) && record.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
             && record.write(body) == body.size() && record.commit();
@@ -1038,10 +1040,10 @@ QStringList recoveryFolders()
         const auto data = QJsonDocument::fromJson(record.read(65536)).object();
         const QString path = data.value(QStringLiteral("folder")).toString();
         const auto birth = data.value(QStringLiteral("birth"));
-        // Old records lack the generation check. Keep their original
-        // name constraint. New records can point at a renamed stage.
+        // Missing and legacy "0" birth times cannot identify a renamed stage.
+        const bool hasBirth = !birth.isUndefined() && birth.toString() != QStringLiteral("0");
         if (!QDir::isAbsolutePath(path) || path.contains(QChar::Null) || path != QDir::cleanPath(path)
-            || (birth.isUndefined()
+            || (!hasBirth
                 && QFileInfo(path).fileName() != QStringLiteral(".vela-remove-") + entry.completeBaseName())) {
             continue;
         }
@@ -1052,7 +1054,7 @@ QStringList recoveryFolders()
             && QString::number(st.st_ino) == data.value(QStringLiteral("inode")).toString()
             && ::flock(stage.get(), LOCK_EX | LOCK_NB) == 0) {
             const auto pinned = inspect(stage.get(), {});
-            if (!pinned || (!birth.isUndefined() && QString::number(pinned->id.birth) != birth.toString())
+            if (!pinned || (hasBirth && QString::number(pinned->id.birth) != birth.toString())
                 || !hasSurvivors(QStringLiteral("/proc/self/fd/%1").arg(stage.get()))
                 || inspect(AT_FDCWD, QFile::encodeName(path)) != pinned) {
                 continue;
