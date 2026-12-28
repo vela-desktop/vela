@@ -2320,6 +2320,28 @@ private slots:
         QVERIFY(QString::fromUtf8(file.readAll()).contains(QStringLiteral("screen-off=3")));
     }
 
+    void compositorKeepsLastValueIncludingEmpty()
+    {
+        const QString path = QStringLiteral("config/vela/vela.conf");
+        QVERIFY(writeFile(path,
+            "night-light=yes\nnight-light=no\n#night-light=yes\n"
+            "keyboard-options=caps:escape\nkeyboard-options=\n"
+            "variable-refresh=games\nvariable-refresh=\n"));
+        Preferences prefs;
+        QVERIFY(!prefs.nightLight());
+        QVERIFY(prefs.keyboardOptions().isEmpty());
+        QVERIFY(prefs.vrr().isEmpty());
+        prefs.setNightLight(true);
+        QFile file(home().filePath(path));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(file.readAll().startsWith("night-light=yes\nnight-light=yes\n#night-light=yes\n"));
+        file.close();
+        QVERIFY(writeFile(path, "night-light=1\n"));
+        prefs.reload();
+        QVERIFY(prefs.nightLight());
+        QCOMPARE(prefs.vrr(), QStringLiteral("games"));
+    }
+
     void keyChoicesRewriteOnlyTheirOptions()
     {
         const QString dir = home().filePath(QStringLiteral("config/vela"));

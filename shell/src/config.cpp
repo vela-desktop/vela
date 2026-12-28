@@ -12,6 +12,8 @@
 #include <QFileInfo>
 #include <QSettings>
 
+#include <type_traits>
+
 Config::Config(QObject* parent)
     : QObject(parent)
     , m_path(QSettings().fileName())
@@ -101,6 +103,14 @@ bool Config::setTaskbarTrayShown(const QStringList& keys)
     return true;
 }
 
+static QStringList hiddenApps(const QSettings& settings)
+{
+    QStringList list = settings.value(QStringLiteral("start/hidden")).toStringList();
+    list.removeAll(QString());
+    list.removeDuplicates();
+    return list;
+}
+
 bool Config::setStartHidden(const QString& desktopId, bool hidden)
 {
     if (desktopId.isEmpty()) {
@@ -110,9 +120,7 @@ bool Config::setStartHidden(const QString& desktopId, bool hidden)
     // again since the last reload, and that must not come back.
     QSettings settings;
     settings.sync();
-    QStringList list = settings.value(QStringLiteral("start/hidden")).toStringList();
-    list.removeAll(QString());
-    list.removeDuplicates();
+    QStringList list = hiddenApps(settings);
     if (list.contains(desktopId) == hidden) {
         if (list != m_startHidden) {
             m_startHidden = list;
@@ -145,6 +153,23 @@ void Config::reload()
     QSettings settings;
     settings.sync(); // rereads what other processes wrote
 
+    // Publish a single value at once. Groups sharing a signal below must
+    // finish updating every member before notifying observers.
+    const auto update = [this](auto& current, const auto& value, auto changed) {
+        if (current == value) {
+            return;
+        }
+        current = value;
+        if constexpr (std::is_invocable_v<decltype(changed), Config*>) {
+            (this->*changed)();
+        } else {
+            (this->*changed)(value);
+        }
+    };
+    const auto flag = [&](const char* key, bool fallback) {
+        return settings.value(QLatin1String(key), fallback).toBool();
+    };
+
     // VELA_WALLPAPER (for tests) takes precedence over the saved choice.
     QString wallpaper = qEnvironmentVariable("VELA_WALLPAPER");
     if (wallpaper.isEmpty()) {
@@ -153,24 +178,11 @@ void Config::reload()
     if (wallpaper.isEmpty() || (!wallpaper.startsWith(u':') && !QFileInfo::exists(wallpaper))) {
         wallpaper = vela::defaults::wallpaper();
     }
-    if (wallpaper != m_wallpaper) {
-        m_wallpaper = wallpaper;
-        emit wallpaperChanged();
-    }
+    update(m_wallpaper, wallpaper, &Config::wallpaperChanged);
+    update(m_taskbar, vela::taskbar::Settings(settings), &Config::taskbarChanged);
+    update(m_clock, vela::clock::Settings(settings), &Config::clockChanged);
 
-    const vela::taskbar::Settings taskbar(settings);
-    if (taskbar != m_taskbar) {
-        m_taskbar = taskbar;
-        emit taskbarChanged();
-    }
-
-    const vela::clock::Settings clock(settings);
-    if (clock != m_clock) {
-        m_clock = clock;
-        emit clockChanged();
-    }
-
-    const bool startPinned = settings.value(QStringLiteral("start/showPinned"), true).toBool();
+    const bool startPinned = flag("start/showPinned", true);
     const QString startIconSource = vela::start::icon(settings).source;
     // The same picture, changed in place: a new image under the same name.
     const bool repainted = m_pictureTouched && !startIconSource.isEmpty() && startIconSource == m_startIconSource;
@@ -188,11 +200,8 @@ void Config::reload()
     }
     watchPicture();
 
-    const QString primaryOutput = settings.value(QStringLiteral("display/primaryOutput")).toString();
-    if (primaryOutput != m_primaryOutput) {
-        m_primaryOutput = primaryOutput;
-        emit primaryOutputChanged();
-    }
+    update(m_primaryOutput, settings.value(QStringLiteral("display/primaryOutput")).toString(),
+        &Config::primaryOutputChanged);
 
     auto mode = [&](const char* key) {
         return settings.value(QLatin1String(key)).toString() == QLatin1String("light") ? QStringLiteral("light")
@@ -206,21 +215,10 @@ void Config::reload()
         emit themeChanged();
     }
 
-    const bool clipboard = settings.value(QStringLiteral("clipboard/history"), false).toBool();
-    if (clipboard != m_clipboardHistory) {
-        m_clipboardHistory = clipboard;
-        emit clipboardChanged();
-    }
+    update(m_clipboardHistory, flag("clipboard/history", false), &Config::clipboardChanged);
+    update(m_startHidden, hiddenApps(settings), &Config::startHiddenChanged);
 
-    QStringList startHidden = settings.value(QStringLiteral("start/hidden")).toStringList();
-    startHidden.removeAll(QString());
-    startHidden.removeDuplicates();
-    if (startHidden != m_startHidden) {
-        m_startHidden = startHidden;
-        emit startHiddenChanged();
-    }
-
-    const bool rememberUsage = settings.value(QStringLiteral("start/rememberUsage"), true).toBool();
+    const bool rememberUsage = flag("start/rememberUsage", true);
     const qint64 usageClearedAt = settings.value(QStringLiteral("start/usageClearedAt"), 0).toLongLong();
     if (rememberUsage != m_rememberAppUsage || usageClearedAt != m_appUsageClearedAt) {
         m_rememberAppUsage = rememberUsage;
@@ -228,23 +226,9 @@ void Config::reload()
         emit appUsageChanged();
     }
 
-    const bool desktopIcons = settings.value(QStringLiteral("desktop/showIcons"), true).toBool();
-    if (desktopIcons != m_showDesktopIcons) {
-        m_showDesktopIcons = desktopIcons;
-        emit desktopIconsChanged(desktopIcons);
-    }
-
-    const bool dnd = settings.value(QStringLiteral("notifications/doNotDisturb"), false).toBool();
-    if (dnd != m_doNotDisturb) {
-        m_doNotDisturb = dnd;
-        emit doNotDisturbChanged(dnd);
-    }
-
-    const bool silence = settings.value(QStringLiteral("notifications/silenceWhileSharing"), true).toBool();
-    if (silence != m_silenceWhileSharing) {
-        m_silenceWhileSharing = silence;
-        emit silenceWhileSharingChanged(silence);
-    }
+    update(m_showDesktopIcons, flag("desktop/showIcons", true), &Config::desktopIconsChanged);
+    update(m_doNotDisturb, flag("notifications/doNotDisturb", false), &Config::doNotDisturbChanged);
+    update(m_silenceWhileSharing, flag("notifications/silenceWhileSharing", true), &Config::silenceWhileSharingChanged);
 
     const bool batteryNotify = vela::battery::notify(settings);
     const int batteryLowLevel = vela::battery::lowLevel(settings);
