@@ -25,9 +25,9 @@ public:
     // so counts from different windows don't mix.
     Q_INVOKABLE QVariantMap describe(const QStringList& paths);
 
-    // -1 leaves an attribute alone. Return the single entry's new key for
-    // a rename in the same Apply, or an empty string on failure.
-    Q_INVOKABLE QString setAttributes(int token, int readOnly, int permissions);
+    // -1 leaves an attribute alone. The result separates permission
+    // changes from the key for an independent rename in the same Apply.
+    Q_INVOKABLE QVariantMap setAttributes(int token, int readOnly, int permissions);
     // "Opens with" → Change: the default app for that file type.
     Q_INVOKABLE void setDefaultApp(const QString& path, const QString& desktopId);
     // Sizes in Windows' format: "1.23 MB (1,290,240 bytes)".

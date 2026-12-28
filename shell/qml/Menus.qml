@@ -143,6 +143,7 @@ QtObject {
     signal closeRequested()
     // A Yes/No question (such as "Empty Recycle Bin"): ConfirmDialog.qml.
     signal confirmRequested(string title, string text, string yesText, var action, string screen)
+    signal reviewRequested(string title, string text, string yesText, var action, string screen)
 
     function confirm(title, text, yesText, action, screen) {
         confirmRequested(title, text, yesText, action, screen || Shell.primaryScreen)

@@ -29,6 +29,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
   reveals the child at its final position even when entries arrive in
   batches. A late folder listing no longer replaces a newer choice.
 
+- When moving files, File Explorer preserves a new save that arrives
+  while it removes the copied source. Properties reports permission
+  errors and stays open so you can correct a name or retry.
+
 - File Explorer checks the source again after you confirm a replacement,
   including when you merge folders. Properties also checks which file
   you opened before renaming it or changing its permissions.

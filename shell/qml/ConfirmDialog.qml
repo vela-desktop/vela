@@ -28,12 +28,30 @@ Window {
     property string text
     property string yesText: qsTr("Yes")
     property var action: null
+    property var pendingReview: null
 
     Connections {
         target: Menus
         function onConfirmRequested(title, text, yesText, action, screen) {
             root.ask(title, text, yesText, action, screen)
         }
+        function onReviewRequested(title, text, yesText, action, screen) {
+            root.review(title, text, yesText, action, screen)
+        }
+    }
+
+    // Only the Recycle Bin report can wait. Never queue a destructive
+    // action for a later Enter. All reports open the same remaining items.
+    function review(heading, message, accept, callback, display) {
+        pendingReview = () => ask(heading, message, accept, callback, display)
+        showReview()
+    }
+
+    function showReview() {
+        if (action || !pendingReview) return
+        const show = pendingReview
+        pendingReview = null
+        show()
     }
 
     function ask(heading, message, accept, callback, display) {
@@ -82,7 +100,10 @@ Window {
         height: root.panelHeight
         scaleFrom: 1.05
         duration: Theme.normal
-        onClosed: root.visible = false
+        onClosed: {
+            root.visible = false
+            if (root.pendingReview) Qt.callLater(root.showReview)
+        }
 
         Shadow {
             id: shadow

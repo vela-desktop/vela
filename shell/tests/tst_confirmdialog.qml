@@ -12,6 +12,27 @@ Item {
         name: "DesktopConfirmation"
         when: windowShown
 
+        function test_review_while_another_action_is_pending_data() {
+            return [{ tag: "yes", yes: true }, { tag: "no", yes: false }]
+        }
+
+        function test_review_while_another_action_is_pending(row) {
+            let answers = []
+            prompt.ask("Delete", "Second request", "Delete", () => answers.push("delete"), "first")
+            prompt.review("Failure", "Check items", "Review", () => answers.push("review"), "second")
+            compare(prompt.title, "Delete")
+            compare(Shell.placed[Shell.placed.length - 1], "first")
+            prompt.answer(row.yes)
+            prompt.answer(true)
+            tryCompare(prompt, "title", "Failure")
+            verify(prompt.visible)
+            compare(Shell.placed[Shell.placed.length - 1], "second")
+            compare(answers, row.yes ? ["delete"] : [])
+            prompt.answer(true)
+            tryVerify(() => !prompt.visible)
+            compare(answers, row.yes ? ["delete", "review"] : ["review"])
+        }
+
         function test_review_after_immediate_failure() {
             let answers = []
             prompt.ask("Delete", "First", "Delete", () => {

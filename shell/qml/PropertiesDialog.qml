@@ -36,6 +36,7 @@ Window {
     property string contentText: ""
     property string defaultApp: ""
     property string defaultAppIcon: ""
+    property string error: ""
 
     Connections {
         target: Menus
@@ -64,6 +65,7 @@ Window {
     }
 
     function load(list) {
+        error = ""
         paths = list
         info = Properties.describe(list)
         newName = info.name
@@ -95,18 +97,42 @@ Window {
     }
 
     function apply() {
+        const name = newName.trim()
+        const rename = single && newName !== info.name
+        if (rename && (!canRename || !name || name === "." || name === ".." || name.includes("/"))) {
+            error = qsTr("Choose a valid name.")
+            return false
+        }
         let key = info.entryKey
+        let saved = true
         if (readOnly !== info.readOnly || (single && permissions !== info.permissions)) {
-            key = Properties.setAttributes(info.token, readOnly === info.readOnly ? -1 : Number(readOnly),
-                                           single && permissions !== info.permissions ? permissions : -1)
+            const result = Properties.setAttributes(info.token, readOnly === info.readOnly ? -1 : Number(readOnly),
+                                                     single && permissions !== info.permissions ? permissions : -1)
+            saved = !!result.success
+            key = result.entryKey
+            if (saved && single) {
+                // A failed rename can be retried without repeating chmod.
+                permissions = result.permissions
+                readOnly = !(permissions & 0o200)
+                info = Object.assign({}, info, { entryKey: key, permissions: permissions, readOnly: readOnly })
+            }
         }
         // Record Undo after any mode changes, using the updated key.
-        const name = newName.trim()
-        if (canRename && key && newName !== info.name && Desktop.rename(paths[0], name, key)) {
+        if (rename && name !== info.name) {
+            if (!key || !Desktop.rename(paths[0], name, key)) {
+                error = saved ? qsTr("Could not rename this item.") : qsTr("Could not change permissions or rename this item.")
+                return false
+            }
             const dir = paths[0].substring(0, paths[0].lastIndexOf("/") + 1)
-            paths = [dir + name]
+            load([dir + name])
+        } else if (saved) {
+            load(paths)
         }
-        load(paths)
+        if (!saved) {
+            error = qsTr("Could not change all permissions.")
+            return false
+        }
+        return true
     }
 
     // Where the window is (in the center of the output): for menus.
@@ -173,7 +199,7 @@ Window {
             border.color: Theme.stroke
             focus: true
             Keys.onEscapePressed: root.close()
-            Keys.onReturnPressed: { root.apply(); root.close() }
+            Keys.onReturnPressed: event => { if (!event.isAutoRepeat && root.apply()) root.close() }
 
             Text {
                 x: 24
@@ -390,14 +416,23 @@ Window {
                 Row { Label { text: qsTr("File size:") } Value { text: root.sizeText } }
             }
 
+            Text {
+                anchors { left: parent.left; right: parent.right; bottom: actions.top; leftMargin: 24; rightMargin: 24; bottomMargin: 6 }
+                visible: root.error !== ""
+                text: root.error
+                color: Theme.light ? "#c42b1c" : "#ff99a4"
+                font.pixelSize: Theme.fontCaption
+                wrapMode: Text.WordWrap
+            }
             Row {
+                id: actions
                 anchors { right: parent.right; bottom: parent.bottom; margins: 20 }
                 spacing: 8
 
                 Button {
                     text: "OK"
                     accent: true
-                    onClicked: { root.apply(); root.close() }
+                    onClicked: if (root.apply()) root.close()
                 }
                 Button {
                     text: qsTr("Cancel")

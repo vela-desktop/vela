@@ -383,7 +383,7 @@ Window {
             function onTrashRemovalFailed() {
                 if (!root.primary) return
                 const screen = root.screen ? root.screen.name : Shell.primaryScreen
-                Menus.confirm(qsTr("Could not empty the Recycle Bin"), qsTr("Review the remaining items in File Explorer."),
+                Menus.reviewRequested(qsTr("Could not empty the Recycle Bin"), qsTr("Review the remaining items in File Explorer."),
                     qsTr("Review"), () => Desktop.openOnScreen(["trash:/"], screen), screen)
             }
             function onCreated(path, rename) {
