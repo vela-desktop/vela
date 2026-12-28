@@ -458,10 +458,6 @@
         <translation>Novo Documento de Texto.txt</translation>
     </message>
     <message>
-        <source>Compress</source>
-        <translation>Compactar</translation>
-    </message>
-    <message>
         <source> - Shortcut.</source>
         <translation> - Atalho.</translation>
     </message>
@@ -786,6 +782,26 @@
     <message>
         <source> folders</source>
         <translation> pastas</translation>
+    </message>
+    <message>
+        <source>Choose a valid name.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The selection changed. Review the current permissions.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not rename this item.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not change permissions or rename this item.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not change all permissions.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Properties - </source>
@@ -2890,6 +2906,18 @@
     <message>
         <source>Yes</source>
         <translation>Sim</translation>
+    </message>
+    <message>
+        <source>Could not empty the Recycle Bin</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Review the remaining items in File Explorer.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

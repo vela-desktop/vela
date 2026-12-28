@@ -131,6 +131,49 @@
     </message>
 </context>
 <context>
+    <name>DeletionReport</name>
+    <message>
+        <source>Cancelled</source>
+        <translation>Annullato</translation>
+    </message>
+    <message>
+        <source>Changed or could not be verified</source>
+        <translation>Modificato o impossibile da verificare</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Chiudi</translation>
+    </message>
+    <message>
+        <source>Could not delete</source>
+        <translation>Impossibile eliminare</translation>
+    </message>
+    <message>
+        <source>Deleted</source>
+        <translation>Eliminato</translation>
+    </message>
+    <message>
+        <source>Deletion results</source>
+        <translation>Risultati dell’eliminazione</translation>
+    </message>
+    <message>
+        <source>Partly deleted</source>
+        <translation>Eliminato in parte</translation>
+    </message>
+    <message>
+        <source>Remaining items kept in %1</source>
+        <translation>Elementi rimanenti conservati in %1</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>Controlla</translation>
+    </message>
+    <message>
+        <source>Deleted. Recycle Bin record kept in %1</source>
+        <translation>Eliminato. Informazioni sul cestino conservate in %1</translation>
+    </message>
+</context>
+<context>
     <name>Desktop</name>
     <message>
         <source> - Shortcut.</source>
@@ -416,18 +459,6 @@
     <message>
         <source>Deleted %1</source>
         <translation>Eliminazione completata: %1</translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t delete &quot;%1&quot;.</source>
-        <translation>Impossibile eliminare &quot;%1&quot;.</translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t delete %1 items.</source>
-        <translation>Impossibile eliminare %1 elementi.</translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t empty the Recycle Bin (%1 items could not be deleted).</source>
-        <translation>Impossibile svuotare il Cestino (%1 elementi non possono essere eliminati).</translation>
     </message>
     <message>
         <source>Couldn&apos;t restore &quot;%1&quot;.</source>
@@ -1371,49 +1402,6 @@
     <message>
         <source>P&amp;roperties</source>
         <translation>P&amp;roprietà</translation>
-    </message>
-</context>
-<context>
-    <name>DeletionReport</name>
-    <message>
-        <source>Cancelled</source>
-        <translation>Annullato</translation>
-    </message>
-    <message>
-        <source>Changed or could not be verified</source>
-        <translation>Modificato o impossibile da verificare</translation>
-    </message>
-    <message>
-        <source>Close</source>
-        <translation>Chiudi</translation>
-    </message>
-    <message>
-        <source>Could not delete</source>
-        <translation>Impossibile eliminare</translation>
-    </message>
-    <message>
-        <source>Deleted</source>
-        <translation>Eliminato</translation>
-    </message>
-    <message>
-        <source>Deletion results</source>
-        <translation>Risultati dell’eliminazione</translation>
-    </message>
-    <message>
-        <source>Partly deleted</source>
-        <translation>Eliminato in parte</translation>
-    </message>
-    <message>
-        <source>Remaining items kept in %1</source>
-        <translation>Elementi rimanenti conservati in %1</translation>
-    </message>
-    <message>
-        <source>Review</source>
-        <translation>Controlla</translation>
-    </message>
-    <message>
-        <source>Deleted. Recycle Bin record kept in %1</source>
-        <translation>Eliminato. Informazioni sul cestino conservate in %1</translation>
     </message>
 </context>
 <context>
