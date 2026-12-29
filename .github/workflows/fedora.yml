@@ -99,7 +99,9 @@ jobs:
         if: steps.sources.outputs.heavy == 'true'
         run: |
           ccache --zero-stats
-          cmake --build build-fedora --parallel "$(nproc)" # every core of the runner
+          # PRs need the non-GPU suite, including RHI. Keep full distribution builds on pushes.
+          cmake --build build-fedora --parallel "$(nproc)" \
+            --target ${{ github.event_name == 'pull_request' && 'vela-desktop vela-cpu-tests vela-text-rendering-test' || 'all' }}
       - name: Compiler cache statistics
         if: "always() && steps.sources.outputs.heavy == 'true'"
         run: |

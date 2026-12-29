@@ -120,12 +120,14 @@ On main (0.3.0), the shards check tracked sources with
 cmake -S . -B build-analysis-qt -G Ninja -DCMAKE_BUILD_TYPE=Debug \
     -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
     -DCMAKE_GLOBAL_AUTOGEN_TARGET=ON -DCMAKE_AUTOGEN_ORIGIN_DEPENDS=OFF
-cmake --build build-analysis-qt --target autogen vela-capture vela-lock
+cmake --build build-analysis-qt --target autogen vela-capture vela-languages vela-theme-tokens
 ```
 
 The global target generates moc output without first linking the applications.
-Capture and Lock supply additional Wayland headers. The qmllint job also builds
-the dependencies of `all_qmllint`. Keep normal build dependencies in the
+It generates Lock's Wayland protocols too. Capture supplies its own headers.
+Build the two generated registries directly to avoid linking the lock screen.
+Only the qmllint shard restores the compiler cache for the dependencies of
+`all_qmllint`. Keep normal build dependencies in the
 full Clang job. Verify changes to generated headers with a clean Qt build
 and compare the Qt compilation database and findings against a full build.
 

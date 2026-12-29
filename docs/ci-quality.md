@@ -4,8 +4,10 @@ Every workflow and when it runs is in the table below. Build also invokes the
 Fedora build and test workflow, which gates public releases. Standalone
 Package Test is manual-only, because Build already performs the same Arch
 package build and smoke test on pull requests. Documentation-only pull
-requests skip the expensive Build jobs after an inexpensive source-change
-check.
+requests skip the expensive Build, Ubuntu and CPU coverage jobs when
+the merge diff contains only `docs/` or Markdown files. A missing diff
+keeps the builds enabled. On source pull requests Fedora and Ubuntu build
+the desktop and the CPU and RHI test targets. Pushes keep the full build.
 
 ## Checks at a glance
 
@@ -17,7 +19,7 @@ In the table, *branches* means `main` and the `release/**` maintenance branches.
 | [Backports](../.github/workflows/backports.yml) | Prepare the [current Beta's draft](release-automation.md#maintenance-backports) and report conflicts | Pushes to branches carrying the workflow, every six hours, manual on `main` |
 | [Fedora Build](../.github/workflows/fedora.yml) | Fedora build and test, the Fedora package; gates public releases | Called by Build; manual |
 | [Standalone Package Test](../.github/workflows/package-smoke.yml) | The Arch package installed in a fresh container ([below](#standalone-package-test-manual-only)) | Manual |
-| [Ubuntu 26.10 build](../.github/workflows/ubuntu.yml) | Full source build and the non-GPU CTest suite; installs the DEB on a clean system | Pull requests, pushes to branches, manual; Build calls it on `v0.*` and `rehearsal/v0.*` tags |
+| [Ubuntu 26.10 build](../.github/workflows/ubuntu.yml) | Desktop build, non-GPU CTest suite and clean DEB install | Source pull requests, pushes to branches, manual; Build calls it on `v0.*` and `rehearsal/v0.*` tags |
 | [Nix](../.github/workflows/nix.yml) | The Nix package, and the NixOS module in virtual machines, on `nixos-unstable` and the latest stable NixOS, at pinned revisions; weekly at the newest ones ([NixOS](nixos.md)) | Pull requests, pushes to branches, weekly, manual |
 | [Static checks](../.github/workflows/static-checks.yml) | Every lane in `scripts/ci/static`, in the same image and with the same command as a local run: `.clang-format` on the changed C/C++ lines (clang-format 18), ShellCheck on every tracked shell script, Ruff, `scripts/check-docs.py` and whitespace errors in the changed lines ([static checks](static-checks.md)) | Pull requests, pushes to branches, manual |
 | [Static Analysis](../.github/workflows/static-analysis.yml) | The Clang Static Analyzer, cppcheck, Clazy and `qmllint` over every first-party file in the native and Qt lanes, each check held to a ceiling ([lanes](ci-lanes.md)) | Pull requests, pushes to branches, manual |
@@ -29,7 +31,7 @@ In the table, *branches* means `main` and the `release/**` maintenance branches.
 | [OSV dependency scan](../.github/workflows/osv-scanner.yml) | Known vulnerable dependencies | Pull requests, pushes to branches, weekly, manual |
 | [GitHub Actions security](../.github/workflows/zizmor.yml) | zizmor on the workflows | Changes under `.github/`, weekly, manual |
 | [OpenSSF Scorecard](../.github/workflows/scorecard.yml) | Supply-chain practices | Pushes to `main`, weekly, manual |
-| [Code coverage](../.github/workflows/coverage.yml) | First-party coverage uploaded to Codecov ([below](#first-party-cpugpu-code-coverage)) | Pull requests, pushes to branches, manual |
+| [Code coverage](../.github/workflows/coverage.yml) | First-party coverage uploaded to Codecov ([below](#first-party-cpugpu-code-coverage)) | Source pull requests, pushes to branches, manual |
 | GPU CI ([AMD](../.github/workflows/gpu-amd.yml), [NVIDIA](../.github/workflows/gpu-nvidia.yml), [Intel](../.github/workflows/gpu-intel.yml)) | Functional and sharpness suites on real GPUs ([policy](#gpu-ci-policy)) | Manual |
 | [NVIDIA CI image](../.github/workflows/nvidia-ci-image.yml) | Rebuilds, checks and publishes the digest-pinned image the NVIDIA runs use ([below](#manual-real-gpu-ci-rented-nvidia-on-vastai)) | Weekly, image changes pushed to branches, manual |
 | [NVIDIA CI image preflight](../.github/workflows/nvidia-ci-image-pr.yml) | Builds and qualifies the NVIDIA CI container image (dependencies, `arch-audit` gate and rental unit tests) without publishing | Pull requests that touch the NVIDIA CI image, workflows or rental scripts; manual |

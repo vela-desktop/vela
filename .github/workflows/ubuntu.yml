@@ -20,8 +20,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ubuntu-sources:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      heavy: ${{ steps.sources.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+          sparse-checkout: scripts/ci/source-changes.sh
+          sparse-checkout-cone-mode: false
+      - id: sources
+        run: bash scripts/ci/source-changes.sh
+
   ubuntu-build:
     name: Compile and test (Ubuntu 26.10)
+    needs: ubuntu-sources
+    # Pushes, including Beta and rehearsal tags, skip the filter and always build.
+    if: ${{ !cancelled() && (needs.ubuntu-sources.result != 'success' || needs.ubuntu-sources.outputs.heavy != 'false') }}
     permissions:
       contents: read
       id-token: write
@@ -189,7 +207,9 @@ jobs:
       - name: Build the tests
         run: |
           cmake -S . -B build-ubuntu -DVELA_BUILD_TOOLS=ON
-          cmake --build build-ubuntu --parallel "$(nproc)"
+          # PRs need the non-GPU suite, including RHI. Keep full distribution builds on pushes.
+          cmake --build build-ubuntu --parallel "$(nproc)" \
+            --target ${{ github.event_name == 'pull_request' && 'vela-desktop vela-cpu-tests vela-text-rendering-test' || 'all' }}
       - name: Ubuntu compiler cache statistics
         if: always()
         run: ccache --show-stats || true
@@ -221,6 +241,7 @@ jobs:
   ubuntu-package-install:
     name: Install DEB (clean Ubuntu 26.10)
     needs: ubuntu-build
+    if: ${{ !cancelled() && needs.ubuntu-build.result == 'success' }}
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.10

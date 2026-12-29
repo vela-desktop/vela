@@ -164,8 +164,10 @@ jobs:
       - *sources
       - *dependencies
       - *trust
+      # Only qmllint builds the modules. Other Qt shards just need moc,
+      # generated headers and the small C capture library.
       - name: Reuse the full Clang cache without saving a partial build
-        if: steps.sources.outputs.heavy == 'true'
+        if: steps.sources.outputs.heavy == 'true' && matrix.part == 'qmllint'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: *analysis-cache
       - *configure
@@ -173,9 +175,11 @@ jobs:
         if: steps.sources.outputs.heavy == 'true'
         run: |
           ccache --zero-stats
-          cmake --build build-analysis --target autogen vela-capture vela-lock
-          ccache --show-stats
+          cmake --build build-analysis --target autogen vela-capture vela-languages vela-theme-tokens
       - *analyse
+      - name: Qt compiler cache statistics
+        if: always() && steps.sources.outputs.heavy == 'true' && matrix.part == 'qmllint'
+        run: ccache --show-stats
       - *upload
 
   static-analysis:
