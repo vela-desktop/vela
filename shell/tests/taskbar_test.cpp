@@ -4,6 +4,7 @@
 #include "accessibleprobe.h"
 #include "config.h"
 #include "controls.h"
+#include "dates.h"
 #include "quicktest.h"
 #include "windowicons.h"
 

@@ -179,7 +179,7 @@ jobs:
       - *dependencies
       - name: Reuse the full Clang cache without saving a partial build
         # Only all_qmllint needs compiled modules. The other Qt jobs read
-        # moc output and protocol headers without building any objects.
+        # moc output and generated headers without building any objects.
         if: steps.sources.outputs.heavy == 'true' && matrix.part == 'qmllint'
         uses: ./.github/actions/restore-ccache
         with: *analysis-cache
@@ -190,7 +190,7 @@ jobs:
         shell: *worker
         run: |
           if [ -n "${CCACHE_DIR:-}" ]; then ccache --zero-stats; fi
-          cmake --build build-analysis --target autogen vela-capture-protocols
+          cmake --build build-analysis --target autogen vela-capture-protocols vela-languages vela-theme-tokens
       - *analyse
       - name: Qt compiler cache statistics
         if: "!cancelled() && steps.sources.outputs.heavy == 'true' && matrix.part == 'qmllint'"

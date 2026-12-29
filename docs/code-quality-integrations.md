@@ -8,7 +8,7 @@ formatting, fuzzing, OSV, GPU tests and the rest) are listed in
 | Integration | State |
 | --- | --- |
 | Labeler | Running: pull requests get `area:` labels. |
-| Codecov | Running: CPU coverage on every pull request (`codecov/patch`), GPU coverage on request. |
+| Codecov | Running: CPU coverage on source pull requests (`codecov/patch`), GPU coverage on request. |
 | SonarQube Cloud | Running: automatic analysis of `main` and pull requests. No quality gate is required. |
 | DCO | Not installed: nothing checks sign-offs automatically yet. |
 

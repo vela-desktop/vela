@@ -11,7 +11,7 @@
 #include <QVariantMap>
 
 #include "accentsource.h"
-#include "themefile.h"
+#include "themetypes.h"
 
 // The look of Vela's interfaces (Vela.Controls' Style): the apps' light or
 // dark mode ("Choose your mode"), accent color (from the wallpaper too:

@@ -111,7 +111,7 @@ PY
     # shellcheck disable=SC2086
     compile notifications $cxx $cxxflags -Ifuzz -Ishell/src $qt_gui_cflags fuzz/fuzz_notifications.cpp shell/src/notification_parse.cpp $qt_gui_libs
     # shellcheck disable=SC2086
-    compile themefile $cxx $cxxflags -Ifuzz -Icommon/src "-I$out" $qt_gui_cflags fuzz/fuzz_themefile.cpp $qt_gui_libs
+    compile themefile $cxx $cxxflags -Ifuzz -Icommon/src "-I$out" $qt_gui_cflags fuzz/fuzz_themefile.cpp common/src/themefile.cpp $qt_gui_libs
     # shellcheck disable=SC2086
     compile calculator $cxx $cxxflags -Ifuzz -Ishell/src $qt_core_cflags fuzz/fuzz_calculator.cpp shell/src/calculator.cpp $qt_core_libs
 elif [ -n "$target" ] || [ "${VELA_FUZZ_REQUIRE_QT:-0}" = "1" ]; then

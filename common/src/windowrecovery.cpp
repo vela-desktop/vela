@@ -3,6 +3,7 @@
 
 #include "windowrecovery.h"
 
+#include "backgroundeffects.h"
 #include "controls.h"
 #include "waylandpresence.h"
 
@@ -60,8 +61,8 @@ private:
         // the old display. Release the platform windows on this side of the
         // change.
         m_reconnecting = true;
-        if (EffectsForeign::instance) {
-            EffectsForeign::instance->shutdown();
+        if (auto* effects = vela::controls::effects()) {
+            effects->shutdown();
         }
         auto windows = m_windows;
         // Qt Quick Dialogs can have a Vulkan window of their own. Retire
@@ -110,8 +111,8 @@ private:
         }
         const auto restore = std::exchange(m_restore, {});
         m_reconnecting = false;
-        if (EffectsForeign::instance) {
-            EffectsForeign::instance->bindDisplay();
+        if (auto* effects = vela::controls::effects()) {
+            effects->bindDisplay();
         }
         for (const auto& [window, visibility] : restore) {
             if (window && !window->isVisible()) {

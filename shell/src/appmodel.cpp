@@ -5,6 +5,7 @@
 #include "appmodel.h"
 #include "windowiconname.h"
 #include "applicationpaths.h"
+#include "appsearch.h"
 #include "appusage.h"
 #include "desktopexec.h"
 #include "knownapps.h"

@@ -13,6 +13,7 @@
 
 #include "alloc/new_handler.h"
 #include "renderingpolicy.h"
+#include "backgroundeffects.h"
 #include "controls.h"
 #include "language.h"
 #include "capslock.h"
@@ -60,7 +61,7 @@ void configure(QWindow* window, bool dialog, QScreen* screen)
         layer->setScreen(screen);
     }
     // A null requested output stays null even after the dialog enters an output.
-    EffectsForeign::instance->registerWindow(
+    vela::controls::effects()->registerWindow(
         window, layer->scope(), [name = screen ? screen->name() : QString()] { return name; });
 }
 
