@@ -60,16 +60,22 @@ post-crash notification still uses the shell's Qt catalogs.
   Repeated requests share one deadline, at least a second after failure.
   Super follows the Start preference and shortcut inhibition. Unreachable
   IPC alone never launches another process.
-- **Minimize** leaves a small tab to restore the panel. **Open terminal**
+- **Minimize** leaves a small tab to restore the panel. It stays minimized
+  across a lock or system prompt. **Open terminal**
   uses the usual terminal choice and minimizes the panel. That application
   may itself depend on the failing library. **Sign out** requires a second
-  click to confirm that the session and its apps will close.
+  click to confirm that the session and its apps will close. A click at
+  the old Retry position cannot confirm sign-out until the compositor
+  has drawn both the warning and the button in successful frames. They
+  can appear separately when using the magnifier. Disconnecting a mouse
+  with the button held or using two mice for one press cancels confirmation.
 - The panel stays out of the lock screen and system prompts. It goes away
   when the supervised replacement maps a taskbar or wallpaper. An app using
   the same layer name cannot dismiss it. An already running shell that
   hangs is outside this exit-based policy.
 
-One event-loop timer drives the deadline and visible countdown. A healthy
+One event-loop timer drives the deadline and visible countdown. While
+minimized, it wakes only for the next attempt. A healthy
 shell needs no periodic check. If a timer cannot be armed, manual recovery
 can create a new one. Failed launches and failures to watch a child count
 towards the same limit. Signing out cancels pending recovery.

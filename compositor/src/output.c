@@ -14,6 +14,7 @@
 #include "output_config.h"
 #include "output_key.h"
 #include "output_manager.h"
+#include "recovery_panel.h"
 #include "render/renderer.h"
 #include "cursor_plane.h"
 #include "scene/frame.h"
@@ -515,11 +516,23 @@ static void handle_request_state(struct wl_listener *listener, void *data)
     wlr_output_state_finish(&state);
 }
 
-bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state *state)
+static bool render_frame(struct vela_output *output, struct wlr_output_state *state)
 {
     struct wlr_box area = vela_output_box(output);
-    bool ok = !(output->server->locked && output->drm_connector)
-        && vela_output_frame_render(output->frame, area.x, area.y, state);
+    struct vela_output_frame *frame = output->frame;
+    bool rendered = vela_output_frame_render(frame, area.x, area.y, state);
+    // The element list also changes on a failed commit. Only acknowledge
+    // the recovery warning after a successful frame, including modesets.
+    if (rendered && output->server->recovery_panel && output->wlr->enabled && !frame->scanout
+        && vela_output_frame_safe(frame)) {
+        vela_recovery_panel_rendered(output->server->recovery_panel, &frame->last);
+    }
+    return rendered;
+}
+
+bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state *state)
+{
+    bool ok = !(output->server->locked && output->drm_connector) && render_frame(output, state);
     if (!ok) {
         // A failed render commit may have included a newly rejected gamma LUT.
         // The mode fallback must not re-submit that transform by accident.
@@ -914,12 +927,11 @@ static void on_frame(struct vela_output *output)
     output->drawing = true;
     vela_server_animate(output->server, plan.present);
 
-    struct wlr_box area = vela_output_box(output);
     // VRR to turn on or off goes into this frame's commit.
     struct wlr_output_state vrr;
     wlr_output_state_init(&vrr);
     bool vrr_change = vrr_state(output, &vrr);
-    bool rendered = vela_output_frame_render(output->frame, area.x, area.y, vrr_change ? &vrr : NULL);
+    bool rendered = render_frame(output, vrr_change ? &vrr : NULL);
     wlr_output_state_finish(&vrr);
     output->drawing = false;
     if (!rendered && output->frame->commit_failed) {

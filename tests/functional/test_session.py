@@ -768,6 +768,18 @@ exec "${{0%/*}}/bin/vela-shell" taskbar --namespace vela-taskbar
     def launches(self):
         return [float(stamp) for stamp in self.starts.read_text().splitlines()]
 
+    def ask_sign_out(self, vela, *queued):
+        scale = vela.scale
+        vela.input("batch", "move", round(600 / scale + 144), round(450 / scale + 56), "click", *queued)
+        self.wait_for_confirmation(vela)
+
+    def wait_for_confirmation(self, vela):
+        def red_button(_):
+            red, green, blue = vela.pixels().at(round(600 - 188 * vela.scale), round(450 + 56 * vela.scale))
+            return red > 140 and green < 80 and blue < 80
+
+        vela.wait_for(red_button, read_state=False, what="the red sign-out confirmation")
+
     def test_clean_exit_does_not_arm_recovery(self):
         with self.session(failures=0) as vela:
             vela.wait_for_log("exited (code 0)")
@@ -824,11 +836,12 @@ exec "${{0%/*}}/bin/vela-shell" taskbar --namespace vela-taskbar
             self.assertEqual(len(self.launches()), 4)
             # Pressing Confirm and releasing outside must not sign out. The
             # same point as the first click now cancels the confirmation.
-            vela.input("move", 624, 416, "click", "move", 336, 416, "down",
-                       "move", 480, 500, "up", "move", 624, 416, "click")
+            self.ask_sign_out(vela)
+            vela.input("move", 336, 416, "down", "move", 480, 500, "up", "move", 624, 416, "click")
             self.assertTrue(vela.state().has(window))
             self.assertEqual(Path(log).read_text().count("pointer-button 272"), 2)
-            vela.input("move", 624, 416, "click", "move", 336, 416, "click")
+            self.ask_sign_out(vela)
+            vela.input("move", 336, 416, "click")
             self.assertEqual(vela.process.wait(timeout=15), 0)
             self.assertEqual(len(self.launches()), 4)
 
@@ -849,11 +862,73 @@ exec "${{0%/*}}/bin/vela-shell" taskbar --namespace vela-taskbar
             vela.wait_for(lambda _: len(self.launches()) == 4, read_state=False,
                           timeout=4, what="retry after unlocking")
 
+    def test_minimized_panel_stays_minimized_after_a_prompt(self):
+        with self.session() as vela:
+            vela.wait_for_log("retrying in 10 s")
+            log = vela.next_client_log()
+            window = vela.open_window(command=[tool("vela-pattern"), "--log-pointer"])
+            vela.input("move", 784, 386, "click")
+            prompt = subprocess.Popen([tool("vela-panel"), "menu", "--modal", "--namespace", "prompt"],
+                                      env=vela.client_env)
+            vela.clients.append(prompt)
+            vela.wait_for(lambda s: s["focusedLayer"] == "prompt")
+            prompt.terminate()
+            prompt.wait(timeout=3)
+            vela.wait_for(lambda s: s["focused"] == window)
+            vela.input("move", 600, 450, "click")
+            vela.wait_for_client_log(log, pattern_clicked(), "app still clickable after a modal prompt")
+            vela.input("move", 600, 868, "click", "move", 456, 506, "click")
+            vela.wait_for(lambda _: len(self.launches()) == 4, read_state=False,
+                          timeout=4, what="retry after restoring the tab")
+
+    def test_queued_retry_cannot_confirm_logout_before_the_warning(self):
+        with self.session() as vela:
+            vela.wait_for_log("retrying in 10 s")
+            # The second click targets Retry before the confirmation is drawn.
+            self.ask_sign_out(vela, "move", 456, 506, "click")
+            vela.input("move", 744, 506, "click", "key", "super")
+            vela.wait_for(lambda _: len(self.launches()) == 4, read_state=False,
+                          timeout=4, what="a working session after the queued click")
+
+    def test_failed_frame_does_not_enable_sign_out(self):
+        fault = Path(self.enterContext(tempfile.TemporaryDirectory())) / "fail-commit"
+        with self.session(env={"VELA_TEST_FAULTS": "1", "VELA_TEST_FAIL_COMPOSE_COMMIT_FILE": str(fault)}) as vela:
+            vela.wait_for_log("retrying in 10 s")
+            vela.wait_for(lambda _: vela.pixels().at(412, 506)[2] > 140, read_state=False, what="Retry button")
+            fault.touch()
+            vela.input("move", 744, 506, "click")
+            vela.wait_for_log("injected composed commit failure")
+            # The output still shows Retry, despite the new scene contents.
+            vela.input("move", 456, 506, "click")
+            fault.unlink()
+            vela.input("move", 744, 506)
+            self.wait_for_confirmation(vela)
+            vela.input("move", 456, 506, "click")
+            self.assertEqual(vela.process.wait(timeout=15), 0)
+
+    def test_unplugging_a_mouse_does_not_confirm_logout(self):
+        for overlap in (False, True):
+            with self.subTest(overlap=overlap), self.session() as vela:
+                vela.wait_for_log("retrying in 10 s")
+                self.ask_sign_out(vela)
+                # Removing the pressed pointer generates a synthetic release.
+                # Another mouse holding the same button can mask that event.
+                with vela.input_session() as second:
+                    with vela.input_session() as first:
+                        first("move", 456, 506, "down")
+                        if overlap:
+                            second("down")
+                    if overlap:
+                        second("up")
+                vela.input("move", 744, 506, "click", "key", "super")
+                vela.wait_for(lambda _: len(self.launches()) == 4, read_state=False,
+                              timeout=4, what="a working session after unplugging the mouse")
+
     def test_cancelled_touch_does_not_confirm_logout(self):
         with self.session() as vela:
             vela.wait_for_log("retrying in 10 s")
             vela.touch("add", "screen")
-            vela.input("move", 744, 506, "click")
+            self.ask_sign_out(vela)
             # Move far enough to start an emulated press, still on Confirm.
             vela.touch("screen", "down", 0, 434 / 1200, 506 / 900)
             vela.touch("screen", "move", 0, 472 / 1200, 506 / 900)

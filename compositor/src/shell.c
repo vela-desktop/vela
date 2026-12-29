@@ -134,7 +134,8 @@ static void update_recovery(struct vela_server *server)
     int seconds = r->deadline_ns && !r->timer ? VELA_RECOVERY_MANUAL : (ms + 999) / 1000;
     vela_recovery_panel_update(server, visible ? seconds : VELA_RECOVERY_HIDDEN);
     if (r->deadline_ns && r->timer) {
-        int next = ms > 0 && server->recovery_panel ? (ms - 1) % 1000 + 1 : vela_max(1, ms);
+        bool countdown = server->recovery_panel && !r->minimized;
+        int next = ms > 0 && countdown ? (ms - 1) % 1000 + 1 : vela_max(1, ms);
         if (wl_event_source_timer_update(r->timer, next) < 0) {
             wlr_log_errno(WLR_ERROR, "Cannot schedule shell recovery");
             wl_event_source_remove(r->timer);
@@ -158,6 +159,7 @@ void vela_shell_recovery_refresh(struct vela_server *server, bool layout_changed
 void vela_shell_recovered(struct vela_server *server)
 {
     server->shell_recovery.active = false;
+    server->shell_recovery.minimized = false;
     vela_recovery_panel_update(server, VELA_RECOVERY_HIDDEN);
 }
 

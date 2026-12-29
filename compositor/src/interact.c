@@ -577,7 +577,7 @@ static bool recovery_pointer_available(struct vela_server *server)
 
 // A release only activates the same visible button. Relayout or hiding the
 // panel cancels the action but leaves grab_button to swallow the release.
-static void release_recovery(struct vela_server *server)
+static void release_recovery(struct vela_server *server, struct wlr_pointer *pointer)
 {
     struct vela_interaction *interaction = server->interaction;
     enum vela_recovery_action action = interaction->recovery_press;
@@ -596,7 +596,7 @@ static void release_recovery(struct vela_server *server)
         vela_recovery_panel_activate(server, VELA_RECOVERY_MINIMIZE);
         vela_bindings_terminal();
         break;
-    case VELA_RECOVERY_SIGN_OUT: vela_server_quit(server); break;
+    case VELA_RECOVERY_SIGN_OUT: vela_recovery_panel_sign_out(server, pointer); break;
     default: vela_recovery_panel_activate(server, action); break;
     }
 }
@@ -710,7 +710,7 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
     if (interaction->grab_button && !pressed) {
         interaction->grab_button = 0;
         if (interaction->recovery_press != VELA_RECOVERY_NONE) {
-            release_recovery(server);
+            release_recovery(server, event->pointer);
         }
         memset(&interaction->pending_title_drag, 0, sizeof(interaction->pending_title_drag));
         // The window may have disappeared while this button held off

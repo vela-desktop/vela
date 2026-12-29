@@ -20,6 +20,7 @@ struct vela_shell_recovery {
     int64_t earliest_ns; // manual attempts are also rate limited
     unsigned failures;
     bool active; // waiting for an attempt or its first desktop surface
+    bool minimized; // keep the tab across a temporary lock, prompt or missing output
 };
 
 // A plain vela-shell command gets delayed recovery. Other -s commands
