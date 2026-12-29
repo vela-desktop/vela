@@ -187,7 +187,9 @@ jobs:
       - name: Build the tests
         run: |
           cmake -S . -B build-ubuntu -DVELA_BUILD_TOOLS=ON
-          cmake --build build-ubuntu --parallel "$(nproc)"
+          # Keep RHI and the CPU benchmarks. Pushes still build every GPU helper.
+          cmake --build build-ubuntu --parallel "$(nproc)" \
+            --target ${{ github.event_name == 'pull_request' && 'vela-desktop vela-cpu-tests vela-text-rendering-test' || 'all' }}
       - name: Ubuntu compiler cache statistics
         if: always()
         run: ccache --show-stats || true
