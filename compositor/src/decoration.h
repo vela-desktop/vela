@@ -13,6 +13,7 @@
 // every update, and it redraws only what changed.
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <wlr/util/box.h>
 
 struct vela_server;
@@ -38,6 +39,8 @@ struct vela_decoration_state {
     float scale; // of the output it's on
     const char *title;
     const char *app_id;
+    const struct vela_window_icon *window_icon;
+    uint64_t icon_revision;
     bool active;
     bool maximized;
     bool fullscreen; // fullscreen hides the bar
