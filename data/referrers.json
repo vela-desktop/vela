@@ -1,5 +1,5 @@
 {
-  "collected_at": "2026-12-28T11:27:47+00:00",
+  "collected_at": "2026-12-29T10:56:30+00:00",
   "coverage": "top_10_only",
   "items": [
     {
@@ -8,34 +8,34 @@
       "uniques": 29
     },
     {
-      "count": 42,
+      "count": 41,
       "referrer": "Google",
-      "uniques": 31
+      "uniques": 32
     },
     {
-      "count": 23,
+      "count": 24,
       "referrer": "github.com",
-      "uniques": 15
+      "uniques": 16
     },
     {
-      "count": 11,
+      "count": 12,
       "referrer": "reddit.com",
-      "uniques": 5
+      "uniques": 6
     },
     {
-      "count": 4,
+      "count": 7,
+      "referrer": "com.reddit.frontpage",
+      "uniques": 7
+    },
+    {
+      "count": 7,
       "referrer": "chatgpt.com",
-      "uniques": 4
+      "uniques": 5
     },
     {
       "count": 3,
       "referrer": "Bing",
       "uniques": 3
-    },
-    {
-      "count": 2,
-      "referrer": "com.reddit.frontpage",
-      "uniques": 2
     },
     {
       "count": 2,

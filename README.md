@@ -1,6 +1,6 @@
 # Vela distribution metrics
 
-Updated 2026-12-28T11:27:47+00:00 · 168 stars · 14 forks · 0 watchers
+Updated 2026-12-29T10:56:30+00:00 · 168 stars · 14 forks · 0 watchers
 
 ## Package downloads
 
@@ -20,19 +20,19 @@ Counts exclude checksums and include repeat downloads and automation.
 
 | Metric | Last 30 full UTC days | Previous 30 |
 | --- | ---: | ---: |
-| Page views | 1358 | 2231 |
+| Page views | 1356 | 2237 |
 | Median daily visitors | 15.5 | 15.5 |
-| Clones | 42625 | 35806 |
-| External issues opened | 26 | 8 |
-| External issues closed | 26 | 6 |
-| Median hours to close an issue | 35.7 | 40.91 |
+| Clones | 43875 | 35200 |
+| External issues opened | 25 | 9 |
+| External issues closed | 25 | 7 |
+| Median hours to close an issue | 35.09 | 36.32 |
 | External PRs opened | 0 | 0 |
 | External PRs merged | 0 | 0 |
 | New authors | 7 | 5 |
 | Returning authors | 1 | 0 |
 
 Authors opened issues or PRs. Counts exclude BrandoDev and bot accounts.
-GitHub recorded 4433 workflow runs in the last seven full UTC days.
+GitHub recorded 4573 workflow runs in the last seven full UTC days.
 Clones can include CI. No Vela runtime telemetry is collected.
 
 ## Archive
