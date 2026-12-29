@@ -1,6 +1,6 @@
 # CI lanes: native and Qt
 
-> **Status:** Implemented. **Checked:** 10 December 2026, `8cae03c`.
+> **Status:** Implemented. Updated on 29 December 2026 for 0.3.0.
 >
 > **Remaining:** lowering the remaining Qt-lane Clazy and `qmllint`
 > [ceilings](#ceilings), and a Memcheck harness for the wrapper-launched
@@ -102,16 +102,35 @@ push of `889acefa` (run 45840870212):
 over a Clang compilation database. In the Static Analysis workflow:
 
 - Both lanes split clang-tidy across three runners (`--only clang-tidy
-  --shard I/3`, every third file by name). Native shards generate protocol
+  --shard I/3`). Native shards generate protocol
   headers and embedded shaders with `bash scripts/ci/native-headers.sh BUILD`.
 - Native cppcheck runs alongside those shards. Its full Clang build still
   checks every executable and the ELF-based test partition.
 - Qt cppcheck and Clazy run together (`--only cppcheck-clazy`). A separate
   runner builds and checks every QML module (`--only qmllint`).
 - `static-analysis` and `static-analysis-qt` collect their respective logs
-  and compare the entire lane with its ceilings. A failed job or a missing
-  log fails the comparison. The native check retains the name required by
+  and compare the entire lane with its ceilings. Each clang-tidy log must
+  match its assignment. The three assignments together must cover every
+  file of the cppcheck runner's database exactly once. A failed job or a
+  missing log fails the comparison. The native check retains the name required by
   the `Main protection` ruleset.
+
+The [partitioner](../scripts/ci-tidy.py) replaces alphabetical round-robin.
+It assigns the most expensive remaining file to the lightest shard. Ties
+use the source path and shard number. New files get the upper quartile of
+known costs in their lane. Only the current database determines membership.
+To refresh [costs in tenths of a second](../scripts/ci-tidy-costs.json)
+from a successful Static Analysis run, download into an empty directory.
+
+```sh
+gh run download RUN --pattern 'static-analysis-*-logs-*' --dir REPORTS
+python3 scripts/ci-tidy.py update REPORTS
+```
+
+With estimates from run 52433516852, replaying the timings from main run
+52425523652 reduced the largest sum of file times from 888 to 742 seconds
+for native and from 1,267 to 1,014 for Qt. Files execute concurrently.
+Use actual step durations to assess elapsed time.
 
 On main (0.3.0), the shards check tracked sources with
 `ci-lanes.py check BUILD --sources-only`. To reproduce Qt preparation:
@@ -119,12 +138,15 @@ On main (0.3.0), the shards check tracked sources with
 ```sh
 cmake -S . -B build-analysis-qt -G Ninja -DCMAKE_BUILD_TYPE=Debug \
     -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-    -DCMAKE_GLOBAL_AUTOGEN_TARGET=ON -DCMAKE_AUTOGEN_ORIGIN_DEPENDS=OFF
-cmake --build build-analysis-qt --target autogen vela-capture vela-lock
+    -DCMAKE_GLOBAL_AUTOGEN_TARGET=ON -DCMAKE_AUTOGEN_ORIGIN_DEPENDS=OFF \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build-analysis-qt --target autogen vela-capture-protocols
 ```
 
 The global target generates moc output without first linking the applications.
-Capture and Lock supply additional Wayland headers. The qmllint job also builds
+The protocol target generates the capture headers needed by the Qt sources.
+On the 0.3.0 tree this replaced 22 object compilations with generation alone
+and preserved the 203 Qt translation units. The qmllint job also builds
 the dependencies of `all_qmllint`. Keep normal build dependencies in the
 full Clang job. Verify changes to generated headers with a clean Qt build
 and compare the Qt compilation database and findings against a full build.
@@ -246,9 +268,12 @@ On main (0.3.0), three runners build `vela-memcheck-native`,
 `vela-memcheck-qt` and `vela-memcheck-notifications` separately. They run
 `scripts/memcheck.sh LANE BUILD --split` with identical defect checks. CTest
 starts expensive cases first when timeouts are scaled. The notification
-replay occupies one core for most of its job. The same runner uses its other
-cores for controls, taskbar (including clock formats), custom shortcuts and
-the theme file replay. Moving whole executables keeps each test program in
+replay shares its runner with all Shell and Settings programs, the common
+controls and the theme file replay. Files starts its three slow tab suites
+first on the other Qt runner. The nightly run 52511816892 spent 1,097 s
+in the original Qt group and 521 s in notifications. Moving Shell and
+Settings takes about 1,382 s of summed test times off the busier runner.
+Moving whole executables keeps each test program in
 one build. Without `--split` a local Qt run on a full build includes both groups.
 
 Files registers each `explorer/tests/tst_*.qml` suite as a separate CTest
@@ -275,6 +300,9 @@ declare the dependency on its test target. To verify the split, compare
 with the two unsplit lists on a full build using the same options
 (`-DVELA_BUILD_GPU_TEST_TOOLS=OFF`). On PR #403 the same 531 tests
 were selected once each (446 native, 72 Qt and 13 in the notifications job).
+With the new split, three local Debug builds selected the same 705 direct
+tests as a complete build on the same host (598 native, 37 Qt and 70 in
+notifications). Counts vary with the installed dependencies.
 
 `scripts/memcheck.sh LANE BUILD` takes the lane's tests from `ci-lanes.py`
 and keeps those that directly run a build-tree program, including tests
@@ -369,9 +397,17 @@ are smaller because all revisions compete for repository storage.
 - Manual runs, release tags and rehearsals only restore. GitHub expires
   older archives. The workflows need no cache deletion privileges.
 
-Each Memcheck runner caches its own subset. In Static Analysis the full
-Clang job publishes the cache, Qt jobs only restore it and native
-header-only jobs skip the download.
+Each Memcheck runner caches its own subset. Six consecutive Qt nightlies
+missed the repository cache in December 2026. A successful scheduled job on
+main now keeps up to 160 MiB of compiler objects for two days as an Actions
+artifact. On a branch cache miss only, the runner looks up the latest
+successful scheduled workflow on main. It uses a separate staging directory
+and accepts only a complete download for its lane. Expired, missing or
+failed downloads leave the normal compile and all Memcheck checks in place.
+
+In Static Analysis only the full Clang job publishes the cache. Of the Qt
+jobs only qmllint restores it. The four other Qt jobs and native clang-tidy
+shards skip the download.
 
 For comparison, 44 of 45 successful Arch PR builds sampled on December
 27–29, 2026 ran cache cleanup during compilation. In a local four-worker
@@ -464,10 +500,30 @@ from the full build. GPU coverage runs build `all` so unexecuted sources
 still contribute to the coverage denominator. Use `vela-cpu-tests` for
 the CPU suites and the default build for RHI.
 
-With Clang 23 in Debug mode, each Qt shard prepared 15 objects. The tools
+Before the switch to `vela-capture-protocols`, with Clang 23 in Debug mode,
+each Qt shard prepared 15 objects. The tools
 job built another 152 for `all_qmllint`. All 167 Qt translation units passed
 a syntax check after preparation. The local QML findings matched the full
 baseline after normalizing paths.
+
+On Fedora and Ubuntu PRs, build `vela-desktop`, `vela-cpu-tests` and
+`vela-text-rendering-test` for the non-GPU suite. Keep GPU tools enabled
+at configure time because two CPU benchmarks also depend on them. The
+separate RHI target preserves the glyph check. Package builds, pushes, tags,
+manual builds and coverage still use the full targets for their configuration.
+Compare `ctest --show-only=json-v1` with each distribution's filters before
+and after building `all` in the same clean build directory. On a Ryzen 9
+9950X with GCC 16.2.1, Ninja and RelWithDebInfo, the partial build avoided
+37 compilations and 22 executable links. Test names, commands and properties
+matched for both filters in two environments (766 and 761 tests).
+
+Qt Quick fixtures can dismiss an open dialog immediately between tests.
+Keep real entrance and exit animations, input, timers and intermediate
+assertions in the tests that exercise them. Wait for the panel to finish
+moving before measuring geometry. In three alternating offscreen runs on
+the same CPU with Qt 6.12.1, the median sum for the six default and
+no-effects Controls suites fell from 198.4 to 175.5 s. Each run passed the
+same 939 cases and data rows and skipped the same 137 across variants.
 
 ## Not in this plan
 

@@ -11,6 +11,7 @@ on:
   pull_request:
     paths:
       - 'fuzz/**'
+      - '.github/images/fuzz/**'
       - 'scripts/tests/test_ci_fuzz*.py'
       - 'CMakeLists.txt'
       - 'compositor/src/command_parse.c'
@@ -69,6 +70,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install fuzzing dependencies
+        if: vars.VELA_FUZZ_IMAGE_SHA256 == ''
         env:
           GROUP_NAME: ${{ matrix.group }}
         run: |
@@ -83,6 +85,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           SECONDS_INPUT: ${{ inputs.seconds }}
           TARGETS: ${{ matrix.targets }}
+          IMAGE_DIGEST: ${{ vars.VELA_FUZZ_IMAGE_SHA256 }}
+          OWNER: ${{ github.repository_owner }}
         run: |
           set -eu
           case "$EVENT" in
@@ -91,7 +95,16 @@ jobs:
             *) seconds=600 ;;
           esac
           read -ra targets <<< "$TARGETS"
-          bash fuzz/ci.sh build-fuzz "$seconds" "${targets[@]}"
+          runner=()
+          out=build-fuzz
+          if [[ -n $IMAGE_DIGEST ]]; then
+            mkdir -p "$out"
+            runner=(docker run --rm --init --network none --user "$(id -u):$(id -g)"
+              -v "$PWD:/src:ro" -v "$PWD/$out:/build-fuzz" -w /src -e CC -e CXX
+              "ghcr.io/$OWNER/vela-ci-fuzz@sha256:$IMAGE_DIGEST")
+            out=/build-fuzz
+          fi
+          "${runner[@]}" bash fuzz/ci.sh "$out" "$seconds" "${targets[@]}"
       - name: Upload reproducers and logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
