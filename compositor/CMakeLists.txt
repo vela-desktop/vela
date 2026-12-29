@@ -22,7 +22,6 @@ pkg_check_modules(FONTS REQUIRED IMPORTED_TARGET freetype2 harfbuzz fontconfig)
 pkg_check_modules(RSVG IMPORTED_TARGET librsvg-2.0 cairo)
 # The X11 window manager connection (xwayland.c), when wlroots has Xwayland.
 pkg_check_modules(XCB IMPORTED_TARGET xcb)
-find_program(GLSLC NAMES glslc REQUIRED)
 pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols>=1.32)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
@@ -106,22 +105,7 @@ vela_client_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/fractional-scale/fractiona
 vela_client_protocol(${WAYLAND_PROTOCOLS_DIR}/unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml
     keyboard-shortcuts-inhibit-unstable-v1)
 
-# Shaders: GLSL -> SPIR-V during the build, included in the executable as a
-# list of numbers ("name.spv.inc", to put inside a uint32_t array).
-set(VELA_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
-file(MAKE_DIRECTORY ${VELA_SHADER_DIR})
-set(VELA_SHADERS)
-foreach(shader quad.vert texture.frag rect.frag shadow.frag blur_down.frag blur_up.frag blur_mix.frag)
-    set(source ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/${shader})
-    set(output ${VELA_SHADER_DIR}/${shader}.spv.inc)
-    add_custom_command(
-        OUTPUT ${output}
-        COMMAND ${GLSLC} --target-env=vulkan1.4 -O -mfmt=num -MD -MF ${output}.d -o ${output} ${source}
-        DEPENDS ${source}
-        DEPFILE ${output}.d
-        COMMENT "Compiling shader ${shader}")
-    list(APPEND VELA_SHADERS ${output})
-endforeach()
+include("${PROJECT_SOURCE_DIR}/cmake/VelaShaders.cmake")
 
 # The modules without wlroots or a GPU (pure logic, covered by the tests):
 # shared by the compositor and the tests.
