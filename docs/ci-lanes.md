@@ -339,9 +339,7 @@ The #496 local Debug audit of main (0.3.0) used GCC 16.2.1, CMake 4.5.2,
 Valgrind 3.25.1, Qt 6.12.1, GLib 2.90.3, glibc 2.44, libglvnd 1.7.1 and
 librsvg 2.63.5 on Arch x86-64. The three standard runs selected 598 native,
 94 Qt and 13 notifications tests. They reported zero unsuppressed memory
-errors and 318 uses of seven Vela rules in 54 tests. The Qt run also had a
-wheel-position assertion failure in `shell-controls-no-effects`, reproduced
-with the previous options. It passed on a focused rerun. All 55 targeted
+errors and 318 uses of seven Vela rules in 54 tests. All 55 targeted
 tests passed without the Vela file. The 330 occurrences in those summaries
 included 225 vector reads, 51 probes, 35 TLS reports, the same 18 records
 for the other four rules and one inherited connection. The table counts
@@ -356,6 +354,17 @@ ordinary uses and describes the rerun stacks.
 | glibc TLS | 32 | `allocate_dtv` on thread creation, including parent threads absent from forked children |
 | glibc scopes | 2 | `resize_scopes` under `dl_open_worker_begin`, 64 bytes each in the two Settings controls runs |
 | GLib thread defaults | 8 | `g_queue_new` from the Qt event dispatcher in `QThreadPrivate::start`, 24 direct and 24 indirect bytes per child of `shell-service-models`, none in the parent |
+
+The hosted runner also used the AES rule once in `shell-appearance-effects`.
+With the same package versions and different temporary directory names,
+five of eight local runs without the Vela file reproduced the 16-byte read
+in `aeshash128` from `findMetaTypeByName`. Only this rule applies to that test.
+
+Under Memcheck, `shell-controls-no-effects` intermittently stopped at 718
+or 719 pixels after ten wheel notches, including with the previous options.
+The menu test now waits for each short flick to finish when effects are off
+and checks all ten 72-pixel steps. The animated case still sends overlapping
+events. Both check the final 720 pixels and the row under the pointer.
 
 With child diagnostics restored, the `shell-searchresults` parent was
 clean. Its two children reported the Qt probe and TLS, and one showed the
