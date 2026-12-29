@@ -489,7 +489,7 @@ static void update_blanking(struct vela_server *server)
     server->lock->screens_off = false;
 }
 
-static void cancel_wake(struct vela_output *output)
+static void reset_wake_retries(struct vela_output *output)
 {
     if (output->wake_retry) {
         wl_event_source_remove(output->wake_retry);
@@ -497,8 +497,27 @@ static void cancel_wake(struct vela_output *output)
     }
     output->wake_attempts = 0;
     output->wake_after_ns = 0;
+}
+
+void vela_output_wake_frame_committed(struct vela_output *output, bool scanout)
+{
+    reset_wake_retries(output);
+    output->wake_frame_pending = false;
+    wlr_log(WLR_INFO, "%s: wake %s committed (seq=%u)", output->wlr->name, scanout ? "scanout" : "frame",
+        output->wlr->commit_seq);
+    if (output->wake_failures) {
+        wlr_log(WLR_INFO, "%s: wake frame recovered after %u failure%s", output->wlr->name, output->wake_failures,
+            output->wake_failures == 1 ? "" : "s");
+    }
+}
+
+static void cancel_wake(struct vela_output *output)
+{
+    reset_wake_retries(output);
     output->wake_present_pending = false;
     output->wake_frame_pending = false;
+    output->wake_failures = 0;
+    output->wake_reported = 0;
 }
 
 void vela_output_clear_blanking(struct vela_output *output)
@@ -667,13 +686,18 @@ static int retry_wake(void *data)
     struct vela_output *output = data;
     wl_event_source_remove(output->wake_retry);
     output->wake_retry = NULL;
-    vela_output_set_powered(output, true);
+    if (!output->powered) {
+        vela_output_set_powered(output, true);
+    } else if (output->wake_frame_pending && output->wlr->enabled
+        && !vela_vulkan_terminal_failure(output->server->vulkan)) {
+        vela_output_schedule_frame(output);
+    }
     return 0;
 }
 
 static void schedule_wake_retry(struct vela_output *output)
 {
-    if (vela_vulkan_terminal_failure(output->server->vulkan) || output->wake_retry) return;
+    if (vela_vulkan_terminal_failure(output->server->vulkan) || output->wake_retry || output->wake_after_ns) return;
     if (output->wake_attempts < 5) {
         const int delay = 100 << output->wake_attempts;
         output->wake_retry = wl_event_loop_add_timer(output->server->loop, retry_wake, output);
@@ -682,7 +706,7 @@ static void schedule_wake_retry(struct vela_output *output)
             return;
         }
         wlr_log_errno(WLR_ERROR, "%s: cannot schedule wake retry", output->wlr->name);
-        cancel_wake(output);
+        reset_wake_retries(output);
     }
     // Leave recovery possible on new input, without reverting to one
     // modeset per pointer event once the last retry has failed.
@@ -712,15 +736,21 @@ void vela_output_reactivate_locked(struct vela_output *output)
 
 void vela_output_set_powered(struct vela_output *output, bool on)
 {
-    if (!on) cancel_wake(output);
-    if (output->wake_retry || vela_vulkan_terminal_failure(output->server->vulkan)) return;
-    if (on == output->powered || !wlr_output_layout_get(output->server->output_layout, output->wlr)) {
+    if (!on && !output->powered) {
+        cancel_wake(output);
         return;
     }
-    if (output->wake_after_ns) {
+    if ((on && output->wake_retry) || vela_vulkan_terminal_failure(output->server->vulkan)) return;
+    if (!wlr_output_layout_get(output->server->output_layout, output->wlr)) return;
+    if (on && output->wake_after_ns) {
         if (vela_now_ns() < output->wake_after_ns) return;
-        cancel_wake(output);
+        reset_wake_retries(output);
+        // The modeset succeeded. Fresh input needs only a scene redraw.
+        if (output->powered && output->wake_frame_pending && output->wlr->enabled) {
+            vela_output_schedule_frame(output);
+        }
     }
+    if (on == output->powered) return;
     struct wlr_output *wlr = output->wlr;
     struct wlr_output_state state;
     wlr_output_state_init(&state);
@@ -736,6 +766,8 @@ void vela_output_set_powered(struct vela_output *output, bool on)
         wlr_output_state_set_enabled(&state, false);
         ok = wlr_output_commit_state(wlr, &state);
         if (ok) {
+            // A refused blank still needs the outstanding first scene.
+            cancel_wake(output);
             vela_output_frame_external_commit(output->frame);
         } else {
             output->powered = true;
@@ -1020,10 +1052,13 @@ static void on_frame(struct vela_output *output)
         vela_frame_clock_reset_reduction(&output->clock);
     }
     output->empty_until = rendered ? 0 : plan.deadline;
+    // A redraw driven by damage can recover early, but a failed redraw
+    // must not use up or postpone the first frame's retry budget.
+    bool failed = !rendered && output->frame->commit_failed && output->wlr->enabled && output->powered;
+    if (failed && output->wake_frame_pending) schedule_wake_retry(output);
     if (!rendered && (output->frame_requested || output->animation_requested)) {
         request_frame(output); // nothing delivered: no vblank will ask
-    } else if (!rendered && output->frame->commit_failed && output->wlr->enabled && output->powered
-        && output->commit_retries < 5) {
+    } else if (failed && !output->wake_frame_pending && output->commit_retries < 5) {
         if (!output->retry_timer) {
             output->retry_timer = wl_event_loop_add_timer(output->server->loop, handle_commit_retry, output);
         }

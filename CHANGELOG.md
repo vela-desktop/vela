@@ -10,10 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
-- If a monitor fails to wake after inactivity, Vela retries that monitor
-  even without more input. A GPU failure during compositor startup now
-  returns control to the supervisor instead of leaving a black screen
-  with an unusable renderer.
+- If a monitor fails to wake or display its first frame after inactivity,
+  Vela retries automatically. A change of power source during wake now
+  keeps the correct screen timeout. A GPU failure during compositor
+  startup returns control to the supervisor.
 
 - File Explorer no longer crashes when you type a name with no matching
   first letter before selecting a file.
