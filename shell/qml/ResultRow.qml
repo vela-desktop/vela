@@ -61,9 +61,11 @@ ListItem {
     onClicked: touch.choose(row.activated, () => row.contextRequested(touch.position.x, touch.position.y))
 
     contentItem: Item {
-        Icon {
+        WindowIcon {
             id: icon
             anchors.verticalCenter: parent.verticalCenter
+            forWindow: row.kind === "window"
+            identifier: row.resultId
             name: row.iconName
             size: 32
             smooth: true

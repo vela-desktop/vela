@@ -30,8 +30,10 @@
 #include "snap.h"
 #include "switcher.h"
 #include "util.h"
+#include "window_icon.h"
 #include "wine_recovery.h"
 #include "workspace.h"
+#include "x11_icon.h"
 #include "x11_root.h"
 
 #include <math.h>
@@ -393,6 +395,77 @@ static bool poll_resources(struct vela_server *server, xcb_connection_t *connect
     return false;
 }
 
+// Unlike the small state properties above, every _NET_WM_ICON reply can
+// occupy two MiB. Keep one read in flight across all windows, with one
+// queue entry per mapped view, even during a burst of PropertyNotify.
+static void request_icon(struct vela_view *view)
+{
+    struct vela_server *server = view->server;
+    if (!view->mapped || !server->xwayland_icon_atom || !server->xwayland_property_timer
+        || !wl_list_empty(&view->x11_icon_link)) {
+        return;
+    }
+    if (!server->xwayland_icon_pending && wl_list_empty(&server->xwayland_icons)) {
+        wl_event_source_timer_update(server->xwayland_property_timer, 1);
+    }
+    wl_list_insert(server->xwayland_icons.prev, &view->x11_icon_link);
+}
+
+static void handle_set_icon(struct wl_listener *listener, void *data)
+{
+    struct vela_view *view = wl_container_of(listener, view, x11_set_icon);
+    request_icon(view);
+}
+
+static void cancel_icon(struct vela_view *view)
+{
+    wl_list_remove(&view->x11_icon_link);
+    wl_list_init(&view->x11_icon_link);
+    if (view->server->xwayland_icon_view == view) {
+        // Drain the cancelled reply before issuing another, even on remap.
+        view->server->xwayland_icon_view = NULL;
+    }
+}
+
+static bool poll_icons(struct vela_server *server, xcb_connection_t *connection)
+{
+    if (server->xwayland_icon_pending) {
+        xcb_get_property_reply_t *reply = NULL;
+        xcb_generic_error_t *error = NULL;
+        if (!xcb_poll_for_reply(connection, server->xwayland_icon_cookie, (void **)&reply, &error)) {
+            return true;
+        }
+        struct vela_view *view = server->xwayland_icon_view;
+        server->xwayland_icon_pending = false;
+        server->xwayland_icon_view = NULL;
+        // A queued refresh supersedes this reply. A missing, malformed or
+        // truncated property clears the previous icon.
+        if (view && wl_list_empty(&view->x11_icon_link)) {
+            struct vela_x11_icon icon = { 0 };
+            if (!error && reply && reply->type == XCB_ATOM_CARDINAL && reply->format == 32 && !reply->bytes_after
+                && reply->value_len == reply->length) {
+                icon = vela_x11_icon_choose(xcb_get_property_value(reply), reply->value_len);
+            }
+            vela_window_icon_set_x11(view, icon);
+        }
+        free(reply);
+        free(error);
+    }
+    if (wl_list_empty(&server->xwayland_icons)) {
+        return false;
+    }
+    struct vela_view *view = wl_container_of(server->xwayland_icons.next, view, x11_icon_link);
+    wl_list_remove(&view->x11_icon_link);
+    wl_list_init(&view->x11_icon_link);
+    xcb_get_property_cookie_t cookie = xcb_get_property(
+        connection, 0, view->x11->window_id, server->xwayland_icon_atom, XCB_ATOM_CARDINAL, 0, VELA_X11_ICON_MAX_WORDS);
+    server->xwayland_icon_cookie = cookie.sequence;
+    server->xwayland_icon_view = view;
+    server->xwayland_icon_pending = true;
+    xcb_flush(connection);
+    return true;
+}
+
 #define PROPERTY_RETRY_MS 5
 
 static int poll_property_replies(void *data)
@@ -406,6 +479,10 @@ static int poll_property_replies(void *data)
     bool polled = false;
     if (server->xwayland_resources_pending) {
         waiting |= poll_resources(server, connection);
+        polled = true;
+    }
+    if (server->xwayland_icon_pending || !wl_list_empty(&server->xwayland_icons)) {
+        waiting |= poll_icons(server, connection);
         polled = true;
     }
     struct vela_view *view;
@@ -730,16 +807,25 @@ static bool handle_x11_event(struct wlr_xwayland *xwayland, xcb_generic_event_t 
         request_resources(server);
         return false;
     }
-    if (!server->xwayland_wine_style_atom || property->atom != server->xwayland_wine_style_atom) {
+    // Deletion need not emit set_icon. Read again in case the client has
+    // already replaced the property.
+    bool icon_removed = server->xwayland_icon_atom && property->atom == server->xwayland_icon_atom
+        && property->state == XCB_PROPERTY_DELETE;
+    bool wine_style = server->xwayland_wine_style_atom && property->atom == server->xwayland_wine_style_atom;
+    if (!icon_removed && !wine_style) {
         return false;
     }
-    if (server->wine_recovery && server->wine_recovery->view->x11->window_id == property->window) {
+    if (wine_style && server->wine_recovery && server->wine_recovery->view->x11->window_id == property->window) {
         recovery_changed(server->wine_recovery);
     }
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
         if (view->x11 && view->x11->window_id == property->window) {
-            request_wine_style(view);
+            if (icon_removed) {
+                request_icon(view);
+            } else {
+                request_wine_style(view);
+            }
             break;
         }
     }
@@ -1140,6 +1226,7 @@ static void handle_map(struct wl_listener *listener, void *data)
         vela_view_set_maximized(view, true, true);
     }
     vela_view_mapped(view, background);
+    request_icon(view);
     update_urgency(view);
 }
 
@@ -1155,6 +1242,7 @@ static void handle_unmap(struct wl_listener *listener, void *data)
         && vela_view_on_current_workspace(view) && recovery_allowed(view)) {
         output = vela_view_output(view);
     }
+    cancel_icon(view);
     cancel_wine_style(view);
     cancel_initial_state(view);
     cancel_client_pid(view);
@@ -1187,6 +1275,7 @@ static void handle_associate(struct wl_listener *listener, void *data)
 static void handle_dissociate(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, dissociate);
+    cancel_icon(view);
     cancel_wine_style(view);
     vela_unlisten(&view->map);
     vela_unlisten(&view->unmap);
@@ -1204,6 +1293,7 @@ static void handle_destroy(struct wl_listener *listener, void *data)
     // Clear x11->data before freeing the view: wlroots emits destroy before
     // detaching children one by one, and each child's set_parent walks views.
     view->x11->data = NULL;
+    cancel_icon(view);
     cancel_wine_style(view);
     cancel_initial_state(view);
     cancel_client_pid(view);
@@ -1467,6 +1557,7 @@ static void handle_set_override_redirect(struct wl_listener *listener, void *dat
     }
     bool mapped = view->mapped;
     cancel_recovery(view);
+    cancel_icon(view);
     cancel_wine_style(view);
     cancel_initial_state(view);
     cancel_client_pid(view);
@@ -1492,6 +1583,7 @@ static struct vela_view *view_create(struct vela_server *server, struct wlr_xway
     struct vela_view *view = VELA_NEW(struct vela_view);
     vela_view_init(view, server);
     view->x11 = x11;
+    wl_list_init(&view->x11_icon_link);
     view->x11_density = 1.0;
     x11->data = view; // to get back to the parent window
     vela_listen(&x11->events.associate, &view->associate, handle_associate);
@@ -1507,6 +1599,7 @@ static struct vela_view *view_create(struct vela_server *server, struct wlr_xway
     vela_listen(&x11->events.set_hints, &view->set_hints, handle_set_hints);
     vela_listen(&x11->events.request_activate, &view->request_activate, handle_request_activate);
     vela_listen(&x11->events.set_title, &view->set_title, handle_set_title);
+    vela_listen(&x11->events.set_icon, &view->x11_set_icon, handle_set_icon);
     vela_listen(&x11->events.set_decorations, &view->set_decorations, handle_set_decorations);
     vela_listen(&x11->events.set_class, &view->set_app_id, handle_set_class);
     vela_view_sync_metadata(view);
@@ -1610,6 +1703,8 @@ static void handle_ready(struct wl_listener *listener, void *data)
     server->xwayland_dpi = 0;
     server->xwayland_cursor_pixels = 0;
     server->xwayland_resources_pending = false;
+    server->xwayland_icon_pending = false;
+    server->xwayland_icon_view = NULL;
     publish_resources(server);
     wlr_xwayland_set_seat(server->xwayland, server->seat);
     // The cursor for X11 windows until the app picks one.
@@ -1627,12 +1722,17 @@ static void handle_ready(struct wl_listener *listener, void *data)
         xcb_intern_atom(connection, 0, sizeof(wine_style_name) - 1, wine_style_name), NULL);
     server->xwayland_wine_style_atom = atom ? atom->atom : XCB_ATOM_NONE;
     free(atom);
+    static const char icon_name[] = "_NET_WM_ICON";
+    xcb_intern_atom_cookie_t icon = xcb_intern_atom(connection, 0, sizeof(icon_name) - 1, icon_name);
     static const char *const state_names[] = { "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN",
         "_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ" };
     xcb_intern_atom_cookie_t cookies[4];
     for (int i = 0; i < 4; i++) {
         cookies[i] = xcb_intern_atom(connection, 0, (uint16_t)strlen(state_names[i]), state_names[i]);
     }
+    atom = xcb_intern_atom_reply(connection, icon, NULL);
+    server->xwayland_icon_atom = atom ? atom->atom : XCB_ATOM_NONE;
+    free(atom);
     for (int i = 0; i < 4; i++) {
         atom = xcb_intern_atom_reply(connection, cookies[i], NULL);
         server->xwayland_state_atoms[i] = atom ? atom->atom : XCB_ATOM_NONE;
@@ -1669,6 +1769,7 @@ void vela_xwayland_init(struct vela_server *server)
     wl_list_init(&server->xwayland_ready.link);
     wl_list_init(&server->xwayland_new_surface.link);
     wl_list_init(&server->xwayland_shell_surface.link);
+    wl_list_init(&server->xwayland_icons);
     // Lazy: the X server starts with the first client, no cost when unused.
     server->xwayland = wlr_xwayland_create(server->display, server->compositor, true);
     if (!server->xwayland) {

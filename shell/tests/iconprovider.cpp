@@ -9,12 +9,18 @@
 
 #include "batteryicon.h"
 #include "iconprovider.h"
+#include "windowicons.h"
 
 #include <QGuiApplication>
 #include <QImage>
 #include <QScopeGuard>
+#include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <QTest>
+
+#include <fcntl.h>
+#include <unistd.h>
 
 class IconProviderTest : public QObject {
     Q_OBJECT
@@ -70,6 +76,115 @@ private slots:
         QImage image(16, 16, QImage::Format_ARGB32);
         image.fill(QColor(200, 30, 30));
         QVERIFY(image.save(m_icon));
+    }
+
+    void windowIcons()
+    {
+        const auto originalPaths = QIcon::themeSearchPaths();
+        const auto originalTheme = QIcon::themeName();
+        const auto restore = qScopeGuard([&] {
+            QIcon::setThemeSearchPaths(originalPaths);
+            QIcon::setThemeName(originalTheme);
+        });
+        const QString theme = QStringLiteral("vela-window-icons");
+        writeTheme(theme);
+        writeIcon(theme, QStringLiteral("steam_icon_123"), Qt::green);
+        writeIcon(theme, QStringLiteral("application-x-executable"), Qt::gray);
+        QIcon::setThemeSearchPaths({ m_dir.filePath(QStringLiteral("data/icons")) });
+        QIcon::setThemeName(theme);
+
+        struct TestIcons : WindowIcons {
+            using WindowIcons::vela_toplevel_icon_v1_image;
+            using WindowIcons::vela_toplevel_icon_v1_named;
+        } icons;
+        QSignalSpy changed(&icons, &WindowIcons::changed);
+        WindowIconProvider provider(&icons);
+        const QString first = QStringLiteral("first");
+        const QString second = QStringLiteral("second");
+        const QString unknown = QStringLiteral("unknown.exe");
+        const QString action = QStringLiteral("vela-test-action");
+        const QString steam = QStringLiteral("steam_app_123");
+        const auto draw = [&](const QString& id, const QString& appId, const QString& desktop = {}) {
+            const auto key = QStringLiteral("v1/d/") + icons.key({ id }, appId, desktop);
+            const auto image = provider.requestPixmap(key, nullptr, QSize(16, 16)).toImage();
+            return image.isNull() ? QColor() : image.pixelColor(8, 8);
+        };
+        const auto send = [&](const QColor& color, uint32_t width = 1, const QString& name = {},
+                              uint32_t preferred = 0) {
+            QTemporaryFile file;
+            QVERIFY(file.open());
+            const QRgb pixel = qPremultiply(color.rgba());
+            QCOMPARE(file.write(reinterpret_cast<const char*>(&pixel), sizeof(pixel)), qint64(sizeof(pixel)));
+            QVERIFY(file.flush()); // shared file position at EOF
+            const int fd = dup(file.handle());
+            QVERIFY(fd >= 0);
+            icons.vela_toplevel_icon_v1_image(first, name, width, 1, fd, preferred);
+            QCOMPARE(fcntl(fd, F_GETFD), -1);
+            QCOMPARE(errno, EBADF);
+        };
+
+        const QColor red(200, 30, 30);
+        const QString emptyKey = icons.key({ first }, unknown, {});
+        send(Qt::blue);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(changed.first().first().toString(), first);
+        const QString blueKey = icons.key({ first }, unknown, {});
+        QVERIFY(blueKey != emptyKey);
+        QCOMPARE(draw(first, unknown), QColor(Qt::blue));
+        QCOMPARE(draw(second, unknown), QColor(Qt::gray));
+        const auto group = [&] {
+            const auto key = QStringLiteral("v1/d/") + icons.key({ second, first }, unknown, {});
+            return provider.requestPixmap(key, nullptr, QSize(16, 16)).toImage().pixelColor(8, 8);
+        };
+        QCOMPARE(group(), QColor(Qt::blue));
+        icons.vela_toplevel_icon_v1_named(second, action, 1);
+        QCOMPARE(group(), red);
+        icons.vela_toplevel_icon_v1_named(second, unknown, 1);
+        QCOMPARE(group(), QColor(Qt::blue));
+        icons.vela_toplevel_icon_v1_named(second, {}, 1);
+        QCOMPARE(draw(first, steam, m_icon), red);
+        QCOMPARE(draw(first, action), red);
+        QCOMPARE(draw(first, steam), QColor(Qt::green));
+        QCOMPARE(draw(first, steam + u'x'), QColor(Qt::blue));
+        QCOMPARE(draw(first, unknown, m_icon + QStringLiteral(".missing")), QColor(Qt::blue));
+        send(Qt::yellow, 1, unknown);
+        QVERIFY(icons.key({ first }, unknown, {}) != blueKey);
+        QCOMPARE(draw(first, unknown), QColor(Qt::yellow));
+        icons.vela_toplevel_icon_v1_named(first, action, 1);
+        QCOMPARE(draw(first, unknown), red);
+        icons.vela_toplevel_icon_v1_named(first, {}, 1);
+        QCOMPARE(icons.key({ first }, unknown, {}), emptyKey);
+        QCOMPARE(draw(first, unknown), QColor(Qt::gray));
+
+        // Explicit Wayland icons take precedence over a valid launcher,
+        // app_id and Steam icon. Newer legacy windows cannot hide one.
+        send(Qt::blue, 1, unknown, 1);
+        QCOMPARE(draw(first, steam, m_icon), QColor(Qt::blue));
+        QCOMPARE(draw(first, action), QColor(Qt::blue));
+        QCOMPARE(draw(first, steam), QColor(Qt::blue));
+        icons.vela_toplevel_icon_v1_named(second, action, 0);
+        QCOMPARE(group(), QColor(Qt::blue));
+        icons.vela_toplevel_icon_v1_named(second, action, 1);
+        QCOMPARE(group(), red);
+        QCOMPARE(draw(second, steam), red);
+        icons.vela_toplevel_icon_v1_named(second, unknown, 1);
+        QCOMPARE(group(), QColor(Qt::blue));
+        QCOMPARE(draw(second, steam), QColor(Qt::green));
+        icons.vela_toplevel_icon_v1_named(first, {}, 1);
+        QCOMPARE(draw(first, steam, m_icon), red);
+        QCOMPARE(draw(first, steam), QColor(Qt::green));
+        QCOMPARE(icons.key({ first }, unknown, {}), emptyKey);
+
+        // A client cannot supply an absolute path or a list of icon names.
+        icons.vela_toplevel_icon_v1_named(first, m_icon, 1);
+        QCOMPARE(draw(first, m_icon), QColor(Qt::gray));
+        icons.vela_toplevel_icon_v1_named(first, unknown + u'|' + action, 1);
+        QCOMPARE(draw(first, unknown), QColor(Qt::gray));
+        send(Qt::blue);
+        send(Qt::yellow, 2); // short fd, discard the previous pixels too
+        QCOMPARE(draw(first, unknown), QColor(Qt::gray));
+        send(Qt::yellow, 129, action);
+        QCOMPARE(draw(first, unknown), red);
     }
 
     void prefixes()

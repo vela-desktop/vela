@@ -198,7 +198,7 @@ provisional targets.
 | Screenshot annotations, Files batch rename | Unscheduled; the post-crash notification leading to Vela Report merged via #335 |
 | Voluntary project support: a localized Support Vela link in Settings > System > About, and on a welcome page if one is introduced, to the project's support page | Proposed for 0.3; never a donation prompt at login, recurring notifications or supporter-only features |
 | Further Ubuntu updater and package integration validation | Continuous |
-| More Wayland protocols (fifo, commit-timing, xdg-foreign, xdg-toplevel-icon, xdg-dialog) | Evaluate individually; security-context support already merged via #258 |
+| More Wayland protocols (fifo, commit-timing, xdg-foreign, xdg-dialog) | Evaluate individually; security-context support already merged via #258 |
 | Live blur behind compositor title bars | Unscheduled; a cache for unchanged blurred backgrounds was rejected ([visual coherence §9](visual-coherence.md#9-rejected)) |
 | Official pacman package repository for system-managed updates | Unscheduled |
 | Additional languages and community translation workflow | Continuous |

@@ -42,6 +42,16 @@ base file, so an SVG cannot make it open other files, and a PNG whose header
 declares more than 4096 pixels on a side is not decoded. `index.theme` has no
 size limit: it comes from the icon theme the user chose, not from a client.
 
+Clients may set icons only on their own toplevels. Client icon names must be
+valid UTF-8 path components of at most 255 bytes and cannot encode a URL or
+a list of alternatives. For X11 the compositor reads at most 2 MiB of
+`_NET_WM_ICON` asynchronously with one request in flight. On both backends
+it accepts images up to 512 pixels per side, keeps a premultiplied copy at
+most 128 pixels square and budgets 16 MiB for all snapshots, including
+cached commits. The privileged `vela_toplevel_icon_v1` interface sends only
+that copy in a sealed memory file. A client's shared-memory pool can contain
+unrelated data and is never passed on to the shell.
+
 ## Command socket
 
 `$XDG_RUNTIME_DIR/vela-$WAYLAND_DISPLAY.sock` acts on the whole session
@@ -85,7 +95,7 @@ These globals are withheld from sandboxed clients and from Xwayland
 |---|---|
 | Reading the screen or other windows | `zwlr_screencopy_manager_v1`, `ext_image_copy_capture_manager_v1`, `ext_output_image_capture_source_manager_v1`, `ext_foreign_toplevel_image_capture_source_manager_v1` |
 | Discovering surfaces on the same connection | `vela_surface_discovery_v1` |
-| Listing and driving other windows | `ext_foreign_toplevel_list_v1`, `zwlr_foreign_toplevel_manager_v1`, `vela_toplevel_identifier_v1` |
+| Listing and driving other windows | `ext_foreign_toplevel_list_v1`, `zwlr_foreign_toplevel_manager_v1`, `vela_toplevel_identifier_v1`, `vela_toplevel_icon_v1` |
 | The clipboard without focus | `zwlr_data_control_manager_v1`, `ext_data_control_manager_v1` |
 | Synthetic input (only with `VELA_DEBUG_INPUT`) | `zwlr_virtual_pointer_manager_v1`, `zwp_virtual_keyboard_manager_v1` |
 | Outputs and the desktop | `zwlr_output_manager_v1`, `vela_output_preview_manager_v1`, `zwlr_layer_shell_v1`, `ext_session_lock_manager_v1` |

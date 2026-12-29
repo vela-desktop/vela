@@ -27,6 +27,7 @@ struct WindowCapture::Window {
     QString identifier;
     QString title;
     QString appId;
+    bool appIdChanged = false;
 };
 
 // UI-side bookkeeping; shared C capture owns the Wayland session and SHM buffer.
@@ -176,7 +177,14 @@ struct CaptureCallbacks {
         }
         ext_foreign_toplevel_handle_v1_destroy(handle);
     }
-    static void done(void*, ext_foreign_toplevel_handle_v1*) { }
+    static void done(void* data, ext_foreign_toplevel_handle_v1* handle)
+    {
+        auto* self = static_cast<WindowCapture*>(data);
+        if (Window* w = self->m_windows.value(handle); w && w->appIdChanged && !w->identifier.isEmpty()) {
+            w->appIdChanged = false;
+            emit self->windowAppIdChanged(w->identifier);
+        }
+    }
     static void title(void* data, ext_foreign_toplevel_handle_v1* handle, const char* value)
     {
         if (Window* w = static_cast<WindowCapture*>(data)->m_windows.value(handle)) {
@@ -187,6 +195,7 @@ struct CaptureCallbacks {
     {
         if (Window* w = static_cast<WindowCapture*>(data)->m_windows.value(handle)) {
             w->appId = QString::fromUtf8(value);
+            w->appIdChanged = true;
         }
     }
     static void identifier(void* data, ext_foreign_toplevel_handle_v1* handle, const char* value)

@@ -1152,6 +1152,13 @@ the test writes, including a held icon whose entry is evicted (the cases
 that draw an icon need librsvg). `functional-decorations` (GPU) has a
 client cycle through 600 app ids with `vela-pattern --cycle-app-ids`.
 
+For window icons (#446), `compositor.x11-icon` checks the property parser
+and `compositor.window-icon` checks pixel conversion, limits and deferred
+commits. The `WindowIcon` cases in `functional-shell-taskbar` compare the
+title bar and taskbar pixels of real Wayland and X11 test windows before
+and after an icon change or reset. They also cover per-window grouping,
+shell restart, launcher priority and Steam artwork without a shortcut.
+
 ## Fuzzing
 
 `fuzz/` holds libFuzzer targets for parsers of bytes Vela doesn't control:
