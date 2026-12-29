@@ -561,6 +561,14 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
     bool pressed = event->state == WL_POINTER_BUTTON_STATE_PRESSED;
     input->super_tap = false;
     vela_input_hide_super_hints(input);
+    // Taken here, whichever way the button goes from now on: a drag whose
+    // release is lost or locked away must not end at a later one.
+    bool x11_drop = false;
+    if (event->button == BTN_LEFT) {
+        x11_drop = !pressed && server->xwayland_drag;
+        server->xwayland_drag = false;
+        server->xwayland_pressed = false;
+    }
     // Locked: the click gives the keyboard to the lock screen under the mouse
     // (with several outputs) and reaches only it.
     if (server->locked) {
@@ -665,6 +673,9 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
             input->implicit_grab.origin_y = cursor->y - seat->pointer_state.sy / density;
         }
         notify_button(server, event);
+        if (pressed && event->button == BTN_LEFT) {
+            vela_xwayland_note_press(server);
+        }
     }
 
     if (!pressed) {
@@ -681,6 +692,9 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
         if (!interaction->keyboard.view && server->cursor_mode != VELA_CURSOR_PASSTHROUGH) {
             finish_pointer_grab(server, true);
             vela_interact_motion(server, event->time_msec);
+        }
+        if (x11_drop) {
+            vela_xwayland_drop(server);
         }
         return;
     }
@@ -1117,6 +1131,8 @@ void vela_interact_abandon_press(struct vela_server *server, uint32_t time_msec)
             seat, time_msec, seat->pointer_state.buttons[0].button, WL_POINTER_BUTTON_STATE_RELEASED);
     }
     memset(&server->input->implicit_grab, 0, sizeof(server->input->implicit_grab));
+    server->xwayland_pressed = false;
+    server->xwayland_drag = false;
     if (!interaction->keyboard.view) {
         finish_pointer_grab(server, false);
     }

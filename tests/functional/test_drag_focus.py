@@ -4,13 +4,14 @@
 """The window that takes a drop gets the keyboard, as if clicked: Enter after
 dropping a file into a chat sends it there and does not open it again in the
 file manager. A drag that ends without a drop leaves the keyboard alone.
-Drops by touch are in test_touch.py."""
+Wayland drops by touch are in test_touch.py."""
 
 import os
 import subprocess
+import time
 import unittest
 
-from harness import Session, tool
+from harness import TIME_SCALE, Session, tool
 
 ENTER = 28
 
@@ -116,20 +117,25 @@ class DragFocus(unittest.TestCase):
         self.check_enter(target_log, f"key {ENTER} 1", source_log)
         self.assertNotIn(f"key {ENTER} ", self.read(other_log))
 
-    def test_a_drop_on_an_x11_window(self):
+    def x11(self, *options, side):
         if not os.path.exists(tool("vela-x11")):
             self.skipTest("vela-x11 not built (needs xcb)")
         if "Xwayland not available" in self.vela.log_text():
             self.skipTest("Xwayland not available")
         display = self.vela.wait_for_log("Xwayland on DISPLAY=", lambda line: line.split("DISPLAY=")[1].split()[0])
-        target_log = os.path.join(self.vela.directory, "x11.log")
-        with open(target_log, "w") as log:
+        path = os.path.join(self.vela.directory, f"x11-{len(self.vela.clients)}.log")
+        before = {w["id"] for w in self.vela.state().windows}
+        with open(path, "w") as log:
             self.vela.clients.append(subprocess.Popen(
-                [tool("vela-x11"), "--drop-target", "--log-keys", "300", "200"],
+                [tool("vela-x11"), "--log-keys", *options, "300", "200"],
                 env=dict(self.vela.client_env, DISPLAY=display), stderr=log))
-        state = self.vela.wait_for(lambda s: s.windows, timeout=15, what="the X11 window")
-        target = state.windows[0]["id"]
-        self.snap(target, "right")
+        state = self.vela.wait_for(lambda s: {w["id"] for w in s.windows} - before, timeout=15, what="the X11 window")
+        window = next(iter({w["id"] for w in state.windows} - before))
+        self.snap(window, side)
+        return window, path
+
+    def test_a_drop_on_an_x11_window(self):
+        target, target_log = self.x11("--drop-target", side="right")
         source, source_log = self.source()
         with self.vela.input_session() as send:
             self.drag(send, source, source_log, target)
@@ -139,6 +145,93 @@ class DragFocus(unittest.TestCase):
         self.vela.wait_for(lambda s: s["focused"] == target, what="the X11 window focused")
         # X11 keycodes are the kernel's plus 8.
         self.check_enter(target_log, f"vela-x11: key {ENTER + 8}", source_log)
+
+    def x11_press(self, send, source, source_log=None):
+        """A left press in an X11 window, and motion. With a log, until the
+        window has claimed the drag."""
+        self.vela.command(f"window {source} activate")
+        self.vela.wait_for(lambda s: s["focused"] == source, what="the source focused")
+        x, y = self.center(source)
+        send("move", x, y, "down", "left", "sleep", 50, "move", x + 20, y)
+        if source_log:
+            self.wait_log(source_log, "drag-start", "the drag started")
+        # The claim reaches the compositor on another connection.
+        time.sleep(0.2 * TIME_SCALE)
+
+    def x11_release(self, send, x, y):
+        send("move", x - 40, y, "sleep", 50, "move", x, y, "sleep", 150)
+        send("up", "left", "sleep", 100)
+
+    def center(self, window):
+        w = self.vela.state().window(window)
+        return w["x"] + w["w"] // 2, w["y"] + w["h"] // 2
+
+    def test_a_drag_between_x11_windows(self):
+        # It stays inside Xwayland: the target is the window under the
+        # pointer, below the source's drag icon.
+        target, target_log = self.x11(side="right")
+        source, source_log = self.x11("--drag-source", side="left")
+        with self.vela.input_session() as send:
+            self.x11_press(send, source, source_log)
+            self.assertEqual(self.vela.state()["focused"], source)
+            self.x11_release(send, *self.center(target))
+            self.wait_log(source_log, "drag-end", "the drag done")
+        state = self.vela.wait_for(lambda s: s["focused"] == target, what="the target focused")
+        self.assertEqual(state.windows[0]["id"], target)
+        self.vela.keys("Return")
+        self.wait_log(target_log, f"vela-x11: key {ENTER + 8}", "Enter in the target")
+        self.assertNotIn(f"vela-x11: key {ENTER + 8}", self.read(source_log))
+
+    def test_a_drag_onto_an_x11_menu(self):
+        # The menu hangs over the source: its own window gets the keyboard.
+        target, _ = self.x11("--menu", "700,800", "--menu-owner", side="right")
+        source, source_log = self.x11("--drag-source", side="left")
+        with self.vela.input_session() as send:
+            self.x11_press(send, source, source_log)
+            self.x11_release(send, 760, 840)
+        self.vela.wait_for(lambda s: s["focused"] == target, what="the menu's window focused")
+
+    def test_a_drag_between_x11_windows_by_touch(self):
+        target, _ = self.x11(side="right")
+        source, source_log = self.x11("--drag-source", side="left")
+        out = self.vela.state().output
+        self.vela.touch("add", "screen")
+        x, y = self.center(source)
+        self.vela.touch("screen", "down", 0, x / out["w"], y / out["h"])
+        for step in range(1, 5):
+            self.vela.touch("screen", "move", 0, (x + 20 * step) / out["w"], y / out["h"])
+            time.sleep(0.03)
+        self.wait_log(source_log, "drag-start", "the drag started")
+        time.sleep(0.2 * TIME_SCALE)
+        x, y = self.center(target)
+        self.vela.touch("screen", "move", 0, x / out["w"], y / out["h"])
+        time.sleep(0.1)
+        self.vela.touch("screen", "up", 0)
+        self.vela.wait_for(lambda s: s["focused"] == target, what="the target focused")
+
+    def test_an_x11_selection_dragged_out_is_no_drop(self):
+        # Selecting text past the window's edge drags nothing, also after a
+        # real drag from another window.
+        target, _ = self.x11(side="right")
+        source, _ = self.x11(side="left")
+        dragged, dragged_log = self.x11("--drag-source", side="left")
+        with self.vela.input_session() as send:
+            self.x11_press(send, dragged, dragged_log)
+            self.x11_release(send, *self.center(target))
+            self.vela.wait_for(lambda s: s["focused"] == target, what="the target focused")
+            self.x11_press(send, source)
+            self.x11_release(send, *self.center(target))
+        self.assertEqual(self.vela.state()["focused"], source)
+
+    def test_an_x11_drag_over_a_wayland_window(self):
+        # Xwayland offers nothing to Wayland apps: no drop can land there.
+        target, _ = self.pattern("--drop-target", side="right")
+        source, source_log = self.x11("--drag-source", side="left")
+        with self.vela.input_session() as send:
+            self.x11_press(send, source, source_log)
+            self.x11_release(send, *self.center(target))
+            self.wait_log(source_log, "drag-end", "the drag done")
+        self.assertEqual(self.vela.state()["focused"], source)
 
 
 if __name__ == "__main__":
