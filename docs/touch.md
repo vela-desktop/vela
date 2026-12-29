@@ -284,6 +284,15 @@ until release but cannot start a drag. Cancelling an active drag ends the
 offer and tells the source it can start another one. Ending only the seat
 grab would leave some apps waiting for the first transfer to finish.
 
+An accepted drop, by touch or mouse, gives its window the keyboard once the
+drag ends, as a click there would: Enter after dropping a file into a chat
+sends it, and does not open it again where it came from. A refused or
+cancelled drag, and a drop on a panel or the desktop, leave the keyboard where
+it was. A drag between two X11 apps stays inside Xwayland, where Vela cannot
+see whether the drop was accepted: letting go of the mouse button over an X11
+window is enough to give it the keyboard, by finger too, since X11 apps get the
+emulated pointer. A menu there stands for the window it belongs to.
+
 **Moving and resizing by an app's own title bar.** Apps that draw their own
 bar (Firefox, Chromium and Electron apps, GTK) answer a finger on it with
 `xdg_toplevel.move` or `.resize` and the touch down's serial. Vela accepts

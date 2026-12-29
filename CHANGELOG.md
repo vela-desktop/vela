@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Dropping a file into another app now gives that app the keyboard, so
+  pressing Enter sends the file there and no longer opens it again in the
+  app it came from.
+
 - File Explorer no longer crashes when you type a name with no matching
   first letter before selecting a file.
 

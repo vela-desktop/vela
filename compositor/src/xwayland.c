@@ -43,8 +43,10 @@
 
 #if WLR_HAS_XWAYLAND
 
+#include <linux/input-event-codes.h>
 #include <sys/uio.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_seat.h>
@@ -714,12 +716,119 @@ static void acknowledge_wine_fullscreen(struct vela_server *server, const xcb_cl
     }
 }
 
+// ---------------------------------------------------- drags of X11 apps --
+
+// A drag between two X11 apps stays inside Xwayland: wlroots starts no
+// wlr_drag for it. Its source claims XdndSelection first, and wlroots' XWM
+// already asks XFixes to report that. The start of XFixesSelectionNotify is
+// declared here to need no other xcb library.
+struct selection_notify {
+    uint8_t response_type;
+    uint8_t subtype;
+    uint16_t sequence;
+    uint32_t window;
+    uint32_t owner;
+    uint32_t selection;
+};
+
+static bool left_button_held(const struct wlr_seat *seat)
+{
+    for (size_t i = 0; i < seat->pointer_state.button_count; ++i) {
+        if (seat->pointer_state.buttons[i].button == BTN_LEFT) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void note_drag(struct vela_server *server, const struct selection_notify *event)
+{
+    if (event->selection != server->xwayland_dnd_atom) {
+        return;
+    }
+    // Like KWin: only with the button held on an X11 window. During a Wayland
+    // app's drag the owner is wlroots' XWM.
+    server->xwayland_drag =
+        event->owner != XCB_NONE && !server->seat->drag && server->xwayland_pressed && left_button_held(server->seat);
+}
+
+void vela_xwayland_note_press(struct vela_server *server)
+{
+    // Decided now: the pressed surface, such as a menu, can go away before
+    // the app claims the selection.
+    struct wlr_surface *surface = server->seat->pointer_state.focused_surface;
+    server->xwayland_pressed =
+        surface && wlr_xwayland_surface_try_from_wlr_surface(wlr_surface_get_root_surface(surface));
+}
+
+// The managed window a menu belongs to, or NULL.
+static struct vela_view *popup_view(struct vela_server *server, const struct wlr_xwayland_surface *popup)
+{
+    const struct wlr_xwayland_surface *parent = popup->parent;
+    while (parent && parent->override_redirect) {
+        parent = parent->parent;
+    }
+    struct vela_view *view;
+    wl_list_for_each(view, &server->views, link)
+    {
+        if (parent && view->x11 == parent) {
+            return view;
+        }
+    }
+    return NULL;
+}
+
+// The X11 window that takes a drop at the pointer. A menu stands for its
+// window. The source's drag icon, a window too, is looked through, and so is
+// any popup without a window: not every toolkit marks its icon.
+static struct vela_view *drop_view_at_pointer(struct vela_server *server)
+{
+    struct vela_node *skipped[8];
+    size_t count = 0;
+    struct vela_view *view = NULL;
+    for (;;) {
+        struct vela_hit hit = vela_scene_at(server->scene, server->cursor->x, server->cursor->y);
+        const struct wlr_xwayland_surface *x11 =
+            hit.surface ? wlr_xwayland_surface_try_from_wlr_surface(wlr_surface_get_root_surface(hit.surface)) : NULL;
+        if (!x11 || !x11->override_redirect) {
+            struct vela_owner *owner = hit.owner;
+            view = owner && owner->kind == VELA_OWNER_VIEW ? (struct vela_view *)owner : NULL;
+            break;
+        }
+        const bool icon = wlr_xwayland_surface_has_window_type(x11, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DND);
+        view = icon ? NULL : popup_view(server, x11);
+        if (view || count == sizeof(skipped) / sizeof(skipped[0])) {
+            break;
+        }
+        skipped[count++] = hit.node;
+        hit.node->ignores_input = true;
+    }
+    while (count > 0) {
+        skipped[--count]->ignores_input = false;
+    }
+    // Wayland windows get no offer from X11 apps.
+    return view && view->x11 ? view : NULL;
+}
+
+void vela_xwayland_drop(struct vela_server *server)
+{
+    // Whether the target took the drop is between the two apps.
+    struct vela_view *view = drop_view_at_pointer(server);
+    if (view) {
+        vela_focus_view(server, view);
+    }
+}
+
 // Called before wlroots processes the event. Always let its XWM see it too.
 static bool handle_x11_event(struct wlr_xwayland *xwayland, xcb_generic_event_t *event)
 {
     struct vela_server *server = xwayland->data;
     if ((event->response_type & 0x7f) == XCB_CLIENT_MESSAGE) {
         acknowledge_wine_fullscreen(server, (const xcb_client_message_event_t *)event);
+        return false;
+    }
+    if (server->xwayland_xfixes_event && (event->response_type & 0x7f) == server->xwayland_xfixes_event) {
+        note_drag(server, (const struct selection_notify *)event);
         return false;
     }
     if ((event->response_type & 0x7f) != XCB_PROPERTY_NOTIFY) {
@@ -1638,6 +1747,20 @@ static void handle_ready(struct wl_listener *listener, void *data)
         server->xwayland_state_atoms[i] = atom ? atom->atom : XCB_ATOM_NONE;
         free(atom);
     }
+    server->xwayland_pressed = false;
+    server->xwayland_drag = false;
+    server->xwayland_xfixes_event = 0;
+    static const char dnd_name[] = "XdndSelection";
+    atom = xcb_intern_atom_reply(connection, xcb_intern_atom(connection, 0, sizeof(dnd_name) - 1, dnd_name), NULL);
+    server->xwayland_dnd_atom = atom ? atom->atom : XCB_ATOM_NONE;
+    static const char xfixes_name[] = "XFIXES";
+    xcb_query_extension_reply_t *xfixes = xcb_query_extension_reply(
+        connection, xcb_query_extension(connection, sizeof(xfixes_name) - 1, xfixes_name), NULL);
+    if (atom && xfixes && xfixes->present) {
+        server->xwayland_xfixes_event = xfixes->first_event;
+    }
+    free(xfixes);
+    free(atom);
     server->xwayland_xres_opcode = 0;
     static const char xres_name[] = "X-Resource";
     xcb_query_extension_reply_t *xres =
@@ -1806,6 +1929,14 @@ void vela_xwayland_sync(struct vela_server *server)
 }
 
 void vela_xwayland_reload_cursor(struct vela_server *server)
+{
+}
+
+void vela_xwayland_note_press(struct vela_server *server)
+{
+}
+
+void vela_xwayland_drop(struct vela_server *server)
 {
 }
 

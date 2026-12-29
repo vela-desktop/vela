@@ -376,5 +376,10 @@ void vela_xwayland_init(struct vela_server *server);
 void vela_xwayland_finish(struct vela_server *server);
 void vela_xwayland_sync(struct vela_server *server); // on every frame: X11 apps know where they are
 void vela_xwayland_reload_cursor(struct vela_server *server);
+// The seat delivered a left press: only one on an X11 app can start its drag.
+void vela_xwayland_note_press(struct vela_server *server);
+// The left button was released during a drag of an X11 app: the X11 window
+// under the pointer gets the keyboard.
+void vela_xwayland_drop(struct vela_server *server);
 
 #endif

@@ -6,7 +6,9 @@
 //
 // Usage: vela-x11 [--menu X,Y] [--id-file PATH] [--backdrop-id-file PATH]
 //                 [--wine-style HEX] [--wine-backdrop] [--checker]
-//                 [--clicks PATH] [--ask-size] [WIDTH HEIGHT]
+//                 [--clicks PATH] [--ask-size] [--drop-target]
+//                 [--drag-source] [--menu-owner] [--log-keys]
+//                 [WIDTH HEIGHT]
 //        vela-x11 --fullscreen XID on|off
 //        vela-x11 --wait-fullscreen XID on|off (require a fresh _NET_WM_STATE write)
 //        vela-x11 --activate XID
@@ -43,6 +45,13 @@
 // writes a line "X Y ROOT_X ROOT_Y" to PATH for every button press and
 // release: where in the window and in the root the pointer was. --ask-size
 // asks the window manager for the size before mapping, as Wine does.
+// --drop-target accepts anything dropped on the window (XDND, action copy) and
+// writes "vela-x11: drop"; with --log-keys, the keys it gets too.
+// --drag-source starts a drag on a left press and motion: it claims
+// XdndSelection and shows an override-redirect icon under the pointer, as
+// toolkits do. The target gets no messages. Writes "vela-x11: drag-start" and
+// "vela-x11: drag-end". --menu-owner names the window the menu belongs to
+// (WM_TRANSIENT_FOR), as toolkits do.
 
 #include <fcntl.h>
 #include <poll.h>
@@ -183,11 +192,55 @@ static void wine_backdrop_managed(xcb_connection_t* connection, xcb_screen_t* sc
     xcb_flush(connection);
 }
 
+struct xdnd {
+    xcb_atom_t position, status, drop, finished, copy;
+};
+
+// Accepts XDND drops on the window. Set before the pointer reaches it.
+static struct xdnd xdnd_accept(xcb_connection_t *connection, xcb_window_t window)
+{
+    const uint32_t version = 5;
+    xcb_change_property(
+        connection, XCB_PROP_MODE_REPLACE, window, atom(connection, "XdndAware"), XCB_ATOM_ATOM, 32, 1, &version);
+    xcb_flush(connection);
+    return (struct xdnd) {
+        .position = atom(connection, "XdndPosition"),
+        .status = atom(connection, "XdndStatus"),
+        .drop = atom(connection, "XdndDrop"),
+        .finished = atom(connection, "XdndFinished"),
+        .copy = atom(connection, "XdndActionCopy"),
+    };
+}
+
+static void xdnd_message(
+    xcb_connection_t *connection, const struct xdnd *xdnd, const xcb_client_message_event_t *message)
+{
+    xcb_client_message_event_t reply = { 0 };
+    reply.response_type = XCB_CLIENT_MESSAGE;
+    reply.format = 32;
+    reply.window = message->data.data32[0]; // the source
+    reply.data.data32[0] = message->window;
+    reply.data.data32[1] = 1; // accepted
+    if (message->type == xdnd->position) {
+        reply.type = xdnd->status;
+        reply.data.data32[4] = xdnd->copy;
+    } else if (message->type == xdnd->drop) {
+        fprintf(stderr, "vela-x11: drop\n");
+        reply.type = xdnd->finished;
+        reply.data.data32[2] = xdnd->copy;
+    } else {
+        return;
+    }
+    xcb_send_event(connection, 0, reply.window, XCB_EVENT_MASK_NO_EVENT, (const char *)&reply);
+    xcb_flush(connection);
+}
+
 int main(int argc, char** argv)
 {
     int width = 300;
     int height = 200;
     int menu = 0;
+    int menuOwner = 0;
     int menuX = 0;
     int menuY = 0;
     const char* idFile = NULL;
@@ -203,6 +256,8 @@ int main(int argc, char** argv)
     int titleLen = 0;
     int transientChildren = 0;
     const char* clicksFile = NULL;
+    int dropTarget = 0;
+    int dragSource = 0;
     int control =
         (argc == 4
             && (!strcmp(argv[1], "--fullscreen") || !strcmp(argv[1], "--wait-fullscreen")
@@ -241,6 +296,21 @@ int main(int argc, char** argv)
             }
             if (!strcmp(argv[arg], "--override-redirect-only")) {
                 overrideRedirectOnly = 1;
+                ++arg;
+                continue;
+            }
+            if (!strcmp(argv[arg], "--drop-target")) {
+                dropTarget = 1;
+                ++arg;
+                continue;
+            }
+            if (!strcmp(argv[arg], "--menu-owner")) {
+                menuOwner = 1;
+                ++arg;
+                continue;
+            }
+            if (!strcmp(argv[arg], "--drag-source")) {
+                dragSource = 1;
                 ++arg;
                 continue;
             }
@@ -589,7 +659,12 @@ int main(int argc, char** argv)
         xcb_map_window(connection, child);
     }
     if (menu) {
-        xcb_map_window(connection, create(connection, screen, menuX, menuY, 120, 80, 0x00c000, 1));
+        const xcb_window_t menuWindow = create(connection, screen, menuX, menuY, 120, 80, 0x00c000, 1);
+        if (menuOwner) {
+            xcb_change_property(connection, XCB_PROP_MODE_REPLACE, menuWindow, XCB_ATOM_WM_TRANSIENT_FOR,
+                XCB_ATOM_WINDOW, 32, 1, &window);
+        }
+        xcb_map_window(connection, menuWindow);
     }
     xcb_window_t backdrop = XCB_NONE;
     if (wineBackdrop) {
@@ -603,6 +678,18 @@ int main(int argc, char** argv)
         xcb_map_window(connection, backdrop);
     }
     xcb_flush(connection);
+
+    xcb_window_t dragIcon = XCB_NONE; // while dragging
+    if (dragSource) {
+        const uint32_t events = XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE
+            | XCB_EVENT_MASK_BUTTON_1_MOTION | XCB_EVENT_MASK_KEY_PRESS;
+        xcb_change_window_attributes(connection, window, XCB_CW_EVENT_MASK, &events);
+        xcb_flush(connection);
+    }
+    struct xdnd xdnd = { 0 };
+    if (dropTarget) {
+        xdnd = xdnd_accept(connection, window);
+    }
 
     // One graphics context per color, made on first use.
     xcb_gcontext_t orange = XCB_NONE;
@@ -640,6 +727,27 @@ int main(int argc, char** argv)
             const xcb_key_press_event_t *key = (const xcb_key_press_event_t *)event;
             fprintf(stderr, "vela-x11: key %u\n", key->detail);
             fflush(stderr);
+        } else if (type == XCB_MOTION_NOTIFY && dragSource) {
+            const xcb_motion_notify_event_t *motion = (const xcb_motion_notify_event_t *)event;
+            const int16_t x = (int16_t)(motion->root_x - 16), y = (int16_t)(motion->root_y - 16);
+            if (dragIcon == XCB_NONE) {
+                xcb_set_selection_owner(connection, window, atom(connection, "XdndSelection"), motion->time);
+                dragIcon = create(connection, screen, x, y, 32, 32, 0x00c000, 1);
+                const xcb_atom_t dnd = atom(connection, "_NET_WM_WINDOW_TYPE_DND");
+                xcb_change_property(connection, XCB_PROP_MODE_REPLACE, dragIcon,
+                    atom(connection, "_NET_WM_WINDOW_TYPE"), XCB_ATOM_ATOM, 32, 1, &dnd);
+                xcb_map_window(connection, dragIcon);
+                fprintf(stderr, "vela-x11: drag-start\n");
+            } else {
+                const uint32_t position[] = { (uint32_t)x, (uint32_t)y };
+                xcb_configure_window(connection, dragIcon, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, position);
+            }
+            xcb_flush(connection);
+        } else if (type == XCB_BUTTON_RELEASE && dragIcon != XCB_NONE) {
+            xcb_destroy_window(connection, dragIcon);
+            dragIcon = XCB_NONE;
+            xcb_flush(connection);
+            fprintf(stderr, "vela-x11: drag-end\n");
         } else if ((type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) && clicks) {
             // A release has the same layout.
             const xcb_button_press_event_t* press = (const xcb_button_press_event_t*)event;
@@ -650,6 +758,9 @@ int main(int argc, char** argv)
             if (message->type == protocols && message->data.data32[0] == deleteWindow) {
                 free(event);
                 break;
+            }
+            if (dropTarget) {
+                xdnd_message(connection, &xdnd, message);
             }
         }
         free(event);

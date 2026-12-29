@@ -227,6 +227,11 @@ struct vela_server {
     // _NET_WM_STATE and its FULLSCREEN, MAXIMIZED_VERT and MAXIMIZED_HORZ, for
     // the state an app sets before mapping (xwayland.c)
     uint32_t xwayland_state_atoms[4];
+    // A drag started by an X11 app, until the button's release (xwayland.c).
+    uint32_t xwayland_dnd_atom; // XdndSelection
+    uint8_t xwayland_xfixes_event; // the extension's first event, 0: none
+    bool xwayland_pressed; // the left button went down on an X11 surface
+    bool xwayland_drag;
     struct wl_event_source *xwayland_property_timer; // non-blocking property reply polling
     struct vela_wine_recovery *wine_recovery; // a foreground game withdrawn during fullscreen exit
     // Paces the X11 windows that no output paces, while they ask for frames
