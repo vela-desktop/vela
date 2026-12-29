@@ -94,7 +94,9 @@ jobs:
 
       - name: Run sanitizer tests with the Scripts lane in parallel
         if: steps.sources.outputs.heavy == 'true'
-        run: bash scripts/ci/sanitizer-tests.sh build-sanitized
+        run: |
+          bash scripts/ci/sanitizer-tests.sh build-sanitized
+          python3 scripts/check-instrumentation.py sanitizers build-sanitized/sanitizer-native.xml build-sanitized/sanitizer-qt.xml
 
       - name: Upload sanitizer test timings
         if: "always() && steps.sources.outputs.heavy == 'true'"

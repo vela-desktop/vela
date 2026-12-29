@@ -35,8 +35,9 @@
    fun:RegisterStubCallbacks
 }
 
-# librsvg's CSS selectors live in servo_arc blocks, which are reached through
-# a pointer past their header: Memcheck sees only an interior pointer.
+# librsvg's CSS selectors use interior pointers to servo_arc blocks. Its
+# process-wide element factory also keeps a OnceLock hash table. Limit
+# this library-wide match to the reviewed compositor.icons records (#496).
 {
    librsvg-servo-arc-interior-pointers
    Memcheck:Leak
