@@ -1,6 +1,6 @@
 # Removing private Qt imports from Vela
 
-> **Status:** Accepted. **Checked:** 18 December 2026, draft #395.
+> **Status:** Accepted on main for 0.3. **Checked:** 29 December 2026.
 >
 > **Remaining:** Repeat performance measurements and verify unchanged
 > packages across a coordinated Qt upgrade. See [Stages](#stages).
@@ -12,6 +12,32 @@ targets and shortcut semantics. Add no KDE dependencies. The measurable
 goal is zero direct private Qt imports in the four shipped Qt Quick
 executables. A separate upgrade test must check that the desktop still
 works with the distribution's libraries.
+
+## Runtime checks on main
+
+The original [#395](https://github.com/vela-desktop/vela/pull/395) checks
+covered links to Qt. A string passed to `QObject::inherits()` can still
+depend on the C++ name behind a QML type without leaving an ELF import.
+Seven such checks were present at `94c3a439`. Vela now uses these interfaces:
+
+- [Audio](audio.md) checks which GLib context dispatches the first Qt
+  timer and subsequent retries. The connection starts only when the default
+  context is running.
+- [Wheel scrolling](../common/src/wheelscroller.cpp) and
+  [icon alignment](../common/src/pixelaligneditem.cpp) use the
+  [public properties and methods](../common/src/quickitems.h) of Flickable.
+  The enum keys of `orientation` and `flow` distinguish list and grid axes
+  from ordinary numeric properties with the same names.
+- The [shell](../shell/src/main.cpp) checks the renderer properties of
+  Shape before refreshing curve paths. The [corner diagnostic](../common/src/controls.cpp)
+  checks the image's painted dimensions and the `Ready` value of `status`.
+
+The [source check](static-checks.md) rejects the seven original uses.
+The [ELF check](../scripts/check-qt-imports.py) also covers the installed
+inhibit portal. On Qt 6.12.1 the isolated audio tests cover both GLib modes,
+and the headless Vulkan test checks Start's two curve shapes after graphics
+release. These checks cover one Qt version. Keep the package upgrade test
+and Arch advisory below.
 
 ## Stages
 
@@ -301,10 +327,11 @@ timing or energy use.
 
 ## 4. Build, CI and release gates
 
-1. Production builds omit the private bridge and private Qt lookup.
+1. Production builds omit the private bridge and the explicit GuiPrivate lookup.
    Only the [RHI glyph test](../common/tests/text_rendering.cmake) uses
-   `Qt6::GuiPrivate` with tools enabled. Fedora and Ubuntu package builds
-   drop the private header requirement. The updater keeps it for old
+   `Qt6::GuiPrivate` with tools enabled. Fedora still needs the
+   [WaylandClient metatypes](updates.md) from its private development
+   package. The updater keeps the private header package for old
    Ubuntu revisions without a dependency list. A clean tools-off build
    passed with Qt6GuiPrivate lookup disabled on a host with headers
    installed. Verify on distro images without the headers too.
@@ -313,7 +340,7 @@ timing or energy use.
    runs the toolchain's `nm` on an absolute target path and pipes its output
    to the [ELF check](../scripts/check-qt-imports.py). Either command failing
    or an empty symbol list fails the test. The lock screen and the problem
-   reporter are checked too, and none of them may need an OpenGL library
+   reporter and the inhibit portal are checked too. None may need an OpenGL library
    directly. The check rejects private version
    tags, `QQmlPrivate::AOT` and `QNativeInterface::Private`. GNU nm and
    llvm-nm passed on both builds. The previous four binaries fail the

@@ -22,13 +22,22 @@ Every executable `scripts/ci/static/<lane>.sh` is a lane. It runs from the repos
 | `docs` | [`check-docs.py`](../scripts/check-docs.py): local links, anchors and build dependency lists |
 | `qml-controls` | [`qml-controls.sh`](../scripts/ci/static/qml-controls.sh): no generic `QtQuick.Controls` import, and `QtQuick.Dialogs` only in Settings. Either can load the desktop's style, which replaces the text renderer ([renderer](renderer.md)). No `ToolTip`, `Popup` or `Menu` besides Settings' `Flyout`: `HoverTip` is the apps' tooltip. It matches these types' names, in comments and strings too, not one drawn with other items or a window such as the taskbar's ([visual coherence](visual-coherence.md#614-what-shows-in-front-and-where-it-fits)) |
 | `qml-scroll` | [`check-qml-scroll.py`](../scripts/check-qml-scroll.py): every scrolling view has a `WheelScroll` ([visual coherence](visual-coherence.md#613-one-distance-a-notch)) |
-| `qt-private` | Private Qt GUI headers, native interfaces and CMake links outside the RHI glyph test. See [Qt import checks](qt-private-api.md) for the linked binaries. |
+| `qt-private` | [Qt source checks](../scripts/check-qt-private.py) cover private headers, native interfaces, CMake modules, Qt class names and private QML/JavaScript imports. See [Qt import checks](qt-private-api.md) for the linked binaries. |
 | `ruff` | Ruff with the rules and version of [`ruff.toml`](../ruff.toml) |
 | `shellcheck` | The syntax of every tracked shell script, then ShellCheck at warning level |
 | `suppressions` | [Analyzer exceptions](#analyzer-exceptions), instrumentation guards and Memcheck rules against their reviewed scope |
 | `whitespace` | `git diff --check` on the lines changed since the base |
 
 To add a check, add an executable script to `scripts/ci/static` and, if it needs a tool, the tool to the image. Do not add a static check as a step of a workflow: it would run in CI only.
+
+The `qt-private` lane also checks dependencies that leave no ELF import.
+Use `qobject_cast` for public Qt classes. The lane rejects `inherits("Q…")`
+checks against Qt class names and looks for the removed private names even
+in constants and `className()` comparisons. It checks Qt module names for
+`.impl`, `.quickimpl`, `.Private` and `.private` in QML, JavaScript and CMake. Only the
+[RHI glyph test](../common/tests/text_rendering.cmake) may request and link
+`GuiPrivate` and include `rhi/qrhi.h`. These are source patterns, so they
+can also match strings and comments and miss names assembled at runtime.
 
 ## Analyzer exceptions
 
