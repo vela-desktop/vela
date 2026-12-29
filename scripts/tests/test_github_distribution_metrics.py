@@ -21,7 +21,7 @@ def api(url, token):
         return {"stargazers_count": 160, "watchers_count": 160, "subscribers_count": 3, "forks_count": 11}
     if "/actions/runs?" in url:
         return {"total_count": 40}
-    if "/issues?" in url:
+    if "/issues?" in url or "/pulls?" in url:
         return []
     if url.endswith("/releases?per_page=100&page=1"):
         return [{"id": 20, "tag_name": "v1", "published_at": "2026-10-09T01:00:00Z"}]
@@ -173,6 +173,46 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(result["authors"], 2)
         self.assertEqual(result["new_authors"], 1)
         self.assertEqual(result["returning_authors"], 1)
+
+    def test_pull_activity_is_independent_of_issue_listing(self):
+        user = {"id": 7, "login": "contributor", "type": "User"}
+        recent = (NOW - timedelta(days=2)).isoformat()
+        older = (NOW - timedelta(days=42)).isoformat()
+        pulls = [
+            {"number": 1, "user": user, "created_at": older, "merged_at": recent},
+            {"number": 2, "user": user, "created_at": recent, "merged_at": None},
+        ]
+        duplicate = {"number": 2, "user": user, "created_at": recent, "pull_request": {"merged_at": None}}
+
+        def activity_api(url, token):
+            if "/issues?" in url:
+                return issues
+            if "/pulls?" in url:
+                self.assertIn("state=all", url)
+                self.assertEqual(token, "gh")
+                return pulls
+            return api(url, token)
+
+        for issues in ([], [duplicate]):
+            with self.subTest(issues=issues), patch.object(m, "github_json", side_effect=activity_api):
+                result = m.repository_activity("https://api.github.com/repos/vela-desktop/vela", "gh", NOW, {})
+                current = result["community"]["last_30_complete_days"]
+                self.assertEqual(current["pull_requests_opened"], 1)
+                self.assertEqual(current["pull_requests_merged"], 1)
+                self.assertEqual(current["issues_opened"], 0)
+                self.assertEqual(current["returning_authors"], 1)
+                self.assertEqual(result["community"]["previous_30_complete_days"]["pull_requests_opened"], 1)
+
+    def test_pull_api_failure_leaves_archive_untouched(self):
+        def denied(url, token):
+            if "/pulls?" in url:
+                raise RuntimeError("HTTP 403")
+            return api(url, token)
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(m, "github_json", side_effect=denied):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 403"):
+                m.collect("vela-desktop/vela", Path(temp), "gh", "", NOW)
+            self.assertFalse((Path(temp) / "data").exists())
 
     def test_reopened_issue_closures_stay_in_activity_counts(self):
         end = NOW.replace(hour=0, minute=0)
