@@ -500,6 +500,21 @@ see that. Every long-lived pool was checked:
 outside the process has an owner-defined budget (entries or bytes) and an
 eviction rule, documented next to its definition and covered by a test.
 
+#### Temporary Wayland registries (0.3)
+
+Vela advertises `wl_fixes` v1 through wlroots so a client can release a
+temporary `wl_registry` while it stays connected. Destroying the local
+proxy alone leaves the server resource alive. Only the client knows when
+it has finished listening for globals. Vela therefore lets it request
+`destroy_registry` instead of expiring registries on a timer.
+
+In a headless run with GTK 4.24.2 and Mesa RADV 26.3.3, opening and closing
+60 Vulkan dialogs on one connection left one registry alive, down from
+489 without the global. The `WaylandResources` test in `functional-resources`
+checks the server's `delete_id` acknowledgement and reuse of the ID. Clients
+can still keep registries until disconnect. General per-client budgets
+remain separate work in [#492](https://github.com/vela-desktop/vela/issues/492).
+
 ## Policy
 
 ### 1. The helpers (`common/alloc/alloc.{h,c}`)

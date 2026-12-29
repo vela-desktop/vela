@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Repeatedly opening dialogs in GTK 4 apps using Vulkan on supported Mesa
+  drivers now leaves fewer temporary objects in the compositor.
+
 - File Explorer no longer crashes when you type a name with no matching
   first letter before selecting a file.
 
