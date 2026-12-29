@@ -74,8 +74,10 @@ fills gaps in the preceding six days. The counts cover all workflows. They
 help explain clone spikes but cannot identify which clones came from CI.
 
 The `activity.community` summary compares the last 30 full UTC days with
-the preceding 30. The collector reads all pages of the repository issues
-endpoint in creation order, including PRs, to identify earlier authors.
+the preceding 30. The collector reads all pages of both issues and pull
+requests in creation order to identify earlier authors. It skips PRs in
+the issues listing and counts them only from the pull requests endpoint.
+If that request fails, collection stops before publishing a partial snapshot.
 Only aggregate results are written. Author IDs and logins stay in memory.
 The counts include GitHub User accounts other than BrandoDev. They exclude
 bot accounts and records without an author.
@@ -126,7 +128,8 @@ expires:
 4. Trigger Actions → Distribution metrics → Run workflow and check `traffic_status`.
 
 The collection job uses the built-in `GITHUB_TOKEN` with `actions: read`,
-`issues: read` and `contents: write`. The pull request test job stays read-only.
+`issues: read`, `pull-requests: read` and `contents: write`. The pull request
+test job stays read-only.
 Only the traffic requests use the PAT. Without the PAT, release metrics
 are still collected but traffic is marked `not_configured` rather than zero;
 previous traffic history remains archived. The generated README links only

@@ -347,8 +347,15 @@ def repository_activity(api, token, now, archive):
         "watchers": natural(repo["subscribers_count"], "watchers"),
     }
     archive.setdefault("repository", {})[now.date().isoformat()] = counts
-    # The issues endpoint includes PRs. Read in creation order to keep pages stable.
-    items = list(paginate(api + "/issues?state=all&sort=created&direction=asc", token))
+    # /issues can omit PRs depending on token permissions. Use /pulls as the
+    # sole PR source so a failed read cannot silently look like zero activity.
+    query = "?state=all&sort=created&direction=asc"
+    items = [item for item in paginate(api + "/issues" + query, token) if "pull_request" not in item]
+    for pull in paginate(api + "/pulls" + query, token):
+        items.append({
+            "user": pull["user"], "created_at": pull["created_at"],
+            "pull_request": {"merged_at": pull["merged_at"]},
+        })
     end = now.replace(hour=0, minute=0, second=0, microsecond=0)
     closures = issue_closures(api, token, items, end - timedelta(days=60), end)
     community = {
