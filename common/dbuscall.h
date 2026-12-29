@@ -47,7 +47,8 @@ void call(
             const QDBusPendingCall& finished = *w;
             callback(finished);
         });
-}
+    // The receiver owns the watcher even if destroyed before the reply (#496).
+} // NOLINT(clang-analyzer-cplusplus.NewDeleteLeaks)
 
 inline QDBusMessage propertiesCall(
     const QString& service, const QString& path, const QString& method, const QVariantList& arguments)

@@ -78,6 +78,7 @@ void SleepGuard::start()
         return;
     }
     auto* owner = new QDBusServiceWatcher(service, m_bus, QDBusServiceWatcher::WatchForOwnerChange, this);
+    Q_ASSERT(owner->parent() == this);
     connect(owner, &QDBusServiceWatcher::serviceOwnerChanged, this, [this] {
         ++m_epoch;
         m_sleeping = false;
