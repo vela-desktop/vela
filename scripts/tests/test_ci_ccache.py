@@ -92,7 +92,13 @@ fi
         self.assertEqual(self.prepare(env), "path=.ccache")
         self.assertIn("--evict-older-than", calls.read_text())
         self.assertIn("--cleanup", calls.read_text())
+        store = self.workspace / ".ccache-pr"
+        (store / "previous").write_bytes(b"x" * 100_000)
         env, _ = self.configure("pull_request", MISSES="1", WRITES="2")
+        (store / "new").write_bytes(b"x" * 400)
+        self.assertEqual(self.prepare(env), "")
+        self.assertNotIn("--trim-dir", calls.read_text())
+        (store / "new").write_bytes(b"x" * 2_000)
         self.assertEqual(self.prepare(env), "path=.ccache-pr")
         self.assertIn("--trim-dir .ccache-pr --trim-method mtime --trim-max-size 192M", calls.read_text())
 

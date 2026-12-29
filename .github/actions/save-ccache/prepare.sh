@@ -19,8 +19,15 @@ if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
         echo "No new PR objects to cache"
         exit 0
     fi
-    # The file backend has no automatic size limit. Keep the newest writes.
     path=.ccache-pr
+    # Generated Qt timestamps cause a few misses even with identical inputs.
+    # Measure growth before trimming so a full store can still be refreshed.
+    bytes=$(du -sb "$path" | cut -f1)
+    if (( (bytes - VELA_PR_BYTES) * 100 < VELA_PR_BYTES )); then
+        echo "Less than 1% new data, keeping the previous PR archive"
+        exit 0
+    fi
+    # The file backend has no automatic size limit. Keep the newest writes.
     ccache --trim-dir "$path" --trim-method mtime --trim-max-size 192M
 else
     # Each new SHA would otherwise duplicate a full archive for tiny edits.

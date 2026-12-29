@@ -22,7 +22,12 @@ if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
         echo "CCACHE_NORESHARE=1"
     } >> "$GITHUB_ENV"
     if [[ $DELTA_HIT != true ]]; then
-        echo "save-key=$DELTA_KEY" >> "$GITHUB_OUTPUT"
+        if bytes=$(du -sb .ccache-pr | cut -f1); then
+            echo "VELA_PR_BYTES=$bytes" >> "$GITHUB_ENV"
+            echo "save-key=$DELTA_KEY" >> "$GITHUB_OUTPUT"
+        else
+            echo "::warning::Could not measure the PR cache, skipping upload"
+        fi
     fi
 elif [[ $GITHUB_EVENT_NAME == push || $GITHUB_EVENT_NAME == schedule ]]; then
     if [[ $BASE_HIT != true && ( $GITHUB_REF == refs/heads/main || $GITHUB_REF == refs/heads/release/* ) ]]; then

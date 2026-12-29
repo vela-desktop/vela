@@ -358,7 +358,10 @@ evicting objects before the build reaches them. The archived budgets
 are smaller because all revisions compete for repository storage.
 
 - PRs keep up to 192 MB of the newest writes. Exact hits, builds with
-  no misses and runs without new PR writes skip the upload.
+  no misses and runs without new PR writes skip the upload. A PR archive
+  must grow by at least 1% before trimming to merit a new upload.
+  Otherwise timestamps in generated Qt resources can duplicate a large
+  archive on every push. Small changes below the threshold may recompile.
 - Pushes to `main` and `release/**` and nightly Memcheck refresh a branch
   archive when at least 5% of cacheable calls miss. Otherwise the next
   build can still use the previous archive. Before saving, ccache drops
@@ -375,7 +378,16 @@ For comparison, 44 of 45 successful Arch PR builds sampled on December
 test on a Ryzen 9 9950X with ccache 4.14.2, five clean builds of six C and
 Qt sources per configuration went from 15 to 5 misses per 30 calls, including
 a change of base. This held for GCC 16.2.1 with RelWithDebInfo, coverage or
-sanitizers and for Clang 23.1.7 Debug. To evaluate hosted runs, compare
+sanitizers and for Clang 23.1.7 Debug.
+
+On the same machine, an eight-worker RelWithDebInfo build with the full
+base cache took about 10.4 s with either policy. Trimming that base to
+150 MB to simulate eviction left 218 misses out of 812 calls. Both first
+builds took 58.2 s. A clean rebuild reusing the PR archive took 10.6 s
+with 13 misses. The 355 KB of new data would have caused a second upload
+of nearly 97 MB. These measurements exclude configuration and transfers.
+
+To evaluate hosted runs, compare
 successive PR revisions with unchanged compiler inputs. Check local and
 secondary hits, cleanups, archive bytes and transfer times alongside build
 and queue times. A cold run after eviction is a separate measurement.
