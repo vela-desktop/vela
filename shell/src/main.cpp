@@ -65,6 +65,7 @@
 #include "../../common/primaryoutput.h"
 #include "workspaces.h"
 #include "windowcapture.h"
+#include "windowicons.h"
 
 #include <LayerShellQt/Window>
 
@@ -607,6 +608,7 @@ int main(int argc, char* argv[])
     SleepGuard power(QDBusConnection::systemBus(), [&shell] { shell.lock(); });
 
     ForeignToplevelManager windows;
+    WindowIcons windowIcons;
     TaskbarModel tasks(&apps, &windows);
     // Start's search finds the open windows (docs/start-menu.md §4.5): from
     // the list the taskbar already has, never asking the compositor per key.
@@ -885,6 +887,8 @@ int main(int argc, char* argv[])
     QObject::connect(&config, &Config::themeChanged, &shell, sendLook);
     QObject::connect(style, &Appearance::changed, &shell, sendLook);
     engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
+    engine.addImageProvider(QStringLiteral("windowicon"), new WindowIconProvider(&windowIcons));
+    engine.rootContext()->setContextProperty(QStringLiteral("WindowIcons"), &windowIcons);
     engine.addImageProvider(QStringLiteral("wallpaper"), new WallpaperProvider);
     engine.addImageProvider(QStringLiteral("thumbnail"), new ThumbnailProvider(&capture));
     engine.addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);

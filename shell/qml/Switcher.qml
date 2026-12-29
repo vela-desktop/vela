@@ -50,7 +50,6 @@ Window {
                 windows.append({
                     identifier: id,
                     title: Capture.title(id),
-                    icon: Apps.iconForAppId(Capture.appId(id)),
                     revision: 0
                 })
             }
@@ -119,7 +118,6 @@ Window {
                         required property int index
                         required property string identifier
                         required property string title
-                        required property string icon
                         required property int revision
                         readonly property bool current: index === root.selected
 
@@ -144,9 +142,9 @@ Window {
                             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
                             spacing: 8
 
-                            Icon {
+                            WindowIcon {
                                 anchors.verticalCenter: parent.verticalCenter
-                                name: card.icon
+                                identifier: card.identifier
                             }
                             Text {
                                 width: header.width - 24
@@ -170,10 +168,10 @@ Window {
                                 smooth: true
                             }
                             // Until the preview exists: the big icon.
-                            Icon {
+                            WindowIcon {
                                 anchors.centerIn: parent
                                 visible: thumbnail.status !== Image.Ready
-                                name: card.icon
+                                identifier: card.identifier
                                 size: 48
                             }
                         }

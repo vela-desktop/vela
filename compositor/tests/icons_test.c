@@ -17,8 +17,8 @@
 // over VELA_ICON_FILE_MAX bytes and PNGs over VELA_ICON_PNG_SIDE_MAX pixels a
 // side are not drawn, and neither are empty, foreign or truncated PNGs.
 //
-// A Steam game's window finds the icon of the shortcut that starts it, by the
-// id in its Exec= (common/steamgame.h).
+// A Steam game's window finds the icon of the shortcut that starts it, or
+// Steam's installed icon when there is no shortcut (common/steamgame.h).
 //
 // Without librsvg nothing is ever drawn: the cases that need an icon found
 // are skipped, the others run on misses alone.
@@ -143,6 +143,23 @@ static void test_steam_exec(void)
     check_steam_exec("steam steam://rungameid/99999999999999999999999", ""); // over 64 bits
 }
 
+static void test_steam_icon_name(void)
+{
+    char name[VELA_STEAM_APP_ID_SIZE];
+    CHECK(vela_steam_icon_name("steam_app_1", name));
+    CHECK(strcmp(name, "steam_icon_1") == 0);
+    CHECK(vela_steam_icon_name("steam_app_4294967295", name));
+    CHECK(strcmp(name, "steam_icon_4294967295") == 0);
+    CHECK(!vela_steam_icon_name("steam_icon_1", name));
+    CHECK(!vela_steam_icon_name("steam_app_", name));
+    CHECK(!vela_steam_icon_name("steam_app_0", name));
+    CHECK(!vela_steam_icon_name("steam_app_01", name));
+    CHECK(!vela_steam_icon_name("steam_app_+1", name));
+    CHECK(!vela_steam_icon_name("steam_app_1x", name));
+    CHECK(!vela_steam_icon_name("steam_app_4294967296", name));
+    CHECK(!vela_steam_icon_name("steam_app_10132519641679921152", name));
+}
+
 // `count` requests for app_ids never asked before and without an icon: each
 // adds a miss to the cache.
 static void misses(struct vela_icons *icons, int count)
@@ -193,6 +210,8 @@ static void test_budget(void)
     }
 #if VELA_HAVE_RSVG
     CHECK(found == 3 * BUDGET / 4);
+#else
+    CHECK(found == 0);
 #endif
     vela_icons_destroy(icons);
 }
@@ -595,11 +614,16 @@ static void test_steam_game(void)
 {
     write_icon("steam_icon_250900", GREEN);
     write_icon("steam_icon_2359161070", BLUE);
+    write_icon("steam_icon_77", YELLOW);
+    write_icon("steam_icon_78", YELLOW);
+    write_icon("steam_icon_79", YELLOW);
+    write_icon("steam_app_79", BLUE);
     write_icon("vela-icons-test.explicit", RED);
     write_launcher("A Steam Game", "steam_icon_250900", "steam steam://rungameid/250900", "");
     write_launcher("Added By Hand", "steam_icon_2359161070", "steam steam://rungameid/10132519641679921152", "");
     write_launcher("Implicit", "steam_icon_250900", "steam steam://rungameid/77", "");
     write_launcher("Explicit", "vela-icons-test.explicit", "true", "StartupWMClass=steam_app_77\n");
+    write_launcher("Missing Icon", "vela-icons-test.missing", "steam steam://rungameid/79", "");
     // Read into a buffer of 256 bytes, this id would lose its last digits.
     char cut[512];
     memset(cut, 'x', sizeof(cut));
@@ -616,6 +640,18 @@ static void test_steam_game(void)
     vela_image_finish(&image);
     CHECK(vela_icons_app(icons, "steam_app_77", 16, &image));
     CHECK(filled(&image, 16, RED));
+    vela_image_finish(&image);
+    // No launcher. A client's theme name must never hit the cached app lookup.
+    CHECK(vela_icons_app(icons, "steam_app_78", 16, &image));
+    CHECK(filled(&image, 16, YELLOW));
+    vela_image_finish(&image);
+    CHECK(!vela_icons_named(icons, "steam_app_78", 16, &image));
+    CHECK(vela_icons_named(icons, "steam_icon_78", 16, &image));
+    CHECK(filled(&image, 16, YELLOW));
+    vela_image_finish(&image);
+    // A broken launcher icon leaves the app_id's own theme icon first.
+    CHECK(vela_icons_app(icons, "steam_app_79", 16, &image));
+    CHECK(filled(&image, 16, BLUE));
     vela_image_finish(&image);
     CHECK(!vela_icons_app(icons, "steam_app_2509", 16, &image));
     CHECK(!vela_icons_app(icons, "steam_app_2509001", 16, &image));
@@ -876,6 +912,7 @@ int main(void)
                      "[scalable/apps]\nSize=48\nType=Scalable\n");
 
     test_steam_exec();
+    test_steam_icon_name();
     test_budget();
     test_miss_is_remembered();
     test_index_theme_cached_across_misses();

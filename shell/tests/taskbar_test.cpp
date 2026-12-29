@@ -6,6 +6,7 @@
 #include "controls.h"
 #include "dates.h"
 #include "quicktest.h"
+#include "windowicons.h"
 
 #include <QAccessible>
 #include <QLocale>
@@ -17,6 +18,12 @@
 #include <QtQml/qqmlextensionplugin.h>
 
 Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
+
+class TestWindowIcons : public WindowIcons {
+    Q_OBJECT
+public:
+    Q_INVOKABLE void publish(const QString& id, const QString& name) { vela_toplevel_icon_v1_named(id, name, 1); }
+};
 
 class Setup : public QObject {
     Q_OBJECT
@@ -41,6 +48,10 @@ public slots:
         QAccessible::setActive(true);
         vela::test::AccessibleProbe::install();
         Appearance* style = vela::controls::install(*engine, Appearance::Mode::Apps);
+        auto* icons = new TestWindowIcons;
+        icons->setParent(engine);
+        engine->addImageProvider(QStringLiteral("windowicon"), new WindowIconProvider(icons));
+        engine->rootContext()->setContextProperty(QStringLiteral("WindowIcons"), icons);
         qmlRegisterSingletonType(QUrl::fromLocalFile(QStringLiteral(SHELL_STYLE_SOURCE)),
             "Vela.Shell.Test", 1, 0, "Styles");
         QQmlComponent component(engine, QUrl::fromLocalFile(QStringLiteral(QUICK_TEST_SOURCE_DIR "/FakeContext.qml")));
