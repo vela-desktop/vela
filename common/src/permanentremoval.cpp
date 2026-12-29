@@ -1066,3 +1066,5 @@ QStringList recoveryFolders()
 }
 
 } // namespace vela::files::removal
+
+#include "moc_permanentremoval.cpp"

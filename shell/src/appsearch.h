@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "appsearchfields.h"
+
 #include <QString>
 #include <QStringList>
 #include <QStringView>
@@ -27,16 +29,6 @@ QStringList words(QStringView text);
 // usual wrappers (env, flatpak run, snap run, an AppImage's version),
 // folded. Empty when there is nothing to go by.
 QString commandName(const QStringList& arguments);
-
-// An app's searchable text, prepared once.
-struct Fields {
-    QString name; // folded, as it reads
-    QStringList nameWords;
-    QString initials; // the first letter of each word of the name
-    QString command; // commandName()
-    QStringList tagWords; // GenericName= and Keywords=
-    QStringList commentWords;
-};
 
 Fields prepare(const QString& name, const QString& genericName, const QString& keywords, const QString& comment,
     const QString& command);

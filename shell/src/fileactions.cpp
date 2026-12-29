@@ -6,6 +6,7 @@
 #include "mimeapps.h"
 
 #include "links.h"
+#include "permanentremoval.h"
 
 #include <QCoreApplication>
 #include <QClipboard>

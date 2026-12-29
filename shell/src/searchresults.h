@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "appsearch.h"
+#include "appsearchfields.h"
 
 #include <QAbstractListModel>
 #include <QHash>
@@ -13,6 +13,10 @@
 #include <functional>
 
 class AppModel;
+
+namespace AppSearch {
+struct Query;
+}
 
 // What Start shows while there is text in its search (docs/start-menu.md
 // §4.3): rows in groups, one list for the view and the keyboard. Each group

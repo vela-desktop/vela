@@ -26,6 +26,13 @@ class TranslationCatalogs(unittest.TestCase):
         self.generator = "Ninja" if shutil.which("ninja") else "Unix Makefiles"
 
     def test_partial_locale_and_english_plurals(self):
+        self.check_catalog_edits(self.generator)
+
+    @unittest.skipUnless(shutil.which("make") and shutil.which("ninja"), "Both generators required")
+    def test_make_catalog_edits(self):
+        self.check_catalog_edits("Unix Makefiles")
+
+    def check_catalog_edits(self, generator):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp)
             build = src / "build"
@@ -35,6 +42,10 @@ class TranslationCatalogs(unittest.TestCase):
                 write_catalog(catalogs / f"{name}.ts", "<translation>Casa</translation>")
             french = catalogs / "shell_fr.ts"
             write_catalog(french, '<translation type="unfinished"></translation>')
+            # The Python-only CI runner can still test discovery on normalized fixtures.
+            standin = src / "lconvert"
+            standin.write_text('#!/bin/sh\nfor path do :; done\ncat "$path"\n', encoding="utf-8")
+            standin.chmod(0o755)
             # Record what would be sent to LinguistTools without requiring Qt on this runner.
             (src / "CMakeLists.txt").write_text(f"""
 cmake_minimum_required(VERSION 3.22)
@@ -48,11 +59,8 @@ if(CMAKE_CXX_COMPILER)
     find_package(Qt6 6.7 QUIET COMPONENTS LinguistTools)
 endif()
 if(NOT TARGET Qt6::lconvert)
-    # The Python-only CI runner can still test discovery on normalized fixtures.
-    function(vela_read_translations path result)
-        file(READ "${{path}}" filtered)
-        set(${{result}} "${{filtered}}" PARENT_SCOPE)
-    endfunction()
+    add_executable(Qt6::lconvert IMPORTED)
+    set_target_properties(Qt6::lconvert PROPERTIES IMPORTED_LOCATION "${{PROJECT_SOURCE_DIR}}/lconvert")
 endif()
 function(qt_add_translations)
     cmake_parse_arguments(PARSE_ARGV 0 qt "" "TARGETS;PLURALS_TS_FILE;RESOURCE_PREFIX" "SOURCE_TARGETS;TS_FILES")
@@ -62,7 +70,8 @@ vela_add_translations(files i18n SOURCE_TARGETS files PLURALS_TS_FILE i18n/files
 vela_add_translations(shell i18n SOURCE_TARGETS shell)
 vela_write_languages()
 """, encoding="utf-8")
-            subprocess.run(["cmake", "-S", src, "-B", build, "-G", self.generator], check=True)
+            subprocess.run(["cmake", "-S", src, "-B", build, "-G", generator], check=True)
+            subprocess.run(["cmake", "--build", build], check=True)
             header = build / "i18n/vela_languages.h"
             self.assertIn('"en,de,it"', header.read_text())
             self.assertEqual((build / "files.txt").read_text(), f"{catalogs}/files_it.ts|i18n/files_en.ts")
@@ -78,6 +87,16 @@ vela_write_languages()
 
             # Keep empty catalogs in lupdate and watch content changes in place.
             self.assertIn("shell_fr.ts", (build / "shell.txt").read_text())
+            configured = (build / "shell.txt").stat().st_mtime_ns
+            previous = header.stat().st_mtime_ns
+            write_catalog(catalogs / "shell_de.ts", "<translation>Startseite</translation>")
+            subprocess.run(["cmake", "--build", build], check=True)
+            self.assertEqual(previous, header.stat().st_mtime_ns)
+            idle = subprocess.check_output(["cmake", "--build", build, "--verbose"], text=True)
+            self.assertNotIn("GenerateLanguages.cmake", idle)
+            header.unlink()
+            subprocess.run(["cmake", "--build", build], check=True)
+            self.assertIn('"en,de,it"', header.read_text())
             for translation, expected in (
                 ('<translation type="unfinished">Brouillon</translation>', "en,de,it"),
                 ('<translation type="vanished">Ancien</translation>', "en,de,it"),
@@ -92,6 +111,13 @@ vela_write_languages()
                     write_catalog(french, translation)
                     subprocess.run(["cmake", "--build", build], check=True)
                     self.assertIn(f'"{expected}"', header.read_text())
+                    self.assertEqual(configured, (build / "shell.txt").stat().st_mtime_ns)
+            for form, expected in (("%n article", "en,de,fr,it"), (" ", "en,de,it")):
+                write_catalog(french, f"<translation><numerusform>{form}</numerusform>"
+                              "<numerusform></numerusform></translation>", plural=True)
+                subprocess.run(["cmake", "--build", build], check=True)
+                self.assertIn(f'"{expected}"', header.read_text())
+                self.assertEqual(configured, (build / "shell.txt").stat().st_mtime_ns)
 
     def test_embedded_catalogs(self):
         if not shutil.which("c++"):
@@ -121,10 +147,10 @@ if(NOT Qt6_FOUND)
     return()
 endif()
 include("{MODULE.as_posix()}")
-include_directories("{ROOT.as_posix()}/common/src" "${{PROJECT_BINARY_DIR}}/i18n")
+include_directories("{ROOT.as_posix()}/common/src")
 foreach(app files shell empty)
     add_executable(${{app}} main.cpp)
-    target_link_libraries(${{app}} PRIVATE Qt6::Core)
+    target_link_libraries(${{app}} PRIVATE Qt6::Core vela-languages)
 endforeach()
 add_library(shared STATIC shared.cpp)
 target_link_libraries(shared PRIVATE Qt6::Core)

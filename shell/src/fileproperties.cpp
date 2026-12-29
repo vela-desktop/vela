@@ -357,3 +357,5 @@ void FileProperties::setDefaultApp(const QString& path, const QString& desktopId
         MimeApps::setDefault({ mime }, desktopId);
     }
 }
+
+#include "moc_fileproperties.cpp"

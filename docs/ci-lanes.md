@@ -145,15 +145,16 @@ cmake -S . -B build-analysis-qt -G Ninja -DCMAKE_BUILD_TYPE=Debug \
     -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
     -DCMAKE_GLOBAL_AUTOGEN_TARGET=ON -DCMAKE_AUTOGEN_ORIGIN_DEPENDS=OFF \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-cmake --build build-analysis-qt --target autogen vela-capture-protocols
+cmake --build build-analysis-qt --target autogen vela-capture-protocols vela-languages vela-theme-tokens
 ```
 
 The global target generates moc output without first linking the applications.
 The protocol target generates the capture headers needed by the Qt sources.
-On the 0.3.0 tree this replaced 22 object compilations with generation alone
-and preserved the 203 Qt translation units. The qmllint job also builds
-the dependencies of `all_qmllint`. Keep normal build dependencies in the
-full Clang job. Verify changes to generated headers with a clean Qt build
+Build the language and theme registries directly so their headers are
+available without linking the lock screen. Only the qmllint shard restores
+the compiler cache and builds the dependencies of `all_qmllint`.
+Keep normal build dependencies in the full Clang job. Verify changes to
+generated headers with a clean Qt build
 and compare the Qt compilation database and findings against a full build.
 
 | Analyser | Native lane | Qt lane |
@@ -648,5 +649,3 @@ same 939 cases and data rows and skipped the same 137 across variants.
   already merges the reports uploaded for a commit.
 - **Skipping lanes by path.** `common/`, CMake and the workflows feed both
   lanes.
-- **Documentation-only PRs still run Code coverage and the Ubuntu build.**
-  That is a separate fix.
