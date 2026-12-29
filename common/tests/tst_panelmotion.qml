@@ -54,7 +54,9 @@ Item {
         }
 
         function init() {
-            motion.close()
+            // Reset an open fixture immediately. If a test already started
+            // an animated exit, let it finish before clearing the spies.
+            motion.close(true)
             popup.close()
             tryCompare(motion, "opacity", 0, 3000)
             tryVerify(() => !motion.closing, 3000)
