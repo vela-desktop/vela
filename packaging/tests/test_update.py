@@ -538,10 +538,12 @@ class UpdateFixture(unittest.TestCase):
 
             preexec_fn = attach_terminal
         try:
+            # Linux shrinks new pipes for a user who has many open. With one
+            # page everywhere, a wait that stops reading fails on any host.
             proc = subprocess.Popen(
                 ["sh", str(self.update_script), "--source", str(self.source), "--build"],
                 env=self.env, stdin=stdin, preexec_fn=preexec_fn,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, pipesize=4096)
         finally:
             if interactive:
                 os.close(slave)
@@ -550,7 +552,13 @@ class UpdateFixture(unittest.TestCase):
         self.addCleanup(lambda: proc.kill() if proc.poll() is None else None)
         limit = time.monotonic() + 12
         while not marker.exists() and proc.poll() is None and time.monotonic() < limit:
-            time.sleep(0.025)
+            # Read while waiting: the updater prints the whole recipe before it
+            # builds and blocks on a full pipe. A later communicate() still
+            # returns this output.
+            try:
+                proc.communicate(timeout=0.025)
+            except subprocess.TimeoutExpired:
+                pass
         self.assertTrue(marker.exists(), "Updater did not reach makepkg")
         return proc, release
 
