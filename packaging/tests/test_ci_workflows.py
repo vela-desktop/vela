@@ -150,15 +150,23 @@ class CIUpdaterTestOwnership(unittest.TestCase):
             git("add", "file.c")
             git("commit", "-qm", "base")
             check("true")
-            for branch, path, expected in (("docs", "README.md", "false"), ("source", "new.c", "true")):
+            for branch, path, expected in (
+                ("readme", "README.md", "false"),
+                ("guide", "docs/guides/shortcuts.md", "false"),
+                ("image", "docs/screenshots/example.png", "false"),
+                ("shortcuts", "docs/shortcuts.md", "true"),
+                ("source", "new.c", "true"),
+            ):
                 git("switch", "-qc", branch)
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text("change")
                 git("add", path)
                 git("commit", "-qm", branch)
                 git("switch", "-q", "base")
                 git("merge", "--no-ff", "-qm", "merge", branch)
-                check(expected)
-                check("true", "push")
+                with self.subTest(path=path):
+                    check(expected)
+                    check("true", "push")
             self.assertEqual(index.read_bytes(), b"sentinel")
 
     def test_fedora_beta_tag_pipeline_is_version_independent(self):

@@ -3,11 +3,15 @@
 Every workflow and when it runs is in the table below. Build also invokes the
 Fedora build and test workflow, which gates public releases. Standalone
 Package Test is manual-only, because Build already performs the same Arch
-package build and smoke test on pull requests. Documentation-only pull
-requests skip the expensive Build, Ubuntu and CPU coverage jobs when
-the merge diff contains only `docs/` or Markdown files. A missing diff
-keeps the builds enabled. On source pull requests Fedora and Ubuntu build
-the desktop and the CPU and RHI test targets. Pushes keep the full build.
+package build and smoke test on pull requests.
+
+On pull requests, the [source filter](../scripts/ci/source-changes.sh) skips
+expensive build and test steps when the merge diff contains only files under
+`docs/` or Markdown files. Changes to [docs/shortcuts.md](shortcuts.md) keep
+the builds enabled because a compositor test checks each row against the
+keyboard bindings. Pushes and missing diffs also keep the full build. On
+source pull requests Fedora and Ubuntu build the desktop and the CPU and
+RHI test targets.
 
 ## Checks at a glance
 
