@@ -116,6 +116,12 @@ static bool run(struct vela_keyboard *keyboard, const struct vela_binding *row, 
             vela_view_set_maximized(active, !active->maximized, true);
         }
         return true;
+    case VELA_ACTION_OUTPUT_PREVIOUS:
+    case VELA_ACTION_OUTPUT_NEXT:
+        if (active) {
+            vela_view_move_to_next_output(active, row->action == VELA_ACTION_OUTPUT_NEXT);
+        }
+        return true;
     case VELA_ACTION_SNAP_LAYOUTS:
         if (active) {
             vela_snap_show_layouts(server, active, true);
@@ -153,9 +159,10 @@ bool vela_bindings_handle(struct vela_keyboard *keyboard, const struct vela_pres
         // desktop. Locking the screen is still possible (above).
         if (!row && !vela_focus_is_modal(server)) {
             row = vela_binding_find(press, &modes, VELA_STAGE_NORMAL);
-            // Then the user's own, which Settings never lets take one of
-            // Vela's: the shell reads the file and runs the line. Only the
-            // combination goes on its socket, never the target.
+            // Then the user's own. Settings refuses Vela's combinations; one
+            // chosen before Vela took it is Vela's now. The shell reads the
+            // file and runs the line: only the combination goes on its
+            // socket, never the target.
             const struct vela_input *input = server->input;
             for (size_t i = 0; !row && i < input->custom_count; ++i) {
                 if (vela_combo_matches(&input->custom[i].combo, press)) {

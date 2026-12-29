@@ -175,6 +175,10 @@ struct vela_view {
     unsigned int x11_client_pid_cookie;
     bool x11_client_pid_pending;
     bool x11_pending_activate;
+    // Moved with the pointer on it: a request that Xwayland answers after it
+    // has moved the window (vela_view_resync_x11_pointer).
+    unsigned int x11_moved_cookie;
+    bool x11_moved_pending;
 
     struct wl_listener map_request; // X11
     struct wl_listener map;
@@ -339,6 +343,9 @@ void vela_view_close(struct vela_view *view);
 // X11: apps must know where the window is on screen (to place their own
 // menus). Called on every frame.
 void vela_view_sync_x11(struct vela_view *view);
+// The window moved and took the pointer along: Xwayland is told where the
+// pointer is once it has moved the window too. Nothing for Wayland windows.
+void vela_view_resync_x11_pointer(struct vela_view *view);
 
 // ------------------------------------------------------- outputs and scene --
 
@@ -356,6 +363,10 @@ void vela_views_check_outputs_later(struct vela_server *server);
 void vela_views_check_outputs(struct vela_server *server);
 // The old output may have been replaced at the same layout coordinates.
 void vela_view_rescue(struct vela_view *view, const char *from, int old_x, int old_y);
+// Win+Shift+←/→: the window, with its dialogs, to the previous or next monitor
+// from left to right, wrapping around. It stays fullscreen, maximized or
+// snapped there; a floating one keeps its place relative to the monitor.
+void vela_view_move_to_next_output(struct vela_view *view, bool forward);
 
 // --------------------------------------------- for view.c and xwayland.c --
 

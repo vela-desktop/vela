@@ -2521,6 +2521,99 @@ void vela_view_rescue(struct vela_view *view, const char *from, int old_x, int o
     move_to_output(view, target, normal);
 }
 
+// Left to right, then top to bottom.
+static int compare_boxes(const struct wlr_box *a, const struct wlr_box *b)
+{
+    return a->x != b->x ? (a->x < b->x ? -1 : 1) : a->y != b->y ? (a->y < b->y ? -1 : 1) : 0;
+}
+
+// The monitor before or after `from`; past the last one, the other end. NULL
+// if there is no other (one at the same place shows the same windows).
+static struct vela_output *next_output(struct vela_server *server, struct vela_output *from, bool forward)
+{
+    const struct wlr_box start = vela_output_box(from);
+    const int side = forward ? 1 : -1;
+    struct vela_output *next = NULL;
+    struct vela_output *wrapped = NULL;
+    struct wlr_box next_box = { 0 };
+    struct wlr_box wrapped_box = { 0 };
+    struct vela_output *output;
+    wl_list_for_each(output, &server->outputs, link)
+    {
+        if (!output->wlr->enabled || !wlr_output_layout_get(server->output_layout, output->wlr)) {
+            continue;
+        }
+        const struct wlr_box box = vela_output_box(output);
+        const int order = compare_boxes(&box, &start) * side;
+        if (order > 0 && (!next || compare_boxes(&box, &next_box) * side < 0)) {
+            next = output;
+            next_box = box;
+        } else if (order < 0 && (!wrapped || compare_boxes(&box, &wrapped_box) * side < 0)) {
+            wrapped = output;
+            wrapped_box = box;
+        }
+    }
+    return next ? next : wrapped;
+}
+
+static void send_to_output(struct vela_view *view, struct vela_output *from, struct vela_output *to)
+{
+    struct wlr_box normal = prepare_output_move(view);
+    vela_snapshot_cancel(view->server, view);
+    vela_view_leave_snap_group(view); // the group stays on the other monitor
+    view->home_output[0] = '\0'; // the user chose: it no longer goes back to an unplugged one
+    const struct wlr_box old = vela_output_box(from);
+    const struct wlr_box box = vela_output_box(to);
+    normal.x += box.x - old.x;
+    normal.y += box.y - old.y;
+    if (view->fullscreen || view->maximized || !vela_snap_is_none(view->snap)) {
+        // Restored later, it must stay on this monitor.
+        normal = vela_output_fit(to, normal);
+    }
+    move_to_output(view, to, normal);
+    vela_view_refresh_decoration(view); // another scale, and the taskbar's monitor
+}
+
+// Wine's black backdrop goes wherever its game does.
+static bool is_backdrop_of(struct vela_view *view, struct vela_view *game)
+{
+    const char *app_id = vela_view_app_id(view);
+    const char *game_id = vela_view_app_id(game);
+    return view != game && game->fullscreen && view->fullscreen && vela_view_stays_below(view) && app_id && app_id[0]
+        && game_id && strcmp(app_id, game_id) == 0;
+}
+
+void vela_view_move_to_next_output(struct vela_view *view, bool forward)
+{
+    struct vela_server *server = view->server;
+    if (!view->mapped || !vela_view_configurable(view)) {
+        return;
+    }
+    // First: a cancelled Move/Size can put the window back on another monitor.
+    prepare_output_move(view);
+    struct vela_output *from = vela_view_output(view);
+    struct vela_output *to = from ? next_output(server, from, forward) : NULL;
+    if (!to) {
+        return;
+    }
+    const struct vela_carried_pointer pointer = vela_interact_lift_pointer(view);
+    struct vela_view *other;
+    wl_list_for_each(other, &server->views, link)
+    {
+        if (other->mapped && other != view && vela_view_configurable(other) && vela_view_output(other) == from
+            && (vela_view_is_transient_of(other, view) || is_backdrop_of(other, view))) {
+            send_to_output(other, from, to);
+        }
+    }
+    send_to_output(view, from, to);
+    const struct wlr_box box = vela_output_box(to);
+    vela_interact_drop_pointer(view, &pointer, &box);
+    if (pointer.carried) {
+        vela_view_resync_x11_pointer(view);
+    }
+    vela_fullscreen_restack(server);
+}
+
 void vela_views_check_outputs(struct vela_server *server)
 {
     // The current outputs, by name (as they will be remembered next time).

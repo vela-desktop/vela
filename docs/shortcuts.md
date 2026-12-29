@@ -20,6 +20,7 @@ Your own combinations, to open an app, run a command or open a link or file, are
 | Switch windows | <kbd>Alt</kbd>+<kbd>Tab</kbd> | <kbd>Alt</kbd>+<kbd>J</kbd> |
 | Snap left / right | <kbd>Super</kbd>+<kbd>←</kbd> / <kbd>→</kbd> | <kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>→</kbd> |
 | Maximize / restore, then minimize | <kbd>Super</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd> | <kbd>Alt</kbd>+<kbd>M</kbd> |
+| Move the window to the previous / next monitor | <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> / <kbd>→</kbd> | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> / <kbd>→</kbd> |
 | Snap layouts | <kbd>Super</kbd>+<kbd>Z</kbd> | <kbd>Alt</kbd>+<kbd>Z</kbd> |
 | Previous / next desktop | <kbd>Super</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> / <kbd>→</kbd> | <kbd>Alt</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> / <kbd>→</kbd> |
 | New desktop | <kbd>Super</kbd>+<kbd>Ctrl</kbd>+<kbd>D</kbd> | <kbd>Alt</kbd>+<kbd>Ctrl</kbd>+<kbd>D</kbd> |
@@ -29,6 +30,12 @@ Your own combinations, to open an app, run a command or open a link or file, are
 | Resize any window | <kbd>Super</kbd>+right-drag | — |
 | Window menu | <kbd>Alt</kbd>+<kbd>Space</kbd> | <kbd>Alt</kbd>+<kbd>Space</kbd> |
 | Close window | <kbd>Alt</kbd>+<kbd>F4</kbd> | <kbd>Alt</kbd>+<kbd>Q</kbd> |
+
+Monitors are ordered from left to right, then top to bottom, and the last one
+leads back to the first. A fullscreen game stays fullscreen on the other monitor
+and takes the pointer with it; a maximized or snapped window keeps its state, and
+the window's dialogs follow it. An app that keeps the shortcuts for itself (a
+virtual machine, a remote desktop) receives these keys instead.
 
 In Taskbar settings, the number keys can switch to the corresponding virtual
 desktop, move the focused window there with Shift, or be turned off.

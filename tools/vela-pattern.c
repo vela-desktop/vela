@@ -93,6 +93,10 @@
 // window, as games do, and logs "vela-pattern: pointer-locked" and
 // "vela-pattern: pointer-unlocked"; a middle click lets the pointer go (the
 // lock is destroyed). Implies --log-pointer.
+// --confine-pointer: the same, but the pointer can move inside the window, once
+// (the constraint is a oneshot one); logs "vela-pattern: pointer-confined" and
+// "vela-pattern: pointer-unconfined".
+// --log-motion: writes "vela-pattern: pointer-motion X Y" for every motion.
 // --cycle-app-ids N: once the window is shown, sets N distinct app ids
 // ("vela.pattern.cycle0", ...), each with a commit the compositor has
 // handled before the next, then its own again, and logs
@@ -213,9 +217,12 @@ static int dragWindow;
 static int logKeys;
 static double pointerX, pointerY; // surface coordinates
 static int lockPointer;
+static int confinePointer;
+static int logMotion;
 static struct wl_seat* seat;
 static struct zwp_pointer_constraints_v1* pointerConstraints;
 static struct zwp_locked_pointer_v1* lockedPointer;
+static struct zwp_confined_pointer_v1 *confinedPointer;
 static int lockReleased; // let go: not locked again
 
 static struct wl_surface* pointerSurface; // the one the pointer entered
@@ -266,6 +273,16 @@ static void onUnlocked(void* data, struct zwp_locked_pointer_v1* locked)
 }
 static const struct zwp_locked_pointer_v1_listener lockedListener = { onLocked, onUnlocked };
 
+static void onConfined(void *data, struct zwp_confined_pointer_v1 *confined)
+{
+    fprintf(stderr, "vela-pattern: pointer-confined\n");
+}
+static void onUnconfined(void *data, struct zwp_confined_pointer_v1 *confined)
+{
+    fprintf(stderr, "vela-pattern: pointer-unconfined\n");
+}
+static const struct zwp_confined_pointer_v1_listener confinedListener = { onConfined, onUnconfined };
+
 // A round trip lets the test release the initiating button only after
 // the compositor handled the request, even when it declined the request.
 static void onRequestDone(void *data, struct wl_callback *callback, uint32_t serial)
@@ -308,6 +325,11 @@ static void onPointerEnter(void* data, struct wl_pointer* pointer, uint32_t seri
         }
         syncRequest("lock");
     }
+    if (confinePointer && pointerConstraints && !confinedPointer && entered == surface) {
+        confinedPointer = zwp_pointer_constraints_v1_confine_pointer(
+            pointerConstraints, surface, pointer, NULL, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT);
+        zwp_confined_pointer_v1_add_listener(confinedPointer, &confinedListener, NULL);
+    }
 }
 static void onPointerLeave(void* data, struct wl_pointer* pointer, uint32_t serial, struct wl_surface* surface)
 {
@@ -317,6 +339,9 @@ static void onPointerMotion(void *data, struct wl_pointer *pointer, uint32_t tim
 {
     pointerX = wl_fixed_to_double(x);
     pointerY = wl_fixed_to_double(y);
+    if (logMotion) {
+        fprintf(stderr, "vela-pattern: pointer-motion %.1f %.1f\n", wl_fixed_to_double(x), wl_fixed_to_double(y));
+    }
     if (!popupOnHover || !popupWanted || popupSurface || !pointerSurface) {
         return;
     }
@@ -699,7 +724,7 @@ static void onGlobal(void* data, struct wl_registry* registry, uint32_t name, co
         && !strcmp(interface, wl_data_device_manager_interface.name)) {
         dataDeviceManager =
             wl_registry_bind(registry, name, &wl_data_device_manager_interface, version < 3 ? version : 3);
-    } else if (lockPointer && !strcmp(interface, zwp_pointer_constraints_v1_interface.name)) {
+    } else if ((lockPointer || confinePointer) && !strcmp(interface, zwp_pointer_constraints_v1_interface.name)) {
         pointerConstraints = wl_registry_bind(registry, name, &zwp_pointer_constraints_v1_interface, 1);
     } else if (!strcmp(interface, wl_compositor_interface.name)) {
         compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 4);
@@ -1199,6 +1224,10 @@ int main(int argc, char** argv)
         } else if (!strcmp(argv[arg], "--lock-with-hint")) {
             logPointer = 1;
             lockPointer = 2;
+        } else if (!strcmp(argv[arg], "--confine-pointer")) {
+            logPointer = confinePointer = 1;
+        } else if (!strcmp(argv[arg], "--log-motion")) {
+            logPointer = logMotion = 1;
         } else if (!strcmp(argv[arg], "--fullscreen-parent")) {
             fullscreenParent = 1;
         } else if (!strcmp(argv[arg], "--maximized")) {

@@ -43,6 +43,9 @@
 // writes a line "X Y ROOT_X ROOT_Y" to PATH for every button press and
 // release: where in the window and in the root the pointer was. --ask-size
 // asks the window manager for the size before mapping, as Wine does.
+// --grab-pointer: after the first click, holds the pointer as a game with mouse
+// look does: hidden, grabbed inside the window and warped to its center, which
+// makes Xwayland lock it.
 
 #include <fcntl.h>
 #include <poll.h>
@@ -167,6 +170,31 @@ static void send_state(xcb_connection_t* connection, xcb_screen_t* screen, xcb_w
         (const char*)&event);
 }
 
+static void hold_pointer(xcb_connection_t *connection, xcb_window_t window)
+{
+    xcb_pixmap_t empty = xcb_generate_id(connection);
+    xcb_create_pixmap(connection, 1, empty, window, 1, 1);
+    xcb_gcontext_t gc = xcb_generate_id(connection);
+    xcb_create_gc(connection, gc, empty, 0, NULL); // foreground 0
+    const xcb_rectangle_t all = { 0, 0, 1, 1 };
+    xcb_poly_fill_rectangle(connection, empty, gc, 1, &all);
+    xcb_cursor_t hidden = xcb_generate_id(connection);
+    xcb_create_cursor(connection, hidden, empty, empty, 0, 0, 0, 0, 0, 0, 0, 0);
+    xcb_change_window_attributes(connection, window, XCB_CW_CURSOR, &hidden);
+    free(xcb_grab_pointer_reply(connection,
+        xcb_grab_pointer(connection, 1, window, XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE,
+            XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC, window, hidden, XCB_CURRENT_TIME),
+        NULL));
+    xcb_get_geometry_reply_t *size = xcb_get_geometry_reply(connection, xcb_get_geometry(connection, window), NULL);
+    if (size) {
+        xcb_warp_pointer(
+            connection, XCB_NONE, window, 0, 0, 0, 0, (int16_t)(size->width / 2), (int16_t)(size->height / 2));
+        free(size);
+    }
+    xcb_flush(connection);
+    fprintf(stderr, "vela-x11: pointer held\n");
+}
+
 // Wine's order: the game goes fullscreen; the backdrop is unmapped, drops
 // override-redirect, is mapped again, then asks for its states.
 static void wine_backdrop_managed(xcb_connection_t* connection, xcb_screen_t* screen, xcb_window_t game,
@@ -203,6 +231,7 @@ int main(int argc, char** argv)
     int titleLen = 0;
     int transientChildren = 0;
     const char* clicksFile = NULL;
+    int grabPointer = 0;
     int control =
         (argc == 4
             && (!strcmp(argv[1], "--fullscreen") || !strcmp(argv[1], "--wait-fullscreen")
@@ -226,6 +255,11 @@ int main(int argc, char** argv)
             }
             if (!strcmp(argv[arg], "--wine-backdrop")) {
                 wineBackdrop = 1;
+                ++arg;
+                continue;
+            }
+            if (!strcmp(argv[arg], "--grab-pointer")) {
+                grabPointer = 1;
                 ++arg;
                 continue;
             }
@@ -645,6 +679,10 @@ int main(int argc, char** argv)
             const xcb_button_press_event_t* press = (const xcb_button_press_event_t*)event;
             fprintf(clicks, "%d %d %d %d\n", press->event_x, press->event_y, press->root_x, press->root_y);
             fflush(clicks);
+            if (grabPointer && type == XCB_BUTTON_RELEASE) {
+                grabPointer = 0;
+                hold_pointer(connection, window);
+            }
         } else if (type == XCB_CLIENT_MESSAGE) {
             const xcb_client_message_event_t* message = (const xcb_client_message_event_t*)event;
             if (message->type == protocols && message->data.data32[0] == deleteWindow) {
