@@ -88,6 +88,9 @@ struct vela_output {
     uint32_t sleep_seq;
     struct wl_event_source *wake_retry;
     int wake_attempts;
+    int64_t wake_after_ns;
+    bool wake_present_pending, wake_frame_pending;
+    uint32_t wake_seq;
     // From the scene to this output's pixels (scene/frame.h).
     struct vela_output_frame *frame;
     struct vela_frame_clock clock;
@@ -185,6 +188,8 @@ bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state
 // Turns the output off and on (inactivity) while it stays in the layout: the
 // shell doesn't lose its panels.
 void vela_output_set_powered(struct vela_output *output, bool on);
+// A successful output configuration supersedes idle power management.
+void vela_output_clear_blanking(struct vela_output *output);
 // On return to a locked VT, replace any pre-switch primary plane before
 // the normal frame loop starts accepting work again.
 void vela_output_reactivate_locked(struct vela_output *output);

@@ -1657,8 +1657,15 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
     // and meanwhile the other outputs would miss theirs (with a 75 Hz next to
     // it, the 180 Hz dropped below 60 fps).
 
+    // The protected modeset may still be showing black. Keep a failed
+    // acquisition eligible for retry until a scene commit succeeds.
+    const bool wake = frame->owner->wake_frame_pending;
     // Direct scanout: no drawing, the app's buffer goes on screen.
     if (candidate && try_scanout(frame, candidate, state)) {
+        if (wake) {
+            frame->owner->wake_frame_pending = false;
+            wlr_log(WLR_INFO, "%s: wake scanout committed (seq=%u)", output->name, output->commit_seq);
+        }
         // The client's own complete buffer is on screen; no region of ours
         // shaped it.
         frame->damage_unknown = false;
@@ -1688,17 +1695,22 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
     }
 
     if (!wlr_output_configure_primary_swapchain(output, state, &output->swapchain)) {
+        frame->commit_failed = wake;
+        if (wake) wlr_log(WLR_ERROR, "%s: wake frame failed to configure swapchain", output->name);
         frame->delivered = previous_delivery;
         wlr_output_state_finish(&own);
         return false;
     }
     struct wlr_buffer *buffer = wlr_swapchain_acquire(output->swapchain);
     if (!buffer) {
+        frame->commit_failed = wake;
+        if (wake) wlr_log(WLR_ERROR, "%s: wake frame failed to acquire buffer", output->name);
         frame->delivered = previous_delivery;
         wlr_output_state_finish(&own);
         return false;
     }
 
+    if (wake) wlr_log(WLR_INFO, "%s: wake frame acquired buffer", output->name);
     // This frame's damage (for the backend) and that of the buffer we're about
     // to reuse (for the buffer age: what it lacks compared with now).
     struct vela_region frame_damage, buffer_damage;
@@ -1760,13 +1772,18 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
         vela_pass_measure(pass);
         struct vela_pass_result result;
         ok = vela_pass_submit(pass, &result);
+        if (wake) {
+            wlr_log(ok ? WLR_INFO : WLR_ERROR, "%s: wake frame Vulkan pass %s", output->name,
+                ok ? "submitted" : "submit failed");
+        }
         if (ok) {
             frame->delivered.point = result.point;
             frame->delivered.timing_slot = result.timing_slot;
             vela_add_release_points(scene, elements, frame->renderer, result.sync_point);
         }
+    } else if (wake) {
+        wlr_log(WLR_ERROR, "%s: wake frame failed to begin Vulkan pass", output->name);
     }
-
     // A failed clip can leave parts of a reused buffer showing the old
     // desktop. A future full redraw cannot undo an exposed DRM frame.
     if (ok && vela_region_failures != drawing_failures && frame->owner->drm_connector && frame->owner->server->locked) {
@@ -1838,6 +1855,11 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
             }
             wlr_output_state_finish(&no_color);
         }
+    }
+    if (wake) {
+        if (ok) frame->owner->wake_frame_pending = false;
+        wlr_log(ok ? WLR_INFO : WLR_ERROR, "%s: wake frame %s (seq=%u)", output->name,
+            ok ? "committed" : "not committed", output->commit_seq);
     }
     if (ok && frame->night_commit_pending && !color_commit_failed) {
         frame->night_gamma_committed = frame->night_transform != NULL;

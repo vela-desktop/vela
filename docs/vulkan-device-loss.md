@@ -27,6 +27,39 @@
   launches** have no supervisor, so their compositor always runs the stop hook
   when a real session was established.
 
+## Screen wake and restart in 0.3
+
+After idle blanking, each output that fails to wake gets up to five retries
+after 100, 200, 400, 800 and 1600 ms, locked or unlocked. Input while a
+timer is pending cannot bring it forward or postpone it. After exhaustion
+or a timer error, fresh input can start another series after 1600 ms.
+Blanking again, a successful output configuration or unplugging cancels
+the retry. A timer uses the current lock state. On locked DRM outputs
+the first modeset must still carry an opaque black buffer. Failure to
+acquire the first scene buffer after that modeset uses the existing
+bounded frame retries, even on an otherwise idle desktop.
+
+The session log identifies the connector and wake attempt. Follow the
+protected buffer acquisition and Vulkan submission when locked, the
+modeset commit sequence, the first scene buffer and submit or direct
+scanout, and the first successful presentation at or after the modeset.
+The black buffer itself can present before the scene is ready. These
+messages do not certify lock coverage or identify the driver cause of
+[#410](https://github.com/vela-desktop/vela/issues/410).
+
+A terminal renderer error stops recovery on that device. The backend can
+announce an output and render during startup. Entering `wl_display_run`
+would reset an earlier termination request and strand the supervisor
+waiting for the child. Check the renderer before dispatch and preserve
+exit status 79 for device loss even if backend startup also fails.
+The existing restart limit and lock state still apply.
+
+`compositor.output-wake`, `compositor.output-recovery` and
+`compositor.startup-failure` inject failures without a GPU.
+`functional-session` checks the wake log and virtual presentation on two
+headless outputs. Physical DisplayPort wake and the original driver
+rejection still need [dedicated hardware](https://github.com/vela-desktop/vela/issues/494).
+
 ## Wayland connections at logout
 
 On the 0.3 branch the supervisor and compositor share a listening socket.

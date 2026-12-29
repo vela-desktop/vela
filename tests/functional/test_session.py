@@ -323,6 +323,22 @@ class Lock(unittest.TestCase):
             vela.wait_for(lambda s: not s["locked"], timeout=8, what="unlocked")
             self.assertTrue(vela.state().has(window))
 
+    def test_idle_wake_presents_on_both_outputs(self):
+        with Session(scale=1.25, env={"VELA_SCREEN_OFF": "0.04", "VELA_LOCK_ON_IDLE": "no"}) as vela:
+            vela.command("test-output add 1280x720")
+            vela.wait_for(lambda s: len(s["outputs"]) == 2, what="both outputs")
+            window = vela.open_window()
+            vela.wait_for(lambda s: all(not o["powered"] for o in s["outputs"]), timeout=6, what="idle blank")
+            vela.input("move", 300, 200)
+            for name in ("HEADLESS-1", "HEADLESS-2"):
+                vela.wait_for_log(f"{name}: first presentation after wake")
+                log = vela.log_text()
+                steps = ("wake attempt 1", "wake modeset committed", "wake frame acquired buffer",
+                         "wake frame Vulkan pass submitted", "wake frame committed", "first presentation after wake")
+                offsets = [log.index(f"{name}: {step}") for step in steps]
+                self.assertEqual(offsets, sorted(offsets))
+            self.assertTrue(vela.state().has(window))
+
 
 class DamageFailure(unittest.TestCase):
     """A region operation that runs out of memory must never leave stale

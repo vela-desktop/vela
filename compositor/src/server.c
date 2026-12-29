@@ -460,11 +460,16 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
         vela_sleep_restart(server);
     }
 
+    // Starting the backend can synchronously render a locked output's
+    // first frame. Even a successful start can leave the renderer unusable.
+    if (vela_vulkan_terminal_failure(server->vulkan)) return false;
     if (!wlr_backend_start(server->backend)) {
         wlr_log(WLR_ERROR, "Can't start the backend");
         return false;
     }
+    if (vela_vulkan_terminal_failure(server->vulkan)) return false;
     vela_input_set_cursor_name(server, "default");
+    if (vela_vulkan_terminal_failure(server->vulkan)) return false;
 
     setenv("WAYLAND_DISPLAY", socket, 1);
     // A guest may inherit the host's system bus, including in an inner
@@ -535,7 +540,10 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
 
 void vela_server_run(struct vela_server *server)
 {
-    wl_display_run(server->display);
+    // wl_display_run resets an earlier wl_display_terminate request.
+    if (!vela_vulkan_terminal_failure(server->vulkan)) {
+        wl_display_run(server->display);
+    }
 }
 
 void vela_server_destroy(struct vela_server *server)
