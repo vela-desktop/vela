@@ -78,6 +78,8 @@ if(VELA_LINKER_AS_NEEDED)
     add_link_options("LINKER:--as-needed")
 endif()
 
+include(cmake/VelaDevelopment.cmake)
+
 option(VELA_BUILD_CAPTURE_TOOLS "Build the lightweight screen-dump CLI separately from the GPU test tools" OFF)
 option(VELA_BUILD_GPU_TEST_TOOLS "Build GPU-intensive test clients (only relevant when VELA_BUILD_TOOLS=ON)" ON)
 
@@ -163,7 +165,6 @@ if(VELA_BUILD_SHELL)
     endif()
     find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
     include(cmake/VelaTranslations.cmake)
-    include_directories("${PROJECT_BINARY_DIR}/i18n")
 
     # A model and its meta-object have the same dependencies in the app
     # and in its tests. Keep test-only definitions on the executables.
@@ -218,7 +219,7 @@ if(VELA_BUILD_SHELL)
         set(index 0)
         foreach(source IN LISTS sources)
             if(source MATCHES "/qmlcache/.*_(qml|js|mjs)[.]cpp$")
-                math(EXPR group "${index} / 8")
+                math(EXPR group "${index} / 32")
                 set_source_files_properties("${source}" TARGET_DIRECTORY ${target}
                     PROPERTIES UNITY_GROUP "qml_cache_${group}")
                 math(EXPR index "${index} + 1")
@@ -317,6 +318,9 @@ if(VELA_BUILD_TOOLS)
         add_subdirectory(tests/updates)
     endif()
 
+    if(VELA_FAST_TESTS)
+        vela_fast_test_sources("${PROJECT_SOURCE_DIR}")
+    endif()
     include(cmake/VelaMemcheck.cmake)
 
     # Memcheck runs a test tens of times slower: its workflow multiplies every

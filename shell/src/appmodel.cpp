@@ -4,6 +4,7 @@
 #include "processlaunch.h"
 #include "appmodel.h"
 #include "applicationpaths.h"
+#include "appsearch.h"
 #include "appusage.h"
 #include "desktopexec.h"
 #include "knownapps.h"

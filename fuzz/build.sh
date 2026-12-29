@@ -93,7 +93,7 @@ PY
     # shellcheck disable=SC2086
     $cxx $cxxflags -Ifuzz -Ishell/src $qt_gui_cflags fuzz/fuzz_notifications.cpp shell/src/notification_parse.cpp $qt_gui_libs -o "$out/vela-fuzz-notifications"
     # shellcheck disable=SC2086
-    $cxx $cxxflags -Ifuzz -Icommon/src "-I$out" $qt_gui_cflags fuzz/fuzz_themefile.cpp $qt_gui_libs -o "$out/vela-fuzz-themefile"
+    $cxx $cxxflags -Ifuzz -Icommon/src "-I$out" $qt_gui_cflags fuzz/fuzz_themefile.cpp common/src/themefile.cpp $qt_gui_libs -o "$out/vela-fuzz-themefile"
     # shellcheck disable=SC2086
     $cxx $cxxflags -Ifuzz -Ishell/src $qt_core_cflags fuzz/fuzz_calculator.cpp shell/src/calculator.cpp $qt_core_libs -o "$out/vela-fuzz-calculator"
     built="$built $out/vela-fuzz-notifications $out/vela-fuzz-themefile $out/vela-fuzz-calculator"

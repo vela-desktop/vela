@@ -3,6 +3,7 @@
 
 #include "controls.h"
 
+#include "controlsregistration.h"
 #include "iconprovider.h"
 
 #include <QCoreApplication>
@@ -156,6 +157,11 @@ Appearance* install(QQmlEngine& engine, Appearance::Mode mode)
         timer->start(500);
     }
     return StyleForeign::instance;
+}
+
+BackgroundEffects* effects()
+{
+    return EffectsForeign::instance;
 }
 
 } // namespace vela::controls

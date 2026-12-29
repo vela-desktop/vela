@@ -7,6 +7,7 @@
 
 #include "fuzz.h"
 #include "themefile.h"
+#include "themetokens.h"
 
 #include <QBuffer>
 #include <QByteArray>

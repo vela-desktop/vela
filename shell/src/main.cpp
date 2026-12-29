@@ -25,6 +25,7 @@
 #include "clipboard.h"
 #include "config.h"
 #include "dates.h"
+#include "backgroundeffects.h"
 #include "controls.h"
 #include "desktopmodel.h"
 #include "fileactions.h"
@@ -245,7 +246,7 @@ LayerWindow::Anchors trayCorner(const QString& position)
 // a panel explicitly retargeted since its last showing.
 void trackPanel(QQuickWindow* window, LayerWindow* layer)
 {
-    EffectsForeign::instance->registerWindow(window, layer->scope(), [window, layer] {
+    vela::controls::effects()->registerWindow(window, layer->scope(), [window, layer] {
         QScreen* screen = layer->screen() ? layer->screen() : window->screen();
         return screen ? screen->name() : QString();
     });
