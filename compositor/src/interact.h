@@ -13,6 +13,8 @@
 // The grabbed window and the mode live in vela_server (grabbed, cursor_mode);
 // the rest here.
 
+#include "recovery_panel.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -32,6 +34,7 @@ struct vela_interaction {
     struct wlr_fbox grab_box; // the frame when resizing started
     uint32_t resize_edges;
     uint32_t grab_button; // Vela took this press and will take its release
+    enum vela_recovery_action recovery_press;
     // An XDG move or resize names a press by serial, even if another
     // button started the seat's implicit grab.
     struct {

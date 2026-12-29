@@ -11,13 +11,28 @@ struct vela_server;
 struct vela_output;
 
 #include <stdbool.h>
+#include <stdint.h>
 
-// Launches `command` and relaunches it when it fails (not when it exits
-// cleanly, nor when it keeps failing right after starting). The shell lives
-// in vela_server.shell (a vela_child, process.h).
+struct vela_shell_recovery {
+    const char *command; // startup argv, valid for the compositor's lifetime
+    struct wl_event_source *timer;
+    int64_t deadline_ns; // zero while a child owns the slot
+    int64_t earliest_ns; // manual attempts are also rate limited
+    unsigned failures;
+    bool active; // waiting for an attempt or its first desktop surface
+    bool minimized; // keep the tab across a temporary lock, prompt or missing output
+};
+
+// A plain vela-shell command gets delayed recovery. Other -s commands
+// retain the generic bounded child supervision.
 void vela_shell_start(struct vela_server *server, const char *command);
 // We are shutting down: the shell going away must not be relaunched.
 void vela_shell_stop(struct vela_server *server);
+
+// Accelerate a scheduled retry, never start a second copy.
+bool vela_shell_retry(struct vela_server *server);
+void vela_shell_recovery_refresh(struct vela_server *server, bool layout_changed);
+void vela_shell_recovered(struct vela_server *server);
 
 // One line of text on the shell's Unix socket
 // ($XDG_RUNTIME_DIR/vela-shell-<WAYLAND_DISPLAY>.sock), such as "toggle-start"

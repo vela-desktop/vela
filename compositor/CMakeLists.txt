@@ -202,6 +202,7 @@ add_library(vela-compositor-objects OBJECT
     src/popup.c
     src/polkit.c
     src/process.c
+    src/recovery_panel.c
     src/server.c
     src/session.c
     src/shell.c
@@ -245,6 +246,12 @@ target_include_directories(vela-compositor-objects PRIVATE
 target_compile_definitions(vela-compositor-objects PRIVATE WLR_USE_UNSTABLE
     VELA_LIBEXECDIR="${CMAKE_INSTALL_FULL_LIBEXECDIR}"
     VELA_HAVE_UPDATER=$<BOOL:${VELA_BUILD_UPDATER}>)
+if(VELA_BUILD_SHELL)
+    target_link_libraries(vela-compositor-objects PRIVATE vela-languages)
+else()
+    # Without Qt catalogs the recovery panel still has its built-in labels.
+    set_property(SOURCE src/recovery_panel.c APPEND PROPERTY COMPILE_DEFINITIONS VELA_LANGUAGE_CODES="en,it")
+endif()
 # Only Vulkan and the fixture that includes its implementation read the version.
 set_property(SOURCE src/render/vulkan.c tests/vulkan_device_init_test.c APPEND PROPERTY COMPILE_DEFINITIONS
     VELA_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
@@ -845,6 +852,16 @@ if(VELA_BUILD_TOOLS)
     set_target_properties(vela-process-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
     add_test(NAME compositor.process COMMAND vela-process-test)
     set_tests_properties(compositor.process PROPERTIES TIMEOUT 30)
+
+    add_executable(vela-shell-recovery-test tests/shell_recovery_test.c)
+    target_include_directories(vela-shell-recovery-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-shell-recovery-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-shell-recovery-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(vela-shell-recovery-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
+    target_link_options(vela-shell-recovery-test PRIVATE -Wl,--wrap=vela_child_start -Wl,--wrap=wl_event_source_timer_update)
+    add_test(NAME compositor.shell-recovery COMMAND vela-shell-recovery-test)
+    set_tests_properties(compositor.shell-recovery PROPERTIES TIMEOUT 10)
 
     add_executable(vela-power-test tests/power_test.c)
     target_include_directories(vela-power-test PRIVATE src ${VELA_GENERATED_DIR})

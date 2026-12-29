@@ -13,6 +13,7 @@
 
 #include "cursor_plane.h"
 #include "frame_clock.h"
+#include "recovery_panel.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -91,6 +92,7 @@ struct vela_output {
     // From the scene to this output's pixels (scene/frame.h).
     struct vela_output_frame *frame;
     struct vela_frame_clock clock;
+    struct vela_recovery_frame recovery[VELA_FRAME_PENDING_SLOTS];
 
     // The rest is the frame cycle, private to output.c.
     struct wlr_output_mode *mode_before_off;

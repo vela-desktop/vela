@@ -276,26 +276,36 @@ static void clear_image(struct image *image)
     image->node = NULL;
 }
 
-// Takes over the pixels of `pixels`.
-static void set_image(struct vela_decoration *decoration, struct image *image, struct vela_image *pixels, double x,
-    double y, double logical_width, double logical_height)
+struct vela_buffer_node *vela_decoration_image_create(struct vela_server *server, struct vela_tree *parent,
+    struct vela_image *pixels, double logical_width, double logical_height)
 {
-    clear_image(image);
+    struct vela_buffer_node *node = NULL;
     int width = pixels->width;
     int height = pixels->height;
     struct wlr_buffer *buffer = vela_pixel_buffer_create(pixels);
-    struct wlr_texture *texture = wlr_texture_from_buffer(decoration->server->wlr_renderer, buffer);
+    struct wlr_texture *texture = wlr_texture_from_buffer(server->wlr_renderer, buffer);
     if (texture) {
         struct texture_owner *owner = VELA_NEW(struct texture_owner);
         owner->texture = texture;
         wlr_addon_init(&owner->addon, &buffer->addons, owner, &texture_owner_impl);
         const struct wlr_fbox src = { 0, 0, width, height };
-        image->node = vela_buffer_node_create(decoration->tree, buffer, texture, &src,
-            WL_OUTPUT_TRANSFORM_NORMAL, logical_width, logical_height);
+        node = vela_buffer_node_create(
+            parent, buffer, texture, &src, WL_OUTPUT_TRANSFORM_NORMAL, logical_width, logical_height);
+    }
+    wlr_buffer_drop(buffer);
+    return node;
+}
+
+static void set_image(struct vela_decoration *decoration, struct image *image, struct vela_image *pixels, double x,
+    double y, double logical_width, double logical_height)
+{
+    clear_image(image);
+    image->node =
+        vela_decoration_image_create(decoration->server, decoration->tree, pixels, logical_width, logical_height);
+    if (image->node) {
         vela_node_set_position(&image->node->node, x, y);
         image->node->node.hittable = true;
     }
-    wlr_buffer_drop(buffer);
 }
 
 // Keeps only the line box and a column, uncropped, as titles were before their ink was
@@ -321,7 +331,7 @@ static void keep_line_box(struct vela_image *image, struct vela_text_layout *lay
 }
 
 // The bars' text, loaded on first use (NULL: no font).
-static struct vela_text *text_engine(struct vela_server *server)
+struct vela_text *vela_decoration_text(struct vela_server *server)
 {
     if (!server->text_loaded) {
         server->text_loaded = true;
@@ -442,7 +452,7 @@ void vela_decoration_update(struct vela_decoration *decoration, const struct vel
     // The title, rasterized at the output's physical pixels. A new width
     // alone draws it again only when it would change, cut at another glyph:
     // an interactive resize changes the width on every frame.
-    struct vela_text *text = text_engine(server);
+    struct vela_text *text = vela_decoration_text(server);
     int max_width = (int)((width - title_x - 3 * BUTTON_WIDTH - 8) * scale);
     bool refit =
         resized && !(decoration->title.node && max_width > 0 && vela_text_fits(&decoration->title_layout, max_width));

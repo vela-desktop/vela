@@ -36,6 +36,15 @@ class Interaction(unittest.TestCase):
         x, y, w, h = self.frame(window)
         return x + w // 2, y + h // 2
 
+    def test_failed_input_batch_flushes_earlier_actions(self):
+        log = self.vela.next_client_log()
+        window = self.vela.open_window(command=[tool("vela-pattern"), "--log-pointer"])
+        with self.vela.input_session() as send:
+            with self.assertRaisesRegex(AssertionError, "vela-input refused"):
+                send("batch", "move", *self.center(window), "click", "bad", "click")
+            # Keep stdin open. The next command or EOF would flush the click.
+            self.vela.wait_for_client_log(log, pattern_clicked(), "click before the invalid action")
+
     def test_resize_from_invisible_border(self):
         window = self.vela.open_window(300, 200, decorated=True)
         x, y, w, h = self.frame(window)

@@ -12,12 +12,14 @@
 #include "popup.h"
 #include "scene/scene.h"
 #include "server.h"
+#include "shell.h"
 #include "touch.h"
 #include "util.h"
 
 #include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output.h>
@@ -155,6 +157,16 @@ static void handle_commit(struct wl_listener *listener, void *data)
     // forces the client to redraw.
     if (held_released || wlr->initial_commit || committed || wlr->surface->mapped != layer->mapped) {
         layer->mapped = wlr->surface->mapped;
+        // A socket or a PID alone doesn't mean the desktop came back. A
+        // namespace alone isn't proof of who submitted the buffer, either.
+        if (layer->server->shell_recovery.active && layer->mapped
+            && (!strcmp(wlr->namespace, "vela-taskbar") || !strcmp(wlr->namespace, "vela-wallpaper"))) {
+            pid_t pid;
+            wl_client_get_credentials(wl_resource_get_client(wlr->surface->resource), &pid, NULL, NULL);
+            if (vela_supervised_shell_peer(layer->server, pid)) {
+                vela_shell_recovered(layer->server);
+            }
+        }
         struct vela_output *output = vela_layer_surface_output(layer);
         if (output) {
             vela_output_arrange_layers(output);
@@ -174,6 +186,8 @@ static void handle_commit(struct wl_listener *listener, void *data)
             vela_focus_layer(layer->server, layer);
         }
         vela_fullscreen_restack(layer->server);
+        // An overlay can relinquish exclusive input without moving.
+        vela_shell_recovery_refresh(layer->server, false);
     }
 }
 
