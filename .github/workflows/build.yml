@@ -183,10 +183,11 @@ jobs:
 
       - name: Tests
         if: steps.sources.outputs.heavy == 'true'
-        run: |
-          ctest --test-dir build --output-on-failure --parallel 4 -E '^packaging-update$' \
-            --test-output-size-passed 65536 --output-junit "$PWD/build/tests.xml"
-          python3 scripts/check-instrumentation.py normal build/tests.xml
+        run: ctest --test-dir build --output-on-failure --parallel 4 -E '^packaging-update$' --test-output-size-passed 65536 --output-junit "$PWD/build/tests.xml"
+
+      - name: Check coverage of tests skipped under instrumentation
+        if: steps.sources.outputs.heavy == 'true'
+        run: python3 scripts/check-instrumentation.py normal build/tests.xml
 
       # Run the actual glyph shaders on CPU-only runners. Direct invocation
       # makes unavailable graphics (exit 77) fail here instead of silently skip.
