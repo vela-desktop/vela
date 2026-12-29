@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 MODULE = Path(__file__).resolve().parents[2] / "cmake/VelaDevelopment.cmake"
 
@@ -62,10 +63,34 @@ add_executable(vela-plain-test tests/main.cpp)
         debug = self.configure("-DCMAKE_BUILD_TYPE=Debug")
         self.assertEqual(debug, self.configure("-DCMAKE_BUILD_TYPE=Debug", "-DVELA_FAST_TESTS=ON"))
 
+    def commands(self):
+        return subprocess.check_output(["ninja", "-C", self.build, "-t", "commands"], text=True)
+
     def test_local_tools_respect_explicit_choices(self):
         self.configure("-DVELA_DEV_TOOLS=ON", "-DCMAKE_CXX_COMPILER_LAUNCHER=custom-launcher",
                        "-DCMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO=-fuse-ld=bfd")
-        commands = subprocess.check_output(["ninja", "-C", self.build, "-t", "commands"], text=True)
+        commands = self.commands()
         self.assertIn("custom-launcher", commands)
         self.assertIn("-fuse-ld=bfd", commands)
         self.assertNotIn("--threads=2", commands)
+
+    @unittest.skipUnless(shutil.which("gcc") and shutil.which("g++"), "GCC required")
+    @patch.dict("os.environ", CFLAGS="", CXXFLAGS="", LDFLAGS="")
+    def test_gcc_lto_overrides_cached_lld_probes(self):
+        # Simulate successful probes even on machines without LLD or ccache.
+        self.configure("-DCMAKE_C_COMPILER=gcc", "-DCMAKE_CXX_COMPILER=g++",
+                       "-DVELA_DEV_TOOLS=ON", "-DVELA_CCACHE=test-ccache",
+                       "-DVELA_C_LLD=ON", "-DVELA_CXX_LLD=ON")
+        for key, value in (("CMAKE_INTERPROCEDURAL_OPTIMIZATION", "ON"),
+                           ("CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO", "ON"),
+                           ("CMAKE_C_FLAGS", "-flto"),
+                           ("CMAKE_CXX_FLAGS_RELWITHDEBINFO", "-O2 -flto=auto")):
+            with self.subTest(key=key):
+                self.configure(f"-D{key}={value}")
+                commands = self.commands()
+                self.configure(f"-U{key}")
+                self.assertIn("-fuse-ld=lld", self.commands())
+                self.assertIn("test-ccache", commands)
+                self.assertIn("-flto", commands)
+                self.assertNotIn("-fuse-ld=lld", commands)
+                self.assertNotIn("--threads=2", commands)

@@ -16,6 +16,15 @@ function(vela_try_lld)
         if(suffix)
             string(PREPEND suffix "_")
         endif()
+        # LLD cannot read GCC's LTO objects. Recheck before using cached
+        # linker probes, since IPO can change on an existing build tree.
+        foreach(lang IN ITEMS C CXX)
+            if(CMAKE_${lang}_COMPILER_ID STREQUAL "GNU" AND
+               (CMAKE_INTERPROCEDURAL_OPTIMIZATION${suffix} OR
+                CMAKE_${lang}_FLAGS${suffix} MATCHES "(^|[ \t])-flto(=|[ \t]|$)"))
+                return()
+            endif()
+        endforeach()
         foreach(kind IN ITEMS C CXX EXE_LINKER MODULE_LINKER SHARED_LINKER)
             if(CMAKE_${kind}_FLAGS${suffix} MATCHES "-fuse-ld=|--ld-path=")
                 return()
