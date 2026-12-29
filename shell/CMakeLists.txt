@@ -125,6 +125,11 @@ qt_generate_wayland_protocol_client_sources(vela-toplevels ${protocol_visibility
     FILES ${PROJECT_SOURCE_DIR}/protocols/wlr-foreign-toplevel-management-unstable-v1.xml
           ${PROJECT_SOURCE_DIR}/protocols/vela-toplevel-identifier-v1.xml)
 
+vela_add_model(vela-window-icons windowicons Qt6::WaylandClient Qt6::Quick vela-kdeconfig)
+target_include_directories(vela-window-icons PUBLIC ${CMAKE_CURRENT_BINARY_DIR} ${PROJECT_SOURCE_DIR}/common/src)
+qt_generate_wayland_protocol_client_sources(vela-window-icons ${protocol_visibility}
+    FILES ${PROJECT_SOURCE_DIR}/protocols/vela-toplevel-icon-v1.xml)
+
 # The clipboard uses ext-data-control directly on Qt's Wayland connection.
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SHELL_WAYLAND_PROTOCOLS REQUIRED wayland-protocols>=1.37)
@@ -159,6 +164,7 @@ endforeach()
 target_include_directories(vela-clipboard PRIVATE ${SHELL_GENERATED_DIR})
 
 set(VELA_QML_FILES
+    qml/WindowIcon.qml
     qml/Taskbar.qml
     qml/TaskbarArea.qml
     qml/TaskbarButton.qml
@@ -228,6 +234,7 @@ qt_add_qml_module(vela-shell
 
 target_compile_options(vela-shell PRIVATE -Wall -Wextra)
 target_link_libraries(vela-shell PRIVATE
+    vela-window-icons
     ${vela_shell_models}
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
@@ -477,7 +484,8 @@ if(VELA_BUILD_TOOLS)
         SHELL_STYLE_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/qml/Styles.qml")
     target_compile_options(vela-taskbar-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-taskbar-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
-    target_link_libraries(vela-taskbar-test PRIVATE vela-shell-config vela-controls vela-controlsplugin Qt6::QuickTest)
+    target_link_libraries(vela-taskbar-test PRIVATE vela-shell-config vela-controls vela-controlsplugin
+        vela-window-icons Qt6::QuickTest)
     # Compile the production pieces unchanged, with private Styles and Menus
     # singletons in their module (directory imports cannot resolve singletons).
     set(taskbar_fakes ${PROJECT_SOURCE_DIR}/tests/taskbar/Styles.qml ${PROJECT_SOURCE_DIR}/tests/taskbar/Menus.qml)
@@ -490,7 +498,7 @@ if(VELA_BUILD_TOOLS)
         QML_FILES qml/Taskbar.qml qml/TaskbarArea.qml qml/TaskbarApps.qml qml/TaskbarButton.qml
         qml/TrayIcon.qml qml/TrayOverflow.qml
         qml/TaskbarTooltip.qml qml/NotificationCenter.qml qml/NotificationList.qml qml/SmallButton.qml qml/ShadowRoom.qml
-        qml/SnapAssist.qml ${taskbar_fakes})
+        qml/SnapAssist.qml qml/WindowIcon.qml ${taskbar_fakes})
     vela_add_qt_test(NAME shell-taskbar COMMAND vela-taskbar-test TIMEOUT 60)
     vela_add_qt_test(NAME shell-taskbar-no-effects COMMAND vela-taskbar-test TIMEOUT 60
         ENVIRONMENT "VELA_TEST_ANIMATION_EFFECTS=no")
@@ -541,7 +549,7 @@ if(VELA_BUILD_TOOLS)
         ${PROJECT_SOURCE_DIR}/common/src/breezeicons.h ${PROJECT_SOURCE_DIR}/common/src/iconprovider.h)
     target_include_directories(vela-icon-provider-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/src)
     target_compile_options(vela-icon-provider-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-icon-provider-test PRIVATE vela-kdeconfig Qt6::Quick Qt6::DBus Qt6::Test)
+    target_link_libraries(vela-icon-provider-test PRIVATE vela-window-icons vela-kdeconfig Qt6::Quick Qt6::DBus Qt6::Test)
     vela_add_qt_test(NAME shell-icon-provider COMMAND vela-icon-provider-test)
 
     qt_add_executable(vela-tool-path-test tests/velatool.cpp src/velatool.h)
@@ -695,4 +703,4 @@ vela_add_translations(vela-shell i18n
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
     vela-battery vela-shell-config vela-calculator vela-toplevels vela-clipboard
-    vela-notification-activation ${vela_shell_models})
+    vela-notification-activation vela-window-icons ${vela_shell_models})

@@ -16,7 +16,7 @@ Window {
 
     property var zones: [] // the spaces to fill, in order
     property int current: 0 // the one whose windows are being chosen
-    property var candidates: [] // [{id, title, icon}]
+    property var candidates: [] // [{id, title}]
     property int revision: 0
     property string origin: "" // the snapped window it started from
 
@@ -59,7 +59,7 @@ Window {
             root.origin = state.window
             root.current = 0
             root.candidates = state.candidates.map(id => ({
-                id: id, title: Capture.title(id), icon: Apps.iconForAppId(Capture.appId(id))
+                id: id, title: Capture.title(id)
             }))
             Capture.capture(state.candidates)
             root.visible = true
@@ -191,8 +191,8 @@ Window {
                                 y: 8
                                 width: parent.width - 20
                                 spacing: 8
-                                Icon {
-                                    name: card.modelData.icon
+                                WindowIcon {
+                                    identifier: card.modelData.id
                                 }
                                 Text {
                                     width: parent.width - 24

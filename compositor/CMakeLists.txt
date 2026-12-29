@@ -18,7 +18,7 @@ pkg_check_modules(GBM REQUIRED IMPORTED_TARGET gbm)
 pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
 # The compositor's text (window titles): KDE's fonts through fontconfig.
 pkg_check_modules(FONTS REQUIRED IMPORTED_TARGET freetype2 harfbuzz fontconfig)
-# App icons in the title bar (SVG): optional, without it no icons.
+# Optional for theme artwork. Client-supplied pixels work without it.
 pkg_check_modules(RSVG IMPORTED_TARGET librsvg-2.0 cairo)
 # The X11 window manager connection (xwayland.c), when wlroots has Xwayland.
 pkg_check_modules(XCB IMPORTED_TARGET xcb)
@@ -70,6 +70,7 @@ vela_own_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/ext-background-effect/ext-bac
 vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-surface-discovery-v1.xml vela-surface-discovery-v1)
 vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-output-preview-v1.xml vela-output-preview-v1)
 vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-toplevel-identifier-v1.xml vela-toplevel-identifier-v1)
+vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-toplevel-icon-v1.xml vela-toplevel-icon-v1)
 vela_own_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/ext-image-capture-source/ext-image-capture-source-v1.xml
     ext-image-capture-source-v1)
 vela_own_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml
@@ -160,6 +161,7 @@ add_library(vela-pure STATIC
     src/touch_policy.c
     src/touch_sequence.c
     src/util.c
+    src/x11_icon.c
     src/x11_space.c)
 target_include_directories(vela-pure PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(vela-pure PUBLIC _GNU_SOURCE)
@@ -224,6 +226,7 @@ add_library(vela-compositor-objects OBJECT
     src/touch_feedback.c
     src/updates.c
     src/view.c
+    src/window_icon.c
     src/workspace.c
     src/x11_root.c
     src/xwayland.c
@@ -296,7 +299,7 @@ if(RSVG_FOUND)
     target_link_libraries(vela-compositor-objects PUBLIC PkgConfig::RSVG)
     target_compile_definitions(vela-compositor-objects PRIVATE VELA_HAVE_RSVG=1)
 else()
-    message(STATUS "librsvg not found: the title bar will have no icons")
+    message(STATUS "librsvg not found: title bar icons limited to client-supplied pixels")
 endif()
 
 add_executable(vela-compositor)
@@ -400,6 +403,21 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-icon-cache-test PRIVATE -Wall -Wextra -Werror)
     set_target_properties(vela-icon-cache-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
     add_test(NAME compositor.icon-cache COMMAND vela-icon-cache-test)
+
+    add_executable(vela-x11-icon-test tests/x11_icon_test.c)
+    target_link_libraries(vela-x11-icon-test PRIVATE vela-pure)
+    target_compile_options(vela-x11-icon-test PRIVATE -Wall -Wextra -Werror)
+    set_target_properties(vela-x11-icon-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    add_test(NAME compositor.x11-icon COMMAND vela-x11-icon-test)
+
+    add_executable(vela-window-icon-test tests/window_icon_test.c ${VELA_PROTOCOL_HEADERS})
+    target_include_directories(vela-window-icon-test PRIVATE ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-window-icon-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-window-icon-test PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    target_link_libraries(vela-window-icon-test PRIVATE vela-server-protocols vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM)
+    set_target_properties(vela-window-icon-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    add_test(NAME compositor.window-icon COMMAND vela-window-icon-test)
 
     # The same budget through the icon loader, on an icon theme the test
     # writes: icons.c itself, with librsvg when the compositor has it.

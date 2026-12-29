@@ -23,6 +23,8 @@
 // magnify): one-pixel lines and a checkerboard, to judge the filter.
 // --decorated: asks for Vela's title bar (xdg-decoration), like Qt and KDE
 // apps.
+// --window-icon: magenta before mapping, cyan on left click, cleared on right click.
+// --window-icon-name NAME: start with this theme name alone instead of magenta.
 // --shadow-margins: like a client-side decoration, extend the surface by
 // 8 units around the window geometry only while floating.
 // --title TITLE: the window's title instead of "vela-pattern" (title text
@@ -123,6 +125,11 @@
 #include "viewporter-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
+#ifdef HAVE_XDG_TOPLEVEL_ICON
+#include "xdg-toplevel-icon-v1-client-protocol.h"
+static struct xdg_toplevel_icon_manager_v1 *iconManager;
+static int windowIcon;
+#endif
 
 static struct wl_compositor* compositor;
 static struct wl_shm* shm;
@@ -222,12 +229,13 @@ static struct wl_surface* pointerSurface; // the one the pointer entered
 static int cursorMode; // --cursor: 1 its own surface, 2 hidden
 static struct wl_surface *cursorSurface;
 
-// A 16x16 surface of one color (ARGB), committed.
-static void drawSquare(struct wl_surface *target, uint32_t color)
+// A 16x16 buffer of one color (ARGB).
+enum { SQUARE_SIDE = 16 };
+
+static struct wl_buffer *squareBuffer(uint32_t color)
 {
-    enum { SIDE = 16 };
-    const size_t size = (size_t)SIDE * SIDE * 4;
-    const int fd = memfd_create("vela-pattern-cursor", MFD_CLOEXEC);
+    const size_t size = (size_t)SQUARE_SIDE * SQUARE_SIDE * 4;
+    const int fd = memfd_create("vela-pattern-square", MFD_CLOEXEC);
     if (fd < 0 || ftruncate(fd, (off_t)size) < 0) {
         perror("vela-pattern: memfd");
         exit(1);
@@ -237,18 +245,48 @@ static void drawSquare(struct wl_surface *target, uint32_t color)
         perror("vela-pattern: mmap");
         exit(1);
     }
-    for (int i = 0; i < SIDE * SIDE; ++i) {
+    for (int i = 0; i < SQUARE_SIDE * SQUARE_SIDE; ++i) {
         pixels[i] = color;
     }
     munmap(pixels, size);
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
-    struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, SIDE, SIDE, SIDE * 4, WL_SHM_FORMAT_ARGB8888);
+    struct wl_buffer *buffer =
+        wl_shm_pool_create_buffer(pool, 0, SQUARE_SIDE, SQUARE_SIDE, SQUARE_SIDE * 4, WL_SHM_FORMAT_ARGB8888);
     wl_shm_pool_destroy(pool);
     close(fd);
-    wl_surface_attach(target, buffer, 0, 0);
-    wl_surface_damage_buffer(target, 0, 0, SIDE, SIDE);
+    return buffer;
+}
+
+static void drawSquare(struct wl_surface *target, uint32_t color)
+{
+    wl_surface_attach(target, squareBuffer(color), 0, 0);
+    wl_surface_damage_buffer(target, 0, 0, SQUARE_SIDE, SQUARE_SIDE);
     wl_surface_commit(target);
 }
+
+#ifdef HAVE_XDG_TOPLEVEL_ICON
+static void setWindowIcon(uint32_t color, const char *name)
+{
+    if (!color && !name) {
+        xdg_toplevel_icon_manager_v1_set_icon(iconManager, toplevel, NULL);
+        return;
+    }
+    struct xdg_toplevel_icon_v1 *icon = xdg_toplevel_icon_manager_v1_create_icon(iconManager);
+    struct wl_buffer *buffer = NULL;
+    if (name) {
+        xdg_toplevel_icon_v1_set_name(icon, name);
+    } else {
+        buffer = squareBuffer(color);
+        xdg_toplevel_icon_v1_add_buffer(icon, buffer, 1);
+    }
+    xdg_toplevel_icon_manager_v1_set_icon(iconManager, toplevel, icon);
+    // Both may go away before the surface commit that applies the new icon.
+    xdg_toplevel_icon_v1_destroy(icon);
+    if (buffer) {
+        wl_buffer_destroy(buffer);
+    }
+}
+#endif
 
 static void drawCursor(void)
 {
@@ -469,6 +507,12 @@ static const struct wl_data_device_listener dataDeviceListener = {
 static void onPointerButton(void* data, struct wl_pointer* pointer, uint32_t serial, uint32_t time, uint32_t button,
     uint32_t state)
 {
+#ifdef HAVE_XDG_TOPLEVEL_ICON
+    if (iconManager && state == WL_POINTER_BUTTON_STATE_PRESSED && (button == BTN_LEFT || button == BTN_RIGHT)) {
+        setWindowIcon(button == BTN_LEFT ? 0xff00ffffu : 0, NULL);
+        wl_surface_commit(surface);
+    }
+#endif
     if (button == 0x110 && state == WL_POINTER_BUTTON_STATE_PRESSED) { // BTN_LEFT
         startDrag(pointerSurface, serial);
     }
@@ -711,6 +755,10 @@ static void onGlobal(void* data, struct wl_registry* registry, uint32_t name, co
         decorationManager = wl_registry_bind(registry, name, &zxdg_decoration_manager_v1_interface, 1);
     } else if (!strcmp(interface, wl_shm_interface.name)) {
         shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
+#ifdef HAVE_XDG_TOPLEVEL_ICON
+    } else if (windowIcon && !strcmp(interface, xdg_toplevel_icon_manager_v1_interface.name)) {
+        iconManager = wl_registry_bind(registry, name, &xdg_toplevel_icon_manager_v1_interface, 1);
+#endif
     } else if (!strcmp(interface, xdg_wm_base_interface.name)) {
         // The tiled states needed to hide client shadows arrived in version 2.
         uint32_t required = shadowMargins ? 2 : 1;
@@ -1109,6 +1157,9 @@ int main(int argc, char** argv)
     const char *title = "vela-pattern";
     int decorated = 0;
     int cycleAppIds = 0;
+#ifdef HAVE_XDG_TOPLEVEL_ICON
+    const char *windowIconName = NULL;
+#endif
     for (; arg < argc && !strncmp(argv[arg], "--", 2); ++arg) {
         if (!strcmp(argv[arg], "--scale1")) {
             legacy = 1;
@@ -1116,6 +1167,13 @@ int main(int argc, char** argv)
             benchmark = 1;
         } else if (!strcmp(argv[arg], "--decorated")) {
             decorated = 1;
+#ifdef HAVE_XDG_TOPLEVEL_ICON
+        } else if (!strcmp(argv[arg], "--window-icon")) {
+            windowIcon = logPointer = 1;
+        } else if (!strcmp(argv[arg], "--window-icon-name") && arg + 1 < argc) {
+            windowIcon = logPointer = 1;
+            windowIconName = argv[++arg];
+#endif
         } else if (!strcmp(argv[arg], "--shadow-margins")) {
             shadowMargins = 1;
         } else if (!strcmp(argv[arg], "--glass")) {
@@ -1258,6 +1316,13 @@ int main(int argc, char** argv)
     xdg_toplevel_add_listener(toplevel, &toplevelListener, NULL);
     xdg_toplevel_set_title(toplevel, title);
     xdg_toplevel_set_app_id(toplevel, appId);
+#ifdef HAVE_XDG_TOPLEVEL_ICON
+    if (iconManager) {
+        setWindowIcon(0xffff00ffu, windowIconName);
+    } else if (windowIcon) {
+        fprintf(stderr, "vela-pattern: no xdg-toplevel-icon-v1\n");
+    }
+#endif
     if (fixedSize) {
         xdg_toplevel_set_min_size(toplevel, logicalWidth, logicalHeight);
         xdg_toplevel_set_max_size(toplevel, logicalWidth, logicalHeight);
