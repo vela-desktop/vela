@@ -18,6 +18,16 @@
 
 struct vela_server;
 struct vela_tree;
+struct vela_image;
+struct vela_buffer_node;
+struct vela_text;
+
+// Also used for the compositor's shell recovery panel. The font belongs to the
+// server (NULL if unavailable). The node takes the pixels even on upload failure
+// (NULL). Destroy it with vela_node_destroy.
+struct vela_text *vela_decoration_text(struct vela_server *server);
+struct vela_buffer_node *vela_decoration_image_create(struct vela_server *server, struct vela_tree *parent,
+    struct vela_image *pixels, double logical_width, double logical_height);
 
 #define VELA_DECORATION_HEIGHT 32 // logical
 #define VELA_DECORATION_BUTTON_WIDTH 46

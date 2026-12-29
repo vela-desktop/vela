@@ -10,6 +10,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- If the taskbar and desktop repeatedly crash, Vela keeps the session open
+  and retries with longer pauses. A recovery panel lets you retry sooner,
+  open a terminal or sign out. You can minimize it to keep working and
+  press Super to retry.
+
 - File Explorer no longer crashes when you type a name with no matching
   first letter before selecting a file.
 
