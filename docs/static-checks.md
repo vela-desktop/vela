@@ -44,7 +44,9 @@ can also match strings and comments and miss names assembled at runtime.
 On main (0.3.0), run `python3 scripts/check-suppressions.py --list` to generate
 the inventory with current locations, exact matches and review evidence.
 The [scanner](../scripts/check-suppressions.py) reads tracked sources, CMake
-files, scripts, workflow options and Valgrind stacks. It separates lint
+files, scripts, workflow options and Valgrind stacks. It checks scripts
+with a shebang regardless of the filename extension and decodes static
+Python string and byte literals before checking flags. It separates lint
 exceptions such as `NOSONAR` from coverage gaps and memory diagnostics.
 Ordinary warning flags and `Q_UNUSED` do not suppress analyzer findings.
 
@@ -58,9 +60,10 @@ and evidence before merging. The check verifies the metadata. The reviewer
 must establish that the explanation still holds.
 
 Each key includes the path, check and a digest of the matched text. A
-file-wide Cppcheck directive or a ShellCheck directive before the first
-command covers the entire file. For a ShellCheck directive on a function,
-Bash parses the definition without executing it. If the end is unclear,
+file-wide Cppcheck or Clazy directive or a ShellCheck directive before the
+first command covers the entire file. For local ShellCheck directives,
+Bash parses the complete command, including functions, groups and
+subshells, without executing it. If the end is unclear,
 the key covers the rest of the file. Other keys track the target line or
 block independently of its line number. A duplicate, a changed match or
 an obsolete entry fails the lane. The scanner otherwise uses lexical

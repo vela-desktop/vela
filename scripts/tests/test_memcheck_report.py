@@ -99,8 +99,23 @@ class MemcheckReport(unittest.TestCase):
             with self.subTest(summary=summary), self.assertRaisesRegex(ValueError, "missing Memcheck"):
                 m.parse_log(log)
             self.assertEqual(m.parse_log(log + CHILD)[2], {"12": 0, "23": 1})
+
+    def test_child_diagnostic_before_exit_requires_its_own_summary(self):
+        warning = "==23== Warning: invalid file descriptor -1 in syscall close()\n"
         # A child which execs can emit warnings before leaving Valgrind.
-        self.assertEqual(m.parse_log(CLEAN + "==23== Warning: close(-1)\n")[2], {"12": 0})
+        self.assertEqual(m.parse_log(CLEAN + warning)[2], {"12": 0})
+        for diagnostic in ("Invalid read of size 4\n==23==    at 0x401234: trigger (canary.c:10)",
+                           "Syscall param waitid(infop) points to unaddressable byte(s)",
+                           "Conditional jump or move depends on uninitialised value(s)",
+                           "ERROR SUMMARY: 1 errors from"):
+            log = CLEAN + f"==23== {diagnostic}\n"
+            with self.subTest(diagnostic=diagnostic), self.assertRaisesRegex(ValueError, "missing Memcheck .*PID 23"):
+                m.parse_log(log)
+        # A warning does not excuse a later error in the same process.
+        log = CLEAN + warning + "==23== Invalid write of size 1\n"
+        with self.assertRaisesRegex(ValueError, "missing Memcheck .*PID 23"):
+            m.parse_log(log + CHILD.replace("==23==", "==24=="))
+        self.assertEqual(m.parse_log(log + CHILD)[2], {"12": 0, "23": 1})
 
     def test_child_error_fails_standard_gate_even_if_parent_is_clean(self):
         self.write({"fork": CLEAN + CHILD})

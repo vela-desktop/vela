@@ -59,7 +59,7 @@
     "reason": "Each flag and source path in the build lists must become a separate argument.",
     "evidence": "scripts/ci/static/shellcheck.sh",
     "sites": [
-      ".github/workflows/benchmark-lifecycle.yml shellcheck disable=SC2046 6eaf1e326892b4ba",
+      ".github/workflows/benchmark-lifecycle.yml shellcheck disable=SC2046 0c893b687cd98a92",
       "fuzz/build.sh shellcheck disable=SC2086 be206b8e9ede1fe1",
       "fuzz/build.sh shellcheck disable=SC2086 ddd4b9ddd6e0d944",
       "fuzz/build.sh shellcheck disable=SC2086 7ef48b46c7c45a63",
@@ -77,8 +77,8 @@
     "evidence": "packaging/tests/test_update.py",
     "sites": [
       "packaging/vela-update shellcheck disable=SC2010 e6fbb64ad69ef140",
-      "packaging/vela-update shellcheck disable=SC2010 8a2fc20fcbbffb47",
-      "packaging/vela-update shellcheck disable=SC2086 fa57860589eba660"
+      "packaging/vela-update shellcheck disable=SC2010 e7eb81ff9d99dcb9",
+      "packaging/vela-update shellcheck disable=SC2086 3b21e6df3c535f83"
     ]
   },
   {
@@ -87,7 +87,7 @@
     "reason": "The updater expands its package pattern before selecting the archive.",
     "evidence": "packaging/tests/test_beta_update.py",
     "sites": [
-      "packaging/vela-update-beta shellcheck disable=SC2086 41c7113586b10b65"
+      "packaging/vela-update-beta shellcheck disable=SC2086 79c8c42db2336591"
     ]
   },
   {
@@ -100,7 +100,7 @@
       "session/vela-session-env shellcheck disable=SC2046,SC2086 1a02de396f6e3083",
       "session/vela-session-env shellcheck disable=SC2086 8c0ebcb77dc4e2e0",
       "session/vela-session-env shellcheck disable=SC2086 7ccca1639e804c68",
-      "session/vela-session-env shellcheck disable=SC2086 336fbee170c17748",
+      "session/vela-session-env shellcheck disable=SC2086 99fe8f190681a002",
       "session/vela-session-env shellcheck disable=SC2086 4daf2707d82d3d4d",
       "session/vela-session-env shellcheck disable=SC2046 697e8aa3425d5341",
       "session/vela-session-env shellcheck disable=SC2046 cf5a17009e560d39",

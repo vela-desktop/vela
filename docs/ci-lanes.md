@@ -345,8 +345,9 @@ The standard run checks both the test result and CTest's defect count.
 It saves JUnit output and a per-test TSV under `BUILD/Testing/memcheck-LANE.*`.
 The [reporter](../scripts/memcheck-report.py) reconciles Valgrind's `-s`
 records with the final summary for each process, including default library
-rules. A forked child can lack the startup banner. Once its heap or leak
-summary appears, the reporter requires its final error summary too.
+rules. A forked child can lack the startup banner and emit only warnings
+before exec. Any other diagnostic from that child requires a final error
+summary for its PID, even if the log stops before the heap summary.
 Missing reports, unsuppressed errors even in children, and uses of
 Vela rules outside the [named tests](../scripts/memcheck-allowlist.json)
 fail the run. The two definite-loss rules allow at most one record per

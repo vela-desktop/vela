@@ -25,16 +25,21 @@ def parse_log(log):
     # -s repeats ERROR SUMMARY. Compare the last value for each process
     # with all records, including Valgrind's own default suppressions.
     parents = set(re.findall(r"==(\d+)== Memcheck, a memory error detector", log))
-    # Forked children have no banner. Once they start reporting at exit
-    # they must finish, even if the log ends before used_suppression.
-    exiting = set(re.findall(r"==(\d+)== (?:HEAP|LEAK) SUMMARY:", log))
+    # Forked children have no banner. A child can emit warnings before
+    # exec without a summary. Any other diagnostic can be part of a
+    # truncated error report, even before the heap summary starts.
+    reporting = {pid for pid, message in re.findall(r"==(\d+)==[ \t]*(\S.*)", log)
+                 if not message.startswith("Warning:")}
     errors, reported = {}, {}
     for pid, found, suppressed in re.findall(
             r"==(\d+)== ERROR SUMMARY: ([\d,]+) errors from [\d,]+ contexts \(suppressed: ([\d,]+) from [\d,]+\)", log):
         errors[pid] = int(found.replace(",", ""))
         reported[pid] = int(suppressed.replace(",", ""))
-    if not parents or not (parents | exiting) <= errors.keys():
-        raise ValueError("missing Memcheck log or final summary")
+    if not parents:
+        raise ValueError("missing Memcheck log")
+    missing = (parents | reporting) - errors.keys()
+    if missing:
+        raise ValueError(f"missing Memcheck summary for {', '.join('PID ' + pid for pid in sorted(missing))}")
     actual = Counter()
     counts = Counter()
     for line in log.splitlines():

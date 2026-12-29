@@ -8,6 +8,7 @@ A site key includes the directive and its target, never its line number. Keep
 multiplicity: adding another copy of a reviewed exception still needs review.
 """
 import argparse
+import ast
 from collections import defaultdict
 from datetime import date
 import hashlib
@@ -39,8 +40,8 @@ INLINE = re.compile(
 QML = re.compile(r"(?<=//)\s*(?:motion:|scroll:(?=\s*\S))")
 PYTHON = re.compile(SONAR + r"|(?i:\bnoqa\b(?:\s*:\s*[A-Z0-9, ]+)?)")
 SHELL = re.compile(SONAR + r"|^#\s*shellcheck\s+(?:\S+\s+)*disable=\S+")
-SHELL_FUNCTION = re.compile(r"^(?:function\s+[\w.:-]+|[\w.:-]+\s*\(\s*\))")
-SHELL_CONTROL = re.compile(r"(?:^|[|;&]\s*)(if|for|while|until|case|fi|done|esac)(?=\s|;|$)")
+# Match the interpreters checked by scripts/ci/static/shellcheck.sh.
+SHELL_SHEBANG = re.compile(r"^#![ \t]*/(?:\S*/)?(?:env[ \t]+(?:-S[ \t]+)?)?(?:bash|dash|sh)(?:[ \t]|$)")
 INSTRUMENTATION = re.compile(
     r"#\s*define\s+VELA_(?:TEST_ASAN|UNDER_VALGRIND)\b.*"
     r"|#\s*(?:if\w*|elif)\b.*?\b(?:VELA_TEST_ASAN|VELA_UNDER_VALGRIND|__clang_analyzer__|__CPPCHECK__"
@@ -106,27 +107,20 @@ def python_tokens(text):
             statement = []
 
 
-def shell_function_end(lines, first):
+def shell_command_end(lines, first):
     # Bash can distinguish closing braces from quotes, groups and here-docs.
     # Parse without executing (-n), stop after one command (-t) and echo the
     # lines read (-v). Keep the rest of the file if the boundary is unclear.
-    source = "\n".join(lines[first:]) + "\n"
+    command = lines[first:]
+    # A case arm's terminator is only valid inside the enclosing case.
+    # Omit it for parsing, but retain the original line in the key.
+    command[0] = command[0].removesuffix(";;")
+    source = "\n".join(command) + "\n"
     result = subprocess.run(["bash", "-ntv"], input=source, text=True, capture_output=True,
                             env={"PATH": os.environ.get("PATH", os.defpath)})
     if result.returncode or not result.stderr.endswith("\n") or not source.startswith(result.stderr):
         return len(lines) - 1
     return first + result.stderr.count("\n") - 1
-
-
-def shell_end(lines, first):
-    """Follow continued commands, pipelines and shell control structures."""
-    depth = 0
-    for i in range(first, len(lines)):
-        for word in SHELL_CONTROL.findall(lines[i]):
-            depth += -1 if word in ("fi", "done", "esac") else 1
-        if depth <= 0 and not lines[i].endswith(("\\", "|", "&&")):
-            return i
-    return len(lines) - 1
 
 
 def shellcheck_target(text, lines, directive, script):
@@ -137,33 +131,39 @@ def shellcheck_target(text, lines, directive, script):
     first = directive + 1
     while first < len(lines) and (not lines[first] or lines[first].startswith("#")):
         first += 1
-    if first < len(lines) and SHELL_FUNCTION.match(lines[first]):
-        raw = text.splitlines()
-        return "\n".join(raw[directive:shell_function_end(raw, first) + 1])
-    return "\n".join(lines[directive:shell_end(lines, first) + 1])
+    raw = text.splitlines()
+    if first == len(lines):
+        return "\n".join(raw[directive:])
+    last = shell_command_end(raw, first)
+    # Keep significant whitespace in multiline commands, including here-docs.
+    return "\n".join((raw if last > first else lines)[directive:last + 1])
 
 
 def scan(path, text):
     lines = [line.strip() for line in text.splitlines()]
     suffix = Path(path).suffix
+    if text.startswith("#!"):
+        if SHELL_SHEBANG.match(lines[0]):
+            suffix = ".sh"
+        elif "python" in lines[0].lower():
+            suffix = ".py"
     if suffix == ".supp":
         yield from valgrind(path, lines)
         return
-    if suffix == ".py" or (text.startswith("#!") and "python" in lines[0].lower()):
+    if suffix == ".py":
         # Distinguish comments from fixture text, but include command arguments.
-        if PYTHON.search(text) or OPTIONS.search(text):
-            for token, first, stop in python_tokens(text):
-                n = token.start[0]
-                if token.type == tokenize.COMMENT:
-                    for m in PYTHON.finditer(token.string):
-                        yield Site(path, n, m[0].strip(), "\n".join(lines[first:stop]))
-                elif token.type == tokenize.STRING:
-                    value = token.string[1:-1]
-                    if value.startswith("-") and (m := OPTIONS.fullmatch(value)):
-                        yield Site(path, n, m[0], "\n".join(lines[first:stop]))
-                    for option in value.split(":"):
-                        if SANITIZER_OPTIONS.fullmatch(option):
-                            yield Site(path, n, option, "\n".join(lines[first:stop]))
+        for token, first, stop in python_tokens(text):
+            n = token.start[0]
+            if token.type == tokenize.COMMENT:
+                for m in PYTHON.finditer(token.string):
+                    yield Site(path, n, m[0].strip(), "\n".join(lines[first:stop]))
+            elif token.type == tokenize.STRING:
+                value = os.fsdecode(ast.literal_eval(token.string))
+                if value.startswith("-") and (m := OPTIONS.fullmatch(value)):
+                    yield Site(path, n, m[0], "\n".join(lines[first:stop]))
+                for option in value.split(":"):
+                    if SANITIZER_OPTIONS.fullmatch(option):
+                        yield Site(path, n, option, "\n".join(lines[first:stop]))
         return
     source = suffix in SOURCE
     if Path(path).name in CONFIG:
@@ -190,7 +190,7 @@ def scan(path, text):
             check = marker[0].strip()
             if marker.re is SHELL:
                 check = check.removeprefix("#").strip()
-            if check.startswith("cppcheck-suppress-file"):
+            if check.startswith(("cppcheck-suppress-file", "clazy:skip", "clazy:excludeall=")):
                 yield Site(path, i + 1, check, text)
                 continue
             if check.startswith("shellcheck"):
@@ -214,7 +214,8 @@ def scan(path, text):
                     depth += code.count(")") - code.count("(")
                     if depth <= 0:
                         break
-            elif check.startswith("NOLINTNEXTLINE") or check in ("motion:", "scroll:"):
+            elif (check.startswith("NOLINTNEXTLINE") or check in ("motion:", "scroll:")
+                  or (check.startswith("clazy:exclude=") and line.startswith("//"))):
                 last += 1
             elif check.startswith("NOLINT") and line.startswith("}"):
                 # Leak diagnostics can point at the closing brace. Include the
@@ -245,7 +246,7 @@ def scan(path, text):
                     last += 1
             elif check.lstrip("-") in ("checks", "exclude-header-filter"):
                 # The value may be a separate argument on a continued line.
-                last = shell_end(lines, i)
+                last = shell_command_end(text.splitlines(), i)
             elif suffix == ".cmake" or path.endswith("CMakeLists.txt"):
                 # Include the target even when the option lives on its own line.
                 while first > 0 and not re.match(r"\w+\s*\(", lines[first]):
@@ -292,9 +293,13 @@ def main():
 
     def sites():
         for path in files:
-            if (Path(path).suffix in SOURCE | SCRIPTS | {".py", ".supp", ".in", ""}
-                    or Path(path).name in CONFIG | {"CMakeLists.txt"}):
-                yield from scan(path, (ROOT / path).read_text(encoding="utf-8"))
+            file = ROOT / path
+            if (file.suffix not in SOURCE | SCRIPTS | {".py", ".supp"}
+                    and file.name not in CONFIG | {"CMakeLists.txt"}):
+                with file.open("rb") as stream:
+                    if stream.read(2) != b"#!":
+                        continue
+            yield from scan(path, file.read_text(encoding="utf-8"))
 
     reviews = json.loads((ROOT / REGISTER).read_text(encoding="utf-8"))
     report, errors = inventory(sites(), reviews, set(files))

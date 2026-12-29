@@ -1,11 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import contextlib
 import importlib.util
+import io
 from pathlib import Path
 import runpy
+import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location("suppressions", Path(__file__).parents[1] / "check-suppressions.py")
 m = importlib.util.module_from_spec(spec)
@@ -72,6 +75,33 @@ class Inventory(unittest.TestCase):
         self.assertEqual(list(m.scan("a.yml", "group: static-checks-ci")), [])
         self.assertEqual(list(m.scan("a.cmake", "add_compile_options(-Wno-unused-parameter -Wno-error)")), [])
 
+    def test_static_python_arguments_are_matched_by_value(self):
+        for literal in ('"--suppress=memleak"', 'r"--suppress=memleak"', '"""--suppress=memleak"""',
+                        r'"\x2d\x2dsuppress=memleak"', 'b"--suppress=memleak"'):
+            with self.subTest(literal=literal):
+                source = f'run(["cppcheck", {literal}, "one.cpp"])'
+                site, = m.scan("a.py", source)
+                self.assertEqual(site.check, "--suppress" + "=memleak")
+                self.assertEqual(site.match, source)
+        site, = m.scan("a.py", 'env["ASAN_OPTIONS"] = r"halt_on_error=1:detect_leaks=0"')
+        self.assertEqual(site.check, "detect_leaks" + "=0")
+
+    def test_tracked_shebang_scripts_are_checked_regardless_of_extension(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / m.REGISTER).parent.mkdir()
+            (root / m.REGISTER).write_text("[]")
+            (root / "image.bin").write_bytes(b"\xff\x00")
+            for name in ("helper.sh", "helper.bash", "helper.other", "helper.cpp", "helper.py"):
+                with self.subTest(name=name):
+                    (root / name).write_text("#!/usr/bin/env bash\n# shellcheck disable=SC2086\necho $args\n")
+                    paths = name.encode() + b"\0image.bin\0"
+                    with (patch.object(m, "ROOT", root), patch("sys.argv", ["check-suppressions.py"]),
+                          patch.object(m.subprocess, "check_output", return_value=paths),
+                          contextlib.redirect_stderr(io.StringIO()) as errors):
+                        self.assertEqual(m.main(), 1)
+                        self.assertIn(f"{name}:2: unreviewed suppression", errors.getvalue())
+
     def test_qml_markers_cover_only_their_own_line_and_the_next(self):
         for marker in ("// motion:", "//motion:custom", "// scroll:custom", "//scroll: mouse"):
             for prefix in ("", "value: 1 "):
@@ -116,6 +146,9 @@ class Inventory(unittest.TestCase):
         for path, source, before, after in [
             ("a.sh", 'set -e\n# shellcheck disable=SC2086\nf() {\necho "$args"\n}', '"$args"', "$args"),
             ("a.c", "// cppcheck-suppress-file nullPointer\nint x;\nvoid f() { g(); }", "g()", "h()"),
+            ("a.h", "// clazy:skip\nint x;\nint y;", "int y", "int z"),
+            ("a.h", "// clazy:excludeall=qproperty-without-notify\nint x;\nint y;", "int y", "int z"),
+            ("a.h", "// clazy:exclude=qproperty-without-notify\nint x;\nint y;", "int x", "int z"),
             ("a.yml", "# shellcheck disable=SC2046\ngcc main.c \\\n$(pkg-config --libs libevdev)", "libevdev", "libevdev) $(other"),
             ("a.sh", 'set -e\n# shellcheck disable=SC2086\nif f $args; then\ng "$args"\nfi', '"$args"', "$args"),
             ("a.sh", 'set -e\n# shellcheck disable=SC2086\nls $glob |\nwhile read -r f; do\ncat "$f"\ndone', '"$f"', "$f"),
@@ -152,6 +185,20 @@ class Inventory(unittest.TestCase):
                 self.assertIn("unreviewed", errors[0])
                 self.assertIn("stale", errors[1])
 
+    def test_shellcheck_command_scope_includes_groups_and_subshells(self):
+        prefix = "#!/bin/bash\nset -e\n# shellcheck disable=SC2086\n"
+        for start, end in (("{", "}"), ("(", ")"), ("echo input | {", "}"), ("! (", ")")):
+            with self.subTest(start=start):
+                source = prefix + start + '\n  echo "$args"\n' + end + "\necho outside"
+                site, = m.scan("a.sh", source)
+                changed = m.scan("a.sh", source.replace('"$args"', "$args"))
+                _, errors = m.inventory(changed, [review(site)], {"test.cpp"})
+                self.assertEqual(len(errors), 2)
+                self.assertIn("unreviewed", errors[0])
+                self.assertIn("stale", errors[1])
+                outside, = m.scan("a.sh", source.replace("outside", "other"))
+                self.assertEqual(site.key, outside.key)
+
     def test_shellcheck_function_scope_ends_after_the_complete_definition(self):
         prefix = "#!/bin/bash\nset -e\n# shellcheck disable=SC2086\n"
         for header in ("f() {", "f()\n{", "function f {", "function f() {"):
@@ -170,6 +217,13 @@ class Inventory(unittest.TestCase):
         site, = m.scan("a.sh", source)
         self.assertTrue(site.match.endswith("first\nEOF"))
 
+    def test_shellcheck_preserves_whitespace_inside_a_here_document(self):
+        source = "set -e\n# shellcheck disable=SC2086\ncat <<EOF\nfirst\nEOF\necho outside"
+        site, = m.scan("a.sh", source)
+        changed, = m.scan("a.sh", source.replace("first", "  first"))
+        self.assertNotEqual(site.key, changed.key)
+        self.assertTrue(site.match.endswith("first\nEOF"))
+
     def test_incomplete_shell_function_keeps_the_rest_of_the_file_in_scope(self):
         source = 'set -e\n# shellcheck disable=SC2086\nf() {\n  echo "}"\n  echo $args'
         site, = m.scan("a.sh", source)
@@ -179,8 +233,10 @@ class Inventory(unittest.TestCase):
         for path, directive, source, broad in [
             ("a.c", "// cppcheck-suppress-file[nullPointer]", "int x;\nvoid g() {}", True),
             ("a.c", "// cppcheck-suppress nullPointer", "int x;\nvoid g() {}", False),
+            ("a.h", "int x; // clazy:exclude=qproperty-without-notify", "int g;", False),
             ("a.sh", "#!/bin/sh\n# shellcheck disable=SC2086", "echo $x\ng", True),
             ("a.sh", "#!/bin/sh\nset -e\n# shellcheck disable=SC2086", "echo $x\ng", False),
+            ("a.sh", "case $x in\na)\n# shellcheck disable=SC2086", "echo $x ;;\nesac\ng", False),
         ]:
             with self.subTest(directive=directive):
                 site, = m.scan(path, directive + "\n" + source)
