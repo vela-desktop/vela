@@ -190,7 +190,10 @@ own directory, use `cmake --preset dev-clang` and
 
 Both presets use available local tools independently. CMake probes LLD
 with two threads per link and respects explicit linker and compiler launcher
-choices. Set `-DVELA_DEV_TOOLS=OFF` at configure time to disable detection.
+choices. When GCC uses link-time optimization, the presets keep the
+toolchain linker because LLD cannot read GCC's LTO objects. This applies to
+the whole build tree if any configuration enables GCC LTO. Set
+`-DVELA_DEV_TOOLS=OFF` at configure time to disable detection.
 The optional GoogleTest PCH is most useful without a compiler cache.
 Keep it off for include diagnostics and analysis. Packages and automated
 performance comparisons use the normal configuration.
@@ -225,8 +228,15 @@ compilations or diagnose a Qt generator change.
 The theme token list and language picker are generated at build time.
 An edit to an existing catalog or theme value leaves the corresponding
 header untouched when its contents would be identical. Adding or removing
-a catalog still reconfigures CMake. After changing Controls, rebuild all
-its consumers before running them.
+a catalog still reconfigures CMake. With Unix Makefiles, a separate
+timestamp records the last successful run so a value-only edit does not
+repeat the check on subsequent builds. After changing Controls, rebuild
+all its consumers before running them.
+
+The compositor lists shader includes in `cmake/VelaShaders.cmake` because
+`glslc` writes unescaped spaces in dependency files. When changing a shader's
+includes, update those dependencies and run
+`python3 -m unittest discover -s scripts/tests -p test_shader_build.py`.
 
 To check the scope of a change, compare `ninja -C build -d explain` before
 and after it and repeat without edits. On a full Linux build with Qt 6.12,

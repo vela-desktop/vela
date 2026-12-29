@@ -84,17 +84,12 @@ qt_extract_metatypes(vela-dates)
 vela_add_model(vela-navigation-buttons navigationbuttons Qt6::Gui)
 qt_extract_metatypes(vela-navigation-buttons)
 
-# A value change in Theme.qml does not change the token declarations.
-# Keep the generated header's timestamp in that case.
-set(THEME_TOKENS_DIR "${CMAKE_CURRENT_BINARY_DIR}/themetokens")
-set(theme_generator "${PROJECT_SOURCE_DIR}/cmake/GenerateThemeTokens.cmake")
-add_custom_command(OUTPUT "${THEME_TOKENS_DIR}/themetokens.h"
-    COMMAND "${CMAKE_COMMAND}" "-DCONTROLS=${CMAKE_CURRENT_SOURCE_DIR}/controls"
-        "-DOUTPUT=${THEME_TOKENS_DIR}/themetokens.h" -P "${theme_generator}"
-    DEPENDS "${theme_generator}" controls/Theme.qml controls/surface-tokens.txt
-    VERBATIM)
-add_library(vela-theme-tokens INTERFACE "${THEME_TOKENS_DIR}/themetokens.h")
-target_include_directories(vela-theme-tokens INTERFACE ${THEME_TOKENS_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
+include("${PROJECT_SOURCE_DIR}/cmake/VelaGeneratedHeader.cmake")
+vela_generated_header(vela-theme-tokens "${CMAKE_CURRENT_BINARY_DIR}/themetokens/themetokens.h"
+    "${PROJECT_SOURCE_DIR}/cmake/GenerateThemeTokens.cmake"
+    ARGS "-DCONTROLS=${CMAKE_CURRENT_SOURCE_DIR}/controls"
+    DEPENDS controls/Theme.qml controls/surface-tokens.txt)
+target_include_directories(vela-theme-tokens INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 # Share the parser with the lock screen without pulling in QML. Only
 # Settings and the theme tests need the gallery object from the archive.

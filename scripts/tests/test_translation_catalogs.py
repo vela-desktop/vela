@@ -26,6 +26,13 @@ class TranslationCatalogs(unittest.TestCase):
         self.generator = "Ninja" if shutil.which("ninja") else "Unix Makefiles"
 
     def test_partial_locale_and_english_plurals(self):
+        self.check_catalog_edits(self.generator)
+
+    @unittest.skipUnless(shutil.which("make") and shutil.which("ninja"), "Both generators required")
+    def test_make_catalog_edits(self):
+        self.check_catalog_edits("Unix Makefiles")
+
+    def check_catalog_edits(self, generator):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp)
             build = src / "build"
@@ -63,7 +70,7 @@ vela_add_translations(files i18n SOURCE_TARGETS files PLURALS_TS_FILE i18n/files
 vela_add_translations(shell i18n SOURCE_TARGETS shell)
 vela_write_languages()
 """, encoding="utf-8")
-            subprocess.run(["cmake", "-S", src, "-B", build, "-G", self.generator], check=True)
+            subprocess.run(["cmake", "-S", src, "-B", build, "-G", generator], check=True)
             subprocess.run(["cmake", "--build", build], check=True)
             header = build / "i18n/vela_languages.h"
             self.assertIn('"en,de,it"', header.read_text())
@@ -85,6 +92,11 @@ vela_write_languages()
             write_catalog(catalogs / "shell_de.ts", "<translation>Startseite</translation>")
             subprocess.run(["cmake", "--build", build], check=True)
             self.assertEqual(previous, header.stat().st_mtime_ns)
+            idle = subprocess.check_output(["cmake", "--build", build, "--verbose"], text=True)
+            self.assertNotIn("GenerateLanguages.cmake", idle)
+            header.unlink()
+            subprocess.run(["cmake", "--build", build], check=True)
+            self.assertIn('"en,de,it"', header.read_text())
             for translation, expected in (
                 ('<translation type="unfinished">Brouillon</translation>', "en,de,it"),
                 ('<translation type="vanished">Ancien</translation>', "en,de,it"),

@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+include("${CMAKE_CURRENT_LIST_DIR}/VelaGeneratedHeader.cmake")
+
 # Each app owns its catalogs. A new locale can arrive in one Weblate
 # component before the others. Never manufacture empty TS files for them.
 function(vela_add_translations target directory)
@@ -43,15 +45,10 @@ function(vela_write_languages)
     get_property(catalogs GLOBAL PROPERTY VELA_TRANSLATION_CATALOGS)
     get_property(entries GLOBAL PROPERTY VELA_TRANSLATION_MANIFEST)
     set(directory "${PROJECT_BINARY_DIR}/i18n")
-    set(generator "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/GenerateLanguages.cmake")
     # The manifest also invalidates the header when a catalog disappears.
     file(CONFIGURE OUTPUT "${directory}/catalogs.txt" CONTENT "@entries@" @ONLY)
-    add_custom_command(OUTPUT "${directory}/vela_languages.h"
-        COMMAND "${CMAKE_COMMAND}" "-DLCONVERT=$<TARGET_FILE:Qt6::lconvert>"
-            "-DMANIFEST=${directory}/catalogs.txt" "-DOUTPUT=${directory}/vela_languages.h"
-            -P "${generator}"
-        DEPENDS Qt6::lconvert "${generator}" "${directory}/catalogs.txt" ${catalogs}
-        VERBATIM)
-    add_library(vela-languages INTERFACE "${directory}/vela_languages.h")
-    target_include_directories(vela-languages INTERFACE "${directory}")
+    vela_generated_header(vela-languages "${directory}/vela_languages.h"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/GenerateLanguages.cmake"
+        ARGS "-DLCONVERT=$<TARGET_FILE:Qt6::lconvert>" "-DMANIFEST=${directory}/catalogs.txt"
+        DEPENDS Qt6::lconvert "${directory}/catalogs.txt" ${catalogs})
 endfunction()
