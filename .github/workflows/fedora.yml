@@ -49,9 +49,6 @@ jobs:
             image: fedora@sha256:aacbc26b38361ba0cb3d10f268da40b61b36aed6ed6fe5831a35871636bedb06
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
-    env:
-      CCACHE_DIR: ${{ github.workspace }}/.ccache-fedora
-      CCACHE_MAXSIZE: 350M
     steps:
       - name: Install Git for checkout and path filtering
         run: dnf install -y git-core
@@ -80,11 +77,11 @@ jobs:
 
       - name: Restore Fedora compiler cache
         if: steps.sources.outputs.heavy == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        uses: ./.github/actions/restore-ccache
         with:
           path: .ccache-fedora
-          key: ccache-fedora${{ matrix.fedora }}-relwithdebinfo-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: ccache-fedora${{ matrix.fedora }}-relwithdebinfo-ninja-v2-
+          prefix: ccache-fedora${{ matrix.fedora }}-relwithdebinfo-ninja-v2
 
       - name: Configure
         if: steps.sources.outputs.heavy == 'true'
@@ -99,7 +96,7 @@ jobs:
         if: steps.sources.outputs.heavy == 'true'
         run: |
           ccache --zero-stats
-          # PRs need the non-GPU suite, including RHI. Keep full distribution builds on pushes.
+          # Keep RHI and the CPU benchmarks. Pushes still build every GPU helper.
           cmake --build build-fedora --parallel "$(nproc)" \
             --target ${{ github.event_name == 'pull_request' && 'vela-desktop vela-cpu-tests vela-text-rendering-test' || 'all' }}
       - name: Compiler cache statistics
@@ -219,3 +216,9 @@ jobs:
           path: audio-diagnostics/
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Save compiler cache
+        if: steps.cache.outputs.save-key != ''
+        uses: ./.github/actions/save-ccache
+        with:
+          key: ${{ steps.cache.outputs.save-key }}

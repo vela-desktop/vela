@@ -5,11 +5,12 @@
 # Builds the libFuzzer targets straight from their sources, without wlroots
 # (and optionally with Qt6Core/Qt6Gui for the shell parsers): what
 # .github/workflows/fuzz.yml uses.
-#   sh fuzz/build.sh [output directory]      (default: build-fuzz)
+#   sh fuzz/build.sh [output directory [target]]   (default: build-fuzz, all available targets)
 # Then, for example: build-fuzz/vela-fuzz-config -max_total_time=60 fuzz/corpus/config
 set -eu
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
 out=${1:-build-fuzz}
+target=${2:-}
 cc=${CC:-clang}
 if [ -n "${CXX:-}" ]; then
     cxx=$CXX
@@ -29,20 +30,36 @@ cflags="-std=c17 -D_GNU_SOURCE -g -O1 -fno-omit-frame-pointer -fsanitize=fuzzer,
 cxxflags="-std=c++20 -fPIC -g -O1 -fno-omit-frame-pointer -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined"
 pure="compositor/src/config.c compositor/src/desktop_conf.c compositor/src/legacy_names.c compositor/src/path_security.c compositor/src/util.c common/alloc/alloc.c"
 cd "$root"
-# shellcheck disable=SC2086 # the flag and source lists are meant to split
-$cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_config.c fuzz/fuzz_files.c $pure -o "$out/vela-fuzz-config"
-# shellcheck disable=SC2086
-$cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_ini.c fuzz/fuzz_files.c $pure -o "$out/vela-fuzz-ini"
-# shellcheck disable=SC2086
-$cc $cflags -Ifuzz -Icommon -Ibrightness/src fuzz/fuzz_ddc.c brightness/src/ddc.c -o "$out/vela-fuzz-ddc"
-# shellcheck disable=SC2086
-$cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_command.c compositor/src/command_parse.c compositor/src/security_policy.c common/caller/sandbox.c -lm -o "$out/vela-fuzz-command"
-# shellcheck disable=SC2086
-$cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_icons.c fuzz/fuzz_files.c compositor/src/icon_theme.c $pure -o "$out/vela-fuzz-icons"
-built="$out/vela-fuzz-config $out/vela-fuzz-ini $out/vela-fuzz-ddc $out/vela-fuzz-command $out/vela-fuzz-icons"
 
+built=
+compile() {
+    name=$1
+    shift
+    if [ -z "$target" ] || [ "$target" = "$name" ]; then
+        "$@" -o "$out/vela-fuzz-$name"
+        built="${built:+$built }$out/vela-fuzz-$name"
+    fi
+}
+
+# shellcheck disable=SC2086 # the flag and source lists are meant to split
+compile config $cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_config.c fuzz/fuzz_files.c $pure
+# shellcheck disable=SC2086
+compile ini $cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_ini.c fuzz/fuzz_files.c $pure
+# shellcheck disable=SC2086
+compile ddc $cc $cflags -Ifuzz -Icommon -Ibrightness/src fuzz/fuzz_ddc.c brightness/src/ddc.c
+# shellcheck disable=SC2086
+compile command $cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_command.c compositor/src/command_parse.c compositor/src/security_policy.c common/caller/sandbox.c -lm
+# shellcheck disable=SC2086
+compile icons $cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_icons.c fuzz/fuzz_files.c compositor/src/icon_theme.c $pure
+
+# A single native target needs neither Qt nor its generated inputs.
+if [ -n "$target" ] && [ -n "$built" ]; then
+    echo "Built: $built"
+    exit 0
+fi
 if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists Qt6Core Qt6Gui; then
-    python3 - "$root" "$out/themetokens.h" <<'PY'
+    if [ -z "$target" ] || [ "$target" = themefile ]; then
+        python3 - "$root" "$out/themetokens.h" <<'PY'
 import pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
 out_path = pathlib.Path(sys.argv[2])
@@ -86,22 +103,26 @@ out_path.write_text(
     encoding="utf-8",
 )
 PY
+    fi
     qt_core_cflags=$(pkg-config --cflags Qt6Core)
     qt_core_libs=$(pkg-config --libs Qt6Core)
     qt_gui_cflags=$(pkg-config --cflags Qt6Core Qt6Gui)
     qt_gui_libs=$(pkg-config --libs Qt6Core Qt6Gui)
     # shellcheck disable=SC2086
-    $cxx $cxxflags -Ifuzz -Ishell/src $qt_gui_cflags fuzz/fuzz_notifications.cpp shell/src/notification_parse.cpp $qt_gui_libs -o "$out/vela-fuzz-notifications"
+    compile notifications $cxx $cxxflags -Ifuzz -Ishell/src $qt_gui_cflags fuzz/fuzz_notifications.cpp shell/src/notification_parse.cpp $qt_gui_libs
     # shellcheck disable=SC2086
-    $cxx $cxxflags -Ifuzz -Icommon/src "-I$out" $qt_gui_cflags fuzz/fuzz_themefile.cpp common/src/themefile.cpp $qt_gui_libs -o "$out/vela-fuzz-themefile"
+    compile themefile $cxx $cxxflags -Ifuzz -Icommon/src "-I$out" $qt_gui_cflags fuzz/fuzz_themefile.cpp common/src/themefile.cpp $qt_gui_libs
     # shellcheck disable=SC2086
-    $cxx $cxxflags -Ifuzz -Ishell/src $qt_core_cflags fuzz/fuzz_calculator.cpp shell/src/calculator.cpp $qt_core_libs -o "$out/vela-fuzz-calculator"
-    built="$built $out/vela-fuzz-notifications $out/vela-fuzz-themefile $out/vela-fuzz-calculator"
-elif [ "${VELA_FUZZ_REQUIRE_QT:-0}" = "1" ]; then
+    compile calculator $cxx $cxxflags -Ifuzz -Ishell/src $qt_core_cflags fuzz/fuzz_calculator.cpp shell/src/calculator.cpp $qt_core_libs
+elif [ -n "$target" ] || [ "${VELA_FUZZ_REQUIRE_QT:-0}" = "1" ]; then
     echo "fuzz/build.sh: Qt6Core/Qt6Gui not found via pkg-config (install qt6-base-dev)" >&2
     exit 1
 else
     echo "Note: skipping Qt fuzz targets (notifications, themefile, calculator); Qt6Core/Qt6Gui not found via pkg-config" >&2
 fi
 
+if [ -z "$built" ]; then
+    echo "fuzz/build.sh: unknown target: $target" >&2
+    exit 1
+fi
 echo "Built: $built"
