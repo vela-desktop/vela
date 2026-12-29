@@ -12,9 +12,11 @@
 #include "layer.h"
 #include "lock.h"
 #include "output.h"
+#include "recovery_panel.h"
 #include "scene/scene.h"
 #include "scene/surface.h"
 #include "server.h"
+#include "shell.h"
 #include "snap.h"
 #include "snapshot.h"
 #include "touch.h"
@@ -171,6 +173,14 @@ static void unhover_decoration(struct vela_interaction *interaction)
     }
 }
 
+static void hover_recovery(struct vela_server *server, const struct vela_node *node)
+{
+    if (server->recovery_panel) {
+        struct wlr_cursor *cursor = server->cursor;
+        vela_recovery_panel_hover(server, vela_recovery_panel_hit(server, node, cursor->x, cursor->y));
+    }
+}
+
 // The visible lock scene is the only eligible pointer target during a lock.
 // Focus changes (map/hotplug) need no synthetic motion event.
 /** Focus only a visible lock surface, optionally delivering real mouse motion. */
@@ -324,6 +334,7 @@ void vela_interact_motion(struct vela_server *server, uint32_t time_msec)
         uint32_t edges = 0;
         if (resize_border_at(server, cursor->x, cursor->y, &edges)) {
             vela_touch_end_scroll(input->touch, time_msec);
+            hover_recovery(server, NULL);
             unhover_decoration(interaction);
             interaction->hovered_decoration = NULL;
             vela_input_constrain(input, NULL);
@@ -334,6 +345,7 @@ void vela_interact_motion(struct vela_server *server, uint32_t time_msec)
     }
 
     struct vela_hit hit = vela_scene_at(server->scene, cursor->x, cursor->y);
+    hover_recovery(server, hit.node);
     if (hit.surface != seat->pointer_state.focused_surface) {
         // A scene change can move a different window under stationary
         // fingers. The old surface must see the stop before the leave.
@@ -398,9 +410,11 @@ void vela_interact_rebase(struct vela_server *server)
     bool moved = false;
     struct vela_view *decorated = NULL;
     if (resize_border_at(server, cursor->x, cursor->y, &edges)) {
+        hover_recovery(server, NULL);
         wanted = resize_cursor(edges);
     } else {
         struct vela_hit hit = vela_scene_at(server->scene, cursor->x, cursor->y);
+        hover_recovery(server, hit.node);
         surface = hit.surface;
         // The same window, moved under the pointer: the app must know where
         // in it the pointer is now (X11 apps place their clicks with it).
@@ -552,6 +566,41 @@ static void finish_pointer_grab(struct vela_server *server, bool snap)
     }
 }
 
+// Leave a drag, popup grab or locked pointer with its existing owner.
+static bool recovery_pointer_available(struct vela_server *server)
+{
+    struct wlr_seat *seat = server->seat;
+    return server->recovery_panel && server->cursor_mode == VELA_CURSOR_PASSTHROUGH
+        && seat->pointer_state.button_count == 0 && !seat->drag && !wlr_seat_pointer_has_grab(seat)
+        && !pointer_locked(server);
+}
+
+// A release only activates the same visible button. Relayout or hiding the
+// panel cancels the action but leaves grab_button to swallow the release.
+static void release_recovery(struct vela_server *server)
+{
+    struct vela_interaction *interaction = server->interaction;
+    enum vela_recovery_action action = interaction->recovery_press;
+    interaction->recovery_press = VELA_RECOVERY_NONE;
+    if (!recovery_pointer_available(server) || vela_focus_is_modal(server) || vela_views_system_prompt(server)) {
+        return;
+    }
+    struct wlr_cursor *cursor = server->cursor;
+    struct vela_hit hit = vela_scene_at(server->scene, cursor->x, cursor->y);
+    if (vela_recovery_panel_hit(server, hit.node, cursor->x, cursor->y) != action) {
+        return;
+    }
+    switch (action) {
+    case VELA_RECOVERY_RETRY: vela_shell_retry(server); break;
+    case VELA_RECOVERY_TERMINAL:
+        vela_recovery_panel_activate(server, VELA_RECOVERY_MINIMIZE);
+        vela_bindings_terminal();
+        break;
+    case VELA_RECOVERY_SIGN_OUT: vela_server_quit(server); break;
+    default: vela_recovery_panel_activate(server, action); break;
+    }
+}
+
 void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_event *event)
 {
     struct vela_interaction *interaction = server->interaction;
@@ -616,6 +665,17 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
     struct vela_hit hit = { 0 };
     if (pressed) {
         hit = vela_scene_at(server->scene, cursor->x, cursor->y);
+        if (!drag_button && recovery_pointer_available(server)) {
+            enum vela_recovery_action action = vela_recovery_panel_hit(server, hit.node, cursor->x, cursor->y);
+            if (action != VELA_RECOVERY_NONE) {
+                interaction->grab_button = event->button;
+                if (event->button == BTN_LEFT && action != VELA_RECOVERY_PANEL && !vela_focus_is_modal(server)
+                    && !vela_views_system_prompt(server)) {
+                    interaction->recovery_press = action;
+                }
+                return;
+            }
+        }
     }
     struct vela_view *view = view_of(hit.owner);
     // Super + drag moves the window, Super + right button resizes it (from the
@@ -649,6 +709,9 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
     }
     if (interaction->grab_button && !pressed) {
         interaction->grab_button = 0;
+        if (interaction->recovery_press != VELA_RECOVERY_NONE) {
+            release_recovery(server);
+        }
         memset(&interaction->pending_title_drag, 0, sizeof(interaction->pending_title_drag));
         // The window may have disappeared while this button held off
         // rebasing. A live drag or the app's implicit grab still takes
@@ -1050,6 +1113,7 @@ static void forget_pointer_presses(struct vela_interaction *interaction)
     memset(&interaction->last_title_click, 0, sizeof(interaction->last_title_click));
     memset(&interaction->last_icon_click, 0, sizeof(interaction->last_icon_click));
     interaction->grab_button = 0;
+    interaction->recovery_press = VELA_RECOVERY_NONE;
     interaction->client_button = 0;
     interaction->press_count = 0;
     interaction->last_pointer_serial = 0;

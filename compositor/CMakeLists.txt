@@ -202,6 +202,7 @@ add_library(vela-compositor-objects OBJECT
     src/popup.c
     src/polkit.c
     src/process.c
+    src/recovery_panel.c
     src/server.c
     src/session.c
     src/shell.c
@@ -845,6 +846,16 @@ if(VELA_BUILD_TOOLS)
     set_target_properties(vela-process-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
     add_test(NAME compositor.process COMMAND vela-process-test)
     set_tests_properties(compositor.process PROPERTIES TIMEOUT 30)
+
+    add_executable(vela-shell-recovery-test tests/shell_recovery_test.c)
+    target_include_directories(vela-shell-recovery-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-shell-recovery-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-shell-recovery-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(vela-shell-recovery-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
+    target_link_options(vela-shell-recovery-test PRIVATE -Wl,--wrap=vela_child_start -Wl,--wrap=wl_event_source_timer_update)
+    add_test(NAME compositor.shell-recovery COMMAND vela-shell-recovery-test)
+    set_tests_properties(compositor.shell-recovery PROPERTIES TIMEOUT 10)
 
     add_executable(vela-power-test tests/power_test.c)
     target_include_directories(vela-power-test PRIVATE src ${VELA_GENERATED_DIR})

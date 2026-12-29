@@ -996,6 +996,9 @@ void vela_view_app_id_changed(struct vela_view *view)
     update_ext_handle(view);
     if (view->mapped) {
         vela_view_refresh_decoration(view);
+        if (view->prompt_program) {
+            vela_shell_recovery_refresh(view->server, false);
+        }
     }
     vela_capture_watch_refresh(view->server->capture_watch);
 }

@@ -8,6 +8,7 @@ import json
 import os
 import select
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -15,8 +16,9 @@ import struct
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
-from harness import BUILD, TIME_SCALE, Session, tool
+from harness import BUILD, TIME_SCALE, Session, pattern_clicked, tool
 
 
 def child_compositor(supervisor_pid):
@@ -738,6 +740,149 @@ class Shell(unittest.TestCase):
         runs, log = self.runs("exit 0")
         self.assertEqual(runs, 1)
         self.assertNotIn("restarting it", log)
+
+
+class ShellRecovery(unittest.TestCase):
+    """Only the session shell gets delayed retries and the recovery panel."""
+
+    def session(self, failures=3, **options):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        shell = directory / "vela-shell"
+        self.starts = directory / "vela-shell.starts"
+        # A real layer-shell surface after recovery. Keep the executable
+        # name even on systems where /bin/sh -c forks instead of execing.
+        (directory / "bin").mkdir()
+        shutil.copy(tool("vela-panel"), directory / "bin" / "vela-shell")
+        # Record the launch times in the child so polling and slow output
+        # initialization don't count towards the delay between attempts.
+        shell.write_text(f"""#!/bin/sh
+read -r now rest < /proc/uptime
+echo "$now" >> "$0.starts"
+if [ "$(wc -l < "$0.starts")" -le {failures} ]; then exit 3; fi
+if [ {failures} -eq 0 ]; then exit 0; fi
+exec "${{0%/*}}/bin/vela-shell" taskbar --namespace vela-taskbar
+""")
+        shell.chmod(0o700)
+        return Session(supervise=True, startup=shlex.quote(str(shell)), size="1200x900@60", **options)
+
+    def launches(self):
+        return [float(stamp) for stamp in self.starts.read_text().splitlines()]
+
+    def test_clean_exit_does_not_arm_recovery(self):
+        with self.session(failures=0) as vela:
+            vela.wait_for_log("exited (code 0)")
+            vela.keys("super")
+            self.assertEqual(len(self.launches()), 1)
+            self.assertNotIn("retrying in", vela.log_text())
+
+    def test_fourth_launch_is_delayed_and_keeps_windows(self):
+        with self.session() as vela:
+            vela.wait_for_log("retrying in 10 s")
+            self.assertEqual(len(self.launches()), 3)
+            log = vela.next_client_log()
+            window = vela.open_window(command=[tool("vela-pattern"), "--log-pointer"])
+            vela.wait_for(lambda s: any(layer["namespace"] == "vela-taskbar" and layer["mapped"]
+                                        for layer in s["layers"]), timeout=15, what="taskbar after automatic retry")
+            times = self.launches()
+            self.assertEqual(len(times), 4)
+            self.assertGreaterEqual(times[3] - times[2], 9.95)
+            self.assertTrue(vela.state().has(window))
+            self.assertIsNone(vela.clients[-1].poll())
+            vela.input("move", 600, 450, "click")
+            vela.wait_for_client_log(log, pattern_clicked(), "recovery panel gone after the taskbar maps")
+
+    def test_super_accelerates_one_retry(self):
+        with self.session() as vela:
+            vela.wait_for_log("retrying in 10 s")
+            # A different process using the shell's namespace must not
+            # dismiss recovery or take away the pending Super shortcut.
+            panel = subprocess.Popen([tool("vela-panel"), "wallpaper", "--namespace", "vela-wallpaper"],
+                                     env=vela.client_env, stderr=subprocess.DEVNULL)
+            vela.clients.append(panel)
+            vela.wait_for(lambda s: any(layer["namespace"] == "vela-wallpaper" and layer["mapped"]
+                                        for layer in s["layers"]), what="third-party wallpaper")
+            vela.keys("super", "super", "super")
+            vela.wait_for(lambda _: len(self.launches()) >= 4, read_state=False,
+                          timeout=4, what="Super retry")
+            vela.keys("super")
+            times = self.launches()
+            self.assertEqual(len(times), 4)
+            self.assertLess(times[3] - times[2], 9)
+
+    def test_minimize_restore_retry_and_logout(self):
+        with self.session(failures=4, scale=1.25) as vela:
+            vela.wait_for_log("retrying in 10 s")
+            log = vela.next_client_log()
+            window = vela.open_window(command=[tool("vela-pattern"), "--log-pointer", "600", "400"])
+            # 960x720 logical. Click through the former retry button into
+            # the app, then restore from the tab and click the same point.
+            vela.input("move", 664, 296, "click", "move", 336, 416, "click")
+            vela.wait_for_client_log(log, pattern_clicked(), "app clickable with panel minimized")
+            self.assertEqual(len(self.launches()), 3)
+            vela.input("move", 480, 688, "click", "move", 336, 416, "click")
+            vela.wait_for_log("retrying in 30 s", timeout=4)
+            self.assertEqual(len(self.launches()), 4)
+            # Pressing Confirm and releasing outside must not sign out. The
+            # same point as the first click now cancels the confirmation.
+            vela.input("move", 624, 416, "click", "move", 336, 416, "down",
+                       "move", 480, 500, "up", "move", 624, 416, "click")
+            self.assertTrue(vela.state().has(window))
+            self.assertEqual(Path(log).read_text().count("pointer-button 272"), 2)
+            vela.input("move", 624, 416, "click", "move", 336, 416, "click")
+            self.assertEqual(vela.process.wait(timeout=15), 0)
+            self.assertEqual(len(self.launches()), 4)
+
+    def test_lock_blocks_manual_retries(self):
+        with self.session(scale=1.5, lock_hold_ms=2000) as vela:
+            vela.wait_for_log("retrying in 10 s")
+            vela.command("lock")
+            vela.wait_for_log("vela-testlock: locked")
+            # The locker's solid color must cover the panel and its retry
+            # button (800x600 logical). Neither input may trigger a launch.
+            vela.wait_for(lambda _: vela.pixels().at(384, 534) == (16, 32, 64),
+                          read_state=False, what="locker covering the retry button")
+            vela.input("move", 256, 356, "click", "key", "super")
+            self.assertTrue(vela.state()["locked"])
+            vela.wait_for(lambda s: not s["locked"], timeout=6, what="test locker released")
+            self.assertEqual(len(self.launches()), 3)
+            vela.keys("super")
+            vela.wait_for(lambda _: len(self.launches()) == 4, read_state=False,
+                          timeout=4, what="retry after unlocking")
+
+    def test_cancelled_touch_does_not_confirm_logout(self):
+        with self.session() as vela:
+            vela.wait_for_log("retrying in 10 s")
+            vela.touch("add", "screen")
+            vela.input("move", 744, 506, "click")
+            # Move far enough to start an emulated press, still on Confirm.
+            vela.touch("screen", "down", 0, 434 / 1200, 506 / 900)
+            vela.touch("screen", "move", 0, 472 / 1200, 506 / 900)
+            vela.touch("screen", "cancel")
+            # A pen leaving proximity is not an explicit confirmation either.
+            vela.pen("add", "pen")
+            vela.pen("pen", "in", 454 / 1200, 506 / 900)
+            vela.pen("pen", "down")
+            vela.pen("pen", "out")
+            vela.input("move", 744, 506, "click", "key", "super")
+            vela.wait_for(lambda _: len(self.launches()) == 4, read_state=False,
+                          timeout=4, what="a working session after the cancelled logout")
+
+    def test_terminal_after_moving_panel_to_remaining_output(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        marker = directory / "opened"
+        terminal = directory / "terminal"
+        terminal.write_text('#!/bin/sh\necho "$WAYLAND_DISPLAY" > "${0%/*}/opened"\n')
+        terminal.chmod(0o700)
+        with self.session(env={"VELA_TERMINAL": str(terminal)}) as vela:
+            vela.wait_for_log("retrying in 10 s")
+            vela.command("test-output add 800x600")
+            vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second display")
+            vela.command("test-output remove HEADLESS-1")
+            output = vela.wait_for(lambda s: len(s["outputs"]) == 1, what="the surviving display").output
+            vela.input("move", output["x"] + 400, output["y"] + 356, "click")
+            vela.wait_for(lambda _: marker.exists() and marker.read_text().strip() == vela.display,
+                          read_state=False, timeout=4, what="terminal in the test session")
+            self.assertEqual(len(self.launches()), 3)
 
 
 def boot_id():

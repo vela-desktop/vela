@@ -282,6 +282,8 @@ struct vela_server {
     // App commits held until their GPU has finished (§7.3).
     struct vela_ready ready;
     struct vela_child shell; // the launched and supervised shell (shell.h)
+    struct vela_shell_recovery shell_recovery;
+    struct vela_recovery_panel *recovery_panel;
     struct vela_child polkit_agent; // the polkit agent (polkit.h)
     struct vela_child bluetooth; // vela-bluetooth (bluetooth.h)
     struct vela_child updates; // vela-update-daemon (updates.h)
@@ -311,6 +313,7 @@ bool vela_server_start(struct vela_server *server, const char *startup_command);
 
 // The event loop, until exit.
 void vela_server_run(struct vela_server *server);
+void vela_server_quit(struct vela_server *server);
 
 // Closes the clients and frees everything.
 void vela_server_destroy(struct vela_server *server);
