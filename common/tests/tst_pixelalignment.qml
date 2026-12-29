@@ -13,6 +13,8 @@ Item {
     Item { id: other; x: 80.125; y: 1.25 }
     Item {
         id: row
+        // A transition on an ordinary item must not suspend alignment.
+        property bool moving: true
         x: 2.375
         y: 3.75
         PixelAlignedItem {
