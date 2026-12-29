@@ -150,18 +150,24 @@ private slots:
     // The newline that ends a line too long doesn't make it acceptable.
     void refusesLongLines_data()
     {
+        QTest::addColumn<bool>("newest");
         QTest::addColumn<QByteArray>("ending");
         QTest::addColumn<qsizetype>("length"); // of the line emitted, if any
-        QTest::newRow("at the limit") << QByteArray("\n") << qsizetype(1024 * 1024);
-        QTest::newRow("over it") << QByteArray("x\nnext\n") << qsizetype(-1);
+        QTest::newRow("all, at the limit") << false << QByteArray("\n") << qsizetype(1024 * 1024);
+        QTest::newRow("all, over it") << false << QByteArray("x\nnext\n") << qsizetype(-1);
+        QTest::newRow("newest, at the limit") << true << QByteArray("\nnext\n") << qsizetype(4);
+        // Too long even if a newer one would have replaced it.
+        QTest::newRow("newest, over it") << true << QByteArray("x\nnext\n") << qsizetype(-1);
     }
 
     void refusesLongLines()
     {
+        QFETCH(bool, newest);
         QFETCH(QByteArray, ending);
         QFETCH(qsizetype, length);
         Server server(m_path);
-        CompositorConnection connection;
+        CompositorConnection connection(
+            newest ? CompositorConnection::Lines::Newest : CompositorConnection::Lines::All);
         QSignalSpy disconnected(&connection, &CompositorConnection::disconnected);
         QSignalSpy caughtUp(&connection, &CompositorConnection::caughtUp);
         QList<qsizetype> got;

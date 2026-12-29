@@ -115,12 +115,6 @@ void CompositorConnection::read()
 {
     m_buffer += m_socket.readAll();
     const bool lines = m_buffer.contains('\n');
-    if (m_lines == Lines::Newest) {
-        const qsizetype end = m_buffer.lastIndexOf('\n');
-        if (end > 0) {
-            m_buffer.remove(0, m_buffer.lastIndexOf('\n', end - 1) + 1);
-        }
-    }
     // What a line causes can drop the connection, which empties the buffer.
     for (;;) {
         const qsizetype end = m_buffer.indexOf('\n');
@@ -133,7 +127,9 @@ void CompositorConnection::read()
         }
         const QByteArray next = m_buffer.first(end);
         m_buffer.remove(0, end + 1);
-        emit line(next);
+        if (m_lines == Lines::All || !m_buffer.contains('\n')) {
+            emit line(next);
+        }
     }
     if (lines && m_connected) {
         emit caughtUp();
