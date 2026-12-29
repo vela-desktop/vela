@@ -42,11 +42,20 @@ class Window:
     def retired(self):
         self.vela.wait_for_client_log(self.log, lambda text: "import retired" in text, "import retirement")
 
+    def remap(self, handle=None):
+        self.command("unmap")
+        before = self.vela.wait_for(lambda s: not s.has(self.id), what="unmapped")
+        if handle:
+            self.command("import " + handle)
+        self.command("remap")
+        state = self.vela.wait_for(lambda s: len(s.windows) > len(before.windows), what="remapped")
+        self.id = next(w["id"] for w in state.windows if not before.has(w["id"]))
+
 
 def has_parent(vela, app_id):
     assert vela.client_env["WAYLAND_DISPLAY"] == vela.display
     listing = subprocess.check_output([tool("vela-windows")], env=vela.client_env, text=True, timeout=5)
-    row = next(line for line in listing.splitlines() if line.split()[0] == app_id)
+    row = next(line for line in listing.splitlines() if line.split()[:1] == [app_id])
     return "[dialogo]" in row
 
 
@@ -68,6 +77,7 @@ class Foreign(unittest.TestCase):
         state = vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
         second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
         parent = Window(vela, "org.vela.parent")
+        self.assertIn("advertised xdg_wm_dialog_v1", parent.log.read_text())
         box = drag(vela, parent.id, second["x"] + 190, 210)
         self.assertEqual(vela.state().window(parent.id)["output"], "HEADLESS-2")
         self.assertGreater(box[0], second["x"])
@@ -141,6 +151,35 @@ class Foreign(unittest.TestCase):
             self.assertEqual(state.window(child.id)["workspace"], 1)
             self.assertEqual(state["focused"], here)
             self.assertIn(child.id, vela.query("workspaces")["attention"])
+
+    def test_remapped_dialog_gets_attention_instead_of_focus(self):
+        with Session() as vela:
+            parent = Window(vela, "org.vela.parent")
+            handle = parent.export()
+            vela.command(f"window {parent.id} move-to-new")
+            vela.wait_for(lambda s: s.window(parent.id)["workspace"] == 1, what="parent moved")
+            here = vela.open_focused()
+            child = Window(vela, "org.vela.child")
+            self.assertEqual(vela.state()["focused"], child.id)
+            child.remap(handle)
+            state = vela.state()
+            self.assertEqual(state.window(child.id)["workspace"], 1)
+            self.assertEqual(state["focused"], here)
+            self.assertIn(child.id, vela.query("workspaces")["attention"])
+
+    def test_dialog_uses_parent_destination_during_open(self):
+        with Session() as vela:
+            path = Path(vela.config_path())
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("animation-duration=300\n")
+            vela.command("reload-config")
+            parent = Window(vela, "org.vela.parent")
+            parent.remap()
+            child = Window(vela, "org.vela.child", parent.export(), (320, 220))
+            x, y, w, h = parent.box()
+            cx, cy, cw, ch = child.box()
+            self.assertTrue(has_parent(vela, child.app_id))
+            self.assertEqual((cx, cy), (x + (w - cw) // 2, y + (h - ch) // 2))
 
     def test_sticky_parent(self):
         with Session() as vela:

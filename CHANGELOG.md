@@ -10,10 +10,15 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- A Wayland dialog opened by another application can appear over the
+  window that requested it, even on a second monitor. If that window is
+  on another desktop, Vela signals the dialog there without switching
+  desktops.
+
 - In a Vela session, applications using the desktop portal can open and
-  save files with File Explorer's navigation and views. A Wayland dialog
-  follows its calling window to the correct display. For sandboxed apps,
-  choose "Allow editing" to let the app write back to the selected files.
+  save files with File Explorer's navigation and views. For sandboxed
+  apps, choose "Allow editing" to let the app write back to the selected
+  files.
   Apps can also follow Vela's colors and reduced motion preference.
 
 - Properties saves Read-only and Execute together. If another app edits
@@ -29,6 +34,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
   Center or from the bottom for Start. Tap a group on the taskbar to see
   its windows, or swipe a notification to the right to dismiss it. You can
   adjust gestures, tap timing and the touch indicator in Settings.
+
+- An app that hangs no longer freezes the taskbar and panels for a moment
+  when you press a media key or open its icon's menu.
 
 - On displays that consistently finish frames on time, Vela can pick up
   input up to a quarter of a millisecond later for the same refresh.

@@ -26,6 +26,8 @@ void foreign_bind(struct wl_registry *registry, uint32_t name, const char *inter
         exporter2 = wl_registry_bind(registry, name, &zxdg_exporter_v2_interface, 1);
     } else if (!strcmp(interface, zxdg_importer_v2_interface.name)) {
         importer = wl_registry_bind(registry, name, &zxdg_importer_v2_interface, 1);
+    } else if (!strcmp(interface, "xdg_wm_dialog_v1")) {
+        fprintf(stderr, "advertised %s\n", interface);
     }
 }
 
@@ -92,6 +94,9 @@ bool foreign_command(struct wl_display *display, struct wl_surface *surface, con
         release_import();
     } else if (!strcmp(command, "unmap")) {
         wl_surface_attach(surface, NULL, 0, 0);
+        wl_surface_commit(surface);
+    } else if (!strcmp(command, "remap")) {
+        // Start another configure cycle on the same xdg_toplevel.
         wl_surface_commit(surface);
     } else {
         return false;

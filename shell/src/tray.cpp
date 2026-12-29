@@ -3,14 +3,13 @@
 
 #include "tray.h"
 
+#include "../../common/dbuscall.h"
 #include "../../common/trayitem.h"
 
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QDBusVariant>
 #include <QDateTime>
@@ -21,6 +20,7 @@
 #include <QtDebug>
 #include <QtEndian>
 
+#include <optional>
 #include <unistd.h>
 
 namespace {
@@ -280,15 +280,14 @@ void TrayModel::start()
             SLOT(onItemRegistered(QString)));
         bus.connect(watcherService, watcherPath, watcherService, QStringLiteral("StatusNotifierItemUnregistered"),
             this, SLOT(onItemUnregistered(QString)));
-        QDBusMessage get = QDBusMessage::createMethodCall(watcherService, watcherPath,
-            QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
-        get << watcherService << QStringLiteral("RegisteredStatusNotifierItems");
-        const QDBusMessage reply = bus.call(get);
-        if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
-            for (const QString& address : reply.arguments().first().value<QDBusVariant>().variant().toStringList()) {
+        const auto add = [this](const std::optional<QVariant>& items) {
+            const QStringList addresses = items.value_or(QVariant()).toStringList();
+            for (const QString& address : addresses) {
                 addItem(address);
             }
-        }
+        };
+        vela::dbus::get(bus, watcherService, watcherPath, watcherService,
+            QStringLiteral("RegisteredStatusNotifierItems"), this, add);
     }
     const QString host = QStringLiteral("org.kde.StatusNotifierHost-%1").arg(getpid());
     bus.registerService(host);
@@ -342,24 +341,17 @@ void TrayModel::removeItem(const QString& address)
 
 void TrayModel::refresh(Item* item)
 {
-    QDBusMessage get = QDBusMessage::createMethodCall(item->service, item->path,
-        QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("GetAll"));
-    get << itemInterface;
-    auto* call = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(get), this);
-    const QString address = item->address;
-    connect(call, &QDBusPendingCallWatcher::finished, this, [this, address](QDBusPendingCallWatcher* call) {
-        call->deleteLater();
-        const QDBusPendingReply<QVariantMap> reply = *call;
+    const auto update = [this, address = item->address](const std::optional<QVariantMap>& answer) {
         Item* item = nullptr;
         for (const auto& candidate : m_items) {
             if (candidate->address == address) {
                 item = candidate.get();
             }
         }
-        if (!item || reply.isError()) {
+        if (!item || !answer) {
             return;
         }
-        const QVariantMap properties = reply.value();
+        const QVariantMap& properties = *answer;
         item->status = properties.value(QStringLiteral("Status")).toString();
         item->title = vela::tray::tooltipTitle(properties.value(QStringLiteral("ToolTip")));
         if (item->title.isEmpty()) {
@@ -395,7 +387,8 @@ void TrayModel::refresh(Item* item)
         item->loaded = true;
         const int row = rowOf(item);
         Q_EMIT dataChanged(index(row), index(row));
-    });
+    };
+    vela::dbus::getAll(QDBusConnection::sessionBus(), item->service, item->path, itemInterface, this, update);
 }
 
 QImage TrayModel::pixmap(const QString& key) const
@@ -475,17 +468,14 @@ void TrayModel::activate(int row, int anchorX)
     QDBusMessage call = QDBusMessage::createMethodCall(item->service, item->path, itemInterface,
         QStringLiteral("Activate"));
     call << 0 << 0;
-    auto* pending = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
-    const QString address = item->address;
-    connect(
-        pending, &QDBusPendingCallWatcher::finished, this, [this, address, anchorX, req](QDBusPendingCallWatcher* p) {
-            p->deleteLater();
+    vela::dbus::call(QDBusConnection::sessionBus(), call, this,
+        [this, address = item->address, anchorX, req](const QDBusPendingCall& reply) {
             if (req != m_menuRequest) {
                 return; // a newer menu or activation superseded this click
             }
             // Many apps (libappindicator, Electron) can't Activate: on click they
             // show the menu.
-            if (p->isError()) {
+            if (reply.isError()) {
                 for (size_t i = 0; i < m_items.size(); ++i) {
                     if (m_items[i]->address == address) {
                         requestMenu(int(i), anchorX);
@@ -535,29 +525,28 @@ void TrayModel::requestMenu(int row, int anchorX, bool always)
     QDBusMessage about = QDBusMessage::createMethodCall(item->service, item->menuPath, menuInterface,
         QStringLiteral("AboutToShow"));
     about << 0;
-    bus.call(about, QDBus::Block, 200);
-
     QDBusMessage layout = QDBusMessage::createMethodCall(item->service, item->menuPath, menuInterface,
         QStringLiteral("GetLayout"));
     layout << 0 << -1 << QStringList();
     const int id = item->id;
-    auto* pending = new QDBusPendingCallWatcher(bus.asyncCall(layout), this);
-    connect(pending, &QDBusPendingCallWatcher::finished, this,
-        [this, id, req, anchorX, always](QDBusPendingCallWatcher* p) {
-            p->deleteLater();
-            if (req != m_menuRequest || !itemById(id)) {
-                return; // a newer menu was requested, or the app left while its menu loaded
-            }
-            const QDBusMessage reply = p->reply();
-            QVariantList entries;
-            if (reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() >= 2) {
-                const QVariantMap root = parseMenuEntry(reply.arguments().at(1).value<QDBusArgument>());
-                entries = root.value(QStringLiteral("children")).toList();
-            }
-            if (!entries.isEmpty() || always) {
-                Q_EMIT menuReady(id, anchorX, entries);
-            }
-        });
+    const auto show = [this, id, req, anchorX, always](const QDBusPendingCall& call) {
+        if (req != m_menuRequest || !itemById(id)) {
+            return; // a newer menu was requested, or the app left while its menu loaded
+        }
+        const QDBusMessage reply = call.reply();
+        QVariantList entries;
+        if (reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() >= 2) {
+            const QVariantMap root = parseMenuEntry(reply.arguments().at(1).value<QDBusArgument>());
+            entries = root.value(QStringLiteral("children")).toList();
+        }
+        if (!entries.isEmpty() || always) {
+            Q_EMIT menuReady(id, anchorX, entries);
+        }
+    };
+    // An app that doesn't answer in time still gets asked for its menu.
+    const auto fetch = [this, bus, layout, show](
+                           const QDBusPendingCall&) { vela::dbus::call(bus, layout, this, show); };
+    vela::dbus::call(bus, about, this, fetch, 200);
 }
 
 void TrayModel::activateMenuEntry(int id, int entryId)

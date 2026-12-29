@@ -20,6 +20,10 @@ the Experimental channel.
 
 **0.3 work already merged into `main`:**
 
+- **Wayland dialogs across applications.** The compositor supports
+  xdg-foreign v1 and v2 and the xdg-dialog modal hint. A sandboxed app
+  can [export its own window](security-model.md#privileged-protocols)
+  to a dialog service.
 - **Lock screen, supervisor and compositor reliability:** hardened secret
   wiping, PAM conversation/thread lifecycle and SHM buffers in `vela-lock`
   ([#349](https://github.com/vela-desktop/vela/pull/349)); event-driven

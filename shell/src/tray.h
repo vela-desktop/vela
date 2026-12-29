@@ -24,7 +24,6 @@
 #include <vector>
 
 class QDBusServiceWatcher;
-class QDBusPendingCallWatcher;
 
 // The registry, on the bus as org.kde.StatusNotifierWatcher.
 class StatusNotifierWatcher : public QObject, protected QDBusContext {

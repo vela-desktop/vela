@@ -93,12 +93,20 @@ These globals are withheld from sandboxed clients and from Xwayland
 | Whether the user is away | `ext_idle_notifier_v1` |
 | Minting sandbox sockets | `wp_security_context_manager_v1` |
 
-Sandboxed clients can export their own window to a [portal
-dialog](desktop-portals.md#parent-windows) using xdg-foreign v1 or v2.
-The chooser imports the opaque handle. It can neither enumerate the
-caller's windows through this protocol nor rely on the handle as proof of
-an application's identity. The xdg-dialog modal hint alone cannot block
-input to somebody else's client.
+In 0.3, sandboxed applications can export their own Wayland windows
+through xdg-foreign v1 or v2. Both versions use one registry so a
+[dialog service](desktop-portals.md#parent-windows) can import a handle
+from either kind of client. The opaque handle identifies the exported
+surface while the export lasts.
+It grants no window enumeration and conveys no application identity.
+Vela accepts the xdg-dialog modal hint. The application remains
+responsible for blocking input to its own windows.
+
+An imported parent on another desktop must not let a dialog switch
+desktops and take focus. Vela signals attention there instead. A
+relationship established after the dialog maps changes stacking but
+leaves the dialog where the user placed it. Releasing the handle
+leaves the dialog open. See the [two-client tests](../tests/functional/test_foreign.py).
 
 A client is sandboxed when it connected through a `wp_security_context_v1`
 socket (Flatpak 1.15 and later create one per app), when its process has

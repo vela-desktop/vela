@@ -3,13 +3,14 @@
 
 #include "bluetooth.h"
 
+#ifdef VELA_HAVE_LOGIND
+#include "buswatch.h"
+#endif
 #include "process.h"
 #include "server.h"
-#include "util.h"
 
 #include <errno.h>
 #include <limits.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,25 +44,12 @@ static void start_daemon(struct vela_server *server)
 #ifdef VELA_HAVE_LOGIND
 static sd_bus *lock_bus;
 static char *lock_session_path;
-static struct wl_event_source *bus_source;
-static struct wl_event_source *write_timer;
+static struct vela_bus_watch bus_watch;
 static bool start_pending;
-
-static void stop_dispatch(void)
-{
-    if (bus_source) {
-        wl_event_source_remove(bus_source);
-        bus_source = NULL;
-    }
-    if (write_timer) {
-        wl_event_source_remove(write_timer);
-        write_timer = NULL;
-    }
-}
 
 static void finish_hint(struct vela_server *server, int result)
 {
-    stop_dispatch();
+    vela_bus_watch_stop(&bus_watch);
     if (result < 0) {
         wlr_log(WLR_ERROR, "Bluetooth lock hint: %s", strerror(-result));
         lock_bus = sd_bus_close_unref(lock_bus);
@@ -70,54 +58,6 @@ static void finish_hint(struct vela_server *server, int result)
         start_pending = false;
         start_daemon(server);
     }
-}
-
-static int drain_hint(void *data);
-
-static int bus_ready(int fd, uint32_t mask, void *data)
-{
-    return drain_hint(data);
-}
-
-static int watch_bus(struct vela_server *server, bool more_work)
-{
-    uint64_t deadline;
-    int r = sd_bus_get_timeout(lock_bus, &deadline);
-    if (r < 0) {
-        return r;
-    }
-    int events = sd_bus_get_events(lock_bus);
-    if (events < 0) {
-        return events;
-    }
-    uint32_t mask = (events & POLLIN ? WL_EVENT_READABLE : 0) | (events & POLLOUT ? WL_EVENT_WRITABLE : 0);
-    if (!bus_source) {
-        int fd = sd_bus_get_fd(lock_bus);
-        if (fd < 0) {
-            return fd;
-        }
-        bus_source = wl_event_loop_add_fd(server->loop, fd, mask, bus_ready, server);
-        if (!bus_source) {
-            return -errno;
-        }
-    } else if (wl_event_source_fd_update(bus_source, mask) < 0) {
-        return -errno;
-    }
-    int delay = 0; // zero disarms a Wayland timer
-    if (more_work) {
-        delay = 1;
-    } else if (deadline != UINT64_MAX) {
-        uint64_t now = vela_now_ns() / 1000;
-        uint64_t ms = deadline > now ? (deadline - now) / 1000 + 1 : 1;
-        delay = ms > INT_MAX ? INT_MAX : (int)ms;
-    }
-    if (delay && !write_timer) {
-        write_timer = wl_event_loop_add_timer(server->loop, drain_hint, server);
-        if (!write_timer) {
-            return -errno;
-        }
-    }
-    return write_timer && wl_event_source_timer_update(write_timer, delay) < 0 ? -errno : 0;
 }
 
 // sd_bus_send normally writes immediately. Drive authentication and queued
@@ -137,7 +77,10 @@ static int drain_hint(void *data)
             break;
         }
         if (r == 0 || i == 15) {
-            r = watch_bus(server, r > 0);
+            bus_watch.loop = server->loop;
+            bus_watch.dispatch = drain_hint;
+            bus_watch.data = server;
+            r = vela_bus_watch_update(&bus_watch, lock_bus, r > 0);
             if (r >= 0) {
                 return 0;
             }
@@ -209,7 +152,7 @@ void vela_bluetooth_start(struct vela_server *server)
 void vela_bluetooth_finish(void)
 {
 #ifdef VELA_HAVE_LOGIND
-    stop_dispatch();
+    vela_bus_watch_stop(&bus_watch);
     start_pending = false;
     free(lock_session_path);
     lock_session_path = NULL;

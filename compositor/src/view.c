@@ -1858,6 +1858,22 @@ static void forget(struct vela_view *view)
     vela_focus_forget_view(server, view, was_focused);
 }
 
+static struct wlr_box dialog_anchor(struct vela_view *parent, struct wlr_box area)
+{
+    if (!parent || parent->minimized) {
+        return area;
+    }
+    if (!parent->animating) {
+        return vela_view_frame_box(parent);
+    }
+    // The opening animation moves the tree, but the child will stay
+    // where it was placed. Center it on the parent's final frame.
+    struct wlr_box frame = vela_view_geometry(parent);
+    frame.x += (int)lround(parent->target_x);
+    frame.y += (int)lround(parent->target_y);
+    return frame;
+}
+
 void vela_view_mapped(struct vela_view *view, uint64_t background_workspace)
 {
     struct vela_server *server = view->server;
@@ -1886,15 +1902,12 @@ void vela_view_mapped(struct vela_view *view, uint64_t background_workspace)
             vela_view_configure_size(view, place.width, place.height);
         }
     } else if (output) {
-        // New windows in the center of the usable area, like Windows; never
-        // larger than it (some apps remember the size they had on another
-        // output or in another session).
-        const struct wlr_box area = output->usable;
+        // Even a dialog centered on its parent must fit the usable area.
         struct wlr_box frame = vela_output_fit(output, (struct wlr_box) { 0, 0, geometry.width, geometry.height });
         if (frame.width < geometry.width || frame.height < geometry.height) {
             vela_view_configure_size(view, frame.width, frame.height);
         }
-        const struct wlr_box anchor = imported && !imported->minimized ? vela_view_frame_box(imported) : area;
+        const struct wlr_box anchor = dialog_anchor(imported, output->usable);
         frame.x = anchor.x + (anchor.width - frame.width) / 2;
         frame.y = anchor.y + (anchor.height - frame.height) / 2;
         frame = vela_output_fit(output, frame);
@@ -2073,6 +2086,9 @@ static void handle_unmap(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, unmap);
     vela_view_unmapped(view);
+    // An xdg_toplevel can remap on another desktop. Its old activation
+    // must not suppress attention or appear on the new taskbar handle.
+    view->activated = false;
 }
 
 // A client can add its shadows back when it leaves a tile. Keep the

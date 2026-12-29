@@ -20,8 +20,8 @@
 #include <QSettings>
 
 #include <QDBusConnection>
-#include <QDBusInterface>
-#include <QDBusReply>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
 #include <QLocalSocket>
 #include <QTimer>
 #include <QStandardPaths>
@@ -200,17 +200,14 @@ void ShellController::lock()
 
 namespace {
 
-QDBusInterface login1()
-{
-    return QDBusInterface(QStringLiteral("org.freedesktop.login1"), QStringLiteral("/org/freedesktop/login1"),
-        QStringLiteral("org.freedesktop.login1.Manager"), QDBusConnection::systemBus());
-}
-
+// Not through QDBusInterface: creating one waits for logind.
 void callLogin1(const char* method)
 {
-    // interactive = true: if authorization is needed, polkit asks for it.
-    QDBusInterface manager = login1();
-    manager.asyncCall(QLatin1String(method), true);
+    QDBusMessage message = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.login1"),
+        QStringLiteral("/org/freedesktop/login1"), QStringLiteral("org.freedesktop.login1.Manager"),
+        QLatin1String(method));
+    message << true; // interactive: if authorization is needed, polkit asks for it
+    QDBusConnection::systemBus().asyncCall(message);
 }
 
 } // namespace
