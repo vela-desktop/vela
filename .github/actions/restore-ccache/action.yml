@@ -10,6 +10,9 @@ inputs:
     description: Compiler and build configuration, including the cache version
     required: true
 outputs:
+  base-match:
+    description: Restored branch key, including prefix matches
+    value: ${{ steps.base.outputs.cache-matched-key }}
   save-key:
     description: Immutable key for the writer, empty on exact hits and read-only events
     value: ${{ steps.configure.outputs.save-key }}

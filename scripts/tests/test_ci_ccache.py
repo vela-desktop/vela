@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from textwrap import dedent
 import unittest
 from urllib.parse import unquote
 
@@ -101,6 +102,46 @@ fi
         (store / "new").write_bytes(b"x" * 2_000)
         self.assertEqual(self.prepare(env), "path=.ccache-pr")
         self.assertIn("--trim-dir .ccache-pr --trim-method mtime --trim-max-size 192M", calls.read_text())
+
+    def test_memcheck_recovers_only_a_validated_nightly_into_an_empty_cache(self):
+        workflow = (ACTIONS.parent / "workflows/valgrind.yml").read_text()
+        self.assertIn("if: steps.cache.outputs.base-match == ''", workflow)
+        self.assertIn("workflow_id: 'valgrind.yml', branch: 'main'", workflow)
+        self.assertIn("event: 'schedule', status: 'success'", workflow)
+        self.assertIn("digest-mismatch: error", workflow)
+        self.assertIn("if: steps.recovery.outcome == 'success'", workflow)
+        self.assertIn("if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'", workflow)
+        self.assertEqual(workflow.count("name: memcheck-objects-v1-${{ env.CACHE_LANE }}"), 2)
+
+        def run_step(title):
+            step = workflow.split(f"- name: {title}", 1)[1].split("\n      - ", 1)[0]
+            script = dedent(step.split("run: |\n", 1)[1])
+            self.invoke(env, "sh", "-e", "-c", script)
+
+        env, _ = self.configure("schedule", RUNNER_TEMP=str(self.workspace))
+        stub = self.workspace / "ccache"
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+        env["PATH"] = f"{self.workspace}:{env['PATH']}"
+        cache = Path(env["CCACHE_DIR"])
+        cache.mkdir()
+        obj = cache / "object"
+        with obj.open("wb") as stream:
+            stream.truncate(160 * 1024 * 1024 + 1)
+        run_step("Bound the nightly fallback")
+        self.assertNotIn("ready=true", self.output.read_text())
+        obj.write_text("verified")
+        run_step("Bound the nightly fallback")
+        self.assertIn("ready=true", self.output.read_text())
+        seed = self.workspace / "memcheck-seed"
+        (self.workspace / "memcheck-objects").rename(seed)
+        run_step("Use only a complete download after a cache miss")
+        self.assertEqual(obj.read_text(), "verified")
+        seed.mkdir()
+        (seed / "object").write_text("unexpected")
+        run_step("Use only a complete download after a cache miss")
+        self.assertEqual(obj.read_text(), "verified")
+        self.assertFalse((cache / "memcheck-seed").exists())
 
     @unittest.skipUnless(shutil.which("ccache") and shutil.which("cc"), "needs ccache and a C compiler")
     def test_real_pr_delta_survives_a_new_base_and_invalidates_changed_input(self):
