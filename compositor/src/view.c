@@ -1863,14 +1863,15 @@ static struct wlr_box dialog_anchor(struct vela_view *parent, struct wlr_box are
     if (!parent || parent->minimized) {
         return area;
     }
-    if (!parent->animating) {
-        return vela_view_frame_box(parent);
+    // The parent can move to its new origin before the client commits
+    // the requested size. Once acknowledged, use the actual frame again.
+    struct wlr_box frame = parent->size_pending ? output_frame(parent) : vela_view_frame_box(parent);
+    if (parent->animating) {
+        // The child's placement outlives the parent's opening animation.
+        const struct wlr_box geometry = vela_view_geometry(parent);
+        frame.x = (int)lround(parent->target_x) + geometry.x;
+        frame.y = (int)lround(parent->target_y) + geometry.y;
     }
-    // The opening animation moves the tree, but the child will stay
-    // where it was placed. Center it on the parent's final frame.
-    struct wlr_box frame = vela_view_geometry(parent);
-    frame.x += (int)lround(parent->target_x);
-    frame.y += (int)lround(parent->target_y);
     return frame;
 }
 
@@ -1890,7 +1891,11 @@ void vela_view_mapped(struct vela_view *view, uint64_t background_workspace)
     if (imported && wl_resource_get_client(imported->xdg->resource) == wl_resource_get_client(view->xdg->resource)) {
         imported = NULL;
     }
-    // Initial configure and map must agree on the selected output.
+    // A fixed window must keep the output used for its configure. A
+    // dialog restored before map follows its parent if it has moved.
+    if (imported && !view->fullscreen && !view->maximized) {
+        view->initial_output_name[0] = '\0';
+    }
     struct vela_output *output = initial_output(view);
     view->initial_output_name[0] = '\0';
     struct wlr_box geometry = vela_view_geometry(view);

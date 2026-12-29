@@ -67,7 +67,7 @@ bool foreign_parent(struct wl_surface *surface, const char *handle)
     return true;
 }
 
-bool foreign_command(struct wl_display *display, struct wl_surface *surface, const char *command)
+bool foreign_command(struct wl_surface *surface, const char *command)
 {
     if (!strcmp(command, "export1") && exporter1 && !export1) {
         static const struct zxdg_exported_v1_listener listener = { .handle = handle1 };
@@ -95,15 +95,8 @@ bool foreign_command(struct wl_display *display, struct wl_surface *surface, con
     } else if (!strcmp(command, "unmap")) {
         wl_surface_attach(surface, NULL, 0, 0);
         wl_surface_commit(surface);
-    } else if (!strcmp(command, "remap")) {
-        // Start another configure cycle on the same xdg_toplevel.
-        wl_surface_commit(surface);
     } else {
         return false;
     }
-    if (wl_display_roundtrip(display) < 0) {
-        return false;
-    }
-    fprintf(stderr, "done %.6s\n", command);
     return true;
 }
