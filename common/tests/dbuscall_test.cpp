@@ -5,6 +5,7 @@
 
 #include "dbuscall.h"
 
+#include <QPointer>
 #include <QTest>
 
 #include <memory>
@@ -102,7 +103,10 @@ private slots:
         auto receiver = std::make_unique<QObject>();
         vela::dbus::getAll(m_client, m_service, m_path, m_interface, receiver.get(),
             [&called](const std::optional<QVariantMap>&) { called = true; });
+        QPointer<QDBusPendingCallWatcher> watcher = receiver->findChild<QDBusPendingCallWatcher*>();
+        QVERIFY(watcher);
         receiver.reset();
+        QVERIFY(!watcher);
         bool after = false;
         vela::dbus::getAll(m_client, m_service, m_path, m_interface, this,
             [&after](const std::optional<QVariantMap>&) { after = true; });

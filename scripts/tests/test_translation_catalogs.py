@@ -141,14 +141,28 @@ vela_write_languages()
             (src / "main.cpp").write_text("""
 #include "language.h"
 #include <QTextStream>
+#include <memory>
+#include <utility>
 int main(int argc, char **argv)
 {
-    QCoreApplication app(argc, argv);
-    vela::language::install(QStringLiteral("files"));
-    QTextStream(stdout) << vela::language::effective() << ' '
-                        << QCoreApplication::translate("Test", "Home") << ' '
-                        << QCoreApplication::translate("Test", "%n item(s)", nullptr, 1) << ' '
-                        << QCoreApplication::translate("Test", "%n item(s)", nullptr, 2);
+    // The application-owned watcher must retain the callback until shutdown.
+    std::weak_ptr<int> lifetime;
+    {
+        QCoreApplication app(argc, argv);
+        {
+            auto probe = std::make_shared<int>();
+            lifetime = probe;
+            std::function<void()> changed = [probe] {};
+            vela::language::install(QStringLiteral("files"), std::move(changed));
+        }
+        if (lifetime.expired())
+            return 1;
+        QTextStream(stdout) << vela::language::effective() << ' '
+                            << QCoreApplication::translate("Test", "Home") << ' '
+                            << QCoreApplication::translate("Test", "%n item(s)", nullptr, 1) << ' '
+                            << QCoreApplication::translate("Test", "%n item(s)", nullptr, 2);
+    }
+    return lifetime.expired() ? 0 : 2;
 }
 """, encoding="utf-8")
             subprocess.run(["cmake", "-S", src, "-B", build, "-G", self.generator], check=True)

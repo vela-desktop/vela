@@ -859,9 +859,6 @@ static void copy_row(uint8_t *restrict dst, const uint8_t *restrict src, size_t 
         for (size_t i = 0; i < pixels; ++i) {
             const size_t x = i * sizeof(mask);
             uint32_t pixel;
-            // The analyzer loses the caller's initialized words through the
-            // byte pointer (readback_test.c passes a uint32_t array).
-            // NOLINTNEXTLINE(clang-analyzer-unix.cstring.UninitializedRead)
             memcpy(&pixel, src + x, sizeof(pixel));
             pixel |= mask;
             memcpy(dst + x, &pixel, sizeof(pixel));
@@ -871,7 +868,6 @@ static void copy_row(uint8_t *restrict dst, const uint8_t *restrict src, size_t 
     // Callers use whole-pixel rows. Still bound every conversion by the
     // complete pixel count, preserving any partial final pixel verbatim.
     if (copied < bytes) {
-        // NOLINTNEXTLINE(clang-analyzer-unix.cstring.UninitializedRead): as above
         memcpy(dst + copied, src + copied, bytes - copied);
     }
 }
