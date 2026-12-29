@@ -37,6 +37,7 @@ struct vela_recovery_labels {
 struct vela_recovery_frame {
     uint32_t seq;
     bool notified, presented;
+    bool held_for_test;
     struct vela_recovery_labels labels;
 };
 

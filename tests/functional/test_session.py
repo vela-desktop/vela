@@ -773,17 +773,16 @@ exec "${{0%/*}}/bin/vela-shell" taskbar --namespace vela-taskbar
         vela.input("batch", "move", round(600 / scale + 144), round(450 / scale + 56), "click", *queued)
         self.wait_for_confirmation(vela)
 
-    def wait_for_confirmation(self, vela, *, presented=True):
+    def wait_for_confirmation(self, vela):
         def red_button(_):
             red, green, blue = vela.pixels().at(round(600 - 188 * vela.scale), round(450 + 56 * vela.scale))
             return red > 140 and green < 80 and blue < 80
 
         vela.wait_for(red_button, read_state=False, what="the red sign-out confirmation")
-        if presented:
-            # Capturing a committed buffer can precede its virtual vblank.
-            frame = vela.state().output["frames"]
-            vela.pixels()
-            vela.wait_for(lambda s: s.output["frames"] > frame, what="confirmation presented")
+        # Capturing a committed buffer can precede its virtual vblank.
+        frame = vela.state().output["frames"]
+        vela.pixels()
+        vela.wait_for(lambda s: s.output["frames"] > frame, what="confirmation presented")
 
     def test_clean_exit_does_not_arm_recovery(self):
         with self.session(failures=0) as vela:
@@ -896,20 +895,23 @@ exec "${{0%/*}}/bin/vela-shell" taskbar --namespace vela-taskbar
                           timeout=4, what="a working session after the queued click")
 
     def test_committed_warning_must_be_presented_before_logout(self):
-        # A long virtual refresh interval separates the buffer available to
-        # screencopy from the next presentation, counted in outputs[].frames.
-        with self.session(env={"VELA_OUTPUT_SIZE": "1200x900@1", "VELA_LATCH": "0"}) as vela:
+        # Hold just the warning at the virtual vblank. Even if the test
+        # process is descheduled, the first click still lands before present.
+        hold = Path(self.enterContext(tempfile.TemporaryDirectory())) / "hold-warning"
+        env = {"VELA_TEST_FAULTS": "1", "VELA_TEST_HOLD_RECOVERY_PRESENT_FILE": str(hold)}
+        with self.session(failures=100, env=env) as vela:
             vela.wait_for_log("retrying in 10 s")
             with vela.input_session() as send:
-                send("move", 744, 506)
                 vela.wait_for(lambda _: vela.pixels().at(412, 506)[2] > 140, read_state=False, what="Retry button")
-                before = vela.state().output["frames"]
-                send("click")
-                self.wait_for_confirmation(vela, presented=False)
-                frame = vela.state().output["frames"]
-                self.assertEqual(frame, before + 1)  # Only Retry has reached the display.
-                send("move", 456, 506, "click")
-                self.assertEqual(vela.state().output["frames"], frame)
+                hold.touch()
+                try:
+                    send("move", 744, 506, "click")
+                    vela.wait_for_log("holding recovery warning before presentation", timeout=5)
+                    frame = vela.state().output["frames"]
+                    send("move", 456, 506, "click")
+                    self.assertEqual(vela.state().output["frames"], frame)
+                finally:
+                    hold.unlink()
                 vela.wait_for(lambda s: s.output["frames"] > frame, what="warning presented")
                 send("click")
             self.assertEqual(vela.process.wait(timeout=15), 0)

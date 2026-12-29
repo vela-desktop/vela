@@ -1136,6 +1136,25 @@ static void arm_virtual_vblank(struct vela_output *output)
     output->vblank_armed = true;
 }
 
+// Let a headless test deliver input between the warning commit and its
+// presentation. Keep dispatching events while the private marker exists.
+static bool hold_recovery_for_test(struct vela_output *output, uint32_t seq)
+{
+    struct vela_recovery_frame *frame = &output->recovery[seq % VELA_FRAME_PENDING_SLOTS];
+    if (frame->seq != seq || !frame->labels.warning || !frame->labels.caption || !vela_env_one("VELA_TEST_FAULTS")) {
+        return false;
+    }
+    const char *path = getenv("VELA_TEST_HOLD_RECOVERY_PRESENT_FILE");
+    if (!path || !*path || access(path, F_OK) != 0) {
+        return false;
+    }
+    if (!frame->held_for_test) {
+        frame->held_for_test = true;
+        wlr_log(WLR_INFO, "%s: holding recovery warning before presentation", output->wlr->name);
+    }
+    return true;
+}
+
 static int handle_virtual_vblank(int fd, uint32_t mask, void *data)
 {
     struct vela_output *output = data;
@@ -1173,6 +1192,10 @@ static int handle_virtual_vblank(int fd, uint32_t mask, void *data)
         const struct presentation present = { output->awaiting.seq, shown_at, period };
         // A modeset or power change may have replaced the waiting buffer.
         bool shown = output->powered && output->wlr->enabled && output->wlr->commit_seq == present.seq;
+        if (shown && hold_recovery_for_test(output, present.seq)) {
+            arm_virtual_vblank(output);
+            return 0;
+        }
         vela_recovery_panel_presented(output, present.seq, shown);
         collect_costs(output, &present);
         output->awaiting_present = false;
