@@ -46,6 +46,7 @@
 #include "searchresults.h"
 #include "sleepguard.h"
 #include "powercontroller.h"
+#include "quickitems.h"
 #include "servicemenus.h"
 #include "shellcontroller.h"
 #include "shortcutrunner.h"
@@ -158,18 +159,23 @@ int rebuildCurveShapes(QQuickItem* root)
     while (!items.isEmpty()) {
         QQuickItem* item = items.takeLast();
         items += item->childItems();
-        if (!item->inherits("QQuickShape")) {
+        const QMetaEnum types = vela::quick::propertyEnum(item, "rendererType");
+        if (!types.isValid()) {
             continue;
         }
-        const QMetaObject* meta = item->metaObject();
-        const QMetaEnum types = meta->enumerator(meta->indexOfEnumerator("RendererType"));
         const int curve = types.keyToValue("CurveRenderer");
         if (curve < 0 || item->property("rendererType").toInt() != curve) {
             continue;
         }
-        const QVariant preferred = item->property("preferredRendererType");
-        item->setProperty("preferredRendererType", types.keyToValue("GeometryRenderer"));
-        item->setProperty("preferredRendererType", preferred);
+        const QMetaObject* meta = item->metaObject();
+        const QMetaProperty renderer = meta->property(meta->indexOfProperty("preferredRendererType"));
+        const int geometry = types.keyToValue("GeometryRenderer");
+        if (!renderer.isWritable() || geometry < 0) {
+            continue;
+        }
+        const QVariant preferred = renderer.read(item);
+        renderer.write(item, geometry);
+        renderer.write(item, preferred);
         rebuilt++;
     }
     return rebuilt;

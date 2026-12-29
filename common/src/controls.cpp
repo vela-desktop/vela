@@ -5,6 +5,7 @@
 
 #include "controlsregistration.h"
 #include "iconprovider.h"
+#include "quickitems.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -42,7 +43,7 @@ void roundedItems(QQuickItem* item, double opacity, QRectF shown, QJsonArray& ou
     }
     QVariant radius = item->property("radius");
     // A picture is a shape with square corners: what it shows, in its box.
-    const bool picture = item->inherits("QQuickImage") && item->property("status").toInt() == 1;
+    const bool picture = vela::quick::isReadyImage(item);
     QRectF local(0, 0, item->width(), item->height());
     if (picture) {
         radius = 0.0;
