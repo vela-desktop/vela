@@ -10,6 +10,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- A Wayland dialog opened by another application can appear over the
+  window that requested it, even on a second monitor. If that window is
+  on another desktop, Vela signals the dialog there without switching
+  desktops.
+
 - File Explorer no longer crashes when you type a name with no matching
   first letter before selecting a file.
 
