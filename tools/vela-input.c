@@ -433,7 +433,7 @@ static int runActions(int count, char** words)
             usage("vela-input");
             ok = 0;
         }
-        if (!batch || i + 1 == count) {
+        if (!batch || !ok || i + 1 == count) {
             wl_display_roundtrip(display);
         }
     }

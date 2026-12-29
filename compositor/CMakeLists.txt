@@ -246,6 +246,12 @@ target_include_directories(vela-compositor-objects PRIVATE
 target_compile_definitions(vela-compositor-objects PRIVATE WLR_USE_UNSTABLE
     VELA_LIBEXECDIR="${CMAKE_INSTALL_FULL_LIBEXECDIR}"
     VELA_HAVE_UPDATER=$<BOOL:${VELA_BUILD_UPDATER}>)
+if(VELA_BUILD_SHELL)
+    target_link_libraries(vela-compositor-objects PRIVATE vela-languages)
+else()
+    # Without Qt catalogs the recovery panel still has its built-in labels.
+    set_property(SOURCE src/recovery_panel.c APPEND PROPERTY COMPILE_DEFINITIONS VELA_LANGUAGE_CODES="en,it")
+endif()
 # Only Vulkan and the fixture that includes its implementation read the version.
 set_property(SOURCE src/render/vulkan.c tests/vulkan_device_init_test.c APPEND PROPERTY COMPILE_DEFINITIONS
     VELA_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}

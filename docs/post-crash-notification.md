@@ -53,8 +53,10 @@ limit retain their earlier policies.
 During the pause the compositor draws a small panel using its own scene,
 Vulkan and title-bar text renderer. It can still show the recovery actions
 when the Qt runtime fails to load. The C fallback has English and Italian
-labels and reads the language choice when the panel opens. The regular
-post-crash notification still uses the shell's Qt catalogs.
+labels and reads the language choice when the panel opens. An empty or
+unknown choice follows the session language. Other valid catalog choices
+use English in the panel. The regular post-crash notification still uses
+the shell's Qt catalogs.
 
 - **Retry now** or a tap on **Super** brings the pending attempt forward.
   Repeated requests share one deadline, at least a second after failure.
@@ -65,10 +67,10 @@ post-crash notification still uses the shell's Qt catalogs.
   uses the usual terminal choice and minimizes the panel. That application
   may itself depend on the failing library. **Sign out** requires a second
   click to confirm that the session and its apps will close. A click at
-  the old Retry position cannot confirm sign-out until the compositor
-  has drawn both the warning and the button in successful frames. They
-  can appear separately when using the magnifier. Disconnecting a mouse
-  with the button held or using two mice for one press cancels confirmation.
+  the old Retry position cannot confirm sign-out until the display has
+  presented both the warning and the button label. They can appear in
+  separate frames when using the magnifier. Disconnecting a mouse with
+  the button held or using two mice for one press cancels any panel action.
 - The panel stays out of the lock screen and system prompts. It goes away
   when the supervised replacement maps a taskbar or wallpaper. An app using
   the same layer name cannot dismiss it. An already running shell that

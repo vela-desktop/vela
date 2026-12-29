@@ -4,6 +4,7 @@
 #include "recovery_panel.h"
 
 #include "alloc/alloc.h"
+#include "bindings.h"
 #include "color.h"
 #include "config.h"
 #include "decoration.h"
@@ -11,6 +12,7 @@
 #include "interact.h"
 #include "listen.h"
 #include "output.h"
+#include "recovery_language.h"
 #include "render/renderer.h"
 #include "scene/frame.h"
 #include "scene/scene.h"
@@ -20,9 +22,12 @@
 #include "util.h"
 #include "view.h"
 
+#ifndef VELA_LANGUAGE_CODES
+#include "vela_languages.h"
+#endif
+
 #include <math.h>
 #include <stdlib.h>
-#include <string.h>
 #include <wlr/types/wlr_output.h>
 
 enum page { RECOVER, CONFIRM, TAB };
@@ -39,8 +44,9 @@ struct vela_recovery_panel {
     struct vela_tree *tree;
     struct vela_rect_node *background;
     struct vela_buffer_node *status;
-    uint64_t pending_warning, pending_caption;
+    struct vela_recovery_labels pending;
     struct wl_listener mouse_frame, mouse_destroy;
+    enum vela_recovery_action mouse_action;
     struct button buttons[4];
     int count;
     enum page page;
@@ -56,11 +62,7 @@ static bool use_italian(void)
     struct vela_config config;
     vela_config_read(&config);
     const char *language = vela_config_get(&config, "language", "");
-    const char *keys[] = { "LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG" };
-    for (size_t i = 0; (!language || !*language) && i < sizeof(keys) / sizeof(*keys); ++i) {
-        language = getenv(keys[i]);
-    }
-    bool italian = language && strncmp(language, "it", 2) == 0 && strchr("_-.@:", language[2]);
+    bool italian = vela_recovery_italian(language, VELA_LANGUAGE_CODES);
     vela_config_finish(&config);
     return italian;
 }
@@ -79,15 +81,16 @@ static void destroy_nodes(struct vela_node *node)
     vela_node_destroy(node);
 }
 
-static void cancel_confirmation(struct vela_recovery_panel *panel)
+static void cancel_mouse_action(struct vela_recovery_panel *panel)
 {
+    panel->mouse_action = VELA_RECOVERY_NONE;
     vela_unlisten(&panel->mouse_frame);
     vela_unlisten(&panel->mouse_destroy);
 }
 
 static void clear(struct vela_recovery_panel *panel)
 {
-    cancel_confirmation(panel);
+    cancel_mouse_action(panel);
     if (panel->server->interaction) {
         panel->server->interaction->recovery_press = VELA_RECOVERY_NONE;
     }
@@ -96,7 +99,7 @@ static void clear(struct vela_recovery_panel *panel)
     }
     panel->tree = NULL;
     panel->status = NULL;
-    panel->pending_warning = panel->pending_caption = 0;
+    panel->pending = (struct vela_recovery_labels) { 0 };
     panel->count = 0;
 }
 
@@ -189,7 +192,7 @@ static void button(
         return;
     }
     if (action == VELA_RECOVERY_SIGN_OUT) {
-        panel->pending_caption = caption->serial;
+        panel->pending.caption = caption->serial;
     }
     panel->buttons[panel->count++] = (struct button) { action, fill, caption, color, hover };
 }
@@ -228,7 +231,7 @@ static void draw(struct vela_recovery_panel *panel, struct wlr_box output)
             label(panel, it ? "Le modifiche non salvate andranno perse." : "You will lose any unsaved changes.", 14,
                 text, 20, 92, 408, false);
         if (warning) {
-            panel->pending_warning = warning->serial;
+            panel->pending.warning = warning->serial;
             button(panel, VELA_RECOVERY_SIGN_OUT, it ? "Esci" : "Sign out", 16, 134, 128);
         }
         button(panel, VELA_RECOVERY_CANCEL, it ? "Annulla" : "Cancel", 304, 134, 128);
@@ -304,23 +307,79 @@ void vela_recovery_panel_update(struct vela_server *server, int seconds)
     }
 }
 
-// A queued click on Retry must not confirm sign-out at the same coordinates
-// before the warning and button have been drawn. A magnifier may show them
-// in separate frames. Buffer serials are unique across the scene.
-void vela_recovery_panel_rendered(struct vela_recovery_panel *panel, const struct vela_elements *elements)
+// A click on Retry must not confirm sign-out at the same coordinates until
+// the display has shown both labels. A magnifier can show them separately.
+struct vela_recovery_frame *vela_recovery_panel_begin_frame(struct vela_output *output)
 {
-    for (int i = elements->count - 1; i >= 0 && (panel->pending_warning || panel->pending_caption); --i) {
+    const struct vela_recovery_panel *panel = output->server->recovery_panel;
+    if (!panel || (!panel->pending.warning && !panel->pending.caption)) {
+        return NULL;
+    }
+    // Some backends report presentation inside the commit itself. Reserve
+    // the slot first, but wait for the renderer to validate the buffer.
+    uint32_t seq = output->wlr->commit_seq + 1;
+    struct vela_recovery_frame *frame = &output->recovery[seq % VELA_FRAME_PENDING_SLOTS];
+    *frame = (struct vela_recovery_frame) { .seq = seq };
+    return frame;
+}
+
+static void finish_frame(struct vela_output *output, struct vela_recovery_frame *frame)
+{
+    struct vela_recovery_labels *pending = &output->server->recovery_panel->pending;
+    bool warning = pending->warning && frame->labels.warning == pending->warning;
+    bool caption = pending->caption && frame->labels.caption == pending->caption;
+    frame->labels = (struct vela_recovery_labels) { 0 };
+    if (frame->presented) {
+        if (warning) {
+            pending->warning = 0;
+        }
+        if (caption) {
+            pending->caption = 0;
+        }
+    } else if ((warning || caption) && output->powered && output->wlr->enabled
+        && output->wlr->commit_seq == frame->seq) {
+        // A discarded buffer may have been the last change on an idle output.
+        vela_output_frame_damage_whole(output->frame);
+    }
+}
+
+bool vela_recovery_panel_submitted(struct vela_output *output, struct vela_recovery_frame *frame)
+{
+    struct vela_recovery_panel *panel = output->server->recovery_panel;
+    if (!panel || output->wlr->commit_seq != frame->seq) {
+        return false;
+    }
+    const struct vela_elements *elements = &output->frame->last;
+    for (int i = elements->count - 1; i >= 0; --i) {
         const struct vela_element *element = &elements->items[i];
         if (!element->visible || !element->buffer_serial) {
             continue;
         }
-        if (element->buffer_serial == panel->pending_warning) {
-            panel->pending_warning = 0;
+        if (element->buffer_serial == panel->pending.warning) {
+            frame->labels.warning = element->buffer_serial;
         }
-        if (element->buffer_serial == panel->pending_caption) {
-            panel->pending_caption = 0;
+        if (element->buffer_serial == panel->pending.caption) {
+            frame->labels.caption = element->buffer_serial;
+        }
+        if (frame->labels.warning == panel->pending.warning && frame->labels.caption == panel->pending.caption) {
+            break;
         }
     }
+    if (frame->notified) {
+        finish_frame(output, frame);
+    }
+    return frame->labels.warning || frame->labels.caption;
+}
+
+void vela_recovery_panel_presented(struct vela_output *output, uint32_t seq, bool presented)
+{
+    struct vela_recovery_frame *frame = &output->recovery[seq % VELA_FRAME_PENDING_SLOTS];
+    if (!output->server->recovery_panel || frame->seq != seq || frame->notified) {
+        return;
+    }
+    frame->notified = true;
+    frame->presented = presented;
+    finish_frame(output, frame);
 }
 
 enum vela_recovery_action vela_recovery_panel_hit(
@@ -341,7 +400,7 @@ enum vela_recovery_action vela_recovery_panel_hit(
         if (lx >= x && lx < x + fill->width && ly >= y && ly < y + fill->height) {
             // Vulkan can defer an upload even when the texture exists.
             if (!vela_texture_shown(button->label->texture)
-                || (button->action == VELA_RECOVERY_SIGN_OUT && (panel->pending_warning || panel->pending_caption))) {
+                || (button->action == VELA_RECOVERY_SIGN_OUT && (panel->pending.warning || panel->pending.caption))) {
                 return VELA_RECOVERY_PANEL;
             }
             return button->action;
@@ -367,13 +426,16 @@ void vela_recovery_panel_hover(struct vela_server *server, enum vela_recovery_ac
     }
 }
 
-void vela_recovery_panel_activate(struct vela_server *server, enum vela_recovery_action action)
+static void activate(struct vela_recovery_panel *panel, enum vela_recovery_action action)
 {
-    struct vela_recovery_panel *panel = server->recovery_panel;
-    if (!panel) {
+    struct vela_server *server = panel->server;
+    if (server->locked || vela_focus_is_modal(server) || vela_views_system_prompt(server)) {
         return;
     }
     switch (action) {
+    case VELA_RECOVERY_RETRY: vela_shell_retry(server); return;
+    case VELA_RECOVERY_SIGN_OUT: vela_server_quit(server); return;
+    case VELA_RECOVERY_TERMINAL:
     case VELA_RECOVERY_MINIMIZE: panel->page = TAB; break;
     case VELA_RECOVERY_ASK_SIGN_OUT: panel->page = CONFIRM; break;
     case VELA_RECOVERY_RESTORE:
@@ -388,35 +450,38 @@ void vela_recovery_panel_activate(struct vela_server *server, enum vela_recovery
         // Stop the second ticks in the tab and refresh the countdown on restore.
         vela_shell_recovery_refresh(server, true);
     }
+    if (action == VELA_RECOVERY_TERMINAL) {
+        vela_bindings_terminal();
+    }
 }
 
 static void mouse_destroyed(struct wl_listener *listener, void *data)
 {
     struct vela_recovery_panel *panel = wl_container_of(listener, panel, mouse_destroy);
-    cancel_confirmation(panel);
+    cancel_mouse_action(panel);
 }
 
 static void mouse_frame(struct wl_listener *listener, void *data)
 {
     struct vela_recovery_panel *panel = wl_container_of(listener, panel, mouse_frame);
-    struct vela_server *server = panel->server;
-    cancel_confirmation(panel);
-    if (!server->locked && !vela_focus_is_modal(server) && !vela_views_system_prompt(server)) {
-        vela_server_quit(server);
-    }
+    enum vela_recovery_action action = panel->mouse_action;
+    cancel_mouse_action(panel);
+    activate(panel, action);
 }
 
-void vela_recovery_panel_sign_out(struct vela_server *server, struct wlr_pointer *pointer)
+void vela_recovery_panel_release(
+    struct vela_server *server, enum vela_recovery_action action, struct wlr_pointer *pointer)
 {
+    struct vela_recovery_panel *panel = server->recovery_panel;
+    cancel_mouse_action(panel);
     if (!pointer) {
         // Touch and pen already distinguish cancellation from release.
-        vela_server_quit(server);
+        activate(panel, action);
         return;
     }
     // wlroots releases held buttons while removing a mouse. Only an
     // explicit release finishes with a frame from that same pointer.
-    struct vela_recovery_panel *panel = server->recovery_panel;
-    cancel_confirmation(panel);
+    panel->mouse_action = action;
     vela_listen(&pointer->events.frame, &panel->mouse_frame, mouse_frame);
     vela_listen(&pointer->base.events.destroy, &panel->mouse_destroy, mouse_destroyed);
 }

@@ -773,12 +773,17 @@ exec "${{0%/*}}/bin/vela-shell" taskbar --namespace vela-taskbar
         vela.input("batch", "move", round(600 / scale + 144), round(450 / scale + 56), "click", *queued)
         self.wait_for_confirmation(vela)
 
-    def wait_for_confirmation(self, vela):
+    def wait_for_confirmation(self, vela, *, presented=True):
         def red_button(_):
             red, green, blue = vela.pixels().at(round(600 - 188 * vela.scale), round(450 + 56 * vela.scale))
             return red > 140 and green < 80 and blue < 80
 
         vela.wait_for(red_button, read_state=False, what="the red sign-out confirmation")
+        if presented:
+            # Capturing a committed buffer can precede its virtual vblank.
+            frame = vela.state().output["frames"]
+            vela.pixels()
+            vela.wait_for(lambda s: s.output["frames"] > frame, what="confirmation presented")
 
     def test_clean_exit_does_not_arm_recovery(self):
         with self.session(failures=0) as vela:
@@ -890,6 +895,25 @@ exec "${{0%/*}}/bin/vela-shell" taskbar --namespace vela-taskbar
             vela.wait_for(lambda _: len(self.launches()) == 4, read_state=False,
                           timeout=4, what="a working session after the queued click")
 
+    def test_committed_warning_must_be_presented_before_logout(self):
+        # A long virtual refresh interval separates the buffer available to
+        # screencopy from the next presentation, counted in outputs[].frames.
+        with self.session(env={"VELA_OUTPUT_SIZE": "1200x900@1", "VELA_LATCH": "0"}) as vela:
+            vela.wait_for_log("retrying in 10 s")
+            with vela.input_session() as send:
+                send("move", 744, 506)
+                vela.wait_for(lambda _: vela.pixels().at(412, 506)[2] > 140, read_state=False, what="Retry button")
+                before = vela.state().output["frames"]
+                send("click")
+                self.wait_for_confirmation(vela, presented=False)
+                frame = vela.state().output["frames"]
+                self.assertEqual(frame, before + 1)  # Only Retry has reached the display.
+                send("move", 456, 506, "click")
+                self.assertEqual(vela.state().output["frames"], frame)
+                vela.wait_for(lambda s: s.output["frames"] > frame, what="warning presented")
+                send("click")
+            self.assertEqual(vela.process.wait(timeout=15), 0)
+
     def test_failed_frame_does_not_enable_sign_out(self):
         fault = Path(self.enterContext(tempfile.TemporaryDirectory())) / "fail-commit"
         with self.session(env={"VELA_TEST_FAULTS": "1", "VELA_TEST_FAIL_COMPOSE_COMMIT_FILE": str(fault)}) as vela:
@@ -905,6 +929,19 @@ exec "${{0%/*}}/bin/vela-shell" taskbar --namespace vela-taskbar
             self.wait_for_confirmation(vela)
             vela.input("move", 456, 506, "click")
             self.assertEqual(vela.process.wait(timeout=15), 0)
+
+    def test_unplugging_a_mouse_does_not_retry_or_open_terminal(self):
+        terminal, marker = self.terminal_probe()
+        with self.session(env={"VELA_TERMINAL": str(terminal)}) as vela:
+            vela.wait_for_log("retrying in 10 s")
+            for x in (456, 600):
+                with vela.input_session() as mouse:
+                    mouse("move", x, 506, "down")
+            # Even a manual retry waits for the one-second cooldown.
+            time.sleep(1.1)
+            self.assertEqual(len(self.launches()), 3)
+            self.assertFalse(marker.exists())
+            self.ask_sign_out(vela)  # The panel is still expanded.
 
     def test_unplugging_a_mouse_does_not_confirm_logout(self):
         for overlap in (False, True):
@@ -942,12 +979,16 @@ exec "${{0%/*}}/bin/vela-shell" taskbar --namespace vela-taskbar
             vela.wait_for(lambda _: len(self.launches()) == 4, read_state=False,
                           timeout=4, what="a working session after the cancelled logout")
 
-    def test_terminal_after_moving_panel_to_remaining_output(self):
+    def terminal_probe(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         marker = directory / "opened"
         terminal = directory / "terminal"
         terminal.write_text('#!/bin/sh\necho "$WAYLAND_DISPLAY" > "${0%/*}/opened"\n')
         terminal.chmod(0o700)
+        return terminal, marker
+
+    def test_terminal_after_moving_panel_to_remaining_output(self):
+        terminal, marker = self.terminal_probe()
         with self.session(env={"VELA_TERMINAL": str(terminal)}) as vela:
             vela.wait_for_log("retrying in 10 s")
             vela.command("test-output add 800x600")

@@ -4,10 +4,12 @@
 #ifndef VELA_RECOVERY_PANEL_H
 #define VELA_RECOVERY_PANEL_H
 
+#include <stdbool.h>
+#include <stdint.h>
+
 struct vela_server;
 struct vela_node;
-struct vela_elements;
-struct vela_recovery_panel;
+struct vela_output;
 struct wlr_pointer;
 
 enum vela_recovery_action {
@@ -25,15 +27,29 @@ enum vela_recovery_action {
 // Seconds to the next attempt, zero while starting, or one of these states.
 enum { VELA_RECOVERY_HIDDEN = -1, VELA_RECOVERY_MANUAL = -2 };
 void vela_recovery_panel_update(struct vela_server *server, int seconds);
-// Called only for a successfully composed output frame.
-void vela_recovery_panel_rendered(struct vela_recovery_panel *panel, const struct vela_elements *elements);
+
+// Keep only serials. The page and its scene nodes can disappear while a
+// commit is waiting for presentation.
+struct vela_recovery_labels {
+    uint64_t warning, caption;
+};
+
+struct vela_recovery_frame {
+    uint32_t seq;
+    bool notified, presented;
+    struct vela_recovery_labels labels;
+};
+
+struct vela_recovery_frame *vela_recovery_panel_begin_frame(struct vela_output *output);
+// True if this commit carries labels that still need presentation feedback.
+bool vela_recovery_panel_submitted(struct vela_output *output, struct vela_recovery_frame *frame);
+void vela_recovery_panel_presented(struct vela_output *output, uint32_t seq, bool presented);
 
 // Pass the actual scene hit so an overlay covering the panel wins.
 enum vela_recovery_action vela_recovery_panel_hit(
     struct vela_server *server, const struct vela_node *node, double lx, double ly);
 void vela_recovery_panel_hover(struct vela_server *server, enum vela_recovery_action action);
-// The panel handles changes of page. The caller handles Retry and Terminal.
-void vela_recovery_panel_activate(struct vela_server *server, enum vela_recovery_action action);
-void vela_recovery_panel_sign_out(struct vela_server *server, struct wlr_pointer *pointer);
+void vela_recovery_panel_release(
+    struct vela_server *server, enum vela_recovery_action action, struct wlr_pointer *pointer);
 
 #endif

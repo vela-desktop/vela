@@ -5,6 +5,7 @@
 // failed launches (no pidfd to signal exit), then a real child that exits 0.
 #undef NDEBUG
 #include "incident.h"
+#include "recovery_language.h"
 #include "scene/scene.h"
 #include "server.h"
 #include "shell_retry.h"
@@ -37,6 +38,33 @@ static void policy(void)
     assert(vela_shell_retry_delay(&failures, 0) == 0);
     assert(vela_shell_retry_delay(&failures, 0) == 0);
     assert(vela_shell_retry_delay(&failures, 0) == 10);
+}
+
+static void language(void)
+{
+    const char *codes = "en,de,es_150,it";
+    assert(setenv("LANGUAGE", "it:en", 1) == 0);
+    assert(setenv("LC_ALL", "C", 1) == 0);
+    assert(setenv("LC_MESSAGES", "it_IT.UTF-8", 1) == 0);
+    assert(setenv("LANG", "en_US.UTF-8", 1) == 0);
+    assert(vela_recovery_italian("unknown", codes));
+    assert(vela_recovery_italian("", codes));
+    assert(vela_recovery_italian("es", codes));
+    assert(!vela_recovery_italian("es_150", codes));
+    assert(!vela_recovery_italian("de", codes));
+    assert(!vela_recovery_italian(" de\t", codes));
+    assert(!vela_recovery_italian("en", codes));
+
+    assert(unsetenv("LANGUAGE") == 0);
+    assert(vela_recovery_italian("it", codes));
+    assert(vela_recovery_italian("it ", codes));
+    assert(!vela_recovery_italian("it_IT", codes));
+    assert(setenv("LC_ALL", "", 1) == 0);
+    assert(vela_recovery_italian("unknown", codes));
+    assert(unsetenv("LC_MESSAGES") == 0);
+    assert(!vela_recovery_italian("", codes));
+    assert(setenv("LANG", "it", 1) == 0);
+    assert(vela_recovery_italian("", codes));
 }
 
 static int launches;
@@ -124,5 +152,6 @@ int main(void)
     policy();
     recovery(true);
     recovery(false);
+    language();
     return 0;
 }

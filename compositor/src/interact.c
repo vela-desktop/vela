@@ -16,7 +16,6 @@
 #include "scene/scene.h"
 #include "scene/surface.h"
 #include "server.h"
-#include "shell.h"
 #include "snap.h"
 #include "snapshot.h"
 #include "touch.h"
@@ -590,15 +589,7 @@ static void release_recovery(struct vela_server *server, struct wlr_pointer *poi
     if (vela_recovery_panel_hit(server, hit.node, cursor->x, cursor->y) != action) {
         return;
     }
-    switch (action) {
-    case VELA_RECOVERY_RETRY: vela_shell_retry(server); break;
-    case VELA_RECOVERY_TERMINAL:
-        vela_recovery_panel_activate(server, VELA_RECOVERY_MINIMIZE);
-        vela_bindings_terminal();
-        break;
-    case VELA_RECOVERY_SIGN_OUT: vela_recovery_panel_sign_out(server, pointer); break;
-    default: vela_recovery_panel_activate(server, action); break;
-    }
+    vela_recovery_panel_release(server, action, pointer);
 }
 
 void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_event *event)

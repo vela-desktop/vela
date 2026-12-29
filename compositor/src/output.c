@@ -516,16 +516,30 @@ static void handle_request_state(struct wl_listener *listener, void *data)
     wlr_output_state_finish(&state);
 }
 
+static void arm_virtual_vblank(struct vela_output *output);
+
 static bool render_frame(struct vela_output *output, struct wlr_output_state *state)
 {
     struct wlr_box area = vela_output_box(output);
     struct vela_output_frame *frame = output->frame;
+    struct vela_recovery_frame *recovery = vela_recovery_panel_begin_frame(output);
     bool rendered = vela_output_frame_render(frame, area.x, area.y, state);
-    // The element list also changes on a failed commit. Only acknowledge
-    // the recovery warning after a successful frame, including modesets.
-    if (rendered && output->server->recovery_panel && output->wlr->enabled && !frame->scanout
-        && vela_output_frame_safe(frame)) {
-        vela_recovery_panel_rendered(output->server->recovery_panel, &frame->last);
+    // The element list also changes on a failed commit. Only a safe
+    // composed buffer can carry the warning to the display.
+    if (!rendered || !recovery || !output->wlr->enabled || frame->scanout || !vela_output_frame_safe(frame)) {
+        return rendered;
+    }
+    bool awaiting = vela_recovery_panel_submitted(output, recovery);
+    if (awaiting && output->vblank_fd >= 0 && !output->drawing) {
+        // A modeset bypasses on_frame's normal virtual presentation.
+        output->awaiting = (struct vela_delivery) {
+            .seq = output->wlr->commit_seq,
+            .committed_at = vela_now_ns(),
+            .point = frame->delivered.point,
+            .timing_slot = frame->delivered.timing_slot,
+        };
+        output->awaiting_present = true;
+        arm_virtual_vblank(output);
     }
     return rendered;
 }
@@ -728,7 +742,6 @@ void vela_output_set_powered(struct vela_output *output, bool on)
 
 static void on_frame_event(struct vela_output *output);
 static void on_frame(struct vela_output *output);
-static void arm_virtual_vblank(struct vela_output *output);
 struct presentation {
     uint32_t seq;
     int64_t when;
@@ -780,6 +793,7 @@ static void handle_present(struct wl_listener *listener, void *data)
     struct vela_output *output = wl_container_of(listener, output, present);
     const struct wlr_output_event_present *event = data;
     vela_sleep_presented(output, event->commit_seq, event->presented);
+    vela_recovery_panel_presented(output, event->commit_seq, event->presented);
     if (event->presented) {
         const struct presentation present = { event->commit_seq, vela_timespec_ns(&event->when), event->refresh };
         collect_costs(output, &present);
@@ -1157,6 +1171,9 @@ static int handle_virtual_vblank(int fd, uint32_t mask, void *data)
             return 0;
         }
         const struct presentation present = { output->awaiting.seq, shown_at, period };
+        // A modeset or power change may have replaced the waiting buffer.
+        bool shown = output->powered && output->wlr->enabled && output->wlr->commit_seq == present.seq;
+        vela_recovery_panel_presented(output, present.seq, shown);
         collect_costs(output, &present);
         output->awaiting_present = false;
     }
