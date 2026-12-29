@@ -8,18 +8,24 @@
 #include "../src/scene/output_capture.c"
 
 static int scheduled;
+static struct wlr_ext_image_copy_capture_frame_v1 *expected_copy;
 
 void wlr_output_update_needs_frame(struct wlr_output *output)
 {
     ++scheduled;
 }
 
-// Sanitizers may retain the source vtables. These paths need real renderer
-// buffers and must never be entered by this protocol scheduling test.
+// Leave completion to the test so it can interleave damage with frame destruction.
 void vela_capture_copy_frame(struct wlr_ext_image_capture_source_v1 *source,
-    struct wlr_ext_image_copy_capture_frame_v1 *frame, struct wlr_buffer *buffer,
-    struct vela_renderer *renderer, struct wl_event_loop *loop,
-    enum wl_output_transform transform, const struct timespec *when) { abort(); }
+    struct wlr_ext_image_copy_capture_frame_v1 *frame, struct wlr_buffer *buffer, struct vela_renderer *renderer,
+    struct wl_event_loop *loop, enum wl_output_transform transform, const struct timespec *when)
+{
+    assert(frame == expected_copy);
+    assert(wl_signal_get(&frame->events.destroy, output_capture_frame_destroy));
+    expected_copy = NULL;
+}
+
+// Sanitizers may retain the source vtables. Never enter the real renderer.
 struct wlr_renderer *vela_renderer_wlr(struct vela_renderer *renderer) { abort(); }
 
 struct observer {
@@ -52,21 +58,27 @@ static void commit(struct vela_output_capture_source *source, int x, int y, int 
     vela_region_fini(&delta);
 }
 
-static void terminate_frame(struct vela_output_capture_source *source)
+static void begin_frame(struct vela_output_capture_source *source, struct wlr_ext_image_copy_capture_frame_v1 *frame)
 {
-    struct output_capture_frame *frame = calloc(1, sizeof(*frame));
-    assert(frame);
-    frame->source = source;
-    wl_list_init(&frame->destroy.link);
-    // output_capture_frame_destroy frees the frame.
-    output_capture_frame_destroy(&frame->destroy, NULL);
-    // cppcheck-suppress memleak
+    struct vela_output_capture_source_frame_event event = { 0 };
+    wl_signal_init(&frame->events.destroy);
+    expected_copy = frame;
+    output_source_copy_frame(&source->base, frame, &event.base);
+    assert(!expected_copy);
+}
+
+static void terminate_frame(struct wlr_ext_image_copy_capture_frame_v1 *frame)
+{
+    wl_signal_emit_mutable(&frame->events.destroy, frame);
+    assert(wl_list_empty(&frame->events.destroy.listener_list));
 }
 
 int main(void)
 {
     struct wlr_output output = { 0 };
-    struct vela_output_capture_source source = { .output = &output };
+    struct vela_server server = { 0 };
+    struct vela_output_capture_source source = { .output = &output, .server = &server };
+    struct wlr_ext_image_copy_capture_frame_v1 first = { 0 }, second = { 0 };
     struct observer observer = { .frame.notify = observe_frame };
     wl_signal_init(&source.base.events.frame);
     wl_signal_add(&source.base.events.frame, &observer.frame);
@@ -87,15 +99,17 @@ int main(void)
 
     // These changes must not reach wlroots' session damage before both old
     // ready() callbacks have cleared that session damage.
-    source.pending = 2;
+    begin_frame(&source, &first);
+    begin_frame(&source, &second);
+    assert(source.pending == 2);
     commit(&source, 10, 11, 12, 13);
     commit(&source, 20, 21, 22, 23);
     assert(observer.frames == 1);
     output_source_request_frame(&source.base, false);
     assert(scheduled == 1);
-    terminate_frame(&source);
+    terminate_frame(&first);
     assert(source.pending == 1 && scheduled == 1);
-    terminate_frame(&source);
+    terminate_frame(&second);
     assert(source.pending == 0 && scheduled == 2);
     // The next output image need not itself have new scene damage: the last
     // change already happened while the old capture was in flight.
@@ -110,9 +124,9 @@ int main(void)
 
     // If no client has requested the next frame yet, keep the final damage
     // until it does, without generating a gratuitous output commit.
-    source.pending = 1;
+    begin_frame(&source, &first);
     commit(&source, 1, 2, 3, 4);
-    terminate_frame(&source);
+    terminate_frame(&first);
     assert(scheduled == 2 && observer.frames == 2);
     output_source_request_frame(&source.base, false);
     assert(scheduled == 3);
@@ -121,9 +135,9 @@ int main(void)
     vela_region_union_rect(&expected, &expected, 1, 2, 3, 4);
     assert(observer.frames == 3 && vela_region_equal(&observer.damage, &expected));
 
-    source.pending = 1;
+    begin_frame(&source, &first);
     source.frame_requested = source.finishing = true;
-    terminate_frame(&source);
+    terminate_frame(&first);
     assert(source.pending == 0 && scheduled == 3);
     wl_list_remove(&observer.frame.link);
     vela_region_fini(&expected);

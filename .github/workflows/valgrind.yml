@@ -14,7 +14,9 @@ on:
       - '.github/actions/restore-ccache/**'
       - '.github/actions/save-ccache/**'
       - 'scripts/ci-lanes.py'
-      - 'scripts/memcheck.sh'
+      - 'scripts/check-instrumentation.py'
+      - 'scripts/memcheck*'
+      - 'scripts/tests/memcheck-canary.sh'
       - 'cmake/VelaMemcheck.cmake'
       - 'scripts/valgrind-ctest.sh'
       - 'scripts/valgrind.supp'
@@ -123,8 +125,22 @@ jobs:
           ccache --zero-stats
           cmake --build build-valgrind --target "vela-memcheck-$LANE"
           ccache --show-stats
+      - name: Record versions for suppression review
+        run: |
+          mkdir -p build-valgrind/Testing
+          pacman -Q cmake gcc glibc glib2 libglvnd librsvg qt6-base qt6-declarative valgrind > build-valgrind/Testing/versions.txt
+      - name: Verify the regular gate catches invalid reads and definite leaks
+        if: matrix.lane == 'native'
+        run: bash scripts/tests/memcheck-canary.sh build-valgrind
       - name: Run the lane under Memcheck
+        id: standard
         run: bash scripts/memcheck.sh "$LANE" build-valgrind --split
+      - name: Check instrumentation skips
+        if: ${{ !cancelled() && steps.standard.outcome != 'skipped' }}
+        run: python3 scripts/check-instrumentation.py memcheck "build-valgrind/Testing/memcheck-$LANE.xml" --lane "$LANE"
+      - name: Recheck affected tests without Vela suppressions
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.standard.outcome != 'skipped' }}
+        run: bash scripts/memcheck.sh "$LANE" build-valgrind --diagnose
       - name: Upload Memcheck logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -74,13 +74,18 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice physi
 VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(VkPhysicalDevice physical,
     const char *layer, uint32_t *count, VkExtensionProperties *properties)
 {
-    *count = REQUIRED_COUNT;
+    // device_extensions starts with a zero count, then must supply storage
+    // for the extensions reported by the first call.
     if (properties) {
+        assert(*count >= REQUIRED_COUNT);
         for (size_t i = 0; i < REQUIRED_COUNT; ++i) {
             snprintf(properties[i].extensionName, sizeof(properties[i].extensionName),
                 "%s", required_extensions[i]);
         }
+    } else {
+        assert(*count == 0);
     }
+    *count = REQUIRED_COUNT;
     return VK_SUCCESS;
 }
 

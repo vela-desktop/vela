@@ -62,9 +62,6 @@ if [[ $only == all || $only == clang-tidy ]]; then
     checks+=',clang-analyzer-security.insecureAPI.gets,clang-analyzer-security.insecureAPI.mkstemp'
     checks+=',clang-analyzer-security.insecureAPI.mktemp,clang-analyzer-security.insecureAPI.vfork'
     checks+=',bugprone-sizeof-expression'
-    # A QObject's parent deletes it, which the analyzer cannot see: in Qt code
-    # every parented `new` would be a leak. Runtime leaks are LeakSanitizer's.
-    [[ $lane == qt ]] && checks+=',-clang-analyzer-cplusplus.NewDeleteLeaks'
     echo "clang-tidy: $(clang-tidy --version | grep -m1 version)"
     # Check every file even if one invocation fails. The lane checks findings below.
     tidy_log="$out/clang-tidy-${shard%/*}.log"
