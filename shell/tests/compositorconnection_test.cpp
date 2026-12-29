@@ -147,6 +147,39 @@ private slots:
         QCOMPARE(line.count(), 0);
     }
 
+    // The newline that ends a line too long doesn't make it acceptable.
+    void refusesLongLines_data()
+    {
+        QTest::addColumn<QByteArray>("ending");
+        QTest::addColumn<qsizetype>("length"); // of the line emitted, if any
+        QTest::newRow("at the limit") << QByteArray("\n") << qsizetype(1024 * 1024);
+        QTest::newRow("over it") << QByteArray("x\nnext\n") << qsizetype(-1);
+    }
+
+    void refusesLongLines()
+    {
+        QFETCH(QByteArray, ending);
+        QFETCH(qsizetype, length);
+        Server server(m_path);
+        CompositorConnection connection;
+        QSignalSpy disconnected(&connection, &CompositorConnection::disconnected);
+        QSignalSpy caughtUp(&connection, &CompositorConnection::caughtUp);
+        QList<qsizetype> got;
+        connect(&connection, &CompositorConnection::line, this,
+            [&got](const QByteArray& line) { got.append(line.size()); });
+        connection.open(m_path);
+        QLocalSocket* client = server.accept();
+        QVERIFY(client);
+        client->write(QByteArray(1024 * 1024, 'x'));
+        QTRY_COMPARE(client->bytesToWrite(), 0);
+        QTest::qWait(50); // read up to here: what follows arrives on its own
+        QCOMPARE(disconnected.count(), 0);
+        client->write(ending);
+        QTRY_VERIFY(disconnected.count() + caughtUp.count() > 0);
+        QCOMPARE(got, length < 0 ? QList<qsizetype>() : QList<qsizetype> { length });
+        QCOMPARE(disconnected.count(), length < 0 ? 1 : 0);
+    }
+
     // Its queue of connections is full: nobody refuses, nobody answers.
     void leavesAStuckServer()
     {
@@ -217,6 +250,26 @@ private slots:
         QVERIFY(sent > 0 && sent < 10000);
         QCOMPARE(disconnected.count(), 1);
         QVERIFY(!connection.isConnected());
+    }
+
+    // One command can be too much by itself, with nothing waiting.
+    void refusesLongCommands()
+    {
+        Server server(m_path);
+        CompositorConnection connection;
+        QSignalSpy disconnected(&connection, &CompositorConnection::disconnected);
+        connection.open(m_path);
+        QLocalSocket* client = server.accept();
+        QVERIFY(client);
+        QTRY_VERIFY(connection.isConnected());
+        const QByteArray longest(65535, 'x'); // and its newline
+        QVERIFY(connection.send(longest));
+        QTRY_VERIFY(client->canReadLine());
+        QCOMPARE(client->readAll(), longest + '\n');
+        QVERIFY(!connection.send(longest + 'x'));
+        QCOMPARE(disconnected.count(), 1);
+        QVERIFY(server.accept()); // it comes back
+        QTRY_VERIFY(connection.isConnected());
     }
 
     void closes()

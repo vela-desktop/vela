@@ -104,7 +104,7 @@ bool CompositorConnection::send(const QByteArray& line)
     if (!m_connected || line.isEmpty() || line.contains('\n') || line.contains('\r') || line.contains('\0')) {
         return false;
     }
-    if (m_socket.bytesToWrite() > maxUnsent || m_socket.write(line + '\n') != line.size() + 1) {
+    if (m_socket.bytesToWrite() + line.size() + 1 > maxUnsent || m_socket.write(line + '\n') != line.size() + 1) {
         drop();
         return false;
     }
@@ -122,14 +122,20 @@ void CompositorConnection::read()
         }
     }
     // What a line causes can drop the connection, which empties the buffer.
-    for (qsizetype end; (end = m_buffer.indexOf('\n')) >= 0;) {
+    for (;;) {
+        const qsizetype end = m_buffer.indexOf('\n');
+        if ((end < 0 ? m_buffer.size() : end) > maxLine) {
+            drop();
+            return;
+        }
+        if (end < 0) {
+            break;
+        }
         const QByteArray next = m_buffer.first(end);
         m_buffer.remove(0, end + 1);
         emit line(next);
     }
-    if (m_buffer.size() > maxLine) {
-        drop();
-    } else if (lines && m_connected) {
+    if (lines && m_connected) {
         emit caughtUp();
     }
 }

@@ -38,8 +38,8 @@ public:
     void close();
     bool isConnected() const { return m_connected; }
 
-    // Without the newline. False if there is no connection or the other side
-    // stopped reading, which ends it.
+    // Without the newline. False if there is no connection, or if more would
+    // wait than the other side may leave unread, which ends it.
     bool send(const QByteArray& line);
     // Ends the connection, or gives up connecting, and tries again in a
     // second: the other side is confused or silent.
