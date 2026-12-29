@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
+test "$(id -u)" -ne 0
 cmp .github/images/analysis/packages /etc/vela-analysis-packages
 for tool in git run-clang-tidy ccache; do
     command -v "$tool"

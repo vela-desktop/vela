@@ -91,6 +91,10 @@ On 0.3.0, nine analysis jobs can share one [Arch image](../.github/images/analys
 The two fuzzing jobs can use [Ubuntu 26.04 with Clang 18 and Qt](../.github/images/fuzz/Dockerfile).
 Weekly and PR builds exercise the toolchains offline after installation.
 Neither publishes images. Package jobs still use clean distribution images.
+Both images default to an unprivileged user. The analysis job uses root
+for checkout and package management, then runs CMake, the build and
+analysers as UID 65532 with a separate home and writable output directories.
+The fuzzing job uses the runner's UID to write logs and reproducers.
 
 To promote an image, manually run **CI toolchain images** on `main`
 with `publish` enabled. Review the digest printed after the checks, verify

@@ -6,3 +6,5 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     && rm -rf /var/lib/apt/lists/* \
     && clang-18 --version && pkg-config --modversion Qt6Core Qt6Gui
 ENV ASAN_SYMBOLIZER_PATH=/usr/bin/llvm-symbolizer-18
+ENV HOME=/tmp
+USER 65532:65532

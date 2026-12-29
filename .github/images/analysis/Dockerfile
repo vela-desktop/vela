@@ -8,3 +8,6 @@ RUN pacman-key --init && pacman-key --populate archlinux \
     && rm -rf /etc/pacman.d/gnupg/private-keys-v1.d /etc/pacman.d/gnupg/openpgp-revocs.d \
     && clang-tidy --version && clazy-standalone --version && cppcheck --version \
     && /usr/lib/qt6/bin/qmllint --version && pkg-config --modversion wlroots-0.20 vulkan
+
+ENV HOME=/tmp
+USER 65532:65532

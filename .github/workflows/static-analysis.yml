@@ -26,7 +26,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # A maintainer can pin a qualified public image without an extra resolver job.
-    container: &analysis-image ${{ vars.VELA_ANALYSIS_IMAGE_SHA256 && format('ghcr.io/{0}/vela-ci-analysis@sha256:{1}', github.repository_owner, vars.VELA_ANALYSIS_IMAGE_SHA256) || 'archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4' }}
+    container: &analysis-image
+      image: ${{ vars.VELA_ANALYSIS_IMAGE_SHA256 && format('ghcr.io/{0}/vela-ci-analysis@sha256:{1}', github.repository_owner, vars.VELA_ANALYSIS_IMAGE_SHA256) || 'archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4' }}
+      # Provision the checkout and install changed packages. Drop privileges
+      # before running CMake, compilers or analysers, with or without a pin.
+      options: --user 0:0
     env:
       LANE: native
     outputs:
@@ -69,13 +73,6 @@ jobs:
             xargs pacman -Syu --noconfirm --needed < "$packages"
           fi
 
-      # ci-lanes.py lists the tracked sources with git; the checkout belongs
-      # to another user than the container's root.
-      - &trust
-        name: Trust the checkout
-        if: steps.sources.outputs.heavy == 'true'
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-
       # The full Clang build owns the cache. Native shards only request generated inputs.
       - name: Restore analysis compiler cache
         if: steps.sources.outputs.heavy == 'true' && matrix.part == 'cppcheck'
@@ -85,9 +82,21 @@ jobs:
           path: .ccache-analysis
           prefix: ccache-arch-clang-analysis-ninja-v2
 
+      - &workspace
+        name: Prepare writable analysis directories
+        if: steps.sources.outputs.heavy == 'true'
+        run: |
+          install -d -o 65532 -g 65532 /tmp/vela-home build-analysis analysis-reports
+          git config --file /tmp/vela-home/.gitconfig --add safe.directory "$GITHUB_WORKSPACE"
+          if [ -n "${CCACHE_DIR:-}" ]; then
+            mkdir -p .ccache-analysis .ccache-pr
+            chown -hR 65532:65532 .ccache-analysis .ccache-pr
+          fi
+
       - &configure
         name: Configure with Clang
         if: steps.sources.outputs.heavy == 'true'
+        shell: &worker setpriv --reuid=65532 --regid=65532 --clear-groups --no-new-privs env HOME=/tmp/vela-home bash -eo pipefail {0}
         run: >-
           cmake -S . -B build-analysis -G Ninja -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
@@ -101,7 +110,7 @@ jobs:
         if: steps.sources.outputs.heavy == 'true'
         env:
           PART: ${{ matrix.part }}
-        shell: bash
+        shell: *worker
         run: |
           ccache --zero-stats
           if [[ $PART == cppcheck ]]; then
@@ -116,7 +125,7 @@ jobs:
         if: steps.sources.outputs.heavy == 'true'
         env:
           PART_ARGS: ${{ matrix.args }}
-        shell: bash
+        shell: *worker
         run: |
           read -ra args <<< "$PART_ARGS"
           bash scripts/static-analysis.sh "$LANE" build-analysis analysis-reports "${args[@]}"
@@ -168,22 +177,24 @@ jobs:
       - *checkout
       - *sources
       - *dependencies
-      - *trust
-      # Only all_qmllint needs compiled modules. The other Qt jobs read
-      # moc output and protocol headers without building any objects.
       - name: Reuse the full Clang cache without saving a partial build
+        # Only all_qmllint needs compiled modules. The other Qt jobs read
+        # moc output and protocol headers without building any objects.
         if: steps.sources.outputs.heavy == 'true' && matrix.part == 'qmllint'
         uses: ./.github/actions/restore-ccache
         with: *analysis-cache
+      - *workspace
       - *configure
       - name: Prepare Qt analysis inputs
         if: steps.sources.outputs.heavy == 'true'
+        shell: *worker
         run: |
           if [ -n "${CCACHE_DIR:-}" ]; then ccache --zero-stats; fi
           cmake --build build-analysis --target autogen vela-capture-protocols
       - *analyse
       - name: Qt compiler cache statistics
         if: "!cancelled() && steps.sources.outputs.heavy == 'true' && matrix.part == 'qmllint'"
+        shell: *worker
         run: ccache --show-stats
       - *upload
 
