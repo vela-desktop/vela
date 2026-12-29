@@ -12,6 +12,8 @@
 #include "kdeconfig.h"
 #include "language.h"
 #include "controls.h"
+#include "controlsregistration.h"
+#include "dates.h"
 #include "lockpreview.h"
 #include "preferences.h"
 #include "privatehome.h"

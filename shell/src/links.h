@@ -10,7 +10,7 @@
 // one to a web address is a .desktop file of type Link, as KDE and GNOME do.
 // Favorites (the section of Explorer's Home) are in Explorer's settings.
 
-#include "permanentremoval.h"
+#include "fileidentity.h"
 
 #include <QCoreApplication>
 #include <QDir>

@@ -14,6 +14,8 @@
 #include <QTemporaryFile>
 #include <QUuid>
 
+#include <memory>
+
 #include <fcntl.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>

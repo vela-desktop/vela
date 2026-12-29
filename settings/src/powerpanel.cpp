@@ -104,3 +104,5 @@ bool PowerPanel::send()
     m_timeout.start();
     return m_shell.send(QJsonDocument(edit).toJson(QJsonDocument::Compact));
 }
+
+#include "moc_powerpanel.cpp"

@@ -135,3 +135,5 @@ void CompositorConnection::read()
         emit caughtUp();
     }
 }
+
+#include "moc_compositorconnection.cpp"

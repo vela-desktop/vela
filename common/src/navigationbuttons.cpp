@@ -112,3 +112,5 @@ void Buttons::dispatch(QWindow* window, Qt::MouseButton button)
 }
 
 } // namespace vela::navigation
+
+#include "moc_navigationbuttons.cpp"
