@@ -128,7 +128,7 @@ static struct vela_image copy_pixels(
 
 static bool valid_name(const char *name)
 {
-    if (!name || strnlen(name, 256) > 255 || !vela_path_component_safe(name) || strpbrk(name, "|:\\")) {
+    if (strnlen(name, 256) > 255 || !vela_path_component_safe(name) || strpbrk(name, "|:\\")) {
         return false;
     }
     for (size_t left = strlen(name); left;) {
@@ -147,10 +147,11 @@ static struct vela_window_icon *snapshot(struct vela_server *server, const char 
 {
     // Names go to both the theme loader and Qt. Never interpret a client's
     // path, URL, or list of fallbacks as an icon name.
-    if (!valid_name(name)) {
+    if (!name || !valid_name(name)) {
         name = "";
     }
-    if (width > ICON_INPUT_MAX || height > ICON_INPUT_MAX || !supported(format)
+    // wl_shm supplies a signed 32-bit stride. X11 rows are tightly packed.
+    if (width > ICON_INPUT_MAX || height > ICON_INPUT_MAX || stride > INT32_MAX || !supported(format)
         || !vela_shm_layout_valid(width, height, stride, 4)) {
         data = NULL;
     }

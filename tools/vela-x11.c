@@ -555,21 +555,6 @@ int main(int argc, char** argv)
         xcb_disconnect(connection);
         return 1;
     }
-    FILE* clicks = NULL;
-    if (clicksFile) {
-        int fd = open(clicksFile, O_WRONLY | O_CREAT | O_EXCL, 0600);
-        clicks = fd >= 0 ? fdopen(fd, "w") : NULL;
-        if (!clicks) {
-            perror("vela-x11: create clicks file");
-            if (fd >= 0) {
-                // Only the file made here: O_EXCL never opens another.
-                close(fd);
-                unlink(clicksFile);
-            }
-            xcb_disconnect(connection);
-            return 1;
-        }
-    }
     if (windowIcon) {
         set_window_icon(connection, window, 0xffff00ffu);
     }
@@ -639,6 +624,21 @@ int main(int argc, char** argv)
         xcb_change_property(
             connection, XCB_PROP_MODE_REPLACE, backdrop, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, classSize, wmClass);
         xcb_map_window(connection, backdrop);
+    }
+    FILE *clicks = NULL;
+    if (clicksFile) {
+        int fd = open(clicksFile, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        clicks = fd >= 0 ? fdopen(fd, "w") : NULL;
+        if (!clicks) {
+            perror("vela-x11: create clicks file");
+            if (fd >= 0) {
+                // Only the file made here: O_EXCL never opens another.
+                close(fd);
+                unlink(clicksFile);
+            }
+            xcb_disconnect(connection);
+            return 1;
+        }
     }
     xcb_flush(connection);
 
