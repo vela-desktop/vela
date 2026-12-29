@@ -27,7 +27,7 @@ void vela_window_icon_unmapped(struct vela_view *view);
 void vela_window_icon_finish(struct vela_view *view);
 
 // XWayland supplies straight ARGB8888. A missing property clears the icon.
-void vela_window_icon_set_x11(struct vela_view *view, struct vela_x11_icon icon);
+void vela_window_icon_complete_x11(struct vela_server *server, struct vela_x11_icon icon);
 
 // A copy at the physical size of the title bar icon.
 struct vela_image vela_window_icon_draw(const struct vela_window_icon *icon, int size);

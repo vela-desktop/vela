@@ -1275,8 +1275,8 @@ title bar is drawn: a font changed in KDE applies from the next session.
 As of 0.3 (#446), the title bar and shell use the same order.
 
 1. An explicit `xdg-toplevel-icon-v1` request overrides the default icon
-   until reset. Try its theme name first, then its pixels. The last request
-   before a surface commit takes effect with that commit.
+   until reset. Try its exact theme name first, then its pixels. The last
+   request before a surface commit takes effect with that commit.
 2. Try the installed app icon, then the theme name matching the app ID.
    The desktop entry can match by ID, `StartupWMClass` or the Steam game ID
    in `Exec` (`common/steamgame.h`). Even without a shortcut, a window named
@@ -1285,6 +1285,11 @@ As of 0.3 (#446), the title bar and shell use the same order.
    high-resolution launcher artwork when a client supplies a small bitmap.
    Without a usable icon the shell shows its generic icon and the bar leaves
    the space to the title.
+
+Vela converts the advertised Wayland shared-memory formats to premultiplied
+ARGB8888, including RGB565, 10-bit channels and half floats. On XWayland,
+each completed read updates the icon even if another change is already
+queued. Unmapping the window cancels any outstanding result.
 
 Window icons follow the foreign toplevel identifier. The shell can reconnect
 and receive the current icons. A grouped button considers its visible windows

@@ -435,19 +435,13 @@ static bool poll_icons(struct vela_server *server, xcb_connection_t *connection)
         if (!xcb_poll_for_reply(connection, server->xwayland_icon_cookie, (void **)&reply, &error)) {
             return true;
         }
-        struct vela_view *view = server->xwayland_icon_view;
-        server->xwayland_icon_pending = false;
-        server->xwayland_icon_view = NULL;
-        // A queued refresh supersedes this reply. A missing, malformed or
-        // truncated property clears the previous icon.
-        if (view && wl_list_empty(&view->x11_icon_link)) {
-            struct vela_x11_icon icon = { 0 };
-            if (!error && reply && reply->type == XCB_ATOM_CARDINAL && reply->format == 32 && !reply->bytes_after
-                && reply->value_len == reply->length) {
-                icon = vela_x11_icon_choose(xcb_get_property_value(reply), reply->value_len);
-            }
-            vela_window_icon_set_x11(view, icon);
+        // A missing, malformed or truncated property clears the previous icon.
+        struct vela_x11_icon icon = { 0 };
+        if (server->xwayland_icon_view && !error && reply && reply->type == XCB_ATOM_CARDINAL && reply->format == 32
+            && !reply->bytes_after && reply->value_len == reply->length) {
+            icon = vela_x11_icon_choose(xcb_get_property_value(reply), reply->value_len);
         }
+        vela_window_icon_complete_x11(server, icon);
         free(reply);
         free(error);
     }

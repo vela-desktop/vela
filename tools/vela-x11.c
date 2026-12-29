@@ -674,21 +674,21 @@ int main(int argc, char** argv)
                 fprintf(stderr, "vela-x11: mapped\n");
                 fflush(stderr);
             }
-        } else if (type == XCB_BUTTON_PRESS && windowIcon) {
+        } else if (type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) {
+            // A release has the same layout.
             const xcb_button_press_event_t *press = (const xcb_button_press_event_t *)event;
-            if (press->detail == 1 || press->detail == 3) {
+            if (windowIcon && type == XCB_BUTTON_PRESS && (press->detail == 1 || press->detail == 3)) {
                 set_window_icon(connection, window, press->detail == 1 ? 0xff00ffffu : 0);
                 xcb_flush(connection);
+            }
+            if (clicks) {
+                fprintf(clicks, "%d %d %d %d\n", press->event_x, press->event_y, press->root_x, press->root_y);
+                fflush(clicks);
             }
         } else if (type == XCB_KEY_PRESS && logKeys) {
             const xcb_key_press_event_t *key = (const xcb_key_press_event_t *)event;
             fprintf(stderr, "vela-x11: key %u\n", key->detail);
             fflush(stderr);
-        } else if ((type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) && clicks) {
-            // A release has the same layout.
-            const xcb_button_press_event_t* press = (const xcb_button_press_event_t*)event;
-            fprintf(clicks, "%d %d %d %d\n", press->event_x, press->event_y, press->root_x, press->root_y);
-            fflush(clicks);
         } else if (type == XCB_CLIENT_MESSAGE) {
             const xcb_client_message_event_t* message = (const xcb_client_message_event_t*)event;
             if (message->type == protocols && message->data.data32[0] == deleteWindow) {

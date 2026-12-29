@@ -42,13 +42,15 @@ base file, so an SVG cannot make it open other files, and a PNG whose header
 declares more than 4096 pixels on a side is not decoded. `index.theme` has no
 size limit: it comes from the icon theme the user chose, not from a client.
 
-Clients may set icons only on their own toplevels. Client icon names must be
+Wayland clients may set icons only on their own toplevels. Client icon names must be
 valid UTF-8 path components of at most 255 bytes and cannot encode a URL or
 a list of alternatives. For X11 the compositor reads at most 2 MiB of
 `_NET_WM_ICON` asynchronously with one request in flight. On both backends
 it accepts images up to 512 pixels per side, keeps a premultiplied copy at
 most 128 pixels square and budgets 16 MiB for all snapshots, including
-cached commits. The privileged `vela_toplevel_icon_v1` interface sends only
+cached commits. If a replacement would exceed the budget, the previous
+icon stays in place. A reset always takes effect. The privileged
+`vela_toplevel_icon_v1` interface sends only
 that copy in a sealed memory file. A client's shared-memory pool can contain
 unrelated data and is never passed on to the shell.
 

@@ -82,10 +82,82 @@ struct vela_image vela_window_icon_draw(const struct vela_window_icon *icon, int
     return resize_icon(&icon->image, size);
 }
 
-static bool supported(uint32_t format)
+// Match the wl_shm formats in render/formats.c.
+static unsigned pixel_bytes(uint32_t format)
 {
-    return format == DRM_FORMAT_ARGB8888 || format == DRM_FORMAT_XRGB8888 || format == DRM_FORMAT_ABGR8888
-        || format == DRM_FORMAT_XBGR8888;
+    switch (format) {
+    case DRM_FORMAT_RGB565: return 2;
+    case DRM_FORMAT_ARGB8888:
+    case DRM_FORMAT_XRGB8888:
+    case DRM_FORMAT_ABGR8888:
+    case DRM_FORMAT_XBGR8888:
+    case DRM_FORMAT_ARGB2101010:
+    case DRM_FORMAT_XRGB2101010:
+    case DRM_FORMAT_ABGR2101010:
+    case DRM_FORMAT_XBGR2101010: return 4;
+    case DRM_FORMAT_ABGR16161616F:
+    case DRM_FORMAT_XBGR16161616F: return 8;
+    default: return 0;
+    }
+}
+
+// Binary16 to the nearest byte, without evaluating client-supplied NaNs.
+static unsigned half_channel(uint16_t bits)
+{
+    if (bits > 0x7c00 || bits < 0x0400) {
+        return 0; // negative, NaN or subnormal
+    }
+    if (bits >= 0x3c00) {
+        return 255; // at least 1, including positive infinity
+    }
+    unsigned shift = 15 + 10 - (bits >> 10); // exponent bias and fraction bits
+    unsigned significand = 1024 + (bits & 1023);
+    return (significand * 255 + (1u << (shift - 1))) >> shift;
+}
+
+static void unpack_row(uint32_t *dst, const uint8_t *row, int width, uint32_t format)
+{
+    if (format == DRM_FORMAT_RGB565) {
+        for (int x = 0; x < width; ++x) {
+            uint16_t p;
+            memcpy(&p, row + x * sizeof(p), sizeof(p));
+            unsigned r = ((p >> 11) * 255 + 15) / 31;
+            unsigned g = (((p >> 5) & 63) * 255 + 31) / 63;
+            unsigned b = ((p & 31) * 255 + 15) / 31;
+            dst[x] = 0xff000000u | (r << 16) | (g << 8) | b;
+        }
+    } else if (format == DRM_FORMAT_ABGR16161616F || format == DRM_FORMAT_XBGR16161616F) {
+        for (int x = 0; x < width; ++x) {
+            uint16_t rgba[4];
+            memcpy(rgba, row + x * sizeof(rgba), sizeof(rgba));
+            unsigned a = format == DRM_FORMAT_XBGR16161616F ? 255 : half_channel(rgba[3]);
+            dst[x] = (a << 24) | (half_channel(rgba[0]) << 16) | (half_channel(rgba[1]) << 8) | half_channel(rgba[2]);
+        }
+    } else {
+        memcpy(dst, row, (size_t)width * sizeof(*dst));
+    }
+}
+
+static uint32_t normalize_channels(uint32_t pixel, uint32_t format)
+{
+    if (format == DRM_FORMAT_ARGB2101010 || format == DRM_FORMAT_XRGB2101010 || format == DRM_FORMAT_ABGR2101010
+        || format == DRM_FORMAT_XBGR2101010) {
+        uint32_t packed = ((pixel >> 30) * 85) << 24;
+        for (int i = 0; i < 3; ++i) {
+            unsigned c = (pixel >> (i * 10)) & 1023;
+            packed |= ((c * 255 + 511) / 1023) << (i * 8);
+        }
+        pixel = packed;
+    }
+    if (format == DRM_FORMAT_XRGB8888 || format == DRM_FORMAT_XBGR8888 || format == DRM_FORMAT_XRGB2101010
+        || format == DRM_FORMAT_XBGR2101010) {
+        pixel |= 0xff000000u;
+    }
+    if (format == DRM_FORMAT_ABGR8888 || format == DRM_FORMAT_XBGR8888 || format == DRM_FORMAT_ABGR2101010
+        || format == DRM_FORMAT_XBGR2101010) {
+        pixel = (pixel & 0xff00ff00u) | ((pixel & 255) << 16) | ((pixel >> 16) & 255);
+    }
+    return pixel;
 }
 
 static struct vela_image copy_pixels(
@@ -96,15 +168,9 @@ static struct vela_image copy_pixels(
         // Both the offset and stride of wl_shm data can be unaligned.
         const uint8_t *row = (const uint8_t *)data + (size_t)y * stride;
         uint32_t *dst = image.pixels + y * width;
-        memcpy(dst, row, (size_t)width * sizeof(*dst));
+        unpack_row(dst, row, width, format);
         for (int x = 0; x < width; ++x) {
-            uint32_t pixel = dst[x];
-            if (format == DRM_FORMAT_XRGB8888 || format == DRM_FORMAT_XBGR8888) {
-                pixel |= 0xff000000u;
-            }
-            if (format == DRM_FORMAT_ABGR8888 || format == DRM_FORMAT_XBGR8888) {
-                pixel = (pixel & 0xff00ff00u) | ((pixel & 255) << 16) | ((pixel >> 16) & 255);
-            }
+            uint32_t pixel = normalize_channels(dst[x], format);
             // EWMH has straight alpha. Wayland should already be
             // premultiplied, but a client can still send invalid samples.
             unsigned alpha = pixel >> 24;
@@ -143,7 +209,14 @@ static bool valid_name(const char *name)
     return true;
 }
 
-static struct vela_window_icon *snapshot(struct vela_server *server, const char *name, const void *data, int width,
+struct icon_update {
+    struct vela_server *server;
+    struct wlr_xdg_toplevel_icon_v1 *source; // pending only
+    struct vela_window_icon *icon;
+    bool changed;
+};
+
+static struct icon_update snapshot(struct vela_server *server, const char *name, const void *data, int width,
     int height, size_t stride, uint32_t format, bool straight)
 {
     // Names go to both the theme loader and Qt. Never interpret a client's
@@ -152,14 +225,17 @@ static struct vela_window_icon *snapshot(struct vela_server *server, const char 
         name = "";
     }
     // wl_shm supplies a signed 32-bit stride. X11 rows are tightly packed.
-    if (width > ICON_INPUT_MAX || height > ICON_INPUT_MAX || stride > INT32_MAX || !supported(format)
-        || !vela_shm_layout_valid(width, height, stride, 4)) {
+    if (width > ICON_INPUT_MAX || height > ICON_INPUT_MAX || stride > INT32_MAX
+        || !vela_shm_layout_valid(width, height, stride, pixel_bytes(format))) {
         data = NULL;
+    }
+    if (!data && !name[0]) {
+        return (struct icon_update) { .changed = true }; // reset, even at the limit
     }
     size_t side = data ? (size_t)vela_min(ICON_SIDE, vela_max(width, height)) : 0;
     size_t bytes = sizeof(struct vela_window_icon) + side * side * sizeof(uint32_t);
-    if ((!data && !name[0]) || bytes > ICON_BUDGET - server->window_icon_bytes) {
-        return NULL;
+    if (bytes > ICON_BUDGET - server->window_icon_bytes) {
+        return (struct icon_update) { 0 }; // keep the previous icon
     }
     struct vela_window_icon *icon = VELA_NEW(struct vela_window_icon);
     icon->server = server;
@@ -169,7 +245,7 @@ static struct vela_window_icon *snapshot(struct vela_server *server, const char 
     if (data) {
         icon->image = copy_pixels(data, width, height, stride, format, straight);
     }
-    return icon;
+    return (struct icon_update) { .icon = icon, .changed = true };
 }
 
 // The original descriptor may back other client data. Send only Vela's
@@ -259,11 +335,21 @@ static void replace_icon(struct vela_view *view, struct vela_window_icon *next)
     }
 }
 
-void vela_window_icon_set_x11(struct vela_view *view, struct vela_x11_icon icon)
+void vela_window_icon_complete_x11(struct vela_server *server, struct vela_x11_icon icon)
 {
-    replace_icon(view,
-        snapshot(view->server, NULL, icon.pixels, icon.width, icon.height, icon.width * sizeof(uint32_t),
-            DRM_FORMAT_ARGB8888, true));
+    struct vela_view *view = server->xwayland_icon_view;
+    server->xwayland_icon_pending = false;
+    server->xwayland_icon_view = NULL;
+    if (!view) {
+        return; // cancelled, even if the same window has since remapped
+    }
+    // Keep the queued refresh, but make progress even when notifications
+    // arrive faster than X11 replies.
+    struct icon_update update = snapshot(
+        server, NULL, icon.pixels, icon.width, icon.height, icon.width * sizeof(uint32_t), DRM_FORMAT_ARGB8888, true);
+    if (update.changed) {
+        replace_icon(view, update.icon);
+    }
 }
 
 void vela_window_icon_mapped(struct vela_view *view)
@@ -286,14 +372,7 @@ void vela_window_icon_unmapped(struct vela_view *view)
 // wlroots emits set_icon at request time. Synchronize with the exact surface
 // commit, including commits held behind an acquire fence. An explicit reset
 // is different from a commit with no icon request.
-static struct vela_window_icon *xdg_icon(struct vela_server *server, struct wlr_xdg_toplevel_icon_v1 *icon);
-
-struct icon_update {
-    struct vela_server *server;
-    struct wlr_xdg_toplevel_icon_v1 *source; // pending only
-    struct vela_window_icon *icon;
-    bool changed;
-};
+static struct icon_update xdg_icon(struct vela_server *server, struct wlr_xdg_toplevel_icon_v1 *icon);
 
 struct vela_icon_sync {
     struct wlr_surface_synced synced;
@@ -311,16 +390,16 @@ static void finish_update(void *state)
 static void move_update(void *dst_ptr, void *src_ptr)
 {
     struct icon_update *dst = dst_ptr, *src = src_ptr;
+    // Copy only the last request per commit. Release client buffers even
+    // when the commit is cached or its snapshot exceeds the budget.
+    if (src->source) {
+        struct icon_update next = xdg_icon(src->server, src->source);
+        wlr_xdg_toplevel_icon_v1_unref(src->source);
+        *src = next;
+    }
     if (src->changed) {
         finish_update(dst);
         *dst = *src;
-        // Only copy the last request per commit. Even if the commit is
-        // cached, release its client buffers as soon as it leaves pending.
-        if (dst->source) {
-            dst->icon = xdg_icon(dst->server, dst->source);
-            wlr_xdg_toplevel_icon_v1_unref(dst->source);
-            dst->source = NULL;
-        }
         *src = (struct icon_update) { 0 };
     }
 }
@@ -350,11 +429,8 @@ void vela_window_icon_finish(struct vela_view *view)
     }
 }
 
-static struct vela_window_icon *xdg_icon(struct vela_server *server, struct wlr_xdg_toplevel_icon_v1 *icon)
+static struct icon_update xdg_icon(struct vela_server *server, struct wlr_xdg_toplevel_icon_v1 *icon)
 {
-    if (!icon) {
-        return NULL;
-    }
     struct wlr_buffer *best = NULL;
     struct wlr_xdg_toplevel_icon_v1_buffer *item;
     wl_list_for_each(item, &icon->buffers, link)
@@ -363,7 +439,7 @@ static struct vela_window_icon *xdg_icon(struct vela_server *server, struct wlr_
         struct wlr_shm_attributes attr;
         int side = buffer->width;
         if (side <= 0 || side > ICON_INPUT_MAX || side != buffer->height || item->scale <= 0
-            || !wlr_buffer_get_shm(buffer, &attr) || !supported(attr.format)) {
+            || !wlr_buffer_get_shm(buffer, &attr) || !pixel_bytes(attr.format)) {
             continue;
         }
         if (!best || (best->width < ICON_SIDE ? side > best->width : side >= ICON_SIDE && side < best->width)) {
@@ -374,7 +450,7 @@ static struct vela_window_icon *xdg_icon(struct vela_server *server, struct wlr_
     size_t stride;
     uint32_t format;
     if (best && wlr_buffer_begin_data_ptr_access(best, WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &format, &stride)) {
-        struct vela_window_icon *result =
+        struct icon_update result =
             snapshot(server, icon->name, data, best->width, best->height, stride, format, false);
         wlr_buffer_end_data_ptr_access(best);
         return result;

@@ -175,11 +175,11 @@ class WindowIcon(test_shell.RealShell):
         self.vela.close_window(second)
         self.wait_icons(first, self.MAGENTA)
 
-    def open_x11(self, wm_class):
+    def open_x11(self, wm_class, *args):
         if not os.path.exists(tool("vela-x11")) or "Xwayland not available" in self.vela.log_text():
             self.skipTest("needs vela-x11 and Xwayland")
         display = self.vela.wait_for_log("Xwayland on DISPLAY=", lambda line: line.split("DISPLAY=")[1].split()[0])
-        window = self.vela.open_focused(command=[tool("vela-x11"), "--window-icon", "--wm-class", wm_class],
+        window = self.vela.open_focused(command=[tool("vela-x11"), "--window-icon", "--wm-class", wm_class, *args],
                                         env=dict(self.vela.client_env, DISPLAY=display), timeout=15)
         # The launcher may appear before the asynchronous X11 property reply.
         self.vela.wait_for(lambda _: re.search(r"vela_toplevel_icon_v1[#@]\d+\.image\(", self.vela.log_text()),
@@ -187,7 +187,11 @@ class WindowIcon(test_shell.RealShell):
         return window
 
     def test_net_wm_icon(self):
-        self.check_changes(self.open_x11("vela.x11"))
+        clicks = os.path.join(self.vela.directory, "icon-clicks")
+        self.check_changes(self.open_x11("vela.x11", "--clicks", clicks))
+        # Changing the icon on press must leave both press/release pairs visible.
+        self.vela.wait_for_client_log(clicks, lambda text: len(text.splitlines()) == 4,
+                                      what="two complete X11 clicks")
 
     def test_launcher_precedes_net_wm_icon(self):
         self.wait_icons(self.open_x11("vela-game"), self.GREEN, without_svg=self.MAGENTA)
