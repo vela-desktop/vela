@@ -66,11 +66,11 @@ if [[ $only == all || $only == clang-tidy ]]; then
     # every parented `new` would be a leak. Runtime leaks are LeakSanitizer's.
     [[ $lane == qt ]] && checks+=',-clang-analyzer-cplusplus.NewDeleteLeaks'
     echo "clang-tidy: $(clang-tidy --version | grep -m1 version)"
-    # run-clang-tidy fails when clang-tidy fails on a file (a compile error or
-    # a crash), not on findings: those are counted below.
+    # Check every file even if one invocation fails. The lane checks findings below.
     tidy_log="$out/clang-tidy-${shard%/*}.log"
-    run-clang-tidy -quiet -j "$jobs" -p "$out/tidy" -checks="$checks" \
-        -header-filter="^$root/" -exclude-header-filter="^$build/" \
+    flags=(--exclude-header-filter="^$build/" -header-filter="^$root/" -checks="$checks" -p="$out/tidy" -quiet)
+    clang-tidy "${flags[@]}" -list-checks - > /dev/null
+    python3 "$root/scripts/ci-tidy.py" run "$out" "$shard" "$jobs" "${flags[@]}" \
         > "$tidy_log" 2>&1 || { tail -50 "$tidy_log"; exit 1; }
     logs+=(--clang-tidy "$tidy_log")
 fi

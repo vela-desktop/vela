@@ -119,6 +119,11 @@ The [partitioner](../scripts/ci-tidy.py) replaces alphabetical round-robin.
 It assigns the most expensive remaining file to the lightest shard. Ties
 use the source path and shard number. New files get the upper quartile of
 known costs in their lane. Only the current database determines membership.
+Each worker on a runner takes the most expensive remaining file in its
+shard. The script calls clang-tidy directly with the same checks and
+compilation database because run-clang-tidy discards input order. On run
+52530675774 the 158-second touch sequence test started about 87 seconds
+into the analysis. Starting it first lets other files run alongside it.
 To refresh [costs in tenths of a second](../scripts/ci-tidy-costs.json)
 from a successful Static Analysis run, download into an empty directory.
 

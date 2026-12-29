@@ -1,8 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
+import asyncio
+from contextlib import redirect_stdout
 import importlib.util
+import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -72,6 +76,63 @@ class Sharding(unittest.TestCase):
         third.unlink()
         with self.assertRaises(FileNotFoundError):
             tidy.check(self.out)
+
+    def test_worker_starts_expensive_files_first_and_finishes_after_failure(self):
+        names = ["a.c", "b.c", "long test.cpp", "d.c"]
+        entries = [dict(directory=str(tidy.ROOT), file=n, command=f"clang {n}") for n in names]
+        (self.out / "compile_commands.json").write_text(json.dumps(entries))
+        (self.out / "source.txt").write_text(f"{tidy.ROOT}\n")
+        costs = self.out / "costs.json"
+        costs.write_text(json.dumps({"qt": dict(zip(names, [3, 5, 6, 1], strict=True))}))
+        with patch.object(tidy, "COSTS", costs):
+            tidy.prepare(self.out, "qt", "1/2")
+        # A nonzero exit and invalid diagnostics must both fail the shard
+        # without dropping the remaining files or their diagnostics.
+        start = asyncio.create_subprocess_exec
+        flags = ["-checks=test", "-p=a b", "-quiet"]
+        for error in ("raise SystemExit(23)", "sys.stderr.buffer.write(b'\\xff')", "pass"):
+            calls = []
+
+            async def launch(tool, *args, **kwargs):
+                calls.append((tool, *args))
+                code = "import sys; " + (error if len(calls) == 1 else "print('last diagnostic', file=sys.stderr)")
+                return await start(sys.executable, "-c", code, **kwargs)
+
+            with patch.object(asyncio, "create_subprocess_exec", launch), redirect_stdout(io.StringIO()) as log:
+                status = asyncio.run(tidy.run(self.out, "1/2", 1, flags))
+            self.assertEqual(status, int(error != "pass"))
+            expected = ["long test.cpp", "d.c"]
+            self.assertEqual(calls, [("clang-tidy", *flags, str(tidy.ROOT / n)) for n in expected])
+            self.assertIn("last diagnostic", log.getvalue())
+            output = self.out / "clang-tidy-1.log"
+            output.write_text(log.getvalue())
+            self.assertEqual(list(tidy.measure(output)), expected)
+
+    def test_cancellation_reaps_active_workers_and_stops_dispatch(self):
+        tidy.manifest(self.out, "1/3").write_text(json.dumps(["a", "b", "c"]))
+        start = asyncio.create_subprocess_exec
+        children = []
+
+        async def cancel():
+            active = asyncio.Event()
+
+            async def launch(*args, **kwargs):
+                child = await start(sys.executable, "-c", "import time; time.sleep(20)", **kwargs)
+                children.append(child)
+                if len(children) == 2:
+                    active.set()
+                return child
+
+            with patch.object(asyncio, "create_subprocess_exec", launch):
+                task = asyncio.create_task(tidy.run(self.out, "1/3", 2, []))
+                await asyncio.wait_for(active.wait(), timeout=5)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
+        asyncio.run(cancel())
+        self.assertEqual(len(children), 2)
+        self.assertTrue(all(child.returncode is not None for child in children))
 
     def test_refresh_requires_all_timings_and_keeps_lanes_separate(self):
         for lane, seconds in (("native", 0), ("qt", 12)):
