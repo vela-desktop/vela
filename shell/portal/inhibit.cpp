@@ -4,14 +4,14 @@
 // One activated backend per Vela session. Only the portal frontend exports
 // public requests. Their union owns a single compositor connection, which
 // is also the proof that this session actually routes Inhibit here.
+#include "compositorconnection.h"
 #include "compositorsocket.h"
+#include "../../common/dbuscall.h"
 #include "../../common/privatefile.h"
 
 #include <QCoreApplication>
 #include <QDBusConnectionInterface>
 #include <QDBusContext>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QDBusVirtualObject>
 #include <QFile>
@@ -75,8 +75,6 @@ class Portal final : public QObject, public QDBusContext {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.freedesktop.impl.portal.Inhibit")
 public:
-    ~Portal() override { socket.disconnect(this); }
-
     bool start()
     {
         if (!bus.isConnected()) return false;
@@ -123,11 +121,11 @@ public:
         timeout.setSingleShot(true);
         timeout.setInterval(3000);
         connect(&retry, &QTimer::timeout, this, &Portal::sync);
-        connect(&timeout, &QTimer::timeout, this, &Portal::lost);
-        connect(&socket, &QLocalSocket::connected, this, &Portal::sync);
-        connect(&socket, &QLocalSocket::readyRead, this, &Portal::receive);
-        connect(&socket, &QLocalSocket::disconnected, this, &Portal::lost);
-        connect(&socket, &QLocalSocket::errorOccurred, this, &Portal::lost);
+        connect(&timeout, &QTimer::timeout, &connection, &CompositorConnection::drop);
+        connect(&connection, &CompositorConnection::connected, this, &Portal::sync);
+        connect(&connection, &CompositorConnection::line, this, &Portal::receive);
+        connect(&connection, &CompositorConnection::disconnected, this, &Portal::lost);
+        connect(&connection, &CompositorConnection::unavailable, this, &Portal::lost);
         if (!restore()
             || !bus.registerObject(
                 desktop, this, QDBusConnection::ExportScriptableSlots | QDBusConnection::ExportScriptableSignals)
@@ -186,11 +184,9 @@ public slots:
         }
         auto query = QDBusMessage::createMethodCall(delegateOwner, desktop, inhibit, call.member());
         query << QVariant::fromValue(monitor);
-        auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(query), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, call] {
-            watcher->deleteLater();
-            if (watcher->isError())
-                bus.send(call.createErrorReply(watcher->error()));
+        vela::dbus::call(bus, query, this, [this, call](const QDBusPendingCall& reply) {
+            if (reply.isError())
+                bus.send(call.createErrorReply(reply.error()));
             else
                 bus.send(call.createReply());
         });
@@ -293,10 +289,7 @@ private:
                 QStringLiteral("/org/freedesktop/DBus"), QStringLiteral("org.freedesktop.DBus"),
                 QStringLiteral("NameHasOwner"));
             check << client;
-            auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(check), this);
-            connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, client] {
-                watcher->deleteLater();
-                const QDBusPendingReply<bool> result = *watcher;
+            vela::dbus::call(bus, check, this, [this, client](const QDBusPendingReply<bool>& result) {
                 if (result.isError() || !result.value()) ownerChanged(client, client, {});
             });
         }
@@ -311,7 +304,8 @@ private:
             if (!owner.isEmpty() && owner != next) {
                 if (routed) QFile::remove(journal);
                 routed = false;
-                socket.abort();
+                connection.close();
+                lost();
                 // release() removes entries and can resynchronize the socket.
                 // Keep no iterator into handles across that call.
                 const auto keys = handles.keys();
@@ -381,20 +375,18 @@ private:
         method.setArguments(arguments);
         const auto record = handles.value(key);
         const auto generation = delegateGeneration;
-        auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(method), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, call, key, record, generation] {
-            watcher->deleteLater();
+        const auto answered = [this, call, key, record, generation](const QDBusPendingCall& reply) {
             auto it = handles.find(key);
             if (it == handles.end() || it->serial != record.serial) {
                 // A close may have raced backend activation and export.
-                if (!watcher->isError() && it == handles.end() && generation == delegateGeneration) {
+                if (!reply.isError() && it == handles.end() && generation == delegateGeneration) {
                     closeDelegate(record.monitor.isEmpty() ? key : record.monitor, !record.monitor.isEmpty());
                 }
                 return;
             }
-            if (watcher->isError() || generation != delegateGeneration) {
-                if (watcher->isError())
-                    bus.send(call.createErrorReply(watcher->error()));
+            if (reply.isError() || generation != delegateGeneration) {
+                if (reply.isError())
+                    bus.send(call.createErrorReply(reply.error()));
                 else
                     fail(call, QStringLiteral("Generic portal unavailable"));
                 it->pending = {};
@@ -402,21 +394,20 @@ private:
                 return;
             }
             it->pending = {};
-            const auto args = watcher->reply().arguments();
+            const auto args = reply.reply().arguments();
             bus.send(call.createReply(args));
             if (!record.monitor.isEmpty() && (args.size() != 1 || args.first().toUInt() != 0)) release(key);
-        });
+        };
+        vela::dbus::call(bus, method, this, answered);
     }
 
     void sync()
     {
         if (!routed || waiting || retry.isActive()) return;
-        if (socket.state() == QLocalSocket::UnconnectedState) {
-            timeout.start();
-            socket.connectToServer(path);
+        if (!connection.isConnected()) {
+            connection.open(path);
             return;
         }
-        if (socket.state() != QLocalSocket::ConnectedState) return;
         // Even a second holder of an existing flag needs an acknowledgement:
         // the compositor may have committed to sleep since the first one.
         uint flags = 0;
@@ -431,7 +422,7 @@ private:
         sent = serial;
         requested = flags;
         timeout.start();
-        socket.write("power-portal " + QByteArray::number(flags) + '\n');
+        connection.send("power-portal " + QByteArray::number(flags));
     }
 
     void complete(quint64 through, bool ok)
@@ -456,20 +447,19 @@ private:
         for (const auto& key : std::as_const(failed)) release(key);
     }
 
-    void receive()
+    void receive(const QByteArray& reply)
     {
-        if (!waiting || !socket.canReadLine()) return;
-        const auto reply = socket.readLine();
+        if (!waiting) return;
         timeout.stop();
-        if (reply == "ok\n") {
+        if (reply == "ok") {
             registered = true;
             applied = requested;
             complete(sent, true);
-        } else if (reply == "busy\n") {
+        } else if (reply == "busy") {
             retry.start();
             complete(sent, false);
         } else {
-            lost();
+            connection.drop();
             return;
         }
         waiting = false;
@@ -480,8 +470,6 @@ private:
     {
         timeout.stop();
         registered = waiting = false;
-        if (routed) retry.start();
-        socket.abort();
         complete(serial, false); // committed handles survive for reconciliation
     }
 
@@ -494,7 +482,7 @@ private:
     const QString path = compositor::socketPath();
     const QString journal = path + QStringLiteral(".inhibit");
     QString busId;
-    QLocalSocket socket;
+    CompositorConnection connection;
     QTimer retry, timeout;
     bool routed = false, registered = false, waiting = false;
     uint applied = 0, requested = 0;

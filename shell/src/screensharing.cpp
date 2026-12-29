@@ -33,11 +33,7 @@ QString outputLabel(const QJsonObject& target)
 ScreenSharing::ScreenSharing(Resolver resolver, QObject* parent, const QString& socketPath, int graceMs)
     : QObject(parent)
     , m_resolver(std::move(resolver))
-    , m_path(socketPath.isEmpty() ? compositor::socketPath() : socketPath)
 {
-    m_retry.setSingleShot(true);
-    m_retry.setInterval(1000);
-    connect(&m_retry, &QTimer::timeout, this, &ScreenSharing::connectToCompositor);
     m_grace.setSingleShot(true);
     m_grace.setInterval(graceMs);
     connect(&m_grace, &QTimer::timeout, this, [this] {
@@ -46,51 +42,17 @@ ScreenSharing::ScreenSharing(Resolver resolver, QObject* parent, const QString& 
             emit changed();
         }
     });
-    connect(&m_socket, &QLocalSocket::connected, this, [this] { m_socket.write("watch capture\n"); });
-    connect(&m_socket, &QLocalSocket::readyRead, this, &ScreenSharing::read);
-    connect(&m_socket, &QLocalSocket::disconnected, this, [this] {
-        // Gone with the compositor: nothing it said holds any more.
-        m_buffer.clear();
+    connect(&m_connection, &CompositorConnection::connected, this, [this] { m_connection.send("watch capture"); });
+    connect(&m_connection, &CompositorConnection::line, this, &ScreenSharing::apply);
+    connect(&m_connection, &CompositorConnection::disconnected, this, [this] {
         m_state = {};
         update();
-        m_retry.start();
     });
-    // Not connected (yet): try again in a second. The error comes while the
-    // socket still says "connecting", so connectToCompositor() checks.
-    connect(&m_socket, &QLocalSocket::errorOccurred, this, [this] { m_retry.start(); });
     if (auto* app = qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
         connect(app, &QGuiApplication::screenAdded, this, &ScreenSharing::update);
         connect(app, &QGuiApplication::screenRemoved, this, &ScreenSharing::update);
     }
-    connectToCompositor();
-}
-
-ScreenSharing::~ScreenSharing()
-{
-    // The socket closes after the rest of the object is gone: its
-    // `disconnected` must not reach it.
-    disconnect(&m_socket, nullptr, this, nullptr);
-}
-
-void ScreenSharing::connectToCompositor()
-{
-    if (m_socket.state() == QLocalSocket::UnconnectedState) {
-        m_socket.connectToServer(m_path);
-    }
-}
-
-void ScreenSharing::read()
-{
-    m_buffer += m_socket.readAll();
-    // Every line is the whole state: only the newest matters.
-    const qsizetype end = m_buffer.lastIndexOf('\n');
-    if (end < 0) {
-        return;
-    }
-    const qsizetype start = m_buffer.lastIndexOf('\n', end - 1) + 1;
-    const QByteArray line = m_buffer.mid(start, end - start);
-    m_buffer.remove(0, end + 1);
-    apply(line);
+    m_connection.open(socketPath.isEmpty() ? compositor::socketPath() : socketPath);
 }
 
 void ScreenSharing::apply(const QByteArray& line)

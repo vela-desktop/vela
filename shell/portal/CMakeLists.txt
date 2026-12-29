@@ -4,7 +4,7 @@
 qt_add_executable(xdg-desktop-portal-vela inhibit.cpp)
 target_compile_options(xdg-desktop-portal-vela PRIVATE -Wall -Wextra)
 target_include_directories(xdg-desktop-portal-vela PRIVATE ../src)
-target_link_libraries(xdg-desktop-portal-vela PRIVATE Qt6::DBus Qt6::Network)
+target_link_libraries(xdg-desktop-portal-vela PRIVATE Qt6::DBus vela-compositor-connection)
 
 set(service org.freedesktop.impl.portal.desktop.vela.service)
 configure_file(vela.service.in ${service} @ONLY)

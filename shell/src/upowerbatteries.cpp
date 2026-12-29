@@ -3,13 +3,14 @@
 
 #include "upowerbatteries.h"
 
+#include "../../common/dbuscall.h"
+
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QTimer>
 
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -232,10 +233,7 @@ void UPowerBatteries::enumerate()
     const quint64 generation = m_generation;
     m_inventoryChanges.clear();
     const QDBusMessage call = QDBusMessage::createMethodCall(service, root, service, QStringLiteral("EnumerateDevices"));
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation] {
-        const QDBusPendingReply<QList<QDBusObjectPath>> reply = *watcher;
-        watcher->deleteLater();
+    const auto listed = [this, generation](const QDBusPendingReply<QList<QDBusObjectPath>>& reply) {
         if (generation != m_generation) {
             return;
         }
@@ -269,7 +267,8 @@ void UPowerBatteries::enumerate()
         m_inventoryChanges.clear();
         m_enumerated = true;
         updatePower();
-    });
+    };
+    vela::dbus::call(m_bus, call, this, listed);
 }
 
 void UPowerBatteries::deviceAdded(const QDBusObjectPath& path)
@@ -467,17 +466,12 @@ void UPowerBatteries::refresh(const QString& path)
     // path doesn't take a number its previous self is still waiting on.
     const quint64 request = it->request = ++m_requests;
     const quint64 generation = m_generation;
-    QDBusMessage call = QDBusMessage::createMethodCall(service, path, propertiesInterface, QStringLiteral("GetAll"));
-    call << (path == root ? service : deviceInterface);
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, path, request, generation] {
-        const QDBusPendingReply<QVariantMap> reply = *watcher;
-        watcher->deleteLater();
+    const auto update = [this, path, request, generation](const std::optional<QVariantMap>& properties) {
         auto it = m_devices.find(path);
         if (generation != m_generation || it == m_devices.end() || it->request != request) {
             return;
         }
-        if (reply.isError() || !usable(path, reply.value())) {
+        if (!properties || !usable(path, *properties)) {
             if (it->id.isEmpty() || !it->current) {
                 it->current = false;
                 updatePower();
@@ -495,7 +489,7 @@ void UPowerBatteries::refresh(const QString& path)
         }
         it->failures = 0;
         const bool knownPeripheral = it->current && !it->id.isEmpty();
-        it->properties = reply.value();
+        it->properties = *properties;
         it->current = true;
         if (path == root || path == displayDevice || ignored(path, it->properties)) {
             if (!it->id.isEmpty()) {
@@ -514,7 +508,8 @@ void UPowerBatteries::refresh(const QString& path)
         if (!knownPeripheral) {
             updatePower();
         }
-    });
+    };
+    vela::dbus::getAll(m_bus, service, path, path == root ? service : deviceInterface, this, update);
 }
 
 #include "moc_upowerbatteries.cpp"

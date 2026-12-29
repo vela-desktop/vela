@@ -299,6 +299,28 @@ private slots:
         emit logind.PrepareForSleep(false);
     }
 
+    // Hidden, and an unlock right behind it: read together, the unlock wins.
+    void hiddenThenUnlockedDoesNotLetGo()
+    {
+        FakeCompositor compositor(socketPath);
+        compositor.answering = false;
+        SleepGuard guard(QDBusConnection::sessionBus(), [] {}, socketPath);
+        QSignalSpy released(&guard, &SleepGuard::delayReleased);
+        guard.start();
+        QTRY_VERIFY(guard.holdingDelay());
+        QTRY_VERIFY(compositor.watcher);
+        emit logind.PrepareForSleep(true);
+        QTRY_COMPARE(compositor.asked, 1);
+        compositor.write("{\"answer\":\"lock\",\"state\":" + FakeCompositor::line(true) + "}\n"
+            + FakeCompositor::line(false) + '\n');
+        QTest::qWait(100);
+        QCOMPARE(released.count(), 0);
+        QVERIFY(guard.holdingDelay());
+        compositor.send(true);
+        QTRY_COMPARE(released.count(), 1);
+        emit logind.PrepareForSleep(false);
+    }
+
     // CrashNotices waits for this: unknown until the compositor says, and
     // unknown again when the connection goes.
     void unlockedOnlyWhenTheCompositorSaysSo()

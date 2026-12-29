@@ -3,13 +3,11 @@
 
 #include "notificationactivation.h"
 
+#include "../../common/dbuscall.h"
 #include "compositorsocket.h"
 #include "surfacewatch.h"
 
 #include <QDBusConnection>
-#include <QDBusConnectionInterface>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QGuiApplication>
 #include <QLocalSocket>
 #include <QTimer>
@@ -100,15 +98,11 @@ public:
 
     void requestX11(const QString& sender)
     {
-        const QDBusConnection bus = QDBusConnection::sessionBus();
-        if (!bus.interface()) {
-            x11Done();
-            return;
-        }
-        auto* lookup = new QDBusPendingCallWatcher(
-            bus.interface()->asyncCall(QStringLiteral("GetConnectionUnixProcessID"), sender), this);
-        connect(lookup, &QDBusPendingCallWatcher::finished, this, [this, lookup] {
-            const QDBusPendingReply<uint> pid = *lookup;
+        QDBusMessage lookup = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"),
+            QStringLiteral("/org/freedesktop/DBus"), QStringLiteral("org.freedesktop.DBus"),
+            QStringLiteral("GetConnectionUnixProcessID"));
+        lookup << sender;
+        vela::dbus::call(QDBusConnection::sessionBus(), lookup, this, [this](const QDBusPendingReply<uint>& pid) {
             if (pid.isError()) {
                 x11Done(); // it has left the bus
                 return;
