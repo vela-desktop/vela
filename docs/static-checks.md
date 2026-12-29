@@ -23,7 +23,7 @@ Every executable `scripts/ci/static/<lane>.sh` is a lane. It runs from the repos
 | `qml-controls` | [`qml-controls.sh`](../scripts/ci/static/qml-controls.sh): no generic `QtQuick.Controls` import, and `QtQuick.Dialogs` only in Settings. Either can load the desktop's style, which replaces the text renderer ([renderer](renderer.md)). No `ToolTip`, `Popup` or `Menu` besides Settings' `Flyout`: `HoverTip` is the apps' tooltip. It matches these types' names, in comments and strings too, not one drawn with other items or a window such as the taskbar's ([visual coherence](visual-coherence.md#614-what-shows-in-front-and-where-it-fits)) |
 | `qml-scroll` | [`check-qml-scroll.py`](../scripts/check-qml-scroll.py): every scrolling view has a `WheelScroll` ([visual coherence](visual-coherence.md#613-one-distance-a-notch)) |
 | `qt-private` | [Qt source checks](../scripts/check-qt-private.py) cover private headers, native interfaces, CMake modules, Qt class names and private QML/JavaScript imports. See [Qt import checks](qt-private-api.md) for the linked binaries. |
-| `ruff` | Ruff with the rules and version of [`ruff.toml`](../ruff.toml) |
+| `ruff` | The image's pinned Ruff with the rules in [`ruff.toml`](../ruff.toml) |
 | `shellcheck` | The syntax of every tracked shell script, then ShellCheck at warning level |
 | `suppressions` | [Analyzer exceptions](#analyzer-exceptions), instrumentation guards and Memcheck rules against their reviewed scope |
 | `whitespace` | `git diff --check` on the lines changed since the base |
@@ -85,8 +85,13 @@ runtime evidence and the separate Memcheck test allowlist.
 [`.github/images/static`](../.github/images/static/Dockerfile) is `python:3.13-slim-trixie`, pinned by digest, with git from Debian and Python wheels from PyPI at the versions and hashes of `requirements.txt`:
 
 - `clang-format==18.1.3`, the clang-format-18 of Ubuntu 24.04 that CI used before;
-- `ruff==0.17.5`, which must match `required-version` in `ruff.toml`;
+- `ruff==0.17.5`, the minimum version accepted by `ruff.toml`.
 - `shellcheck-py==0.11.0.1`, ShellCheck 0.11.0. On Linux arm64 the Dockerfile downloads the upstream release instead and verifies its SHA-256 before extraction. Update both pins together.
+
+On main (0.3.0), `ruff.toml` also accepts later 0.17 patch releases so that
+review tools such as CodeRabbit can load the same rules when they update
+Ruff. The previous exact requirement stopped Ruff 0.17.6 before it checked
+any files. Both local and hosted static lanes still use the same pinned image.
 
 The image tag is a hash of the files in that directory, committed or not, so editing them builds a new image on the next run. Each CI run builds the image itself; nothing is published. To change a tool, edit `requirements.in` and regenerate `requirements.txt` with the command in its header.
 

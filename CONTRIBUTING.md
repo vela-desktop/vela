@@ -77,9 +77,11 @@ The root [`ruff.toml`](ruff.toml) enables `E4`, `E7`, `E9`, `F` and pyupgrade
 trees and downloaded Arch packaging sources are excluded. The `ruff` lane of
 the **Static checks** workflow runs the same check for every pull request and
 pushes to `main` and release branches; the **Python tests** workflow runs the
-CPU Python suites on the minimum supported Python 3.13. When upgrading Ruff,
-update the version in `ruff.toml`, in `.github/images/static/requirements.in`
-(then regenerate `requirements.txt`) and in the commands here together.
+CPU Python suites on the minimum supported Python 3.13. For the same results
+as CI, use the exact Ruff version above. Review tools can use later patches
+in the same minor series. When upgrading Ruff in CI, update the minimum in
+`ruff.toml`, the pin in `.github/images/static/requirements.in` (then regenerate
+`requirements.txt`) and the commands here together.
 
 ## Pull request checklist
 
