@@ -8,12 +8,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-SOURCES = ("*CMakeLists.txt", "*.cmake", "*.cmake.in", "*.c", "*.cpp", "*.cpp.in", "*.cc", "*.cxx",
+CMAKE_SUFFIXES = ("CMakeLists.txt", ".cmake", ".cmake.in")
+SOURCES = (*(f"*{suffix}" for suffix in CMAKE_SUFFIXES), "*.c", "*.cpp", "*.cpp.in", "*.cc", "*.cxx",
            "*.h", "*.h.in", "*.hh", "*.hpp", "*.hxx", "*.qml", "*.qml.in", "*.js", "*.mjs")
 
 # Use qobject_cast for public Qt types. The old private class names are also
 # forbidden in constants and className() comparisons, outside inherits().
-DEPENDENCY = re.compile(
+DEPENDENCY = (
     r'\binherits\s*\(\s*"Q[A-Z]\w*'
     r'|\b(?:QEventDispatcherGlib|QQuick(?:Image|Flickable|ListView|GridView|Shape))\b'
     r'|\b(?:QNativeInterface\s*::\s*Private|QQmlPrivate|QtPrivate|QT_NO_PRIVATE_MODULE_WARNING)\b'
@@ -21,10 +22,15 @@ DEPENDENCY = re.compile(
     r'|[<"](?:Qt\w+/|q)\w+(?:_pp?|private)\.h[>"]'
     # QML/JS imports and CMake's qt_add_qml_module(... IMPORTS ...).
     r'|\bQt\w*(?:\s*\.\s*\w+)*\s*\.\s*(?:impl|quickimpl|[Pp]rivate)\b'
-    r'|\b(?:Qt\d*(?:::)?\w+Private|GuiPrivate)\b'
     # Also match unqualified components of find_package(Qt6 ... COMPONENTS ...).
     r'|\b(?i:find_package|find_dependency)\s*\(\s*Qt\d*\b[^)]*\b\w+Private\b'
 )
+
+# CMake uses package names as prefixes in variables and module names.
+# In C++ keep the word boundary to allow unrelated identifiers.
+PACKAGE = r'\b(?:Qt\d*(?:::)?\w+Private|GuiPrivate)'
+CMAKE_DEPENDENCY = re.compile(rf'{DEPENDENCY}|{PACKAGE}')
+SOURCE_DEPENDENCY = re.compile(rf'{DEPENDENCY}|{PACKAGE}\b')
 
 # Exempt these uses only. Other targets and headers in either file still count.
 GLYPH_TEST = {
@@ -47,7 +53,8 @@ def main() -> int:
         text = re.sub(r"(?m)^[ \t]*//[^\n]*", "", path.read_text(encoding="utf-8"))
         if name in GLYPH_TEST:
             text = GLYPH_TEST[name].sub(lambda m: "\n" * m[0].count("\n"), text)
-        for match in DEPENDENCY.finditer(text):
+        pattern = CMAKE_DEPENDENCY if name.endswith(CMAKE_SUFFIXES) else SOURCE_DEPENDENCY
+        for match in pattern.finditer(text):
             line = text.count("\n", 0, match.start()) + 1
             print(f"{name}:{line}: {text.splitlines()[line - 1].strip()}")
             failed = True

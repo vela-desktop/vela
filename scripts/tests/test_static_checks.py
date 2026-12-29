@@ -435,6 +435,10 @@ class QtPrivateLaneTests(SourceLaneTests):
             "warning.cxx": "#define QT_NO_PRIVATE_MODULE_WARNING",
             "CMakeLists.txt": "find_package(Qt6 COMPONENTS QuickPrivate)",
             "module.cmake": "target_link_libraries(app PRIVATE Qt6::QmlPrivate)",
+            "include.cmake": 'include("${Qt6GuiPrivate_DIR}/Qt6GuiPrivateConfig.cmake")',
+            "subdir/CMakeLists.txt": 'set(package_dir "${Qt6QuickPrivate_DIR}")',
+            "config.cmake": 'include("Qt6CorePrivateConfig.cmake")',
+            "targets.cmake.in": "include(Qt6GuiPrivateTargets)",
             "core.cpp": '#include "QtCore/private/qobject.h"',
             "item.cpp": "#include <qquickitem_p.h>",
             "qml.cpp.in": "#include <QtQml/qqmlprivate.h>",
@@ -462,6 +466,8 @@ class QtPrivateLaneTests(SourceLaneTests):
                         'qDebug() << item->metaObject()->className();\n'
                         'return mime.inherits(QStringLiteral("text/plain"));',
             "CMakeLists.txt": "target_link_libraries(app PRIVATE Qt6::Quick Vela::TestPrivate)",
+            "include.cmake": 'include("${Qt6Gui_DIR}/Qt6GuiConfig.cmake")',
+            "helper.h": "class GuiPrivateHelper {};",
             "Page.qml": "import QtQuick.Controls.Basic as C\nimport Vela.Private",
             "common/tests/text_rendering.cpp": "#include <rhi/qrhi.h>",
             "common/tests/text_rendering.cmake": "find_package(Qt6 6.6 REQUIRED COMPONENTS GuiPrivate)\n"
