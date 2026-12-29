@@ -32,7 +32,7 @@ set_tests_properties(audio-fixture PROPERTIES
 # inside the fixture.
 if(TARGET vela-audio)
     find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Network Test)
-    foreach(suite core view keys streams config)
+    foreach(suite core view keys streams config noglib)
         qt_add_executable(vela-audio-${suite}-test ${suite}.cpp harness.h)
         set_target_properties(vela-audio-${suite}-test PROPERTIES AUTOMOC ON)
         target_compile_options(vela-audio-${suite}-test PRIVATE -Wall -Wextra)
@@ -45,6 +45,8 @@ if(TARGET vela-audio)
             SKIP_RETURN_CODE 77
             TIMEOUT 180)
     endforeach()
+    # Qt selects its event dispatcher before the first test runs.
+    set_property(TEST audio-noglib APPEND PROPERTY ENVIRONMENT "QT_NO_GLIB=1")
     # The shell's sound keys, on the library.
     target_link_libraries(vela-audio-keys-test PRIVATE vela-sound-keys)
     target_include_directories(vela-audio-keys-test PRIVATE ${PROJECT_SOURCE_DIR}/shell/src)

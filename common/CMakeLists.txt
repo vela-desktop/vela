@@ -239,6 +239,7 @@ qt_add_qml_module(vela-controls
         src/navigationbuttons.h
         src/pixelaligneditem.cpp
         src/pixelaligneditem.h
+        src/quickitems.h
         src/systemfont.h
         src/themefile.h
         src/velaconf.h
@@ -313,6 +314,12 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-wheelscroller-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-wheelscroller-test PRIVATE vela-controls vela-controlsplugin Qt6::Test)
     vela_add_qt_test(NAME wheelscroller COMMAND vela-wheelscroller-test TIMEOUT 30)
+
+    qt_add_executable(vela-quickitems-test tests/quickitems_test.cpp)
+    target_include_directories(vela-quickitems-test PRIVATE src)
+    target_compile_options(vela-quickitems-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-quickitems-test PRIVATE Qt6::Quick Qt6::Test)
+    vela_add_qt_test(NAME quickitems COMMAND vela-quickitems-test ISOLATE_XDG)
 
     # vela-color against Material Color Utilities' own results.
     qt_add_executable(vela-color-test tests/color_test.cpp)
