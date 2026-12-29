@@ -114,9 +114,11 @@ class Inventory(unittest.TestCase):
 
     def test_replacing_a_single_target_or_widening_a_scope_fails_at_equal_count(self):
         for path, source, before, after in [
+            ("a.sh", 'set -e\n# shellcheck disable=SC2086\nf() {\necho "$args"\n}', '"$args"', "$args"),
+            ("a.c", "// cppcheck-suppress-file nullPointer\nint x;\nvoid f() { g(); }", "g()", "h()"),
             ("a.yml", "# shellcheck disable=SC2046\ngcc main.c \\\n$(pkg-config --libs libevdev)", "libevdev", "libevdev) $(other"),
-            ("a.sh", '# shellcheck disable=SC2086\nif f $args; then\ng "$args"\nfi', '"$args"', "$args"),
-            ("a.sh", '# shellcheck disable=SC2086\nls $glob |\nwhile read -r f; do\ncat "$f"\ndone', '"$f"', "$f"),
+            ("a.sh", 'set -e\n# shellcheck disable=SC2086\nif f $args; then\ng "$args"\nfi', '"$args"', "$args"),
+            ("a.sh", 'set -e\n# shellcheck disable=SC2086\nls $glob |\nwhile read -r f; do\ncat "$f"\ndone', '"$f"', "$f"),
             ("a.sh", "clang-tidy -checks \\\n'-clang-analyzer-core.*' file.cpp", "core", "cplusplus"),
             ("a.cpp", "open(name,\nO_EXCL | O_CREAT,\n0666); // NOSONAR(cpp:S2612)", "O_EXCL | ", ""),
             ("a.py", "run(args,  # NOSONAR S6350\n    shell=False)", "False", "True"),
@@ -149,6 +151,41 @@ class Inventory(unittest.TestCase):
                 self.assertEqual(len(errors), 2)
                 self.assertIn("unreviewed", errors[0])
                 self.assertIn("stale", errors[1])
+
+    def test_shellcheck_function_scope_ends_after_the_complete_definition(self):
+        prefix = "#!/bin/bash\nset -e\n# shellcheck disable=SC2086\n"
+        for header in ("f() {", "f()\n{", "function f {", "function f() {"):
+            with self.subTest(header=header):
+                source = (prefix + header + "\n  { echo '}'; }  # }\n"
+                          "  cat <<EOF\n}\nEOF\n  echo \"$args\"\n}\necho outside")
+                site, = m.scan("a.sh", source)
+                edited, = m.scan("a.sh", source.replace('"$args"', "$args"))
+                outside, = m.scan("a.sh", source.replace("outside", "other"))
+                self.assertNotEqual(site.key, edited.key)
+                self.assertEqual(site.key, outside.key)
+
+    def test_shellcheck_includes_redirection_on_the_function_definition(self):
+        source = ("set -e\n# shellcheck disable=SC2086\nf() {\n  cat\n} <<EOF\n"
+                  "first\nEOF\necho outside")
+        site, = m.scan("a.sh", source)
+        self.assertTrue(site.match.endswith("first\nEOF"))
+
+    def test_incomplete_shell_function_keeps_the_rest_of_the_file_in_scope(self):
+        source = 'set -e\n# shellcheck disable=SC2086\nf() {\n  echo "}"\n  echo $args'
+        site, = m.scan("a.sh", source)
+        self.assertTrue(site.match.endswith("echo $args"))
+
+    def test_file_and_single_command_directives_have_different_scopes(self):
+        for path, directive, source, broad in [
+            ("a.c", "// cppcheck-suppress-file[nullPointer]", "int x;\nvoid g() {}", True),
+            ("a.c", "// cppcheck-suppress nullPointer", "int x;\nvoid g() {}", False),
+            ("a.sh", "#!/bin/sh\n# shellcheck disable=SC2086", "echo $x\ng", True),
+            ("a.sh", "#!/bin/sh\nset -e\n# shellcheck disable=SC2086", "echo $x\ng", False),
+        ]:
+            with self.subTest(directive=directive):
+                site, = m.scan(path, directive + "\n" + source)
+                edited, = m.scan(path, directive + "\n" + source.replace("g", "h"))
+                self.assertEqual(site.key != edited.key, broad)
 
     def test_nested_blocks_track_the_outer_target_through_its_own_end(self):
         for start, end in [("NOLINTBEGIN", "NOLINTEND"),

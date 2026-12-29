@@ -57,10 +57,14 @@ same explanation and evidence apply. Obtain reviewer approval for the scope
 and evidence before merging. The check verifies the metadata. The reviewer
 must establish that the explanation still holds.
 
-Each key includes the path, check and a digest of the matched text including
-the target line or block where applicable. Moving a site down a few lines
-keeps its key. A duplicate, a changed match or an obsolete entry fails the
-lane. This is a lexical check. Extend its [tests](../scripts/tests/test_check_suppressions.py)
+Each key includes the path, check and a digest of the matched text. A
+file-wide Cppcheck directive or a ShellCheck directive before the first
+command covers the entire file. For a ShellCheck directive on a function,
+Bash parses the definition without executing it. If the end is unclear,
+the key covers the rest of the file. Other keys track the target line or
+block independently of its line number. A duplicate, a changed match or
+an obsolete entry fails the lane. The scanner otherwise uses lexical
+checks. Extend its [tests](../scripts/tests/test_check_suppressions.py)
 when introducing another directive syntax or a tool that constructs flags
 dynamically. See [CI lanes](ci-lanes.md#stage-3-memcheck-per-lane) for
 runtime evidence and the separate Memcheck test allowlist.

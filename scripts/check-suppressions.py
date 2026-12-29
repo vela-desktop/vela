@@ -13,6 +13,7 @@ from datetime import date
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -38,6 +39,7 @@ INLINE = re.compile(
 QML = re.compile(r"(?<=//)\s*(?:motion:|scroll:(?=\s*\S))")
 PYTHON = re.compile(SONAR + r"|(?i:\bnoqa\b(?:\s*:\s*[A-Z0-9, ]+)?)")
 SHELL = re.compile(SONAR + r"|^#\s*shellcheck\s+(?:\S+\s+)*disable=\S+")
+SHELL_FUNCTION = re.compile(r"^(?:function\s+[\w.:-]+|[\w.:-]+\s*\(\s*\))")
 SHELL_CONTROL = re.compile(r"(?:^|[|;&]\s*)(if|for|while|until|case|fi|done|esac)(?=\s|;|$)")
 INSTRUMENTATION = re.compile(
     r"#\s*define\s+VELA_(?:TEST_ASAN|UNDER_VALGRIND)\b.*"
@@ -104,6 +106,18 @@ def python_tokens(text):
             statement = []
 
 
+def shell_function_end(lines, first):
+    # Bash can distinguish closing braces from quotes, groups and here-docs.
+    # Parse without executing (-n), stop after one command (-t) and echo the
+    # lines read (-v). Keep the rest of the file if the boundary is unclear.
+    source = "\n".join(lines[first:]) + "\n"
+    result = subprocess.run(["bash", "-ntv"], input=source, text=True, capture_output=True,
+                            env={"PATH": os.environ.get("PATH", os.defpath)})
+    if result.returncode or not result.stderr.endswith("\n") or not source.startswith(result.stderr):
+        return len(lines) - 1
+    return first + result.stderr.count("\n") - 1
+
+
 def shell_end(lines, first):
     """Follow continued commands, pipelines and shell control structures."""
     depth = 0
@@ -113,6 +127,20 @@ def shell_end(lines, first):
         if depth <= 0 and not lines[i].endswith(("\\", "|", "&&")):
             return i
     return len(lines) - 1
+
+
+def shellcheck_target(text, lines, directive, script):
+    # Before the first command, ShellCheck applies the directive to the
+    # entire script, even when the first command defines a function.
+    if script and all(not line or line.startswith("#") for line in lines[:directive]):
+        return text
+    first = directive + 1
+    while first < len(lines) and (not lines[first] or lines[first].startswith("#")):
+        first += 1
+    if first < len(lines) and SHELL_FUNCTION.match(lines[first]):
+        raw = text.splitlines()
+        return "\n".join(raw[directive:shell_function_end(raw, first) + 1])
+    return "\n".join(lines[directive:shell_end(lines, first) + 1])
 
 
 def scan(path, text):
@@ -162,6 +190,13 @@ def scan(path, text):
             check = marker[0].strip()
             if marker.re is SHELL:
                 check = check.removeprefix("#").strip()
+            if check.startswith("cppcheck-suppress-file"):
+                yield Site(path, i + 1, check, text)
+                continue
+            if check.startswith("shellcheck"):
+                target = shellcheck_target(text, lines, i, suffix == ".sh" or text.startswith("#!"))
+                yield Site(path, i + 1, check, target)
+                continue
             first = last = i
             block = next((start for start in BLOCKS if " ".join(check.split()).startswith(start)), None)
             if block:
@@ -191,14 +226,10 @@ def scan(path, text):
                 if lines[first] == "{":
                     while first > 0 and lines[first - 1]:
                         first -= 1
-            elif check.startswith(("cppcheck-suppress", "shellcheck")):
-                if line.startswith(("//", "/*", "#")):
+            elif check.startswith("cppcheck-suppress") and line.startswith(("//", "/*")):
+                last += 1
+                while last < len(lines) and (not lines[last] or lines[last].startswith("//")):
                     last += 1
-                    comment = "#" if check.startswith("shellcheck") else "//"
-                    while last < len(lines) and (not lines[last] or lines[last].startswith(comment)):
-                        last += 1
-                    if check.startswith("shellcheck"):
-                        last = shell_end(lines, last)
             elif re.match(r"#\s*(if|elif)", check) or check in (
                     "VELA_UNDER_VALGRIND", "RUNNING_ON_VALGRIND", "underValgrind", "instrumented"):
                 begin, stop = ("#if", "#endif") if line.startswith("#") else ("{", "}")
