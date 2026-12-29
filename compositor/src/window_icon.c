@@ -95,9 +95,10 @@ static struct vela_image copy_pixels(
     for (int y = 0; y < height; ++y) {
         // Both the offset and stride of wl_shm data can be unaligned.
         const uint8_t *row = (const uint8_t *)data + (size_t)y * stride;
+        uint32_t *dst = image.pixels + y * width;
+        memcpy(dst, row, (size_t)width * sizeof(*dst));
         for (int x = 0; x < width; ++x) {
-            uint32_t pixel;
-            memcpy(&pixel, row + x * 4, sizeof(pixel));
+            uint32_t pixel = dst[x];
             if (format == DRM_FORMAT_XRGB8888 || format == DRM_FORMAT_XBGR8888) {
                 pixel |= 0xff000000u;
             }
@@ -115,7 +116,7 @@ static struct vela_image copy_pixels(
                 }
                 pixel = valid;
             }
-            image.pixels[y * width + x] = pixel;
+            dst[x] = pixel;
         }
     }
     if (width != height || width > ICON_SIDE) {

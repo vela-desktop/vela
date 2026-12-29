@@ -28,8 +28,9 @@ struct vela_x11_icon vela_x11_icon_choose(const uint32_t *words, size_t count)
             best = (struct vela_x11_icon) { words, (int)width, (int)height };
             size = side;
         }
-        words += width * height;
-        count -= width * height;
+        size_t pixels = (size_t)width * height;
+        words += pixels;
+        count -= pixels;
     }
     return best;
 }

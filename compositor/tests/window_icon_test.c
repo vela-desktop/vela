@@ -33,13 +33,14 @@ static void test_pixels(struct vela_server *server)
     vela_window_icon_set_x11(&view, (struct vela_x11_icon) { 0 });
     assert(view.icon_revision == 3 && !view.window_icon && !server->window_icon_bytes);
 
-    uint8_t bytes[18];
+    uint8_t bytes[18] = { [0] = 0xa5, [9] = 0x5a };
     memcpy(bytes + 1, pixels, 8);
+    pixels[0] = 0xff00ff00;
     memcpy(bytes + 10, pixels, 8);
     struct vela_window_icon *icon = snapshot(server, "../invalid", bytes + 1, 2, 2, 9, DRM_FORMAT_ABGR8888, false);
     assert(icon->preferred && !icon->name[0]);
     assert(icon->image.pixels[0] == 0xffff0000 && icon->image.pixels[1] == 0);
-    assert(icon->image.pixels[2] == 0xffff0000 && icon->image.pixels[3] == 0);
+    assert(icon->image.pixels[2] == 0xff00ff00 && icon->image.pixels[3] == 0);
     struct vela_image scaled = vela_window_icon_draw(icon, 3);
     assert(scaled.pixels[0] == 0xffff0000 && scaled.pixels[1] == 0x80800000 && scaled.pixels[2] == 0);
     vela_image_finish(&scaled);

@@ -19,7 +19,7 @@ static void choose_size(void)
         words[count++] = side;
         words[count++] = side;
         words[count] = 0x80ff0000u | (uint32_t)side;
-        count += side * side;
+        count += (size_t)side * side;
         struct vela_x11_icon icon = vela_x11_icon_choose(words, count);
         assert(icon.width == expected[i] && icon.height == expected[i]);
         assert(icon.pixels && icon.pixels[0] == (0x80ff0000u | (uint32_t)expected[i]));
@@ -33,6 +33,12 @@ static void choose_size(void)
     words[VELA_X11_ICON_MAX_WORDS - 2] = 1;
     words[VELA_X11_ICON_MAX_WORDS - 1] = 1;
     assert(!vela_x11_icon_choose(words, VELA_X11_ICON_MAX_WORDS + 1).pixels);
+    // Shorten the first record by one word to fit the budget exactly.
+    words[0]--;
+    words[VELA_X11_ICON_MAX_WORDS - 3] = 1;
+    struct vela_x11_icon last = vela_x11_icon_choose(words, VELA_X11_ICON_MAX_WORDS);
+    assert(last.pixels == &words[VELA_X11_ICON_MAX_WORDS - 1]);
+    assert(!vela_x11_icon_choose(words, VELA_X11_ICON_MAX_WORDS - 1).pixels);
 }
 
 int main(void)
