@@ -85,12 +85,22 @@ class MemcheckReport(unittest.TestCase):
 
     def test_diagnosis_accepts_findings_but_requires_child_logs_and_no_project_rules(self):
         name = "shell-searchresults"
-        self.write({name: CLEAN + CHILD})
+        second = CHILD.replace("==23==", "==24==")
+        self.write({name: CLEAN + CHILD + second})
         m.report(self.xml, {name}, True, {})
-        for log in (CLEAN, USED, CHILD, ""):
+        for log in (CLEAN, CLEAN + CHILD, CLEAN + CHILD + CHILD, USED + second, CHILD, ""):
             self.write({name: log})
             with self.assertRaises(ValueError):
                 m.report(self.xml, {name}, True, {})
+
+    def test_forked_process_cannot_lose_its_final_summary(self):
+        for summary in ("HEAP", "LEAK"):
+            log = CLEAN + f"==23== {summary} SUMMARY:\n"
+            with self.subTest(summary=summary), self.assertRaisesRegex(ValueError, "missing Memcheck"):
+                m.parse_log(log)
+            self.assertEqual(m.parse_log(log + CHILD)[2], {"12": 0, "23": 1})
+        # A child which execs can emit warnings before leaving Valgrind.
+        self.assertEqual(m.parse_log(CLEAN + "==23== Warning: close(-1)\n")[2], {"12": 0})
 
     def test_child_error_fails_standard_gate_even_if_parent_is_clean(self):
         self.write({"fork": CLEAN + CHILD})

@@ -22,14 +22,15 @@
       "docs/benchmarks/shell-graphics-memory.py noqa: E402 d0b67ec17d2dc4be",
       "docs/benchmarks/shell-memory.py noqa: E402 795b9ba9e0a95608",
       "docs/benchmarks/shell-memory.py noqa: E402 d0b67ec17d2dc4be",
+      "report/vela-report.in noqa: E402 de89e3ed7898dab4",
       "scripts/docs-screenshots.py noqa: E402 189ff4ce763576d9",
       "scripts/record-before-after.py noqa: E402 21b7898b718d00a4",
-      "scripts/record-before-after.py noqa: E402 d99f00d90fe9cdaf",
+      "scripts/record-before-after.py noqa: E402 7dbde187bc891f04",
       "scripts/recording_core.py noqa: E402 795b9ba9e0a95608",
       "scripts/theme-pictures.py noqa: E402 189ff4ce763576d9",
       "shell/portal/test_portal.py noqa: E402 795b9ba9e0a95608",
-      "tests/audio/test_fixture.py noqa: E402 c6c4255febe5934b",
-      "tests/functional/portal_integration.py noqa: E402 486b175fa758c65d",
+      "tests/audio/test_fixture.py noqa: E402 4bfc7bcdb9cbfd6a",
+      "tests/functional/portal_integration.py noqa: E402 471acf62723e0fed",
       "tests/functional/run.py noqa: E402 f2a15f55d25b6a37",
       "tests/functional/test_inhibit_portal.py noqa: E402 165c47f8235688d7"
     ]
@@ -58,7 +59,7 @@
     "reason": "Each flag and source path in the build lists must become a separate argument.",
     "evidence": "scripts/ci/static/shellcheck.sh",
     "sites": [
-      ".github/workflows/benchmark-lifecycle.yml shellcheck disable=SC2046 f593eaced8b899f6",
+      ".github/workflows/benchmark-lifecycle.yml shellcheck disable=SC2046 6eaf1e326892b4ba",
       "fuzz/build.sh shellcheck disable=SC2086 4df3bcb18a206c4a",
       "fuzz/build.sh shellcheck disable=SC2086 70ba35a65a3ef9fc",
       "fuzz/build.sh shellcheck disable=SC2086 9cd3019d1875ba99",
@@ -76,8 +77,8 @@
     "evidence": "packaging/tests/test_update.py",
     "sites": [
       "packaging/vela-update shellcheck disable=SC2010 e6fbb64ad69ef140",
-      "packaging/vela-update shellcheck disable=SC2010 3bb74f244357a99f",
-      "packaging/vela-update shellcheck disable=SC2086 8320137be1e7033d"
+      "packaging/vela-update shellcheck disable=SC2010 8a2fc20fcbbffb47",
+      "packaging/vela-update shellcheck disable=SC2086 fa57860589eba660"
     ]
   },
   {
@@ -86,7 +87,7 @@
     "reason": "The updater expands its package pattern before selecting the archive.",
     "evidence": "packaging/tests/test_beta_update.py",
     "sites": [
-      "packaging/vela-update-beta shellcheck disable=SC2086 bc760142c75b0e16"
+      "packaging/vela-update-beta shellcheck disable=SC2086 41c7113586b10b65"
     ]
   },
   {
@@ -99,7 +100,7 @@
       "session/vela-session-env shellcheck disable=SC2046,SC2086 1a02de396f6e3083",
       "session/vela-session-env shellcheck disable=SC2086 8c0ebcb77dc4e2e0",
       "session/vela-session-env shellcheck disable=SC2086 7ccca1639e804c68",
-      "session/vela-session-env shellcheck disable=SC2086 8bfee2bbc6aff943",
+      "session/vela-session-env shellcheck disable=SC2086 336fbee170c17748",
       "session/vela-session-env shellcheck disable=SC2086 4daf2707d82d3d4d",
       "session/vela-session-env shellcheck disable=SC2046 697e8aa3425d5341",
       "session/vela-session-env shellcheck disable=SC2046 cf5a17009e560d39",
@@ -119,11 +120,10 @@
   },
   {
     "classification": "lint", "issue": "#496", "date": "2026-12-29",
-    "scope": "Switch drag and polkit progress indicator",
-    "reason": "A drag follows the pointer and the progress period measures waiting time.",
+    "scope": "Polkit progress indicator",
+    "reason": "The progress period measures waiting time.",
     "evidence": "scripts/tests/test_check_qml_motion.py",
     "sites": [
-      "common/controls/Switch.qml motion: 3504afdb99333bfe",
       "polkit/prompt/qml/Dialog.qml motion: 50f9a835e3e2b96c"
     ]
   },
@@ -189,9 +189,9 @@
     "reason": "The host validates fixed operations and local build inputs. Temporary roots are compared for containment and locked is an account status.",
     "evidence": "benchmarks/tests/test_host.py",
     "sites": [
-      "benchmarks/vela_bench/host.py NOSONAR S6350 1cc7e42db035e1fe",
-      "benchmarks/vela_bench/host.py NOSONAR S5443 ef7846da532b391f",
-      "benchmarks/vela_bench/host.py NOSONAR S2068 165cfedee409800a",
+      "benchmarks/vela_bench/host.py NOSONAR S6350 f3693f4e2463a4ce",
+      "benchmarks/vela_bench/host.py NOSONAR S5443 c2eca5d71674c3f0",
+      "benchmarks/vela_bench/host.py NOSONAR S2068 0b465807756d3def",
       "benchmarks/vela_bench/host.py NOSONAR S8707 c6e8096bf32a58f4"
     ]
   },
@@ -229,7 +229,7 @@
     "reason": "Normal file permissions are narrowed by umask in the private staging directory.",
     "evidence": "explorer/tests/transfers.cpp",
     "sites": [
-      "explorer/src/fileops.cpp NOSONAR(cpp:S2612) 88d3b6347d2f46ba"
+      "explorer/src/fileops.cpp NOSONAR(cpp:S2612) d92dd5930d404b13"
     ]
   },
   {

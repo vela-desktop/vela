@@ -67,6 +67,7 @@
     "shell-controls-no-effects",
     "shell-crash-notices",
     "shell-icon-provider",
+    "shell-notification-limits",
     "shell-notification-silence",
     "shell-notification-stack",
     "shell-requested-switches",

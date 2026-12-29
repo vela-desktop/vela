@@ -57,10 +57,16 @@ class Instrumentation(unittest.TestCase):
         self.assertTrue(m.check("memcheck", [self.report(names - {m.NEW}, skips)], "native"))
         out = io.StringIO()
         with redirect_stdout(out):
-            errors = m.check("memcheck", [self.report(["clean", "new"], {"new"})], "qt")
+            errors = m.check("memcheck", [self.report(["shell-searchresults", "new"], {"new"})], "qt")
         self.assertEqual(errors, ["new: unexpected skip"])
         self.assertIn("skipped new", out.getvalue())
         self.assertTrue(m.check("memcheck", [self.report([])], "notifications"))
+
+    def test_qt_requires_the_detached_launch_test_for_diagnosis(self):
+        name = "shell-searchresults"
+        self.assertEqual(m.check("memcheck", [self.report([name])], "qt"), [])
+        self.assertEqual(m.check("memcheck", [self.report(["other"])], "qt"), [f"{name}: missing test"])
+        self.assertTrue(m.check("memcheck", [self.report([name], {name})], "qt"))
 
     def test_allowed_skips_cannot_hide_failures_or_disabled_tests(self):
         for marker in ("failure", "error", "disabled", "run"):
@@ -78,6 +84,7 @@ class Instrumentation(unittest.TestCase):
     def test_nested_qt_skip_is_visible(self):
         out = io.StringIO()
         with redirect_stdout(out):
-            errors = m.check("memcheck", [self.report({"settings-preferences"}, opener="SKIP")], "qt")
+            report = self.report({"settings-preferences", "shell-searchresults"}, opener="SKIP")
+            errors = m.check("memcheck", [report], "qt")
         self.assertEqual(errors, [])
         self.assertIn("skipped PreferencesTest::brokenFolderOpener()", out.getvalue())

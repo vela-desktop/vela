@@ -142,8 +142,9 @@ The exceptions, and why:
   `cplusplus.NewDeleteLeaks`. The single exception in
   [dbuscall.h](../common/dbuscall.h) covers the return from the helper that
   parents its watcher to the receiver and schedules deletion on completion.
-  [The test](../common/tests/dbuscall_test.cpp) also destroys the receiver
-  before a reply and checks that the watcher is gone.
+  [The test](../common/tests/dbuscall_test.cpp) checks that the watcher
+  disappears after a reply while the receiver is alive, and immediately
+  if the receiver is destroyed first.
 - **Clazy's `connect-not-normalized`.** clang-format puts back the spaces in
   `SLOT(f(A, B))`, and Qt normalizes the signature when it connects.
 - **Clazy and `-Werror`.** Clazy runs with `-Wno-error`. Its findings count
@@ -310,7 +311,9 @@ The standard run checks both the test result and CTest's defect count.
 It saves JUnit output and a per-test TSV under `BUILD/Testing/memcheck-LANE.*`.
 The [reporter](../scripts/memcheck-report.py) reconciles Valgrind's `-s`
 records with the final summary for each process, including default library
-rules. Missing reports, unsuppressed errors even in children, and uses of
+rules. A forked child can lack the startup banner. Once its heap or leak
+summary appears, the reporter requires its final error summary too.
+Missing reports, unsuppressed errors even in children, and uses of
 Vela rules outside the [named tests](../scripts/memcheck-allowlist.json)
 fail the run. The two definite-loss rules allow at most one record per
 process, librsvg four. The GLib queue rule is restricted to forked children.
@@ -327,8 +330,10 @@ Nightly and manual runs repeat only tests that used Vela rules, plus
 `bash scripts/memcheck.sh LANE BUILD --split` followed by
 `bash scripts/memcheck.sh LANE BUILD --diagnose`. This second pass omits
 the Vela file, restores child diagnostics and keeps Valgrind's own defaults.
-Expected memory reports are diagnostic. Test failures, missing child logs
-in the detached-launch case or any use of Vela rules still fail. The
+Expected memory reports are diagnostic. The standard Qt run must include
+`shell-searchresults` so it always reaches diagnosis. Each of its two
+detached launches must produce a distinct child summary in that pass.
+Test failures or any use of Vela rules still fail the diagnostic run. The
 artifact includes the package versions, ordinary logs and a separate
 `Testing/diagnose-LANE` tree with up to 40 frames per trace. Review the
 stacks when libraries change before extending a limit or the test list.
@@ -356,9 +361,13 @@ ordinary uses and describes the rerun stacks.
 | GLib thread defaults | 8 | `g_queue_new` from the Qt event dispatcher in `QThreadPrivate::start`, 24 direct and 24 indirect bytes per child of `shell-service-models`, none in the parent |
 
 The hosted runner also used the AES rule once in `shell-appearance-effects`.
-With the same package versions and different temporary directory names,
-five of eight local runs without the Vela file reproduced the 16-byte read
-in `aeshash128` from `findMetaTypeByName`. Only this rule applies to that test.
+A subsequent local run of 95 Qt tests after #525 caught the same rule in
+`shell-notification-limits`. With the same package versions and different
+temporary directory names, five of eight unsuppressed runs of the first
+test and three of eight of the second reproduced the 16-byte read in
+`aeshash128` from `findMetaTypeByName`. In the second test, the call came
+from `QGuiApplicationPrivate::init` before the first assertion. Only this
+rule applies to those two tests.
 
 Under Memcheck, `shell-controls-no-effects` intermittently stopped at 718
 or 719 pixels after ten wheel notches, including with the previous options.

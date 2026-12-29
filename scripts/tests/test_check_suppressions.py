@@ -3,7 +3,9 @@
 
 import importlib.util
 from pathlib import Path
+import runpy
 import unittest
+from unittest.mock import Mock
 
 spec = importlib.util.spec_from_file_location("suppressions", Path(__file__).parents[1] / "check-suppressions.py")
 m = importlib.util.module_from_spec(spec)
@@ -28,18 +30,27 @@ class Inventory(unittest.TestCase):
     def test_directives_and_options_require_review(self):
         for path, text in [
             ("a.c", "/* cppcheck-suppress memleak */\nf();"),
+            ("a.c", "// cppcheck-suppress[nullPointer]\nf();"),
+            ("a.c", "// cppcheck-suppress-file[nullPointer]\nf();"),
+            ("a.cpp", "/*\nNOLINTBEGIN\n*/\nf();\n/*\nNOLINTEND\n*/"),
+            ("a.cpp", 'f(); const char *s = "NOLINT";'),
             ("a.hpp", "int value; // NOLINT"),
             ("a.h", "// clazy:excludeall=qproperty-without-notify"),
             ("a.cpp", "rand(); // NOSONAR(cpp:S2245)"),
             ("a.qml", "// qmllint disable unqualified\nItem {}"),
             ("a.py", "run() # NOSONAR S8705"),
             ("a.py", "import foo # noqa: E402"),
+            ("launcher.in", "#!@Python3_EXECUTABLE@\nfrom helper import main  # noqa: E402"),
             ("a.py", 'run(["cppcheck", "--suppress=memleak"])'),
+            ("a.py", 'run(["clang-tidy", "--checks", "-clang-analyzer-core.*"])'),
             ("a.py", 'os.environ["ASAN_OPTIONS"] = "detect_leaks=0"'),
             ("a.py", 'env["ASAN_OPTIONS"] = "halt_on_error=1:detect_leaks=0"'),
+            ("a.yml", "ASAN_OPTIONS: detect_leaks=no:halt_on_error=1"),
             ("a.c", "#if defined(__SANITIZE_ADDRESS__)\nreturn 77;\n#endif"),
             ("launcher", "#!/bin/sh\n# shellcheck disable=SC2086\nrun $args"),
+            ("launcher", "#!/bin/sh\n# shellcheck shell=bash disable=SC2086\nrun $args"),
             ("a.sh", "checks+=',-clang-analyzer-cplusplus.NewDeleteLeaks'"),
+            ("a.sh", "clang-tidy --checks '-clang-analyzer-core.*' file.cpp"),
             ("a.sh", "clazy --checks=level0,no-connect-not-normalized"),
             ("a.sh", "cppcheck --suppress=unusedFunction"),
             ("CMakeLists.txt", "target_compile_options(a PRIVATE -fno-sanitize=all)"),
@@ -56,6 +67,9 @@ class Inventory(unittest.TestCase):
     def test_warning_flags_and_strings_are_not_exemptions(self):
         self.assertEqual(list(m.scan("a.cpp", "Q_UNUSED(foo);")), [])
         self.assertEqual(list(m.scan("a.py", 'print("# NOSONAR")')), [])
+        self.assertEqual(list(m.scan("a.sh", 'echo "# shellcheck disable=SC2046"')), [])
+        self.assertEqual(list(m.scan("a.yml", "ASAN_OPTIONS: detect_leaks=1:halt_on_error=1")), [])
+        self.assertEqual(list(m.scan("a.yml", "group: static-checks-ci")), [])
         self.assertEqual(list(m.scan("a.cmake", "add_compile_options(-Wno-unused-parameter -Wno-error)")), [])
 
     def test_qml_markers_cover_only_their_own_line_and_the_next(self):
@@ -70,6 +84,19 @@ class Inventory(unittest.TestCase):
                     self.assertEqual(outside.key, site.key)
         self.assertEqual(list(m.scan("a.qml", "// scroll:  ")), [])
         self.assertEqual(list(m.scan("a.cpp", "// motion: custom")), [])
+
+    def test_each_repository_qml_marker_suppresses_a_finding(self):
+        for rule in ("motion", "scroll"):
+            checker = runpy.run_path(str(m.ROOT / f"scripts/check-qml-{rule}.py"))
+            for directory in checker["DIRECTORIES"]:
+                for path in (m.ROOT / directory).rglob("*.qml"):
+                    text = path.read_text(encoding="utf-8")
+                    for marker in checker["EXEMPT"].finditer(text):
+                        with self.subTest(path=path, marker=marker[0]):
+                            edited = Mock()
+                            edited.read_text.return_value = (text[:marker.start()] + marker[0].replace(":", "")
+                                                             + text[marker.end():])
+                            self.assertTrue(checker["check_file"](edited, str(path)))
 
     def test_locations_follow_edits_but_duplicates_and_stale_reviews_fail(self):
         text = "call(); // NOLINT(check)\n"
@@ -87,6 +114,15 @@ class Inventory(unittest.TestCase):
 
     def test_replacing_a_single_target_or_widening_a_scope_fails_at_equal_count(self):
         for path, source, before, after in [
+            ("a.yml", "# shellcheck disable=SC2046\ngcc main.c \\\n$(pkg-config --libs libevdev)", "libevdev", "libevdev) $(other"),
+            ("a.sh", '# shellcheck disable=SC2086\nif f $args; then\ng "$args"\nfi', '"$args"', "$args"),
+            ("a.sh", '# shellcheck disable=SC2086\nls $glob |\nwhile read -r f; do\ncat "$f"\ndone', '"$f"', "$f"),
+            ("a.sh", "clang-tidy -checks \\\n'-clang-analyzer-core.*' file.cpp", "core", "cplusplus"),
+            ("a.cpp", "open(name,\nO_EXCL | O_CREAT,\n0666); // NOSONAR(cpp:S2612)", "O_EXCL | ", ""),
+            ("a.py", "run(args,  # NOSONAR S6350\n    shell=False)", "False", "True"),
+            ("a.py", "paths = (p,\n    q)  # NOSONAR S5443", "(p,", "(r,"),
+            ("a.py", 'run(["cppcheck",\n"--suppress=unusedFunction",\n"one.cpp"])', "one.cpp", "two.cpp"),
+            ("a.cpp", "if (VELA_UNDER_VALGRIND())\n    QSKIP(\"one\");", 'QSKIP("one")', "return"),
             ("a.cpp", "// NOLINTNEXTLINE(check)\nf();", "f();", "g();"),
             ("a.cpp", "void f() {\nnew Foo;\n} // NOLINT(check)", "Foo", "Bar"),
             ("a.h", "// cppcheck-suppress-begin a\nx;\n// cppcheck-suppress-end a", "x;", "x;\ny;"),
@@ -110,8 +146,21 @@ class Inventory(unittest.TestCase):
                 site, = m.scan(path, source)
                 changed = m.scan(path, source.replace(before, after))
                 _, errors = m.inventory(changed, [review(site)], {"test.cpp"})
+                self.assertEqual(len(errors), 2)
                 self.assertIn("unreviewed", errors[0])
                 self.assertIn("stale", errors[1])
+
+    def test_nested_blocks_track_the_outer_target_through_its_own_end(self):
+        for start, end in [("NOLINTBEGIN", "NOLINTEND"),
+                           ("cppcheck-suppress-begin", "cppcheck-suppress-end")]:
+            with self.subTest(start=start):
+                source = f"// {start}(a)\n// {start}(b)\n// {end}(b)\nf();\n// {end}(a)\ng();"
+                if start.startswith("cppcheck"):
+                    source = source.replace("(a)", "[a]").replace("(b)", "[b]")
+                outer, inner = m.scan("a.cpp", source)
+                self.assertIn("f();", outer.match)
+                self.assertNotIn("f();", inner.match)
+                self.assertNotIn("g();", outer.match)
 
     def test_review_needs_provenance(self):
         site, = m.scan("a.supp", SUPP)

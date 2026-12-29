@@ -25,12 +25,15 @@ def parse_log(log):
     # -s repeats ERROR SUMMARY. Compare the last value for each process
     # with all records, including Valgrind's own default suppressions.
     parents = set(re.findall(r"==(\d+)== Memcheck, a memory error detector", log))
+    # Forked children have no banner. Once they start reporting at exit
+    # they must finish, even if the log ends before used_suppression.
+    exiting = set(re.findall(r"==(\d+)== (?:HEAP|LEAK) SUMMARY:", log))
     errors, reported = {}, {}
     for pid, found, suppressed in re.findall(
             r"==(\d+)== ERROR SUMMARY: ([\d,]+) errors from [\d,]+ contexts \(suppressed: ([\d,]+) from [\d,]+\)", log):
         errors[pid] = int(found.replace(",", ""))
         reported[pid] = int(suppressed.replace(",", ""))
-    if not parents or not parents <= errors.keys():
+    if not parents or not (parents | exiting) <= errors.keys():
         raise ValueError("missing Memcheck log or final summary")
     actual = Counter()
     counts = Counter()
@@ -77,8 +80,10 @@ def report(results, selected, diagnose, allowed):
                 # The test process can return 0 after a child fails.
                 unexpected.extend(f"{name}: PID {pid} reported {n} unsuppressed error{'s' if n != 1 else ''}"
                                   for pid, n in errors.items() if n)
-            if diagnose and name == "shell-searchresults" and not summaries - parents:
-                raise ValueError(f"{name}: missing child diagnostics")
+            # activateLaunches and activateKeepsTheRowItLaunched each
+            # start a detached process. Each helper reports its own PID.
+            if diagnose and name == "shell-searchresults" and len(summaries - parents) < 2:
+                raise ValueError(f"{name}: missing child diagnostics for one or both launches")
             counts = Counter()
             for (pid, rule), count in records.items():
                 # The GLib queue is owned by a live thread in the parent.

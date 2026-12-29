@@ -28,15 +28,17 @@ CONFIG = {".clang-tidy", ".clang-tidy-ignore", ".qmllint.ini", ".clazy", ".shell
 CLASSIFICATIONS = {"external", "lifetime", "false-positive", "coverage", "lint", "unresolved"}
 
 SONAR = r"NOSONAR\b(?:\([^)]*\)|\s+S\d+)?"
+# clang-tidy searches raw source lines, including inside multiline comments.
+NOLINT = re.compile(r"\bNOLINT(?:NEXTLINE|BEGIN)?\b(?:\([^)]*\))?")
 INLINE = re.compile(
-    SONAR + r"|\bNOLINT(?:NEXTLINE|BEGIN)?\b(?:\([^)]*\))?"
-    r"|cppcheck-suppress(?!-end)(?:-begin|-file|-macro)?\s+[^;:/]+"
+    SONAR + r"|cppcheck-suppress(?!-end)(?:-begin|-file|-macro)?(?:\s+|(?=\[))[^;:/]+"
     r"|clazy:(?:exclude\w*|skip)\S*|qmllint\s+disable\b.*"
 )
 # check-qml-motion accepts a bare marker. check-qml-scroll requires a reason.
 QML = re.compile(r"(?<=//)\s*(?:motion:|scroll:(?=\s*\S))")
 PYTHON = re.compile(SONAR + r"|(?i:\bnoqa\b(?:\s*:\s*[A-Z0-9, ]+)?)")
-SHELL = re.compile(SONAR + r"|shellcheck\s+disable=\S+")
+SHELL = re.compile(SONAR + r"|^#\s*shellcheck\s+(?:\S+\s+)*disable=\S+")
+SHELL_CONTROL = re.compile(r"(?:^|[|;&]\s*)(if|for|while|until|case|fi|done|esac)(?=\s|;|$)")
 INSTRUMENTATION = re.compile(
     r"#\s*define\s+VELA_(?:TEST_ASAN|UNDER_VALGRIND)\b.*"
     r"|#\s*(?:if\w*|elif)\b.*?\b(?:VELA_TEST_ASAN|VELA_UNDER_VALGRIND|__clang_analyzer__|__CPPCHECK__"
@@ -45,10 +47,10 @@ INSTRUMENTATION = re.compile(
     r"|\b(?:no_sanitize\w*|disable_sanitizer_instrumentation|__lsan_ignore_object|__lsan_disable|clang::suppress)\b"
     r"|-W(?:no-)?analyzer-[\w-]+"
 )
-SANITIZER_OPTIONS = re.compile(r"\b(?:detect_leaks=(?:0|false)|suppressions=[^:'\" ]+)")
+SANITIZER_OPTIONS = re.compile(r"\b(?:detect_leaks=(?:0|false|no)\b|suppressions=[^:'\" ]+)")
 OPTIONS = re.compile(
     r"""--suppress(?:ions(?:-list)?|-xml)?=[^\s)]+|-fno-sanitize=[\w,]+|--child-silent-after-fork=yes"""
-    r"""|(?:--?checks|\bchecks\+?|CLAZY_CHECKS)=[^\s]+|-exclude-header-filter=\S+"""
+    r"""|(?<![\w-])--?(?:checks|exclude-header-filter)\b(?:=\S+)?|(?:\bchecks\+?|CLAZY_CHECKS)=\S+"""
     r"""|--(?:disable|errors-for-leak-kinds)=\S+|CTEST_MEMORYCHECK_SUPPRESSIONS_FILE"""
     r"""|QT_ENABLE_REGEXP_JIT=0|QV4_FORCE_INTERPRETER=1|""" + SANITIZER_OPTIONS.pattern +
     r"""|\b(?:SKIP_LINTING|NO_LINT|sonar\.\S*(?:exclusions|ignore)\S*)|if\(NOT VELA_TEST_ASAN\)|\bVELA_TEST_ASAN\b"""
@@ -88,27 +90,52 @@ def valgrind(path, lines):
         raise ValueError(f"{path}:{start}: unterminated Valgrind suppression")
 
 
+def python_tokens(text):
+    """Keep the logical statement containing each marker, including continued calls."""
+    statement = []
+    for token in tokenize.generate_tokens(io.StringIO(text).readline):
+        if token.type in (tokenize.INDENT, tokenize.DEDENT):
+            continue
+        statement.append(token)
+        if token.type in (tokenize.NEWLINE, tokenize.ENDMARKER) or (
+                token.type == tokenize.NL and statement[0].type in (tokenize.COMMENT, tokenize.NL)):
+            for part in statement:
+                yield part, statement[0].start[0] - 1, token.start[0]
+            statement = []
+
+
+def shell_end(lines, first):
+    """Follow continued commands, pipelines and shell control structures."""
+    depth = 0
+    for i in range(first, len(lines)):
+        for word in SHELL_CONTROL.findall(lines[i]):
+            depth += -1 if word in ("fi", "done", "esac") else 1
+        if depth <= 0 and not lines[i].endswith(("\\", "|", "&&")):
+            return i
+    return len(lines) - 1
+
+
 def scan(path, text):
     lines = [line.strip() for line in text.splitlines()]
     suffix = Path(path).suffix
     if suffix == ".supp":
         yield from valgrind(path, lines)
         return
-    if suffix == ".py" or (text.startswith("#!") and "python" in lines[0]):
+    if suffix == ".py" or (text.startswith("#!") and "python" in lines[0].lower()):
         # Distinguish comments from fixture text, but include command arguments.
         if PYTHON.search(text) or OPTIONS.search(text):
-            for token in tokenize.generate_tokens(io.StringIO(text).readline):
+            for token, first, stop in python_tokens(text):
                 n = token.start[0]
                 if token.type == tokenize.COMMENT:
                     for m in PYTHON.finditer(token.string):
-                        yield Site(path, n, m[0].strip(), lines[n - 1])
+                        yield Site(path, n, m[0].strip(), "\n".join(lines[first:stop]))
                 elif token.type == tokenize.STRING:
                     value = token.string[1:-1]
                     if value.startswith("-") and (m := OPTIONS.fullmatch(value)):
-                        yield Site(path, n, m[0], lines[n - 1])
+                        yield Site(path, n, m[0], "\n".join(lines[first:stop]))
                     for option in value.split(":"):
                         if SANITIZER_OPTIONS.fullmatch(option):
-                            yield Site(path, n, option, lines[n - 1])
+                            yield Site(path, n, option, "\n".join(lines[first:stop]))
         return
     source = suffix in SOURCE
     if Path(path).name in CONFIG:
@@ -121,6 +148,8 @@ def scan(path, text):
         if source:
             comment = re.search(r"//|/\*|^\*", line)
             markers = list(INLINE.finditer(line, comment.end())) if comment else []
+            if suffix not in (".qml", ".js"):
+                markers.extend(NOLINT.finditer(line))
             if suffix == ".qml":
                 markers.extend(QML.finditer(line))
             if not line.startswith(("//", "/*")):
@@ -131,11 +160,27 @@ def scan(path, text):
                 markers.extend(OPTIONS.finditer(line))
         for marker in markers:
             check = marker[0].strip()
+            if marker.re is SHELL:
+                check = check.removeprefix("#").strip()
             first = last = i
-            end = next((stop for start, stop in BLOCKS.items() if " ".join(check.split()).startswith(start)), None)
-            if end:
-                while last + 1 < len(lines) and end not in lines[last]:
-                    last += 1
+            block = next((start for start in BLOCKS if " ".join(check.split()).startswith(start)), None)
+            if block:
+                depth = 0
+                for last in range(i, len(lines)):
+                    normalized = " ".join(lines[last].split())
+                    depth += normalized.count(block) - normalized.count(BLOCKS[block])
+                    if depth <= 0:
+                        break
+            elif check.startswith("NOSONAR") and source:
+                # The mode argument to open() is on the last line of the call.
+                depth = 0
+                for first in range(i, -1, -1):
+                    code = lines[first].split("//", 1)[0]
+                    depth += code.count(")") - code.count("(")
+                    if depth <= 0:
+                        break
+            elif check.startswith("NOLINTNEXTLINE") or check in ("motion:", "scroll:"):
+                last += 1
             elif check.startswith("NOLINT") and line.startswith("}"):
                 # Leak diagnostics can point at the closing brace. Include the
                 # body so the exception cannot follow a different allocation.
@@ -146,17 +191,19 @@ def scan(path, text):
                 if lines[first] == "{":
                     while first > 0 and lines[first - 1]:
                         first -= 1
-            elif check.startswith(("NOLINTNEXTLINE", "motion:", "scroll:")):
-                last += 1
             elif check.startswith(("cppcheck-suppress", "shellcheck")):
                 if line.startswith(("//", "/*", "#")):
                     last += 1
-                    while last < len(lines) and (not lines[last] or lines[last].startswith(("//", "# "))):
+                    comment = "#" if check.startswith("shellcheck") else "//"
+                    while last < len(lines) and (not lines[last] or lines[last].startswith(comment)):
                         last += 1
+                    if check.startswith("shellcheck"):
+                        last = shell_end(lines, last)
             elif re.match(r"#\s*(if|elif)", check) or check in (
                     "VELA_UNDER_VALGRIND", "RUNNING_ON_VALGRIND", "underValgrind", "instrumented"):
                 begin, stop = ("#if", "#endif") if line.startswith("#") else ("{", "}")
-                if begin == "{" and last + 1 < len(lines) and lines[last + 1] == "{":
+                if begin == "{" and last + 1 < len(lines) and (
+                        lines[last + 1] == "{" or re.match(r"if\s*\(.*\)$", line)):
                     last += 1
                 depth = int(begin == "#if" or lines[last].endswith("{"))
                 while last + 1 < len(lines) and depth > 0:
@@ -165,6 +212,9 @@ def scan(path, text):
             elif check == "if(NOT VELA_TEST_ASAN)":
                 while last + 1 < len(lines) and not lines[last].startswith("endif("):
                     last += 1
+            elif check.lstrip("-") in ("checks", "exclude-header-filter"):
+                # The value may be a separate argument on a continued line.
+                last = shell_end(lines, i)
             elif suffix == ".cmake" or path.endswith("CMakeLists.txt"):
                 # Include the target even when the option lives on its own line.
                 while first > 0 and not re.match(r"\w+\s*\(", lines[first]):
