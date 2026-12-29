@@ -28,7 +28,10 @@ foreach(name
     list(APPEND CAPTURE_GENERATED_FILES "${header}" "${code}")
 endforeach()
 
+# Qt analysis needs the client headers without building or linking the library.
+add_custom_target(vela-capture-protocols DEPENDS ${CAPTURE_GENERATED_FILES})
 add_library(vela-capture STATIC src/capture.c ${CAPTURE_GENERATED_FILES})
+add_dependencies(vela-capture vela-capture-protocols)
 target_include_directories(vela-capture PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CAPTURE_GENERATED_DIR}")

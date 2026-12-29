@@ -11,6 +11,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/valgrind.yml'
+      - '.github/actions/restore-ccache/**'
+      - '.github/actions/save-ccache/**'
       - 'scripts/ci-lanes.py'
       - 'scripts/memcheck.sh'
       - 'cmake/VelaMemcheck.cmake'
@@ -18,6 +20,7 @@ on:
       - 'scripts/valgrind.supp'
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -38,8 +41,6 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       # Non-login CI shells do not load Arch's debuginfod profile script.
       DEBUGINFOD_URLS: https://debuginfod.archlinux.org
-      CCACHE_DIR: ${{ github.workspace }}/.ccache-valgrind
-      CCACHE_MAXSIZE: 1G
       LANE: ${{ matrix.lane }}
       # The old notifications archive only contained the replay executable.
       CACHE_LANE: ${{ matrix.lane == 'notifications' && 'notifications-qt' || matrix.lane }}
@@ -64,11 +65,52 @@ jobs:
         with:
           persist-credentials: false
       - name: Restore compiler cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        uses: ./.github/actions/restore-ccache
         with:
           path: .ccache-valgrind
-          key: ccache-arch-valgrind-debug-ninja-v2-${{ env.CACHE_LANE }}-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: ccache-arch-valgrind-debug-ninja-v2-${{ env.CACHE_LANE }}-
+          prefix: ccache-arch-valgrind-debug-ninja-v2-${{ env.CACHE_LANE }}
+      # The repository cache can evict an entire nightly build before the
+      # next one. Only the scheduled run on main may supply a second copy.
+      - name: Find a successful nightly after eviction
+        if: steps.cache.outputs.base-match == ''
+        id: nightly
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: 'valgrind.yml', branch: 'main',
+              event: 'schedule', status: 'success', per_page: 1
+            });
+            const run = data.workflow_runs[0];
+            if (!run || run.id === context.runId || Date.now() - Date.parse(run.created_at) >= 48 * 3600000) return;
+            const name = `memcheck-objects-v1-${process.env.CACHE_LANE}`;
+            const result = await github.rest.actions.listWorkflowRunArtifacts({
+              owner, repo, run_id: run.id, name
+            });
+            if (result.data.artifacts.some(a => a.name === name && !a.expired)) {
+              core.setOutput('run', run.id);
+            }
+      - name: Recover compiler objects from the nightly
+        if: steps.nightly.outputs.run != ''
+        id: recovery
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.nightly.outputs.run }}
+          name: memcheck-objects-v1-${{ env.CACHE_LANE }}
+          path: ${{ runner.temp }}/memcheck-seed
+          digest-mismatch: error
+      - name: Use only a complete download after a cache miss
+        if: steps.recovery.outcome == 'success'
+        continue-on-error: true
+        run: |
+          if [ ! -e "$CCACHE_DIR" ]; then
+            mv "$RUNNER_TEMP/memcheck-seed" "$CCACHE_DIR"
+          fi
       # Debug, without sanitizers: Memcheck replaces the allocator itself.
       - name: Configure
         run: >-
@@ -91,3 +133,30 @@ jobs:
           path: build-valgrind/Testing/
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Save compiler cache
+        if: steps.cache.outputs.save-key != ''
+        uses: ./.github/actions/save-ccache
+        with:
+          key: ${{ steps.cache.outputs.save-key }}
+      - name: Bound the nightly fallback
+        if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+        id: snapshot
+        continue-on-error: true
+        run: |
+          ccache --evict-older-than "$(( $(date +%s) - VELA_CACHE_START + 1 ))s"
+          CCACHE_MAXSIZE=160M ccache --cleanup
+          if [ "$(du -sm --apparent-size "$CCACHE_DIR" | cut -f1)" -le 160 ]; then
+            mv "$CCACHE_DIR" "$RUNNER_TEMP/memcheck-objects"
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Keep two nights of verified compiler objects
+        if: steps.snapshot.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: memcheck-objects-v1-${{ env.CACHE_LANE }}
+          path: ${{ runner.temp }}/memcheck-objects/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
