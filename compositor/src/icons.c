@@ -683,7 +683,7 @@ static bool lookup(struct vela_icons *icons, const char *id, bool theme_only, in
         struct vela_image drawn = { 0 };
         const char *name = theme_only ? id : icon_name(icons, id);
         draw_name(icons, name, size, &drawn);
-        if (!drawn.pixels && name != id) {
+        if (!drawn.pixels && strcmp(name, id) != 0) {
             draw_name(icons, id, size, &drawn);
         }
         char steam[VELA_STEAM_APP_ID_SIZE];

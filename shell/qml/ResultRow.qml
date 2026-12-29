@@ -63,6 +63,7 @@ ListItem {
     contentItem: Item {
         WindowIcon {
             id: icon
+            objectName: "resultIcon"
             anchors.verticalCenter: parent.verticalCenter
             forWindow: row.kind === "window"
             identifier: row.resultId

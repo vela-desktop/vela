@@ -147,6 +147,14 @@ private slots:
         QCOMPARE(draw(first, steam), QColor(Qt::green));
         QCOMPARE(draw(first, steam + u'x'), QColor(Qt::blue));
         QCOMPARE(draw(first, unknown, m_icon + QStringLiteral(".missing")), QColor(Qt::blue));
+        // Qt can shorten a hyphenated name to an unrelated theme icon.
+        // A missing app ID or explicit icon must leave the bitmap visible.
+        const QString missing = action + QStringLiteral("-missing");
+        QCOMPARE(draw(first, missing, missing), QColor(Qt::blue));
+        QCOMPARE(draw(first, missing), QColor(Qt::blue));
+        QCOMPARE(draw(second, {}, missing), red); // launcher without a window icon
+        send(Qt::blue, 1, missing, 1);
+        QCOMPARE(draw(first, unknown, m_icon), QColor(Qt::blue));
         send(Qt::yellow, 1, unknown);
         QVERIFY(icons.key({ first }, unknown, {}) != blueKey);
         QCOMPARE(draw(first, unknown), QColor(Qt::yellow));

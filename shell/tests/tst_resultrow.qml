@@ -46,6 +46,14 @@ Item {
             compare(context.count, 0)
         }
 
+        function test_app_icon_needs_no_window_context() {
+            const icon = findChild(row, "resultIcon")
+            verify(icon !== null)
+            verify(!icon.forWindow)
+            compare(icon.windowIcons, null)
+            verify(icon.source.toString().endsWith("/application-x-executable"))
+        }
+
         function test_right_click_asks_for_the_menu_at_the_pointer() {
             mouseClick(row, 120, 10, Qt.RightButton)
             compare(context.count, 1)

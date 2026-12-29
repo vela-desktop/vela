@@ -90,10 +90,13 @@ QPixmap WindowIconProvider::requestPixmap(const QString& id, QSize* size, const 
     const int extent = requestedSize.isValid() ? std::max({ requestedSize.width(), requestedSize.height(), 8 }) : 64;
     const QString appId = windowThemeName(decode(fields.value(2)));
     const QString primary = decode(fields.value(3));
+    // A pinned launcher with no window keeps the ordinary icon provider's
+    // theme fallbacks. Otherwise try exact names before the window pixels.
+    const bool launcherOnly = appId.isEmpty() && fields.size() == 4;
     QPixmap result;
     const auto attempt = [&](const QString& name) {
         if (result.isNull() && !name.isEmpty()) {
-            result = draw(name, extent, light, false);
+            result = draw(name, extent, light, launcherOnly);
         }
     };
     // An explicit xdg-toplevel-icon overrides the launcher until reset.

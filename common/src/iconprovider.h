@@ -252,7 +252,14 @@ protected:
         if (!name.startsWith(u'/') && name.contains(u'|')) {
             name = firstThemeIcon(name);
         }
-        QIcon icon = name.startsWith(u'/') ? QIcon(name) : QIcon::fromTheme(name);
+        // A shortened theme name must not hide a window's own pixels.
+        // Keep Qt's normal fallback behavior for the generic provider.
+        QIcon icon;
+        if (name.startsWith(u'/')) {
+            icon = QIcon(name);
+        } else if (generic || QIcon::hasThemeIcon(name)) {
+            icon = QIcon::fromTheme(name);
+        }
         if (icon.isNull() && !names.isEmpty()) {
             // The mode from the address, not from a variable of the GUI's
             // thread. A tinted icon has one color in both variants.

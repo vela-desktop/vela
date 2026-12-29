@@ -12,7 +12,7 @@ Icon {
     property var candidates: [identifier]
     property bool forWindow: true
     property string nonWindowName
-    readonly property var windowIcons: WindowIcons
+    readonly property var windowIcons: forWindow ? WindowIcons : null
     property int revision: 0
     property int appRevision: 0
 
@@ -30,7 +30,7 @@ Icon {
         }
     }
     Connections {
-        target: icon.forWindow ? icon.windowIcons : null
+        target: icon.windowIcons
         function onChanged(identifier) {
             if (icon.candidates.includes(identifier)) icon.revision++
         }
