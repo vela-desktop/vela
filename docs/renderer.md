@@ -57,7 +57,7 @@ renderer this means, in order of importance:
 | Vela's title bar | **designed here**, drawn by the compositor | §9 |
 | Title bar tint | **derived from the wallpaper**, like Mica | §9.4 |
 | Title bar font | **KDE's**, for now | §9.5 |
-| Icons | **always SVG**, drawn at the exact physical size | §9.6 |
+| Icons | Prefer SVG for theme icons, drawn at the exact physical size | §9.6 |
 
 wlroots remains the "plumbing": backends (DRM/KMS, session, libinput, nested,
 headless), `wlr_output` (modes, atomic commits, VRR), the protocols (xdg-shell,
@@ -1156,11 +1156,8 @@ shadows, animations.
 **Second version (October 2026)**: for Wayland apps too, with `xdg-decoration`
 (Vela offers the server-side bar to apps that don't ask for their own; Qt and KDE
 accept it, GTK4 doesn't). The bar is part of the geometry for them too, and apps
-get the part below. On the left, the app icon (from the `.desktop` file via
-`app_id`, `StartupWMClass` or, for a Steam game, the id in its shortcut's `Exec`
-(`common/steamgame.h`, the rule the shell uses too), from KDE's icon theme, an SVG drawn with librsvg at
-the physical size; without librsvg, which is optional, no icon): a click opens
-the window menu, a double click closes the window. The background is the Mica
+get the part below. On the left, clicking the window icon (§9.6) opens
+the window menu and double-clicking it closes the window. The background is the Mica
 tint: the shell computes the bar's two colors (`mica <active> <inactive>`, §9.4)
 from the desktop wallpaper's average color, made safe for text and mixed with
 Windows 11's gray (more so when inactive), with the same formula Vela's apps use
@@ -1231,7 +1228,7 @@ message with FreeType directly).
   width cuts it at another glyph
   ([font rendering](font-rendering-improvements.md)).
   The font is **KDE's** (§9.5).
-- **App icon**: **always SVG** when the theme offers it (§9.6).
+- **Window icon**: prefer SVG when drawing a theme icon (§9.6).
 - **A single shape**: the bar and the app's content are clipped together as one
   rounded rectangle, with the shadow around the whole. When maximized or snapped,
   no corners on the sides touching the edges.
@@ -1273,9 +1270,36 @@ Sizes in points become logical pixels at 96 DPI (10 pt = 13.33 px) and then
 physical pixels with the output's scale. The font is read once, when the first
 title bar is drawn: a font changed in KDE applies from the next session.
 
-### 9.6 Icons, always SVG
+### 9.6 Window icons
 
-For sharpness at every scale, icons are drawn **from the vector**, at the exact
+As of 0.3 (#446), the title bar and shell use the same order.
+
+1. An explicit `xdg-toplevel-icon-v1` request overrides the default icon
+   until reset. Try its exact theme name first, then its pixels. The last
+   request before a surface commit takes effect with that commit.
+2. Try the installed app icon, then the theme name matching the app ID.
+   The desktop entry can match by ID, `StartupWMClass` or the Steam game ID
+   in `Exec` (`common/steamgame.h`). Even without a shortcut, a window named
+   `steam_app_<id>` can use the installed `steam_icon_<id>`.
+3. On XWayland use `_NET_WM_ICON` if those lookups failed. This preserves
+   high-resolution launcher artwork when a client supplies a small bitmap.
+   Without a usable icon the shell shows its generic icon and the bar leaves
+   the space to the title.
+
+Vela converts the advertised Wayland shared-memory formats to premultiplied
+ARGB8888, including RGB565, 10-bit channels and half floats. On XWayland,
+each completed read updates the icon even if another change is already
+queued. Unmapping the window cancels any outstanding result.
+
+Window icons follow the foreign toplevel identifier. The shell can reconnect
+and receive the current icons. A grouped button considers its visible windows
+in order of most recent activation within each priority. The icons do not
+change which windows belong together or which shortcut launches the app.
+A replacement at the same size must still damage the icon. A serial on each
+frozen buffer node distinguishes replacements even when both node and
+texture addresses are reused between frames.
+
+For sharpness at every scale, theme SVGs are drawn **from the vector**, at the exact
 physical size: a 16-logical-unit icon is 20 pixels at 125% and 24 at 150%, drawn
 directly at that size.
 
@@ -1286,8 +1310,8 @@ directly at that size.
   specification, has a C API, doesn't drag cairo and glib into the compositor and
   is in Arch's official repositories. The alternative, should it be missing in
   some distribution: lunasvg (C++, small) included in the source tree. **Today**
-  the compositor uses librsvg, optional at build time (without it the bar has no
-  icon); resvg stays postponed (S6).
+  the compositor uses librsvg, optional at build time. Without it the bar can
+  still draw client-supplied pixels. resvg stays postponed (S6).
 - Drawn icons are cached per (icon, physical size).
 
 ## 10. Measurements and tests
@@ -1390,7 +1414,7 @@ matched it; then `wlr_scene` went away. Each stage closes only with its tests.
 - Title bar in this document → §9
 - Tint derived from the wallpaper → §9.4
 - KDE's font, for now → §9.5
-- Icons always SVG → §9.6
+- Window icons → §9.6
 - Context menus copied from Windows 11, drawn by the shell → §14
 
 New questions will come up while writing the code: they are added here.

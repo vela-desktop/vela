@@ -20,6 +20,24 @@
 // "steam_app_", at most ten digits and the terminator, rounded up.
 #define VELA_STEAM_APP_ID_SIZE 24
 
+// Steam may have installed the game's icon without a menu shortcut.
+// Only the canonical decimal app id identifies it. Do not synthesize a
+// desktop entry: this is an icon lookup, not a way to launch the game.
+static inline bool vela_steam_icon_name(const char* app_id, char out[VELA_STEAM_APP_ID_SIZE])
+{
+    static const char prefix[] = "steam_app_";
+    if (strncmp(app_id, prefix, sizeof(prefix) - 1) != 0) {
+        return false;
+    }
+    const char* digits = app_id + sizeof(prefix) - 1;
+    size_t length = strspn(digits, "0123456789");
+    if (!length || length > 10 || digits[0] == '0' || digits[length] || strtoull(digits, NULL, 10) > UINT32_MAX) {
+        return false;
+    }
+    snprintf(out, VELA_STEAM_APP_ID_SIZE, "steam_icon_%.10s", digits);
+    return true;
+}
+
 // The app_id of the windows of the game that `exec` (an Exec= value) starts,
 // in `out`; false, and `out` empty, when it starts none.
 //

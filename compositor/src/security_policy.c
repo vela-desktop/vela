@@ -28,6 +28,7 @@ static const char *const privileged[] = {
     "ext_foreign_toplevel_list_v1",
     "zwlr_foreign_toplevel_manager_v1",
     "vela_toplevel_identifier_v1",
+    "vela_toplevel_icon_v1",
     // Vela clients discovering their own surfaces.
     "vela_surface_discovery_v1",
     // The clipboard without focus.
