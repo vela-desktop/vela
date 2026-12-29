@@ -25,7 +25,8 @@ jobs:
     name: static-analysis-native (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
+    # A maintainer can pin a qualified public image without an extra resolver job.
+    container: &analysis-image ${{ vars.VELA_ANALYSIS_IMAGE_SHA256 && format('ghcr.io/{0}/vela-ci-analysis@sha256:{1}', github.repository_owner, vars.VELA_ANALYSIS_IMAGE_SHA256) || 'archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4' }}
     env:
       LANE: native
     outputs:
@@ -45,6 +46,7 @@ jobs:
     steps:
       - &git
         name: Install Git for checkout and path filtering
+        if: vars.VELA_ANALYSIS_IMAGE_SHA256 == ''
         run: pacman -Syu --noconfirm --needed git
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,14 +60,14 @@ jobs:
       - &dependencies
         name: Dependencies
         if: steps.sources.outputs.heavy == 'true'
-        run: >-
-          pacman -S --noconfirm --needed
-          base-devel git cmake ninja ccache python clang clang-tools-extra clazy cppcheck
-          shaderc vulkan-headers vulkan-icd-loader gtest openssh
-          wayland wayland-protocols wlroots0.20 libxkbcommon pixman libinput libdrm mesa
-          freetype2 harfbuzz fontconfig librsvg cairo zlib pam polkit
-          qt6-base qt6-declarative qt6-svg qt6-wayland qt6-tools qt6-multimedia layer-shell-qt
-          gtk4 libevdev libkscreen hicolor-icon-theme pipewire wireplumber systemd-libs
+        run: |
+          # A new recipe must also work on PRs before its image is promoted.
+          packages=.github/images/analysis/packages
+          if [ ! -f /etc/vela-analysis-packages ]; then
+            xargs pacman -S --noconfirm --needed < "$packages"
+          elif ! cmp -s "$packages" /etc/vela-analysis-packages; then
+            xargs pacman -Syu --noconfirm --needed < "$packages"
+          fi
 
       # ci-lanes.py lists the tracked sources with git; the checkout belongs
       # to another user than the container's root.
@@ -74,7 +76,7 @@ jobs:
         if: steps.sources.outputs.heavy == 'true'
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      # The full Clang build owns the cache. Header-only shards need no objects.
+      # The full Clang build owns the cache. Native shards only request generated inputs.
       - name: Restore analysis compiler cache
         if: steps.sources.outputs.heavy == 'true' && matrix.part == 'cppcheck'
         id: cache
@@ -128,6 +130,7 @@ jobs:
           path: |
             analysis-reports/*.log
             analysis-reports/source.txt
+            analysis-reports/tidy-*.json
           if-no-files-found: error
           retention-days: 14
 
@@ -141,7 +144,7 @@ jobs:
     name: static-analysis-qt (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
+    container: *analysis-image
     env:
       LANE: qt
     outputs:
@@ -166,18 +169,22 @@ jobs:
       - *sources
       - *dependencies
       - *trust
+      # Only all_qmllint needs compiled modules. The other Qt jobs read
+      # moc output and protocol headers without building any objects.
       - name: Reuse the full Clang cache without saving a partial build
-        if: steps.sources.outputs.heavy == 'true'
+        if: steps.sources.outputs.heavy == 'true' && matrix.part == 'qmllint'
         uses: ./.github/actions/restore-ccache
         with: *analysis-cache
       - *configure
       - name: Prepare Qt analysis inputs
         if: steps.sources.outputs.heavy == 'true'
         run: |
-          ccache --zero-stats
-          cmake --build build-analysis --target autogen vela-capture vela-lock
-          ccache --show-stats
+          if [ -n "${CCACHE_DIR:-}" ]; then ccache --zero-stats; fi
+          cmake --build build-analysis --target autogen vela-capture-protocols
       - *analyse
+      - name: Qt compiler cache statistics
+        if: "!cancelled() && steps.sources.outputs.heavy == 'true' && matrix.part == 'qmllint'"
+        run: ccache --show-stats
       - *upload
 
   static-analysis:
@@ -206,6 +213,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 scripts/ci-tidy.py check logs
           args=()
           tools=(clang-tidy-1 clang-tidy-2 clang-tidy-3 cppcheck)
           if [[ $LANE == qt ]]; then tools+=(clazy qmllint); fi
