@@ -185,8 +185,7 @@ static void hold_pointer(xcb_connection_t *connection, xcb_window_t window)
         xcb_grab_pointer(connection, 1, window, XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE,
             XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC, window, hidden, XCB_CURRENT_TIME),
         NULL));
-    xcb_get_geometry_reply_t *size
-        = xcb_get_geometry_reply(connection, xcb_get_geometry(connection, window), NULL);
+    xcb_get_geometry_reply_t *size = xcb_get_geometry_reply(connection, xcb_get_geometry(connection, window), NULL);
     if (size) {
         xcb_warp_pointer(
             connection, XCB_NONE, window, 0, 0, 0, 0, (int16_t)(size->width / 2), (int16_t)(size->height / 2));
