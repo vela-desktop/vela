@@ -7,5 +7,5 @@
 #include <wayland-client.h>
 
 void foreign_bind(struct wl_registry *registry, uint32_t name, const char *interface);
-bool foreign_command(struct wl_display *display, struct wl_surface *surface, const char *command);
+bool foreign_command(struct wl_surface *surface, const char *command);
 bool foreign_parent(struct wl_surface *surface, const char *handle);

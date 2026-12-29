@@ -190,6 +190,8 @@ static int transientDelayMs = -1;
 static int transientMaximized;
 static int commands = -1; // --transient-sizes or --foreign
 static int foreign;
+static bool deferBuffer;
+static const char *appId = "vela.pattern";
 static const char *parentHandle;
 static int transientSiblings;
 static int transientNested; // how many, each a dialog of the one before
@@ -752,6 +754,9 @@ static int physical(int logical)
 
 static void draw(void)
 {
+    if (deferBuffer) {
+        return;
+    }
     const int surfaceWidth = logicalWidth + 2 * margin;
     const int surfaceHeight = logicalHeight + 2 * margin;
     const int width = physical(surfaceWidth);
@@ -950,6 +955,33 @@ static const struct xdg_toplevel_listener transientToplevelListener = {
     .close = onTransientClose,
 };
 
+// Exercise configure changes before the first buffer, without using a
+// sleep to guess when the parent has moved to its new output.
+static bool runForeignCommand(struct wl_display *display, const char *line)
+{
+    if (!strcmp(line, "remap") || !strcmp(line, "prepare-maximized")) {
+        // Unmapping clears the app ID, even when reusing the same toplevel.
+        xdg_toplevel_set_app_id(toplevel, appId);
+        deferBuffer = !strcmp(line, "prepare-maximized");
+        if (deferBuffer) {
+            xdg_toplevel_set_maximized(toplevel);
+        }
+        wl_surface_commit(surface);
+    } else if (!strcmp(line, "restore")) {
+        xdg_toplevel_unset_maximized(toplevel);
+    } else if (!strcmp(line, "present")) {
+        deferBuffer = false;
+        draw();
+    } else if (!foreign_command(surface, line)) {
+        return false;
+    }
+    if (wl_display_roundtrip(display) < 0) {
+        return false;
+    }
+    fprintf(stderr, "done %.6s\n", line);
+    return true;
+}
+
 // Wait for the compositor or a command from the test driver.
 static int dispatchOrResize(struct wl_display *display)
 {
@@ -977,7 +1009,7 @@ static int dispatchOrResize(struct wl_display *display)
             line[length] = '\0';
             length = 0;
             if (foreign) {
-                if (!foreign_command(display, surface, line)) {
+                if (!runForeignCommand(display, line)) {
                     return -1;
                 }
             } else if (window->toplevel && !strcmp(line, "fullscreen")) {
@@ -1034,6 +1066,9 @@ static const struct xdg_wm_base_listener wmBaseListener = { onPing };
 static void onSurfaceConfigure(void* data, struct xdg_surface* xdg, uint32_t serial)
 {
     xdg_surface_ack_configure(xdg, serial);
+    if (deferBuffer) {
+        fprintf(stderr, "deferred %s configure\n", maximized ? "maximized" : "restored");
+    }
     if (pendingWidth > 0 && pendingHeight > 0 && !fixedSize && !keepSize) {
         if (lateSizeMs > 0 && configured && (pendingWidth != logicalWidth || pendingHeight != logicalHeight)) {
             wl_surface_commit(surface);
@@ -1117,7 +1152,6 @@ int main(int argc, char** argv)
         return 0;
     }
     int arg = 1;
-    const char* appId = "vela.pattern";
     const char *title = "vela-pattern";
     int decorated = 0;
     int cycleAppIds = 0;

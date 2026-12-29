@@ -6,6 +6,7 @@
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import unittest
 
@@ -42,14 +43,16 @@ class Window:
     def retired(self):
         self.vela.wait_for_client_log(self.log, lambda text: "import retired" in text, "import retirement")
 
-    def remap(self, handle=None):
+    def unmap(self):
         self.command("unmap")
-        before = self.vela.wait_for(lambda s: not s.has(self.id), what="unmapped")
-        if handle:
-            self.command("import " + handle)
-        self.command("remap")
+        self.vela.wait_for(lambda s: not s.has(self.id), what="unmapped")
+
+    def map_again(self, command="remap"):
+        before = self.vela.state()
+        self.command(command)
         state = self.vela.wait_for(lambda s: len(s.windows) > len(before.windows), what="remapped")
         self.id = next(w["id"] for w in state.windows if not before.has(w["id"]))
+        return state
 
 
 def has_parent(vela, app_id):
@@ -161,7 +164,9 @@ class Foreign(unittest.TestCase):
             here = vela.open_focused()
             child = Window(vela, "org.vela.child")
             self.assertEqual(vela.state()["focused"], child.id)
-            child.remap(handle)
+            child.unmap()
+            child.command("import " + handle)
+            child.map_again()
             state = vela.state()
             self.assertEqual(state.window(child.id)["workspace"], 1)
             self.assertEqual(state["focused"], here)
@@ -169,17 +174,62 @@ class Foreign(unittest.TestCase):
 
     def test_dialog_uses_parent_destination_during_open(self):
         with Session() as vela:
+            # Start both clients before the animation. Capture the parent's
+            # position at child map, before waiting for either to settle.
+            parent = Window(vela, "org.vela.parent")
+            child = Window(vela, "org.vela.child", size=(320, 220))
+            child.unmap()
+            parent.unmap()
             path = Path(vela.config_path())
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("animation-duration=300\n")
             vela.command("reload-config")
-            parent = Window(vela, "org.vela.parent")
-            parent.remap()
-            child = Window(vela, "org.vela.child", parent.export(), (320, 220))
+            parent.map_again()
+            child.command("import " + parent.export())
+            at_map = child.map_again()
             x, y, w, h = parent.box()
             cx, cy, cw, ch = child.box()
+            self.assertGreater(at_map.window(parent.id)["y"], y)
             self.assertTrue(has_parent(vela, child.app_id))
             self.assertEqual((cx, cy), (x + (w - cw) // 2, y + (h - ch) // 2))
+
+    def test_parent_has_not_committed_maximized_size(self):
+        with Session(size="1280x720@60") as vela:
+            parent = Window(vela, "org.vela.parent")
+            handle = parent.export()
+            parent.process.send_signal(signal.SIGSTOP)
+            try:
+                vela.command(f"window {parent.id} maximize")
+                state = vela.wait_for(lambda s: s.window(parent.id)["maximized"], what="maximize requested")
+                self.assertEqual(state.window(parent.id)["w"], 480)
+                child = Window(vela, "org.vela.child", handle, (320, 220))
+                self.assertTrue(has_parent(vela, child.app_id))
+                self.assertEqual(child.box()[:2], (480, 250))
+            finally:
+                parent.process.send_signal(signal.SIGCONT)
+            self.assertEqual(parent.box(), (0, 0, 1280, 720))
+            self.assertEqual(child.box()[:2], (480, 250))
+
+    def test_restored_before_map_follows_moved_parent(self):
+        with Session(size="1280x720@60") as vela:
+            vela.command("test-output add 1280x720")
+            state = vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
+            second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
+            parent = Window(vela, "org.vela.parent")
+            child = Window(vela, "org.vela.child", size=(320, 220), extra=("--keep-size",))
+            child.unmap()
+            child.command("import " + parent.export())
+            child.command("prepare-maximized")
+            vela.wait_for_client_log(child.log, lambda s: "deferred maximized configure" in s, "maximized")
+            child.command("restore")
+            vela.wait_for_client_log(child.log, lambda s: "deferred restored configure" in s, "restored")
+            x, y, w, h = drag(vela, parent.id, second["x"] + 200, 190)
+            vela.input("move", 120, 80)
+            mapped = child.map_again("present")
+            self.assertTrue(has_parent(vela, child.app_id))
+            self.assertFalse(mapped.window(child.id)["maximized"])
+            self.assertEqual(mapped.window(child.id)["output"], "HEADLESS-2")
+            self.assertEqual(child.box()[:2], (x + (w - 320) // 2, y + (h - 220) // 2))
 
     def test_sticky_parent(self):
         with Session() as vela:
