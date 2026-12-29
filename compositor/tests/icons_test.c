@@ -210,6 +210,8 @@ static void test_budget(void)
     }
 #if VELA_HAVE_RSVG
     CHECK(found == 3 * BUDGET / 4);
+#else
+    CHECK(found == 0);
 #endif
     vela_icons_destroy(icons);
 }

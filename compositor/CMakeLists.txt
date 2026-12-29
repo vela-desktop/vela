@@ -18,7 +18,7 @@ pkg_check_modules(GBM REQUIRED IMPORTED_TARGET gbm)
 pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
 # The compositor's text (window titles): KDE's fonts through fontconfig.
 pkg_check_modules(FONTS REQUIRED IMPORTED_TARGET freetype2 harfbuzz fontconfig)
-# App icons in the title bar (SVG): optional, without it no icons.
+# Optional for theme artwork. Client-supplied pixels work without it.
 pkg_check_modules(RSVG IMPORTED_TARGET librsvg-2.0 cairo)
 # The X11 window manager connection (xwayland.c), when wlroots has Xwayland.
 pkg_check_modules(XCB IMPORTED_TARGET xcb)
