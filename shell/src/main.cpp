@@ -96,7 +96,9 @@
 
 #include <chrono>
 #include <cstdio>
+#include <functional>
 #include <memory>
+#include <utility>
 
 Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
 Q_IMPORT_QML_PLUGIN(Vela_Bluetooth_UiPlugin)
@@ -517,33 +519,34 @@ int main(int argc, char* argv[])
     vela::audio::Audio* audioModel = nullptr;
     ScreenSharing* sharingModel = nullptr;
     SearchResults* resultsModel = nullptr;
-    vela::language::install(QStringLiteral("vela-shell"),
-        [&qmlEngine, &appModel, &desktopModel, &audioModel, &sharingModel, &resultsModel] {
-            if (appModel) {
-                appModel->reload(); // app names in the new language (Name[en], Name[it])
-            }
-            if (audioModel && appModel) {
-                audioModel->setAppResolver(audioAppResolver(*appModel)); // the mixers' and screen sharing's apps
-            }
-            if (sharingModel) {
-                sharingModel->refresh(); // who shares what, in the new language
-            }
-            if (desktopModel) {
-                desktopModel->refresh(); // the Recycle Bin
-            }
-            // Refresh date patterns synchronously before QML re-evaluates
-            // bindings on Qt.uiLanguage, avoiding a stale-pattern flash.
-            vela::dates::Dates::instance()->refresh();
-            if (qmlEngine) {
-                // Dates follow too: bindings that read Qt.uiLanguage (the
-                // calendar's day and month names) are evaluated again.
-                qmlEngine->setUiLanguage(QLocale().bcp47Name());
-                qmlEngine->retranslate();
-            }
-            if (resultsModel) {
-                resultsModel->retranslate(); // Settings' rows in the new language
-            }
-        });
+    std::function<void()> refreshTranslations = [&qmlEngine, &appModel, &desktopModel, &audioModel, &sharingModel,
+                                                    &resultsModel] {
+        if (appModel) {
+            appModel->reload(); // app names in the new language (Name[en], Name[it])
+        }
+        if (audioModel && appModel) {
+            audioModel->setAppResolver(audioAppResolver(*appModel)); // the mixers' and screen sharing's apps
+        }
+        if (sharingModel) {
+            sharingModel->refresh(); // who shares what, in the new language
+        }
+        if (desktopModel) {
+            desktopModel->refresh(); // the Recycle Bin
+        }
+        // Refresh date patterns synchronously before QML re-evaluates
+        // bindings on Qt.uiLanguage, avoiding a stale-pattern flash.
+        vela::dates::Dates::instance()->refresh();
+        if (qmlEngine) {
+            // Dates follow too: bindings that read Qt.uiLanguage (the
+            // calendar's day and month names) are evaluated again.
+            qmlEngine->setUiLanguage(QLocale().bcp47Name());
+            qmlEngine->retranslate();
+        }
+        if (resultsModel) {
+            resultsModel->retranslate(); // Settings' rows in the new language
+        }
+    };
+    vela::language::install(QStringLiteral("vela-shell"), std::move(refreshTranslations));
 
     // "vela-shell --toggle-start": handy for shortcuts and scripts.
     const QStringList args = QGuiApplication::arguments();

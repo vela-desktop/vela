@@ -25,6 +25,7 @@ Every executable `scripts/ci/static/<lane>.sh` is a lane. It runs from the repos
 | `qt-private` | [Qt source checks](../scripts/check-qt-private.py) cover private headers, native interfaces, CMake modules, Qt class names and private QML/JavaScript imports. See [Qt import checks](qt-private-api.md) for the linked binaries. |
 | `ruff` | Ruff with the rules and version of [`ruff.toml`](../ruff.toml) |
 | `shellcheck` | The syntax of every tracked shell script, then ShellCheck at warning level |
+| `suppressions` | [Analyzer exceptions](#analyzer-exceptions), instrumentation guards and Memcheck rules against their reviewed scope |
 | `whitespace` | `git diff --check` on the lines changed since the base |
 
 To add a check, add an executable script to `scripts/ci/static` and, if it needs a tool, the tool to the image. Do not add a static check as a step of a workflow: it would run in CI only.
@@ -37,6 +38,39 @@ in constants and `className()` comparisons. It checks Qt module names for
 [RHI glyph test](../common/tests/text_rendering.cmake) may request and link
 `GuiPrivate` and include `rhi/qrhi.h`. These are source patterns, so they
 can also match strings and comments and miss names assembled at runtime.
+
+## Analyzer exceptions
+
+On main (0.3.0), run `python3 scripts/check-suppressions.py --list` to generate
+the inventory with current locations, exact matches and review evidence.
+The [scanner](../scripts/check-suppressions.py) reads tracked sources, CMake
+files, scripts, workflow options and Valgrind stacks. It checks scripts
+with a shebang regardless of the filename extension and decodes static
+Python string and byte literals before checking flags. It separates lint
+exceptions such as `NOSONAR` from coverage gaps and memory diagnostics.
+Ordinary warning flags and `Q_UNUSED` do not suppress analyzer findings.
+
+Prefer a correction to the code or fixture. If a suppression is necessary,
+explain it at the site, limit it to the smallest applicable scope and add
+the key printed by the lane to the [register](../scripts/suppressions.json).
+Include the classification, scope, reason, tracking issue, review date and
+a tracked test or other reproducible evidence. Group sites only when the
+same explanation and evidence apply. Obtain reviewer approval for the scope
+and evidence before merging. The check verifies the metadata. The reviewer
+must establish that the explanation still holds.
+
+Each key includes the path, check and a digest of the matched text. A
+file-wide Cppcheck or Clazy directive or a ShellCheck directive before the
+first command covers the entire file. For local ShellCheck directives,
+Bash parses the complete command, including functions, groups and
+subshells, without executing it. If the end is unclear,
+the key covers the rest of the file. Other keys track the target line or
+block independently of its line number. A duplicate, a changed match or
+an obsolete entry fails the lane. The scanner otherwise uses lexical
+checks. Extend its [tests](../scripts/tests/test_check_suppressions.py)
+when introducing another directive syntax or a tool that constructs flags
+dynamically. See [CI lanes](ci-lanes.md#stage-3-memcheck-per-lane) for
+runtime evidence and the separate Memcheck test allowlist.
 
 ## How a run works
 

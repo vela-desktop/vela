@@ -73,6 +73,7 @@ class Lanes(unittest.TestCase):
             test("settings-controls", [launcher, settings]),
             test("settings-controls-no-effects", [launcher, settings]),
             test("shell-controls", [launcher, self.program("vela-shell-test", True, "shell")]),
+            test("shell-searchresults", [self.program("vela-searchresults-test", True, "shell")]),
             test("fuzz-replay.themefile", [self.program("vela-fuzz-replay-themefile", True)]),
             test("gpu", [qt], ["gpu"]),
             test("wrapped", ["/usr/bin/dbus-run-session", "--", qt]),
@@ -87,7 +88,7 @@ class Lanes(unittest.TestCase):
 
         moved = ["fuzz-replay.notifications", "shell-taskbar", "shell-clock-formats",
                  "controls", "settings-customshortcuts", "settings-controls",
-                 "settings-controls-no-effects", "shell-controls", "fuzz-replay.themefile"]
+                 "settings-controls-no-effects", "shell-controls", "shell-searchresults", "fuzz-replay.themefile"]
         self.assertEqual(selected("qt"), ["shell", "files-views-tabs", *moved])
         self.assertEqual(selected("qt", "--split"), ["shell", "files-views-tabs"])
         self.assertEqual(selected("qt", "--split", "--with-programs"),
