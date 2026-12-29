@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Save compiler cache
+description: Publish only new PR objects or the working set of a successful branch build.
+inputs:
+  key:
+    description: Key from restore-ccache in this job
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: prepare
+      shell: bash
+      run: |
+        if ! bash .github/actions/save-ccache/prepare.sh; then
+          echo "::warning::Could not prepare the compiler cache, skipping upload"
+        fi
+    - if: steps.prepare.outputs.path != ''
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ${{ inputs.key }}
+        path: ${{ steps.prepare.outputs.path }}

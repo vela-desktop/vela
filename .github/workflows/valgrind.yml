@@ -11,6 +11,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/valgrind.yml'
+      - '.github/actions/restore-ccache/**'
+      - '.github/actions/save-ccache/**'
       - 'scripts/ci-lanes.py'
       - 'scripts/memcheck.sh'
       - 'cmake/VelaMemcheck.cmake'
@@ -38,8 +40,6 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       # Non-login CI shells do not load Arch's debuginfod profile script.
       DEBUGINFOD_URLS: https://debuginfod.archlinux.org
-      CCACHE_DIR: ${{ github.workspace }}/.ccache-valgrind
-      CCACHE_MAXSIZE: 1G
       LANE: ${{ matrix.lane }}
       # The old notifications archive only contained the replay executable.
       CACHE_LANE: ${{ matrix.lane == 'notifications' && 'notifications-qt' || matrix.lane }}
@@ -64,11 +64,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Restore compiler cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        uses: ./.github/actions/restore-ccache
         with:
           path: .ccache-valgrind
-          key: ccache-arch-valgrind-debug-ninja-v2-${{ env.CACHE_LANE }}-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: ccache-arch-valgrind-debug-ninja-v2-${{ env.CACHE_LANE }}-
+          prefix: ccache-arch-valgrind-debug-ninja-v2-${{ env.CACHE_LANE }}
       # Debug, without sanitizers: Memcheck replaces the allocator itself.
       - name: Configure
         run: >-
@@ -91,3 +91,9 @@ jobs:
           path: build-valgrind/Testing/
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Save compiler cache
+        if: steps.cache.outputs.save-key != ''
+        uses: ./.github/actions/save-ccache
+        with:
+          key: ${{ steps.cache.outputs.save-key }}

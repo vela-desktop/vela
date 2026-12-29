@@ -22,7 +22,7 @@ In the table, *branches* means `main` and the `release/**` maintenance branches.
 | [Static checks](../.github/workflows/static-checks.yml) | Every lane in `scripts/ci/static`, in the same image and with the same command as a local run: `.clang-format` on the changed C/C++ lines (clang-format 18), ShellCheck on every tracked shell script, Ruff, `scripts/check-docs.py` and whitespace errors in the changed lines ([static checks](static-checks.md)) | Pull requests, pushes to branches, manual |
 | [Static Analysis](../.github/workflows/static-analysis.yml) | The Clang Static Analyzer, cppcheck, Clazy and `qmllint` over every first-party file in the native and Qt lanes, each check held to a ceiling ([lanes](ci-lanes.md)) | Pull requests, pushes to branches, manual |
 | [Sanitizer Tests](../.github/workflows/sanitizers.yml) | ASan and UBSan on the CPU-only suites | Pull requests, pushes to branches (cache), manual |
-| [Valgrind Memcheck](../.github/workflows/valgrind.yml) | Each CPU lane's tests under Memcheck ([lanes](ci-lanes.md#stage-3-memcheck-per-lane)) | Nightly, pull requests that change the Memcheck scripts or the lanes, manual |
+| [Valgrind Memcheck](../.github/workflows/valgrind.yml) | Each CPU lane's tests under Memcheck ([lanes](ci-lanes.md#stage-3-memcheck-per-lane)) | Nightly, pull requests that change Memcheck, its lanes or compiler cache actions, manual |
 | [Fuzzing](../.github/workflows/fuzz.yml) | libFuzzer on all 8 untrusted-input parsers (`config`, `ini`, `ddc`, `command`, `icons`, `notifications`, `themefile`, `calculator`; [testing](testing.md#fuzzing)) | Pull requests that touch the parsers (one minute per target), nightly (ten minutes), manual |
 | [Python tests](../.github/workflows/python.yml) | The CPU Python suites on Python 3.13 | Pull requests, pushes to branches, manual |
 | [CodeQL](../.github/workflows/codeql.yml) | C/C++, Python and GitHub Actions | Pull requests, pushes to branches, weekly, manual |
@@ -69,6 +69,12 @@ checkout and checks the PR merge diff before installing build dependencies.
 Documentation-only PRs skip those dependencies and the build steps. A missing
 merge parent or a failed diff runs all checks. Release tags still require
 version and changelog validation before the Build jobs start.
+
+On PRs, CodeQL runs up to two of its three scans at once. Fuzzing uses two
+runners when triggered. This leaves more capacity for builds at startup
+while keeping the three CodeQL reports and all eight parser runs. See the
+[compiler cache policy](ci-lanes.md#compiler-caches) for reuse between PR
+revisions.
 
 ## Static analysis
 

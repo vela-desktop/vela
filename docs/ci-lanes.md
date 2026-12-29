@@ -240,7 +240,8 @@ separate change.
 ## Stage 3: Memcheck per lane
 
 `valgrind.yml` runs nightly, by hand and on PRs touching the workflow,
-the Memcheck target definitions, selection scripts, launcher or suppressions.
+the compiler cache actions, Memcheck target definitions, selection scripts,
+launcher or suppressions.
 On main (0.3.0), three runners build `vela-memcheck-native`,
 `vela-memcheck-qt` and `vela-memcheck-notifications` separately. They run
 `scripts/memcheck.sh LANE BUILD --split` with identical defect checks. CTest
@@ -337,17 +338,47 @@ What the failures were, and what removed them:
 
 ## Compiler caches
 
-On main (0.3.0), Ninja builds use configuration-specific key prefixes.
-Switching from Make changes compilation working directories and invalidates
-debug objects. Only restore archives with the same prefix. Pushes publish
-under their commit SHA. PRs use the base SHA so subsequent pushes to the
-same PR can reuse an archive while the base stays fixed. The first run
-after a key change or eviction can be cold. Check both the restored archive
-and ccache's object hit rate when comparing times.
+On main (0.3.0), the [restore action](../.github/actions/restore-ccache/action.yml)
+keeps the existing Ninja archive per build configuration. It tries the
+base SHA on PRs and the current SHA on branches, then the newest matching
+prefix. Keep separate prefixes for different distributions, build flags,
+generators and Memcheck lanes. Compilation directories affect debug objects.
+
+The old base-only key left every new PR object uncached on an exact base
+hit. A PR now also restores its latest archive by configuration and PR
+number, even after the base changes. The second ccache store is a directory
+on the same runner. Local hits stay local. On a miss in both stores ccache
+writes the new result to both. The PR can only upload the second store,
+under the merge SHA. Branch and tag builds never request PR archives.
+The compiler still validates inputs on every lookup.
+
+The [save action](../.github/actions/save-ccache/prepare.sh) runs after
+successful checks. The runner allows 2 GB during compilation to avoid
+evicting objects before the build reaches them. The archived budgets
+are smaller because all revisions compete for repository storage.
+
+- PRs keep up to 192 MB of the newest writes. Exact hits, builds with
+  no misses and runs without new PR writes skip the upload.
+- Pushes to `main` and `release/**` and nightly Memcheck refresh a branch
+  archive when at least 5% of cacheable calls miss. Otherwise the next
+  build can still use the previous archive. Before saving, ccache drops
+  entries unused by this run and cleans up with a 750 MB target.
+- Manual runs, release tags and rehearsals only restore. GitHub expires
+  older archives. The workflows need no cache deletion privileges.
 
 Each Memcheck runner caches its own subset. In Static Analysis the full
 Clang job publishes the cache, Qt jobs only restore it and native
 header-only jobs skip the download.
+
+For comparison, 44 of 45 successful Arch PR builds sampled on December
+27–29, 2026 ran cache cleanup during compilation. In a local four-worker
+test on a Ryzen 9 9950X with ccache 4.14.2, five clean builds of six C and
+Qt sources per configuration went from 15 to 5 misses per 30 calls, including
+a change of base. This held for GCC 16.2.1 with RelWithDebInfo, coverage or
+sanitizers and for Clang 23.1.7 Debug. To evaluate hosted runs, compare
+successive PR revisions with unchanged compiler inputs. Check local and
+secondary hits, cleanups, archive bytes and transfer times alongside build
+and queue times. A cold run after eviction is a separate measurement.
 
 ## Wall time
 

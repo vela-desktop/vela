@@ -32,8 +32,6 @@ jobs:
       image: ubuntu:26.10
     env:
       VELA_BETA_VERSION: ${{ inputs.beta_version }}
-      CCACHE_DIR: ${{ github.workspace }}/.ccache-ubuntu
-      CCACHE_MAXSIZE: 750M
     defaults:
       run:
         shell: bash
@@ -63,11 +61,11 @@ jobs:
           pkg-config --modversion wlroots-0.20
           pkg-config --modversion vulkan
       - name: Restore Ubuntu compiler cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        uses: ./.github/actions/restore-ccache
         with:
           path: .ccache-ubuntu
-          key: ccache-ubuntu2610-relwithdebinfo-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: ccache-ubuntu2610-relwithdebinfo-ninja-v2-
+          prefix: ccache-ubuntu2610-relwithdebinfo-ninja-v2
       # vela-update builds without the tools and tests (VELA_BUILD_TOOLS=OFF).
       - name: Configure all desktop components
         run: |
@@ -217,6 +215,12 @@ jobs:
           path: build-ubuntu/packages/*.deb
           if-no-files-found: error
           retention-days: 14
+
+      - name: Save compiler cache
+        if: steps.cache.outputs.save-key != ''
+        uses: ./.github/actions/save-ccache
+        with:
+          key: ${{ steps.cache.outputs.save-key }}
 
   ubuntu-package-install:
     name: Install DEB (clean Ubuntu 26.10)

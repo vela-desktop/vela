@@ -28,8 +28,6 @@ jobs:
     container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
     env:
       LANE: native
-      CCACHE_DIR: ${{ github.workspace }}/.ccache-analysis
-      CCACHE_MAXSIZE: 1G
     outputs:
       heavy: ${{ steps.sources.outputs.heavy }}
     strategy:
@@ -79,11 +77,11 @@ jobs:
       # The full Clang build owns the cache. Header-only shards need no objects.
       - name: Restore analysis compiler cache
         if: steps.sources.outputs.heavy == 'true' && matrix.part == 'cppcheck'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        uses: ./.github/actions/restore-ccache
         with: &analysis-cache
           path: .ccache-analysis
-          key: ccache-arch-clang-analysis-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: ccache-arch-clang-analysis-ninja-v2-
+          prefix: ccache-arch-clang-analysis-ninja-v2
 
       - &configure
         name: Configure with Clang
@@ -133,6 +131,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Save compiler cache
+        if: steps.cache.outputs.save-key != ''
+        uses: ./.github/actions/save-ccache
+        with:
+          key: ${{ steps.cache.outputs.save-key }}
+
   qt-part:
     name: static-analysis-qt (${{ matrix.part }})
     runs-on: ubuntu-latest
@@ -140,8 +144,6 @@ jobs:
     container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
     env:
       LANE: qt
-      CCACHE_DIR: ${{ github.workspace }}/.ccache-analysis
-      CCACHE_MAXSIZE: 1G
     outputs:
       heavy: ${{ steps.sources.outputs.heavy }}
     strategy:
@@ -166,7 +168,7 @@ jobs:
       - *trust
       - name: Reuse the full Clang cache without saving a partial build
         if: steps.sources.outputs.heavy == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/restore-ccache
         with: *analysis-cache
       - *configure
       - name: Prepare Qt analysis inputs
