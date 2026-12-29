@@ -5,6 +5,7 @@ import QtQuick
 import QtTest
 import Vela.Controls
 import "../qml"
+import "../../common/tests/dialogs.js" as Dialogs
 
 // Colors' custom accent (AccentPicker.qml, from AccentCard's "View
 // colors"): it starts from the accent in use; the spectrum, the arrows, the
@@ -71,7 +72,7 @@ Item {
             Prefs.reset()
         }
         function cleanup() {
-            picker().close()
+            Dialogs.reset(picker(), () => picker().close())
             tryVerify(() => !picker().visible)
         }
 

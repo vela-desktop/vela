@@ -21,6 +21,10 @@ Item {
         when: windowShown
 
         function cleanup() {
+            // The timeout test waits for the OSD to leave on its own.
+            // Dismiss a leftover label through the fake volume indicator.
+            if (osd.visible)
+                Sound.osdRequested("")
             tryVerify(() => !osd.visible, osd.hold + 5000)
         }
 
