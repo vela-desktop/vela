@@ -59,7 +59,11 @@ bool vela_client_sandboxed(struct vela_server *server, const struct wl_client *c
     struct client_trust *trust = VELA_NEW(struct client_trust);
     // Unknown counts as sandboxed: a client that can't be inspected (gone,
     // non-dumpable, another pid namespace) doesn't get privileged protocols.
-    enum vela_sandbox sandbox = vela_peer_sandbox(wl_client_get_fd(mutable_client), pid);
+    int fd = wl_client_get_fd(mutable_client);
+    enum vela_sandbox sandbox = vela_peer_sandbox(fd, pid);
+    if (vela_kgsl_shell_peer(server->experimental_kgsl, sandbox, fd, server->shell.pid, server->shell.pidfd)) {
+        sandbox = VELA_SANDBOX_NONE;
+    }
     trust->sandboxed = sandbox != VELA_SANDBOX_NONE;
     trust->destroy.notify = handle_client_destroy;
     wl_client_add_destroy_listener(mutable_client, &trust->destroy);

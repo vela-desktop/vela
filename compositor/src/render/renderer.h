@@ -47,19 +47,20 @@ struct wl_display;
 // backend_drm_fd: the backend's DRM device (-1 if it has none, such as
 // headless): the matching GPU is chosen. NULL on failure; device_lost reports
 // VK_ERROR_DEVICE_LOST even when the context was already destroyed.
-struct vela_vulkan *vela_vulkan_create(int backend_drm_fd, bool *device_lost);
+// kgsl is an explicit nested-only request, validated by the server before calling.
+struct vela_vulkan *vela_vulkan_create(int backend_drm_fd, bool kgsl, bool *device_lost);
 void vela_vulkan_destroy(struct vela_vulkan *vk);
 void vela_vulkan_set_display(struct vela_vulkan *vk, struct wl_display *display);
 bool vela_vulkan_device_lost(const struct vela_vulkan *vk);
 bool vela_vulkan_terminal_failure(const struct vela_vulkan *vk);
 void vela_vulkan_abort(struct vela_vulkan *vk, const char *operation);
-// The render node of the same GPU, opened by the device: the allocator and the
-// syncobj timelines need it.
+// The render node of the same GPU, opened by the device: GBM and syncobj
+// timelines need it. -1 in experimental KGSL mode.
 int vela_vulkan_render_fd(const struct vela_vulkan *vk);
 bool vela_vulkan_exports_buffers(const struct vela_vulkan *vk);
 // Venus and AMD DRM native context clients must allocate on the Vulkan device
-// too: OpenGL through Zink. Configure the environment inherited by children,
-// preserving user overrides.
+// too: OpenGL through Zink. KGSL clients need SHM presentation until client
+// DMA-BUF advertisement works. Configure the children's environment, preserving overrides.
 bool vela_vulkan_configure_clients(const struct vela_vulkan *vk);
 
 // Vulkan-owned DMA-BUFs avoid GBM modifier/import failures on Venus and AMD

@@ -131,6 +131,7 @@ struct vela_server {
     // always. vela.conf "variable-refresh".
     int vrr_mode;
     bool nested; // inside another session (Wayland or X11 window)
+    bool experimental_kgsl; // explicit opt-in, Wayland-only, no DRM device
     bool unsupported_gpu; // renderer initialization failed; supervisor must not retry
     bool init_device_lost; // Vulkan context could not be created after a device loss
     bool supervised; // socket was handed over by supervisor; it owns the final stop hook

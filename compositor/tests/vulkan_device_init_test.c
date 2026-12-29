@@ -9,6 +9,9 @@
 #include "../src/render/vulkan.c"
 
 static VkResult device_creation_result;
+static const char *omitted_extension;
+static VkDriverId test_driver_id;
+static bool drm_extension_requested;
 static int device_creations, instance_destroys;
 static VkResult format_result;
 static VkExternalMemoryFeatureFlags external_features;
@@ -68,19 +71,27 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceProperties2(VkPhysicalDevice physi
     if (next && next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT) {
         VkPhysicalDeviceDrmPropertiesEXT *drm = (void *)next;
         drm->hasRender = VK_TRUE;
+    } else if (next && next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES) {
+        VkPhysicalDeviceDriverProperties *driver = (void *)next;
+        driver->driverID = test_driver_id;
     }
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(VkPhysicalDevice physical,
     const char *layer, uint32_t *count, VkExtensionProperties *properties)
 {
-    *count = REQUIRED_COUNT;
-    if (properties) {
-        for (size_t i = 0; i < REQUIRED_COUNT; ++i) {
-            snprintf(properties[i].extensionName, sizeof(properties[i].extensionName),
-                "%s", required_extensions[i]);
+    uint32_t written = 0;
+    for (size_t i = 0; i < REQUIRED_COUNT; ++i) {
+        if (omitted_extension && strcmp(omitted_extension, required_extensions[i]) == 0) {
+            continue;
         }
+        if (properties) {
+            snprintf(properties[written].extensionName, sizeof(properties[written].extensionName), "%s",
+                required_extensions[i]);
+        }
+        ++written;
     }
+    *count = written;
     return VK_SUCCESS;
 }
 
@@ -141,6 +152,12 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physical,
     const VkDeviceCreateInfo *info, const VkAllocationCallbacks *allocator, VkDevice *device)
 {
     ++device_creations;
+    drm_extension_requested = false;
+    for (uint32_t i = 0; i < info->enabledExtensionCount; ++i) {
+        if (strcmp(info->ppEnabledExtensionNames[i], VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME) == 0) {
+            drm_extension_requested = true;
+        }
+    }
     *device = VK_NULL_HANDLE;
     return device_creation_result;
 }
@@ -152,13 +169,38 @@ static void failed_device_creation(VkResult fault, bool expected_loss)
 
     // No real GPU, render node or Wayland session is created.
     bool device_lost = !expected_loss;
-    assert(vela_vulkan_create(-1, &device_lost) == NULL);
+    assert(vela_vulkan_create(-1, false, &device_lost) == NULL);
     assert(device_lost == expected_loss);
     assert(device_creations == 1 && instance_destroys == 1);
+    assert(drm_extension_requested);
 
     // The API must be safe even when the caller does not request the reason.
-    assert(vela_vulkan_create(-1, NULL) == NULL);
+    assert(vela_vulkan_create(-1, false, NULL) == NULL);
     assert(device_creations == 2 && instance_destroys == 2);
+}
+
+static void kgsl_device_selection(void)
+{
+    device_creation_result = VK_ERROR_INITIALIZATION_FAILED;
+    test_driver_id = VK_DRIVER_ID_MESA_TURNIP;
+    omitted_extension = VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME;
+    device_creations = 0;
+    assert(vela_vulkan_create(-1, false, NULL) == NULL);
+    assert(device_creations == 0); // default mode still requires DRM
+    assert(vela_vulkan_create(-1, true, NULL) == NULL);
+    assert(device_creations == 1 && !drm_extension_requested); // reaches injected vkCreateDevice fault
+
+    // A real DRM backend is forbidden, non-Turnip devices and missing
+    // DMA-BUF capabilities are still refused.
+    assert(vela_vulkan_create(0, true, NULL) == NULL);
+    test_driver_id = VK_DRIVER_ID_MESA_RADV;
+    assert(vela_vulkan_create(-1, true, NULL) == NULL);
+    test_driver_id = VK_DRIVER_ID_MESA_TURNIP;
+    omitted_extension = VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
+    assert(vela_vulkan_create(-1, true, NULL) == NULL);
+    assert(device_creations == 1);
+    omitted_extension = NULL;
+    test_driver_id = 0;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceImageFormatProperties2(VkPhysicalDevice physical,
@@ -208,6 +250,21 @@ static void allocator_selection(void)
     unsetenv("VELA_ALLOCATOR");
 }
 
+static void kgsl_allocator(void)
+{
+    struct vela_vulkan vk = { .kgsl = true, .render_fd = -1 };
+    VkPhysicalDeviceDriverProperties driver = { .driverID = VK_DRIVER_ID_MESA_TURNIP };
+    unsetenv("VELA_ALLOCATOR");
+    assert(select_buffer_allocator(&vk, &driver, NULL) && vk.export_buffers);
+    setenv("VELA_ALLOCATOR", "auto", 1);
+    assert(select_buffer_allocator(&vk, &driver, NULL) && vk.export_buffers);
+    setenv("VELA_ALLOCATOR", "vulkan", 1);
+    assert(select_buffer_allocator(&vk, &driver, NULL) && vk.export_buffers);
+    setenv("VELA_ALLOCATOR", "gbm", 1);
+    assert(!select_buffer_allocator(&vk, &driver, NULL));
+    unsetenv("VELA_ALLOCATOR");
+}
+
 // Whether the variable is set to exactly this value.
 static bool env_is(const char *name, const char *value)
 {
@@ -243,6 +300,21 @@ static void client_environment(void)
     assert(vela_vulkan_configure_clients(&vk));
     assert(env_is("MESA_LOADER_DRIVER_OVERRIDE", ""));
     unsetenv("MESA_LOADER_DRIVER_OVERRIDE");
+}
+
+static void kgsl_client_environment(void)
+{
+    struct vela_vulkan vk = { .render_fd = -1 };
+    unsetenv("MESA_VK_WSI_DEBUG");
+    assert(vela_vulkan_configure_clients(&vk));
+    assert(getenv("MESA_VK_WSI_DEBUG") == NULL);
+    vk.kgsl = true;
+    assert(vela_vulkan_configure_clients(&vk));
+    assert(env_is("MESA_VK_WSI_DEBUG", "sw"));
+    setenv("MESA_VK_WSI_DEBUG", "linear", 1);
+    assert(vela_vulkan_configure_clients(&vk));
+    assert(env_is("MESA_VK_WSI_DEBUG", "linear"));
+    unsetenv("MESA_VK_WSI_DEBUG");
 }
 
 static void export_capabilities(void)
@@ -284,9 +356,12 @@ int main(void)
     failed_device_creation(VK_ERROR_OUT_OF_HOST_MEMORY, false);
     failed_device_creation(VK_ERROR_OUT_OF_DEVICE_MEMORY, false);
     failed_device_creation(VK_ERROR_INITIALIZATION_FAILED, false);
+    kgsl_device_selection();
     release_fence_selection();
     allocator_selection();
+    kgsl_allocator();
     export_capabilities();
     client_environment();
+    kgsl_client_environment();
     return 0;
 }

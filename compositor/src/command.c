@@ -963,7 +963,8 @@ static bool peer_allowed(struct vela_server *server, int fd, pid_t *shell, pid_t
     // Only a peer verified to be outside a sandbox: one that exited right
     // after sending its commands, or hides its /proc root, is refused too.
     enum vela_sandbox sandbox = vela_peer_sandbox(fd, peer.pid);
-    if (sandbox != VELA_SANDBOX_NONE) {
+    if (sandbox != VELA_SANDBOX_NONE
+        && !vela_kgsl_shell_peer(server->experimental_kgsl, sandbox, fd, server->shell.pid, server->shell.pidfd)) {
         wlr_log(WLR_ERROR, "Command socket: refused a %s peer (process %d)",
             sandbox == VELA_SANDBOX_UNKNOWN ? "unverifiable" : "sandboxed", (int)peer.pid);
         return false;

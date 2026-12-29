@@ -249,6 +249,66 @@ A different build directory can be supplied as the first argument:
 sh scripts/run-nested.sh build-debug
 ```
 
+### Experimental Android/Termux KGSL (nested only)
+
+A prototype of Vela's compositor and Qt Quick shell has run on a Xiaomi Pad 7
+(Adreno 735), Fedora 45 AArch64 in Termux/PRoot, with a KGSL-enabled Mesa
+Turnip build (27.0.0-devel) and an Anland/Weston parent compositor. No Android
+root, X11 or host DRM access was needed. This is a developer experiment, not
+an Android installation or a supported desktop session.
+
+Prerequisites: a working Wayland socket from the parent (e.g.
+`wayland-anland`), a patched Mesa build that exposes Vulkan 1.4 and DMA-BUF
+export through KGSL, `/dev/kgsl-3d0` access, and the normal Vela development
+dependencies (including `qt6-qtbase-private-devel` and `pam-devel` on Fedora).
+Install the build dependencies before installing/reapplying the patched Mesa
+libraries so the distribution package manager does not overwrite the driver.
+
+From Termux, enter the distribution with `proot-distro login fedora --shared-tmp`
+(and start the existing parent compositor in a separate session). In Fedora:
+
+```sh
+export XDG_RUNTIME_DIR=/tmp/run
+export WAYLAND_DISPLAY=wayland-anland
+export TURNIP_KMD=kgsl
+export WLR_BACKENDS=wayland
+export VELA_EXPERIMENTAL_KGSL=1
+export QT_QPA_PLATFORM=wayland
+unset DISPLAY
+
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DVELA_BUILD_TOOLS=OFF -DVELA_BUILD_REPORT=OFF \
+    -DVELA_BUILD_POLKIT=OFF -DVELA_BUILD_UPDATER=OFF
+cmake --build build --target vela-compositor vela-shell --parallel 2
+
+dbus-run-session -- ./build/compositor/vela-compositor \
+    -s "exec $PWD/build/shell/vela-shell"
+```
+
+The `exec` is important: the compositor records the actual supervised
+shell PID rather than granting privileges to all same-UID PRoot clients.
+Use the runtime directory/socket of your actual parent, and keep it private.
+The compositor creates its own Wayland display (see the startup log); a
+second PRoot login must also use `--shared-tmp` to connect to it.
+
+With the flag set, the renderer selects Turnip without requiring
+`VK_EXT_physical_device_drm` or opening a DRM render node, still requires the
+other Vulkan DMA-BUF extensions and a usable exportable output format, and
+uses the Vulkan allocator (GBM is refused). The nested output continues to
+export DMA-BUFs to the parent. Client-side DMA-BUF advertisement and DRM
+syncobj timelines are unavailable, so Vela sets `MESA_VK_WSI_DEBUG=sw` for
+descendants unless the user already supplied an override. The Mesa SHM
+presentation path has extra copies; this is not a zero-copy client path.
+External Vulkan clients started separately may need the same environment.
+
+The shell's PRoot process-inspection exception is restricted to the explicitly
+enabled nested mode and the live same-UID supervised shell. It is weaker than
+the normal PIDFD-bound peer policy on kernels lacking `SO_PEERPIDFD`; use only
+with trusted local clients (see [security model](security-model.md)).
+Do not use the experiment for lock-screen security or untrusted applications.
+Native client DMA-BUF/explicit sync, portals/FUSE, real-time scheduling,
+input/IME, sound and full desktop services are not validated.
+
 ## Run Vela headless
 
 For automated testing and compositor work that does not need a visible window:

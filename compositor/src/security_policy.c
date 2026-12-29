@@ -111,6 +111,30 @@ enum vela_sandbox vela_peer_sandbox(int socket_fd, pid_t pid)
     return result;
 }
 
+bool vela_kgsl_shell_peer(bool enabled, enum vela_sandbox sandbox, int socket_fd, pid_t shell_pid, int shell_pidfd)
+{
+    if (!enabled || sandbox != VELA_SANDBOX_UNKNOWN || shell_pid <= 0 || !vela_pidfd_alive(shell_pidfd)) {
+        return false;
+    }
+    struct ucred peer = { 0 };
+    socklen_t length = sizeof(peer);
+    if (getsockopt(socket_fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) != 0 || length != sizeof(peer)
+        || peer.uid != geteuid() || peer.pid != shell_pid) {
+        return false;
+    }
+    // When the kernel does provide a connection-bound pidfd, do not vouch
+    // for a departed peer. Older Android kernels only have numeric SO_PEERCRED.
+    int pidfd = peer_pidfd(socket_fd);
+    if (pidfd >= 0) {
+        bool alive = vela_pidfd_alive(pidfd);
+        close(pidfd);
+        if (!alive) {
+            return false;
+        }
+    }
+    return vela_pidfd_alive(shell_pidfd);
+}
+
 // Keep in sync with docs/security-model.md, "System prompts". Names are
 // matched as substrings: the same program shows up as "kwalletd6",
 // "org.kde.kwalletd6" or an X11 class. The program check below is what a

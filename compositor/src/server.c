@@ -212,11 +212,23 @@ static bool init(struct vela_server *server)
         return false;
     }
     wlr_multi_for_each_backend(server->backend, find_windowed, &server->nested);
+    const int backend_drm_fd = wlr_backend_get_drm_fd(server->backend);
+    if (vela_env_flag("VELA_EXPERIMENTAL_KGSL")) {
+        const char *backends = getenv("WLR_BACKENDS");
+        const char *kmd = getenv("TURNIP_KMD");
+        if (!server->nested || !backends || strcmp(backends, "wayland") != 0 || !kmd || strcmp(kmd, "kgsl") != 0
+            || backend_drm_fd >= 0) {
+            wlr_log(WLR_ERROR, "VELA_EXPERIMENTAL_KGSL requires WLR_BACKENDS=wayland, TURNIP_KMD=kgsl and no DRM fd");
+            return false;
+        }
+        server->experimental_kgsl = true;
+        wlr_log(WLR_INFO, "Experimental KGSL mode: nested only, supervised shell compatibility exception enabled");
+    }
 
     // Vela's renderer (docs/renderer.md): Vulkan 1.4 only, on the device of
     // the GPU driving the outputs. Without it Vela doesn't start and the log
     // says why.
-    server->vulkan = vela_vulkan_create(wlr_backend_get_drm_fd(server->backend), &server->init_device_lost);
+    server->vulkan = vela_vulkan_create(backend_drm_fd, server->experimental_kgsl, &server->init_device_lost);
     if (server->vulkan) {
         vela_vulkan_set_display(server->vulkan, display);
         server->renderer = vela_renderer_create(server->vulkan);
@@ -249,7 +261,14 @@ static bool init(struct vela_server *server)
     wlr_renderer_init_wl_shm(server->wlr_renderer, display);
     // GPU buffers shared with apps, without copies: the formats are those our
     // device can read.
-    struct wlr_linux_dmabuf_v1 *dmabuf = wlr_linux_dmabuf_v1_create_with_renderer(display, 4, server->wlr_renderer);
+    // wlroots' DRM-device feedback path cannot be initialized on KGSL.
+    // This affects clients of Vela, not the DMA-BUFs sent to the parent Wayland compositor.
+    struct wlr_linux_dmabuf_v1 *dmabuf = NULL;
+    if (!server->experimental_kgsl) {
+        dmabuf = wlr_linux_dmabuf_v1_create_with_renderer(display, 4, server->wlr_renderer);
+    } else {
+        wlr_log(WLR_INFO, "KGSL mode: client DMA-BUF global unavailable; using wl_shm presentation");
+    }
     // Explicit sync (§7.3): apps say when the buffer is ready and we say when
     // we're done reading it, with kernel timelines instead of the dmabufs'
     // implicit fences. Vulkan (Mesa, NVIDIA) and games use it.

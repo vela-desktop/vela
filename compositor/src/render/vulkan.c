@@ -33,6 +33,13 @@ static const char *const required_extensions[] = {
 };
 #define REQUIRED_COUNT (sizeof(required_extensions) / sizeof(required_extensions[0]))
 
+static bool extension_required(const struct vela_vulkan *vk, const char *name)
+{
+    // KGSL has no DRM device to identify. All DMA-BUF interoperability
+    // extensions are still required for the output allocator and renderer.
+    return !vk->kgsl || strcmp(name, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME) != 0;
+}
+
 static VKAPI_ATTR VkBool32 VKAPI_CALL on_debug_message(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
     VkDebugUtilsMessageTypeFlagsEXT types, const VkDebugUtilsMessengerCallbackDataEXT *data, void *user)
 {
@@ -166,7 +173,8 @@ static bool pick_physical_device(struct vela_vulkan *vk, int backend_drm_fd)
         VkExtensionProperties *exts = device_extensions(candidate, &ext_count);
         const char *missing = NULL;
         for (size_t i = 0; i < REQUIRED_COUNT && !missing; ++i) {
-            if (!has_extension(exts, ext_count, required_extensions[i])) {
+            if (extension_required(vk, required_extensions[i])
+                && !has_extension(exts, ext_count, required_extensions[i])) {
                 missing = required_extensions[i];
             }
         }
@@ -177,10 +185,26 @@ static bool pick_physical_device(struct vela_vulkan *vk, int backend_drm_fd)
         }
 
         VkPhysicalDeviceDrmPropertiesEXT drm = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT };
-        VkPhysicalDeviceProperties2 props2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &drm };
-        vkGetPhysicalDeviceProperties2(candidate, &props2);
-        if (!drm.hasRender) {
-            continue;
+        if (vk->kgsl) {
+            VkPhysicalDeviceDriverProperties driver = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+            VkPhysicalDeviceProperties2 props2 = {
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+                .pNext = &driver,
+            };
+            vkGetPhysicalDeviceProperties2(candidate, &props2);
+            if (driver.driverID != VK_DRIVER_ID_MESA_TURNIP) {
+                wlr_log(WLR_INFO, "GPU %s skipped: experimental KGSL mode requires Turnip", props.deviceName);
+                continue;
+            }
+        } else {
+            VkPhysicalDeviceProperties2 props2 = {
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+                .pNext = &drm,
+            };
+            vkGetPhysicalDeviceProperties2(candidate, &props2);
+            if (!drm.hasRender) {
+                continue;
+            }
         }
 
         // The output's GPU always wins; without a hint (headless) a dedicated
@@ -274,8 +298,13 @@ static bool select_buffer_allocator(
         wlr_log(WLR_ERROR, "Invalid VELA_ALLOCATOR=%s (expected auto, gbm or vulkan)", allocator);
         return false;
     }
-    vk->export_buffers = allocator && strcmp(allocator, "auto") ? strcmp(allocator, "vulkan") == 0
-                                                                : (vk->venus || vk->amd_native_context);
+    if (vk->kgsl && allocator && strcmp(allocator, "gbm") == 0) {
+        wlr_log(WLR_ERROR, "KGSL mode requires the Vulkan buffer allocator (no GBM render node)");
+        return false;
+    }
+    vk->export_buffers = vk->kgsl
+        || (allocator && strcmp(allocator, "auto") ? strcmp(allocator, "vulkan") == 0
+                                                   : (vk->venus || vk->amd_native_context));
     wlr_log(WLR_INFO, "Output buffer allocator: %s (Vulkan driver %s%s)",
         vk->export_buffers ? "Vulkan DMA-BUF export" : "GBM", driver->driverName,
         vk->amd_native_context ? ", virtio_gpu native context" : "");
@@ -379,7 +408,9 @@ static bool create_device(struct vela_vulkan *vk, VkPhysicalDeviceDriverProperti
     const char *extensions[REQUIRED_COUNT + 3];
     uint32_t extension_count = 0;
     for (size_t i = 0; i < REQUIRED_COUNT; ++i) {
-        extensions[extension_count++] = required_extensions[i];
+        if (extension_required(vk, required_extensions[i])) {
+            extensions[extension_count++] = required_extensions[i];
+        }
     }
     bool calibrated = has_extension(exts, ext_count, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)
         && supports_calibrated_timestamps(vk);
@@ -580,6 +611,16 @@ bool vela_vulkan_configure_clients(const struct vela_vulkan *vk)
     // fails on AMD DRM native context. Zink uses Vulkan for OpenGL allocation
     // as well as drawing. Keep explicit overrides (even empty ones) available
     // for controlled driver comparisons.
+    // Until the Linux DMA-BUF global can be advertised without a DRM node,
+    // use Mesa's SHM presentation path for Vulkan clients of the nested session.
+    // The renderer itself still renders and exports its output on the GPU.
+    if (vk->kgsl) {
+        if (!getenv("MESA_VK_WSI_DEBUG") && setenv("MESA_VK_WSI_DEBUG", "sw", 0) != 0) {
+            wlr_log_errno(WLR_ERROR, "%s: cannot configure Mesa SHM presentation", vk->name);
+            return false;
+        }
+        wlr_log(WLR_INFO, "KGSL mode: MESA_VK_WSI_DEBUG=%s", getenv("MESA_VK_WSI_DEBUG"));
+    }
     if ((!vk->venus && !vk->amd_native_context) || getenv("MESA_LOADER_DRIVER_OVERRIDE")) return true;
     const char *context = vk->venus ? "Venus" : "AMD native context";
     if (setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 0) != 0) {
@@ -689,22 +730,29 @@ static void query_formats(struct vela_vulkan *vk)
         device_max);
 }
 
-struct vela_vulkan *vela_vulkan_create(int backend_drm_fd, bool *device_lost)
+struct vela_vulkan *vela_vulkan_create(int backend_drm_fd, bool kgsl, bool *device_lost)
 {
     if (device_lost) *device_lost = false;
+    if (kgsl && backend_drm_fd >= 0) {
+        wlr_log(WLR_ERROR, "KGSL mode cannot drive a DRM backend");
+        return NULL;
+    }
     struct vela_vulkan *vk = VELA_NEW(struct vela_vulkan);
+    vk->kgsl = kgsl;
     vk->render_fd = -1;
     VkPhysicalDeviceDriverProperties driver = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
     if (!create_instance(vk) || !pick_physical_device(vk, backend_drm_fd) || !create_device(vk, &driver)
-        || !open_render_node(vk)) {
+        || (!vk->kgsl && !open_render_node(vk))) {
         // The Vulkan context is destroyed before returning NULL; preserve the
         // reason so the caller does not mistake device loss for missing features.
         if (device_lost) *device_lost = vk->loss.lost;
         vela_vulkan_destroy(vk);
         return NULL;
     }
-    drmVersionPtr version = drmGetVersion(vk->render_fd);
-    if (!version) {
+    drmVersionPtr version = vk->render_fd >= 0 ? drmGetVersion(vk->render_fd) : NULL;
+    if (vk->kgsl) {
+        wlr_log(WLR_INFO, "Vela renderer: %s (KGSL, no DRM render node)", vk->name);
+    } else if (!version) {
         wlr_log(WLR_INFO, "%s: cannot query DRM driver name on render node", vk->name);
     }
     // Must run before query_formats(), which checks vk->export_buffers.

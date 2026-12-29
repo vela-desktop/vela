@@ -16,6 +16,7 @@ extern "C" {
 #include <string>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -88,6 +89,29 @@ TEST(SecurityPolicy, PeerSandbox)
     // Outside our pid namespace, or no pid: never trusted.
     EXPECT_EQ(vela_peer_sandbox(pair[0], 0), VELA_SANDBOX_UNKNOWN);
     EXPECT_EQ(vela_peer_sandbox(pair[0], -1), VELA_SANDBOX_UNKNOWN);
+    close(pair[0]);
+    close(pair[1]);
+}
+
+TEST(SecurityPolicy, ExperimentalKgslShellPeer)
+{
+    int pair[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair), 0);
+    int pidfd = int(syscall(SYS_pidfd_open, getpid(), 0));
+    if (pidfd < 0) {
+        close(pair[0]);
+        close(pair[1]);
+        GTEST_SKIP() << "pidfd_open unavailable";
+    }
+    EXPECT_TRUE(vela_kgsl_shell_peer(true, VELA_SANDBOX_UNKNOWN, pair[0], getpid(), pidfd));
+    EXPECT_FALSE(vela_kgsl_shell_peer(false, VELA_SANDBOX_UNKNOWN, pair[0], getpid(), pidfd));
+    EXPECT_FALSE(vela_kgsl_shell_peer(true, VELA_SANDBOX_FLATPAK, pair[0], getpid(), pidfd));
+    EXPECT_FALSE(vela_kgsl_shell_peer(true, VELA_SANDBOX_SNAP, pair[0], getpid(), pidfd));
+    EXPECT_FALSE(vela_kgsl_shell_peer(true, VELA_SANDBOX_UNKNOWN, pair[0], getpid() + 1, pidfd));
+    EXPECT_FALSE(vela_kgsl_shell_peer(true, VELA_SANDBOX_UNKNOWN, pair[0], 0, pidfd));
+    EXPECT_FALSE(vela_kgsl_shell_peer(true, VELA_SANDBOX_UNKNOWN, -1, getpid(), pidfd));
+    EXPECT_FALSE(vela_kgsl_shell_peer(true, VELA_SANDBOX_UNKNOWN, pair[0], getpid(), -1));
+    close(pidfd);
     close(pair[0]);
     close(pair[1]);
 }
