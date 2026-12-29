@@ -283,13 +283,16 @@ class CalibrationCampaign(unittest.TestCase):
         self.assertEqual(self.calls, before)
 
     def test_cancel_before_start_never_probes_hardware_or_launches_a_worker(self):
+        run_id = "a" * 32
         with (
             patch("builtins.input", return_value="CANCEL"),
             patch("vela_bench.pilot.snapshot_conditions") as snapshot,
-            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stdout(io.StringIO()) as output,
         ):
             with self.assertRaisesRegex(BenchError, "not authorized"):
-                execute(SimpleNamespace(), assume_yes=False, layout=self.layout)
+                execute(SimpleNamespace(), assume_yes=False, layout=self.layout, run_id=run_id)
+        self.assertIn(f"sudo vela-bench cancel {run_id}", output.getvalue())
+        self.assertIn(f"sudo scripts/vela-bench cancel {run_id}", output.getvalue())
         snapshot.assert_not_called()
         self.begin.assert_not_called()
         self.assertFalse(list((self.layout.base / "campaigns").glob("*/conditions.json")))

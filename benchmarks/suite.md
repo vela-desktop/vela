@@ -10,6 +10,11 @@ between implementation, virtual tests and physical qualification.
 
 ## Choose a run
 
+With the Arch Linux or CachyOS package, replace `scripts/vela-bench` with
+`vela-bench` below. Skip the instrument build and omit `--tools-dir build/tools`
+from setup and update commands. The private lab and self-test are for
+development checkouts only.
+
 | Purpose | Command | Environment |
 | --- | --- | --- |
 | Check installed sessions and inspect the schedule | `scripts/vela-bench check` and `scripts/vela-bench run-all --dry-run` | Python 3.11 or newer, ordinary shell |
