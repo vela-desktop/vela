@@ -11,8 +11,8 @@
 #
 # --only selects a subset of analysers and leaves the
 # logs in OUT_DIR without comparing them: CI runs the parts on several
-# runners and compares in a last job. --shard I/N gives clang-tidy every
-# N-th translation unit, starting at the I-th.
+# runners and compares in a last job. --shard I/N selects a clang-tidy
+# partition balanced by measured per-file time (scripts/ci-tidy.py).
 #
 # BUILD_DIR must be configured with Clang and CMAKE_EXPORT_COMPILE_COMMANDS
 # and fully built for the native tools job. Shards need only generated inputs
@@ -49,23 +49,9 @@ if [[ $only == clang-tidy || ( $lane == qt && $only != all ) ]]; then
 fi
 python3 "$root/scripts/ci-lanes.py" check "$build" "$scope"
 python3 "$root/scripts/ci-lanes.py" compdb "$build" --lane "$lane" > "$out/compile_commands.json"
-python3 - "$out" "$shard" <<'PY'
-import json, sys
-from pathlib import Path
-out = Path(sys.argv[1])
-index, count = (int(n) for n in sys.argv[2].split("/"))
-entries = json.loads((out / "compile_commands.json").read_text())
-files = sorted({Path(e["directory"], e["file"]).resolve().as_posix() for e in entries})
-(out / "files-cpp.txt").write_text("".join(f + "\n" for f in files if not f.endswith(".c")))
-# clang-tidy's share: every count-th file, by name, so that the shards do not
-# depend on the database's order.
-mine = set(files[index - 1::count])
-tidy = out / "tidy"
-tidy.mkdir(exist_ok=True)
-(tidy / "compile_commands.json").write_text(json.dumps(
-    [e for e in entries if Path(e["directory"], e["file"]).resolve().as_posix() in mine], indent=1) + "\n")
-print(f"clang-tidy shard {index}/{count}: {len(mine)} of {len(files)} files", file=sys.stderr)
-PY
+if [[ $only != qmllint ]]; then
+    python3 "$root/scripts/ci-tidy.py" prepare "$out" "$lane" "$shard"
+fi
 
 logs=()
 if [[ $only == all || $only == clang-tidy ]]; then
@@ -80,11 +66,11 @@ if [[ $only == all || $only == clang-tidy ]]; then
     # every parented `new` would be a leak. Runtime leaks are LeakSanitizer's.
     [[ $lane == qt ]] && checks+=',-clang-analyzer-cplusplus.NewDeleteLeaks'
     echo "clang-tidy: $(clang-tidy --version | grep -m1 version)"
-    # run-clang-tidy fails when clang-tidy fails on a file (a compile error or
-    # a crash), not on findings: those are counted below.
+    # Check every file even if one invocation fails. The lane checks findings below.
     tidy_log="$out/clang-tidy-${shard%/*}.log"
-    run-clang-tidy -quiet -j "$jobs" -p "$out/tidy" -checks="$checks" \
-        -header-filter="^$root/" -exclude-header-filter="^$build/" \
+    flags=(--exclude-header-filter="^$build/" -header-filter="^$root/" -checks="$checks" -p="$out/tidy" -quiet)
+    clang-tidy "${flags[@]}" -list-checks - > /dev/null
+    python3 "$root/scripts/ci-tidy.py" run "$out" "$shard" "$jobs" "${flags[@]}" \
         > "$tidy_log" 2>&1 || { tail -50 "$tidy_log"; exit 1; }
     logs+=(--clang-tidy "$tidy_log")
 fi
