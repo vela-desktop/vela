@@ -49,6 +49,14 @@ class MemcheckReport(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "new: sample"):
                 m.report(self.xml, {"new"}, False, allowed)
 
+    def test_suppression_location_requires_a_complete_line_number(self):
+        record = "--12-- used_suppression: 1 sample /my source:dir/valgrind.supp:"
+        counts, _, _ = m.parse_log(PARENT_USE + record + "42 suppressed: 16 bytes in 1 blocks")
+        self.assertEqual(counts, {("12", "sample"): 1})
+        for suffix in ("", "42other", "42:bad"):
+            with self.subTest(suffix=suffix), self.assertRaisesRegex(ValueError, "unrecognised suppression"):
+                m.parse_log(PARENT_USE + record + suffix)
+
     def test_definitely_lost_glib_queue_is_allowed_only_in_a_forked_child(self):
         rule = "glib-thread-default-contexts-in-tls"
         line = f"--23-- used_suppression: 1 {rule} /src/scripts/valgrind.supp:82"

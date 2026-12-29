@@ -36,10 +36,14 @@ def parse_log(log):
     counts = Counter()
     for line in log.splitlines():
         if "used_suppression:" in line:
-            match = re.search(r"--(\d+)-- used_suppression:\s+([\d,]+)\s+(\S+)\s+(.+):\d+", line)
-            if not match:
+            # A path may contain spaces and colons. Split off Valgrind's
+            # optional byte count before looking for the final line number.
+            match = re.match(r"--(\d+)-- used_suppression:\s+([\d,]+)\s+(\S+)\s+", line)
+            location = line[match.end():].partition(" suppressed: ")[0] if match else ""
+            path, _, lineno = location.rpartition(":")
+            if not match or not path or not lineno.isdecimal():
                 raise ValueError(f"unrecognised suppression record: {line}")
-            pid, number, rule, path = match.groups()
+            pid, number, rule = match.groups()
             count = int(number.replace(",", ""))
             actual[pid] += count
             if Path(path).name == "valgrind.supp":
