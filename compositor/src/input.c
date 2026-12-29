@@ -1094,6 +1094,7 @@ void vela_input_end_grabs(struct vela_input *input, bool include_drag)
         // Callers passing include_drag=true (lock, privileged focus) manage
         // focus themselves; suppress handle_drag_destroy's refocus callback.
         input->drag_refocus = false;
+        input->drop_surface = NULL;
         vela_input_cancel_drag(input);
     }
     if (!seat->drag) {
@@ -1355,14 +1356,60 @@ static void handle_drag_icon_destroy(struct wl_listener *listener, void *data)
     drag_icon_destroy(icon);
 }
 
+// A drop acts on the window under it like a click there: what the user types
+// next (Enter, to send the file) is for that window, not for the drag's source.
+// Panels and the desktop keep the keyboard where it was.
+static void handle_drag_drop(struct wl_listener *listener, void *data)
+{
+    struct vela_input *input = wl_container_of(listener, input, drag_drop);
+    struct wlr_drag_drop_event *event = data;
+    struct wlr_surface *surface = event->drag->focus;
+    while (surface) {
+        surface = wlr_surface_get_root_surface(surface);
+        // A drop on a menu is for the window that opened it.
+        struct wlr_xdg_popup *popup = wlr_xdg_popup_try_from_wlr_surface(surface);
+        if (!popup) {
+            break;
+        }
+        surface = popup->parent;
+    }
+    // The drag still holds the keyboard: handle_drag_destroy moves it.
+    input->drop_surface = surface;
+}
+
+static struct vela_view *take_drop_view(struct vela_input *input)
+{
+    const struct wlr_surface *surface = input->drop_surface;
+    input->drop_surface = NULL;
+    struct vela_view *view;
+    wl_list_for_each(view, &input->server->views, link)
+    {
+        if (surface && vela_view_surface(view) == surface) {
+            return view;
+        }
+    }
+    return NULL;
+}
+
 static void handle_drag_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, drag_destroy);
     vela_unlisten(&input->drag_destroy);
+    vela_unlisten(&input->drag_drop);
     vela_unlisten(&input->drag_point_destroy);
+    struct vela_server *server = input->server;
+    struct vela_view *target = take_drop_view(input);
+    if (target) {
+        vela_focus_view(server, target);
+        // Refused by a panel that holds the keyboard: any focus change from
+        // during the drag is still due below, also when the target already
+        // had the seat's keyboard. Success leaves no focused panel.
+        if (!server->focused_layer && server->seat->keyboard_state.focused_surface == vela_view_surface(target)) {
+            input->drag_refocus = false;
+        }
+    }
     if (input->drag_refocus) {
         input->drag_refocus = false;
-        struct vela_server *server = input->server;
         if (server->focused_layer && server->focused_layer->wlr->surface->mapped
             && vela_layer_surface_wants_keyboard(server->focused_layer)) {
             vela_focus_layer(server, server->focused_layer);
@@ -1392,6 +1439,9 @@ static void handle_start_drag(struct wl_listener *listener, void *data)
     input->drag_refocus = false;
     vela_unlisten(&input->drag_destroy);
     vela_listen(&drag->events.destroy, &input->drag_destroy, handle_drag_destroy);
+    input->drop_surface = NULL;
+    vela_unlisten(&input->drag_drop);
+    vela_listen(&drag->events.drop, &input->drag_drop, handle_drag_drop);
     if (drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH) {
         struct wlr_touch_point *point = wlr_seat_touch_get_point(input->server->seat, drag->grab_touch_id);
         if (point) {
@@ -1559,6 +1609,7 @@ struct vela_input *vela_input_create(struct vela_server *server)
     vela_listen(&seat->events.request_start_drag, &input->request_start_drag, handle_request_start_drag);
     vela_listen(&seat->events.start_drag, &input->start_drag, handle_start_drag);
     wl_list_init(&input->drag_destroy.link);
+    wl_list_init(&input->drag_drop.link);
     wl_list_init(&input->drag_point_destroy.link);
     vela_listen(&seat->events.pointer_grab_begin, &input->pointer_grab_begin, handle_pointer_grab_begin);
     vela_listen(&seat->events.keyboard_grab_begin, &input->keyboard_grab_begin, handle_keyboard_grab_begin);
@@ -1624,6 +1675,7 @@ void vela_input_destroy(struct vela_input *input)
 #endif
     drag_icon_destroy(input->drag_icon);
     vela_unlisten(&input->drag_destroy);
+    vela_unlisten(&input->drag_drop);
     vela_unlisten(&input->drag_point_destroy);
     if (input->cancel_grab_idle) {
         wl_event_source_remove(input->cancel_grab_idle);

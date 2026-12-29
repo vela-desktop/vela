@@ -69,7 +69,8 @@
 // --drag-source: a finger touching the window, or a left press, starts a
 // drag and drop offering text (wl_data_device.start_drag with that serial),
 // and logs "vela-pattern: drag-start", then "drag-target MIME" (or
-// "drag-target none"), "drag-dropped", "drag-finished" or "drag-cancelled".
+// "drag-target none"), "drag-action N" (1: copy, all an X11 target reports),
+// "drag-dropped", "drag-finished" or "drag-cancelled".
 // Implies --log-pointer; with --log-touch a finger starts it on wl_touch.
 // --drag-icon: the drag also shows a 16x16 magenta icon under the finger or
 // the pointer (wl_data_device.start_drag's icon). Implies --drag-source.
@@ -363,6 +364,7 @@ static void onSourceFinished(void *data, struct wl_data_source *source)
 }
 static void onSourceAction(void *data, struct wl_data_source *source, uint32_t action)
 {
+    fprintf(stderr, "vela-pattern: drag-action %u\n", action);
 }
 
 static const struct wl_data_source_listener sourceListener = {

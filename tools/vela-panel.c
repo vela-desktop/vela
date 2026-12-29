@@ -16,13 +16,14 @@
 //                                     at 50% instead of a dark gray (what's
 //                                     below shows unchanged, halved); the
 //                                     layer namespace, vela-panel by default
-//        vela-panel menu [--no-keyboard | --modal | --overlay] [--wait] [--sink]
+//        vela-panel menu [--no-keyboard | --modal | --overlay | --exclusive] [--wait] [--sink]
 //                        [--color RRGGBB]
 //                                     TOP/ON_DEMAND layer surface simulating
 //                                     Start, or without the keyboard a
 //                                     tooltip or a preview; --modal:
 //                                     OVERLAY/EXCLUSIVE, a password prompt;
 //                                     --overlay: OVERLAY/ON_DEMAND, a question;
+//                                     --exclusive: TOP/EXCLUSIVE, Task View;
 //                                     --wait: created now, shown once a line
 //                                     arrives on stdin; --sink: once shown,
 //                                     goes to the BOTTOM layer when a line
@@ -211,7 +212,8 @@ int main(int argc, char** argv)
     if (argc < 2 || (strcmp(argv[1], "wallpaper") && strcmp(argv[1], "taskbar") && strcmp(argv[1], "menu"))) {
         fprintf(stderr,
             "usage: vela-panel wallpaper [--color RRGGBB] | taskbar [--blur] [--clear] "
-            "[--namespace NAME] | menu [--no-keyboard | --modal | --overlay] [--wait] [--sink] [--color RRGGBB]\n");
+            "[--namespace NAME] | menu [--no-keyboard | --modal | --overlay | --exclusive] [--wait] [--sink] [--color "
+            "RRGGBB]\n");
         return 2;
     }
     wallpaper = !strcmp(argv[1], "wallpaper");
@@ -220,6 +222,7 @@ int main(int argc, char** argv)
     int keyboard = 1;
     int modal = 0;
     int overlay = 0;
+    int exclusive = 0;
     const char* name = "vela-panel";
     for (int i = 2; i < argc; ++i) {
         if (!strcmp(argv[i], "--blur")) {
@@ -232,6 +235,8 @@ int main(int argc, char** argv)
             modal = 1;
         } else if (menu && !strcmp(argv[i], "--overlay")) {
             overlay = 1;
+        } else if (menu && !strcmp(argv[i], "--exclusive")) {
+            exclusive = 1;
         } else if (menu && !strcmp(argv[i], "--wait")) {
             waiting = 1;
         } else if (menu && !strcmp(argv[i], "--sink")) {
@@ -279,9 +284,9 @@ int main(int argc, char** argv)
         zwlr_layer_surface_v1_set_size(layerSurface, 360, 280);
         zwlr_layer_surface_v1_set_exclusive_zone(layerSurface, 0);
         zwlr_layer_surface_v1_set_keyboard_interactivity(layerSurface,
-            modal          ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
-                : keyboard ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND
-                           : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+            modal || exclusive ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
+                : keyboard     ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND
+                               : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
     } else {
         zwlr_layer_surface_v1_set_anchor(layerSurface, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
                 | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);

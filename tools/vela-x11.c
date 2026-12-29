@@ -6,7 +6,8 @@
 //
 // Usage: vela-x11 [--menu X,Y] [--id-file PATH] [--backdrop-id-file PATH]
 //                 [--wine-style HEX] [--wine-backdrop] [--checker]
-//                 [--clicks PATH] [--ask-size] [WIDTH HEIGHT]
+//                 [--clicks PATH] [--ask-size] [--drop-target] [--log-keys]
+//                 [WIDTH HEIGHT]
 //        vela-x11 --fullscreen XID on|off
 //        vela-x11 --wait-fullscreen XID on|off (require a fresh _NET_WM_STATE write)
 //        vela-x11 --activate XID
@@ -43,6 +44,8 @@
 // writes a line "X Y ROOT_X ROOT_Y" to PATH for every button press and
 // release: where in the window and in the root the pointer was. --ask-size
 // asks the window manager for the size before mapping, as Wine does.
+// --drop-target accepts anything dropped on the window (XDND, action copy) and
+// writes "vela-x11: drop"; with --log-keys, the keys it gets too.
 
 #include <fcntl.h>
 #include <poll.h>
@@ -183,6 +186,49 @@ static void wine_backdrop_managed(xcb_connection_t* connection, xcb_screen_t* sc
     xcb_flush(connection);
 }
 
+struct xdnd {
+    xcb_atom_t position, status, drop, finished, copy;
+};
+
+// Accepts XDND drops on the window. Set before the pointer reaches it.
+static struct xdnd xdnd_accept(xcb_connection_t *connection, xcb_window_t window)
+{
+    const uint32_t version = 5;
+    xcb_change_property(
+        connection, XCB_PROP_MODE_REPLACE, window, atom(connection, "XdndAware"), XCB_ATOM_ATOM, 32, 1, &version);
+    xcb_flush(connection);
+    return (struct xdnd) {
+        .position = atom(connection, "XdndPosition"),
+        .status = atom(connection, "XdndStatus"),
+        .drop = atom(connection, "XdndDrop"),
+        .finished = atom(connection, "XdndFinished"),
+        .copy = atom(connection, "XdndActionCopy"),
+    };
+}
+
+static void xdnd_message(
+    xcb_connection_t *connection, const struct xdnd *xdnd, const xcb_client_message_event_t *message)
+{
+    xcb_client_message_event_t reply = { 0 };
+    reply.response_type = XCB_CLIENT_MESSAGE;
+    reply.format = 32;
+    reply.window = message->data.data32[0]; // the source
+    reply.data.data32[0] = message->window;
+    reply.data.data32[1] = 1; // accepted
+    if (message->type == xdnd->position) {
+        reply.type = xdnd->status;
+        reply.data.data32[4] = xdnd->copy;
+    } else if (message->type == xdnd->drop) {
+        fprintf(stderr, "vela-x11: drop\n");
+        reply.type = xdnd->finished;
+        reply.data.data32[2] = xdnd->copy;
+    } else {
+        return;
+    }
+    xcb_send_event(connection, 0, reply.window, XCB_EVENT_MASK_NO_EVENT, (const char *)&reply);
+    xcb_flush(connection);
+}
+
 int main(int argc, char** argv)
 {
     int width = 300;
@@ -203,6 +249,7 @@ int main(int argc, char** argv)
     int titleLen = 0;
     int transientChildren = 0;
     const char* clicksFile = NULL;
+    int dropTarget = 0;
     int control =
         (argc == 4
             && (!strcmp(argv[1], "--fullscreen") || !strcmp(argv[1], "--wait-fullscreen")
@@ -241,6 +288,11 @@ int main(int argc, char** argv)
             }
             if (!strcmp(argv[arg], "--override-redirect-only")) {
                 overrideRedirectOnly = 1;
+                ++arg;
+                continue;
+            }
+            if (!strcmp(argv[arg], "--drop-target")) {
+                dropTarget = 1;
                 ++arg;
                 continue;
             }
@@ -604,6 +656,11 @@ int main(int argc, char** argv)
     }
     xcb_flush(connection);
 
+    struct xdnd xdnd = { 0 };
+    if (dropTarget) {
+        xdnd = xdnd_accept(connection, window);
+    }
+
     // One graphics context per color, made on first use.
     xcb_gcontext_t orange = XCB_NONE;
     xcb_gcontext_t green = XCB_NONE;
@@ -650,6 +707,9 @@ int main(int argc, char** argv)
             if (message->type == protocols && message->data.data32[0] == deleteWindow) {
                 free(event);
                 break;
+            }
+            if (dropTarget) {
+                xdnd_message(connection, &xdnd, message);
             }
         }
         free(event);

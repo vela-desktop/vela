@@ -136,6 +136,10 @@ struct vela_input {
     struct wl_listener drag_destroy;
     struct wl_listener drag_point_destroy;
     bool drag_refocus;
+    struct wl_listener drag_drop;
+    // The window that took the drop gets the keyboard once the drag is over.
+    // Only compared, as the window can close first.
+    const struct wlr_surface *drop_surface;
     struct wl_event_source *cancel_grab_idle;
 
     struct wlr_pointer_gestures_v1 *gestures;

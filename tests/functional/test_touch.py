@@ -945,6 +945,7 @@ class Touch(TouchSession):
         self.vela.touch("screen", "up", 0)
         self.wait_log(target_log, lambda t: "vela-pattern: drop 150.0 120.0" in lines(t), "the drop where the finger lifted")
         self.wait_log(source_log, lambda t: "vela-pattern: drag-finished" in lines(t), "the source told the drop is done")
+        self.vela.wait_for(lambda s: s["focused"] == self.drag_target, what="the keyboard with the drop's window")
         return source_log, target_log
 
     def test_drag_and_drop_from_a_touch_app(self):
