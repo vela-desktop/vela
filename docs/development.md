@@ -693,6 +693,7 @@ compositor/src/     compositor core, in C (see c-core.md)
   lock_keys.c       Caps Lock and Num Lock shared by every keyboard
   shell.c           the supervised Qt shell and messages to it
   lock.c            session lock and idle handling
+  buswatch.c        an sd-bus connection driven by the event loop
   lock_state.c      the lock state shared with the supervisor across crashes
   security_policy.c, client_policy.c  which clients may use privileged protocols
                     (docs/security-model.md)
@@ -816,6 +817,22 @@ Vela deliberately uses wlroots for low-level Wayland, DRM/KMS, libinput and back
 The compositor owns its scene graph, Vulkan renderer, frame clock, damage handling, direct-scanout policy, window-management policy and compositor-side decoration path. The shell is a separate Qt Quick process, so a shell crash does not take client windows down with it.
 
 The renderer design is documented in detail in [renderer.md](renderer.md).
+
+### Talking to the compositor and to services
+
+Use these instead of another socket or watcher by hand. Each header says how
+to call it.
+
+| For | Use |
+|---|---|
+| a lasting connection to the compositor's [command socket](security-model.md#command-socket), or to another one that talks in lines | [`CompositorConnection`](../shell/src/compositorconnection.h): it connects again every second and limits what either side can pile up |
+| one command to the compositor and its reply | [`compositor::ask()`](../shell/src/compositorsocket.h) |
+| a D-Bus call or an object's properties, in Qt | [`vela::dbus::call()`, `get()` and `getAll()`](../common/dbuscall.h): they never block and always answer |
+| an sd-bus connection inside the compositor | [`vela_bus_watch`](../compositor/src/buswatch.h): a few messages per turn of the event loop, no polling |
+| work the computer shouldn't suspend by itself during | [`KeepAwake`](../common/src/keepawake.h) in Qt, `systemd-inhibit --what=idle` in scripts |
+
+They carry bytes and timing, not meaning: what a lost connection or a refused
+property implies stays with each caller, and so do timeouts on a reply.
 
 ## Controls
 

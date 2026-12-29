@@ -31,7 +31,8 @@ add_library(vela-system-status STATIC src/systemstatus.cpp src/systemstatus.h)
 target_include_directories(vela-system-status PUBLIC ${PROJECT_SOURCE_DIR}/common/src)
 target_compile_options(vela-system-status PRIVATE -Wall -Wextra)
 target_link_libraries(vela-system-status PUBLIC vela-bluetooth-client vela-battery)
-vela_add_model(vela-brightness-model brightness Qt6::Network)
+vela_add_model(vela-compositor-connection compositorconnection Qt6::Network)
+vela_add_model(vela-brightness-model brightness vela-compositor-connection)
 vela_add_model(vela-thumbnails filethumbnails Qt6::Quick)
 
 add_library(vela-battery STATIC
@@ -52,13 +53,14 @@ vela_add_model(vela-transfer-monitor transfermonitor Qt6::DBus)
 vela_add_model(vela-launcher-entry launcherentry Qt6::DBus)
 vela_add_model(vela-taskbar-model taskbarmodel vela-launcher-entry vela-apps vela-shell-config vela-toplevels Qt6::Network)
 vela_add_model(vela-tray tray Qt6::DBus Qt6::Quick)
-vela_add_model(vela-sleep-guard sleepguard Qt6::DBus Qt6::Network)
+vela_add_model(vela-media-keys mediakeys Qt6::DBus)
+vela_add_model(vela-sleep-guard sleepguard Qt6::DBus vela-compositor-connection)
 vela_add_model(vela-power-policy powerpolicy Qt6::Core)
 vela_add_model(vela-battery-notices batterynotices vela-notifications vela-battery)
 vela_add_model(vela-search-results searchresults vela-apps vela-calculator vela-settings-catalog)
 vela_add_model(vela-desktop-model desktopmodel vela-apps vela-system-actions vela-removal Qt6::Gui Qt6::Network)
 vela_add_model(vela-crash-notices crashnotices vela-notifications)
-vela_add_model(vela-screen-sharing screensharing Qt6::Gui Qt6::Network)
+vela_add_model(vela-screen-sharing screensharing Qt6::Gui vela-compositor-connection)
 vela_add_model(vela-accessibility accessibility Qt6::DBus Qt6::Gui Qt6::Network)
 vela_add_model(vela-sound-keys soundkeys vela-audio)
 vela_add_model(vela-bluetooth-prompts bluetoothprompts vela-notifications vela-bluetooth-client)
@@ -69,7 +71,7 @@ target_sources(vela-notifications PRIVATE src/notificationstack.cpp src/notifica
 
 set(vela_shell_models
     vela-shell-controller vela-transfer-monitor vela-launcher-entry vela-taskbar-model
-    vela-tray vela-sleep-guard vela-battery-notices vela-search-results
+    vela-tray vela-media-keys vela-sleep-guard vela-battery-notices vela-search-results
     vela-desktop-model vela-crash-notices vela-screen-sharing vela-accessibility
     vela-sound-keys vela-bluetooth-prompts vela-update-notices)
 
@@ -94,8 +96,6 @@ qt_add_executable(vela-shell
     src/jumplists.h
     src/links.h
     src/listdiff.h
-    src/mediakeys.cpp
-    src/mediakeys.h
     src/asyncprocess.h
     src/velatool.h
     src/wallpaperprovider.h
@@ -263,7 +263,7 @@ if(VELA_BUILD_TOOLS)
     target_include_directories(vela-shell-controller-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/src)
     target_compile_options(vela-shell-controller-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-shell-controller-test PRIVATE vela-shell-controller Qt6::Test)
-    vela_add_qt_test(NAME shell-controller COMMAND vela-shell-controller-test TIMEOUT 15)
+    vela_add_qt_test(NAME shell-controller COMMAND vela-shell-controller-test PRIVATE_DBUS TIMEOUT 15)
     qt_add_executable(vela-transfer-monitor-test
         tests/transfers.cpp)
     target_include_directories(vela-transfer-monitor-test PRIVATE src)
@@ -287,6 +287,13 @@ if(VELA_BUILD_TOOLS)
         target_link_libraries(vela-tray-test PRIVATE vela-tray Qt6::Test)
         vela_add_qt_test(NAME shell-tray COMMAND vela-tray-test REQUIRE_PRIVATE_DBUS ISOLATE_XDG TIMEOUT 30)
 
+        # The media keys and fake players.
+        qt_add_executable(vela-media-keys-test tests/mediakeys_test.cpp)
+        target_include_directories(vela-media-keys-test PRIVATE src)
+        target_compile_options(vela-media-keys-test PRIVATE -Wall -Wextra)
+        target_link_libraries(vela-media-keys-test PRIVATE vela-media-keys Qt6::Test)
+        vela_add_qt_test(NAME shell-media-keys COMMAND vela-media-keys-test REQUIRE_PRIVATE_DBUS TIMEOUT 30)
+
         # Lock before sleep (docs/start-menu.md §7.1), a fake logind on the
         # private bus and a fake compositor socket.
         qt_add_executable(vela-sleepguard-test tests/sleepguard_test.cpp
@@ -309,7 +316,7 @@ if(VELA_BUILD_TOOLS)
     qt_add_executable(vela-power-policy-test tests/powerpolicy_test.cpp
         ../settings/src/powerpanel.cpp ../settings/src/powerpanel.h)
     target_include_directories(vela-power-policy-test PRIVATE src ../settings/src)
-    target_link_libraries(vela-power-policy-test PRIVATE vela-power-policy Qt6::Network Qt6::Test)
+    target_link_libraries(vela-power-policy-test PRIVATE vela-power-policy vela-compositor-connection Qt6::Test)
     vela_add_qt_test(NAME shell-power-policy COMMAND vela-power-policy-test ISOLATE_XDG)
 
     # Battery notifications (docs/battery-notifications.md §9): the policy
@@ -642,6 +649,13 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-notification-image-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-notification-image-test PRIVATE vela-notifications Qt6::Test)
     vela_add_qt_test(NAME shell-notification-image COMMAND vela-notification-image-test PRIVATE_DBUS)
+
+    # The lasting connection to the compositor that the models below share.
+    qt_add_executable(vela-compositor-connection-test tests/compositorconnection_test.cpp)
+    target_include_directories(vela-compositor-connection-test PRIVATE src)
+    target_compile_options(vela-compositor-connection-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-compositor-connection-test PRIVATE vela-compositor-connection Qt6::Test)
+    vela_add_qt_test(NAME shell-compositor-connection COMMAND vela-compositor-connection-test TIMEOUT 60)
 
     # Who shares the screen, named, against a fake compositor (docs/screen-sharing.md §5).
     qt_add_executable(vela-screen-sharing-test tests/screensharing.cpp)

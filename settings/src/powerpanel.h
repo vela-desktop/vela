@@ -3,8 +3,9 @@
 
 #pragma once
 
+#include "compositorconnection.h"
+
 #include <QList>
-#include <QLocalSocket>
 #include <QObject>
 #include <QPair>
 #include <QTimer>
@@ -24,7 +25,6 @@ class PowerPanel final : public QObject {
     Q_PROPERTY(bool lost READ lost NOTIFY changed)
 public:
     explicit PowerPanel(QObject* parent = nullptr);
-    ~PowerPanel() override { m_socket.disconnect(this); }
     QVariantMap state() const { return m_view; }
     bool pending() const { return m_pending; }
     bool error() const { return m_error; }
@@ -36,12 +36,12 @@ signals:
     void changed();
 
 private:
-    void receive();
-    void disconnected();
-    void send();
+    void receive(const QByteArray& line);
+    void away();
+    bool send();
     void show();
-    QLocalSocket m_socket;
-    QTimer m_retry, m_timeout;
+    CompositorConnection m_shell;
+    QTimer m_timeout;
     QVariantMap m_state, m_view;
     QList<QPair<QString, int>> m_edits; // the first is on its way when pending
     qint64 m_id = 0;

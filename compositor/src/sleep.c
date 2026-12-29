@@ -14,8 +14,6 @@
 #include "util.h"
 
 #include <fcntl.h>
-#include <limits.h>
-#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -24,6 +22,7 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/util/log.h>
 #ifdef VELA_HAVE_LOGIND
+#include "buswatch.h"
 #include <systemd/sd-bus.h>
 #endif
 
@@ -37,7 +36,8 @@ struct vela_sleep {
     sd_bus_slot *manager, *session, *suspend, *delay, *owner_request;
     char *owner, *session_path;
     sd_bus_message *seats;
-    struct wl_event_source *io, *dispatch, *retry, *limit, *reconcile;
+    struct vela_bus_watch watch;
+    struct wl_event_source *retry, *limit, *reconcile;
     int delay_fd, delay_ms;
     unsigned retries, probes;
     bool subscribed, observed, known, own_seat, seat_active, other_seat;
@@ -52,7 +52,7 @@ struct vela_sleep_status vela_sleep_status(struct vela_server *server)
     struct vela_sleep *sleep = server->sleep;
     struct vela_sleep_status state = sleep ? sleep->state : (struct vela_sleep_status) { 0 };
 #ifdef VELA_HAVE_LOGIND
-    if (sleep && sleep->dispatch) {
+    if (sleep && sleep->retry) {
         state.guard = sleep->subscribed && sleep->known && sleep->delay_fd >= 0;
         state.eligible = server->session->active && sleep->seat_active && !sleep->other_seat;
     }
@@ -172,7 +172,6 @@ static void restart_screen_timer(struct vela_server *server)
 #define PROPERTIES "org.freedesktop.DBus.Properties"
 #define DBUS "org.freedesktop.DBus"
 
-static int dispatch(void *data);
 static int retry(void *data);
 static void refresh(struct vela_sleep *sleep);
 static void reconnect(struct vela_sleep *sleep);
@@ -255,9 +254,7 @@ static int reconcile(void *data)
         }
         sleep->queued = false;
         refresh(sleep);
-        if (sleep->bus) {
-            wl_event_source_timer_update(sleep->dispatch, 1);
-        }
+        vela_bus_watch_wake(&sleep->watch);
     }
     return 0;
 }
@@ -697,58 +694,28 @@ static int retry(void *data)
         refresh_session(sleep);
         publish(sleep->server);
     }
-    if (sleep->bus) {
-        wl_event_source_timer_update(sleep->dispatch, 1);
-    }
+    vela_bus_watch_wake(&sleep->watch);
     return 0;
 }
 
 static void disconnect_bus(struct vela_sleep *sleep)
 {
-    if (sleep->io) {
-        wl_event_source_remove(sleep->io);
-        sleep->io = NULL;
-    }
+    vela_bus_watch_stop(&sleep->watch);
     sleep->subscribed = false;
     forget_owner(sleep);
     sleep->bus = sd_bus_close_unref(sleep->bus);
 }
 
-static int ready(int fd, uint32_t mask, void *data)
-{
-    return dispatch(data);
-}
-
-// At most sixteen messages per turn, with a timer only for outstanding
-// bus work. No polling of idle sessions.
 static int dispatch(void *data)
 {
     struct vela_sleep *sleep = data;
-    if (!sleep->bus) {
-        return 0;
+    int more = vela_bus_process(sleep->bus);
+    if (more < 0 || vela_bus_watch_update(&sleep->watch, sleep->bus, more) < 0) {
+        interruption(sleep);
+        disconnect_bus(sleep);
+        sleep->retries = 0;
+        schedule_retry(sleep);
     }
-    int r = 0;
-    for (int i = 0; i < 16; ++i) {
-        r = sd_bus_process(sleep->bus, NULL);
-        if (r <= 0) {
-            break;
-        }
-    }
-    uint64_t timeout;
-    int events = sd_bus_get_events(sleep->bus);
-    uint32_t mask = (events & POLLIN ? WL_EVENT_READABLE : 0) | (events & POLLOUT ? WL_EVENT_WRITABLE : 0);
-    if (r >= 0 && events >= 0 && sd_bus_get_timeout(sleep->bus, &timeout) >= 0
-        && wl_event_source_fd_update(sleep->io, mask) >= 0) {
-        uint64_t now = vela_now_ns() / 1000;
-        uint64_t ms = r > 0 || timeout <= now ? 1 : timeout == UINT64_MAX ? 0 : (timeout - now) / 1000 + 1;
-        if (wl_event_source_timer_update(sleep->dispatch, ms > INT_MAX ? INT_MAX : (int)ms) >= 0) {
-            return 0;
-        }
-    }
-    interruption(sleep);
-    disconnect_bus(sleep);
-    sleep->retries = 0;
-    schedule_retry(sleep);
     return 0;
 }
 
@@ -762,14 +729,9 @@ static void reconnect(struct vela_sleep *sleep)
             >= 0
         && sd_bus_add_match_async(
                sleep->bus, NULL, "type='signal',path_namespace='" ROOT "'", login_signal, subscribed, sleep)
-            >= 0) {
-        int fd = sd_bus_get_fd(sleep->bus);
-        if (fd >= 0) {
-            sleep->io = wl_event_loop_add_fd(sleep->server->loop, fd, WL_EVENT_READABLE, ready, sleep);
-        }
-        if (sleep->io && wl_event_source_timer_update(sleep->dispatch, 1) == 0) {
-            return;
-        }
+            >= 0
+        && vela_bus_watch_update(&sleep->watch, sleep->bus, true) >= 0) {
+        return;
     }
     disconnect_bus(sleep);
     schedule_retry(sleep);
@@ -807,7 +769,7 @@ static void active_changed(struct wl_listener *listener, void *data)
         reconnect(sleep);
     } else {
         if (sleep->owner) refresh(sleep);
-        wl_event_source_timer_update(sleep->dispatch, 1);
+        vela_bus_watch_wake(&sleep->watch);
     }
 #endif
     vela_sleep_layout_changed(sleep->server);
@@ -852,7 +814,8 @@ bool vela_sleep_suspend(struct vela_server *server)
     }
     begin(sleep);
     sleep->queued = true;
-    if (wl_event_source_timer_update(sleep->dispatch, 1) < 0 || wl_event_source_timer_update(sleep->reconcile, 4000) < 0
+    if (vela_bus_watch_update(&sleep->watch, sleep->bus, true) < 0
+        || wl_event_source_timer_update(sleep->reconcile, 4000) < 0
         || sd_bus_call_method_async(
                sleep->bus, &sleep->suspend, sleep->owner, ROOT, MANAGER, "Suspend", suspend_reply, sleep, "b", 0)
             < 0) {
@@ -891,7 +854,7 @@ void vela_sleep_restart(struct vela_server *server)
 {
 #ifdef VELA_HAVE_LOGIND
     struct vela_sleep *sleep = server->sleep;
-    if (sleep->dispatch) {
+    if (sleep->retry) {
         // The old compositor may have died before or during preparation.
         // Even a live owner isn't evidence of an idle system. Keep a
         // non-authenticating recovery screen until we have that evidence.
@@ -913,7 +876,7 @@ struct vela_sleep *vela_sleep_create(struct vela_server *server)
 #ifdef VELA_HAVE_LOGIND
         sleep->delay_fd = -1;
         sleep->delay_ms = 1;
-        sleep->dispatch = VELA_MUST(wl_event_loop_add_timer(server->loop, dispatch, sleep));
+        sleep->watch = (struct vela_bus_watch) { .loop = server->loop, .dispatch = dispatch, .data = sleep };
         sleep->retry = VELA_MUST(wl_event_loop_add_timer(server->loop, retry, sleep));
         sleep->reconcile = VELA_MUST(wl_event_loop_add_timer(server->loop, reconcile, sleep));
         sleep->limit = VELA_MUST(wl_event_loop_add_timer(server->loop, deadline, sleep));
@@ -930,10 +893,9 @@ void vela_sleep_destroy(struct vela_sleep *sleep)
     }
     vela_unlisten(&sleep->active);
 #ifdef VELA_HAVE_LOGIND
-    if (sleep->dispatch) {
+    if (sleep->retry) {
         disconnect_bus(sleep);
         free(sleep->session_path);
-        wl_event_source_remove(sleep->dispatch);
         wl_event_source_remove(sleep->retry);
         wl_event_source_remove(sleep->limit);
         wl_event_source_remove(sleep->reconcile);

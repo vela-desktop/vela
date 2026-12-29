@@ -1,15 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "dbuscall.h"
 #include "updates/updates.h"
 
 #include <QDBusArgument>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
 #include <QDBusServiceWatcher>
 #include <QHash>
 
+#include <optional>
 #include <tuple>
 #include <utility>
 
@@ -23,11 +24,6 @@ const QString errorPrefix = QStringLiteral("org.vela.Updates.Error.");
 
 // The daemon answers at once: checks and installs go on after the reply.
 constexpr int callTimeout = 10000;
-
-QVariantMap mapOf(const QVariant& value)
-{
-    return value.canConvert<QDBusArgument>() ? qdbus_cast<QVariantMap>(value) : value.toMap();
-}
 
 // (ss)
 std::pair<QString, QString> pairOf(const QVariant& value)
@@ -233,13 +229,11 @@ void Updates::call(const QString& name, const QVariantList& arguments, bool show
     QDBusMessage message = QDBusMessage::createMethodCall(service, objectPath, service, name);
     message.setArguments(arguments);
     const quint64 generation = m_ownerGeneration;
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message, callTimeout), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, done, name, shown, generation] {
-        watcher->deleteLater();
+    const auto answered = [this, done, name, shown, generation](const QDBusPendingCall& call) {
         if (generation != m_ownerGeneration) {
             return;
         }
-        const QDBusMessage reply = watcher->reply();
+        const QDBusMessage reply = call.reply();
         if (reply.type() == QDBusMessage::ErrorMessage && !shown) {
             qWarning("vela-update-daemon: %s: %s: %s", qPrintable(name), qPrintable(reply.errorName()),
                 qPrintable(reply.errorMessage()));
@@ -249,7 +243,8 @@ void Updates::call(const QString& name, const QVariantList& arguments, bool show
         if (done) {
             done(reply);
         }
-    });
+    };
+    vela::dbus::call(m_bus, message, this, answered, callTimeout);
 }
 
 void Updates::refused(const QDBusMessage& reply, const QString& method)
@@ -314,20 +309,12 @@ void Updates::appeared()
 {
     const quint64 generation = ++m_ownerGeneration;
     m_running = true;
-    QDBusMessage getAll = QDBusMessage::createMethodCall(service, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"),
-        QStringLiteral("GetAll"));
-    getAll << service;
-    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(getAll, callTimeout), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, generation] {
-        watcher->deleteLater();
-        if (generation != m_ownerGeneration) {
-            return;
+    const auto update = [this, generation](const std::optional<QVariantMap>& properties) {
+        if (generation == m_ownerGeneration && properties) {
+            setProperties(*properties);
         }
-        const QDBusMessage reply = watcher->reply();
-        if (reply.type() == QDBusMessage::ReplyMessage) {
-            setProperties(mapOf(reply.arguments().value(0)));
-        }
-    });
+    };
+    vela::dbus::getAll(m_bus, service, objectPath, service, this, update, callTimeout);
     emit changed();
 }
 

@@ -343,7 +343,7 @@ For 0.3 this supersedes the [shell-owned delay](start-menu.md#71-power)
 on physical sessions. Keep interactive authorization and errors in Start.
 Move the single Vela sleep `delay` and `PrepareForSleep` subscription
 to the compositor. Use bounded asynchronous sd-bus dispatch on the
-Wayland loop as in [Bluetooth](../compositor/src/bluetooth.c). Subscribe
+Wayland loop through [`vela_bus_watch`](../compositor/src/buswatch.h). Subscribe
 before reading `PreparingForSleep`. Acquire the delay in advance, track
 its owner and deadline and reacquire it after each transition. A shell
 restart cannot interrupt this path. Without a working guard, disable

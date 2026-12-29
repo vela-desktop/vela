@@ -342,6 +342,12 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-keepawake-test PRIVATE Qt6::DBus Qt6::Gui Qt6::Test)
     vela_add_qt_test(NAME keepawake COMMAND vela-keepawake-test REQUIRE_PRIVATE_DBUS TIMEOUT 60)
 
+    qt_add_executable(vela-dbuscall-test tests/dbuscall_test.cpp dbuscall.h)
+    target_include_directories(vela-dbuscall-test PRIVATE .)
+    target_compile_options(vela-dbuscall-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-dbuscall-test PRIVATE Qt6::DBus Qt6::Test)
+    vela_add_qt_test(NAME dbuscall COMMAND vela-dbuscall-test REQUIRE_PRIVATE_DBUS TIMEOUT 60)
+
     # KDE's configuration files without KDE; the D-Bus messages on a bus of
     # its own.
     qt_add_executable(vela-kdeconfig-test tests/kdeconfig_test.cpp)
