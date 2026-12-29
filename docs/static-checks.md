@@ -22,12 +22,55 @@ Every executable `scripts/ci/static/<lane>.sh` is a lane. It runs from the repos
 | `docs` | [`check-docs.py`](../scripts/check-docs.py): local links, anchors and build dependency lists |
 | `qml-controls` | [`qml-controls.sh`](../scripts/ci/static/qml-controls.sh): no generic `QtQuick.Controls` import, and `QtQuick.Dialogs` only in Settings. Either can load the desktop's style, which replaces the text renderer ([renderer](renderer.md)). No `ToolTip`, `Popup` or `Menu` besides Settings' `Flyout`: `HoverTip` is the apps' tooltip. It matches these types' names, in comments and strings too, not one drawn with other items or a window such as the taskbar's ([visual coherence](visual-coherence.md#614-what-shows-in-front-and-where-it-fits)) |
 | `qml-scroll` | [`check-qml-scroll.py`](../scripts/check-qml-scroll.py): every scrolling view has a `WheelScroll` ([visual coherence](visual-coherence.md#613-one-distance-a-notch)) |
-| `qt-private` | Private Qt GUI headers, native interfaces and CMake links outside the RHI glyph test. See [Qt import checks](qt-private-api.md) for the linked binaries. |
-| `ruff` | Ruff with the rules and version of [`ruff.toml`](../ruff.toml) |
+| `qt-private` | [Qt source checks](../scripts/check-qt-private.py) cover private headers, native interfaces, CMake modules, Qt class names and private QML/JavaScript imports. See [Qt import checks](qt-private-api.md) for the linked binaries. |
+| `ruff` | The image's pinned Ruff with the rules in [`ruff.toml`](../ruff.toml) |
 | `shellcheck` | The syntax of every tracked shell script, then ShellCheck at warning level |
+| `suppressions` | [Analyzer exceptions](#analyzer-exceptions), instrumentation guards and Memcheck rules against their reviewed scope |
 | `whitespace` | `git diff --check` on the lines changed since the base |
 
 To add a check, add an executable script to `scripts/ci/static` and, if it needs a tool, the tool to the image. Do not add a static check as a step of a workflow: it would run in CI only.
+
+The `qt-private` lane also checks dependencies that leave no ELF import.
+Use `qobject_cast` for public Qt classes. The lane rejects `inherits("Q…")`
+checks against Qt class names and looks for the removed private names even
+in constants and `className()` comparisons. It checks Qt module names for
+`.impl`, `.quickimpl`, `.Private` and `.private` in QML, JavaScript and CMake. Only the
+[RHI glyph test](../common/tests/text_rendering.cmake) may request and link
+`GuiPrivate` and include `rhi/qrhi.h`. These are source patterns, so they
+can also match strings and comments and miss names assembled at runtime.
+
+## Analyzer exceptions
+
+On main (0.3.0), run `python3 scripts/check-suppressions.py --list` to generate
+the inventory with current locations, exact matches and review evidence.
+The [scanner](../scripts/check-suppressions.py) reads tracked sources, CMake
+files, scripts, workflow options and Valgrind stacks. It checks scripts
+with a shebang regardless of the filename extension and decodes static
+Python string and byte literals before checking flags. It separates lint
+exceptions such as `NOSONAR` from coverage gaps and memory diagnostics.
+Ordinary warning flags and `Q_UNUSED` do not suppress analyzer findings.
+
+Prefer a correction to the code or fixture. If a suppression is necessary,
+explain it at the site, limit it to the smallest applicable scope and add
+the key printed by the lane to the [register](../scripts/suppressions.json).
+Include the classification, scope, reason, tracking issue, review date and
+a tracked test or other reproducible evidence. Group sites only when the
+same explanation and evidence apply. Obtain reviewer approval for the scope
+and evidence before merging. The check verifies the metadata. The reviewer
+must establish that the explanation still holds.
+
+Each key includes the path, check and a digest of the matched text. A
+file-wide Cppcheck or Clazy directive or a ShellCheck directive before the
+first command covers the entire file. For local ShellCheck directives,
+Bash parses the complete command, including functions, groups and
+subshells, without executing it. If the end is unclear,
+the key covers the rest of the file. Other keys track the target line or
+block independently of its line number. A duplicate, a changed match or
+an obsolete entry fails the lane. The scanner otherwise uses lexical
+checks. Extend its [tests](../scripts/tests/test_check_suppressions.py)
+when introducing another directive syntax or a tool that constructs flags
+dynamically. See [CI lanes](ci-lanes.md#stage-3-memcheck-per-lane) for
+runtime evidence and the separate Memcheck test allowlist.
 
 ## How a run works
 
@@ -42,8 +85,13 @@ To add a check, add an executable script to `scripts/ci/static` and, if it needs
 [`.github/images/static`](../.github/images/static/Dockerfile) is `python:3.13-slim-trixie`, pinned by digest, with git from Debian and Python wheels from PyPI at the versions and hashes of `requirements.txt`:
 
 - `clang-format==18.1.3`, the clang-format-18 of Ubuntu 24.04 that CI used before;
-- `ruff==0.17.5`, which must match `required-version` in `ruff.toml`;
+- `ruff==0.17.5`, the minimum version accepted by `ruff.toml`.
 - `shellcheck-py==0.11.0.1`, ShellCheck 0.11.0. On Linux arm64 the Dockerfile downloads the upstream release instead and verifies its SHA-256 before extraction. Update both pins together.
+
+On main (0.3.0), `ruff.toml` also accepts later 0.17 patch releases so that
+review tools such as CodeRabbit can load the same rules when they update
+Ruff. The previous exact requirement stopped Ruff 0.17.6 before it checked
+any files. Both local and hosted static lanes still use the same pinned image.
 
 The image tag is a hash of the files in that directory, committed or not, so editing them builds a new image on the next run. Each CI run builds the image itself; nothing is published. To change a tool, edit `requirements.in` and regenerate `requirements.txt` with the command in its header.
 

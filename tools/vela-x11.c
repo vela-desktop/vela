@@ -6,6 +6,7 @@
 //
 // Usage: vela-x11 [--menu X,Y] [--id-file PATH] [--backdrop-id-file PATH]
 //                 [--wine-style HEX] [--wine-backdrop] [--checker]
+//                 [--wm-class NAME] [--window-icon]
 //                 [--clicks PATH] [--ask-size] [WIDTH HEIGHT]
 //        vela-x11 --fullscreen XID on|off
 //        vela-x11 --wait-fullscreen XID on|off (require a fresh _NET_WM_STATE write)
@@ -43,6 +44,7 @@
 // writes a line "X Y ROOT_X ROOT_Y" to PATH for every button press and
 // release: where in the window and in the root the pointer was. --ask-size
 // asks the window manager for the size before mapping, as Wine does.
+// --window-icon: magenta before mapping, cyan on left click, cleared on right click.
 
 #include <fcntl.h>
 #include <poll.h>
@@ -61,6 +63,22 @@ static xcb_atom_t atom(xcb_connection_t* connection, const char* name)
     xcb_atom_t result = reply ? reply->atom : XCB_ATOM_NONE;
     free(reply);
     return result;
+}
+
+static void set_window_icon(xcb_connection_t *connection, xcb_window_t window, uint32_t color)
+{
+    xcb_atom_t property = atom(connection, "_NET_WM_ICON");
+    if (!color) {
+        xcb_delete_property(connection, window, property);
+        return;
+    }
+    enum { SIDE = 32 };
+    uint32_t data[2 + SIDE * SIDE] = { SIDE, SIDE };
+    for (int i = 0; i < SIDE * SIDE; ++i) {
+        data[2 + i] = color;
+    }
+    xcb_change_property(
+        connection, XCB_PROP_MODE_REPLACE, window, property, XCB_ATOM_CARDINAL, 32, 2 + SIDE * SIDE, data);
 }
 
 static xcb_window_t create(xcb_connection_t* connection, xcb_screen_t* screen, int x, int y, int width, int height,
@@ -200,6 +218,8 @@ int main(int argc, char** argv)
     int askSize = 0;
     int overrideRedirectOnly = 0;
     int logKeys = 0;
+    int windowIcon = 0;
+    const char *className = "vela.x11";
     int titleLen = 0;
     int transientChildren = 0;
     const char* clicksFile = NULL;
@@ -244,6 +264,11 @@ int main(int argc, char** argv)
                 ++arg;
                 continue;
             }
+            if (!strcmp(argv[arg], "--window-icon")) {
+                windowIcon = 1;
+                ++arg;
+                continue;
+            }
             if (!strcmp(argv[arg], "--log-keys")) {
                 logKeys = 1;
                 ++arg;
@@ -257,6 +282,8 @@ int main(int argc, char** argv)
                 menu = 1;
             } else if (!strcmp(argv[arg], "--title-len")) {
                 titleLen = atoi(argv[arg + 1]);
+            } else if (!strcmp(argv[arg], "--wm-class")) {
+                className = argv[arg + 1];
             } else if (!strcmp(argv[arg], "--transient-children")) {
                 transientChildren = atoi(argv[arg + 1]);
             } else if (!strcmp(argv[arg], "--id-file")) {
@@ -528,20 +555,8 @@ int main(int argc, char** argv)
         xcb_disconnect(connection);
         return 1;
     }
-    FILE* clicks = NULL;
-    if (clicksFile) {
-        int fd = open(clicksFile, O_WRONLY | O_CREAT | O_EXCL, 0600);
-        clicks = fd >= 0 ? fdopen(fd, "w") : NULL;
-        if (!clicks) {
-            perror("vela-x11: create clicks file");
-            if (fd >= 0) {
-                // Only the file made here: O_EXCL never opens another.
-                close(fd);
-                unlink(clicksFile);
-            }
-            xcb_disconnect(connection);
-            return 1;
-        }
+    if (windowIcon) {
+        set_window_icon(connection, window, 0xffff00ffu);
     }
     if (hasWineStyle) {
         xcb_change_property(connection, XCB_PROP_MODE_REPLACE, window,
@@ -553,7 +568,15 @@ int main(int argc, char** argv)
             atom(connection, "_NET_WM_STATE"), XCB_ATOM_ATOM, 32, 1, &fullscreen);
     }
     const char title[] = "vela-x11";
-    const char wmClass[] = "vela-x11\0vela.x11"; // instance and class
+    // WM_CLASS contains two NUL-terminated strings, instance and class.
+    char wmClass[256];
+    int length = snprintf(wmClass, sizeof(wmClass), "vela-x11%c%s", 0, className);
+    if (length < 0 || (size_t)length >= sizeof(wmClass)) {
+        fprintf(stderr, "vela-x11: WM_CLASS too long\n");
+        xcb_disconnect(connection);
+        return 1;
+    }
+    const uint32_t classSize = (uint32_t)length + 1;
     if (titleLen > 0) {
         char *bigTitle = malloc((size_t)titleLen);
         if (!bigTitle) {
@@ -570,8 +593,8 @@ int main(int argc, char** argv)
         xcb_change_property(
             connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, sizeof(title) - 1, title);
     }
-    xcb_change_property(connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8,
-        sizeof(wmClass), wmClass);
+    xcb_change_property(
+        connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, classSize, wmClass);
     xcb_atom_t protocols = atom(connection, "WM_PROTOCOLS");
     xcb_atom_t deleteWindow = atom(connection, "WM_DELETE_WINDOW");
     xcb_change_property(connection, XCB_PROP_MODE_REPLACE, window, protocols, XCB_ATOM_ATOM, 32, 1, &deleteWindow);
@@ -585,7 +608,7 @@ int main(int argc, char** argv)
         xcb_change_property(
             connection, XCB_PROP_MODE_REPLACE, child, XCB_ATOM_WM_TRANSIENT_FOR, XCB_ATOM_WINDOW, 32, 1, &window);
         xcb_change_property(
-            connection, XCB_PROP_MODE_REPLACE, child, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, sizeof(wmClass), wmClass);
+            connection, XCB_PROP_MODE_REPLACE, child, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, classSize, wmClass);
         xcb_map_window(connection, child);
     }
     if (menu) {
@@ -598,9 +621,24 @@ int main(int argc, char** argv)
             xcb_disconnect(connection);
             return 1;
         }
-        xcb_change_property(connection, XCB_PROP_MODE_REPLACE, backdrop, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8,
-            sizeof(wmClass), wmClass);
+        xcb_change_property(
+            connection, XCB_PROP_MODE_REPLACE, backdrop, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, classSize, wmClass);
         xcb_map_window(connection, backdrop);
+    }
+    FILE *clicks = NULL;
+    if (clicksFile) {
+        int fd = open(clicksFile, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        clicks = fd >= 0 ? fdopen(fd, "w") : NULL;
+        if (!clicks) {
+            perror("vela-x11: create clicks file");
+            if (fd >= 0) {
+                // Only the file made here: O_EXCL never opens another.
+                close(fd);
+                unlink(clicksFile);
+            }
+            xcb_disconnect(connection);
+            return 1;
+        }
     }
     xcb_flush(connection);
 
@@ -636,15 +674,21 @@ int main(int argc, char** argv)
                 fprintf(stderr, "vela-x11: mapped\n");
                 fflush(stderr);
             }
+        } else if (type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) {
+            // A release has the same layout.
+            const xcb_button_press_event_t *press = (const xcb_button_press_event_t *)event;
+            if (windowIcon && type == XCB_BUTTON_PRESS && (press->detail == 1 || press->detail == 3)) {
+                set_window_icon(connection, window, press->detail == 1 ? 0xff00ffffu : 0);
+                xcb_flush(connection);
+            }
+            if (clicks) {
+                fprintf(clicks, "%d %d %d %d\n", press->event_x, press->event_y, press->root_x, press->root_y);
+                fflush(clicks);
+            }
         } else if (type == XCB_KEY_PRESS && logKeys) {
             const xcb_key_press_event_t *key = (const xcb_key_press_event_t *)event;
             fprintf(stderr, "vela-x11: key %u\n", key->detail);
             fflush(stderr);
-        } else if ((type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) && clicks) {
-            // A release has the same layout.
-            const xcb_button_press_event_t* press = (const xcb_button_press_event_t*)event;
-            fprintf(clicks, "%d %d %d %d\n", press->event_x, press->event_y, press->root_x, press->root_y);
-            fflush(clicks);
         } else if (type == XCB_CLIENT_MESSAGE) {
             const xcb_client_message_event_t* message = (const xcb_client_message_event_t*)event;
             if (message->type == protocols && message->data.data32[0] == deleteWindow) {

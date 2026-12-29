@@ -20,7 +20,7 @@
 // has one, else from that accent: a theme that sets only `primary` gets
 // containers that match it.
 
-#include "themefile.h"
+#include "themetypes.h"
 
 #include <QColor>
 #include <QString>

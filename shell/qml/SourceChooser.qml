@@ -38,7 +38,6 @@ Window {
                         // (at fractional scales devicePixelRatio is the
                         // integer one).
                         title: screen.model !== "" ? screen.name + " (" + screen.model + ")" : screen.name,
-                        icon: "video-display",
                         revision: 0
                     })
                 }
@@ -50,7 +49,6 @@ Window {
                     identifier: w.id,
                     answer: "Window: " + w.id,
                     title: w.title !== "" ? w.title : w.appId,
-                    icon: Apps.iconForAppId(w.appId),
                     revision: 0
                 })
                 ids.push(w.id)
@@ -221,7 +219,6 @@ Window {
                     required property string identifier
                     required property string answer
                     required property string title
-                    required property string icon
                     required property int revision
                     readonly property bool chosen: root.selected === answer
                     width: grid.cellWidth
@@ -252,10 +249,12 @@ Window {
                             smooth: true
                             mipmap: true
                         }
-                        Icon {
+                        WindowIcon {
                             anchors.centerIn: parent
                             visible: thumbnail.status !== Image.Ready
-                            name: card.icon
+                            identifier: card.identifier
+                            forWindow: root.tab === 1
+                            nonWindowName: "video-display"
                             size: 48
                         }
                     }
@@ -264,8 +263,10 @@ Window {
                         anchors { top: frame.bottom; topMargin: 10 }
                         width: parent.width - 32
                         spacing: 8
-                        Icon {
-                            name: card.icon
+                        WindowIcon {
+                            identifier: card.identifier
+                            forWindow: root.tab === 1
+                            nonWindowName: "video-display"
                         }
                         Text {
                             width: parent.width - 24

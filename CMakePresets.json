@@ -1,0 +1,31 @@
+{
+    "version": 3,
+    "configurePresets": [
+        {
+            "name": "dev",
+            "displayName": "Local development with fast test builds",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-${presetName}",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "VELA_DEV_TOOLS": "ON",
+                "VELA_FAST_TESTS": "ON"
+            }
+        },
+        {
+            "name": "dev-clang",
+            "displayName": "Local development with Clang and optimized tests",
+            "inherits": "dev",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
+                "VELA_FAST_TESTS": "OFF"
+            }
+        }
+    ],
+    "buildPresets": [
+        { "name": "dev", "configurePreset": "dev" },
+        { "name": "dev-desktop", "configurePreset": "dev", "targets": ["vela-desktop"] },
+        { "name": "dev-clang", "configurePreset": "dev-clang" }
+    ]
+}

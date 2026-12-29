@@ -3,7 +3,9 @@
 
 #include "processlaunch.h"
 #include "appmodel.h"
+#include "windowiconname.h"
 #include "applicationpaths.h"
+#include "appsearch.h"
 #include "appusage.h"
 #include "desktopexec.h"
 #include "knownapps.h"
@@ -1062,7 +1064,7 @@ QString AppModel::iconForAppId(const QString& appId) const
 {
     const QString desktopId = findDesktopId(appId);
     const QString icon = desktopId.isEmpty() ? QString() : entry(desktopId).value(QStringLiteral("iconName")).toString();
-    return icon.isEmpty() ? appId : icon; // the theme often has an icon named after the app_id
+    return icon.isEmpty() ? windowThemeName(appId) : icon;
 }
 
 const AppModel::Entry* AppModel::find(const QString& id) const

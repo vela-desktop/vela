@@ -86,9 +86,16 @@
 #include <wlr/xwayland.h>
 #endif
 
+void vela_server_quit(struct vela_server *server)
+{
+    // A due retry can still be dispatched before wl_display_run returns.
+    vela_shell_stop(server);
+    wl_display_terminate(server->display);
+}
+
 static int handle_terminate(int signal, void *data)
 {
-    wl_display_terminate(data);
+    vela_server_quit(data);
     return 0;
 }
 
@@ -131,6 +138,9 @@ static void handle_rearranged(void *data)
     struct vela_server *server = data;
     // Whatever moved or resized a dialog: the pointer, its app, the outputs.
     vela_fullscreen_restack_if_stale(server);
+    if (server->shell_recovery.active) {
+        vela_shell_recovery_refresh(server, false);
+    }
     vela_interact_rebase(server);
 }
 
@@ -144,6 +154,7 @@ static void handle_layout_change(struct wl_listener *listener, void *data)
     vela_lock_update_layout(server->lock);
     vela_views_check_outputs_later(server);
     vela_focus_modal_outputs_changed(server);
+    vela_shell_recovery_refresh(server, true);
     if (server->lid_closed) {
         vela_output_manager_schedule_lid_update(server);
     }
@@ -341,12 +352,12 @@ static bool init(struct vela_server *server)
         vela_motion_logger = log_animation;
     }
 
-    server->interrupt_signal = wl_event_loop_add_signal(server->loop, SIGINT, handle_terminate, display);
+    server->interrupt_signal = wl_event_loop_add_signal(server->loop, SIGINT, handle_terminate, server);
     if (!server->interrupt_signal) {
         wlr_log_errno(WLR_ERROR, "Cannot register SIGINT handler");
         return false;
     }
-    server->terminate_signal = wl_event_loop_add_signal(server->loop, SIGTERM, handle_terminate, display);
+    server->terminate_signal = wl_event_loop_add_signal(server->loop, SIGTERM, handle_terminate, server);
     if (!server->terminate_signal) {
         wlr_log_errno(WLR_ERROR, "Cannot register SIGTERM handler");
         return false;

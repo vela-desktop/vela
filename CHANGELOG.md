@@ -15,6 +15,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
   keeps the correct screen timeout. A GPU failure during compositor
   startup returns control to the supervisor.
 
+- If the taskbar and desktop repeatedly crash, Vela keeps the session open
+  and retries with longer pauses. A recovery panel lets you retry sooner,
+  open a terminal or sign out. You can minimize it to keep working and
+  press Super to retry.
+
 - File Explorer no longer crashes when you type a name with no matching
   first letter before selecting a file.
 
@@ -176,8 +181,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 - A Windows game started from Steam shows its icon and name in the taskbar,
   Alt+Tab and the title bar when it has a shortcut in Start, and shares the
-  button of its pinned shortcut. Games without a shortcut still show the
-  generic icon (#446).
+  button of its pinned shortcut. Without a shortcut Vela also looks for
+  the icon Steam installed. Games and other apps can supply their own
+  window icons on Wayland and XWayland, including apps run with Wine (#446).
 
 - Dates follow the interface language and its region everywhere in Vela, so
   American English shows the month first. Settings > Date & time has a new

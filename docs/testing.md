@@ -1152,6 +1152,13 @@ the test writes, including a held icon whose entry is evicted (the cases
 that draw an icon need librsvg). `functional-decorations` (GPU) has a
 client cycle through 600 app ids with `vela-pattern --cycle-app-ids`.
 
+For window icons (#446), `compositor.x11-icon` checks the property parser
+and `compositor.window-icon` checks pixel conversion, limits and deferred
+commits. The `WindowIcon` cases in `functional-shell-taskbar` compare the
+title bar and taskbar pixels of real Wayland and X11 test windows before
+and after an icon change or reset. They also cover per-window grouping,
+shell restart, launcher priority and Steam artwork without a shortcut.
+
 ## Fuzzing
 
 `fuzz/` holds libFuzzer targets for parsers of bytes Vela doesn't control:
@@ -1187,9 +1194,17 @@ build-fuzz/vela-fuzz-config -max_total_time=60 fuzz/corpus/config
 `-DVELA_BUILD_FUZZERS=ON` builds the same binaries with CMake when using
 Clang and `VELA_BUILD_COMPOSITOR=ON` / `VELA_BUILD_SHELL=ON`.
 The [fuzzing workflow](../.github/workflows/fuzz.yml) runs each target for a
-minute on PRs that touch these parsers and for ten minutes every night. A
-crash's reproducer is uploaded as an artifact; it goes into the target's
-corpus with the fix.
+minute on PRs that touch these parsers and for ten minutes every night.
+Two runners each build and run four targets in parallel. Each worker builds
+its own binary once and uses a private copy of that target's corpus.
+Only the runner with the three Qt targets needs Qt. The fourth worker on
+that runner checks DDC. A build failure or crash fails the group after the
+other targets finish. The group's artifact contains per-target logs and
+reproducers. Add a crash's reproducer to the target's corpus with the fix.
+
+Use `sh fuzz/build.sh build-fuzz config` for one parser or
+`bash fuzz/ci.sh build-fuzz-native 60 config ini command icons` to exercise
+the native group with a fresh output directory.
 
 ## Frame-path allocations
 

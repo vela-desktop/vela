@@ -33,17 +33,71 @@ The text names the affected part, never a cause. Shell strings are translated
 other notification. Repeated failures make one pending notification per
 session, and the reporter is never opened by itself.
 
+## Shell recovery
+
+On main (0.3.0), a repeated failure of `vela-shell` no longer leaves the
+session permanently without a desktop. The compositor keeps its Wayland
+socket, clients and lock protections. Restarting the compositor would
+disconnect clients and still leave a failing Qt installation unusable.
+
+The compositor tries three short-lived instances in succession. At login
+the first start counts. After a stable run the shell gets three immediate
+replacement attempts. The next waits are **10 seconds, 30 seconds, 2 minutes,
+5 minutes and then 15 minutes** between attempts. A run of at least 60 seconds
+clears the failure count on exit. This also bounds retries for a shell that
+fails just beyond the old five-second threshold. A clean exit stops recovery.
+Only a plain `-s vela-shell` or its executable path receives this treatment.
+Custom startup scripts, other children and the compositor's own restart
+limit retain their earlier policies.
+
+During the pause the compositor draws a small panel using its own scene,
+Vulkan and title-bar text renderer. It can still show the recovery actions
+when the Qt runtime fails to load. The C fallback has English and Italian
+labels and reads the language choice when the panel opens. An empty or
+unknown choice follows the session language. Other valid catalog choices
+use English in the panel. The regular post-crash notification still uses
+the shell's Qt catalogs.
+
+- **Retry now** or a tap on **Super** brings the pending attempt forward.
+  Repeated requests share one deadline, at least a second after failure.
+  Super follows the Start preference and shortcut inhibition. Unreachable
+  IPC alone never launches another process.
+- **Minimize** leaves a small tab to restore the panel. It stays minimized
+  across a lock or system prompt. **Open terminal**
+  uses the usual terminal choice and minimizes the panel. That application
+  may itself depend on the failing library. **Sign out** requires a second
+  click to confirm that the session and its apps will close. A click at
+  the old Retry position cannot confirm sign-out until the display has
+  presented both the warning and the button label. They can appear in
+  separate frames when using the magnifier. Disconnecting a mouse with
+  the button held or using two mice for one press cancels any panel action.
+- The panel stays out of the lock screen and system prompts. It goes away
+  when the supervised replacement maps a taskbar or wallpaper. An app using
+  the same layer name cannot dismiss it. An already running shell that
+  hangs is outside this exit-based policy.
+
+One event-loop timer drives the deadline and visible countdown. While
+minimized, it wakes only for the next attempt. A healthy
+shell needs no periodic check. If a timer cannot be armed, manual recovery
+can create a new one. Failed launches and failures to watch a child count
+towards the same limit. Signing out cancels pending recovery.
+
+The CPU test `compositor.shell-recovery` exercises the schedule, timer and
+launch failures, clean exit and shutdown. The headless GPU tests in
+`test_session.ShellRecovery` exercise the visible actions, preserved client
+input, output removal, cancellation and lock. The old stop after three
+failed starts remains covered by `test_session.Shell` for custom commands.
+
 ## Design
 
 - **Who records.** The supervisor (`compositor/src/supervisor.c`) records an
   unexpected compositor exit — a signal, an error code or device loss — just
-  before restarting it. The compositor records an unexpected shell exit in
-  the shell child's `restarting` hook (`process.c`, `shell.c`), also just
-  before the restart. A clean exit (0 or the child's final code), sign-out,
-  shutdown, an unsupported GPU and an unsafe lock never reach those paths;
-  nor does the last failure after which a child is given up (three quick
-  crashes, or three compositor crashes in a minute), since no shell follows
-  that could tell it. Secure-lock and restart-limit behavior are unchanged.
+  before restarting it. The compositor records each unexpected shell exit
+  when scheduling the next attempt (`shell.c`). A custom command uses the
+  generic child's `restarting` hook (`process.c`). Clean exits, sign-out,
+  shutdown, unsupported GPUs and unsafe locks skip reporting. So does
+  the final failure of a custom command or the compositor itself when
+  the supervisor gives up.
 - **The record** (`compositor/src/incident.c`): one per session,
   `$XDG_RUNTIME_DIR/vela-incident-<WAYLAND_DISPLAY>`, so nested and concurrent
   sessions never share it. Written to a temporary in the same opened runtime

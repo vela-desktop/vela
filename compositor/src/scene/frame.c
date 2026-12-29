@@ -582,6 +582,7 @@ static void visit(struct vela_scene *scene, struct vela_node *node, double lx, d
         e->key = node;
         e->texture = buffer->texture;
         e->content = vela_texture_content(buffer->texture);
+        e->buffer_serial = buffer->serial;
         e->src = src;
         e->transform = buffer->transform;
         e->box = box;
@@ -753,7 +754,9 @@ static void expand_damage_for_blur(const struct vela_elements *elements, struct 
 // that switch has no damage of its own, so a new content counts as a change.
 static bool same_look(const struct vela_element *a, const struct vela_element *b)
 {
-    bool same_texture = a->surface ? true : a->texture == b->texture;
+    // Replacing a title bar icon with one of the same size can reuse both
+    // addresses before the next frame. The replacement still needs damage.
+    bool same_texture = a->surface || (a->buffer_serial == b->buffer_serial && a->texture == b->texture);
     return a->surface == b->surface && same_texture && a->content == b->content && same_box(&a->box, &b->box)
         && same_fbox(&a->src, &b->src) && a->transform == b->transform && a->opacity == b->opacity
         && a->linear == b->linear && same_color(&a->color, &b->color) && same_box(&a->shape_rect, &b->shape_rect)
