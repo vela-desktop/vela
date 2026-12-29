@@ -57,16 +57,17 @@ class Instrumentation(unittest.TestCase):
         self.assertTrue(m.check("memcheck", [self.report(names - {m.NEW}, skips)], "native"))
         out = io.StringIO()
         with redirect_stdout(out):
-            errors = m.check("memcheck", [self.report(["shell-searchresults", "new"], {"new"})], "qt")
+            errors = m.check("memcheck", [self.report(["files-views", "new"], {"new"})], "qt")
         self.assertEqual(errors, ["new: unexpected skip"])
         self.assertIn("skipped new", out.getvalue())
         self.assertTrue(m.check("memcheck", [self.report([])], "notifications"))
 
-    def test_qt_requires_the_detached_launch_test_for_diagnosis(self):
+    def test_notifications_requires_the_detached_launch_test_for_diagnosis(self):
         name = "shell-searchresults"
-        self.assertEqual(m.check("memcheck", [self.report([name])], "qt"), [])
-        self.assertEqual(m.check("memcheck", [self.report(["other"])], "qt"), [f"{name}: missing test"])
-        self.assertTrue(m.check("memcheck", [self.report([name], {name})], "qt"))
+        self.assertEqual(m.check("memcheck", [self.report(["files-views"])], "qt"), [])
+        self.assertEqual(m.check("memcheck", [self.report([name])], "notifications"), [])
+        self.assertEqual(m.check("memcheck", [self.report(["other"])], "notifications"), [f"{name}: missing test"])
+        self.assertTrue(m.check("memcheck", [self.report([name], {name})], "notifications"))
 
     def test_allowed_skips_cannot_hide_failures_or_disabled_tests(self):
         for marker in ("failure", "error", "disabled", "run"):
@@ -85,6 +86,6 @@ class Instrumentation(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out):
             report = self.report({"settings-preferences", "shell-searchresults"}, opener="SKIP")
-            errors = m.check("memcheck", [report], "qt")
+            errors = m.check("memcheck", [report], "notifications")
         self.assertEqual(errors, [])
         self.assertIn("skipped PreferencesTest::brokenFolderOpener()", out.getvalue())

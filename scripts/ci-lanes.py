@@ -38,7 +38,7 @@ QT_LIBRARY = re.compile(r"^libQt6[A-Za-z0-9]*\.so")
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
 NOTIFICATION_PROGRAMS = {
     "vela-fuzz-replay-notifications", "vela-fuzz-replay-themefile",
-    "vela-controls-test", "vela-customshortcuts-test", "vela-taskbar-test",
+    "vela-controls-test",
 }
 
 
@@ -198,7 +198,8 @@ class Build:
             program = Path(command[0]).resolve()
             if not self.inside_build(program) or self.needs_qt(program) is None:
                 continue
-            if lane == "qt" and program.name in NOTIFICATION_PROGRAMS:
+            if lane == "qt" and (program.name in NOTIFICATION_PROGRAMS or
+                                 program.relative_to(self.build).parts[0] in {"shell", "settings"}):
                 lane = "notifications"
             yield lane, test["name"], program
 

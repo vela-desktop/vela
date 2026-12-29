@@ -41,8 +41,8 @@ def check(mode, reports, lane=None):
     allowed = set()
     if mode == "memcheck":
         if lane != "native":
-            # The diagnostic run selects the detached launches from this report.
-            required = {"shell-searchresults"} if lane == "qt" else set()
+            # With --split, the notifications runner owns all Shell programs.
+            required = {"shell-searchresults"} if lane == "notifications" else set()
         else:
             allowed = SECRETS | {NEW, DAMAGE}
             print("Memcheck replaces new/delete and malloc. The normal build checks these and the nofile limit.")

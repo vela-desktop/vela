@@ -152,13 +152,13 @@ jobs:
         if: steps.sources.outputs.heavy == 'true'
         run: pacman -S --noconfirm --needed $DEPENDENCIES openssh xorg-server-xvfb xorg-xauth ttf-dejavu vulkan-swrast
 
-      - name: ccache cache
+      - name: Restore Arch compiler cache
         if: steps.sources.outputs.heavy == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        uses: ./.github/actions/restore-ccache
         with:
           path: .ccache
-          key: ccache-arch-relwithdebinfo-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: ccache-arch-relwithdebinfo-ninja-v2-
+          prefix: ccache-arch-relwithdebinfo-ninja-v2
 
       - name: Configure
         if: steps.sources.outputs.heavy == 'true'
@@ -171,9 +171,6 @@ jobs:
 
       - name: Build
         if: steps.sources.outputs.heavy == 'true'
-        env:
-          CCACHE_DIR: ${{ github.workspace }}/.ccache
-          CCACHE_MAXSIZE: 500M
         run: |
           ccache --zero-stats
           cmake --build build -j "$(nproc)"
@@ -216,6 +213,12 @@ jobs:
             sh -n "$script"
           done
 
+      - name: Save compiler cache
+        if: steps.cache.outputs.save-key != ''
+        uses: ./.github/actions/save-ccache
+        with:
+          key: ${{ steps.cache.outputs.save-key }}
+
   # Package compilation can start alongside the test jobs. Beta publication
   # waits for the packaging contracts, builds and clean-install smoke tests.
   package:
@@ -232,8 +235,6 @@ jobs:
     container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
     env:
       VELA_BETA_VERSION: ${{ needs.changes.outputs.beta_version }}
-      CCACHE_DIR: ${{ github.workspace }}/.ccache-package
-      CCACHE_MAXSIZE: 350M
     steps:
       - *arch-git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -251,11 +252,11 @@ jobs:
 
       - name: Restore Arch package compiler cache
         if: steps.sources.outputs.heavy == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        uses: ./.github/actions/restore-ccache
         with:
           path: .ccache-package
-          key: ccache-arch-package-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: ccache-arch-package-ninja-v2-
+          prefix: ccache-arch-package-ninja-v2
 
       # makepkg doesn't run as root: a dedicated user, which takes Vela from
       # this copy of the repository.
@@ -268,6 +269,9 @@ jobs:
           chmod 440 /etc/sudoers.d/builder
           mkdir -p "$CCACHE_DIR"
           chown -R builder:builder "$CCACHE_DIR"
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            chown -R builder:builder .ccache-pr
+          fi
           cp -r packaging/arch /home/builder/pkgbuild
           if [[ -n "$VELA_BETA_VERSION" ]]; then
             version="$VELA_BETA_VERSION"
@@ -339,6 +343,12 @@ jobs:
           path: /home/builder/pkgbuild/vela-*.pkg.tar.zst
           if-no-files-found: error
           retention-days: 14
+
+      - name: Save compiler cache
+        if: steps.cache.outputs.save-key != ''
+        uses: ./.github/actions/save-ccache
+        with:
+          key: ${{ steps.cache.outputs.save-key }}
 
   # Install and smoke-test the EXACT binary from the package job, not an
   # independently rebuilt package in another workflow. This gates release.
@@ -442,8 +452,6 @@ jobs:
             artifact: vela-fedora-rpm
     env:
       VELA_BETA_VERSION: ${{ needs.changes.outputs.beta_version }}
-      CCACHE_DIR: ${{ github.workspace }}/.ccache-fedora-rpm
-      CCACHE_MAXSIZE: 500M
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     permissions:
@@ -468,11 +476,11 @@ jobs:
 
       - name: Restore Fedora RPM compiler cache
         if: steps.sources.outputs.heavy == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        uses: ./.github/actions/restore-ccache
         with:
           path: .ccache-fedora-rpm
-          key: ccache-fedora${{ matrix.fedora }}-rpm-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: ccache-fedora${{ matrix.fedora }}-rpm-ninja-v2-
+          prefix: ccache-fedora${{ matrix.fedora }}-rpm-ninja-v2
       - name: Create exact-commit source archive
         if: steps.sources.outputs.heavy == 'true'
         shell: bash
@@ -542,6 +550,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Save compiler cache
+        if: steps.cache.outputs.save-key != ''
+        uses: ./.github/actions/save-ccache
+        with:
+          key: ${{ steps.cache.outputs.save-key }}
+
   fedora-package-45:
     needs: changes
     if: *after-tag-check
@@ -556,8 +570,6 @@ jobs:
             artifact: vela-fedora-45-rpm
     env:
       VELA_BETA_VERSION: ${{ needs.changes.outputs.beta_version }}
-      CCACHE_DIR: ${{ github.workspace }}/.ccache-fedora-rpm
-      CCACHE_MAXSIZE: 500M
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     permissions:

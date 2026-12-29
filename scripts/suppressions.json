@@ -60,14 +60,14 @@
     "evidence": "scripts/ci/static/shellcheck.sh",
     "sites": [
       ".github/workflows/benchmark-lifecycle.yml shellcheck disable=SC2046 6eaf1e326892b4ba",
-      "fuzz/build.sh shellcheck disable=SC2086 4df3bcb18a206c4a",
-      "fuzz/build.sh shellcheck disable=SC2086 70ba35a65a3ef9fc",
-      "fuzz/build.sh shellcheck disable=SC2086 9cd3019d1875ba99",
-      "fuzz/build.sh shellcheck disable=SC2086 e59c9725ab7e0880",
-      "fuzz/build.sh shellcheck disable=SC2086 9e848ca67efa7177",
-      "fuzz/build.sh shellcheck disable=SC2086 b5ec6af2774b9436",
-      "fuzz/build.sh shellcheck disable=SC2086 d89f6c4224bc16d9",
-      "fuzz/build.sh shellcheck disable=SC2086 7ff6fce5c415b36a"
+      "fuzz/build.sh shellcheck disable=SC2086 be206b8e9ede1fe1",
+      "fuzz/build.sh shellcheck disable=SC2086 ddd4b9ddd6e0d944",
+      "fuzz/build.sh shellcheck disable=SC2086 7ef48b46c7c45a63",
+      "fuzz/build.sh shellcheck disable=SC2086 1697459a064ff4c4",
+      "fuzz/build.sh shellcheck disable=SC2086 3538a4846d8c9d66",
+      "fuzz/build.sh shellcheck disable=SC2086 be156ba1ee3c9c21",
+      "fuzz/build.sh shellcheck disable=SC2086 baf3783b864f7bac",
+      "fuzz/build.sh shellcheck disable=SC2086 5f5350ac3fa4cf3f"
     ]
   },
   {
@@ -411,6 +411,24 @@
   },
   {
     "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Analysis image smoke test on shell/src/windowcapture.cpp",
+    "reason": "The image check runs the core family on one file to verify the toolchain. The static analysis workflow runs the full project check set.",
+    "evidence": ".github/images/analysis/check.sh",
+    "sites": [
+      ".github/images/analysis/check.sh -checks='-*,clang-analyzer-core.*' 35c8116c33083162"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "Mock clang-tidy arguments in the worker test",
+    "reason": "The test checks argument forwarding. Its fake subprocess records the checker selection and runs a Python fixture.",
+    "evidence": "scripts/tests/test_ci_tidy.py",
+    "sites": [
+      "scripts/tests/test_ci_tidy.py -checks=test d03a7c3aa6bda606"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
     "scope": "Native and Qt clang-tidy checker and header selection",
     "reason": "Use the scan-build checker families and sizeof check on project sources while excluding generated build headers.",
     "evidence": "docs/ci-lanes.md",
@@ -421,8 +439,8 @@
       "scripts/static-analysis.sh checks+=',clang-analyzer-security.insecureAPI.gets,clang-analyzer-security.insecureAPI.mkstemp' ba067f427c8cf166",
       "scripts/static-analysis.sh checks+=',clang-analyzer-security.insecureAPI.mktemp,clang-analyzer-security.insecureAPI.vfork' e15a2fb0790577d3",
       "scripts/static-analysis.sh checks+=',bugprone-sizeof-expression' 3d4459c899a3e5c8",
-      "scripts/static-analysis.sh -checks=\"$checks\" 44a2058cbdfe14da",
-      "scripts/static-analysis.sh -exclude-header-filter=\"^$build/\" c4b22ebf56479722"
+      "scripts/static-analysis.sh -checks=\"$checks\" 470bbc8cbf2a6ffb",
+      "scripts/static-analysis.sh --exclude-header-filter=\"^$build/\" 470bbc8cbf2a6ffb"
     ]
   },
   {
