@@ -10,13 +10,19 @@
 //   ctest --test-dir build -R themefile      (or build/shell/vela-themefile-test)
 
 #include "themefile.h"
+#include "themetokens.h"
 
 #include <QBuffer>
+#include <QColor>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
 
 namespace {
 
@@ -76,12 +82,12 @@ private slots:
         }
         // And the taskbar's layout, read by taskbarLayout() for Styles.qml:
         // common/controls/surface-tokens.txt lists its keys by hand, this keeps them in step.
-        QFile header(QStringLiteral(THEMEFILE_H));
-        QVERIFY(header.open(QIODevice::ReadOnly | QIODevice::Text));
+        QFile source(QStringLiteral(THEMEFILE_CPP));
+        QVERIFY(source.open(QIODevice::ReadOnly | QIODevice::Text));
         static const QRegularExpression layoutKey(
             QStringLiteral("(?:size\\(|themed\\(tokens, QStringLiteral\\()\"(taskbar-[a-z-]+)\""));
         int layoutKeys = 0;
-        for (auto it = layoutKey.globalMatch(QString::fromUtf8(header.readAll())); it.hasNext(); ++layoutKeys) {
+        for (auto it = layoutKey.globalMatch(QString::fromUtf8(source.readAll())); it.hasNext(); ++layoutKeys) {
             read.insert(it.next().captured(1));
         }
         QCOMPARE(layoutKeys, 5);
@@ -163,17 +169,17 @@ private slots:
 
         // taskbarLayout(): size() and themed(...).toDouble() take a number,
         // a bare themed() the variant.
-        QFile header(QStringLiteral(THEMEFILE_H));
-        QVERIFY(header.open(QIODevice::ReadOnly | QIODevice::Text));
+        QFile source(QStringLiteral(THEMEFILE_CPP));
+        QVERIFY(source.open(QIODevice::ReadOnly | QIODevice::Text));
         static const QRegularExpression layout(
             QStringLiteral("size\\(\"(taskbar-[a-z-]+)\"|themed\\(tokens, QStringLiteral\\(\"(taskbar-[a-z-]+)\"\\), "
                            "light\\)(\\.toDouble)?"));
-        for (auto it = layout.globalMatch(QString::fromUtf8(header.readAll())); it.hasNext();) {
+        for (auto it = layout.globalMatch(QString::fromUtf8(source.readAll())); it.hasNext();) {
             const QRegularExpressionMatch m = it.next();
             const bool sized = m.hasCaptured(1);
             const QString name = sized ? m.captured(1) : m.captured(2);
             const TokenKind kind = sized || m.hasCaptured(3) ? TokenKind::Number : TokenKind::Variant;
-            QVERIFY2(expect(name, kind), qPrintable(QStringLiteral("themefile.h reads %1 as two kinds").arg(name)));
+            QVERIFY2(expect(name, kind), qPrintable(QStringLiteral("themefile.cpp reads %1 as two kinds").arg(name)));
         }
         QVERIFY(expected.contains(QStringLiteral("taskbar-variant")));
         QVERIFY(expected.contains(QStringLiteral("taskbar-fit")));

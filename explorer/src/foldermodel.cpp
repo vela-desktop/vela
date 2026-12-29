@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "foldermodel.h"
+#include "permanentremoval.h"
 #include "dates.h"
 #include "fileops.h"
 

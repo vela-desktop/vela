@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="vela_toplevel_icon_v1">
+  <copyright>
+    SPDX-FileCopyrightText: 2026 Brando Giuffrida
+    SPDX-License-Identifier: GPL-3.0-or-later
+  </copyright>
+  <interface name="vela_toplevel_icon_v1" version="1">
+    <description summary="window icons for the desktop shell">
+      A privileged companion to ext-foreign-toplevel-list. Binding replays
+      icons for currently mapped windows. Each event replaces the previous
+      icon of that identifier. An icon belongs to a single window, never
+      to its application or launcher. Names are theme names, not paths.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <event name="image">
+      <description summary="a window supplies pixels">
+        The descriptor contains width * height tightly packed native-endian
+        premultiplied ARGB8888 pixels at offset zero. Each side is 1 to 128
+        pixels. The receiver closes the descriptor after reading.
+      </description>
+      <arg name="identifier" type="string"/>
+      <arg name="name" type="string" summary="optional theme name, empty if absent"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="pixels" type="fd"/>
+      <arg name="preferred" type="uint" summary="1 for an explicit override, 0 for a fallback"/>
+    </event>
+    <event name="named">
+      <arg name="identifier" type="string"/>
+      <arg name="name" type="string" summary="theme name, empty on reset or unmap"/>
+      <arg name="preferred" type="uint" summary="1 for an explicit override, 0 for a fallback"/>
+    </event>
+  </interface>
+</protocol>

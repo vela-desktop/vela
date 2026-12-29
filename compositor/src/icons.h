@@ -8,7 +8,7 @@
 // file (Icon=) to KDE's icon theme (freedesktop spec), drawn at the exact
 // physical size. SVGs through librsvg, always preferred; PNGs only when
 // nothing else exists, scaled down with a quality filter. Without librsvg
-// (optional) there are no icons.
+// (optional) only client-supplied pixel buffers can be drawn.
 
 #include "icon_theme.h"
 #include "image.h"
@@ -51,6 +51,9 @@ void vela_icons_destroy(struct vela_icons *icons);
 // when its entry is evicted, so a title bar keeps its icon on screen, and
 // asking again for an evicted icon searches and draws it again.
 bool vela_icons_app(struct vela_icons *icons, const char *app_id, int size, struct vela_image *out);
+
+// A theme name supplied by a window. No desktop entry or absolute path.
+bool vela_icons_named(struct vela_icons *icons, const char *name, int size, struct vela_image *out);
 
 // The entries now in the cache, misses included: never above
 // VELA_ICON_CACHE_BUDGET. For the tests.

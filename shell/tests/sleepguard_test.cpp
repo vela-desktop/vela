@@ -14,6 +14,7 @@
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
+#include <QDBusServiceWatcher>
 #include <QDBusUnixFileDescriptor>
 #include <QDBusVariant>
 #include <QLocalServer>
@@ -183,6 +184,19 @@ private slots:
         logind.refuse.clear();
         logind.canSuspend = QStringLiteral("yes");
         logind.canHibernate = QStringLiteral("no");
+    }
+
+    void serviceWatcherFollowsTheGuard()
+    {
+        FakeCompositor compositor(socketPath);
+        QPointer<QDBusServiceWatcher> watcher;
+        {
+            SleepGuard guard(QDBusConnection::sessionBus(), {}, socketPath);
+            guard.start();
+            watcher = guard.findChild<QDBusServiceWatcher*>();
+            QVERIFY(watcher);
+        }
+        QVERIFY(!watcher);
     }
 
     void abilitiesAreAskedWithoutBlocking()

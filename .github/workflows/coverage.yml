@@ -10,21 +10,39 @@ on:
 
 permissions:
   contents: read
-  id-token: write # Codecov OIDC upload; no stored upload token required
 
 concurrency:
   group: coverage-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  coverage-sources:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      heavy: ${{ steps.sources.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+          sparse-checkout: scripts/ci/source-changes.sh
+          sparse-checkout-cone-mode: false
+      - id: sources
+        run: bash scripts/ci/source-changes.sh
+
   coverage:
+    needs: coverage-sources
+    # Only a confirmed documentation-only PR can skip the instrumented build.
+    if: ${{ !cancelled() && (needs.coverage-sources.result != 'success' || needs.coverage-sources.outputs.heavy != 'false') }}
+    permissions:
+      contents: read
+      id-token: write # Codecov OIDC upload
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # Match the normal Arch build ABI and its pinned container.
     container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
     env:
-      CCACHE_DIR: ${{ github.workspace }}/.ccache-coverage
-      CCACHE_MAXSIZE: 750M
       DEPENDENCIES: >-
         base-devel git cmake ninja ccache shaderc vulkan-headers vulkan-icd-loader gtest python
         wayland wayland-protocols wlroots0.20 libxkbcommon pixman libinput libdrm
@@ -41,11 +59,11 @@ jobs:
           persist-credentials: false
 
       - name: Restore coverage compiler cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        uses: ./.github/actions/restore-ccache
         with:
           path: .ccache-coverage
-          key: ccache-arch-coverage-debug-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: ccache-arch-coverage-debug-ninja-v2-
+          prefix: ccache-arch-coverage-debug-ninja-v2
 
       - name: Configure instrumented build
         run: >-
@@ -94,3 +112,9 @@ jobs:
           use_oidc: true
           fail_ci_if_error: false # Non-blocking until the Codecov OSS project is configured
           disable_search: true
+
+      - name: Save compiler cache
+        if: steps.cache.outputs.save-key != ''
+        uses: ./.github/actions/save-ccache
+        with:
+          key: ${{ steps.cache.outputs.save-key }}

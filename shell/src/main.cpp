@@ -25,6 +25,7 @@
 #include "clipboard.h"
 #include "config.h"
 #include "dates.h"
+#include "backgroundeffects.h"
 #include "controls.h"
 #include "desktopmodel.h"
 #include "fileactions.h"
@@ -64,6 +65,7 @@
 #include "../../common/primaryoutput.h"
 #include "workspaces.h"
 #include "windowcapture.h"
+#include "windowicons.h"
 
 #include <LayerShellQt/Window>
 
@@ -94,7 +96,9 @@
 
 #include <chrono>
 #include <cstdio>
+#include <functional>
 #include <memory>
+#include <utility>
 
 Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
 Q_IMPORT_QML_PLUGIN(Vela_Bluetooth_UiPlugin)
@@ -251,7 +255,7 @@ LayerWindow::Anchors trayCorner(const QString& position)
 // a panel explicitly retargeted since its last showing.
 void trackPanel(QQuickWindow* window, LayerWindow* layer)
 {
-    EffectsForeign::instance->registerWindow(window, layer->scope(), [window, layer] {
+    vela::controls::effects()->registerWindow(window, layer->scope(), [window, layer] {
         QScreen* screen = layer->screen() ? layer->screen() : window->screen();
         return screen ? screen->name() : QString();
     });
@@ -515,33 +519,34 @@ int main(int argc, char* argv[])
     vela::audio::Audio* audioModel = nullptr;
     ScreenSharing* sharingModel = nullptr;
     SearchResults* resultsModel = nullptr;
-    vela::language::install(QStringLiteral("vela-shell"),
-        [&qmlEngine, &appModel, &desktopModel, &audioModel, &sharingModel, &resultsModel] {
-            if (appModel) {
-                appModel->reload(); // app names in the new language (Name[en], Name[it])
-            }
-            if (audioModel && appModel) {
-                audioModel->setAppResolver(audioAppResolver(*appModel)); // the mixers' and screen sharing's apps
-            }
-            if (sharingModel) {
-                sharingModel->refresh(); // who shares what, in the new language
-            }
-            if (desktopModel) {
-                desktopModel->refresh(); // the Recycle Bin
-            }
-            // Refresh date patterns synchronously before QML re-evaluates
-            // bindings on Qt.uiLanguage, avoiding a stale-pattern flash.
-            vela::dates::Dates::instance()->refresh();
-            if (qmlEngine) {
-                // Dates follow too: bindings that read Qt.uiLanguage (the
-                // calendar's day and month names) are evaluated again.
-                qmlEngine->setUiLanguage(QLocale().bcp47Name());
-                qmlEngine->retranslate();
-            }
-            if (resultsModel) {
-                resultsModel->retranslate(); // Settings' rows in the new language
-            }
-        });
+    std::function<void()> refreshTranslations = [&qmlEngine, &appModel, &desktopModel, &audioModel, &sharingModel,
+                                                    &resultsModel] {
+        if (appModel) {
+            appModel->reload(); // app names in the new language (Name[en], Name[it])
+        }
+        if (audioModel && appModel) {
+            audioModel->setAppResolver(audioAppResolver(*appModel)); // the mixers' and screen sharing's apps
+        }
+        if (sharingModel) {
+            sharingModel->refresh(); // who shares what, in the new language
+        }
+        if (desktopModel) {
+            desktopModel->refresh(); // the Recycle Bin
+        }
+        // Refresh date patterns synchronously before QML re-evaluates
+        // bindings on Qt.uiLanguage, avoiding a stale-pattern flash.
+        vela::dates::Dates::instance()->refresh();
+        if (qmlEngine) {
+            // Dates follow too: bindings that read Qt.uiLanguage (the
+            // calendar's day and month names) are evaluated again.
+            qmlEngine->setUiLanguage(QLocale().bcp47Name());
+            qmlEngine->retranslate();
+        }
+        if (resultsModel) {
+            resultsModel->retranslate(); // Settings' rows in the new language
+        }
+    };
+    vela::language::install(QStringLiteral("vela-shell"), std::move(refreshTranslations));
 
     // "vela-shell --toggle-start": handy for shortcuts and scripts.
     const QStringList args = QGuiApplication::arguments();
@@ -606,6 +611,7 @@ int main(int argc, char* argv[])
     SleepGuard power(QDBusConnection::systemBus(), [&shell] { shell.lock(); });
 
     ForeignToplevelManager windows;
+    WindowIcons windowIcons;
     TaskbarModel tasks(&apps, &windows);
     // Start's search finds the open windows (docs/start-menu.md §4.5): from
     // the list the taskbar already has, never asking the compositor per key.
@@ -884,6 +890,8 @@ int main(int argc, char* argv[])
     QObject::connect(&config, &Config::themeChanged, &shell, sendLook);
     QObject::connect(style, &Appearance::changed, &shell, sendLook);
     engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
+    engine.addImageProvider(QStringLiteral("windowicon"), new WindowIconProvider(&windowIcons));
+    engine.rootContext()->setContextProperty(QStringLiteral("WindowIcons"), &windowIcons);
     engine.addImageProvider(QStringLiteral("wallpaper"), new WallpaperProvider);
     engine.addImageProvider(QStringLiteral("thumbnail"), new ThumbnailProvider(&capture));
     engine.addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);

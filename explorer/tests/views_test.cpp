@@ -11,6 +11,7 @@
 #include "quicktest.h"
 #include "controls.h"
 #include "foldermodel.h"
+#include "permanentremoval.h"
 #include "iconprovider.h"
 
 #include <QAccessible>

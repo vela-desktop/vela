@@ -22,6 +22,17 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class CIUpdaterTestOwnership(unittest.TestCase):
+    def test_partial_distro_builds_keep_the_cpu_benchmarks_and_rhi(self):
+        for workflow, job in (("fedora.yml", "fedora"), ("ubuntu.yml", "ubuntu-build")):
+            with self.subTest(workflow=workflow):
+                steps = job_steps(workflow, job)
+                self.assertNotIn("VELA_BUILD_GPU_TEST_TOOLS=OFF", steps)
+                self.assertIn("--target ${{ github.event_name == 'pull_request' && "
+                              "'vela-desktop vela-cpu-tests vela-text-rendering-test' || 'all' }}", steps)
+                self.assertLess(steps.index("vela-cpu-tests"), steps.index("ctest --test-dir"))
+                if workflow == "ubuntu.yml":
+                    self.assertLess(steps.index("cpack --config"), steps.index("vela-cpu-tests"))
+
     def test_build_dependencies_wait_for_the_source_filter(self):
         workflows = ROOT / ".github/workflows"
         for filename, jobs in {
@@ -44,9 +55,14 @@ class CIUpdaterTestOwnership(unittest.TestCase):
                         continue
                     dependencies = next(i for i, step in enumerate(steps)
                                         if "$DEPENDENCIES" in step or "cmake ninja" in step
-                                        or "packaging tools" in step.lower() or "docker run" in step)
+                                        or ".github/images/analysis/packages" in step
+                                        or "packaging tools" in step.lower() or "docker run" in step
+                                        or "scripts/ci/nix-run.sh" in step)
                     self.assertGreater(dependencies, source)
                     self.assertIn("if: steps.sources.outputs.heavy == 'true'", steps[dependencies])
+                    if name == "nix":
+                        self.assertIn("bash scripts/ci/nix-run.sh", steps[dependencies])
+                        self.assertIn("docker run", (ROOT / "scripts/ci/nix-run.sh").read_text())
 
     def test_parallel_runner_discovers_classes_once_and_reports_failure(self):
         with tempfile.TemporaryDirectory() as work:
@@ -150,15 +166,23 @@ class CIUpdaterTestOwnership(unittest.TestCase):
             git("add", "file.c")
             git("commit", "-qm", "base")
             check("true")
-            for branch, path, expected in (("docs", "README.md", "false"), ("source", "new.c", "true")):
+            for branch, path, expected in (
+                ("readme", "README.md", "false"),
+                ("guide", "docs/guides/shortcuts.md", "false"),
+                ("image", "docs/screenshots/example.png", "false"),
+                ("shortcuts", "docs/shortcuts.md", "true"),
+                ("source", "new.c", "true"),
+            ):
                 git("switch", "-qc", branch)
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text("change")
                 git("add", path)
                 git("commit", "-qm", branch)
                 git("switch", "-q", "base")
                 git("merge", "--no-ff", "-qm", "merge", branch)
-                check(expected)
-                check("true", "push")
+                with self.subTest(path=path):
+                    check(expected)
+                    check("true", "push")
             self.assertEqual(index.read_bytes(), b"sentinel")
 
     def test_fedora_beta_tag_pipeline_is_version_independent(self):

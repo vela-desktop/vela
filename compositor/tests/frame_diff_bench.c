@@ -224,6 +224,20 @@ static int test_diff(void)
     CHECK(damage_is(&f, 0, 0, 16, 16));
     finish_fixture(&f);
 
+    // A replacement icon can reuse the old node and texture addresses.
+    // Only its serial changes, and only its own rectangle needs damage.
+    init_fixture(&f, 2, STABLE);
+    struct wlr_texture texture = { .width = 16, .height = 16 };
+    f.frame.last.items[1].texture = &texture;
+    f.frame.last.items[1].buffer_serial = 1;
+    f.frame.current.items[1] = f.frame.last.items[1];
+    tick(&f);
+    CHECK(!vela_region_not_empty(&f.frame.scene_damage));
+    f.frame.current.items[1].buffer_serial = 2;
+    tick(&f);
+    CHECK(damage_is(&f, 16, 0, 16, 16));
+    finish_fixture(&f);
+
     init_fixture(&f, 1, MOVE);
     tick(&f);
     CHECK(damage_is(&f, 0, 0, 17, 16));

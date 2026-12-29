@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "permanentremoval.h"
+#include "fileidentity.h"
 
 #include <QAbstractItemModel>
 #include <QHash>
@@ -17,6 +17,10 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+
+namespace vela::files::removal {
+class BinBatch;
+}
 
 class AppModel;
 class TransferJobsModel;
@@ -206,7 +210,7 @@ private:
         // The metadata worker hands the batch off to one serial restore
         // queue. Siblings can share a new ctime after a successful unlink.
         std::shared_ptr<vela::files::removal::BinBatch> batch;
-        bool current() const { return batch->current(target); }
+        bool current() const;
     };
     struct Transfer {
         QStringList sources;

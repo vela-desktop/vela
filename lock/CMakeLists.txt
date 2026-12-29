@@ -42,7 +42,7 @@ target_compile_options(vela-lock PRIVATE -Wall -Wextra -Wno-unused-parameter -Wn
 # The theme, the accent and its tonal roles (look.h); Ctrl+A as the other
 # shortcuts find it (common/shortcuts).
 target_link_libraries(vela-lock PRIVATE vela-alloc Qt6::Gui Qt6::Svg Qt6::DBus PkgConfig::LOCK_DEPS ${PAM_LIBRARY}
-    vela-color vela-dates vela-shortcuts vela-theme-tokens)
+    vela-color vela-languages vela-dates vela-shortcuts vela-themefile)
 
 # Fast, display-independent pixel tests for the actual login blur implementation.
 # These run in regular non-GPU CTest jobs and do not require a Wayland session.
@@ -55,20 +55,20 @@ if(VELA_BUILD_TOOLS)
     # The lock's theme, accent and colors (look.h), on private settings.
     add_executable(vela-lock-look-tests tests/test_lock_look.cpp)
     target_include_directories(vela-lock-look-tests PRIVATE ${PROJECT_SOURCE_DIR}/common/src)
-    target_link_libraries(vela-lock-look-tests PRIVATE Qt6::Gui vela-color vela-theme-tokens)
+    target_link_libraries(vela-lock-look-tests PRIVATE Qt6::Gui vela-color vela-languages vela-themefile)
     target_compile_options(vela-lock-look-tests PRIVATE -Wall -Wextra)
     vela_add_qt_test(NAME lock-look COMMAND vela-lock-look-tests TIMEOUT 30 LABELS unit)
 
     # The lock's drawing (drawing.h), painted offscreen and read back.
     add_executable(vela-lock-drawing-tests tests/test_lock_drawing.cpp)
     target_include_directories(vela-lock-drawing-tests PRIVATE ${PROJECT_SOURCE_DIR}/common/src)
-    target_link_libraries(vela-lock-drawing-tests PRIVATE Qt6::Gui Qt6::Svg vela-color vela-theme-tokens)
+    target_link_libraries(vela-lock-drawing-tests PRIVATE Qt6::Gui Qt6::Svg vela-color vela-languages vela-themefile)
     target_compile_options(vela-lock-drawing-tests PRIVATE -Wall -Wextra)
     vela_add_qt_test(NAME lock-drawing COMMAND vela-lock-drawing-tests ISOLATE_XDG TIMEOUT 30 LABELS unit)
 
     add_executable(vela-lock-keyboard-tests tests/test_lock_keyboard.cpp)
     target_include_directories(vela-lock-keyboard-tests PRIVATE ${PROJECT_SOURCE_DIR}/common/src)
-    target_link_libraries(vela-lock-keyboard-tests PRIVATE Qt6::Gui Qt6::Svg PkgConfig::LOCK_DEPS vela-color vela-theme-tokens)
+    target_link_libraries(vela-lock-keyboard-tests PRIVATE Qt6::Gui Qt6::Svg PkgConfig::LOCK_DEPS vela-color vela-languages vela-themefile)
     target_compile_options(vela-lock-keyboard-tests PRIVATE -Wall -Wextra)
     vela_add_qt_test(NAME lock-keyboard COMMAND vela-lock-keyboard-tests ISOLATE_XDG TIMEOUT 30 LABELS unit)
 
