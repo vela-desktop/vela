@@ -497,11 +497,10 @@ VkCommandBuffer vela_renderer_upload_commands(struct vela_renderer *renderer);
 // Submits the uploads recorded so far on their own, without waiting for the
 // next drawing. false if the submission failed.
 bool vela_renderer_flush_uploads(struct vela_renderer *renderer);
-// Staging for the next upload piece: up to `rows` rows of row_bytes
-// (<= VELA_UPLOAD_PIECE_BYTES), as many as fit in the chunk being filled or
-// in a fresh one; *staged says how many. false: the upload budget is used up.
-bool vela_renderer_stage_rows(struct vela_renderer *renderer, size_t row_bytes, uint32_t rows, uint32_t *staged,
-    struct vela_staging *out);
+// Return the number of whole rows that fit in the current or a fresh
+// upload chunk, up to `rows`. Zero means no staging is available.
+uint32_t vela_renderer_stage_rows(
+    struct vela_renderer *renderer, size_t row_bytes, uint32_t rows, struct vela_staging *out);
 // Whether every row of these rectangles fits in the upload budget now, with
 // the chunks it needs allocated: then vela_renderer_stage_rows can't fail
 // for them until the next submission. Nothing is staged.

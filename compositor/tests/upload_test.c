@@ -1687,6 +1687,25 @@ static void opaque_upload(void)
     }
 }
 
+// A caller must be able to stop before inspecting any bytes when the
+// staging budget runs out, even with a transparent panel to check.
+static void whole_rows_or_none(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    struct vela_staging stage;
+    assert(!vela_renderer_stage_rows(f.renderer, 0, 1, &stage));
+    assert(!vela_renderer_stage_rows(f.renderer, BPP, 0, &stage));
+    assert(!vela_renderer_stage_rows(f.renderer, VELA_UPLOAD_PIECE_BYTES + 1, 1, &stage));
+    assert(!f.renderer->staging_count);
+    for (int i = 0; i < VELA_UPLOAD_MAX_CHUNKS; ++i) {
+        assert(vela_renderer_stage_rows(f.renderer, VELA_UPLOAD_PIECE_BYTES, 2, &stage) == 1);
+        assert(stage.data && stage.offset == 0);
+    }
+    assert(!vela_renderer_stage_rows(f.renderer, BPP, 1, &stage));
+    fixture_finish(&f);
+}
+
 static void transparent_panel_upload(void)
 {
     struct fixture f;
@@ -2250,6 +2269,7 @@ int main(void)
     dmabuf_release_with_pending_upload(false);
     dmabuf_failed_view_drops_import();
     opaque_upload();
+    whole_rows_or_none();
     transparent_panel_upload();
     small_upload_is_in_place();
     fragmented_damage_preserves_pixels();

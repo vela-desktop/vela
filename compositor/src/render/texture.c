@@ -274,14 +274,13 @@ static int32_t copy_pieces(struct vela_texture *texture, VkCommandBuffer cmd, Vk
     uint32_t width = (uint32_t)(rect->x2 - rect->x1);
     size_t row_bytes = (size_t)width * bpp;
     while (width > 0 && row < rect->y2) {
-        uint32_t rows = 0;
         struct vela_staging staging;
-        if (!vela_renderer_stage_rows(renderer, row_bytes, (uint32_t)(rect->y2 - row), &rows, &staging)) {
-            break;
-        }
+        uint32_t rows = vela_renderer_stage_rows(renderer, row_bytes, (uint32_t)(rect->y2 - row), &staging);
+        size_t bytes = row_bytes * rows;
+        if (!bytes) break;
         const uint8_t *src = data + (size_t)row * stride + (size_t)rect->x1 * bpp;
         if (stride == row_bytes) {
-            copy_row(staging.data, src, row_bytes * rows, alpha);
+            copy_row(staging.data, src, bytes, alpha);
         } else {
             for (uint32_t y = 0; y < rows; ++y) {
                 copy_row(staging.data + y * row_bytes, src + y * stride, row_bytes, alpha);
@@ -290,7 +289,7 @@ static int32_t copy_pieces(struct vela_texture *texture, VkCommandBuffer cmd, Vk
         // An opening panel can start with transparent black. Inspect only
         // our own snapshot, never re-read a mutable client's SHM mapping.
         if (zero && *zero) {
-            *zero = staging.data[0] == 0 && memcmp(staging.data, staging.data + 1, row_bytes * rows - 1) == 0;
+            *zero = staging.data[0] == 0 && memcmp(staging.data, staging.data + 1, bytes - 1) == 0;
         }
         const VkBufferImageCopy copy = {
             .bufferOffset = staging.offset,

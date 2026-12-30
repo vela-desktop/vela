@@ -940,31 +940,29 @@ static struct staging_chunk *fresh_upload_chunk(struct vela_renderer *r)
     return chunk;
 }
 
-bool vela_renderer_stage_rows(struct vela_renderer *r, size_t row_bytes, uint32_t rows, uint32_t *staged,
-    struct vela_staging *out)
+uint32_t vela_renderer_stage_rows(struct vela_renderer *r, size_t row_bytes, uint32_t rows, struct vela_staging *out)
 {
-    *staged = 0;
     if (vela_vulkan_unusable(r->vk) || rows == 0 || row_bytes == 0 || row_bytes > VELA_UPLOAD_PIECE_BYTES) {
-        return false;
+        return 0;
     }
     struct staging_chunk *chunk = current_upload_chunk(r);
     if (!chunk || chunk->size - chunk->used < row_bytes) {
         chunk = fresh_upload_chunk(r);
-        if (!chunk) return false;
+        if (!chunk) return 0;
         chunk->used = 0;
         chunk->point = UINT64_MAX; // in use by commands not submitted yet
         r->upload_chunk = chunk->buffer;
     }
     chunk->staged_at = vela_now_ns();
     VkDeviceSize fit = (chunk->size - chunk->used) / row_bytes;
-    *staged = fit < rows ? (uint32_t)fit : rows;
+    uint32_t staged = fit < rows ? (uint32_t)fit : rows;
     out->buffer = chunk->buffer;
     out->offset = chunk->used;
     out->data = chunk->data + chunk->used;
-    VkDeviceSize end = align_piece(chunk->used + (VkDeviceSize)*staged * row_bytes);
+    VkDeviceSize end = align_piece(chunk->used + (VkDeviceSize)staged * row_bytes);
     chunk->used = end < chunk->size ? end : chunk->size;
     ++r->upload_stats.pieces;
-    return true;
+    return staged;
 }
 
 bool vela_renderer_reserve_upload(
