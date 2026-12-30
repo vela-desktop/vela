@@ -33,10 +33,12 @@ class SearchResults : public QAbstractListModel {
     Q_PROPERTY(int count READ count NOTIFY countChanged)
     // Settings pages are among the results (Vela's Settings is installed).
     Q_PROPERTY(bool searchesSettings READ searchesSettings NOTIFY sourcesChanged)
+    Q_PROPERTY(QStringList matchingWindows READ matchingWindows NOTIFY matchingWindowsChanged)
+    Q_PROPERTY(QVariantList sessionActions READ sessionActions WRITE setSessionActions NOTIFY sessionActionsChanged)
 
 public:
     enum Role {
-        KindRole = Qt::UserRole + 1, // "app", "window", "setting" or "calculator"
+        KindRole = Qt::UserRole + 1, // "app", "window", "setting", "calculator" or "session"
         GroupRole, // the same names, for the view's sections
         ResultIdRole, // an app's desktop id, a Settings page's id
         TitleRole,
@@ -45,7 +47,7 @@ public:
     };
 
     // A group's place among the others.
-    enum class Group { Calculator, Apps, Windows, Settings };
+    enum class Group { Calculator, Apps, Windows, Settings, Session };
 
     struct Row {
         Group group = Group::Apps;
@@ -83,6 +85,11 @@ public:
     // Does what the row says: launches the app, opens the Settings page,
     // brings the window forward, copies the result. False if it couldn't.
     Q_INVOKABLE bool activate(int row);
+    // Orbit can raise an existing app or invoke a Power menu entry.
+    Q_INVOKABLE QVariantMap actionAt(int row) const;
+    QVariantList sessionActions() const { return m_sessionActions; }
+    void setSessionActions(const QVariantList& actions);
+    QStringList matchingWindows() const { return m_matchingWindows; }
     // The calculator row's menu: "Copy expression".
     Q_INVOKABLE bool copyExpression(int row);
 
@@ -108,7 +115,7 @@ public:
     // rows follow while there is a query.
     Q_SLOT void windowsChanged();
 
-    QList<Row> windowRows(const AppSearch::Query& query);
+    QList<Row> windowRows(const AppSearch::Query& query, QStringList* matches = nullptr);
 
     // The groups in the order §4.3 gives them, for rows already sorted
     // within each group (exposed for tests).
@@ -118,6 +125,8 @@ signals:
     void queryChanged();
     void countChanged();
     void sourcesChanged();
+    void matchingWindowsChanged();
+    void sessionActionsChanged();
 
 private:
     struct SettingsItem {
@@ -145,6 +154,8 @@ private:
 
     AppModel* m_apps;
     QString m_query;
+    QVariantList m_sessionActions;
+    QStringList m_matchingWindows;
     QList<Row> m_rows;
     QList<int> m_keys; // a distinct number per row, for listdiff.h
     QHash<QString, int> m_keyIds; // group and id -> its number

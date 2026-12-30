@@ -26,7 +26,9 @@ Window {
     readonly property bool expressive: style.expressive
     readonly property bool orbit: style.orbit
     // On a very small usable area the existing app list stays reachable.
-    readonly property bool overview: orbit && width >= 640 && height >= 416
+    // Choose the layout from the output, independently of the size of the
+    // previous panel while a style change is being applied.
+    readonly property bool overview: orbit && usableWidth >= 640 && usableHeight >= 416
     property bool browsing: false
     readonly property bool orbitHome: overview && !browsing && search.text.length === 0 && !search.inputMethodComposing
     readonly property real gap: 12 // from the taskbar
@@ -39,14 +41,18 @@ Window {
     // §11.3).
     readonly property QtObject bar: Styles.taskbar
     readonly property int edges: bar.edgeAnchor | (bar.vertical ? 1 : atLeft ? 4 : 0)
-    readonly property real panelWidth: !orbit ? style.width - 20
-        : Math.min(style.width - 20, width - 32, searching && overview ? Math.max(360, width * 0.42) : width)
-    width: orbit ? Screen.width - (bar.vertical ? bar.thickness : 0)
+    readonly property real usableWidth: Screen.width - (bar.vertical ? bar.thickness : 0)
+    readonly property real panelWidth: overview ? Math.min(440, Math.max(320, usableWidth * 0.375))
+        : orbit ? Math.min(style.width - 20, usableWidth - 32) : style.width - 20
+    readonly property int pinColumns: overview ? Math.max(3, Math.floor((panelWidth - 60) / 78)) : 6
+    width: orbit ? usableWidth
         : bar.pad("left", edges, gap, room) + panelWidth + bar.pad("right", edges, gap, room)
     // On short outputs it gets shorter: the search at the top must stay
     // visible, the shadow above it is cut.
     readonly property real usableHeight: Screen.height - (bar.vertical ? 0 : bar.thickness)
-    readonly property real panelHeight: Math.min(style.height - 32, usableHeight - 44)
+    readonly property real panelHeight: overview ? Math.min(usableHeight - 116,
+        searching ? Math.min(550, 76 + Math.max(74, results.contentHeight)) : 610)
+        : Math.min(style.height - 32, usableHeight - 44)
     height: orbit ? usableHeight
         : Math.min(bar.pad("top", edges, gap, room) + panelHeight + bar.pad("bottom", edges, gap, room), usableHeight)
     color: "transparent"
@@ -141,7 +147,7 @@ Window {
     }).filter(s => s !== null)
     // Room between the avatar and Power, for the name and the shortcuts
     // (40 each, 4 apart).
-    readonly property real footerRoom: footer.width - 32 - 32 - 12 - 24 - 40 - 8
+    readonly property real footerRoom: footer.width - 32 - 32 - 12 - 24 - (overview ? 0 : 40) - 8
     readonly property int shortcutsShown: {
         const n = shortcutsAvailable.length
         return n * 44 <= footerRoom ? n : Math.max(0, Math.floor((footerRoom - 44) / 44))
@@ -151,13 +157,14 @@ Window {
     // The footer's items for the keyboard: the shortcuts shown, "…", Power.
     readonly property var footerItems: {
         const out = []
-        for (let i = 0; i < shortcutsShown; ++i) {
+        for (let i = 0; i < shortcutsShown && !(overview && searching); ++i) {
             const s = shortcutsAvailable[i]
             out.push({ name: s.name, activate: () => root.openShortcut(s.id) })
         }
-        if (overflowShown) {
+        if (overflowShown && !(overview && searching)) {
             out.push({ name: qsTr("More shortcuts"), activate: () => root.openMoreShortcuts() })
         }
+        if (overview) out.push({ name: qsTr("Lock"), activate: () => lockButton.clicked() })
         out.push({ name: qsTr("Power"), activate: () => { powerButton.menuOpen = !powerButton.menuOpen } })
         return out
     }
@@ -179,7 +186,7 @@ Window {
         const entries = []
         for (let i = 0; i < powerEntries.children.length; ++i) {
             const e = powerEntries.children[i]
-            if (e.visible && e.text !== undefined) {
+            if (e.available && e.text !== undefined) {
                 entries.push(e)
             }
         }
@@ -187,7 +194,7 @@ Window {
         switch (event.key) {
         case Qt.Key_Escape:
             powerButton.menuOpen = false
-            select("footer", footerItems.length - 1)
+            if (!orbitHome) select("footer", footerItems.length - 1)
             return true
         case Qt.Key_Up:
             powerButton.choice = entries[at <= 0 ? entries.length - 1 : at - 1]
@@ -205,7 +212,7 @@ Window {
         case Qt.Key_Return:
         case Qt.Key_Enter:
         case Qt.Key_Space:
-            if (powerButton.choice) {
+            if (!event.isAutoRepeat && powerButton.choice && at >= 0) {
                 const chosen = powerButton.choice
                 powerButton.menuOpen = false
                 chosen.clicked()
@@ -348,6 +355,9 @@ Window {
     component PowerEntry: ListItem {
         id: entry
         default property alias glyph: glyphSlot.data
+        property bool available: true
+        visible: available
+        onAvailableChanged: if (!available && powerButton.choice === entry) powerButton.choice = null
         width: parent ? parent.width : 0
         height: 36
         highlighted: powerButton.choice === entry
@@ -374,6 +384,22 @@ Window {
             text: entry.text
             color: Theme.text
             font.pixelSize: Theme.fontBody
+        }
+    }
+
+    // The menu owns the translated names, availability and activation.
+    // Search only offers the entries which can be chosen right now.
+    Binding {
+        target: Results
+        property: "sessionActions"
+        value: {
+            const actions = []
+            if (root.orbit && root.visible) {
+                for (const entry of powerEntries.children) {
+                    if (entry.available) actions.push({ id: entry.objectName, title: entry.text, icon: entry.icon.name || "system-log-out" })
+                }
+            }
+            return actions
         }
     }
 
@@ -430,21 +456,44 @@ Window {
         if (!motion.opened) {
             return
         }
+        powerButton.menuOpen = false
         Shell.startMenuOpen = false
         motion.close(!visible)
     }
 
+    // Track the exact desktop entry across all outputs and desktops, even
+    // when several entries share one taskbar button.
+    readonly property var runningApps: orbit && visible ? new Set(Tasks.runningDesktopIds) : null
+    function isRunning(id) { return !!runningApps && runningApps.has(id) }
+    function launchApp(id) {
+        if (id && !Apps.isHidden(id) && ((orbit && Tasks.showDesktopApp(id)) || Apps.launchId(id))) close()
+    }
     function launch(row) {
-        if (row >= 0 && row < grid.count && Apps.launch(row)) {
-            close()
-        }
+        if (row >= 0 && row < grid.count) launchApp(Apps.idAt(row))
     }
 
-    // A search result: what it says (SearchResults::activate).
     function activateResult(row) {
-        if (Results.activate(row)) {
-            close()
+        if (orbit) {
+            const action = Results.actionAt(row)
+            if (action.kind === "app") {
+                launchApp(action.id)
+                return
+            }
+            if (action.kind === "session") {
+                // A search hit must never sign out or turn off the machine
+                // directly. Confirm the choice in the regular Power menu.
+                for (const entry of powerEntries.children) {
+                    if (entry.objectName === action.id && entry.available) {
+                        powerButton.menuOpen = true
+                        powerButton.choice = entry
+                        announce(entry.text)
+                        break
+                    }
+                }
+                return
+            }
         }
+        if (Results.activate(row)) close()
     }
 
     // ---------------------------------------------------- keyboard selection --
@@ -471,7 +520,7 @@ Window {
             list: searching ? 0 : grid.count,
             results: searching ? results.count : 0,
             footer: footerItems.length,
-            columns: 6,
+            columns: pinColumns,
             searching: searching,
             page: Math.max(1, Math.floor(grid.height / 48) - 1)
         }
@@ -534,7 +583,7 @@ Window {
             const row = results.itemAtIndex(results.currentIndex)
             name = row ? row.title : ""
             kind = !row ? "" : row.kind === "window" ? qsTr("window") : row.kind === "setting" ? qsTr("setting")
-                : row.kind === "calculator" ? qsTr("result") : qsTr("app")
+                : row.kind === "calculator" ? qsTr("result") : row.kind === "session" ? qsTr("Session") : qsTr("app")
             index = results.currentIndex
             count = results.count
         } else if (part === "footer" && footerSelection >= 0) {
@@ -550,9 +599,7 @@ Window {
 
     function activateSelection() {
         if (part === "pins" && pinnedSelection >= 0) {
-            if (Apps.launchId(pinned[pinnedSelection].id)) {
-                close()
-            }
+            launchApp(pinned[pinnedSelection].id)
         } else if (part === "list") {
             launch(grid.currentIndex)
         } else if (part === "results" || (part === "search" && searching)) {
@@ -588,7 +635,7 @@ Window {
 
     // Alt+Shift+arrows: the selected pin one place on (§6).
     function movePinByKey(direction) {
-        const to = StartKeys.movedPin(pinnedSelection, pinned.length, 6, direction)
+        const to = StartKeys.movedPin(pinnedSelection, pinned.length, pinColumns, direction)
         if (to < 0) {
             return
         }
@@ -624,11 +671,11 @@ Window {
             event.accepted = true
             return
         }
-        if (orbitHome && orbitLoader.item) {
-            if (orbitLoader.item.handleKey(event)) {
-                event.accepted = true
-                return
-            }
+        if (overview && orbitLoader.item && orbitLoader.item.handleKey(event)) {
+            event.accepted = true
+            return
+        }
+        if (orbitHome) {
             // Alt+letter enters the same alphabet as All apps.
             if (!alt || ctrl || shift || event.key < Qt.Key_A || event.key > Qt.Key_Z) return
             browsing = true
@@ -787,7 +834,7 @@ Window {
         // Keep its native drag source alive until Qt reports the result.
         property bool dragging: false
         active: dragging || (root.visible && root.overview)
-        visible: !root.browsing || root.searching
+        visible: root.overview
         enabled: motion.opened
         opacity: motion.opacity
         z: root.orbitHome ? 1 : 0
@@ -801,6 +848,16 @@ Window {
             onWindowRequested: identifier => Shell.windowAction(identifier, "activate")
             pins: Config.startPinned ? root.pinned : []
             home: root.orbitHome
+            panelWidth: root.panelWidth
+            matchingWindows: Results.matchingWindows
+            onLaunchRequested: id => root.launchApp(id)
+            onReturnToRing: {
+                root.browsing = false
+                search.clear()
+                root.resetSelection()
+            }
+            onLockRequested: lockButton.clicked()
+            onPowerRequested: powerButton.menuOpen = true
             away: motion.away
             query: search.text.trim()
             onDismiss: root.close()
@@ -815,6 +872,38 @@ Window {
         }
     }
 
+    Item {
+        id: orbitActions
+        visible: root.overview
+        enabled: motion.opened
+        opacity: motion.opacity
+        z: 2
+        anchors { right: parent.right; bottom: parent.bottom; rightMargin: 14; bottomMargin: 10 }
+        width: 86
+        height: 40
+        Button {
+            id: lockButton
+            objectName: "orbitLock"
+            width: 40
+            height: 40
+            padding: 0
+            subtle: true
+            Accessible.name: qsTr("Lock")
+            onClicked: { root.close(); Shell.lock() }
+            contentItem: Item {
+                OrbitGlyph {
+                    anchors.centerIn: parent
+                    name: "lock"
+                    width: 20
+                }
+            }
+            FocusRing {
+                visible: root.orbitHome ? !!orbitLoader.item && orbitLoader.item.lockSelected
+                    : root.part === "footer" && root.footerSelection === root.footerItems.length - 2
+            }
+        }
+    }
+
     // It comes 140 units from behind the taskbar, where the window cuts it,
     // and leaves the same way.
     PanelMotion {
@@ -825,19 +914,29 @@ Window {
         width: root.panelWidth
         height: root.panelHeight
         offset: root.orbit ? Qt.point(0, 0) : root.bar.towards(140)
+        duration: root.overview ? 420 : Theme.slow
         onClosed: root.visible = false
         onVisibleAreaChanged: if (!root.orbit) root.updateBlur()
 
         Shadow {
             id: shadow
             target: panel
-            opacity: root.orbitHome ? 0 : 1
+            opacity: panel.opacity
         }
 
         Rectangle {
             id: panel
             // Keep the text input focused on the ring, including for IMEs.
             opacity: root.orbitHome ? 0 : 1
+            scale: root.orbitHome ? 1 - 0.04 * Theme.motion : 1
+            Behavior on opacity {
+                enabled: root.overview && !root.orbitHome && motion.opened
+                Eased { duration: Theme.fast }
+            }
+            Behavior on scale {
+                enabled: root.overview && !root.orbitHome && motion.opened
+                Eased {}
+            }
 
             anchors.fill: parent
             radius: root.style.radius
@@ -851,28 +950,42 @@ Window {
             // text 24 from its ends, Vela's choice.
             Rectangle {
                 id: searchBox
-                readonly property int textMargin: root.expressive ? 24 : 18
-                anchors { top: parent.top; left: parent.left; right: parent.right; margins: 24 }
-                height: root.expressive ? 56 : 38
+                readonly property int textMargin: root.overview ? 42 : root.expressive ? 24 : 18
+                anchors { top: parent.top; left: parent.left; right: parent.right; margins: root.overview ? 8 : 24 }
+                height: root.overview ? 44 : root.expressive ? 56 : 38
                 radius: height / 2
-                color: root.expressive ? Theme.surfaceContainerHigh : Theme.control
-                border.width: search.activeFocus && !root.expressive ? 1 : 0
+                color: root.overview ? "transparent" : root.expressive ? Theme.surfaceContainerHigh : Theme.control
+                border.width: search.activeFocus && !root.expressive && !root.overview ? 1 : 0
                 border.color: Theme.accent
 
+                OrbitGlyph {
+                    visible: root.overview
+                    anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
+                    width: 21
+                    name: "search"
+                }
+                Rectangle {
+                    visible: root.overview
+                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                    height: 1
+                    color: Theme.stroke
+                }
                 Text {
                     anchors { left: parent.left; leftMargin: searchBox.textMargin; verticalCenter: parent.verticalCenter }
                     visible: search.text.length === 0
-                    text: Results.searchesSettings ? qsTr("Search apps, settings and windows") : qsTr("Search apps and windows")
+                    text: root.overview ? qsTr("All apps") : Results.searchesSettings ? qsTr("Search apps, settings and windows") : qsTr("Search apps and windows")
                     color: Theme.textSecondary
                     font.pixelSize: Theme.fontBody
                 }
 
                 MenuTextField {
                     id: search
+                    font.pixelSize: root.overview ? Theme.fontBody + 4 : Theme.fontBody
                     anchors { left: parent.left; right: parent.right; leftMargin: searchBox.textMargin; rightMargin: searchBox.textMargin; verticalCenter: parent.verticalCenter }
                     mapToScreen: (x, y) => root.screenPoint(search, x, y)
 
                     onTextChanged: {
+                        if (root.orbit) powerButton.menuOpen = false
                         Results.query = text
                         root.resetSelection()
                     }
@@ -890,7 +1003,7 @@ Window {
 
             Text {
                 id: sectionTitle
-                anchors { top: searchBox.bottom; left: parent.left; topMargin: 20; leftMargin: 32 }
+                anchors { top: searchBox.bottom; left: parent.left; topMargin: root.overview ? 10 : 20; leftMargin: root.overview ? 18 : 32 }
                 visible: !root.searching
                 // "All apps" once the pinned apps have scrolled away.
                 text: root.showPinned && (!grid.headerItem || grid.contentY < grid.headerItem.y + grid.headerItem.height - 40)
@@ -957,7 +1070,7 @@ Window {
                 anchors {
                     top: sectionTitle.bottom; bottom: footer.top
                     left: parent.left; right: alphabet.left
-                    topMargin: 10; leftMargin: 20; rightMargin: 4; bottomMargin: 8
+                    topMargin: 10; leftMargin: root.overview ? 8 : 20; rightMargin: 4; bottomMargin: 8
                 }
                 clip: true
                 // Detached while searching: hidden, it would still follow
@@ -976,6 +1089,7 @@ Window {
                     styleVariant: root.expressive ? "expressive" : ""
                     current: root.selecting && root.part === "list" && index === grid.currentIndex
                     launcherUrl: Apps.desktopUrl(appRow.appId)
+                    running: root.isRunning(appRow.appId)
                     Drag.onDragStarted: root.pinDragOrbit = root.orbit
                     // A click on its letter keeps only that letter's apps
                     // (§5.3); on the letter chosen, all again.
@@ -1008,21 +1122,22 @@ Window {
                         radius: Theme.shapeExtraLarge
                     }
 
-                    // Six columns. While a pin or an app from the list is
+                    // While a pin or an app from the list is
                     // dragged over them (§6), the tiles make room where it
                     // would land, sliding with the theme's motion.
                     Item {
                         id: pinnedArea
                         objectName: "pinnedGrid"
-                        readonly property real cellWidth: Math.floor(grid.width / 6)
+                        readonly property int columns: root.pinColumns
+                        readonly property real cellWidth: Math.floor(grid.width / columns)
                         readonly property real cellHeight: root.style.cellHeight
                         // Where the dragged app would land, and the pin it
                         // comes from (-1 for an app from the list).
                         property int dropSlot: -1
                         property int dragFrom: -1
                         readonly property int slots: root.pinned.length + (dropSlot >= 0 && dragFrom < 0 ? 1 : 0)
-                        width: cellWidth * 6
-                        height: Math.ceil(Math.max(1, slots) / 6) * cellHeight
+                        width: cellWidth * columns
+                        height: Math.ceil(Math.max(1, slots) / columns) * cellHeight
 
                         function slotOf(index) {
                             if (dropSlot < 0) {
@@ -1039,9 +1154,9 @@ Window {
                         }
                         function slotAt(x, y) {
                             const last = root.pinned.length - (dragFrom >= 0 ? 1 : 0)
-                            const column = Math.max(0, Math.min(5, Math.floor(x / cellWidth)))
+                            const column = Math.max(0, Math.min(columns - 1, Math.floor(x / cellWidth)))
                             const row = Math.max(0, Math.floor(y / cellHeight))
-                            return Math.min(row * 6 + column, last)
+                            return Math.min(row * columns + column, last)
                         }
 
                         Repeater {
@@ -1052,8 +1167,8 @@ Window {
                                 id: pinnedTile
                                 required property var modelData
                                 readonly property int slot: pinnedArea.slotOf(index)
-                                x: (slot % 6) * pinnedArea.cellWidth
-                                y: Math.floor(slot / 6) * pinnedArea.cellHeight
+                                x: (slot % pinnedArea.columns) * pinnedArea.cellWidth
+                                y: Math.floor(slot / pinnedArea.columns) * pinnedArea.cellHeight
                                 width: pinnedArea.cellWidth
                                 height: pinnedArea.cellHeight
                                 Behavior on x { enabled: pinnedArea.dropSlot >= 0; Eased {} }
@@ -1070,11 +1185,7 @@ Window {
                                 launcherUrl: Apps.desktopUrl(modelData.id)
                                 Drag.onDragStarted: root.pinDragOrbit = root.orbit
                                 onLauncherDropped: root.launcherCopied()
-                                onActivated: {
-                                    if (Apps.launchId(modelData.id)) {
-                                        root.close()
-                                    }
-                                }
+                                onActivated: root.launchApp(modelData.id)
                                 onContextRequested: (x, y) => root.openAppMenu(pinnedTile, x, y, modelData.id, true)
                             }
                         }
@@ -1211,7 +1322,8 @@ Window {
                 anchors {
                     top: searchBox.bottom; bottom: footer.top
                     left: parent.left; right: parent.right
-                    topMargin: 12; leftMargin: 20; rightMargin: 20; bottomMargin: 8
+                    topMargin: root.overview ? 0 : 12; bottomMargin: 8
+                    leftMargin: root.overview ? 8 : 20; rightMargin: root.overview ? 8 : 20
                 }
                 visible: root.searching
                 clip: true
@@ -1230,9 +1342,10 @@ Window {
                     text: section === "app" ? qsTr("Apps")
                         : section === "window" ? qsTr("Windows")
                         : section === "setting" ? qsTr("Settings")
+                        : section === "session" ? qsTr("Session")
                         : qsTr("Calculator")
-                    color: Theme.text
-                    font.pixelSize: Theme.fontBody
+                    color: root.overview ? Theme.textSecondary : Theme.text
+                    font.pixelSize: root.overview ? Theme.fontCaption : Theme.fontBody
                     font.weight: root.expressive ? Theme.weightEmphasis : Font.DemiBold
                 }
 
@@ -1242,6 +1355,9 @@ Window {
                     styleVariant: root.expressive ? "expressive" : ""
                     current: root.part === "results" && ListView.isCurrentItem
                     launcherUrl: kind === "app" ? Apps.desktopUrl(resultId) : ""
+                    running: kind === "app" && root.isRunning(resultId)
+                    keyHint: !root.overview ? "" : current ? qsTr("Enter")
+                        : kind === "window" && orbitLoader.item ? String(orbitLoader.item.windowNumber(resultId) || "") : ""
                     onActivated: root.activateResult(index)
                     onLauncherDropped: root.close()
                     onContextRequested: (x, y) => {
@@ -1306,13 +1422,13 @@ Window {
             // "…".
             Rectangle {
                 id: footer
-                visible: !root.orbitHome
+                visible: !root.orbitHome && !(root.overview && root.searching)
                 // Changing the bar height can uncover the ring on a short
                 // display. Never keep a hidden power action on the keyboard.
                 onVisibleChanged: if (!visible && powerButton) powerButton.menuOpen = false
                 objectName: "startFooter"
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                height: 60
+                height: root.overview && root.searching ? 0 : 60
                 color: "transparent"
 
                 Rectangle {
@@ -1404,7 +1520,7 @@ Window {
                 Row {
                     id: shortcuts
                     objectName: "startShortcuts"
-                    anchors { right: powerButton.left; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                    anchors { right: parent.right; rightMargin: root.overview ? 24 : 68; verticalCenter: parent.verticalCenter }
                     spacing: 4
                     layoutDirection: Qt.LeftToRight
 
@@ -1437,7 +1553,8 @@ Window {
                 Button {
                     id: powerButton
                     objectName: "startPower"
-                    anchors { right: parent.right; rightMargin: 24; verticalCenter: parent.verticalCenter }
+                    parent: root.overview ? orbitActions : footer
+                    anchors { right: parent.right; rightMargin: root.overview ? 0 : 24; verticalCenter: parent.verticalCenter }
                     // In the panel's corner, 24 from its side (10 from below).
                     outerRadius: panel.radius
                     outerGap: 24
@@ -1454,7 +1571,10 @@ Window {
                     Accessible.name: qsTr("Power")
                     onClicked: menuOpen = !menuOpen
 
-                    FocusRing { visible: root.part === "footer" && root.footerSelection === root.footerItems.length - 1 && !powerButton.menuOpen }
+                    FocusRing {
+                        visible: !powerButton.menuOpen && (root.orbitHome ? !!orbitLoader.item && orbitLoader.item.powerSelected
+                            : root.part === "footer" && root.footerSelection === root.footerItems.length - 1)
+                    }
 
                     // The power symbol: a circle open at the top and a bar.
                     contentItem: Item {
@@ -1493,6 +1613,7 @@ Window {
                         color: Theme.popup
                         border.width: 1
                         border.color: Theme.stroke
+                        enabled: powerButton.menuOpen
                         opacity: powerButton.menuOpen ? 1 : 0
                         visible: opacity > 0
                         Behavior on opacity { Eased { duration: Theme.fast } }
@@ -1515,14 +1636,14 @@ Window {
                                 objectName: "powerSleep"
                                 icon.name: "system-suspend"
                                 text: qsTr("Sleep")
-                                visible: Power.canSuspend
+                                available: Power.canSuspend
                                 onClicked: { root.close(); Power.suspend() }
                             }
                             PowerEntry {
                                 objectName: "powerHibernate"
                                 icon.name: "system-suspend-hibernate"
                                 text: qsTr("Hibernate")
-                                visible: Power.canHibernate
+                                available: Power.canHibernate
                                 onClicked: { root.close(); Power.hibernate() }
                             }
                             PowerEntry {

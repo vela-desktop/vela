@@ -29,11 +29,11 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         width: slot.diameter
         height: width
-        radius: width / 2
+        radius: slot.launcher ? width * 0.26 : width / 2
         scale: mouse.pressed ? 1 - 0.06 * Theme.motion : slot.hot ? 1 + 0.065 * Theme.motion : 1
         Behavior on scale { Eased { duration: Theme.fast } }
-        color: slot.launcher ? "transparent" : slot.hot ? Theme.subtlePressed : Theme.subtleHover
-        border.color: slot.launcher ? "transparent" : slot.hot ? Theme.accent : Theme.textSecondary
+        color: slot.launcher ? Theme.taskbar : slot.hot ? Theme.subtlePressed : Theme.subtleHover
+        border.color: slot.hot ? Theme.accent : slot.launcher ? Theme.stroke : Theme.textSecondary
         border.width: 1
 
         Rectangle {
@@ -48,7 +48,7 @@ Item {
         Icon {
             visible: slot.launcher
             anchors.centerIn: parent
-            size: slot.diameter
+            size: Math.round(slot.diameter * 0.78)
             name: visible ? slot.entry.iconName || "application-x-executable" : ""
             mipmap: true
         }
@@ -61,15 +61,15 @@ Item {
         Fill {
             id: keycap
             anchors { right: parent.right; top: parent.top; rightMargin: -10; topMargin: -6 }
-            width: 22
-            height: 22
+            width: Math.max(22, Math.round(slot.diameter * 0.3))
+            height: width
             radius: 5
             color: slot.shiftHeld ? Theme.accent : Theme.taskbar
             border.color: slot.shiftHeld ? "transparent" : Theme.stroke
             Text {
                 anchors.centerIn: parent
                 text: slot.keyLabel
-                font.pixelSize: Theme.fontCaption
+                font.pixelSize: Math.max(Theme.fontCaption, Math.round(keycap.width * 0.56))
                 font.weight: Font.Bold
                 color: slot.shiftHeld ? Theme.readableOn(Theme.accent, "black") : Theme.textSecondary
             }
@@ -85,7 +85,7 @@ Item {
         elide: Text.ElideRight
         horizontalAlignment: Text.AlignHCenter
         color: slot.hot ? Theme.accent : Theme.text
-        font.pixelSize: Theme.fontBody
+        font.pixelSize: Math.max(Theme.fontBody, Math.round(slot.diameter * 0.17))
     }
     MouseArea {
         id: mouse

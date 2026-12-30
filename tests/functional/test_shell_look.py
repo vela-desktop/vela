@@ -523,7 +523,8 @@ class OrbitShell(test_shell.RealShell):
     def assert_clean(self):
         self.check_desktop()
         warnings = [line for line in self.vela.log_text().splitlines()
-                    if re.search(r"/(Orbit\w+|Taskbar|TaskbarApps|StartMenu|Styles)\.qml:", line)]
+                    if re.search(r"/(Orbit\w+|NotificationPopups|NotificationList|QuickSettings|CalendarMonth|"
+                                 r"Taskbar|TaskbarApps|StartMenu|Styles)\.qml:", line)]
         self.assertEqual(warnings, [])
 
     def use(self, text, size):
@@ -591,7 +592,7 @@ class OrbitShell(test_shell.RealShell):
 
         with self.input_session() as send:
             self.open_panel(send, "super", "vela-start-menu")
-            send("move", 802, 467, "sleep", 100, "click", "right")
+            send("sleep", 450, "move", 737, 429, "sleep", 100, "click", "right")
             self.vela.wait_for(lambda s: self.mapped(s, "vela-context-menu"), what="first pin menu")
             send("sleep", 250, "key", "u")
             self.vela.wait_for(lambda _: "vela-orbit-probe.desktop" not in pins()["orbitPinned"],
@@ -612,6 +613,53 @@ class OrbitShell(test_shell.RealShell):
         self.vela.wait_for(lambda s: (bar := self.layer(s, "vela-taskbar")) and (bar["y"], bar["h"]) == (top, height),
                            what=f"Orbit at {edge}, height {height}")
 
+    def test_unified_orbit_panel(self):
+        """Both islands and both shortcuts use the right panel, including history."""
+        panel = "vela-quick-settings"
+        center = "vela-notification-center"
+        with self.input_session() as send:
+            for x in (960, 1884):  # clock, network
+                send("move", x, 32, "sleep", 160, "click", "sleep", 450)
+                state = self.vela.wait_for(lambda s: self.mapped(s, panel), what="Orbit panel from taskbar")
+                self.assertFalse(self.mapped(state, center))
+                window = self.layer(state, panel)
+                self.assertEqual((window["x"] + window["w"], window["y"]), (1920, 64))
+                self.close_panel(send, panel)
+            send("move", 300, 400)
+            for summary in ("First item", "Second item"):
+                self.send_notification(summary)
+            history = self.open_panel(send, "super+n", panel)
+            self.assertFalse(self.mapped(self.vela.state(), center))
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-notifications"), what="popups collected")
+            # Header below two 62-unit rows, then the first history card.
+            top = history["y"] + 12
+            send("move", 1640, top + 225, "click", "right")
+            self.vela.wait_for(lambda s: (p := self.layer(s, panel)) and p["h"] < history["h"],
+                               what="dismissing a history item shrank the combined panel")
+            self.close_panel(send, panel)
+            controls = self.open_panel(send, "super+a", panel)
+            self.assertEqual((controls["x"], controls["y"]), (history["x"], history["y"]))
+            # The calendar opens in place. Escape backs out before closing.
+            send("move", 1846, top + 172, "click", "sleep", 450)
+            self.vela.wait_for(lambda s: (p := self.layer(s, panel)) and p["h"] > controls["h"],
+                               what="calendar in Orbit panel")
+            send("key", "Escape", "sleep", 450)
+            self.vela.wait_for(lambda s: (p := self.layer(s, panel)) and p["h"] == controls["h"],
+                               what="back from calendar")
+            # Open and dismiss the power menu without invoking a command.
+            room = controls["w"] - 372
+            footer = controls["y"] + controls["h"] - room - 24
+            send("move", 1881, footer, "click", "sleep", 400)
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-context-menu") and self.mapped(s, panel),
+                               what="Power opens over the panel")
+            self.close_panel(send, "vela-context-menu")
+            self.close_panel(send, panel)
+            self.use("theme=vela\n", (56, 1080))
+            self.open_panel(send, "super+n", center)
+            self.assertFalse(self.mapped(self.vela.state(), panel))
+            self.close_panel(send, center)
+        self.assert_clean()
+
     def test_moving_and_resizing_the_islands(self):
         with self.input_session() as send:
             self.open_panel(send, "super", "vela-start-menu")
@@ -622,10 +670,22 @@ class OrbitShell(test_shell.RealShell):
                 self.vela.wait_for(lambda s: (menu := self.layer(s, "vela-start-menu"))
                                    and (menu["y"], menu["h"]) == area, what="Start fits beside the islands")
             self.close_panel(send, "vela-start-menu")
+            send("move", 300, 400)
             self.send_notification("Orbit")
             self.vela.wait_for(lambda s: (popup := self.layer(s, "vela-notifications"))
-                               and popup["y"] + popup["h"] == 1036 and popup["x"] * 2 + popup["w"] == 1920,
-                               what="notification centered above the compact clock")
+                               and popup["y"] + popup["h"] == 1076 and popup["x"] * 2 + popup["w"] == 1920
+                               and popup["w"] == 398 and 54 <= popup["h"] < 100,
+                               what="notification replaces the compact clock")
+            send("move", 960, 1058)
+            self.vela.wait_for(lambda s: (popup := self.layer(s, "vela-notifications"))
+                               and popup["y"] + popup["h"] == 1076 and popup["x"] * 2 + popup["w"] == 1920
+                               and popup["w"] == 430 and popup["h"] >= 112,
+                               what="hover expands the notification toward the desktop")
+            send("move", 300, 400, "keydown", "super")
+            self.vela.wait_for(lambda s: (popup := self.layer(s, "vela-notifications"))
+                               and popup["y"] + popup["h"] <= 1036,
+                               what="numbered buttons stay outside the input surface")
+            send("keydown", "Shift_L", "keyup", "Shift_L", "keyup", "super")
             self.use("theme=vela\n", (56, 1080))
             self.use("theme=vela-orbit\n", (1920, 44))
             self.assertEqual(self.layer(self.vela.state(), "vela-taskbar")["y"], 1036)
@@ -633,9 +693,21 @@ class OrbitShell(test_shell.RealShell):
 
     def test_search_and_switch_to_a_real_window(self):
         window = self.vela.open_window(app_id="orbit-source", title="Orbit document")
+
+        def outlined():
+            # The left edge of the first preview is 4.6% of the output
+            # width. Sample outside its pixels, away from the caption.
+            image = self.vela.pixels()
+            edge = round(image.width * 0.046)
+            samples = [image.at(x, y) for x in range(edge - 10, edge) for y in range(470, 611, 10)]
+            return sum(r > 125 and r > g + 25 and g > b + 60 for r, g, b in samples) >= 30
+
         with self.input_session() as send:
             self.open_panel(send, "super", "vela-start-menu")
-            send("type", "doc", "sleep", 350, "key", "Escape", "sleep", 350)
+            send("move", 960, 558, "type", "doc")
+            self.vela.wait_for(lambda _: outlined(), read_state=False, what="gold outline on a matching preview")
+            send("key", "Escape", "sleep", 350)
+            self.assertFalse(outlined())
             self.assertTrue(self.mapped(self.vela.state(), "vela-start-menu"))
             send("keydown", "Shift_L", "key", "1", "keyup", "Shift_L")
             self.vela.wait_for(lambda s: s["focused"] == window and not self.mapped(s, "vela-start-menu"),
@@ -666,6 +738,38 @@ class OrbitShell(test_shell.RealShell):
             send("sleep", 450, "keydown", "Shift_L", "key", "1", "keyup", "Shift_L")
             self.vela.wait_for(lambda s: s["focused"] == first and not self.mapped(s, "vela-start-menu"),
                                what="original window chosen")
+        self.assert_clean()
+
+    def test_running_app_and_shortcuts_while_searching(self):
+        probe = self.vela.open_window(app_id="vela-orbit-probe", title="First document")
+        other = self.vela.open_window(app_id="orbit-other", title="Second document")
+        with self.input_session() as send:
+            for keys, window in ((("type", "orbit probe", "key", "Return"), probe),
+                                 (("type", "second", "key", "shift+2"), other),
+                                 (("type", "second", "key", "shift+q"), probe),
+                                 (("key", "Return", "key", "shift+2"), other),
+                                 (("key", "Return", "key", "Down", "key", "Return"), probe),
+                                 (("key", "shift+q"), probe)):
+                self.open_panel(send, "super", "vela-start-menu")
+                send(*keys)
+                self.vela.wait_for(lambda s: s["focused"] == window and not self.mapped(s, "vela-start-menu"),
+                                   what=f"existing window via {keys}")
+            self.assertFalse(os.path.exists(self.marker), "a running probe was launched again")
+        self.assert_clean()
+
+    def test_orbit_power_and_lock(self):
+        with self.input_session() as send:
+            self.open_panel(send, "super", "vela-start-menu")
+            # Power, then Escape, must leave the ring open.
+            send("move", 1886, 1050, "sleep", 120, "click", "sleep", 200, "key", "Escape", "sleep", 300)
+            self.assertTrue(self.mapped(self.vela.state(), "vela-start-menu"))
+            # Lock is the last result, after any matching Settings pages.
+            send("type", "lock", "sleep", 200, "key", "Tab", "key", "Up", "key", "Return", "sleep", 300)
+            self.assertFalse(self.vela.state()["locked"])
+            self.assertTrue(self.mapped(self.vela.state(), "vela-start-menu"))
+            send("key", "Return")
+            self.vela.wait_for(lambda s: s["locked"], what="confirmed lock with the test locker")
+            self.vela.wait_for(lambda s: not s["locked"], what="test locker finished")
         self.assert_clean()
 
     def test_task_view_after_an_orbit_preview(self):

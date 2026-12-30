@@ -132,6 +132,23 @@ def close_panel(desktop, namespace):
 
 def shoot_panels(desktop, surface, stem):
     """Opens each of the surface's panels, takes it at rest, closes it."""
+    if surface == "notifications" and stem.parent.name == "vela-orbit":
+        # Both shortcuts open the same panel. Show the history and its
+        # controls page in the two slots used by the style gallery.
+        namespace = "vela-quick-settings"
+        home = open_panel(desktop, "super+n", namespace)
+        shoot(desktop, stem.with_name(stem.name + "-nc.png"),
+              (home["x"], home["y"], home["w"], home["h"]), height=PANEL_HEIGHT)
+        desktop.vela.input("move", home["x"] + home["w"] - 40, home["y"] + 184,
+                           "click", "move", 0, 0, "sleep", 800)
+        controls = desktop.layer(desktop.vela.state(), namespace)
+        if not controls or controls["h"] == home["h"]:
+            raise RuntimeError("Orbit quick settings did not open")
+        shoot(desktop, stem.with_name(stem.name + "-qs.png"),
+              (controls["x"], controls["y"], controls["w"], controls["h"]), height=PANEL_HEIGHT)
+        desktop.vela.input("key", "Escape", "sleep", 500)
+        close_panel(desktop, namespace)
+        return
     for key, namespace, suffix in PANELS[surface]:
         layer = open_panel(desktop, key, namespace)
         shoot(desktop, stem.with_name(stem.name + suffix + ".png"),

@@ -13,6 +13,7 @@ ListView {
     // The notification center's style (Styles.notifications); the tests
     // pass their own.
     property QtObject style: Styles.notifications
+    property bool compact: false // Orbit shows the app icon instead of a separate heading
     // How times show (Config.timeFormat).
     property string timeFormat: Config.timeFormat
     // What the cards ask for: an action of a notification ("default" for a
@@ -22,10 +23,10 @@ ListView {
     clip: true
     // Expressive: an app's notifications 2 apart, one container (M3's
     // segmented list, as Settings' card groups).
-    spacing: style.expressive ? 2 : 6
+    spacing: compact ? 0 : style.expressive ? 2 : 6
     boundsBehavior: Flickable.StopAtBounds
     WheelScroll {}
-    section.property: "appName"
+    section.property: compact ? "" : "appName"
     section.delegate: Text {
         required property string section
         width: list.width
@@ -51,20 +52,26 @@ ListView {
         // outer corners (Styles' cardRadius), those between M3's extra
         // small ones; the neighbors' app from the model (the list's
         // sections).
-        readonly property bool expressive: list.style.expressive
+        readonly property bool expressive: !list.compact && list.style.expressive
         readonly property bool first: ListView.previousSection !== ListView.section
         readonly property bool last: ListView.nextSection !== ListView.section
         readonly property real outer: list.style.cardRadius
         readonly property real inner: Math.min(outer, Theme.shapeExtraSmall)
         width: list.width
         height: itemContent.height + 20
-        radius: outer
+        radius: list.compact ? 0 : outer
         // undefined: the default look keeps `radius` alone.
         topLeftRadius: expressive ? (first ? outer : inner) : undefined
         topRightRadius: expressive ? (first ? outer : inner) : undefined
         bottomLeftRadius: expressive ? (last ? outer : inner) : undefined
         bottomRightRadius: expressive ? (last ? outer : inner) : undefined
-        color: itemHover.hovered ? (expressive ? Theme.controlHover : Theme.subtleHover) : Theme.control
+        color: itemHover.hovered ? (expressive ? Theme.controlHover : Theme.subtleHover) : list.compact ? "transparent" : Theme.control
+        Rectangle {
+            visible: list.compact
+            width: parent.width
+            height: 1
+            color: Theme.stroke
+        }
         Accessible.role: Accessible.ListItem
         Accessible.name: summary
         Accessible.description: body
@@ -98,9 +105,9 @@ ListView {
         TouchPress { id: bodyTouch; inFlickable: true }
         Row {
             id: itemContent
-            x: 12
+            x: list.compact ? 3 : 12
             y: 10
-            width: parent.width - 24
+            width: parent.width - 2 * x
             spacing: 12
             Icon {
                 size: 28
@@ -116,7 +123,7 @@ ListView {
                     Text {
                         id: summaryText
                         objectName: "notificationSummary"
-                        width: parent.width - timeText.width - 30
+                        width: parent.width - timeText.width - timeText.anchors.rightMargin - 6
                         text: item.summary
                         textFormat: Text.PlainText // the spec's summary has no markup
                         color: Theme.text
@@ -128,7 +135,7 @@ ListView {
                         id: timeText
                         objectName: "notificationTime"
                         anchors.right: parent.right
-                        anchors.rightMargin: 24
+                        anchors.rightMargin: list.compact && !itemHover.hovered ? 0 : 24
                         text: Qt.formatTime(item.time, list.timeFormat)
                         color: Theme.textSecondary
                         font.pixelSize: Theme.fontCaption

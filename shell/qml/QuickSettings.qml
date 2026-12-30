@@ -26,16 +26,19 @@ Window {
     // §6.9): the panel rests 12 units from both.
     readonly property real room: shadow.reach
     // In the clock's corner, wherever the taskbar is (docs/taskbar.md §11.3).
-    readonly property QtObject bar: Styles.taskbar
+    readonly property Styles.TaskbarStyle bar: Styles.taskbar
     readonly property int edges: bar.trayCorner
+    readonly property bool orbit: bar.orbit
+    readonly property bool home: orbit && page === ""
+    readonly property bool controls: orbit ? page === "controls" : page === ""
     // With a style, the blur is rounded like the panel (Styles.qml).
-    readonly property real blurRadius: Styles.quickSettings.chosen ? Styles.quickSettings.radius : 0
+    readonly property real blurRadius: orbit || Styles.quickSettings.chosen ? Styles.quickSettings.radius : 0
     width: bar.pad("left", edges, 12, room) + 360 + bar.pad("right", edges, 12, room)
     height: room + d.roomHeight + 12
     color: "transparent"
 
-    // "" the quick settings; "wifi", "bluetooth", "sound", "brightness" and
-    // "accessibility" their pages.
+    // The empty page opens Quick Settings, or Orbit's combined panel.
+    // In Orbit "controls" opens the complete set of quick settings.
     property string page: ""
 
     // The brightness of the display the panel is on, and of every display
@@ -45,17 +48,26 @@ Window {
     Binding {
         target: Brightness
         property: "live"
-        value: root.visible
+        value: root.visible && (!root.orbit || root.controls || root.page === "brightness")
+    }
+    Binding {
+        target: Menus
+        property: "volumeSliderShown"
+        value: root.visible && root.controls
     }
     Binding {
         target: Menus
         property: "brightnessSliderOutput"
-        value: (root.page === "" || root.page === "brightness") && root.brightnessHere !== undefined
+        value: (root.controls || root.page === "brightness") && root.brightnessHere !== undefined
             && root.brightnessHere.available ? root.brightnessHere.name : ""
     }
 
     function open(target) {
         Menus.notificationCenterOpen = false
+        if (orbit) {
+            Notifications.collectPopups()
+            Power.refresh()
+        }
         // Reopened while leaving: it turns back from where it is, as it was.
         if (!motion.closing || !Menus.onScreen(root, target)) {
             page = ""
@@ -153,13 +165,21 @@ Window {
         target: Shell
         function onQuickSettingsRequested() { root.toggle() }
         function onSoundOutputRequested() { root.toggleSound() }
-        function onNotificationCenterRequested() { root.close() }
+        function onNotificationCenterRequested() {
+            if (root.orbit) root.toggle()
+            else root.close()
+        }
     }
     // The taskbar moved to another edge: the panel's place, and the origin
     // its menus open from, belong to the old one. Placed again on reopening.
     Connections {
         target: Styles.taskbar
         function onPositionChanged() { root.close() }
+        function onOrbitChanged() {
+            root.close()
+            root.page = ""
+            d.settle()
+        }
     }
 
     // Back from a page: Alt+Left, the keyboard's Back key and the mouse's
@@ -185,7 +205,9 @@ Window {
     // larger height before the panel animates and shrinks after it: two
     // configures per change, none per frame, and at rest the window is just
     // the panel and its shadow, so clicks above it reach what is below.
-    readonly property real targetHeight: page === "" ? content.height + content.y + 8 + footer.height
+    readonly property real targetHeight: home ? orbitPage.height + orbitPage.y + footer.height
+        : controls ? content.height + content.y + 8 + footer.height
+        : page === "calendar" ? calendar.height + 32
         : (page === "wifi" ? wifiPage.finalHeight : page === "bluetooth" ? bluetoothPage.finalHeight
            : page === "sound" ? soundPage.height
            : page === "brightness" ? brightnessPage.height : accessPage.height) + 32
@@ -546,6 +568,8 @@ Window {
             anchors.fill: parent
             radius: Styles.quickSettings.radius
             color: Styles.quickSettings.surface
+            border.width: root.orbit && !Styles.quickSettings.borderless ? 1 : 0
+            border.color: Theme.stroke
             focus: true
             clip: true
             Keys.onEscapePressed: {
@@ -561,10 +585,47 @@ Window {
                 anchors.fill: parent
                 transform: Translate { id: pageSlide }
 
+                Loader {
+                    id: orbitPage
+                    active: root.orbit
+                    visible: root.home
+                    x: 14
+                    y: 14
+                    width: parent.width - 2 * x
+                    sourceComponent: OrbitPanel {
+                        status: Status
+                        notices: Notifications
+                        access: Access
+                        availableHeight: Screen.height - root.bar.thickness - 24 - orbitPage.y - footer.height
+                        onShowPage: page => root.showPage(page)
+                        onOpenSettings: name => root.openSettings(name)
+                        onInvoke: (notificationId, key, contactId) => {
+                            Notifications.invokeFromHistory(notificationId, key, root, contactId)
+                            if (key === "default") root.close()
+                        }
+                    }
+                }
+
+                Column {
+                    id: calendar
+                    visible: root.page === "calendar"
+                    x: 16
+                    y: 16
+                    width: parent.width - 32
+                    spacing: 8
+
+                    PageHeader { title: qsTr("Calendar") }
+                    Loader {
+                        width: parent.width
+                        active: root.orbit && root.page === "calendar"
+                        sourceComponent: CalendarMonth {}
+                    }
+                }
+
                 // ---------------------------------------------------------- main --
                 Column {
                     id: content
-                    visible: root.page === ""
+                    visible: root.controls
                     // Expressive: 12 from the panel's edges, so a tile's
                     // square corners (16) are the panel's (28) less the
                     // padding (M3's nested radii); Vela's choice.
@@ -574,6 +635,10 @@ Window {
                     width: parent.width - 2 * pad
                     spacing: 16
 
+                    PageHeader {
+                        visible: root.orbit
+                        title: qsTr("Quick settings")
+                    }
                     Grid {
                         columns: Styles.quickSettings.expressive ? 2 : 3
                         columnSpacing: 8
@@ -1213,20 +1278,27 @@ Window {
             // At the bottom: battery on the left, Settings on the right.
             Rectangle {
                 id: footer
-                visible: root.page === ""
+                visible: root.home || root.controls
                 opacity: pages.opacity // it comes back with its page
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                 height: 48
-                color: Styles.quickSettings.flatFooter ? "transparent" : Theme.footer
+                color: root.home || Styles.quickSettings.flatFooter ? "transparent" : Theme.footer
                 bottomLeftRadius: panel.radius
                 bottomRightRadius: panel.radius
 
+                Rectangle {
+                    visible: root.home
+                    x: 14
+                    width: parent.width - 28
+                    height: 1
+                    color: Theme.stroke
+                }
                 Button {
                     id: batteryButton
                     visible: root.systemStatus.batteryPresent
                     anchors {
                         left: parent.left; leftMargin: 6
-                        right: settingsButton.left; rightMargin: 6
+                        right: root.home ? sessionButtons.left : settingsButton.left; rightMargin: 6
                         verticalCenter: parent.verticalCenter
                     }
                     height: 36
@@ -1258,6 +1330,7 @@ Window {
                 }
                 Button {
                     id: settingsButton
+                    visible: root.controls
                     // 6 from the footer's edges, in the panel's corner.
                     anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
                     outerRadius: panel.radius
@@ -1270,6 +1343,37 @@ Window {
                     icon.height: 18
                     Accessible.name: qsTr("Settings")
                     onClicked: root.openSettings("settings")
+                }
+                Row {
+                    id: sessionButtons
+                    visible: root.home
+                    anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                    SmallButton {
+                        objectName: "orbitLock"
+                        icon.name: "system-lock-screen"
+                        Accessible.name: qsTr("Lock")
+                        onClicked: { root.close(); Shell.lock() }
+                    }
+                    SmallButton {
+                        id: orbitPower
+                        objectName: "orbitPower"
+                        icon.name: "system-shutdown"
+                        Accessible.name: qsTr("Power")
+                        onClicked: {
+                            const entries = []
+                            function add(text, icon, run) {
+                                entries.push({ text, icon, action: () => { root.close(); run() } })
+                            }
+                            if (Power.canSuspend) add(qsTr("Sleep"), "system-suspend", () => Power.suspend())
+                            if (Power.canHibernate) add(qsTr("Hibernate"), "system-suspend-hibernate", () => Power.hibernate())
+                            add(qsTr("Sign out"), "system-log-out", () => Shell.logout())
+                            add(qsTr("Restart"), "system-reboot", () => Shell.reboot())
+                            add(qsTr("Shut down"), "system-shutdown", () => Shell.powerOff())
+                            const p = root.screenPoint(orbitPower, orbitPower.width, -4)
+                            Menus.open(entries, p.x, p.y, { above: true, before: true, keyboard: visualFocus,
+                                                          screen: root.screen ? root.screen.name : "" })
+                        }
+                    }
                 }
             }
 

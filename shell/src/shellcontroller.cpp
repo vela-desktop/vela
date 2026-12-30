@@ -394,14 +394,14 @@ void ShellController::placeAbove(QWindow* window, int left)
     }
 }
 
-void ShellController::placeAnchored(QWindow* window, int edges, int left, int top)
+void ShellController::placeAnchored(QWindow* window, int edges, int left, int top, int bottom)
 {
     auto* layer = window ? LayerShellQt::Window::get(window) : nullptr;
     if (!layer) {
         return;
     }
     const auto anchors = LayerShellQt::Window::Anchors::fromInt(edges & 15);
-    const QMargins wanted((edges & 4) ? left : 0, (edges & 1) ? top : 0, 0, 0);
+    const QMargins wanted((edges & 4) ? left : 0, (edges & 1) ? top : 0, 0, (edges & 2) ? bottom : 0);
     if (layer->anchors() != anchors) {
         layer->setAnchors(anchors);
     }

@@ -21,6 +21,7 @@ QString groupName(SearchResults::Group group)
     case SearchResults::Group::Apps: return QStringLiteral("app");
     case SearchResults::Group::Windows: return QStringLiteral("window");
     case SearchResults::Group::Settings: return QStringLiteral("setting");
+    case SearchResults::Group::Session: return QStringLiteral("session");
     }
     return {};
 }
@@ -101,6 +102,21 @@ void SearchResults::setQuery(const QString& query)
     m_settingQuery = false;
     rebuild();
     emit queryChanged();
+}
+
+QVariantMap SearchResults::actionAt(int row) const
+{
+    if (row < 0 || row >= m_rows.size()) return {};
+    const Row& r = m_rows.at(row);
+    return { { QStringLiteral("kind"), groupName(r.group) }, { QStringLiteral("id"), r.id } };
+}
+
+void SearchResults::setSessionActions(const QVariantList& actions)
+{
+    if (m_sessionActions == actions) return;
+    m_sessionActions = actions;
+    rebuild();
+    emit sessionActionsChanged();
 }
 
 bool SearchResults::activate(int row)
@@ -221,6 +237,7 @@ QList<SearchResults::Row> SearchResults::ordered(const QList<QList<Row>>& groups
     QList<Row> apps; // with the windows after them
     QList<Row> windows;
     QList<Row> settings;
+    QList<Row> session;
     for (const QList<Row>& group : groups) {
         for (const Row& row : group) {
             switch (row.group) {
@@ -228,6 +245,7 @@ QList<SearchResults::Row> SearchResults::ordered(const QList<QList<Row>>& groups
             case Group::Apps: apps.append(row); break;
             case Group::Windows: windows.append(row); break;
             case Group::Settings: settings.append(row); break;
+            case Group::Session: session.append(row); break;
             }
         }
     }
@@ -242,6 +260,7 @@ QList<SearchResults::Row> SearchResults::ordered(const QList<QList<Row>>& groups
         out += apps;
         out += settings;
     }
+    out += session;
     return out;
 }
 
@@ -274,7 +293,7 @@ void SearchResults::windowsChanged()
     }
 }
 
-QList<SearchResults::Row> SearchResults::windowRows(const AppSearch::Query& query)
+QList<SearchResults::Row> SearchResults::windowRows(const AppSearch::Query& query, QStringList* matches)
 {
     if (!m_windows || query.isEmpty()) {
         return {};
@@ -330,6 +349,7 @@ QList<SearchResults::Row> SearchResults::windowRows(const AppSearch::Query& quer
             weakest = std::max(weakest, t);
         }
         if (weakest != AppSearch::NoMatch) {
+            if (matches) matches->append(window.id);
             const QString title = window.title.isEmpty() ? window.appName : window.title;
             // The app's name, unless the title already says it.
             QString subtitle = window.appName == title ? QString() : window.appName;
@@ -353,6 +373,8 @@ void SearchResults::rebuild()
     QList<Row> settingRows;
     QList<Row> windowRowList;
     QList<Row> calculatorRows;
+    QList<Row> sessionRows;
+    QStringList matches;
     if (!m_query.trimmed().isEmpty()) {
         // The calculator first, when the query is a calculation (§4.6): its
         // expression is the row's id, so that a key that changes the
@@ -364,7 +386,18 @@ void SearchResults::rebuild()
         }
         const AppSearch::Query query(m_query);
         settingRows = settingsRows(query);
-        windowRowList = windowRows(query);
+        windowRowList = windowRows(query, &matches);
+        // Session actions are explicit name matches only. Never suggest
+        // sleep, restart, etc. from a typo or a loose subsequence.
+        for (const QVariant& action : std::as_const(m_sessionActions)) {
+            const QVariantMap entry = action.toMap();
+            const QString title = entry.value(QStringLiteral("title")).toString();
+            const int tier = AppSearch::tier(AppSearch::prepare(title, {}, {}, {}, {}), query);
+            if (tier >= AppSearch::ExactName && tier <= AppSearch::NameWordPrefix) {
+                sessionRows.append({ Group::Session, entry.value(QStringLiteral("id")).toString(), title, {},
+                    entry.value(QStringLiteral("icon")).toString(), tier, {} });
+            }
+        }
         const int count = m_apps->rowCount();
         appRows.reserve(count);
         for (int r = 0; r < count; ++r) {
@@ -374,7 +407,11 @@ void SearchResults::rebuild()
                 index.data(AppModel::IconRole).toString(), m_apps->tierAt(r), QString() });
         }
     }
-    QList<Row> rows = ordered({ calculatorRows, appRows, windowRowList, settingRows });
+    if (m_matchingWindows != matches) {
+        m_matchingWindows = matches;
+        emit matchingWindowsChanged();
+    }
+    QList<Row> rows = ordered({ calculatorRows, appRows, windowRowList, settingRows, sessionRows });
 
     QList<int> keys;
     keys.reserve(rows.size());

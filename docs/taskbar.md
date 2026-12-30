@@ -383,6 +383,13 @@ too. Click the icon to resume there, or press Delete on the ring to clear
 the item. Dragging from the center or the icon and pausing over a preview
 brings the window forward. Release over the actual destination in that app.
 
+The overview marks the most recently active window at the time of the
+drop as the likely source. Wayland does not identify the source window
+to the drop target. Suggestions such as **Copy here**, **Attach** or
+**Insert** use the app's registered file and URL handlers. They describe
+likely actions, without forwarding data to a window on hover. Only a
+drop in the receiving app gives it access to the offer.
+
 [Relay](../shell/src/orbitrelay.cpp) holds one offer in shell memory for
 five minutes at most, until lock or until the taskbar variant changes.
 It accepts up to 32,768 UTF-16 code units of text or 16 local file URLs.
@@ -504,6 +511,23 @@ tooltips of Wayland windows (`popup.c`) stay out of it too: they are drawn
 with their window, below the bar. Only those of a window drawn above the bar
 (fullscreen in the foreground, and its dialogs) use the whole output. A tray icon is dragged off the bar towards the middle of the screen to
 go in the drawer, whichever edge that is.
+
+With the **Orbit** taskbar, the clock and system icons open the same
+panel on the right, as do Win+N and Win+A. Its first page collects popups
+into the regular notification history. Wi-Fi, Bluetooth, Night light and
+Do not disturb use the same switches as the other layouts. A wired-only
+desktop shows its network, and Bluetooth appears only with a radio or a
+blocked platform switch. The calendar and the complete quick settings
+open from the two buttons beside Notifications. The footer offers the
+battery status when available, Lock and a separate Power menu. Sleep and
+hibernate use the same lock-before-sleep path as Start.
+
+Orbit's media controls follow the media keys' MPRIS player selection,
+limited to playing and paused players. The shell asks asynchronously when
+the player list, track, controls or playback state changes. It only requests
+metadata while Orbit is active and the session is unlocked. Play/pause
+addresses the player shown. Local cover art goes through the asynchronous
+file thumbnail provider, and remote artwork uses a music icon.
 
 What opens from the **keyboard** (Start with Win, quick settings with
 Win+A, the notification center with Win+N, Task View, the clipboard, Alt+Tab,

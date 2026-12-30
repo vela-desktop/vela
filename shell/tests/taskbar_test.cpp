@@ -64,8 +64,9 @@ public slots:
         auto* relay = new OrbitRelay(engine);
         relay->setEnabled(true);
         engine->rootContext()->setContextProperty(QStringLiteral("Relay"), relay);
-        for (const char* name : { "Config", "Tasks", "Tray", "Shell", "Transfers", "Sharing", "Audio", "Access",
-                 "Status", "Notifications", "Effects", "Apps", "Jumps", "Sound", "Capture", "System", "Power" }) {
+        for (const char* name :
+            { "Config", "Tasks", "Tray", "Shell", "Transfers", "Sharing", "Audio", "Access", "Status", "Notifications",
+                "Effects", "Apps", "Jumps", "Sound", "Capture", "System", "Power", "Media" }) {
             const QByteArray property = QByteArray(name).toLower();
             engine->rootContext()->setContextProperty(QLatin1String(name), context->property(property).value<QObject*>());
         }

@@ -204,12 +204,44 @@ bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& 
         return categories.contains(QLatin1String(category), Qt::CaseInsensitive);
     };
     entry.terminalEmulator = has("TerminalEmulator");
-    if (has("AudioVideo") || has("Audio") || has("Video") || has("Graphics") || has("Game")) {
-        entry.orbitGroup = AppModel::OrbitGroup::Media;
-    } else if (has("Office") || has("Development") || has("TextEditor") || has("Network") || has("Education")) {
-        entry.orbitGroup = AppModel::OrbitGroup::Work;
-    } else if (has("Settings") || has("System") || has("Utility") || entry.terminalEmulator) {
-        entry.orbitGroup = AppModel::OrbitGroup::System;
+    // Specific roles come before broad categories. A text editor is often
+    // also a Utility, and a mail client often also belongs to Network.
+    using Group = AppModel::OrbitGroup;
+    static constexpr struct {
+        const char* category;
+        Group group;
+    } roles[] = {
+        { "Music", Group::Media },
+        { "Audio", Group::Media },
+        { "Photography", Group::Media },
+        { "Graphics", Group::Media },
+        { "Video", Group::Media },
+        { "AudioVideo", Group::Media },
+        { "Game", Group::Media },
+        { "TextEditor", Group::Work },
+        { "RevisionControl", Group::Work },
+        { "Database", Group::Work },
+        { "WordProcessor", Group::Work },
+        { "Spreadsheet", Group::Work },
+        { "Email", Group::Work },
+        { "Settings", Group::System },
+        { "TerminalEmulator", Group::System },
+        { "FileManager", Group::System },
+        { "Monitor", Group::System },
+        { "PackageManager", Group::System },
+        { "Development", Group::Work },
+        { "Office", Group::Work },
+        { "Education", Group::Work },
+        { "Network", Group::Work },
+        { "System", Group::System },
+        { "Utility", Group::System },
+    };
+    for (const auto& role : roles) {
+        if (has(role.category)) {
+            entry.orbitGroup = role.group;
+            break;
+        }
+        ++entry.orbitPriority;
     }
     return !entry.name.isEmpty() && !entry.exec.isEmpty();
 }
@@ -1056,15 +1088,7 @@ void AppModel::noteLaunch(const QString& id) const
 
 bool AppModel::launch(int row)
 {
-    if (row < 0 || row >= m_visible.size()) {
-        return false;
-    }
-    const Entry& e = m_all.at(m_visible.at(row));
-    if (!launchEntry(e)) {
-        return false;
-    }
-    noteLaunch(e.id);
-    return true;
+    return row >= 0 && row < m_visible.size() && launchId(m_all.at(m_visible.at(row)).id);
 }
 
 bool AppModel::launchId(const QString& id)
@@ -1073,7 +1097,9 @@ bool AppModel::launchId(const QString& id)
     if (!e || !launchEntry(*e)) {
         return false;
     }
+    const QString name = e->name;
     noteLaunch(id);
+    emit launchStarted(name);
     return true;
 }
 
@@ -1098,14 +1124,51 @@ QVariantList AppModel::orbitApps(const QString& group) const
     } else {
         return {};
     }
-    QVariantList entries;
-    for (const Entry& app : m_all) {
+    QList<int> candidates;
+    for (int i = 0; i < m_all.size(); ++i) {
+        const Entry& app = m_all.at(i);
         if (app.orbitGroup != requested || app.noDisplay || m_hidden.contains(app.id)) continue;
+        candidates.append(i);
+    }
+    // Within a role prefer the user's most used app, with catalogue order
+    // as the tie-breaker. Fill vacancies with the remaining alternatives.
+    std::stable_sort(candidates.begin(), candidates.end(), [this](int a, int b) {
+        const int first = m_all.at(a).orbitPriority;
+        const int second = m_all.at(b).orbitPriority;
+        return first != second ? first < second : m_rank.value(a) > m_rank.value(b);
+    });
+    QList<int> chosen;
+    int last = -1;
+    for (int i : std::as_const(candidates)) {
+        const int priority = m_all.at(i).orbitPriority;
+        if (priority != last) chosen.append(i);
+        last = priority;
+        if (chosen.size() == 6) break;
+    }
+    for (int i : std::as_const(candidates)) {
+        if (chosen.size() == 6) break;
+        if (!chosen.contains(i)) chosen.append(i);
+    }
+    QVariantList entries;
+    for (int i : std::as_const(chosen)) {
+        const Entry& app = m_all.at(i);
         entries.append(QVariantMap { { QStringLiteral("id"), app.id }, { QStringLiteral("name"), app.name },
             { QStringLiteral("iconName"), app.icon }, { QStringLiteral("secondLine"), app.secondLine } });
-        if (entries.size() == 6) break;
     }
     return entries;
+}
+
+// Hints for a manual drop, based entirely on the catalog already in
+// memory. The receiving window still decides what it can accept.
+QString AppModel::relayTarget(const QString& appId, bool files) const
+{
+    const auto* app = findOpener(findDesktopId(appId));
+    if (!app) return {};
+    const auto& types = app->mimeTypes;
+    if (files && types.contains(QStringLiteral("x-scheme-handler/mailto"))) return QStringLiteral("attach");
+    if (files && types.contains(QStringLiteral("inode/directory"))) return QStringLiteral("copy");
+    if (types.contains(QStringLiteral("text/plain"))) return files ? QStringLiteral("open") : QStringLiteral("insert");
+    return {};
 }
 
 QString AppModel::findDesktopId(const QString& appId) const

@@ -167,11 +167,19 @@ QList<TaskbarModel::Item> TaskbarModel::buildItems()
     // Open windows, grouped by app. Dialogs stay under the main window, they
     // don't have a button of their own.
     QList<Item> running;
+    m_recentByDesktopId.clear();
     for (ForeignToplevel* window : m_windows->windows()) {
         if (window->parentWindow) {
             continue;
         }
         const QString desktopId = m_apps->findDesktopId(window->appId);
+        // Keep the resolved ID before merging same-name apps into a pin.
+        if (!desktopId.isEmpty()) {
+            auto& recent = m_recentByDesktopId[desktopId];
+            if (!recent || window->lastActivated > recent->lastActivated) {
+                recent = window;
+            }
+        }
         const QString key = desktopId.isEmpty() ? QStringLiteral("app:") + window->appId : desktopId;
 
         Item* item = findItem(key);
@@ -415,6 +423,11 @@ QVariant TaskbarModel::data(const QModelIndex& index, int role) const
     case HasWindowsRole:
         return !item.windows.isEmpty() || (m_source && m_source->recentWindow(m_source->rowForKey(item.key)));
     case AttentionRole: return item.attention;
+    case AttentionTitleRole:
+        if (const auto* window = attentionWindow(item)) {
+            return window->title;
+        }
+        return QString();
     case BadgeCountRole:
         return item.badgeCount > 99 ? QStringLiteral("99+")
             : item.badgeCount > 0   ? QString::number(item.badgeCount)
@@ -464,6 +477,7 @@ QHash<int, QByteArray> TaskbarModel::roleNames() const
         { DesktopIdRole, "desktopId" },
         { WindowIdsRole, "windowIds" },
         { AttentionRole, "attention" },
+        { AttentionTitleRole, "attentionTitle" },
         { ActiveWindowIdRole, "activeWindowId" },
         { BadgeCountRole, "badgeCount" },
         { ProgressRole, "progress" },
@@ -520,6 +534,28 @@ bool TaskbarModel::showApp(const QString& desktopId)
         }
     }
     return false;
+}
+
+QStringList TaskbarModel::runningDesktopIds() const
+{
+    return (m_source ? m_source : this)->m_recentByDesktopId.keys();
+}
+
+bool TaskbarModel::showDesktopApp(const QString& desktopId)
+{
+    auto* window = (m_source ? m_source : this)->m_recentByDesktopId.value(desktopId);
+    if (!window) {
+        return false;
+    }
+    window->requestActivate();
+    return true;
+}
+
+bool TaskbarModel::fullscreenActive() const
+{
+    const auto& windows = m_windows->windows();
+    return std::any_of(windows.cbegin(), windows.cend(),
+        [](const ForeignToplevel* window) { return window->activated && window->fullscreen; });
 }
 
 bool TaskbarModel::isLauncherDrop(const QUrl& url) const

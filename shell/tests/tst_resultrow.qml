@@ -38,6 +38,17 @@ Item {
             context.clear()
             row.subtitle = ""
             row.current = false
+            row.running = false
+            row.keyHint = ""
+        }
+
+        function test_orbit_status_keeps_the_package_name() {
+            row.subtitle = "Flatpak"
+            row.running = true
+            compare(subtitleText.text, "Flatpak · Open")
+            compare(row.Accessible.description, subtitleText.text)
+            row.running = false
+            compare(subtitleText.text, "Flatpak")
         }
 
         function test_left_click_activates() {

@@ -39,6 +39,9 @@ Item {
             Transfers.activeCount = 0
             Transfers.jobs = []
             Sharing.active = false
+            Media.active = false
+            Media.playing = false
+            Menus.orbitNotificationWidth = 0
             Audio.microphoneUsers = []
             Status.batteryPresent = false
             Status.powerProfile = "balanced"
@@ -68,7 +71,7 @@ Item {
         function addApps(count) {
             for (let i = Tasks.count; i < count; ++i) {
                 Tasks.append({ key: "app-" + i, name: "App " + i, iconName: "application-x-executable",
-                    windowIds: [], iconWindowIds: [], attention: false, activeWindowId: "", badgeCount: "", progress: -1, windowCount: 1, windowActive: false, pinned: false, hasWindows: true, desktopId: "app-" + i + ".desktop" })
+                    windowIds: [], iconWindowIds: [], attention: false, attentionTitle: "", activeWindowId: "", badgeCount: "", progress: -1, windowCount: 1, windowActive: false, pinned: false, hasWindows: true, desktopId: "app-" + i + ".desktop" })
             }
         }
         function addTray(count) {
@@ -280,6 +283,91 @@ Item {
                 tryCompare(icons, "width", 56)
                 verify(icons.y + icons.height <= clock.y)
             }
+        }
+
+        function test_orbit_primary_switch() {
+            const style = Styles.taskbar
+            style.position = "top"
+            style.orbit = style.floating = style.fit = true
+            style.edge = 2
+            style.margin = 12
+            style.height = 64
+            const first = bar(1440)
+            const second = bar(1200, false)
+            compare(Menus.orbitBar, first)
+            // Either output can report its new role first.
+            second.primary = true
+            first.primary = false
+            compare(Menus.orbitBar, second)
+            compare(Menus.orbitNotificationLimit, second.islandLimit)
+            Menus.orbitFeedback("Finished", false)
+            compare(child(first, "orbitActivity").activity, "")
+            compare(child(second, "orbitActivity").activity, "done")
+            second.primary = false
+            verify(!Menus.orbitReady)
+            first.primary = true
+            compare(Menus.orbitBar, first)
+            compare(Menus.orbitNotificationLimit, first.islandLimit)
+        }
+
+        function test_orbit_concurrent_activities() {
+            const style = Styles.taskbar
+            style.position = "top"
+            style.orbit = style.floating = style.fit = true
+            style.edge = 2
+            style.margin = 12
+            style.height = 64
+            addApps(2)
+            const b = bar(1440)
+            const center = child(b, "orbitActivity")
+            const time = child(b, "orbitTrayClock")
+            const right = child(b, "orbitRightActivity")
+            const left = child(b, "orbitLeftActivity")
+            compare(center.activity, "")
+            verify(!time.visible)
+            Media.active = true
+            tryCompare(center, "activity", "music")
+            tryVerify(() => time.visible)
+            mouseClick(child(b, "orbitPlayPause"))
+            tryVerify(() => Media.playing)
+            Transfers.jobs = [{ title: "Copy", done: 2, total: 5, finished: false }]
+            Transfers.activeCount = 1
+            tryCompare(center, "activity", "transfer")
+            compare(center.progress, 40)
+            tryCompare(right, "kind", "music")
+            Sharing.active = true
+            tryCompare(center, "activity", "sharing")
+            tryCompare(right, "kind", "transfer")
+            tryCompare(left, "kind", "music")
+            Menus.orbitSharingOpen = true
+            tryCompare(center, "activity", "")
+            compare(right.kind, "transfer")
+            compare(left.kind, "music")
+            Menus.orbitSharingOpen = false
+            Tasks.setProperty(0, "attentionTitle", "Build complete")
+            Tasks.setProperty(0, "attention", true)
+            tryCompare(center, "activity", "attention")
+            compare(center.urgentTitle, "Build complete")
+            Tasks.setProperty(0, "attention", false)
+            Menus.orbitNotificationWidth = 430
+            tryCompare(center, "activity", "")
+            verify(time.visible)
+            tryCompare(right, "kind", "sharing")
+            Menus.orbitNotificationWidth = 0
+            tryCompare(center, "activity", "sharing")
+            Apps.launchStarted("Test")
+            tryCompare(center, "activity", "launch")
+            Menus.orbitVolume({ volume: 0.6, muted: false, microphone: false, app: null })
+            tryCompare(center, "activity", "volume")
+            Menus.orbitVolume(null)
+            Menus.orbitFeedback("Finished", false)
+            tryCompare(center, "activity", "done")
+            tryCompare(center, "activity", "sharing")
+            Sharing.active = false
+            Transfers.activeCount = 0
+            Media.active = false
+            tryCompare(center, "activity", "")
+            verify(!time.visible)
         }
 
         function test_orbit_islands_data() {

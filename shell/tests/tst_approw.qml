@@ -45,6 +45,17 @@ Item {
             row.firstOfLetter = true
             row.secondLine = ""
             row.isNew = false
+            row.running = false
+        }
+
+        function test_orbit_status_follows_window_lifetime() {
+            const second = findChild(row, "appRowSecondLine")
+            row.running = true
+            compare(second.text, "Open")
+            compare(row.Accessible.description, second.text)
+            row.running = false
+            verify(!second.visible)
+            compare(row.height, 48)
         }
 
         function test_the_letter_on_the_first_row_of_its_group_only() {

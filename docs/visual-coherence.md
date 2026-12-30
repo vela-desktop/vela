@@ -1048,6 +1048,28 @@ show, whatever an app sends: the oldest leaving one goes at once. They still van
 once when the notification center opens over them and when the screen starts
 being shared ([screen-sharing.md §7](screen-sharing.md)), even halfway out.
 
+**Orbit notifications**. On the Orbit branch the primary clock gives its place
+to one [notification](../shell/qml/OrbitNotification.qml) at a time. This
+uses the existing popup layer so the card can expand into the desktop on
+hover or tap without resizing maximized windows. When Super is held or
+the islands cannot fit, a layer margin keeps the whole popup clear of
+the numbered buttons. Other taskbars keep their stack of toasts. Both
+use the [same swipe](../shell/qml/NotificationSwipe.qml) to dismiss a
+popup. Opening the panel collects the same live notifications.
+
+The popup requests the keyboard only on a press in the reply field. The
+server advertises the `inline-reply` extension while Orbit is active, the
+session is unlocked and the screen is private. A client opts in with the
+`inline-reply` action. Return or **Send** sends `NotificationReplied`
+directly to that connection and dismisses the notification. A replacement
+invalidates the draft even when the notification ID stays the same.
+Sharing the screen, locking, losing the sender or moving to history also
+clears the draft. The private-bus `shell-notification-activation` suite
+checks the recipient and lifetime. The `shell-controls` suite exercises
+the field and buttons. On the desktop, `OrbitShell` checks expansion and
+`NotificationActivation` checks touch cancellation, focus and delivery
+when another notification arrives while typing.
+
 ### 6.10 Quick Settings (D13)
 
 On the pieces above, in `QuickSettings.qml`:

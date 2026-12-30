@@ -31,7 +31,19 @@ QtObject {
     property bool isOpen: false
     // The panels on the right of the taskbar: one opens at a time.
     property bool quickSettingsOpen: false
+    property bool volumeSliderShown: false
     property bool notificationCenterOpen: false
+    // The primary bar lends its center to the notification layer. Keep
+    // available and occupied widths separate to avoid a sizing feedback loop.
+    property var orbitBar: null
+    readonly property bool orbitReady: !!orbitBar && orbitBar.primary && orbitBar.orbit
+    readonly property real orbitNotificationLimit: orbitReady ? orbitBar.islandLimit : 0
+    property real orbitNotificationWidth: 0
+    readonly property string orbitOutput: orbitReady ? orbitBar.screenName : ""
+    readonly property var orbitAttention: orbitReady ? orbitBar.attentionWindows : []
+    property bool orbitSharingOpen: false
+    signal orbitFeedback(string text, bool launching)
+    signal orbitVolume(var indicator)
     // The display whose brightness Quick Settings shows on its page, or "".
     property string brightnessSliderOutput: ""
     // The output showing Start, including when its exit reverses.

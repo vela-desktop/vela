@@ -18,6 +18,12 @@ Item {
     required property var relay
     required property var pins
     required property string query
+    required property var matchingWindows
+    required property real panelWidth
+    signal launchRequested(string id)
+    signal returnToRing()
+    signal lockRequested()
+    signal powerRequested()
     required property bool home
     required property real away
     signal dismiss()
@@ -29,7 +35,10 @@ Item {
     signal announce(string message)
     signal appMenuRequested(Item item, real x, real y, string id, bool pinned)
 
-    readonly property real unit: Math.max(0.7, Math.min(1.34, width / 960, height / 536))
+    // The prototype's 960 × 536 usable area scales with both dimensions.
+    // The cards still leave a clear lane for the app list on narrow outputs.
+    readonly property real unit: Math.max(0.7, Math.min(2.4, Math.min(width / 960, height / 536)))
+    readonly property real travel: away * Theme.motion
     readonly property int radius: Math.round(136 * unit)
     readonly property int diameter: Math.round(54 * unit)
     readonly property int centerX: Math.round(width / 2)
@@ -42,8 +51,19 @@ Item {
     property var windows: []
     readonly property var shown: windows.slice(page * 6, page * 6 + 6)
     readonly property int pages: Math.ceil(windows.length / 6)
-    readonly property int firstDesktop: entries.length + shown.length
+    readonly property int firstAction: entries.length + shown.length
+    readonly property int firstDesktop: firstAction + 2
+    readonly property bool lockSelected: selected === firstAction
+    readonly property bool powerSelected: selected === firstAction + 1
     readonly property int afterDesktops: firstDesktop + orbit.workspaces.names.length
+
+    readonly property var categories: [
+        { name: qsTr("Media"), glyph: "media" },
+        { name: qsTr("Work"), glyph: "work" },
+        { name: qsTr("System"), glyph: "system" }
+    ]
+    readonly property string groupName: group ? categories.find(c => c.glyph === group).name : ""
+    function windowNumber(identifier) { return shown.findIndex(w => w.id === identifier) + 1 }
 
     // The top half follows Start's pin order. With fewer than three pins
     // use navigation actions, so no missing or hidden app becomes a target.
@@ -57,11 +77,7 @@ Item {
         if (top.length === 0) top.push({ name: qsTr("Task view"), glyph: "windows" })
         if (top.length === 1) top.push(all)
         if (top.length === 2) top.push({ name: qsTr("Settings"), glyph: "system", settings: true })
-        return top.concat([
-            { name: qsTr("Media"), glyph: "media" },
-            { name: qsTr("Work"), glyph: "work" },
-            { name: qsTr("System"), glyph: "system" }
-        ])
+        return top.concat(categories)
     }
     // An invokable has no change signal. Refresh an open group when the
     // app catalogue or the hidden list changes.
@@ -70,7 +86,7 @@ Item {
         const entry = entries[index]
         if (!entry) return
         if (entry.id) {
-            if (!appModel.isHidden(entry.id) && appModel.launchId(entry.id)) dismiss()
+            launchRequested(entry.id)
         } else if (entry.settings) {
             settingsRequested()
         } else if (entry.glyph === "apps") {
@@ -159,7 +175,9 @@ Item {
         selected = (selected + 1 + (forward ? 1 : -1) + count) % count - 1
         if (selected < 0) announce(core.Accessible.name)
         else if (selected < entries.length) announce(entries[selected].name)
-        else if (selected < firstDesktop) announce(shown[selected - entries.length].title)
+        else if (selected < firstAction) announce(shown[selected - entries.length].title)
+        else if (lockSelected) announce(qsTr("Lock"))
+        else if (powerSelected) announce(qsTr("Power"))
         else if (selected < afterDesktops) {
             const index = selected - firstDesktop
             desktops.positionViewAtIndex(index, ListView.Contain)
@@ -176,7 +194,10 @@ Item {
         if (event.modifiers & Qt.ShiftModifier) {
             const index = [Qt.Key_Q, Qt.Key_W, Qt.Key_E, Qt.Key_A, Qt.Key_S, Qt.Key_D].indexOf(key)
             if (index >= 0) {
-                if (!event.isAutoRepeat) chooseSlot(index)
+                if (!event.isAutoRepeat && entries[index]) {
+                    if (!home) returnToRing()
+                    chooseSlot(index)
+                }
                 return true
             }
             // Wayland reports XKB keycodes. Shift+1 can be "!" instead of 1.
@@ -186,6 +207,7 @@ Item {
                 return true
             }
         }
+        if (!home) return false
         if (key === Qt.Key_Escape || key === Qt.Key_Backspace) {
             if (group !== "") chooseCenter()
             else if (key === Qt.Key_Escape) dismiss()
@@ -202,7 +224,9 @@ Item {
         if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) {
             if (selected < 0) chooseCenter()
             else if (selected < entries.length) chooseSlot(selected)
-            else if (selected < firstDesktop) chooseWindow(selected - entries.length)
+            else if (selected < firstAction) chooseWindow(selected - entries.length)
+            else if (lockSelected) lockRequested()
+            else if (powerSelected) powerRequested()
             else if (selected < afterDesktops) chooseDesktop(selected - firstDesktop)
             else if (carrying) browse()
             return true
@@ -227,9 +251,11 @@ Item {
         }
     }
 
-    readonly property int pictureWidth: Math.floor(Math.min(width * 0.21, 336,
-        (height - 138) / 3 * 1.6, width / 2 - radius - 64))
-    readonly property int cardHeight: Math.round(pictureWidth / 1.6) + 26
+    readonly property int captionHeight: Math.round(30 * Math.max(1, Math.min(1.4, unit)))
+    readonly property int pictureWidth: Math.max(1, Math.floor(Math.min(
+        Math.min(width * 0.21, (height - 90 - 3 * captionHeight) / 3 * 1.6),
+        (width - panelWidth) / 2 - width * 0.046 - 12)))
+    readonly property int cardHeight: Math.round(pictureWidth / 1.6) + captionHeight
     Repeater {
         model: orbit.shown.length
         OrbitWindow {
@@ -244,6 +270,33 @@ Item {
             height: orbit.cardHeight
             x: leftColumn ? edge : orbit.width - width - edge
             y: Math.round(orbit.centerY - height / 2 + (row - (rows - 1) / 2) * (height + 5))
+            // The toplevel list exposes no desktop geometry. Spread cards
+            // from the middle, following PanelMotion on reversal as well.
+            transform: [
+                Scale {
+                    origin.x: tile.width / 2
+                    origin.y: tile.height / 2
+                    xScale: 1 + orbit.travel * 0.5
+                    yScale: xScale
+                },
+                Translate {
+                    x: (orbit.centerX - tile.x - tile.width / 2) * orbit.travel * 0.75
+                    y: (orbit.centerY - tile.y - tile.height / 2) * orbit.travel * 0.72
+                }
+            ]
+            captionHeight: orbit.captionHeight
+            hit: orbit.matchingWindows.includes(identifier) || (!orbit.query && Menus.orbitAttention.includes(identifier))
+            relayAction: {
+                if (!carrying || !entry) return ""
+                if (identifier && identifier === orbit.relay.origin) return qsTr("Source")
+                switch (orbit.appModel.relayTarget(entry.appId, orbit.relay.fileCount > 0)) {
+                case "copy": return qsTr("Copy here")
+                case "attach": return qsTr("Attach")
+                case "insert": return qsTr("Insert")
+                case "open": return qsTr("Open")
+                default: return qsTr("Switch")
+                }
+            }
             entry: orbit.shown[index]
             revision: orbit.thumbnails[identifier] || 0
             number: index + 1
@@ -260,7 +313,7 @@ Item {
         objectName: "orbitRing"
         visible: orbit.home
         anchors.fill: parent
-        scale: 1 - 0.12 * orbit.away * Theme.motion
+        scale: 1 - 0.14 * orbit.travel
         readonly property var angles: [-150, -90, -30, 150, 90, 30]
         // Leave the labels below each icon clear, including the two
         // diagonals whose labels sit across the circle.
@@ -270,6 +323,11 @@ Item {
             Shape {
                 id: arc
                 required property int index
+                transform: Rotation {
+                    origin.x: orbit.centerX
+                    origin.y: orbit.centerY
+                    angle: -14 * orbit.travel
+                }
                 preferredRendererType: Shape.CurveRenderer
                 anchors.fill: parent
                 ShapePath {
@@ -300,6 +358,11 @@ Item {
                 x: Math.round(orbit.centerX + orbit.radius * Math.cos(angle) - width / 2)
                 y: Math.round(orbit.centerY + orbit.radius * Math.sin(angle) - diameter / 2)
                 width: Math.round(orbit.radius * 0.82)
+                scale: 1 - 0.3 * orbit.travel
+                transform: Translate {
+                    x: (orbit.centerX - slot.x - slot.width / 2) * orbit.travel * 0.66
+                    y: (orbit.centerY - slot.y - slot.diameter / 2) * orbit.travel * 0.66
+                }
                 diameter: orbit.diameter
                 entry: orbit.entries[index]
                 current: orbit.selected === index
@@ -325,7 +388,7 @@ Item {
             color: coreHover.hovered || drop.containsDrag ? Theme.subtleHover : "transparent"
             border.color: drop.containsDrag ? Theme.accent : "transparent"
             Accessible.role: Accessible.Button
-            Accessible.name: back ? qsTr("Back") : held ? qsTr("Keep in the island") : qsTr("All apps")
+            Accessible.name: back ? qsTr("Back") + ", " + orbit.groupName : held ? qsTr("Keep in the island") : qsTr("All apps")
             Accessible.onPressAction: orbit.chooseCenter()
 
             Column {
@@ -342,13 +405,13 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: core.width - 4
                     horizontalAlignment: Text.AlignHCenter
-                    text: core.back ? qsTr("Back") : core.held ? (orbit.relay.fileCount > 1 ? qsTr("%n file(s)", "", orbit.relay.fileCount)
+                    text: core.back ? orbit.groupName : core.held ? (orbit.relay.fileCount > 1 ? qsTr("%n file(s)", "", orbit.relay.fileCount)
                         : orbit.relay.fileCount ? orbit.relay.fileName : qsTr("Text")) : coreHover.hovered ? qsTr("All apps") : qsTr("Type to search")
                     textFormat: Text.PlainText
                     elide: Text.ElideMiddle
                     color: Theme.text
-                    font.pixelSize: Theme.fontBody
-                    font.weight: core.held ? Font.DemiBold : Font.Normal
+                    font.pixelSize: Math.max(Theme.fontBody, Math.round(orbit.diameter * 0.17))
+                    font.weight: core.held || core.back ? Font.DemiBold : Font.Normal
                 }
                 Rectangle {
                     visible: core.held
@@ -428,11 +491,10 @@ Item {
     ListView {
         id: desktops
         objectName: "orbitDesktops"
-        visible: orbit.home
         anchors { bottom: parent.bottom; bottomMargin: 14; horizontalCenter: parent.horizontalCenter }
         orientation: ListView.Horizontal
         WheelScroll { strip: true }
-        width: Math.min(contentWidth, orbit.width - (orbit.carrying ? 330 : 220))
+        width: Math.min(contentWidth, orbit.width - (orbit.pages > 1 ? 384 : orbit.carrying ? 330 : 220))
         height: 33
         spacing: 6
         clip: true
@@ -479,7 +541,7 @@ Item {
 
     Row {
         visible: orbit.pages > 1
-        anchors { right: parent.right; rightMargin: 14; verticalCenter: desktops.verticalCenter }
+        anchors { right: parent.right; rightMargin: 112; verticalCenter: desktops.verticalCenter }
         spacing: 4
         Repeater {
             model: 2

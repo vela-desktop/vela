@@ -28,12 +28,16 @@ private slots:
     void files()
     {
         OrbitRelay relay;
+        QString focused = QStringLiteral("editor");
+        relay.setOriginProvider([&focused] { return focused; });
         relay.setEnabled(true);
         // A fictional project. Relay transports URLs without touching the files.
         const QUrl a = QUrl::fromLocalFile("/project/one two.txt");
         const QUrl b = QUrl::fromLocalFile("/project/notes#3");
         QVERIFY(relay.holdFiles({ a, b }));
         QCOMPARE(relay.fileCount(), 2);
+        focused = QStringLiteral("mail");
+        QCOMPARE(relay.origin(), "editor");
         QCOMPARE(relay.fileName(), "one two.txt");
         QCOMPARE(relay.mimeData().keys(), QStringList { "text/uri-list" });
         QCOMPARE(relay.mimeData().value("text/uri-list").toString(),
@@ -43,9 +47,11 @@ private slots:
         QVERIFY(!relay.available());
         QVERIFY(!relay.holding());
         QVERIFY(relay.fileName().isEmpty());
+        QVERIFY(relay.origin().isEmpty());
         QVERIFY(relay.mimeData().isEmpty());
         relay.setEnabled(true);
         QVERIFY(relay.holdText("new"));
+        QCOMPARE(relay.origin(), "mail");
         relay.remove(drag);
         QVERIFY(relay.holding());
         relay.clear();

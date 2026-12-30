@@ -35,6 +35,7 @@ Item {
                     case "back": return "M20 12H4 M11 5L4 12L11 19"
                     case "next": return "M4 12H20 M13 5L20 12L13 19"
                     case "search": return "M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0 M15 15L21 21"
+                    case "lock": return "M5 10H19Q21 10 21 12V20Q21 22 19 22H5Q3 22 3 20V12Q3 10 5 10Z M7 10V7a5 5 0 1 1 10 0V10 M12 14V17"
                     case "file": return "M5 2H14L20 8V22H5Z M14 2V8H20 M9 13H16 M9 17H14"
                     case "text": return "M4 5V3H20V5 M12 3V21 M8 21H16"
                     case "pin": return "M6 3H18 M7 3V8L4 13V15H20V13L17 8V3 M12 15V22"

@@ -22,6 +22,7 @@ QtObject {
         property int startIconRevision: 0
         property bool clockDate: false
         property string clockFormat: "HH:mm"
+        property string timeFormat: "HH:mm"
         property bool notificationCount: true
     }
     property ListModel tasks: ListModel {
@@ -86,6 +87,16 @@ QtObject {
         property bool active: false
         property string summary: ""
         property var users: []
+        function elapsedSeconds() { return 61 }
+    }
+    property QtObject media: QtObject {
+        property bool active: false
+        property bool playing: false
+        property bool canPlayPause: true
+        property string title: "Test track"
+        property string artist: "Test artist"
+        property url artUrl: ""
+        function playPause() { playing = !playing }
     }
     property QtObject audio: QtObject {
         property bool available: true
@@ -114,6 +125,7 @@ QtObject {
     }
     property QtObject effects: QtObject { function setBlur(window, rects, radius) {} }
     property QtObject apps: QtObject {
+        signal launchStarted(string name)
         property int catalogRevision: 0
         property var launchedIds: []
         function launchId(id) { launchedIds = launchedIds.concat([id]) }

@@ -121,6 +121,68 @@ class NotificationActivation(test_shell.RealShell):
 
     # ----------------------------------------------------------- the cases --
 
+    def use_orbit(self):
+        self.use_checkout_themes()
+        with open(self.vela.config_path(), "w") as conf:
+            conf.write("taskbar-style=orbit\n")
+        self.vela.command("reload-config")
+        self.vela.wait_for(lambda s: (bar := self.layer(s, "vela-taskbar")) and bar["h"] == 64,
+                           what="Orbit taskbar")
+
+    def check_inline_reply(self, stacked):
+        self.use_orbit()
+        self.start_app("wayland", "--inline-reply")
+        focused = self.cover()
+        with self.input_session() as send:
+            send("move", 300, 400)
+            notification = self.notify("Ada")
+            self.vela.wait_for(lambda s: (p := self.layer(s, "vela-notifications")) and p["w"] == 398
+                               and p["y"] == 12 and p["keyboard"] == 0 and s["focused"] == focused,
+                               what="arrival leaves the editor focused")
+            send("move", 960, 32)
+            self.vela.wait_for(lambda s: (p := self.layer(s, "vela-notifications")) and p["w"] == 430
+                               and p["h"] >= 112 and p["keyboard"] == 0 and s["focused"] == focused,
+                               what="hover expands without taking the keyboard")
+            if stacked:
+                # The pointer stays over the island as another card replaces
+                # the dismissed one. There is no second pointer enter.
+                first = notification
+                notification = self.notify("Second")
+                send("move", 778, 34, "click", "right")
+                self.vela.wait_for_client_log(self.app_log, lambda t: f"closed {first} 2" in t,
+                                              "first notification dismissed")
+                send("move", 960, 32, "sleep", 350)
+            send("move", 808, 94, "sleep", 100, "click")
+            self.vela.wait_for(lambda s: (p := self.layer(s, "vela-notifications")) and p["keyboard"] == 2,
+                               what="reply field requested the keyboard")
+            send("type", "yes")
+            if stacked:
+                later = self.notify("Third")
+            send("move", 300, 400, "key", "Return")
+            self.vela.wait_for_client_log(self.app_log, lambda t: f"closed {notification} 2" in t,
+                                          "reply reached the intended message")
+            if stacked:
+                self.vela.wait_for(lambda s: (p := self.layer(s, "vela-notifications"))
+                                   and p["keyboard"] == 0 and s["focused"] == focused,
+                                   what="next notification does not inherit keyboard focus")
+                send("move", 960, 32, "sleep", 200, "click", "right")
+                self.vela.wait_for_client_log(self.app_log, lambda t: f"closed {later} 2" in t,
+                                              "last notification dismissed")
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-notifications") and s["focused"] == focused,
+                               what="reply returns the keyboard to the editor")
+        self.assertIn(f"reply {notification} yes\nclosed {notification} 2", self.app_events())
+        self.assertNotIn(f"action {notification}", self.app_events())
+        warnings = [line for line in self.vela.log_text().splitlines()
+                    if re.search(r"/(OrbitNotification|NotificationPopups)\.qml:", line)]
+        self.assertEqual(warnings, [])
+        self.check_desktop()
+
+    def test_inline_reply_takes_keyboard_only_when_clicked(self):
+        self.check_inline_reply(stacked=False)
+
+    def test_new_notification_during_inline_reply(self):
+        self.check_inline_reply(stacked=True)
+
     def check_popup_opens(self, platform, touch=False):
         app = self.start_app(platform)
         if touch:
@@ -234,6 +296,13 @@ class NotificationActivation(test_shell.RealShell):
         self.assert_touch_serial(offset)
 
     def test_swiping_a_touch_popup_sends_only_a_close(self):
+        self.check_swipe()
+
+    def test_swiping_an_orbit_popup_sends_only_a_close(self):
+        self.use_orbit()
+        self.check_swipe()
+
+    def check_swipe(self):
         self.start_app("wayland", "--button")
         other = self.cover()
         self.add_touch()

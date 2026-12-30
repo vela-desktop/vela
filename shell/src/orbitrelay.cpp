@@ -51,6 +51,7 @@ bool OrbitRelay::holdText(const QString& text)
 void OrbitRelay::hold(const QString& format, const QString& value)
 {
     m_data.insert(format, value);
+    if (m_originProvider) m_origin = m_originProvider();
     ++m_generation;
     m_expiry.start();
     emit changed();
@@ -67,6 +68,7 @@ void OrbitRelay::clear()
     m_expiry.stop();
     m_data.clear();
     m_fileName.clear();
+    m_origin.clear();
     m_fileCount = 0;
     emit changed();
 }

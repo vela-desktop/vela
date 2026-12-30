@@ -11,12 +11,14 @@ Item {
     required property int number
     required property bool current
     required property bool highlighted
+    required property bool hit
+    required property int captionHeight
     required property string query
     required property bool carrying
+    property string relayAction: ""
     signal chosen()
     readonly property string identifier: entry ? entry.id : ""
     readonly property string title: entry ? entry.title || entry.appId : ""
-    readonly property bool match: !query || !entry || (title + " " + entry.appId).toLocaleLowerCase().includes(query.toLocaleLowerCase())
     readonly property bool hot: current || pointer.containsMouse || hoverTarget.containsDrag
     required property int revision
 
@@ -26,13 +28,13 @@ Item {
     Accessible.description: qsTr("Shift+%1").arg(number)
     Accessible.selected: current
     Accessible.onPressAction: chosen()
-    opacity: match || hot ? 1 : 0.26
+    opacity: !query || hit || hot ? 1 : 0.2
     Behavior on opacity { Eased { duration: Theme.fast } }
 
     Rectangle {
         id: frame
         width: parent.width
-        height: parent.height - 26
+        height: parent.height - tile.captionHeight
         color: Theme.taskbar
         radius: 6
         border.color: Theme.stroke
@@ -59,13 +61,13 @@ Item {
             }
         }
         Rectangle {
-            visible: tile.hot || tile.carrying
+            visible: tile.hot || tile.carrying || tile.hit
             anchors.fill: parent
-            anchors.margins: -3
+            anchors.margins: tile.hit ? -6 : -3
             color: "transparent"
-            border.width: 2
+            border.width: tile.hit ? 4 : 2
             border.color: Theme.accent
-            opacity: tile.hot ? 1 : 0.6
+            opacity: tile.hot || tile.hit ? 1 : 0.6
             radius: frame.radius + 3
         }
     }
@@ -73,14 +75,14 @@ Item {
     Fill {
         id: numberKey
         anchors { left: parent.left; bottom: parent.bottom }
-        width: 21
-        height: 21
+        width: Math.round(tile.captionHeight * 0.7)
+        height: width
         radius: 5
         color: tile.highlighted || tile.hot || tile.carrying ? Theme.accent : Theme.text
         Text {
             anchors.centerIn: parent
             text: tile.number
-            font.pixelSize: Theme.fontCaption
+            font.pixelSize: Math.max(Theme.fontCaption, Math.round(numberKey.height * 0.56))
             font.weight: Font.Bold
             color: Theme.readableOn(numberKey.color, Theme.light ? "#ffffff" : "#000000")
         }
@@ -91,12 +93,12 @@ Item {
         textFormat: Text.PlainText
         elide: Text.ElideRight
         color: Theme.text
-        font.pixelSize: Theme.fontBody
+        font.pixelSize: Math.max(Theme.fontBody, Math.round(numberKey.height * 0.58))
     }
     Text {
         id: action
         anchors { right: parent.right; verticalCenter: numberKey.verticalCenter }
-        text: tile.carrying || hoverTarget.containsDrag ? qsTr("Open") : ""
+        text: tile.carrying || hoverTarget.containsDrag ? tile.relayAction || qsTr("Open") : ""
         width: Math.min(implicitWidth, tile.width * 0.4)
         elide: Text.ElideRight
         font.pixelSize: Theme.fontCaption

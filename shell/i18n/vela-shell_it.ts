@@ -18,6 +18,10 @@
 <context>
     <name>AppRow</name>
     <message>
+        <source>Open</source>
+        <translation>Aperta</translation>
+    </message>
+    <message>
         <source>%1, new</source>
         <translation>%1, nuova</translation>
     </message>
@@ -729,10 +733,75 @@
     </message>
 </context>
 <context>
+    <name>NotificationPopups</name>
+    <message>
+        <source>Reply sent</source>
+        <translation>Risposta inviata</translation>
+    </message>
+</context>
+<context>
     <name>NotificationToast</name>
     <message>
         <source>Close</source>
         <translation>Chiudi</translation>
+    </message>
+</context>
+<context>
+    <name>OrbitActivity</name>
+    <message>
+        <source>Opening %1</source>
+        <translation>Apro %1</translation>
+    </message>
+    <message>
+        <source>Keep in Relay</source>
+        <translation>Tieni in Relay</translation>
+    </message>
+    <message>
+        <source>Screen sharing</source>
+        <translation>Condivisione dello schermo</translation>
+    </message>
+    <message>
+        <source>Go</source>
+        <translation>Vai</translation>
+    </message>
+    <message>
+        <source>Microphone off</source>
+        <translation>Microfono disattivato</translation>
+    </message>
+    <message>
+        <source>Microphone on</source>
+        <translation>Microfono attivato</translation>
+    </message>
+</context>
+<context>
+    <name>OrbitNotification</name>
+    <message>
+        <source>Battery at %1%</source>
+        <translation>Batteria al %1%</translation>
+    </message>
+    <message>
+        <source>now</source>
+        <translation>ora</translation>
+    </message>
+    <message>
+        <source>Enable energy saver</source>
+        <translation>Attiva risparmio</translation>
+    </message>
+    <message>
+        <source>Reply</source>
+        <translation>Rispondi</translation>
+    </message>
+    <message>
+        <source>Send</source>
+        <translation>Invia</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Apri</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation>Ignora</translation>
     </message>
 </context>
 <context>
@@ -764,6 +833,38 @@
     <message>
         <source>Page %1 of %2</source>
         <translation>Pagina %1 di %2</translation>
+    </message>
+    <message>
+        <source>Lock</source>
+        <translation>Blocca</translation>
+    </message>
+    <message>
+        <source>Power</source>
+        <translation>Alimentazione</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>Origine</translation>
+    </message>
+    <message>
+        <source>Copy here</source>
+        <translation>Copia qui</translation>
+    </message>
+    <message>
+        <source>Attach</source>
+        <translation>Allega</translation>
+    </message>
+    <message>
+        <source>Insert</source>
+        <translation>Inserisci</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Apri</translation>
+    </message>
+    <message>
+        <source>Switch</source>
+        <translation>Passa qui</translation>
     </message>
     <message>
         <source>Back</source>
@@ -798,6 +899,65 @@
     </message>
 </context>
 <context>
+    <name>OrbitPanel</name>
+    <message>
+        <source>On</source>
+        <translation>Attivo</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Disattivo</translation>
+    </message>
+    <message>
+        <source>Wi-Fi</source>
+        <translation>Wi-Fi</translation>
+    </message>
+    <message>
+        <source>Network</source>
+        <translation>Rete</translation>
+    </message>
+    <message>
+        <source>Not connected</source>
+        <translation>Non connesso</translation>
+    </message>
+    <message>
+        <source>Bluetooth</source>
+        <translation>Bluetooth</translation>
+    </message>
+    <message>
+        <source>%1, %2%</source>
+        <translation>%1, %2%</translation>
+    </message>
+    <message>
+        <source>Night light</source>
+        <translation>Luce notturna</translation>
+    </message>
+    <message>
+        <source>Do not disturb</source>
+        <translation>Non disturbare</translation>
+    </message>
+    <message>
+        <source>Notifications</source>
+        <translation>Notifiche</translation>
+    </message>
+    <message>
+        <source>Clear all</source>
+        <translation>Cancella tutto</translation>
+    </message>
+    <message>
+        <source>Calendar</source>
+        <translation>Calendario</translation>
+    </message>
+    <message>
+        <source>Quick settings</source>
+        <translation>Impostazioni rapide</translation>
+    </message>
+    <message>
+        <source>Silenced while your screen is shared</source>
+        <translation>Silenziate mentre lo schermo è condiviso</translation>
+    </message>
+</context>
+<context>
     <name>OrbitSatellite</name>
     <message numerus="yes">
         <source>%n file(s)</source>
@@ -813,6 +973,25 @@
     <message>
         <source>Drag to another app or click to resume</source>
         <translation>Trascina in un’altra app o fai clic per riprendere</translation>
+    </message>
+</context>
+<context>
+    <name>OrbitSharing</name>
+    <message>
+        <source>Screen sharing</source>
+        <translation>Condivisione dello schermo</translation>
+    </message>
+    <message>
+        <source>Notifications are silenced meanwhile.</source>
+        <translation>Le notifiche attendono nel pannello.</translation>
+    </message>
+    <message>
+        <source>Go to %1</source>
+        <translation>Vai a %1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Chiudi</translation>
     </message>
 </context>
 <context>
@@ -1092,6 +1271,14 @@
         <translation>Indietro</translation>
     </message>
     <message>
+        <source>Calendar</source>
+        <translation>Calendario</translation>
+    </message>
+    <message>
+        <source>Quick settings</source>
+        <translation>Impostazioni rapide</translation>
+    </message>
+    <message>
         <source>Wi-Fi</source>
         <translation>Wi-Fi</translation>
     </message>
@@ -1196,6 +1383,34 @@
         <translation>Impostazioni</translation>
     </message>
     <message>
+        <source>Lock</source>
+        <translation>Blocca</translation>
+    </message>
+    <message>
+        <source>Power</source>
+        <translation>Alimentazione</translation>
+    </message>
+    <message>
+        <source>Sleep</source>
+        <translation>Sospendi</translation>
+    </message>
+    <message>
+        <source>Hibernate</source>
+        <translation>Iberna</translation>
+    </message>
+    <message>
+        <source>Sign out</source>
+        <translation>Esci</translation>
+    </message>
+    <message>
+        <source>Restart</source>
+        <translation>Riavvia</translation>
+    </message>
+    <message>
+        <source>Shut down</source>
+        <translation>Arresta</translation>
+    </message>
+    <message>
         <source>Sound output</source>
         <translation>Uscita audio</translation>
     </message>
@@ -1237,6 +1452,13 @@
     <message>
         <source>%1 settings</source>
         <translation>Impostazioni di %1</translation>
+    </message>
+</context>
+<context>
+    <name>ResultRow</name>
+    <message>
+        <source>Open</source>
+        <translation>Aperta</translation>
     </message>
 </context>
 <context>
@@ -2155,6 +2377,10 @@
         <translation>Tutte le app</translation>
     </message>
     <message>
+        <source>Session</source>
+        <translation>Sessione</translation>
+    </message>
+    <message>
         <source>No apps found</source>
         <translation>Nessuna app trovata</translation>
     </message>
@@ -2173,6 +2399,10 @@
     <message>
         <source>Calculator</source>
         <translation>Calcolatrice</translation>
+    </message>
+    <message>
+        <source>Enter</source>
+        <translation>Invio</translation>
     </message>
     <message>
         <source>No results</source>
@@ -2712,14 +2942,6 @@
     <message>
         <source>Notification center</source>
         <translation>Centro notifiche</translation>
-    </message>
-    <message>
-        <source>Keep in Relay</source>
-        <translation>Tieni in Relay</translation>
-    </message>
-    <message>
-        <source>Transfer %1%</source>
-        <translation>Trasferimento %1%</translation>
     </message>
     <message>
         <source>&amp;Adjust date and time</source>

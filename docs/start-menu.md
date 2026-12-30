@@ -55,7 +55,7 @@ GNOME, macOS and COSMIC, never the rule.
 | 13 | Apps installed recently are labelled "New" (§5.6). |
 | 14 | The shortcuts beside Power are Settings and Files by default (§7.2). |
 | 15 | In the list, a letter marks the first app of its group in a column on the left; the alphabet on the side swells in a wave under the pointer; the pins stay a grid of icons above the list (§5.3). |
-| 16 | Open windows come in their own group after the apps among the results; Enter on an app always launches it (§4.3). |
+| 16 | Open windows have their own group after the apps (§4.3). Enter launches an app except in [Orbit](#orbit-overview), where it brings an existing window forward. |
 | 17 | Start stays instant: the budgets of §9 are requirements, measured in CI, not wishes. |
 | 18 | No folders of pins, no badges on Start's tiles, no "Update and restart", no clickable avatar (§13). |
 | 19 | Choosing a letter narrows "All apps" to that letter's apps; hovering the alphabet only swells it. Each other way to choose a letter and to let go is a switch in Settings, all on by default but the keyboard's (§5.3). |
@@ -96,8 +96,20 @@ With the [Orbit variant](theme-system.md#vela-orbit), press Super or click
 the sail. The first three visible pins follow Orbit's order. Empty positions
 offer navigation actions. The lower half opens Media, Work and System, with
 up to six visible launchers per group from the desktop files' categories.
-Click the center to return from a group or to see All apps. Start still
-accepts typing immediately. Esc backs out one level at a time.
+The first pass chooses one app for each task, so several text editors
+cannot crowd mail and office apps out of Work. Within a task the most
+used app comes first when usage history is enabled (§4.2). Ties follow
+catalogue order. Remaining places go to alternatives. The center names
+the current group. Click it to go back, or click the center of the main
+ring for All apps. Start accepts typing immediately. Esc backs out one
+level at a time.
+
+Orbit brings the most recently active window forward when an app
+is already open, including on another desktop. This applies to the ring,
+the pins, All apps and app search results, which mark running apps as
+**Open**. A window result still picks that specific window. An app's
+context menu retains its own actions, such as New window. Other Start
+layouts keep their existing launch behavior.
 
 Orbit has its own pins, hidden apps, visibility of the pinned section and
 shortcuts beside Power. It starts with the usual defaults, even if another
@@ -115,8 +127,16 @@ controls and app usage history remain shared.
 On the ring, hold Shift and press Q, W or E for the upper half, A, S or
 D for the lower half, or 1 through 6 for a visible window. The numbers
 follow the previews on this desktop, including windows on all desktops.
+These shortcuts also work during search and in All apps. Both keep
+the previews and desktop tabs beside the compact panel. Window matches
+use the same criteria as §4.5, including accent folding. Every matching
+preview gets an outline, even beyond the five results shown in the list.
+Window results show the corresponding preview number when available.
 Use Page Up, Page Down or the wheel for more windows. Tab and the arrow
-keys visit the choices and desktop tabs. Enter activates the selection.
+keys visit the choices, Lock, Power and desktop tabs. Enter activates the
+selection. Lock and Power stay at the lower right. Searching for an
+available session action selects it in the Power menu for confirmation.
+Escape cancels the choice.
 When [Relay](taskbar.md#93-relay-in-vela-orbit) holds an item, the center
 keeps it in the island and All apps moves beside the desktop tabs.
 
@@ -221,6 +241,10 @@ rows like those of §5.3, in groups:
 - **Windows** (§4.5), at most five rows, always right after the apps,
   even when a title matches better than any app's name.
 - **Settings** (§4.4), at most five rows.
+- **Power** in Orbit only (§7.1), available commands by name or word
+  prefix. A typo cannot suggest a session action. The first activation
+  opens Power and highlights the command. Confirm with another press or
+  click. Holding Enter cannot confirm the command.
 
 Apps (with their windows) and Settings are ordered by the best tier in
 each group: an exact Settings page ("night light", tier 1) comes before

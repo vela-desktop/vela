@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Shapes
 import Vela.Controls
@@ -69,7 +71,7 @@ Rectangle {
     onLeavingChanged: {
         if (leaving) {
             appear.stop()
-            restore.stop()
+            swipe.restore.stop()
             exitSlide.to = slide.x + 60 * Theme.motion
             leave.start()
         }
@@ -83,43 +85,16 @@ Rectangle {
         onFinished: toast.gone()
     }
 
-    // Claim a drag in either direction, including one starting on an
-    // action. Only a completed swipe to the right dismisses the popup.
-    DragHandler {
-        target: null
+    NotificationSwipe {
+        id: swipe
+        offset: slide
         enabled: !toast.leaving
-        acceptedDevices: PointerDevice.TouchScreen
-        dragThreshold: Style.touchTolerance
-        onActiveChanged: {
-            if (active) {
-                appear.stop()
-                restore.stop()
-                toast.opacity = 1
-            }
+        onStarted: {
+            appear.stop()
+            toast.opacity = 1
         }
-        onTranslationChanged: {
-            if (active)
-                slide.x = Math.max(0, activeTranslation.x)
-        }
-        // Qt can report UngrabExclusive after CancelGrabExclusive too.
-        // The last update may still be queued when the finger lifts.
-        property bool swiping: false
-        onGrabChanged: (transition, point) => {
-            if (transition === PointerDevice.GrabExclusive)
-                swiping = true
-            if (!swiping || toast.leaving || (transition !== PointerDevice.UngrabExclusive
-                                              && transition !== PointerDevice.CancelGrabExclusive))
-                return
-            swiping = false
-            const dx = point.scenePosition.x - point.scenePressPosition.x
-            const dy = point.scenePosition.y - point.scenePressPosition.y
-            if (transition === PointerDevice.UngrabExclusive && dx >= toast.width * 0.3 && dx > Math.abs(dy))
-                toast.dismiss()
-            else
-                restore.restart()
-        }
+        onDismissed: toast.dismiss()
     }
-    Eased { id: restore; target: slide; property: "x"; to: 0 }
 
     // A passive right-button handler on the entire tile also works
     // over nested action buttons and links, without stealing their

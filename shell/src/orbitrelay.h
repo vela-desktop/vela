@@ -8,6 +8,8 @@
 #include <QUrl>
 #include <QVariantMap>
 
+#include <functional>
+
 // One explicit copy between two drags. All taskbars share it. No access to
 // the clipboard, file contents or destination applications is required.
 class OrbitRelay : public QObject {
@@ -16,6 +18,7 @@ class OrbitRelay : public QObject {
     Q_PROPERTY(bool holding READ holding NOTIFY changed)
     Q_PROPERTY(int fileCount READ fileCount NOTIFY changed)
     Q_PROPERTY(QString fileName READ fileName NOTIFY changed)
+    Q_PROPERTY(QString origin READ origin NOTIFY changed)
     Q_PROPERTY(QVariantMap mimeData READ mimeData NOTIFY changed)
     Q_PROPERTY(uint generation READ generation NOTIFY changed)
 
@@ -26,6 +29,8 @@ public:
     bool holding() const { return !m_data.isEmpty(); }
     int fileCount() const { return m_fileCount; }
     QString fileName() const { return m_fileName; }
+    QString origin() const { return m_origin; }
+    void setOriginProvider(std::function<QString()> provider) { m_originProvider = std::move(provider); }
     QVariantMap mimeData() const { return m_data; }
 
     void setEnabled(bool enabled);
@@ -46,6 +51,8 @@ private:
     int m_fileCount = 0;
     uint m_generation = 0;
     QString m_fileName;
+    QString m_origin;
+    std::function<QString()> m_originProvider;
     QVariantMap m_data;
     QTimer m_expiry;
 };

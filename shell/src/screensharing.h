@@ -11,6 +11,7 @@
 #include "compositorconnection.h"
 
 #include <QJsonObject>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -44,6 +45,7 @@ public:
         Resolver resolver, QObject* parent = nullptr, const QString& socketPath = {}, int graceMs = 1000);
 
     bool active() const { return !m_users.isEmpty(); }
+    Q_INVOKABLE qint64 elapsedSeconds() const { return active() ? m_started.elapsed() / 1000 : 0; }
     QVariantList users() const { return m_users; }
     QString summary() const { return summarize(m_users); }
 
@@ -72,6 +74,7 @@ private:
     Resolver m_resolver;
     CompositorConnection m_connection { CompositorConnection::Lines::Newest };
     QTimer m_grace;
+    QElapsedTimer m_started;
     QJsonObject m_state;
     QVariantList m_portalApps;
     QVariantList m_users;

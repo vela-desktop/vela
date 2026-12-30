@@ -170,6 +170,11 @@ set(VELA_QML_FILES
     qml/TaskbarArea.qml
     qml/TaskbarButton.qml
     qml/TaskbarApps.qml
+    qml/OrbitActivity.qml
+    qml/OrbitNotification.qml
+    qml/OrbitPanel.qml
+    qml/CalendarMonth.qml
+    qml/OrbitSharing.qml
     qml/OrbitDrag.qml
     qml/OrbitDrop.qml
     qml/OrbitGlyph.qml
@@ -188,6 +193,7 @@ set(VELA_QML_FILES
     qml/Wallpaper.qml
     qml/NotificationPopups.qml
     qml/NotificationToast.qml
+    qml/NotificationSwipe.qml
     qml/Menus.qml
     qml/menufilter.js
     qml/Styles.qml
@@ -506,7 +512,8 @@ if(VELA_BUILD_TOOLS)
         IMPORT_PATH ${PROJECT_BINARY_DIR}/common
         QML_FILES qml/Taskbar.qml qml/TaskbarArea.qml qml/TaskbarApps.qml qml/TaskbarButton.qml
         qml/TrayIcon.qml qml/TrayOverflow.qml qml/OrbitDrag.qml qml/OrbitDrop.qml qml/OrbitGlyph.qml qml/OrbitSatellite.qml
-        qml/TaskbarTooltip.qml qml/NotificationCenter.qml qml/NotificationList.qml qml/SmallButton.qml qml/ShadowRoom.qml
+        qml/OrbitActivity.qml
+        qml/TaskbarTooltip.qml qml/NotificationCenter.qml qml/CalendarMonth.qml qml/NotificationList.qml qml/SmallButton.qml qml/ShadowRoom.qml
         qml/SnapAssist.qml qml/WindowIcon.qml ${taskbar_fakes})
     vela_add_qt_test(NAME shell-taskbar COMMAND vela-taskbar-test TIMEOUT 60)
     vela_add_qt_test(NAME shell-taskbar-no-effects COMMAND vela-taskbar-test TIMEOUT 60

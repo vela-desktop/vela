@@ -12,6 +12,7 @@
 #include <QAbstractListModel>
 #include <QDateTime>
 #include <QDBusContext>
+#include <QDBusServiceWatcher>
 #include <QHash>
 #include <QImage>
 #include <QQuickImageProvider>
@@ -71,6 +72,7 @@ class NotificationServer : public QAbstractListModel, protected QDBusContext {
     Q_PROPERTY(bool automaticDoNotDisturb READ automaticDoNotDisturb NOTIFY silencedChanged)
     // doNotDisturb or automaticDoNotDisturb: what popups and the bell follow.
     Q_PROPERTY(bool silenced READ silenced NOTIFY silencedChanged)
+    Q_PROPERTY(bool inlineRepliesEnabled READ inlineRepliesEnabled NOTIFY inlineRepliesEnabledChanged)
 
 public:
     enum Role {
@@ -82,6 +84,10 @@ public:
         ActionsRole, // [{ key, label }], without the "default" action
         HasDefaultActionRole,
         CriticalRole,
+        ReplyRevisionRole,
+        ReplyPlaceholderRole,
+        LowBatteryRole,
+        TransferCompleteRole,
     };
 
     explicit NotificationServer(QObject* parent = nullptr);
@@ -110,6 +116,9 @@ public:
     // (-1 for a mouse or keyboard click).
     Q_INVOKABLE void invoke(uint id, const QString& action, QWindow* clicked = nullptr, int contactId = -1);
     Q_INVOKABLE void dismiss(uint id);
+    bool inlineRepliesEnabled() const { return m_inlineRepliesEnabled; }
+    void setInlineRepliesEnabled(bool enabled);
+    Q_INVOKABLE bool reply(uint id, uint revision, const QString& text);
     // The mouse is over the notifications: they don't expire until it leaves.
     Q_INVOKABLE void setHovered(bool hovered);
     // The notification center opens: popups still on screen move into it, like
@@ -142,6 +151,7 @@ Q_SIGNALS:
     void countChanged();
     void doNotDisturbChanged();
     void silencedChanged();
+    void inlineRepliesEnabledChanged();
     // The popups closed so far must not take their time to move out
     // (notificationstack.h): the center opens over them, the screen starts
     // being shared, or Do not disturb sent a replacement to the center.
@@ -151,6 +161,7 @@ Q_SIGNALS:
     // Declared for the interface's description. Never emitted, which would
     // give every app on the bus the token: sent to the notification's alone.
     Q_SCRIPTABLE void ActivationToken(uint id, const QString& activation_token);
+    Q_SCRIPTABLE void NotificationReplied(uint id, const QString& text);
 
 private:
     struct Notification {
@@ -163,10 +174,15 @@ private:
         bool hasDefault = false;
         bool critical = false;
         bool transient = false; // doesn't go to the notification center
+        bool lowBattery = false;
+        bool transferComplete = false;
+        uint replyRevision = 0; // the same id can be replaced while typing
+        QString replyPlaceholder;
         QString sender; // the app's unique name on the bus; empty: the shell's own
         std::unique_ptr<QTimer> timer; // expiry; null: stays until dismissed
     };
     void toHistory(const Notification& n);
+    void watchReplySenders();
     int historyRow(uint id) const;
     enum class Reason : uint { Expired = 1, Dismissed = 2, Closed = 3 };
 
@@ -179,6 +195,9 @@ private:
     std::vector<Notification> m_items; // most recent at the end
     QHash<uint, QImage> m_images;
     uint m_nextId = 1;
+    uint m_nextReplyRevision = 1;
+    bool m_inlineRepliesEnabled = false;
+    QDBusServiceWatcher m_replySenders;
     bool m_hovered = false;
     bool m_doNotDisturb = false;
     bool m_automaticDoNotDisturb = false;

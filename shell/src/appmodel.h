@@ -79,6 +79,7 @@ public:
         bool noDisplay = false; // NoDisplay: opens files, in no menu
         bool terminalEmulator = false; // offers a terminal
         OrbitGroup orbitGroup = OrbitGroup::None;
+        int orbitPriority = 0; // the kind of launcher within its ring
         AppSearch::Fields search; // prepared for Start's search
         QString origin; // "Flatpak", "Snap", "AppImage", "Web app"; empty for a system package
         QString letter; // letterOf(name)
@@ -127,10 +128,11 @@ public:
     // records the launches made through this model. Only the shell sets it.
     void setUsage(AppUsage* usage);
     Q_INVOKABLE bool launch(int row);
+    Q_INVOKABLE QString idAt(int row) const { return index(row).data(IdRole).toString(); }
     Q_INVOKABLE bool launchId(const QString& id);
     // A single app's data by id (for the icons pinned to the taskbar).
     Q_INVOKABLE QVariantMap entry(const QString& id) const;
-    // At most one ring of visible launchers in catalogue order.
+    // At most one ring of visible launchers, favouring different tasks.
     Q_INVOKABLE QVariantList orbitApps(const QString& group) const;
     // The app's actions for the jump list: [{id, name, icon}].
     Q_INVOKABLE QVariantList actions(const QString& id) const;
@@ -173,10 +175,12 @@ public:
     // The .desktop file of an open window, from its app_id (such as
     // "org.kde.konsole" -> "org.kde.konsole.desktop"). Empty if unknown.
     QString findDesktopId(const QString& appId) const;
+    Q_INVOKABLE QString relayTarget(const QString& appId, bool files) const;
     // The icon of an open window, from its app_id.
     Q_INVOKABLE QString iconForAppId(const QString& appId) const;
 
 signals:
+    void launchStarted(const QString& name);
     void queryChanged();
     void countChanged();
     void catalogRevisionChanged();

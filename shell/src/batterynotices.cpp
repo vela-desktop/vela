@@ -99,6 +99,9 @@ void BatteryNotices::show(const BatteryReading& reading, BatteryAlerts::Level le
     QString title;
     QString body;
     if (reading.system) {
+        if (!critical) {
+            hints.insert(QStringLiteral("x-vela-low-battery"), true);
+        }
         app = tr("Power");
         icon = critical ? QStringLiteral("battery-empty") : QStringLiteral("battery-caution");
         title = critical ? tr("Battery critically low") : tr("Battery low");

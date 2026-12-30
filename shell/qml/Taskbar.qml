@@ -91,6 +91,7 @@ Window {
         required property string desktopId
         required property var windowIds
         required property bool attention
+        required property string attentionTitle
         required property string activeWindowId
         required property bool pinned
         required property bool hasWindows
@@ -101,9 +102,16 @@ Window {
     property AppButton recentTask: null
     readonly property int satelliteSize: style.compact ? 36 : 40
     readonly property int satelliteRoom: style.orbit && root.relay.holding ? satelliteSize + 6 : 0
-    readonly property real fixedTrayWidth: indicatorsWidth + (orbit ? 0 : clock.width + satelliteRoom)
+    readonly property real fixedTrayWidth: indicatorsWidth + (orbit ? trayClock.width : clock.width + satelliteRoom)
         + (transferIndicator.visible ? transferIndicator.width + 4 : 0)
-    readonly property real islandTraySpace: width / 2 - clock.width / 2 - satelliteRoom - indicatorsWidth - edgeGap - 52
+    // Reserve room for the clock even before it moves to the tray. The
+    // notification layer uses this same limit and never measures itself.
+    readonly property real islandLimit: Math.max(0, width - 2 * Math.max(170,
+        indicatorsWidth + trayClock.natural + edgeGap + 52 + satelliteRoom))
+    readonly property real islandSideSpace: (width - clock.width) / 2 - Math.max(155,
+        indicatorsWidth + trayClock.width + edgeGap + 52)
+    readonly property real islandTraySpace: (width - clock.width) / 2 - satelliteRoom - indicatorsWidth
+        - edgeGap - 52 - trayClock.width - (activityLoader.content ? activityLoader.content.rightSpace : 0)
     readonly property real trayGroupWidth: fixedTrayWidth + (tray.visible ? tray.width + 4 : 0)
     // A floating bar that spans the screen: its side margin, shrunk when the
     // screen is too narrow for it (the tray must still fit beside the apps).
@@ -260,7 +268,10 @@ Window {
     ]
     // Only at first start: afterwards the saved ones apply (pinned and
     // unpinned from the menus).
+    property bool initialized: false
     Component.onCompleted: {
+        initialized = true
+        if (root.primary) Menus.orbitBar = root
         if (!Tasks.pinsSaved) {
             Tasks.pinnedIds = pinnedIds
         }
@@ -642,7 +653,7 @@ Window {
         }
         // The tray's own pill (split-gap, or edge at the screen's edge).
         Rectangle {
-            visible: (root.split || root.edge) && (!root.orbit || root.primary)
+            visible: (root.split || root.edge) && (!root.orbit || root.primary || trayClock.visible)
             x: root.edge ? parent.width - root.edgeGap - 12 - root.trayGroupWidth - 10
                 : floatingSurface.x + floatingSurface.width + root.style.splitGap
             y: floatingSurface.flush ? 3 : floatingSurface.y
@@ -792,7 +803,7 @@ Window {
                         objectName: "orbitActiveApp"
                         visible: root.orbit
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(implicitWidth, root.width * 0.18)
+                        width: Math.min(implicitWidth, root.width * 0.18, Math.max(60, clock.x - 132))
                         text: {
                             if (!root.orbit) return ""
                             for (let i = 0; i < taskRepeater.count; ++i) {
@@ -1739,6 +1750,42 @@ Window {
         }
     }
 
+    // A previous primary output may be demoted after the new one has
+    // published its state. Only the current owner can relinquish it.
+    onPrimaryChanged: {
+        if (!initialized) return
+        if (primary) Menus.orbitBar = root
+        else if (Menus.orbitBar === root) Menus.orbitBar = null
+    }
+    readonly property var attentionWindows: clock.urgent ? clock.urgent.windowIds : []
+    // When the center is busy the time remains reachable in the right pill.
+    Item {
+        id: trayClock
+        objectName: "orbitTrayClock"
+        readonly property real natural: smallTime.implicitWidth + 15 + (badge.shown ? 24 : 0)
+        visible: root.orbit && clock.busy
+        width: visible ? natural : 0
+        height: root.height - 2 * root.inset
+        anchors.verticalCenter: parent.verticalCenter
+        x: root.width - root.edgeGap - root.trayGroupWidth - 12
+        Accessible.role: Accessible.Button
+        Accessible.name: smallTime.text
+        Accessible.onPressAction: { root.fromHere(); Shell.notificationCenterRequested() }
+        Text {
+            id: smallTime
+            anchors.verticalCenter: parent.verticalCenter
+            x: 5
+            text: root.orbit ? Qt.formatTime(clock.now, Config.clockFormat) : ""
+            color: Theme.text
+            font.pixelSize: Theme.fontBody
+            font.weight: Font.DemiBold
+            font.features: { "tnum": 1 }
+        }
+        TaskbarArea {
+            onClicked: { root.fromHere(); Shell.notificationCenterRequested() }
+        }
+    }
+
     // Clock: time on top, date below (unless Settings hides it).
     Item {
         id: clock
@@ -1758,13 +1805,18 @@ Window {
             }
             return null
         }
-        readonly property string activity: !root.orbit ? ""
-            : dropTarget.receiving ? "relay"
-            : Sharing.active ? "sharing"
-            : Transfers.activeCount > 0 ? "transfer"
-            : urgent ? "attention" : ""
+        readonly property string activity: activityLoader.content ? activityLoader.content.activity : ""
+        readonly property bool notice: root.primary && root.orbit && Menus.orbitNotificationWidth > 0
+        readonly property bool expanded: root.primary && root.orbit && Menus.orbitSharingOpen
+        readonly property bool busy: notice || expanded || activity !== ""
         readonly property int padding: root.style.compact ? 16 : 22
-        width: clockColumn.implicitWidth + (root.orbit ? dateWidth + 2 * padding : 16) + (badge.visible ? 22 : 0)
+        width: notice ? Menus.orbitNotificationWidth : expanded ? Math.min(400, root.islandLimit)
+            : activity ? Math.min(root.islandLimit, activityLoader.content.requested)
+            : clockColumn.implicitWidth + (root.orbit ? dateWidth + 2 * padding : 16) + (badge.visible ? 22 : 0)
+        Behavior on width {
+            enabled: root.orbit && clock.activity !== "" && !clock.notice && !clock.expanded && Theme.motion > 0
+            Eased { duration: Theme.fast }
+        }
         // On a vertical bar, with room for the badge above the time; a row's
         // spans the bar.
         height: clockColumn.implicitHeight + 16 + (root.vertical && badge.visible ? badge.height + 2 : 0)
@@ -1785,16 +1837,18 @@ Window {
         }
 
         Fill {
-            visible: root.orbit
+            visible: root.orbit && !clock.notice && !clock.expanded
             anchors.fill: parent
             anchors.topMargin: root.inset
             anchors.bottomMargin: root.inset
             radius: height / 2
             color: Theme.taskbar
-            border.color: dropTarget.receiving ? Theme.accent : root.style.stroke
+            border.color: dropTarget.receiving || (clock.activity === "attention" && clock.urgent
+                && clock.urgent.attentionLit) ? Theme.accent : root.style.stroke
             border.width: dropTarget.receiving ? 2 : 1
         }
         Fill {
+            visible: !clock.busy
             anchors {
                 fill: parent
                 topMargin: root.vertical ? 2 : 4 + root.inset
@@ -1813,10 +1867,12 @@ Window {
         Rectangle {
             id: badge
             objectName: "clockBadge"
-            visible: (Config.notificationCount && Notifications.history.count > 0) || Notifications.silenced
+            readonly property bool shown: (Config.notificationCount && Notifications.history.count > 0) || Notifications.silenced
+            parent: clock.busy ? trayClock : clock
+            visible: shown
             // Beside the time; above it on a vertical bar, whose column has
             // no room beside.
-            x: root.vertical ? Math.round((parent.width - width) / 2) : parent.width - width + (root.orbit ? -12 : 2)
+            x: root.vertical ? Math.round((parent.width - width) / 2) : parent.width - width + (clock.busy ? -5 : root.orbit ? -12 : 2)
             y: root.vertical ? 6 : Math.round((parent.height - height) / 2)
             z: 1
             width: 18
@@ -1852,31 +1908,17 @@ Window {
             objectName: "orbitDate"
             x: clock.padding
             anchors.verticalCenter: parent.verticalCenter
-            visible: root.orbit && (Config.clockDate || clock.activity !== "")
+            visible: root.orbit && !clock.busy && Config.clockDate
             width: Math.min(implicitWidth, 130)
             elide: Text.ElideRight
             textFormat: Text.PlainText
-            text: !visible ? ""
-                : clock.activity === "relay" ? qsTr("Keep in Relay")
-                : clock.activity === "sharing" ? qsTr("Screen sharing")
-                : clock.activity === "transfer" ? (transferIndicator.progress >= 0
-                    ? qsTr("Transfer %1%").arg(transferIndicator.progress) : qsTr("File transfers"))
-                : clock.urgent ? clock.urgent.name
-                : Qt.locale().toString(clock.now, Dates.fullDayMonth.replace("dddd", "ddd").replace("MMMM", "MMM"))
-            color: clock.activity === "" ? Theme.textSecondary : Theme.accent
+            text: visible ? Qt.locale().toString(clock.now, Dates.fullDayMonth.replace("dddd", "ddd").replace("MMMM", "MMM")) : ""
+            color: Theme.textSecondary
             font.pixelSize: Theme.fontBody
-        }
-        Rectangle {
-            visible: clock.activity === "transfer" && transferIndicator.progress >= 0
-            x: orbitDate.x
-            y: orbitDate.y + orbitDate.height + 2
-            width: Math.round(orbitDate.width * Math.max(0, transferIndicator.progress) / 100)
-            height: 2
-            radius: 1
-            color: Theme.accent
         }
         Column {
             id: clockColumn
+            visible: !clock.busy
             x: root.orbit ? clock.padding + clock.dateWidth : root.vertical ? Math.round((parent.width - width) / 2) : 8
             anchors.verticalCenter: parent.verticalCenter
             anchors.verticalCenterOffset: root.vertical && badge.visible ? (badge.height + 2) / 2 : 0
@@ -1925,12 +1967,7 @@ Window {
             onClicked: mouse => {
                 if (touch.touching && touch.moved) return
                 if (mouse.button === Qt.LeftButton && !touch.held()) {
-                    if (mouse.x < clockColumn.x && clock.activity) {
-                        if (clock.activity === "sharing") screenSharing.openMenu(clock)
-                        else if (clock.activity === "transfer") transferIndicator.openTransferMenu()
-                        else if (clock.urgent) root.activateButton(clock.urgent, false)
-                        return
-                    }
+                    if (clock.activity && !["done", "launch"].includes(clock.activity)) return
                     root.fromHere()
                     Shell.notificationCenterRequested()
                     return
@@ -1939,6 +1976,36 @@ Window {
                     { text: qsTr("&Adjust date and time"), icon: "clock", enabled: System.available("datetime"), action: () => System.trigger("datetime") },
                     { text: qsTr("&Notification settings"), icon: "preferences-desktop-notification-symbolic", enabled: System.available("notification-settings"), action: () => System.trigger("notification-settings") }
                 ], clock, mouse.x, mouse.y)
+            }
+        }
+        Loader {
+            id: activityLoader
+            readonly property OrbitActivity content: item as OrbitActivity
+            active: root.orbit
+            width: parent.width
+            height: root.height - 2 * root.inset
+            anchors.verticalCenter: parent.verticalCenter
+            sourceComponent: OrbitActivity {
+                media: Media
+                sharing: Sharing
+                transfers: Transfers
+                primary: root.primary
+                receiving: dropTarget.receiving
+                covered: clock.notice || clock.expanded
+                urgent: clock.urgent ? clock.urgent.name : ""
+                urgentTitle: clock.urgent ? clock.urgent.attentionTitle : ""
+                urgentIcon: clock.urgent ? clock.urgent.iconName : ""
+                progress: transferIndicator.progress
+                jobTitle: transferIndicator.running.length === 1 ? transferIndicator.running[0].title : qsTr("File transfers")
+                sideSpace: root.islandSideSpace
+                relaySpace: root.satelliteRoom
+                onShowTransfer: transferIndicator.openTransferMenu()
+                onShowAttention: if (clock.urgent) root.activateButton(clock.urgent, false)
+                onShowSharing: {
+                    if (Sharing.users.length === 1 && root.islandLimit >= 300 && !clock.notice)
+                        Menus.orbitSharingOpen = true
+                    else screenSharing.openMenu(clock)
+                }
             }
         }
         Loader {

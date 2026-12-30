@@ -161,11 +161,23 @@ logical pixels. The two choices are independent. Standard Orbit reserves
 64 units with 12 above and below the islands. Compact Orbit reserves 44
 with 4 on each side. Both keep the 32-unit buttons. The saved edge and
 alignment of other layouts stay intact. The left island shows the
-active app and opens Start. The clock stays centered as the tray changes and
-can show sharing, file progress or a request for attention. Holding Super
+active app and opens Start. The clock stays centered as the tray changes.
+The clock and system icons open [one panel](taskbar.md#113-what-opens-from-it) for
+notifications, controls, calendar and session actions. Holding Super
 reveals the existing numbered app buttons. A narrow output also uses that
 strip when the islands would overlap. The Orbit taskbar provides
 [Relay](taskbar.md#93-relay-in-vela-orbit) across outputs and desktops.
+
+On the primary bar, an incoming notification takes the center. Hover to
+expand it and click the reply field to type when the sender supports
+inline replies. The time moves beside the system icons. Volume and brief
+launch or completion feedback can take the same space. Ongoing activities
+return in order of attention, screen sharing, file transfers and music.
+Up to two more remain accessible beside the center, space permitting.
+The shell observes existing services and loads the visible controls on
+demand. A fullscreen app or an output too narrow for the islands keeps
+the ordinary volume indicator. Test concurrent activities and changes
+of primary display with the taskbar QML suite.
 
 [Orbit Start](start-menu.md#orbit-overview) loads its overview only while
 open. It shares the app catalog, search and launch actions with the other
