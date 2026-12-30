@@ -107,9 +107,12 @@ changes as the desktop evolves. For the complete key reference see
   undo. Also **Show desktop** (Super+D).
 - **Light and dark** modes and a coordinated accent palette, applied to KDE and GTK apps
   too.
-- **Themes**: Vela Official, Vela Floating, Window Glass and Vela Expressive (inspired by
-  Material 3 Expressive), plus your own; the accent can follow the wallpaper's color,
-  with Material's tonal palette for Vela's apps and shell ([themes](configuration.md#theme-files)).
+- **Themes** include Vela Official, Vela Floating, Window Glass,
+  [Vela Orbit](theme-system.md#vela-orbit) and Vela Expressive (inspired by
+  Material 3 Expressive). Add your own [themes](configuration.md#theme-files)
+  or have the accent follow the wallpaper's color. Orbit adds a radial Start
+  menu and [Relay](taskbar.md#93-relay-in-vela-orbit) for carrying a drop
+  between applications.
 
 ## Files (`vela-files`)
 - Tabs, breadcrumb address bar, search in subfolders, Details and icon views (remembered

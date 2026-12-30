@@ -90,6 +90,23 @@ whose menu offers Sleep, Sign out, Restart and Shut down.
   the footer, so the Power menu is out of the keyboard's reach. Tiles
   expose no accessible name or role.
 
+### Orbit overview
+
+With the [Orbit variant](theme-system.md#vela-orbit), press Super or click
+the sail. The first three visible pins follow Start's order. Empty positions
+offer navigation actions. The lower half opens Media, Work and System, with
+up to six visible launchers per group from the desktop files' categories.
+Click the center to return from a group or to see All apps. Start still
+accepts typing immediately. Esc backs out one level at a time.
+
+On the ring, hold Shift and press Q, W or E for the upper half, A, S or
+D for the lower half, or 1 through 6 for a visible window. The numbers
+follow the previews on this desktop, including windows on all desktops.
+Use Page Up, Page Down or the wheel for more windows. Tab and the arrow
+keys visit the choices and desktop tabs. Enter activates the selection.
+When [Relay](taskbar.md#93-relay-in-vela-orbit) holds an item, the center
+keeps it in the island and All apps moves beside the desktop tabs.
+
 ## 4. Search
 
 ### 4.1 Matching

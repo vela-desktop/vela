@@ -11,6 +11,7 @@ each stays well within its CTest timeout.
 
 import os
 import re
+import shlex
 import time
 import unittest
 
@@ -496,6 +497,242 @@ class ExpressiveShell(test_shell.RealShell):
             self.close_panel(send, "vela-quick-settings")
         self.check_desktop()
         self.assert_clean_log()
+
+
+class OrbitShell(test_shell.RealShell):
+    """The shipped Orbit theme and its two independent styles."""
+
+    shell_env = {"DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/nonexistent/vela-test-system-bus",
+                 "PIPEWIRE_REMOTE": "vela-no-audio", "VELA_STILL": "2026-01-14T10:30:00"}
+    compositor_env = {"VELA_LOCK": f"{shlex.quote(test_shell.tool('vela-testlock'))} 700"}
+    shell_settings = "[taskbar]\nposition=left\n[start]\npinned=vela-orbit-probe.desktop\n"
+
+    def prepare_shell(self):
+        self.use_checkout_themes()
+        with open(self.vela.config_path(), "w") as conf:
+            conf.write("theme=vela-orbit\n")
+        applications = os.path.join(self.vela.env["XDG_DATA_HOME"], "applications")
+        os.makedirs(applications, exist_ok=True)
+        self.marker = os.path.join(self.vela.directory, "orbit-launched")
+        with open(os.path.join(applications, "vela-orbit-probe.desktop"), "w") as file:
+            file.write("[Desktop Entry]\nType=Application\nName=Orbit Probe\nCategories=Development;\n"
+                       f"Exec=/usr/bin/touch {self.marker}\nIcon=application-x-executable\n")
+
+    def assert_clean(self):
+        self.check_desktop()
+        warnings = [line for line in self.vela.log_text().splitlines()
+                    if re.search(r"/(Orbit\w+|Taskbar|TaskbarApps|StartMenu|Styles)\.qml:", line)]
+        self.assertEqual(warnings, [])
+
+    def use(self, text, size):
+        with open(self.vela.config_path(), "w") as conf:
+            conf.write(text)
+        self.vela.command("reload-config")
+
+        def settled(state):
+            bar = self.layer(state, "vela-taskbar")
+            return bar and (bar["w"], bar["h"]) == size
+
+        self.vela.wait_for(settled, timeout=8, what=f"taskbar resized to {size}")
+
+    def test_islands_and_overview_follow_their_own_style(self):
+        bar = self.layer(self.vela.state(), "vela-taskbar")
+        self.assertEqual((bar["y"], bar["w"], bar["h"]), (0, 1920, 64))
+        with self.input_session() as send:
+            menu = self.open_panel(send, "super", "vela-start-menu")
+            self.assertEqual((menu["x"], menu["y"], menu["w"], menu["h"]), (0, 64, 1920, 1016))
+            # The second level and All apps both go back to the ring.
+            send("keydown", "Shift_L", "key", "s", "keyup", "Shift_L", "sleep", 150,
+                 "key", "Escape", "sleep", 350)
+            self.assertTrue(self.mapped(self.vela.state(), "vela-start-menu"))
+            send("move", 960, 558, "click", "sleep", 250, "key", "Escape", "sleep", 350)
+            self.assertTrue(self.mapped(self.vela.state(), "vela-start-menu"))
+            send("keydown", "Shift_L", "key", "q", "keyup", "Shift_L")
+            self.vela.wait_for(lambda _: os.path.exists(self.marker), timeout=6, read_state=False,
+                               what="the first pin launched from the ring")
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-start-menu"), what="Start closed")
+            self.use("theme=vela\nstartmenu-style=orbit\n", (56, 1080))
+            menu = self.open_panel(send, "super", "vela-start-menu")
+            self.assertEqual((menu["x"], menu["w"], menu["h"]), (56, 1864, 1080))
+            self.close_panel(send, "vela-start-menu")
+            self.use("theme=vela\ntaskbar-style=orbit\n", (1920, 64))
+            menu = self.open_panel(send, "super", "vela-start-menu")
+            self.assertLess(menu["w"], 1000)
+            self.close_panel(send, "vela-start-menu")
+            self.use("theme=vela\n", (56, 1080))
+            self.use("theme=vela-orbit\n", (1920, 64))
+            send("move", 42, 32, "sleep", 300, "click")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-start-menu"), what="Start uncovered after a side bar")
+            self.close_panel(send, "vela-start-menu")
+        self.assert_clean()
+
+    def test_search_and_switch_to_a_real_window(self):
+        window = self.vela.open_window(app_id="orbit-source", title="Orbit document")
+        with self.input_session() as send:
+            self.open_panel(send, "super", "vela-start-menu")
+            send("type", "doc", "sleep", 350, "key", "Escape", "sleep", 350)
+            self.assertTrue(self.mapped(self.vela.state(), "vela-start-menu"))
+            send("keydown", "Shift_L", "key", "1", "keyup", "Shift_L")
+            self.vela.wait_for(lambda s: s["focused"] == window and not self.mapped(s, "vela-start-menu"),
+                               what="Shift+1 chose the window")
+            self.open_panel(send, "super", "vela-start-menu")
+            send("type", "Orbit Probe", "sleep", 500, "key", "Return")
+            self.vela.wait_for(lambda _: os.path.exists(self.marker), timeout=6, read_state=False,
+                               what="the normal Start search launched the app")
+        self.assert_clean()
+
+    def test_keyboard_visits_desktops_and_limits_previews_to_one(self):
+        first = self.vela.open_window(app_id="orbit-one")
+        self.vela.command("workspace new")
+        with self.input_session() as send:
+            self.open_panel(send, "super", "vela-start-menu")
+            # Backtab from the center reaches the last desktop.
+            send("keydown", "Shift_L", "key", "Tab", "keyup", "Shift_L", "key", "Return")
+            self.vela.wait_for(lambda s: s["workspace"] == 1 and not self.mapped(s, "vela-start-menu"),
+                               what="second desktop chosen with Backtab")
+            self.open_panel(send, "super", "vela-start-menu")
+            send("sleep", 450, "keydown", "Shift_L", "key", "1", "keyup", "Shift_L", "sleep", 300)
+            self.assertTrue(self.mapped(self.vela.state(), "vela-start-menu"))
+            self.assertEqual(self.vela.state()["workspace"], 1)
+            send("key", "Left", "key", "Left", "key", "Return")
+            self.vela.wait_for(lambda s: s["workspace"] == 0 and not self.mapped(s, "vela-start-menu"),
+                               what="back to the desktop with one window")
+            self.open_panel(send, "super", "vela-start-menu")
+            send("sleep", 450, "keydown", "Shift_L", "key", "1", "keyup", "Shift_L")
+            self.vela.wait_for(lambda s: s["focused"] == first and not self.mapped(s, "vela-start-menu"),
+                               what="original window chosen")
+        self.assert_clean()
+
+    def test_overview_on_a_second_fractional_output(self):
+        for transform, scale in (("normal", 1.25), ("90", 1.5)):
+            output = self.secondary_output(transform, scale, "right")
+            # vela-input takes the current layout at startup.
+            with self.input_session() as send:
+                send("move", output["x"] + 42, output["y"] + 32, "sleep", 300, "click")
+                self.vela.wait_for(lambda s: self.mapped(s, "vela-start-menu"), what="Start on second monitor")
+                menu = self.layer(self.vela.state(), "vela-start-menu")
+                self.assertEqual(menu["output"], output["name"])
+                self.assertEqual((menu["x"], menu["y"], menu["w"], menu["h"]),
+                                 (output["x"], output["y"] + 64, output["w"], output["h"] - 64))
+                self.close_panel(send, "vela-start-menu")
+        self.assert_clean()
+
+    def test_six_previews_and_a_second_page(self):
+        windows = [self.vela.open_window(app_id=f"orbit-{i}", title=f"Document {i}") for i in range(7)]
+        before = self.vela.state()["readback"]
+
+        def previews(count):
+            def ready(state):
+                stats = state["readback"]
+                return stats["completed"] >= before["completed"] + count and stats["pending"] == 0
+
+            stats = self.vela.wait_for(ready, what=f"{count} window previews")["readback"]
+            self.assertEqual(stats["completed"], before["completed"] + count)
+            self.assertEqual(stats["rejected"], before["rejected"])
+            self.assertEqual(stats["failed"], before["failed"])
+
+        with self.input_session() as send:
+            self.open_panel(send, "super", "vela-start-menu")
+            previews(6)
+            send("key", "Page_Down")
+            previews(7)
+            send("keydown", "Shift_L", "key", "1", "keyup", "Shift_L")
+            self.vela.wait_for(lambda s: s["focused"] == windows[-1] and not self.mapped(s, "vela-start-menu"),
+                               what="the seventh window chosen on the second page")
+        self.assert_clean()
+
+    def drag_windows(self):
+        source_log = self.vela.next_client_log()
+        source = self.vela.open_window(command=[test_shell.tool("vela-pattern"), "--drag-source", "400", "300"])
+        target_log = self.vela.next_client_log()
+        target = self.vela.open_window(command=[test_shell.tool("vela-pattern"), "--drop-target", "400", "300"])
+        self.vela.command(f"window {source} snap-left")
+        self.vela.command(f"window {target} snap-right")
+        self.vela.wait_for(lambda s: s.window(source)["snap"] and s.window(target)["snap"], what="two applications")
+        self.vela.wait_still(source)
+        self.vela.wait_still(target)
+        return source_log, target_log, target
+
+    def satellite_x(self, present=True):
+        # Find the amber outline independently of the date format,
+        # font metrics and icon theme.
+        image = self.vela.pixels()
+        accent = [x for x in range(990, 1220)
+                  if image.at(x, 32)[0] > 220 and image.at(x, 32)[1] > 150 and image.at(x, 32)[2] < 110]
+        self.assertEqual(bool(accent), present, "Relay satellite visibility")
+        return min(accent) + 20 if accent else None
+
+    def hold_at_clock(self, send):
+        send("move", 300, 400, "sleep", 200, "down", "sleep", 100, "move", 400, 380, "sleep", 100,
+             "move", 960, 32, "sleep", 200, "up", "sleep", 300)
+        return self.satellite_x()
+
+    def test_held_text_is_cleared_on_lock_delete_and_theme_change(self):
+        self.drag_windows()
+        with self.input_session() as send:
+            self.hold_at_clock(send)
+            self.vela.command("lock")
+            self.vela.wait_for(lambda s: s["locked"], what="test locker")
+            self.vela.wait_for(lambda s: not s["locked"], what="test locker finished")
+            send("sleep", 350)
+            self.satellite_x(present=False)
+            self.hold_at_clock(send)
+            self.open_panel(send, "super", "vela-start-menu")
+            send("key", "Delete", "sleep", 300)
+            self.satellite_x(present=False)
+            self.close_panel(send, "vela-start-menu")
+            self.hold_at_clock(send)
+            self.use("theme=vela\n", (56, 1080))
+            self.use("theme=vela-orbit\n", (1920, 64))
+            send("sleep", 350)
+            self.satellite_x(present=False)
+        self.assert_clean()
+
+    def test_text_drag_via_clock(self):
+        source_log, target_log, _ = self.drag_windows()
+        with self.input_session() as send:
+            x = self.hold_at_clock(send)
+            self.vela.wait_for_client_log(source_log, lambda t: "drag-finished" in t, "clock accepted text")
+            # A rejected drop keeps the text available for a second drag.
+            for destination in (300, 1400):
+                send("move", x, 32, "sleep", 200, "down", "sleep", 120, "move", x, 54, "sleep", 180,
+                     "move", destination, 400, "sleep", 220, "up", "sleep", 350)
+            self.vela.wait_for_client_log(target_log, lambda t: "vela-pattern: drop " in t, "client received the drop")
+            self.satellite_x(present=False)
+        self.assert_clean()
+
+    def drag_through_ring(self, from_center):
+        source_log, target_log, target = self.drag_windows()
+        with self.input_session() as send:
+            send("move", 300, 400, "sleep", 200, "down", "sleep", 100, "move", 400, 380, "sleep", 100,
+                 "move", 42, 32)
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-start-menu"), what="drag opened the overview")
+            send("sleep", 350, "move", 960, 558, "sleep", 200, "up", "sleep", 350)
+            self.vela.wait_for_client_log(source_log, lambda t: "drag-finished" in t, "ring accepted the text")
+            x, y = (960, 558) if from_center else (self.satellite_x(), 32)
+            if not from_center:
+                # The center can also pin an item with a click. Its drag
+                # handler must not eat the click or start another drag.
+                send("move", 960, 586, "sleep", 200, "click")
+                self.vela.wait_for(lambda s: not self.mapped(s, "vela-start-menu"), what="held in the island")
+                send("sleep", 300, "move", x, y, "sleep", 200, "click")
+                self.vela.wait_for(lambda s: self.mapped(s, "vela-start-menu"), what="resumed from the island")
+                send("sleep", 400)
+            send("move", x, y, "sleep", 200, "down", "sleep", 100, "move", x, y + 24, "sleep", 200,
+                 "move", 1650, 558)
+            # Wayland keeps the drag grab until release.
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-start-menu"), what="drag left the overview")
+            send("move", 1400, 400, "sleep", 250, "up", "sleep", 350)
+            self.vela.wait_for_client_log(target_log, lambda t: "vela-pattern: drop " in t, "drop in target app")
+            self.vela.wait_for(lambda s: s["focused"] == target, what="second window activated")
+            self.satellite_x(present=False)
+        self.assert_clean()
+
+    def test_pause_on_start_then_on_a_preview(self):
+        self.drag_through_ring(False)
+
+    def test_drag_from_center_to_a_preview(self):
+        self.drag_through_ring(True)
 
 
 if __name__ == "__main__":

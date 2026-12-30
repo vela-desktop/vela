@@ -110,6 +110,13 @@ The user's own keyboard shortcuts live in `$XDG_CONFIG_HOME/vela/shortcuts.conf`
 
 ### Theme files
 
+Select **Vela Orbit** in Settings → Personalization → Themes or set
+`theme=vela-orbit` in `vela.conf`. Choose **From the theme** for Start and
+the taskbar to see both layouts. The separate `startmenu-style=orbit` and
+`taskbar-style=orbit` choices bring the radial launcher and the top islands
+to other themes. Switching away restores the saved taskbar position and
+alignment. See [Vela Orbit](theme-system.md#vela-orbit).
+
 A **theme** is a complete look of the shell and of Vela's apps: colors and corner radii, the blur behind the shell's panels, and the shape of any shell surface. A **style** changes one surface of the shell over the theme, like Windhawk's three stylers: the taskbar, the Start menu, or quick settings with the notification center. `theme=mine` loads the first `vela/themes/mine.conf` found in `~/.config` (your own) and then in the data directories (`/usr/share/vela/themes/`, the installed ones); `taskbar-style=aero` loads `vela/themes/taskbar/aero.conf` the same way. A style's values win over the theme's. The shell and the apps reload them when they, or what they inherit, change.
 
 Vela's own look is a theme like the others, `vela.conf` (Vela Official): it sets no token, so every one keeps Vela's value, and it is the one used when `theme=` names none. The other installed themes are Lowell137's **Window Glass** (`window-glass.conf`, after Windhawk's WindowGlass: flat gray glass over a light blur, a floating pill taskbar as wide as its apps, round Start and quick settings, and a see-through Settings; the surfaces of Lowell137's Window Glass styles come with it) **Vela Floating**, Vela Official with a floating taskbar and glass quick settings, and **Vela Expressive** (`vela-expressive.conf`), a look inspired by Material 3 Expressive: tonal colors from the wallpaper, round shapes, lively motion and its own quick settings, notification center and Start ([Expressive look](#expressive-look)). The installed styles are each on its surface's page in Settings. 22 are Lowell137's, from Windhawk's stylers: one of each look, for the taskbar (11), the Start menu (5) and quick settings with the notification center (6); their names say what they look like, never another product's name, and each file's comments name the Windhawk theme it comes from. Two more, both named **Expressive**, are Vela Expressive's surfaces on their own over any theme: `startmenu/expressive.conf` and `notifications/expressive.conf` (quick settings and the notification center) ([Expressive look](#expressive-look)).
@@ -185,9 +192,9 @@ Variants name layouts Vela implements, never code from the file; the numeric tok
 
 | Token | Layouts |
 |---|---|
-| `taskbar-variant` | `default`, `floating`, `floating-split`, `dock` |
+| `taskbar-variant` | `default`, `floating`, `floating-split`, `dock`, `orbit` |
 | `quicksettings-variant` | `default`, `glass`, `classic`, `expressive` |
-| `startmenu-variant` | `default`, `expressive` |
+| `startmenu-variant` | `default`, `expressive`, `orbit` |
 | `notifications-variant` | `default`, `expressive` |
 | `controls-variant` | `default`, `expressive`: the controls of Vela's apps and shell |
 | `motion-variant` | `default`, `expressive`: Material's spatial curves for what moves in Vela's QML |

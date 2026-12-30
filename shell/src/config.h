@@ -80,7 +80,16 @@ public:
 
     QString wallpaper() const { return m_wallpaper; }
     QString taskbarAlignment() const { return m_taskbarAlignment; }
-    QString taskbarPosition() const { return m_taskbarPosition; }
+    // Keep the configured edge intact while Orbit owns the top edge.
+    QString taskbarPosition() const { return m_orbitTaskbar ? QStringLiteral("top") : m_taskbarPosition; }
+    bool orbitTaskbar() const { return m_orbitTaskbar; }
+    void setOrbitTaskbar(bool orbit)
+    {
+        if (m_orbitTaskbar != orbit) {
+            m_orbitTaskbar = orbit;
+            Q_EMIT taskbarChanged();
+        }
+    }
     bool endTask() const { return m_endTask; }
     bool taskView() const { return m_taskView; }
     QString taskbarWindowsFrom() const { return m_taskbarWindowsFrom; }
@@ -160,6 +169,7 @@ private:
     QString m_wallpaper;
     QString m_taskbarAlignment;
     QString m_taskbarPosition = QStringLiteral("bottom");
+    bool m_orbitTaskbar = false;
     QString m_primaryOutput;
     bool m_endTask = true;
     bool m_taskView = true;

@@ -184,6 +184,10 @@ private slots:
         QVERIFY(taskbar.wait(3000));
         QCOMPARE(config.taskbarAlignment(), QStringLiteral("left"));
         QCOMPARE(config.taskbarPosition(), QStringLiteral("left"));
+        config.setOrbitTaskbar(true);
+        QCOMPARE(config.taskbarPosition(), QStringLiteral("top"));
+        config.setOrbitTaskbar(false);
+        QCOMPARE(config.taskbarPosition(), QStringLiteral("left"));
         QCOMPARE(config.taskbarWindowsFrom(), QStringLiteral("all"));
         QCOMPARE(config.taskbarAppsOn(), QStringLiteral("window"));
         QCOMPARE(config.taskbarClickActive(), QStringLiteral("next"));

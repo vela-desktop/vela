@@ -4707,6 +4707,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Alinhamento da barra de tarefas</translation>
     </message>
     <message>
+        <source>Orbit places Start on the left and the clock in the center.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>%1 keeps the apps at the left: the alignment applies with another style</source>
         <translation>%1 mantém os aplicativos à esquerda: o alinhamento se aplica com outro estilo</translation>
     </message>
@@ -4876,6 +4880,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Taskbar position</source>
         <translation>Posição da barra de tarefas</translation>
+    </message>
+    <message>
+        <source>Orbit uses the top edge. Your choice is kept for other layouts.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Bottom</source>

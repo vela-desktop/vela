@@ -64,8 +64,8 @@ or the compositor's frame scheduling.
 - 22 of the 80 preset files from #205: one of each look; and Vela Expressive's
   Start and notifications surfaces as styles of their own
   (`themes/startmenu/expressive.conf`, `themes/notifications/expressive.conf`).
-- Four installed themes: Vela Official, Vela Floating, Window Glass and Vela
-  Expressive, a look inspired by Material 3 Expressive built on the
+- Vela ships Vela Official, Vela Floating, Window Glass, Vela Orbit and
+  Vela Expressive. The latter takes inspiration from Material 3 Expressive and uses the
   variants below (`controls-`, `motion-`, `quicksettings-`, `startmenu-`,
   `notifications-variant=expressive`, `color-source=wallpaper`).
 - Dynamic color: Material's tonal roles (the Tonal Spot scheme of
@@ -129,10 +129,10 @@ data source, launch/search behavior and focus semantics as Vela Default.
 
 | Key | Surface | IDs |
 | --- | --- | --- |
-| `taskbar-variant` | Taskbar | `default`, `floating`, `floating-split`, `dock` |
+| `taskbar-variant` | Taskbar | `default`, `floating`, `floating-split`, `dock`, `orbit` |
 | `quicksettings-variant` | Quick settings | `default`, `glass`, `classic`, `expressive` |
 | `notifications-variant` | Notification center | `default`, `expressive` |
-| `startmenu-variant` | Start | `default`, `expressive` |
+| `startmenu-variant` | Start | `default`, `expressive`, `orbit` |
 | `controls-variant` | The controls of Vela's apps and shell | `default`, `expressive` |
 | `motion-variant` | What moves in Vela's QML (never the compositor's windows) | `default`, `expressive` |
 | `color-source` | Where the accent comes from when the user leaves it to the theme | `accent`, `wallpaper` |
@@ -146,6 +146,36 @@ are independent: each works alone with any value of the others (the
 without `controls-variant=expressive` takes the colors of the controls in
 use. The others are **initial curated combinations**, not evidence that every
 component already has an independent implementation.
+
+### Vela Orbit
+
+On `main`, [Vela Orbit](../themes/vela-orbit.conf) combines two optional
+variants. The desktop keeps its wallpaper and both light and dark modes.
+The [taskbar](../themes/taskbar/orbit.conf) and [Start](../themes/startmenu/orbit.conf)
+styles can also be selected independently. An unset token still inherits.
+For example, a style that only changes colors leaves Orbit's layout in place.
+
+The taskbar uses a fitted top row with 12 units of margin and 32-unit
+buttons. Reserving the row keeps maximized windows out of the three islands.
+Settings retains the previous edge and alignment. The left island shows the
+active app and opens Start. The clock stays centered as the tray changes and
+can show sharing, file progress or a request for attention. Holding Super
+reveals the existing numbered app buttons. A narrow output also uses that
+strip when the islands would overlap. The Orbit taskbar provides
+[Relay](taskbar.md#93-relay-in-vela-orbit) across outputs and desktops.
+
+[Orbit Start](start-menu.md#orbit-overview) loads its overview only while
+open. It uses Start's existing catalog, pins, search, power menu and launch
+actions. The shell asks for one snapshot per visible window, up to six on
+the current page. Two readbacks at a time leave capacity for other clients.
+Changing pages retires queued work. Title changes reuse the images, and an
+unavailable preview falls back to the window icon. Below 640 × 416 usable
+units the ordinary Start list remains available.
+
+`OrbitShell` in [test_shell_look.py](../tests/functional/test_shell_look.py)
+exercises hot switching, mixed styles, multiple outputs, workspaces, search,
+keyboard launch and drag handoff. Its seven-window case checks the
+compositor's completed, failed and rejected readbacks per page.
 
 ## Runtime architecture (planned final form)
 

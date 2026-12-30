@@ -736,6 +736,104 @@
     </message>
 </context>
 <context>
+    <name>OrbitOverview</name>
+    <message>
+        <source>All apps</source>
+        <translation type="unfinished">Todos os aplicativos</translation>
+    </message>
+    <message>
+        <source>Task view</source>
+        <translation type="unfinished">Visão de tarefas</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation type="unfinished">Configurações</translation>
+    </message>
+    <message>
+        <source>Media</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Work</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>System</source>
+        <translation type="unfinished">Sistema</translation>
+    </message>
+    <message>
+        <source>Page %1 of %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation type="unfinished">Voltar</translation>
+    </message>
+    <message>
+        <source>Keep in the island</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Type to search</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Next windows</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Previous windows</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>OrbitSatellite</name>
+    <message numerus="yes">
+        <source>%n file(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Drag to another app or click to resume</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>OrbitSlot</name>
+    <message>
+        <source>Shift+%1</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>OrbitWindow</name>
+    <message>
+        <source>Shift+%1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>PowerController</name>
     <message>
         <source>The computer wasn&apos;t ready to suspend in time.</source>
@@ -2528,6 +2626,10 @@
         <translation>&amp;Configurações da barra de tarefas</translation>
     </message>
     <message>
+        <source>Start</source>
+        <translation type="unfinished">Iniciar</translation>
+    </message>
+    <message>
         <source>Task view</source>
         <translation>Visão de tarefas</translation>
     </message>
@@ -2608,12 +2710,40 @@
         <translation>Configurações de &amp;Rede e Internet</translation>
     </message>
     <message>
+        <source>Notification center</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keep in Relay</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Transfer %1%</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>&amp;Adjust date and time</source>
         <translation>&amp;Ajustar data e hora</translation>
     </message>
     <message>
         <source>&amp;Notification settings</source>
         <translation>Configurações de &amp;notificação</translation>
+    </message>
+    <message>
+        <source>Relay</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Drag to another app</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Remove from Relay</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Drop text or files here to keep them in Relay for five minutes.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Show desktop</source>

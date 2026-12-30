@@ -104,6 +104,7 @@ Item {
                 // its own at the edge (edge 1 and 2).
                 readonly property var layout: Style.taskbarLayout(preview.themeTokens || {}, preview.shellLight,
                     Prefs.taskbarAlignment)
+                readonly property bool orbit: layout.variant === "orbit"
                 // Expressive: surface container, as Theme.taskbar; the apps
                 // in on surface variant.
                 readonly property color fill: preview.themed("taskbar", preview.shellLight,
@@ -118,7 +119,7 @@ Item {
                 }
                 width: parent.width
                 height: 14
-                y: parent.height - height - (layout.floating ? 4 : 0)
+                y: orbit ? 4 : parent.height - height - (layout.floating ? 4 : 0)
 
                 Rectangle {
                     // The apps' bar, or pill.
@@ -138,9 +139,25 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 3
                         Repeater {
-                            model: 5
+                            model: bar.orbit ? 1 : 5
                             Rectangle { width: 8; height: 8; radius: 2; color: index === 0 ? preview.accentFill(preview.shellLight) : bar.dot }
                         }
+                    }
+                }
+                Rectangle {
+                    visible: bar.orbit
+                    objectName: "previewClock"
+                    anchors.centerIn: parent
+                    height: parent.height
+                    width: Math.min(42, parent.width / 3)
+                    radius: height / 2
+                    color: bar.fill
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: parent.width / 2
+                        height: 4
+                        radius: 2
+                        color: bar.dot
                     }
                 }
                 Rectangle {

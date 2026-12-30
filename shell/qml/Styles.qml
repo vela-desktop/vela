@@ -35,6 +35,7 @@ QtObject {
         readonly property var layout: Style.taskbarLayout(Style.theme, Theme.light)
         // Named built-in layouts; existing per-property styles remain compatible.
         readonly property string variant: layout.variant
+        readonly property bool orbit: variant === "orbit"
         // A look of its own (a style, or the theme's keys for it): the
         // compositor makes the bar glass from 4% alpha.
         readonly property bool chosen: Style.chosenStyles.indexOf("taskbar") >= 0
@@ -109,7 +110,7 @@ QtObject {
         readonly property color stroke: Theme.themed("taskbar-stroke", Theme.expressive ? "transparent" : Theme.stroke)
         // The buttons.
         readonly property int buttonWidth: styles.size("taskbar-button-width", 44, 24, 96)
-        readonly property int buttonHeight: styles.size("taskbar-button-height", 40, 24, 96)
+        readonly property int buttonHeight: orbit ? 32 : styles.size("taskbar-button-height", 40, 24, 96)
         // In a floating pill the buttons and the highlights follow its ends
         // (Theme.nested): `gap` inside it above and below, `own` on a bar
         // that does not float, or where the pill's radius is no larger.
@@ -132,6 +133,7 @@ QtObject {
         // and AppTile.qml): a taller search pill, the pinned apps in a tonal
         // container, the selected tile in secondary container.
         readonly property string variant: Theme.themed("startmenu-variant", "default")
+        readonly property bool orbit: variant === "orbit"
         readonly property bool expressive: variant === "expressive"
         // The menu's size with its margins, as in the files (StartMenu.qml
         // takes the panel out of it): 660 x 732 is Vela's 640 x 700 panel.

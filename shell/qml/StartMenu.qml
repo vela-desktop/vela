@@ -24,6 +24,11 @@ Window {
     // A Start menu style (Styles.startMenu): its size, corners and tint.
     readonly property QtObject style: Styles.startMenu
     readonly property bool expressive: style.expressive
+    readonly property bool orbit: style.orbit
+    // On a very small usable area the existing app list stays reachable.
+    readonly property bool overview: orbit && width >= 640 && height >= 416
+    property bool browsing: false
+    readonly property bool orbitHome: overview && !browsing && search.text.length === 0 && !search.inputMethodComposing
     readonly property real gap: 12 // from the taskbar
     // With a style, the blur is rounded like the panel (the compositor makes
     // it glass from 4% alpha: the shadow in the corners must stay out).
@@ -34,13 +39,16 @@ Window {
     // §11.3).
     readonly property QtObject bar: Styles.taskbar
     readonly property int edges: bar.edgeAnchor | (bar.vertical ? 1 : atLeft ? 4 : 0)
-    readonly property real panelWidth: style.width - 20
-    width: bar.pad("left", edges, gap, room) + panelWidth + bar.pad("right", edges, gap, room)
+    readonly property real panelWidth: !orbit ? style.width - 20
+        : Math.min(style.width - 20, width - 32, searching && overview ? Math.max(360, width * 0.42) : width)
+    width: orbit ? Screen.width - (bar.vertical ? bar.thickness : 0)
+        : bar.pad("left", edges, gap, room) + panelWidth + bar.pad("right", edges, gap, room)
     // On short outputs it gets shorter: the search at the top must stay
     // visible, the shadow above it is cut.
     readonly property real usableHeight: Screen.height - (bar.vertical ? 0 : bar.thickness)
     readonly property real panelHeight: Math.min(style.height - 32, usableHeight - 44)
-    height: Math.min(bar.pad("top", edges, gap, room) + panelHeight + bar.pad("bottom", edges, gap, room), usableHeight)
+    height: orbit ? usableHeight
+        : Math.min(bar.pad("top", edges, gap, room) + panelHeight + bar.pad("bottom", edges, gap, room), usableHeight)
     color: "transparent"
     // Text in the search: the results replace the pins and all apps.
     readonly property bool searching: search.text.trim().length > 0
@@ -374,6 +382,7 @@ Window {
         // turns back from where it is, as it was.
         if (!motion.closing || !Menus.onScreen(root, target)) {
             powerButton.menuOpen = false
+            browsing = false
             Results.query = ""
             search.text = ""
             notice.hide()
@@ -389,7 +398,19 @@ Window {
         Shell.startMenuOpen = true
         motion.open()
         search.forceActiveFocus()
-        Effects.setBlur(root, [motion.visibleArea], root.blurRadius)
+        updateBlur()
+    }
+
+    function updateBlur() {
+        if (!visible) return
+        if (orbit) Effects.setBlur(root, [Qt.rect(0, 0, width, height)])
+        else Effects.setBlur(root, [motion.visibleArea], root.blurRadius)
+    }
+    onWidthChanged: if (orbit) updateBlur()
+    onHeightChanged: if (orbit) updateBlur()
+    onOrbitChanged: {
+        browsing = false
+        if (visible) updateBlur()
     }
 
     function close() {
@@ -586,11 +607,25 @@ Window {
             event.accepted = true
             return
         }
+        if (orbitHome && orbitLoader.item) {
+            if (orbitLoader.item.handleKey(event)) {
+                event.accepted = true
+                return
+            }
+            // Alt+letter enters the same alphabet as All apps.
+            if (!alt || ctrl || shift || event.key < Qt.Key_A || event.key > Qt.Key_Z) return
+            browsing = true
+        }
         switch (event.key) {
         case Qt.Key_Escape:
             // A letter chosen goes first (§5.3), then Start.
-            if (letterEscape && noText && Apps.letter !== "") {
+            if (overview && !noText) {
+                search.clear()
+            } else if (letterEscape && noText && Apps.letter !== "") {
                 chooseLetter("")
+            } else if (overview && browsing) {
+                browsing = false
+                resetSelection()
             } else {
                 close()
             }
@@ -718,30 +753,67 @@ Window {
         }
     }
 
+    Rectangle {
+        anchors.fill: parent
+        visible: root.orbit
+        color: Theme.backdrop
+        opacity: motion.opacity
+    }
     ShadowRoom {
         panels: [panel]
         onOutside: root.close()
+    }
+    Loader {
+        id: orbitLoader
+        anchors.fill: parent
+        // A hover can dismiss Start before the client receives the drop.
+        // Keep its native drag source alive until Qt reports the result.
+        property bool dragging: false
+        active: dragging || (root.visible && root.overview)
+        visible: !root.browsing || root.searching
+        enabled: motion.opened
+        opacity: motion.opacity
+        z: root.orbitHome ? 1 : 0
+        sourceComponent: OrbitOverview {
+            pins: Config.startPinned ? root.pinned : []
+            home: root.orbitHome
+            away: motion.away
+            query: search.text.trim()
+            onDismiss: root.close()
+            onDragging: active => orbitLoader.dragging = active
+            onBrowse: {
+                root.browsing = true
+                root.resetSelection()
+                search.forceActiveFocus()
+            }
+            onAnnounce: message => root.announce(message)
+            onAppMenuRequested: (item, x, y, id, pinned) => root.openAppMenu(item, x, y, id, pinned)
+        }
     }
 
     // It comes 140 units from behind the taskbar, where the window cuts it,
     // and leaves the same way.
     PanelMotion {
         id: motion
-        x: root.bar.pad("left", root.edges, root.gap, root.room)
-        y: (root.edges & 1) ? root.bar.pad("top", root.edges, root.gap, root.room) : root.height - root.gap - height
+        x: root.orbit ? Math.round((root.width - width) / 2) : root.bar.pad("left", root.edges, root.gap, root.room)
+        y: root.orbit ? Math.round((root.height - height) / 2)
+            : (root.edges & 1) ? root.bar.pad("top", root.edges, root.gap, root.room) : root.height - root.gap - height
         width: root.panelWidth
         height: root.panelHeight
-        offset: root.bar.towards(140)
+        offset: root.orbit ? Qt.point(0, 0) : root.bar.towards(140)
         onClosed: root.visible = false
-        onVisibleAreaChanged: Effects.setBlur(root, [visibleArea], root.blurRadius) // the travel while it moves, the panel at rest
+        onVisibleAreaChanged: if (!root.orbit) root.updateBlur()
 
         Shadow {
             id: shadow
             target: panel
+            opacity: root.orbitHome ? 0 : 1
         }
 
         Rectangle {
             id: panel
+            // Keep the text input focused on the ring, including for IMEs.
+            opacity: root.orbitHome ? 0 : 1
 
             anchors.fill: parent
             radius: root.style.radius
@@ -786,6 +858,9 @@ Window {
                     // (handleKey, docs/start-menu.md §8).
                     activeFocusOnTab: false
                     onKeyPressed: event => root.handleKey(event)
+                    Keys.onReleased: event => {
+                        if (event.key === Qt.Key_Shift && orbitLoader.item) orbitLoader.item.shiftHeld = false
+                    }
                 }
             }
 
@@ -863,8 +938,8 @@ Window {
                 clip: true
                 // Detached while searching: hidden, it would still follow
                 // every key.
-                model: root.searching ? null : Apps
-                visible: !root.searching
+                model: root.searching || root.orbitHome ? null : Apps
+                visible: !root.searching && !root.orbitHome
                 boundsBehavior: Flickable.StopAtBounds
                 WheelScroll { area: alphabet }
                 highlightFollowsCurrentItem: false
@@ -1055,7 +1130,7 @@ Window {
                 objectName: "letterSwipe"
                 anchors.fill: grid
                 acceptedButtons: Qt.NoButton
-                enabled: root.letterBySwipe && Apps.letter !== "" && !root.searching
+                enabled: root.letterBySwipe && Apps.letter !== "" && !root.searching && !root.orbitHome
                 // The swipe's way so far, in eighths of a degree; spent once
                 // it chose, until the swipe (and its glide) ends.
                 property real swept: 0
@@ -1203,6 +1278,7 @@ Window {
             // "…".
             Rectangle {
                 id: footer
+                visible: !root.orbitHome
                 objectName: "startFooter"
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                 height: 60

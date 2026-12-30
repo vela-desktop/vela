@@ -4704,6 +4704,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Orbit places Start on the left and the clock in the center.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>%1 keeps the apps at the left: the alignment applies with another style</source>
         <translation type="unfinished"></translation>
     </message>
@@ -4872,6 +4876,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Taskbar position</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Orbit uses the top edge. Your choice is kept for other layouts.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

@@ -34,6 +34,7 @@
 #include "foreigntoplevels.h"
 #include "iconprovider.h"
 #include "jumplists.h"
+#include "orbitrelay.h"
 #include "language.h"
 #include "levelmeter.h"
 #include "mediakeys.h"
@@ -427,6 +428,11 @@ void placeStartMenu(
     QQuickWindow* window, const QString& alignment, const QString& position, const QVariantMap& theme, bool light)
 {
     LayerWindow* layer = LayerWindow::get(window);
+    if (vela::themes::themed(theme, QStringLiteral("startmenu-variant"), light) == QStringLiteral("orbit")) {
+        layer->setAnchors(fill);
+        window->setProperty("atLeft", false);
+        return;
+    }
     const bool side = vertical(position);
     const bool left = !side && vela::themes::taskbarLayout(theme, light).appsAtLeft(alignment);
     const LayerWindow::Anchors anchors = side
@@ -439,10 +445,13 @@ void placeStartMenu(
 // The panels whose corner follows the bar's edge and stays there: the
 // notifications in the clock's corner, the volume indicator and the Caps Lock
 // display against the bar (or at the bottom, beside a vertical one).
-void placeForPosition(QQuickWindow* window, const char* qml, const QString& position)
+void placeForPosition(QQuickWindow* window, const char* qml, const Config& config)
 {
     LayerWindow* layer = LayerWindow::get(window);
-    if (qstrcmp(qml, "NotificationPopups") == 0 || qstrcmp(qml, "ClipboardPanel") == 0) {
+    const auto position = config.taskbarPosition();
+    if (config.orbitTaskbar() && qstrcmp(qml, "NotificationPopups") == 0) {
+        layer->setAnchors(LayerWindow::AnchorTop);
+    } else if (qstrcmp(qml, "NotificationPopups") == 0 || qstrcmp(qml, "ClipboardPanel") == 0) {
         layer->setAnchors(trayCorner(position));
     } else if (qstrcmp(qml, "VolumeOsd") == 0 || qstrcmp(qml, "CapsLockOsd") == 0) {
         layer->setAnchors(position == QLatin1String("top") ? LayerWindow::AnchorTop : LayerWindow::AnchorBottom);
@@ -725,6 +734,7 @@ int main(int argc, char* argv[])
     FileProperties properties;
     FileActions fileActions;
     Clipboard clipboard;
+    OrbitRelay relay;
     // The calculator's answers (Start's search): through data control, or
     // as Start, which has the keyboard, when the compositor has none.
     results.setClipboard([&clipboard](const QString& text) {
@@ -825,6 +835,15 @@ int main(int argc, char* argv[])
     }
     QObject::connect(&apps, &AppModel::applicationIconPathsChanged, style, &Appearance::setApplicationIconPaths);
     style->watch();
+    const auto updateTaskbar = [&config, &power, &relay, style] {
+        const auto layout = vela::themes::taskbarLayout(style->theme(), style->light());
+        const bool orbit = layout.variant == QLatin1String("orbit");
+        config.setOrbitTaskbar(orbit);
+        relay.setEnabled(orbit && power.unlocked());
+    };
+    updateTaskbar();
+    QObject::connect(style, &Appearance::changed, &relay, updateTaskbar);
+    QObject::connect(&power, &SleepGuard::unlockedChanged, &relay, updateTaskbar);
     // The distribution's logo may be in the icon theme only: look again now
     // that it is set, and when it changes with the mode.
     config.refreshStartIcon();
@@ -920,6 +939,7 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("Properties"), &properties);
     engine.rootContext()->setContextProperty(QStringLiteral("FileActions"), &fileActions);
     engine.rootContext()->setContextProperty(QStringLiteral("Clip"), &clipboard);
+    engine.rootContext()->setContextProperty(QStringLiteral("Relay"), &relay);
     engine.rootContext()->setContextProperty(QStringLiteral("Snip"), &snip);
     engine.rootContext()->setContextProperty(QStringLiteral("Status"), &status);
     qmlRegisterSingletonInstance("Vela.Bluetooth", 1, 0, "Bluetooth", &bluetooth);
@@ -941,9 +961,9 @@ int main(int argc, char* argv[])
             qCritical("vela-shell: can't load the QML interface (%s)", panel.qml);
             return 1;
         }
-        placeForPosition(window, panel.qml, config.taskbarPosition());
+        placeForPosition(window, panel.qml, config);
         QObject::connect(&config, &Config::taskbarChanged, window,
-            [window, qml = panel.qml, &config] { placeForPosition(window, qml, config.taskbarPosition()); });
+            [window, qml = panel.qml, &config] { placeForPosition(window, qml, config); });
         if (qstrcmp(panel.qml, "StartMenu") == 0) {
             startMenu = window;
         } else if (qstrcmp(panel.qml, "NotificationPopups") == 0) {

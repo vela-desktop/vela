@@ -35,6 +35,9 @@ public:
     ~WindowCapture() override;
 
     Q_INVOKABLE void capture(const QStringList& identifiers);
+    // Replace the visible page of previews. Passing an empty list discards
+    // outstanding requests that have not yet started.
+    Q_INVOKABLE void capturePage(const QStringList& identifiers);
     // A photo of each output: the thumbnails are called "screen:<name>".
     Q_INVOKABLE void captureScreens();
     // The same at full resolution (the Snipping Tool): then screenCaptured and
@@ -52,6 +55,7 @@ public:
     static constexpr int thumbnailSize = 400;
 
 signals:
+    void windowListChanged();
     void windowAppIdChanged(const QString& identifier);
     void windowClosed(const QString& identifier);
     void thumbnailReady(const QString& identifier);
@@ -63,6 +67,7 @@ private:
     friend struct CaptureCallbacks;
 
     void finishJob(Job* job, bool ok);
+    void pumpPage();
 
     wl_registry* m_registry = nullptr;
     wl_shm* m_shm = nullptr;
@@ -72,9 +77,12 @@ private:
     ext_image_copy_capture_manager_v1* m_copier = nullptr;
 
     QHash<ext_foreign_toplevel_handle_v1*, Window*> m_windows;
+    QList<Window*> m_order;
     QHash<QString, QImage> m_thumbnails;
     QHash<QString, QImage> m_full; // output -> whole image
     QList<Job*> m_jobs;
+    QStringList m_page;
+    QStringList m_pendingPage;
 };
 
 // Thumbnails for QML: "image://thumbnail/<identifier>/<version>" (the version

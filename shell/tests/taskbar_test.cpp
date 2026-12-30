@@ -5,6 +5,7 @@
 #include "config.h"
 #include "controls.h"
 #include "dates.h"
+#include "orbitrelay.h"
 #include "quicktest.h"
 #include "windowicons.h"
 
@@ -60,6 +61,9 @@ public slots:
             qFatal("%s", qPrintable(component.errorString()));
         }
         context->setParent(engine);
+        auto* relay = new OrbitRelay(engine);
+        relay->setEnabled(true);
+        engine->rootContext()->setContextProperty(QStringLiteral("Relay"), relay);
         for (const char* name : { "Config", "Tasks", "Tray", "Shell", "Transfers", "Sharing", "Audio", "Access",
                  "Status", "Notifications", "Effects", "Apps", "Jumps", "Sound", "Capture", "System", "Power" }) {
             const QByteArray property = QByteArray(name).toLower();

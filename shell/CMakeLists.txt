@@ -54,6 +54,7 @@ vela_add_model(vela-launcher-entry launcherentry Qt6::DBus)
 vela_add_model(vela-taskbar-model taskbarmodel vela-launcher-entry vela-apps vela-shell-config vela-toplevels Qt6::Network)
 vela_add_model(vela-tray tray Qt6::DBus Qt6::Quick)
 vela_add_model(vela-media-keys mediakeys Qt6::DBus)
+vela_add_model(vela-orbit-relay orbitrelay Qt6::Core)
 vela_add_model(vela-sleep-guard sleepguard Qt6::DBus vela-compositor-connection)
 vela_add_model(vela-power-policy powerpolicy Qt6::Core)
 vela_add_model(vela-power-controller powercontroller vela-power-policy vela-sleep-guard
@@ -74,7 +75,7 @@ target_sources(vela-notifications PRIVATE src/notificationstack.cpp src/notifica
 
 set(vela_shell_models
     vela-shell-controller vela-transfer-monitor vela-launcher-entry vela-taskbar-model
-    vela-tray vela-media-keys vela-sleep-guard vela-battery-notices vela-search-results
+    vela-tray vela-media-keys vela-orbit-relay vela-sleep-guard vela-battery-notices vela-search-results
     vela-power-controller vela-portal-probe vela-file-properties
     vela-desktop-model vela-crash-notices vela-screen-sharing vela-accessibility
     vela-sound-keys vela-bluetooth-prompts vela-update-notices)
@@ -169,6 +170,13 @@ set(VELA_QML_FILES
     qml/TaskbarArea.qml
     qml/TaskbarButton.qml
     qml/TaskbarApps.qml
+    qml/OrbitDrag.qml
+    qml/OrbitDrop.qml
+    qml/OrbitGlyph.qml
+    qml/OrbitOverview.qml
+    qml/OrbitSatellite.qml
+    qml/OrbitSlot.qml
+    qml/OrbitWindow.qml
     qml/StartMenu.qml
     qml/GlassEdge.qml
     qml/startkeys.js
@@ -424,6 +432,12 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-mimeapps-test PRIVATE Qt6::Core Qt6::Test)
     vela_add_qt_test(NAME shell-mimeapps COMMAND vela-mimeapps-test)
 
+    qt_add_executable(vela-orbit-relay-test tests/orbitrelay.cpp)
+    target_include_directories(vela-orbit-relay-test PRIVATE src)
+    target_compile_options(vela-orbit-relay-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-orbit-relay-test PRIVATE vela-orbit-relay Qt6::Test)
+    vela_add_qt_test(NAME shell-orbit-relay COMMAND vela-orbit-relay-test)
+
     qt_add_executable(vela-uninstall-test tests/uninstall.cpp)
     target_include_directories(vela-uninstall-test PRIVATE src)
     target_compile_options(vela-uninstall-test PRIVATE -Wall -Wextra)
@@ -479,7 +493,7 @@ if(VELA_BUILD_TOOLS)
         SHELL_STYLE_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/qml/Styles.qml")
     target_compile_options(vela-taskbar-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-taskbar-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
-    target_link_libraries(vela-taskbar-test PRIVATE vela-accessible-probe vela-shell-config vela-controls vela-controlsplugin
+    target_link_libraries(vela-taskbar-test PRIVATE vela-accessible-probe vela-shell-config vela-orbit-relay vela-controls vela-controlsplugin
         vela-window-icons Qt6::QuickTest)
     # Compile the production pieces unchanged, with private Styles and Menus
     # singletons in their module (directory imports cannot resolve singletons).
@@ -491,7 +505,7 @@ if(VELA_BUILD_TOOLS)
     qt_add_qml_module(vela-taskbar-test URI Vela.Taskbar.Test VERSION 1.0
         IMPORT_PATH ${PROJECT_BINARY_DIR}/common
         QML_FILES qml/Taskbar.qml qml/TaskbarArea.qml qml/TaskbarApps.qml qml/TaskbarButton.qml
-        qml/TrayIcon.qml qml/TrayOverflow.qml
+        qml/TrayIcon.qml qml/TrayOverflow.qml qml/OrbitDrag.qml qml/OrbitDrop.qml qml/OrbitGlyph.qml qml/OrbitSatellite.qml
         qml/TaskbarTooltip.qml qml/NotificationCenter.qml qml/NotificationList.qml qml/SmallButton.qml qml/ShadowRoom.qml
         qml/SnapAssist.qml qml/WindowIcon.qml ${taskbar_fakes})
     vela_add_qt_test(NAME shell-taskbar COMMAND vela-taskbar-test TIMEOUT 60)
@@ -698,4 +712,5 @@ vela_add_translations(vela-shell i18n
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
     vela-battery vela-shell-config vela-calculator vela-toplevels vela-clipboard
-    vela-notification-activation vela-window-icons ${vela_shell_models})
+    vela-notification-activation vela-window-icons ${vela_shell_models}
+    PLURALS_TS_FILE i18n/vela-shell_en.ts)

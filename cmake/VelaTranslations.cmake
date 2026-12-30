@@ -16,7 +16,7 @@ function(vela_add_translations target directory)
         endif()
         set(code "${CMAKE_MATCH_1}")
         if(code STREQUAL "en")
-            # Files has a separate English plurals-only catalog.
+            # English plurals-only catalogs are passed explicitly below.
             continue()
         endif()
         # Empty catalogs still need lupdate. A first or last translation
@@ -27,7 +27,7 @@ function(vela_add_translations target directory)
     endforeach()
 
     # Without any inputs Qt synthesizes a project-wide source-language TS
-    # in the source directory. Files still needs its explicit plurals file.
+    # in the source directory. Keep an explicit plurals file if supplied.
     if(NOT translations AND NOT "PLURALS_TS_FILE" IN_LIST ARGN)
         return()
     endif()

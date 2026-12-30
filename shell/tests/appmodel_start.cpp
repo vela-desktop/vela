@@ -100,6 +100,29 @@ private slots:
         QCOMPARE(AppModel::originOf("/usr/share/applications/gimp.desktop", { "gimp" }, false, false), QString());
     }
 
+    void orbitGroups()
+    {
+        QVERIFY(install("movie.desktop", "Cinema", "Categories=AudioVideo;Video;\n"));
+        QVERIFY(install("editor.desktop", "Editor", "Categories=TextEditor;Utility;\n"));
+        QVERIFY(install("hidden.desktop", "Hidden", "Categories=Graphics;\n"));
+        QVERIFY(install("private.desktop", "Private", "Categories=Graphics;\nNoDisplay=true\n"));
+        QVERIFY(install("other.desktop", "Other", "Categories=MyAudio;\n"));
+        for (int i = 0; i < 8; ++i) {
+            const auto name = QByteArray("Utility") + QByteArray::number(i);
+            QVERIFY(install(name + ".desktop", name, "Categories=Utility;\n"));
+        }
+        AppModel apps;
+        apps.reload();
+        apps.setHidden({ QStringLiteral("hidden.desktop") });
+        apps.setQuery(QStringLiteral("Movie")); // a Start search cannot filter the ring
+        QCOMPARE(apps.orbitApps("media").size(), 1);
+        QCOMPARE(apps.orbitApps("media").first().toMap().value("id").toString(), "movie.desktop");
+        QCOMPARE(apps.orbitApps("work").first().toMap().value("name").toString(), "Editor");
+        QCOMPARE(apps.orbitApps("system").size(), 6);
+        QCOMPARE(apps.orbitApps("system").last().toMap().value("id").toString(), "Utility5.desktop");
+        QVERIFY(apps.orbitApps("unknown").isEmpty());
+    }
+
     // §5.3: each row's letter, shown on the first of its group; the
     // alphabet lists the letters.
     void lettersAndAlphabet()

@@ -373,6 +373,30 @@ loading) bring windows forward the same way.
 
 There is no setting: neither behavior acts without the user dragging.
 
+### 9.3 Relay in Vela Orbit
+
+With the [Orbit taskbar](theme-system.md#vela-orbit), drop plain text or
+local files on the clock. Drag the small icon beside the clock to another
+app. Right-click it to remove the item. With Orbit Start, pausing over the
+sail for half a second opens the overview. Its center can hold the drop
+too. Click the icon to resume there, or press Delete on the ring to clear
+the item. Dragging from the center or the icon and pausing over a preview
+brings the window forward. Release over the actual destination in that app.
+
+[Relay](../shell/src/orbitrelay.cpp) holds one offer in shell memory for
+five minutes at most, until lock or until the taskbar variant changes.
+It accepts up to 32,768 UTF-16 code units of text or 16 local file URLs.
+The paths refer to the current files. File contents stay with their owners.
+Relay reads data only on drop and leaves the clipboard alone. A rejected
+drag leaves the item available. A client accepting the copy ends the
+handoff. Any conflict prompt, save or send belongs to that client.
+
+File Explorer and the desktop honor copy-only offers even on the same
+disk and refuse to trash them. Before replacing entries, Explorer checks
+the full selection against approved replacements and nested merges.
+The `files-copies`, `files-views-tabs`, `shell-desktop-clipboard` and
+`shell-orbit-relay` suites cover these boundaries.
+
 ## 10. Badges and progress
 
 ### 10.1 The interface

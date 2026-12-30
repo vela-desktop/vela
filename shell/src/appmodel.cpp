@@ -200,8 +200,18 @@ bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& 
     entry.mimeTypes = values.value(QStringLiteral("MimeType")).split(u';', Qt::SkipEmptyParts);
     entry.terminal = isTrue("Terminal");
     entry.noDisplay = isTrue("NoDisplay");
-    entry.terminalEmulator =
-        listContains(values.value(QStringLiteral("Categories")), QStringLiteral("TerminalEmulator"));
+    const auto categories = values.value(QStringLiteral("Categories")).split(u';', Qt::SkipEmptyParts);
+    const auto has = [&categories](const char* category) {
+        return categories.contains(QLatin1String(category), Qt::CaseInsensitive);
+    };
+    entry.terminalEmulator = has("TerminalEmulator");
+    if (has("AudioVideo") || has("Audio") || has("Video") || has("Graphics") || has("Game")) {
+        entry.orbitGroup = AppModel::OrbitGroup::Media;
+    } else if (has("Office") || has("Development") || has("TextEditor") || has("Network") || has("Education")) {
+        entry.orbitGroup = AppModel::OrbitGroup::Work;
+    } else if (has("Settings") || has("System") || has("Utility") || entry.terminalEmulator) {
+        entry.orbitGroup = AppModel::OrbitGroup::System;
+    }
     return !entry.name.isEmpty() && !entry.exec.isEmpty();
 }
 
@@ -1025,6 +1035,28 @@ QVariantMap AppModel::entry(const QString& id) const
             { QStringLiteral("secondLine"), e->secondLine } };
     }
     return {};
+}
+
+QVariantList AppModel::orbitApps(const QString& group) const
+{
+    OrbitGroup requested;
+    if (group == QLatin1String("media")) {
+        requested = OrbitGroup::Media;
+    } else if (group == QLatin1String("work")) {
+        requested = OrbitGroup::Work;
+    } else if (group == QLatin1String("system")) {
+        requested = OrbitGroup::System;
+    } else {
+        return {};
+    }
+    QVariantList entries;
+    for (const Entry& app : m_all) {
+        if (app.orbitGroup != requested || app.noDisplay || m_hidden.contains(app.id)) continue;
+        entries.append(QVariantMap { { QStringLiteral("id"), app.id }, { QStringLiteral("name"), app.name },
+            { QStringLiteral("iconName"), app.icon }, { QStringLiteral("secondLine"), app.secondLine } });
+        if (entries.size() == 6) break;
+    }
+    return entries;
 }
 
 QString AppModel::findDesktopId(const QString& appId) const

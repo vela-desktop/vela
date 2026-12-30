@@ -8,7 +8,9 @@ import Vela.Shell.Test as ShellTest
 
 QtObject {
     readonly property QtObject notifications: ShellTest.Styles.notifications
+    readonly property QtObject startMenu: QtObject { property bool orbit: true }
     property QtObject taskbar: QtObject {
+        property bool orbit: false
         property int height: 48
         property string position: "bottom"
         readonly property bool vertical: position === "left" || position === "right"

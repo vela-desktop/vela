@@ -736,6 +736,104 @@
     </message>
 </context>
 <context>
+    <name>OrbitOverview</name>
+    <message>
+        <source>All apps</source>
+        <translation>Tutte le app</translation>
+    </message>
+    <message>
+        <source>Task view</source>
+        <translation>Visualizzazione attività</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>Impostazioni</translation>
+    </message>
+    <message>
+        <source>Media</source>
+        <translation>Media</translation>
+    </message>
+    <message>
+        <source>Work</source>
+        <translation>Lavoro</translation>
+    </message>
+    <message>
+        <source>System</source>
+        <translation>Sistema</translation>
+    </message>
+    <message>
+        <source>Page %1 of %2</source>
+        <translation>Pagina %1 di %2</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Indietro</translation>
+    </message>
+    <message>
+        <source>Keep in the island</source>
+        <translation>Tieni nell’isola</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n file(s)</source>
+        <translation>
+            <numerusform>%n file</numerusform>
+            <numerusform>%n file</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation>Testo</translation>
+    </message>
+    <message>
+        <source>Type to search</source>
+        <translation>Digita per cercare</translation>
+    </message>
+    <message>
+        <source>Next windows</source>
+        <translation>Finestre successive</translation>
+    </message>
+    <message>
+        <source>Previous windows</source>
+        <translation>Finestre precedenti</translation>
+    </message>
+</context>
+<context>
+    <name>OrbitSatellite</name>
+    <message numerus="yes">
+        <source>%n file(s)</source>
+        <translation>
+            <numerusform>%n file</numerusform>
+            <numerusform>%n file</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation>Testo</translation>
+    </message>
+    <message>
+        <source>Drag to another app or click to resume</source>
+        <translation>Trascina in un’altra app o fai clic per riprendere</translation>
+    </message>
+</context>
+<context>
+    <name>OrbitSlot</name>
+    <message>
+        <source>Shift+%1</source>
+        <translation>Maiusc+%1</translation>
+    </message>
+</context>
+<context>
+    <name>OrbitWindow</name>
+    <message>
+        <source>Shift+%1</source>
+        <translation>Maiusc+%1</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Apri</translation>
+    </message>
+</context>
+<context>
     <name>PowerController</name>
     <message>
         <source>The computer wasn&apos;t ready to suspend in time.</source>
@@ -2528,6 +2626,10 @@
         <translation>&amp;Impostazioni della barra delle applicazioni</translation>
     </message>
     <message>
+        <source>Start</source>
+        <translation>Start</translation>
+    </message>
+    <message>
         <source>Task view</source>
         <translation>Visualizzazione attività</translation>
     </message>
@@ -2608,12 +2710,40 @@
         <translation>&amp;Impostazioni di rete e Internet</translation>
     </message>
     <message>
+        <source>Notification center</source>
+        <translation>Centro notifiche</translation>
+    </message>
+    <message>
+        <source>Keep in Relay</source>
+        <translation>Tieni in Relay</translation>
+    </message>
+    <message>
+        <source>Transfer %1%</source>
+        <translation>Trasferimento %1%</translation>
+    </message>
+    <message>
         <source>&amp;Adjust date and time</source>
         <translation>&amp;Regola data e ora</translation>
     </message>
     <message>
         <source>&amp;Notification settings</source>
         <translation>Impostazioni di &amp;notifica</translation>
+    </message>
+    <message>
+        <source>Relay</source>
+        <translation>Relay</translation>
+    </message>
+    <message>
+        <source>Drag to another app</source>
+        <translation>Trascina in un’altra app</translation>
+    </message>
+    <message>
+        <source>Remove from Relay</source>
+        <translation>Rimuovi da Relay</translation>
+    </message>
+    <message>
+        <source>Drop text or files here to keep them in Relay for five minutes.</source>
+        <translation>Rilascia qui testo o file per tenerli in Relay per cinque minuti.</translation>
     </message>
     <message>
         <source>Show desktop</source>

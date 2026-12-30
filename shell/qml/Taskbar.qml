@@ -61,9 +61,18 @@ Window {
     // and the clock's highlights keep inside it, as tall as on Vela's bar.
     readonly property int inset: floating ? style.margin : 0
     // The notification area, the system icons and the clock, side by side.
-    readonly property real fixedTrayWidth: (transferIndicator.visible ? transferIndicator.width + 4 : 0)
-        + screenSharing.width + microphone.width + caffeine.width
-        + systemIcons.width + (battery.visible ? battery.width : 0) + (root.primary ? 2 : 0) + clock.width
+    readonly property real indicatorsWidth: screenSharing.width + microphone.width + caffeine.width
+        + systemIcons.width + (battery.visible ? battery.width : 0) + (root.primary ? 2 : 0)
+    // Holding Super reveals the usual, numbered app strip. Keep the same
+    // fallback when a narrow display cannot fit the three islands.
+    readonly property bool orbit: style.orbit && !vertical && !showNumberHints
+        && width >= Math.max(720, 2 * (indicatorsWidth + 212))
+    // Keep the source app's name when the overview takes keyboard focus.
+    property Item recentTask: null
+    readonly property int satelliteRoom: style.orbit && Relay.holding ? 46 : 0
+    readonly property real fixedTrayWidth: indicatorsWidth + (orbit ? 0 : clock.width + satelliteRoom)
+        + (transferIndicator.visible ? transferIndicator.width + 4 : 0)
+    readonly property real islandTraySpace: width / 2 - clock.width / 2 - satelliteRoom - indicatorsWidth - edgeGap - 52
     readonly property real trayGroupWidth: fixedTrayWidth + (tray.visible ? tray.width + 4 : 0)
     // A floating bar that spans the screen: its side margin, shrunk when the
     // screen is too narrow for it (the tray must still fit beside the apps).
@@ -80,7 +89,7 @@ Window {
     readonly property real groupGap: edge ? 28 : fit ? fitGap : 8
     // Reserve room for app paging before choosing how many tray icons fit.
     // Minimum margins keep this independent of the actual tray width.
-    readonly property real trayMaximumWidth: Math.max(0, width - minimumLeft - minimumRightInset - groupGap
+    readonly property real trayMaximumWidth: Math.max(0, orbit ? islandTraySpace : width - minimumLeft - minimumRightInset - groupGap
         - fixedButtonsWidth - (taskRepeater.count > 0 ? style.spacing + appStrip.implicitWidth : 0) - fixedTrayWidth - 4)
     readonly property real buttonsLeft: fit ? minimumLeft : 12 + (floating ? sideMargin : 0)
     readonly property real buttonsRight: width - (fit ? minimumRightInset : 12 + (floating ? sideMargin : 0))
@@ -108,7 +117,7 @@ Window {
         - (taskRepeater.count > 0 ? style.spacing + appStrip.implicitHeight : 0) - fixedTrayHeight - 4)
     readonly property real trayEssentialHeight: Math.max(0, height - columnStart - columnEnd - 8 - fixedButtonsHeight
         - (taskRepeater.count > 0 ? style.spacing + appStrip.minimumHeight : 0) - fixedTrayHeight - 4)
-    readonly property real trayEssentialWidth: Math.max(0, width - minimumLeft - minimumRightInset - groupGap
+    readonly property real trayEssentialWidth: Math.max(0, orbit ? islandTraySpace : width - minimumLeft - minimumRightInset - groupGap
         - fixedButtonsWidth - (taskRepeater.count > 0 ? style.spacing + appStrip.minimumWidth : 0) - fixedTrayWidth - 4)
     // Each icon is on the taskbar or in the drawer, as the user chose
     // (Config.taskbarTrayShown, docs/taskbar.md §8): the chosen ones in their
@@ -378,7 +387,7 @@ Window {
 
     // In a centered pill (fit, not at the edge) the clock and the system
     // icons are near the middle: their panels open above them (Menus).
-    readonly property var trayAnchors: fit && !edge
+    readonly property var trayAnchors: orbit ? { clock: width / 2 } : fit && !edge
         ? { clock: clock.x + clock.width / 2, icons: systemIcons.visible ? systemIcons.x + systemIcons.width / 2 : undefined }
         : null
     onTrayAnchorsChanged: Menus.setTrayAnchors(root.screenName, trayAnchors)
@@ -569,7 +578,8 @@ Window {
 
     Rectangle {
         anchors.fill: parent
-        color: root.floating ? "transparent" : Theme.taskbar
+        color: root.orbit && startButton.opened && Styles.startMenu.orbit ? Theme.backdrop
+            : root.floating ? "transparent" : Theme.taskbar
 
         // A floating style's pill (the apps', with fit or edge).
         Rectangle {
@@ -601,7 +611,7 @@ Window {
         }
         // The tray's own pill (split-gap, or edge at the screen's edge).
         Rectangle {
-            visible: root.split || root.edge
+            visible: (root.split || root.edge) && (!root.orbit || root.primary)
             x: root.edge ? parent.width - root.edgeGap - 12 - root.trayGroupWidth - 10
                 : floatingSurface.x + floatingSurface.width + root.style.splitGap
             y: floatingSurface.flush ? 3 : floatingSurface.y
@@ -667,7 +677,7 @@ Window {
         // Up to the first of the tray's pieces.
         readonly property Item next: root.primary ? (transferIndicator.visible ? transferIndicator : tray) : clock
         width: root.vertical ? parent.width
-            : Math.min(root.buttonsAreaWidth, Math.max(0, next.x - x - 4))
+            : Math.min(root.orbit ? clock.x - x - 12 : root.buttonsAreaWidth, Math.max(0, next.x - x - 4))
         height: root.vertical ? Math.max(0, Math.min(root.buttonsBottom, next.y - 4) - y) : parent.height
         clip: true
         Grid {
@@ -712,16 +722,66 @@ Window {
             TaskbarButton {
                 id: startButton
                 objectName: "startButton"
-                active: Shell.startMenuOpen && Menus.startOutput === root.screenName
+                readonly property bool opened: Shell.startMenuOpen && Menus.startOutput === root.screenName
+                active: !root.orbit && opened
+                dropHighlighted: root.orbit && (opened || (springLoader.item && springLoader.item.containsDrag))
+                width: root.orbit ? startRow.width + 12 : root.style.buttonWidth
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("Start")
+                Accessible.onPressAction: clicked()
                 onClicked: { root.fromHere(); Shell.toggleStartMenu() }
                 onRightClicked: root.openWinX(false)
+                Loader {
+                    id: springLoader
+                    active: root.orbit && Styles.startMenu.orbit && !startButton.opened
+                    anchors.centerIn: parent
+                    width: startButton.width
+                    height: startButton.height
+                    sourceComponent: OrbitDrop {
+                        spring: true
+                        onOpenRequested: {
+                            root.fromHere()
+                            Shell.toggleStartMenu()
+                        }
+                    }
+                }
                 // Vela's sail, the distribution's logo or a picture (Settings > Start).
-                StartIcon { anchors.centerIn: parent; source: Config.startIconSource; revision: Config.startIconRevision }
+                Row {
+                    id: startRow
+                    anchors.centerIn: parent
+                    spacing: 8
+                    StartIcon {
+                        source: Config.startIconSource
+                        revision: Config.startIconRevision
+                        monochrome: root.orbit
+                        scale: root.orbit ? 0.8 : 1
+                    }
+                    Text {
+                        objectName: "orbitActiveApp"
+                        visible: root.orbit
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, root.width * 0.18)
+                        text: {
+                            if (!root.orbit) return ""
+                            for (let i = 0; i < taskRepeater.count; ++i) {
+                                const task = taskRepeater.itemAt(i)
+                                if (task && task.windowActive) return task.name
+                            }
+                            return (startButton.opened || Menus.quickSettingsOpen || Menus.notificationCenterOpen)
+                                && root.recentTask ? root.recentTask.name : qsTr("Start")
+                        }
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: Theme.text
+                        font.pixelSize: Theme.fontBody
+                        font.weight: Font.DemiBold
+                    }
+                }
             }
 
             // Task View: two overlapping windows, like the Windows 11 icon.
             TaskbarButton {
-                visible: Config.taskView
+                visible: Config.taskView && !root.orbit
                 tooltip: qsTr("Task view")
                 onClicked: { root.fromHere(); Shell.taskViewRequested() }
                 Item {
@@ -755,7 +815,7 @@ Window {
                 objectName: "taskbarApps"
                 style: root.style
                 vertical: root.vertical
-                visible: taskRepeater.count > 0
+                visible: taskRepeater.count > 0 && !root.orbit
                 width: root.vertical ? root.style.buttonWidth
                     : Math.min(implicitWidth, Math.max(0, root.buttonsAreaWidth - root.fixedButtonsWidth - buttons.spacing))
                 height: root.vertical
@@ -892,14 +952,21 @@ Window {
                         // The compositor flies minimized windows here.
                         function reportGeometry() {
                             if (windowCount > 0) {
-                                root.taskModel.setButtonGeometry(index, root, appStrip.buttonGeometry(task, root.contentItem))
+                                const target = root.orbit ? startButton.mapToItem(root.contentItem, Qt.rect(0, 0,
+                                    startButton.width, startButton.height)) : appStrip.buttonGeometry(task, root.contentItem)
+                                root.taskModel.setButtonGeometry(index, root, target)
                             }
                         }
                         onXChanged: reportGeometry()
                         onYChanged: reportGeometry()
                         onWindowCountChanged: reportGeometry()
-                        onActiveChanged: if (active) Qt.callLater(() => appStrip.reveal(task))
-                        Component.onCompleted: if (active) Qt.callLater(() => appStrip.reveal(task))
+                        function becameActive() {
+                            if (!active) return
+                            root.recentTask = task
+                            Qt.callLater(() => appStrip.reveal(task))
+                        }
+                        onActiveChanged: becameActive()
+                        Component.onCompleted: becameActive()
                         Component.onDestruction: {
                             if (Menus.preview && Menus.preview.button === task) Menus.preview = null
                             if (Menus.tooltip && Menus.tooltip.owner === task) Menus.tooltip = null
@@ -907,6 +974,7 @@ Window {
                         Connections {
                             target: appStrip
                             function onGeometryChanged() { task.reportGeometry() }
+                            function onVisibleChanged() { task.reportGeometry() }
                         }
                         // The row moves down too, when a floating bar grows taller.
                         Connections {
@@ -937,7 +1005,7 @@ Window {
     Item {
         id: transferIndicator
         objectName: "transferIndicator"
-        visible: root.primary && Transfers.activeCount > 0
+        visible: root.primary && !root.orbit && Transfers.activeCount > 0
         anchors { right: tray.left; top: parent.top; bottom: parent.bottom; rightMargin: 4 }
         width: visible ? 68 : 0
         readonly property var running: Transfers.jobs.filter(job => !job.finished)
@@ -1000,7 +1068,7 @@ Window {
                                action: () => Transfers.cancel(owner, id) })
                 entries.push({ separator: true })
             }
-            root.openAbove(entries, transferIndicator, true, { minWidth: 360 })
+            root.openAbove(entries, root.orbit ? clock : transferIndicator, true, { minWidth: 360 })
         }
         Fill {
             anchors {
@@ -1038,6 +1106,7 @@ Window {
     // accepts a drop only when a single launcher is pinned as a copy.
     DropArea {
         id: appDrop
+        enabled: !root.orbit
         // After Start and Task View, along the bar up to the tray.
         readonly property point start: buttons.mapToItem(root.contentItem, 0, 0)
         x: root.vertical ? 0 : root.buttonsX + root.fixedButtonsWidth
@@ -1271,7 +1340,7 @@ Window {
             }
             Menus.windowChosen()
         }
-        function openMenu() {
+        function openMenu(anchor) {
             const entries = [{ header: qsTr("Screen sharing") }]
             for (const user of Sharing.users) {
                 entries.push({ text: user.name.replace(/&/g, "&&"), icon: user.icon, shortcut: user.what,
@@ -1284,7 +1353,7 @@ Window {
                              { text: qsTr("&Notification settings"), icon: "preferences-desktop-notification-symbolic",
                                action: () => System.trigger("notification-settings") })
             }
-            root.openAbove(entries, screenSharing, true, { minWidth: 260 })
+            root.openAbove(entries, anchor || screenSharing, true, { minWidth: 260 })
         }
         Connections {
             target: Sharing
@@ -1575,7 +1644,12 @@ Window {
         id: battery
         objectName: "battery"
         visible: root.primary && Status.batteryPresent
-        anchors { right: clock.left; top: parent.top; bottom: parent.bottom; rightMargin: 2 }
+        anchors {
+            right: root.orbit ? parent.right : clock.left
+            top: parent.top
+            bottom: parent.bottom
+            rightMargin: root.orbit ? root.edgeGap + 12 : 2 + root.satelliteRoom
+        }
         width: visible ? 32 : 0
 
         readonly property string tooltipText: Menus.batteryText()
@@ -1654,16 +1728,34 @@ Window {
         objectName: "taskbarClock"
         // At the right; with a floating style inside its pill, after the apps
         // (fit) or at the screen's edge (edge).
-        x: root.edge ? parent.width - width - root.edgeGap - 12
+        x: root.orbit ? Math.round((parent.width - width) / 2) : root.edge ? parent.width - width - root.edgeGap - 12
             : root.fit ? root.buttonsX + buttons.width + root.fitGap + root.trayGroupWidth - width
             : parent.width - width - 12 - (root.floating ? root.sideMargin : 0)
         anchors { top: parent.top; bottom: parent.bottom }
-        width: clockColumn.implicitWidth + 16 + (badge.visible ? 22 : 0)
+        readonly property real dateWidth: orbitDate.visible ? orbitDate.width + 8 : 0
+        readonly property Item urgent: {
+            if (!root.orbit || Notifications.silenced) return null
+            for (let i = 0; i < taskRepeater.count; ++i) {
+                const task = taskRepeater.itemAt(i)
+                if (task && task.attention) return task
+            }
+            return null
+        }
+        readonly property string activity: !root.orbit ? ""
+            : dropTarget.item && dropTarget.item.containsDrag ? "relay"
+            : Sharing.active ? "sharing"
+            : Transfers.activeCount > 0 ? "transfer"
+            : urgent ? "attention" : ""
+        width: clockColumn.implicitWidth + (root.orbit ? dateWidth + 44 : 16) + (badge.visible ? 22 : 0)
         // On a vertical bar, with room for the badge above the time; a row's
         // spans the bar.
         height: clockColumn.implicitHeight + 16 + (root.vertical && badge.visible ? badge.height + 2 : 0)
 
         property date now: Shell.now()
+        Accessible.role: Accessible.Button
+        Accessible.name: qsTr("Notification center")
+        Accessible.description: root.style.orbit && Relay.available ? relayHint.text : ""
+        Accessible.onPressAction: { root.fromHere(); Shell.notificationCenterRequested() }
 
         // Just after each second begins, so the seconds (when shown) and the
         // minutes turn when they do.
@@ -1675,12 +1767,22 @@ Window {
         }
 
         Fill {
+            visible: root.orbit
+            anchors.fill: parent
+            anchors.topMargin: root.inset
+            anchors.bottomMargin: root.inset
+            radius: height / 2
+            color: Theme.taskbar
+            border.color: dropTarget.item && dropTarget.item.containsDrag ? Theme.accent : root.style.stroke
+            border.width: dropTarget.item && dropTarget.item.containsDrag ? 2 : 1
+        }
+        Fill {
             anchors {
                 fill: parent
                 topMargin: root.vertical ? 2 : 4 + root.inset
                 bottomMargin: root.vertical ? 2 : 4 + root.inset
-                leftMargin: root.vertical ? 4 : 0
-                rightMargin: root.vertical ? 4 : 0
+                leftMargin: root.vertical || root.orbit ? 4 : 0
+                rightMargin: root.vertical || root.orbit ? 4 : 0
             }
             // A floating style's buttons' corners: its highlight is one of them.
             radius: root.style.corner(4, root.floating ? root.style.ownButtonRadius : Theme.radius)
@@ -1696,7 +1798,7 @@ Window {
             visible: (Config.notificationCount && Notifications.history.count > 0) || Notifications.silenced
             // Beside the time; above it on a vertical bar, whose column has
             // no room beside.
-            x: root.vertical ? Math.round((parent.width - width) / 2) : parent.width - width + 2
+            x: root.vertical ? Math.round((parent.width - width) / 2) : parent.width - width + (root.orbit ? -12 : 2)
             y: root.vertical ? 6 : Math.round((parent.height - height) / 2)
             z: 1
             width: 18
@@ -1727,9 +1829,37 @@ Window {
             const marker = Config.clockFormat.match(/a+p*/i)
             return marker ? Qt.formatTime(now, marker[0]) : ""
         }
+        Text {
+            id: orbitDate
+            objectName: "orbitDate"
+            x: 22
+            anchors.verticalCenter: parent.verticalCenter
+            visible: root.orbit && (Config.clockDate || clock.activity !== "")
+            width: Math.min(implicitWidth, 130)
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+            text: !visible ? ""
+                : clock.activity === "relay" ? qsTr("Keep in Relay")
+                : clock.activity === "sharing" ? qsTr("Screen sharing")
+                : clock.activity === "transfer" ? (transferIndicator.progress >= 0
+                    ? qsTr("Transfer %1%").arg(transferIndicator.progress) : qsTr("File transfers"))
+                : clock.urgent ? clock.urgent.name
+                : Qt.locale().toString(clock.now, Dates.fullDayMonth.replace("dddd", "ddd").replace("MMMM", "MMM"))
+            color: clock.activity === "" ? Theme.textSecondary : Theme.accent
+            font.pixelSize: Theme.fontBody
+        }
+        Rectangle {
+            visible: clock.activity === "transfer" && transferIndicator.progress >= 0
+            x: orbitDate.x
+            y: orbitDate.y + orbitDate.height + 2
+            width: Math.round(orbitDate.width * Math.max(0, transferIndicator.progress) / 100)
+            height: 2
+            radius: 1
+            color: Theme.accent
+        }
         Column {
             id: clockColumn
-            x: root.vertical ? Math.round((parent.width - width) / 2) : 8
+            x: root.orbit ? 22 + clock.dateWidth : root.vertical ? Math.round((parent.width - width) / 2) : 8
             anchors.verticalCenter: parent.verticalCenter
             anchors.verticalCenterOffset: root.vertical && badge.visible ? (badge.height + 2) / 2 : 0
             spacing: 1
@@ -1750,7 +1880,8 @@ Window {
                     return root.vertical && clock.meridiem ? full.replace(clock.meridiem, "").trim() : full
                 }
                 color: Theme.text
-                font.pixelSize: Theme.fontCaption
+                font.pixelSize: root.orbit ? Theme.fontBody : Theme.fontCaption
+                font.weight: root.orbit ? Font.DemiBold : Font.Normal
                 font.features: { "tnum": 1 }
             }
             Text {
@@ -1763,7 +1894,7 @@ Window {
             Text {
                 objectName: "taskbarDate"
                 x: root.vertical ? Math.round((clockColumn.width - width) / 2) : clockColumn.width - width
-                visible: Config.clockDate
+                visible: Config.clockDate && !root.orbit
                 text: Qt.formatDate(clock.now, root.vertical ? Dates.numericDayMonth : Dates.numeric)
                 color: Theme.text
                 font.pixelSize: Theme.fontCaption
@@ -1776,6 +1907,12 @@ Window {
             onClicked: mouse => {
                 if (touch.touching && touch.moved) return
                 if (mouse.button === Qt.LeftButton && !touch.held()) {
+                    if (mouse.x < clockColumn.x && clock.activity) {
+                        if (clock.activity === "sharing") screenSharing.openMenu(clock)
+                        else if (clock.activity === "transfer") transferIndicator.openTransferMenu()
+                        else if (clock.urgent) root.activateButton(clock.urgent, false)
+                        return
+                    }
                     root.fromHere()
                     Shell.notificationCenterRequested()
                     return
@@ -1786,6 +1923,60 @@ Window {
                 ], clock, mouse.x, mouse.y)
             }
         }
+        Loader {
+            id: dropTarget
+            anchors.fill: parent
+            active: root.style.orbit
+            sourceComponent: OrbitDrop {}
+        }
+    }
+
+    Loader {
+        id: satellite
+        active: root.style.orbit
+        x: root.orbit ? clock.x + clock.width + 6 : clock.x - 46
+        anchors.verticalCenter: parent.verticalCenter
+        sourceComponent: OrbitSatellite {
+            onResume: {
+                if (!Styles.startMenu.orbit) {
+                    menuRequested()
+                } else if (!Shell.startMenuOpen) {
+                    root.fromHere()
+                    Shell.toggleStartMenu()
+                }
+            }
+            onMenuRequested: {
+                const generation = Relay.generation
+                root.openAbove([
+                    { header: qsTr("Relay") },
+                    { text: qsTr("Drag to another app"), enabled: false },
+                    { text: qsTr("Remove from Relay"), icon: "edit-clear", action: () => Relay.remove(generation) }
+                ], satellite, true)
+            }
+        }
+    }
+
+    Timer {
+        id: relayHint
+        interval: 600
+        readonly property bool onItem: !!satellite.item && satellite.item.visible && satellite.item.pointing
+        readonly property string text: onItem ? satellite.item.Accessible.description
+            : qsTr("Drop text or files here to keep them in Relay for five minutes.")
+        readonly property Item anchor: !root.visible || !root.style.orbit || Menus.isOpen ? null
+            : onItem ? satellite : Relay.available && clockMouse.pointing && !clockMouse.pressed && !clock.activity ? clock : null
+        function hide() {
+            if (Menus.tooltip && Menus.tooltip.owner === relayHint) Menus.tooltip = null
+        }
+        onAnchorChanged: {
+            stop()
+            hide()
+            if (anchor) restart()
+        }
+        onTriggered: {
+            if (anchor) Menus.tooltip = { owner: relayHint, text: text,
+                center: root.centerOnScreen(anchor), screen: root.screenName }
+        }
+        Component.onDestruction: hide()
     }
 
     // The show-desktop strip is available at the far right of every taskbar.

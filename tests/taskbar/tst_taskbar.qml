@@ -45,6 +45,9 @@ Item {
             Notifications.history.count = 0
             Shell.superHintsHidden()
             Styles.taskbar.floating = false
+            Styles.taskbar.orbit = false
+            Styles.taskbar.buttonHeight = 40
+            Relay.clear()
             Styles.taskbar.fit = false
             Styles.taskbar.edge = 0
             Styles.taskbar.margin = 0
@@ -226,6 +229,104 @@ Item {
             // Super let go: the count is back.
             button.shortcutNumber = ""
             verify(count.visible)
+        }
+
+        function test_orbit_after_starting_on_a_side_data() {
+            return [{ tag: "left" }, { tag: "right" }]
+        }
+        function test_orbit_after_starting_on_a_side(data) {
+            const style = Styles.taskbar
+            style.position = data.tag
+            Config.clockDate = true
+            addApps(5)
+            addTray(3)
+            showTray(2)
+            const b = createTemporaryObject(barComponent, null, { width: 56, height: 900, primary: true })
+            verify(b)
+            tryVerify(() => b.visible)
+            const clock = child(b, "taskbarClock")
+            const icons = child(b, "systemIcons")
+            const tray = child(b, "taskbarTray")
+            const caffeine = child(b, "caffeine")
+            for (let round = 0; round < 2; ++round) {
+                tryCompare(clock, "width", 56)
+                tryCompare(b.contentItem, "height", 900)
+                style.orbit = style.floating = style.fit = true
+                style.edge = 2
+                style.margin = 12
+                style.buttonHeight = 32
+                style.height = 64
+                style.position = "top"
+                b.width = 1440
+                b.height = 64
+                tryVerify(() => b.orbit && b.contentItem.width === 1440)
+                tryCompare(b.contentItem, "height", 64)
+                tryVerify(() => Math.abs(clock.x + clock.width / 2 - b.width / 2) <= 1)
+                verify(clock.width > 100)
+                verify(icons.width > 32)
+                compare(caffeine.width, 32)
+                verify(tray.x > clock.x + clock.width)
+                verify(icons.x + icons.width <= b.width - 22)
+                separated(b)
+                style.orbit = style.floating = style.fit = false
+                style.margin = style.edge = 0
+                style.height = 48
+                style.buttonHeight = 40
+                style.position = data.tag
+                b.width = 56
+                b.height = 900
+                tryCompare(b.contentItem, "width", 56)
+                tryCompare(icons, "width", 56)
+                verify(icons.y + icons.height <= clock.y)
+            }
+        }
+
+        function test_orbit_islands() {
+            const style = Styles.taskbar
+            style.position = "top"
+            style.orbit = true
+            style.height = 64
+            style.floating = true
+            style.fit = true
+            style.edge = 2
+            style.margin = 12
+            style.buttonHeight = 32
+            Config.clockDate = true
+            addApps(8)
+            addTray(20)
+            showTray(20)
+            const b = bar(960)
+            verify(b.orbit)
+            const clock = child(b, "taskbarClock")
+            const app = child(b, "orbitActiveApp")
+            const strip = child(b, "taskbarApps")
+            const tray = child(b, "taskbarTray")
+            verify(!strip.visible)
+            verify(child(b, "orbitDate").visible)
+            verify(Math.abs(clock.x + clock.width / 2 - b.width / 2) <= 1)
+            Tasks.setProperty(2, "windowActive", true)
+            tryCompare(app, "text", "App 2")
+            Tasks.setProperty(2, "windowActive", false)
+            Tasks.setProperty(6, "windowActive", true)
+            tryCompare(app, "text", "App 6")
+            verify(Relay.holdText("private text"))
+            const satellite = child(b, "orbitSatellite")
+            tryVerify(() => satellite.visible)
+            verify(satellite.mapToItem(b.contentItem, satellite.width, 0).x < tray.x)
+            mouseClick(satellite)
+            tryCompare(Shell, "startMenuOpen", true)
+            mouseClick(satellite, 20, 20, Qt.RightButton)
+            tryVerify(() => Menus.entries.length > 0)
+            Menus.entries[Menus.entries.length - 1].action()
+            tryVerify(() => !satellite.visible)
+            Shell.superHeld()
+            tryVerify(() => !b.orbit && strip.visible)
+            Shell.superReleased()
+            tryVerify(() => b.orbit && !strip.visible)
+            b.width = 600
+            tryVerify(() => !b.orbit && strip.visible)
+            b.width = 1280
+            tryVerify(() => b.orbit && !strip.visible)
         }
 
         // A vertical bar gives AM/PM a line of its own, still on a 12-hour

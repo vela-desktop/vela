@@ -4709,6 +4709,10 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Ausrichtung der Taskleiste</translation>
     </message>
     <message>
+        <source>Orbit places Start on the left and the clock in the center.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>%1 keeps the apps at the left: the alignment applies with another style</source>
         <translation>%1 hält die Apps links: Die Ausrichtung gilt mit einem anderen Stil</translation>
     </message>
@@ -4878,6 +4882,10 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Taskbar position</source>
         <translation>Position der Taskleiste</translation>
+    </message>
+    <message>
+        <source>Orbit uses the top edge. Your choice is kept for other layouts.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Bottom</source>

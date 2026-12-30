@@ -72,6 +72,22 @@ Item {
             compare(Prefs.taskbarAlignment, "center")
         }
 
+        function test_orbit_keeps_the_saved_position_and_alignment() {
+            Prefs.taskbarPosition = "right"
+            Prefs.taskbarAlignment = "center"
+            layout({ "taskbar-variant": "orbit" })
+            verify(!choice().enabled)
+            compare(choice().currentIndex, 1)
+            compare(choice().model[1], "Left")
+            verify(card.description.includes("Orbit"))
+            layout({})
+            verify(choice().enabled)
+            compare(choice().model[1], "Top")
+            compare(choice().currentIndex, 0)
+            compare(Prefs.taskbarPosition, "right")
+            compare(Prefs.taskbarAlignment, "center")
+        }
+
         function test_a_theme_pill_disables_it_and_shows_the_center() {
             Prefs.taskbarAlignment = "left"
             layout({ "taskbar-radius": 8, "taskbar-fit": 1 })

@@ -60,16 +60,18 @@ Page {
         Card {
             icon: "view-split-left-right"
             title: qsTr("Taskbar position")
+            description: alignmentCard.orbit ? qsTr("Orbit uses the top edge. Your choice is kept for other layouts.") : ""
             trailing: Choice {
                 objectName: "taskbarPosition"
+                usable: !alignmentCard.orbit
                 readonly property var values: ["bottom", "top", "left", "right"]
                 model: [qsTr("Bottom"), qsTr("Top"), qsTr("Left"), qsTr("Right")]
-                currentIndex: Math.max(0, values.indexOf(Prefs.taskbarPosition))
+                currentIndex: alignmentCard.orbit ? 1 : Math.max(0, values.indexOf(Prefs.taskbarPosition))
                 onChosen: index => Prefs.taskbarPosition = values[index]
             }
         }
         // Disabled, with the reason, while a pill places the apps itself.
-        TaskbarAlignmentCard {}
+        TaskbarAlignmentCard { id: alignmentCard }
         Card {
             title: qsTr("Show windows from")
             trailing: Choice {

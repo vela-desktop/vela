@@ -9,6 +9,7 @@
 #include <QtGui/qguiapplication_platform.h>
 #include <QtGui/qscreen_platform.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 #include <limits>
@@ -28,6 +29,7 @@ struct WindowCapture::Window {
     QString title;
     QString appId;
     bool appIdChanged = false;
+    bool changed = false;
 };
 
 // UI-side bookkeeping; shared C capture owns the Wayland session and SHM buffer.
@@ -36,6 +38,7 @@ struct WindowCapture::Job {
     QString identifier;
     vela_capture_job* capture = nullptr;
     bool full = false; // the whole image, not the thumbnail
+    bool closed = false;
 };
 
 namespace {
@@ -161,6 +164,7 @@ struct CaptureCallbacks {
         auto* window = new Window;
         window->handle = handle;
         self->m_windows.insert(handle, window);
+        self->m_order.append(window);
         ext_foreign_toplevel_handle_v1_add_listener(handle, &handleListener, self);
     }
     static void finished(void*, ext_foreign_toplevel_list_v1*) { }
@@ -171,24 +175,36 @@ struct CaptureCallbacks {
         auto* self = static_cast<WindowCapture*>(data);
         if (Window* window = self->m_windows.take(handle)) {
             const QString identifier = window->identifier;
+            self->m_order.removeOne(window);
             self->m_thumbnails.remove(window->identifier);
+            for (Job* job : std::as_const(self->m_jobs)) {
+                if (!job->full && job->identifier == identifier) job->closed = true;
+            }
             delete window;
             emit self->windowClosed(identifier);
+            emit self->windowListChanged();
         }
         ext_foreign_toplevel_handle_v1_destroy(handle);
     }
     static void done(void* data, ext_foreign_toplevel_handle_v1* handle)
     {
         auto* self = static_cast<WindowCapture*>(data);
-        if (Window* w = self->m_windows.value(handle); w && w->appIdChanged && !w->identifier.isEmpty()) {
-            w->appIdChanged = false;
-            emit self->windowAppIdChanged(w->identifier);
+        if (Window* w = self->m_windows.value(handle); w && !w->identifier.isEmpty()) {
+            if (w->appIdChanged) {
+                w->appIdChanged = false;
+                emit self->windowAppIdChanged(w->identifier);
+            }
+            if (w->changed) {
+                w->changed = false;
+                emit self->windowListChanged();
+            }
         }
     }
     static void title(void* data, ext_foreign_toplevel_handle_v1* handle, const char* value)
     {
         if (Window* w = static_cast<WindowCapture*>(data)->m_windows.value(handle)) {
             w->title = QString::fromUtf8(value);
+            w->changed = true;
         }
     }
     static void appId(void* data, ext_foreign_toplevel_handle_v1* handle, const char* value)
@@ -196,12 +212,14 @@ struct CaptureCallbacks {
         if (Window* w = static_cast<WindowCapture*>(data)->m_windows.value(handle)) {
             w->appId = QString::fromUtf8(value);
             w->appIdChanged = true;
+            w->changed = true;
         }
     }
     static void identifier(void* data, ext_foreign_toplevel_handle_v1* handle, const char* value)
     {
         if (Window* w = static_cast<WindowCapture*>(data)->m_windows.value(handle)) {
             w->identifier = QString::fromUtf8(value);
+            w->changed = true;
         }
     }
     static constexpr ext_foreign_toplevel_handle_v1_listener handleListener {
@@ -287,10 +305,33 @@ void WindowCapture::capture(const QStringList& identifiers)
     }
 }
 
+void WindowCapture::capturePage(const QStringList& identifiers)
+{
+    const auto page = identifiers.mid(0, 6);
+    m_pendingPage.removeIf([&](const QString& id) { return !page.contains(id); });
+    for (const QString& id : page) {
+        if (id.isEmpty() || m_page.contains(id) || m_pendingPage.contains(id)) continue;
+        const bool active =
+            std::ranges::any_of(m_jobs, [&](const Job* job) { return !job->full && job->identifier == id; });
+        if (!active) m_pendingPage.append(id);
+    }
+    m_page = page;
+    pumpPage();
+}
+
+void WindowCapture::pumpPage()
+{
+    // The compositor has four shared readback slots. Leave room for other
+    // consumers and advance on completion, including a failed capture.
+    while (m_jobs.size() < 2 && !m_pendingPage.isEmpty()) {
+        capture({ m_pendingPage.takeFirst() });
+    }
+}
+
 QVariantList WindowCapture::windowList() const
 {
     QVariantList out;
-    for (const Window* window : m_windows) {
+    for (const Window* window : m_order) {
         if (!window->identifier.isEmpty()) {
             out.append(QVariantMap { { QStringLiteral("id"), window->identifier },
                 { QStringLiteral("title"), window->title }, { QStringLiteral("appId"), window->appId } });
@@ -382,7 +423,7 @@ void WindowCapture::finishJob(Job* job, bool ok)
     const vela_capture_frame* frame = vela_capture_pixels(job->capture);
     // Capture buffers are in raw orientation. Normalize once before Qt reads
     // thumbnails or the Snipping Tool's full-size images.
-    if (ok) {
+    if (ok && !job->closed) {
         QImage full = uprightImage(frame);
         if (!full.isNull()) {
             if (job->full) {
@@ -402,6 +443,9 @@ void WindowCapture::finishJob(Job* job, bool ok)
     const bool wasFull = job->full;
     m_jobs.removeOne(job);
     delete job;
+    if (!m_pendingPage.isEmpty()) {
+        QMetaObject::invokeMethod(this, &WindowCapture::pumpPage, Qt::QueuedConnection);
+    }
     if (wasFull) emit screenCaptured(identifier, ok);
     else if (ok) emit thumbnailReady(identifier);
 }

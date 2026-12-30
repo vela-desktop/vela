@@ -57,6 +57,8 @@ public:
         QString exec; // with the field codes
     };
 
+    enum class OrbitGroup : quint8 { None, Media, Work, System };
+
     struct Entry {
         QString id; // such as org.kde.dolphin.desktop
         QString path; // the .desktop file
@@ -76,6 +78,7 @@ public:
         bool terminal = false; // runs inside a terminal
         bool noDisplay = false; // NoDisplay: opens files, in no menu
         bool terminalEmulator = false; // offers a terminal
+        OrbitGroup orbitGroup = OrbitGroup::None;
         AppSearch::Fields search; // prepared for Start's search
         QString origin; // "Flatpak", "Snap", "AppImage", "Web app"; empty for a system package
         QString letter; // letterOf(name)
@@ -127,6 +130,8 @@ public:
     Q_INVOKABLE bool launchId(const QString& id);
     // A single app's data by id (for the icons pinned to the taskbar).
     Q_INVOKABLE QVariantMap entry(const QString& id) const;
+    // At most one ring of visible launchers in catalogue order.
+    Q_INVOKABLE QVariantList orbitApps(const QString& group) const;
     // The app's actions for the jump list: [{id, name, icon}].
     Q_INVOKABLE QVariantList actions(const QString& id) const;
     Q_INVOKABLE bool launchAction(const QString& id, const QString& actionId);

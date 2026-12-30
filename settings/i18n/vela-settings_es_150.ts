@@ -4709,6 +4709,10 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>Alineación de la barra de tareas</translation>
     </message>
     <message>
+        <source>Orbit places Start on the left and the clock in the center.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>%1 keeps the apps at the left: the alignment applies with another style</source>
         <translation>%1 mantiene las aplicaciones a la izquierda: la alineación se aplica con otro estilo</translation>
     </message>
@@ -4878,6 +4882,10 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>Taskbar position</source>
         <translation>Posición de la barra de tareas</translation>
+    </message>
+    <message>
+        <source>Orbit uses the top edge. Your choice is kept for other layouts.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Bottom</source>

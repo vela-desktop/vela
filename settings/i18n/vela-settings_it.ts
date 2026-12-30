@@ -4709,6 +4709,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Allineamento della barra delle applicazioni</translation>
     </message>
     <message>
+        <source>Orbit places Start on the left and the clock in the center.</source>
+        <translation>Orbit posiziona Start a sinistra e l’orologio al centro.</translation>
+    </message>
+    <message>
         <source>%1 keeps the apps at the left: the alignment applies with another style</source>
         <translation>%1 tiene le app a sinistra: l&apos;allineamento vale con un altro stile</translation>
     </message>
@@ -4878,6 +4882,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Taskbar position</source>
         <translation>Posizione della barra delle applicazioni</translation>
+    </message>
+    <message>
+        <source>Orbit uses the top edge. Your choice is kept for other layouts.</source>
+        <translation>Orbit usa il bordo superiore. La tua scelta resta valida per gli altri layout.</translation>
     </message>
     <message>
         <source>Bottom</source>

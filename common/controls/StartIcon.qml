@@ -11,6 +11,7 @@ import QtQuick.Shapes
 Item {
     id: root
     property string source
+    property bool monochrome: false
     // Goes up when the picture changed under the same name: loaded again.
     property int revision: 0
     width: 22
@@ -44,8 +45,8 @@ Item {
             fillGradient: LinearGradient {
                 x1: 12; y1: 1
                 x2: 21; y2: 16
-                GradientStop { position: 0; color: Theme.accentFill }
-                GradientStop { position: 1; color: Theme.accent }
+                GradientStop { position: 0; color: root.monochrome ? Theme.text : Theme.accentFill }
+                GradientStop { position: 1; color: root.monochrome ? Theme.text : Theme.accent }
             }
             startX: 12; startY: 1
             PathLine { x: 21; y: 16 }
@@ -57,7 +58,7 @@ Item {
         ShapePath {
             strokeWidth: 0
             strokeColor: "transparent"
-            fillColor: Theme.accentFill
+            fillColor: root.monochrome ? Theme.text : Theme.accentFill
             startX: 10; startY: 5
             PathLine { x: 10; y: 16 }
             PathLine { x: 3; y: 16 }
@@ -68,7 +69,7 @@ Item {
         ShapePath {
             strokeWidth: 0
             strokeColor: "transparent"
-            fillColor: Theme.accent
+            fillColor: root.monochrome ? Theme.text : Theme.accent
             startX: 1; startY: 18
             PathLine { x: 21; y: 18 }
             PathLine { x: 17.5; y: 21.5 }
