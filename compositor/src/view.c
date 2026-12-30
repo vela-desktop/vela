@@ -46,6 +46,10 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
+#include <wlr/types/wlr_xdg_dialog_v1.h>
+#include <wlr/types/wlr_xdg_foreign_registry.h>
+#include <wlr/types/wlr_xdg_foreign_v1.h>
+#include <wlr/types/wlr_xdg_foreign_v2.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/edges.h>
 #include <wlr/util/log.h>
@@ -1836,6 +1840,23 @@ static void forget(struct vela_view *view)
     vela_focus_forget_view(server, view, was_focused);
 }
 
+static struct wlr_box dialog_anchor(struct vela_view *parent, struct wlr_box area)
+{
+    if (!parent || parent->minimized) {
+        return area;
+    }
+    // The parent can move to its new origin before the client commits
+    // the requested size. Once acknowledged, use the actual frame again.
+    struct wlr_box frame = parent->size_pending ? output_frame(parent) : vela_view_frame_box(parent);
+    if (parent->animating) {
+        // The child's placement outlives the parent's opening animation.
+        const struct wlr_box geometry = vela_view_geometry(parent);
+        frame.x = (int)lround(parent->target_x) + geometry.x;
+        frame.y = (int)lround(parent->target_y) + geometry.y;
+    }
+    return frame;
+}
+
 void vela_view_mapped(struct vela_view *view, uint64_t background_workspace)
 {
     struct vela_server *server = view->server;
@@ -1845,7 +1866,18 @@ void vela_view_mapped(struct vela_view *view, uint64_t background_workspace)
     if (view->xdg) {
         vela_view_update_decoration(view); // the bar is part of the frame to place
     }
-    // Initial configure and map must agree on the selected output.
+    // A cross-client parent can only be set by importing an export.
+    // Resolve this once at map. A late association affects stacking but
+    // must not move a window the user may already have positioned.
+    struct vela_view *imported = mapped_xdg_parent(view);
+    if (imported && wl_resource_get_client(imported->xdg->resource) == wl_resource_get_client(view->xdg->resource)) {
+        imported = NULL;
+    }
+    // A fixed window must keep the output used for its configure. A
+    // dialog restored before map follows its parent if it has moved.
+    if (imported && !view->fullscreen && !view->maximized) {
+        view->initial_output_name[0] = '\0';
+    }
     struct vela_output *output = initial_output(view);
     view->initial_output_name[0] = '\0';
     struct wlr_box geometry = vela_view_geometry(view);
@@ -1857,16 +1889,17 @@ void vela_view_mapped(struct vela_view *view, uint64_t background_workspace)
             vela_view_configure_size(view, place.width, place.height);
         }
     } else if (output) {
-        // New windows in the center of the usable area, like Windows; never
-        // larger than it (some apps remember the size they had on another
-        // output or in another session).
-        const struct wlr_box area = output->usable;
+        // Even a dialog centered on its parent must fit the usable area.
         struct wlr_box frame = vela_output_fit(output, (struct wlr_box) { 0, 0, geometry.width, geometry.height });
         if (frame.width < geometry.width || frame.height < geometry.height) {
             vela_view_configure_size(view, frame.width, frame.height);
         }
-        view->target_x = area.x + (area.width - frame.width) / 2 - geometry.x;
-        view->target_y = area.y + (area.height - frame.height) / 2 - geometry.y;
+        const struct wlr_box anchor = dialog_anchor(imported, output->usable);
+        frame.x = anchor.x + (anchor.width - frame.width) / 2;
+        frame.y = anchor.y + (anchor.height - frame.height) / 2;
+        frame = vela_output_fit(output, frame);
+        view->target_x = frame.x - geometry.x;
+        view->target_y = frame.y - geometry.y;
     }
     // Focus/restack must test the real output, not the default (0, 0)
     // position before the opening animation starts.
@@ -1914,6 +1947,10 @@ void vela_view_mapped(struct vela_view *view, uint64_t background_workspace)
     view->taskbar_output = vela_view_output(view);
     if (vela_view_stays_below(view)) {
         vela_view_keep_below(view); // no keyboard either: it is a backdrop
+    } else if (imported && !vela_view_on_current_workspace(view)) {
+        // An imported parent can live on a different desktop. Ask for
+        // attention there and leave the user's current desktop in place.
+        vela_view_set_attention(view, true);
     } else if (!background_workspace) {
         vela_focus_new_view(server, view);
     }
@@ -2037,6 +2074,9 @@ static void handle_unmap(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, unmap);
     vela_view_unmapped(view);
+    // An xdg_toplevel can remap on another desktop. Its old activation
+    // must not suppress attention or appear on the new taskbar handle.
+    view->activated = false;
 }
 
 // A client can add its shadows back when it leaves a tile. Keep the
@@ -2349,6 +2389,14 @@ void vela_views_init(struct vela_server *server)
     server->xdg_shell = VELA_MUST(wlr_xdg_shell_create(display, 5));
     vela_listen(&server->xdg_shell->events.new_toplevel, &server->new_toplevel, handle_new_toplevel);
     vela_window_icons_init(server);
+
+    // GTK and Qt can export different versions. A single registry lets a
+    // v2 portal import either handle. wlroots owns the parent relationship
+    // and retires it when the export, import or child disappears.
+    struct wlr_xdg_foreign_registry *registry = VELA_MUST(wlr_xdg_foreign_registry_create(display));
+    VELA_MUST(wlr_xdg_foreign_v1_create(display, registry));
+    VELA_MUST(wlr_xdg_foreign_v2_create(display, registry));
+    VELA_MUST(wlr_xdg_wm_dialog_v1_create(display, 1));
 
     // The window list for the taskbar, with activate/minimize/close.
     server->foreign_toplevels = VELA_MUST(wlr_foreign_toplevel_manager_v1_create(display));
