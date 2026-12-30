@@ -498,7 +498,10 @@ static bool add_opaque_interior(struct vela_pass *pass, const struct vela_textur
     if (!(draw->push.flags & 2u) || !opaque_quad(draw) || !precise_box(draw->push.shape_rect)
         || !(in->shape_radius < 1048576.0f))
         return false;
-    int inset = (int)ceilf(in->shape_radius) + 1;
+    // At a corner of the inset box each axis is at most 2r/3 from
+    // the arc's center. Even the diagonal fits inside r. Keep one
+    // more pixel for antialiasing and floating point rounding.
+    int inset = (int)ceilf(in->shape_radius / 3.0f) + 1;
     struct wlr_box inner = in->shape_rect;
     if (inner.width <= 2 * inset || inner.height <= 2 * inset) return false;
     inner.x += inset;
@@ -668,6 +671,27 @@ static void barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkIm
 #define DRAW_STAGES (VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
 #define DRAW_ACCESS (VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT)
 
+// Only blur_mix samples the final upsample. Its input has a margin on
+// each side for the earlier filter steps. At half resolution keep one
+// extra texel for bilinear sampling. Where the source touches the output
+// edge the margin may be incomplete, so keep that side in full.
+static VkRect2D final_blur_clip(const struct vela_target *target, const struct blur_op *op, VkExtent2D extent)
+{
+    const VkRect2D full = { { 0, 0 }, extent };
+    if (!target->pixels) return full;
+    const struct wlr_box *src = &op->source;
+    uint32_t inset = (uint32_t)vela_max(0, vela_blur_reach(op->strength) / 2 - 1);
+    uint32_t left = src->x > 0 ? inset : 0;
+    uint32_t top = src->y > 0 ? inset : 0;
+    uint32_t right = src->x + src->width < (int)target->width ? inset : 0;
+    uint32_t bottom = src->y + src->height < (int)target->height ? inset : 0;
+    if (left + right >= extent.width || top + bottom >= extent.height) return full;
+    return (VkRect2D) {
+        .offset = { (int32_t)left, (int32_t)top },
+        .extent = { extent.width - left - right, extent.height - top - bottom },
+    };
+}
+
 // One blur pass: from `source` (zone `src` in a texture of src_width x
 // src_height) to level `level`, used for used_width x used_height. When
 // `pad_edge` is true (final up step to level 0), replicate one extra texel on
@@ -675,7 +699,7 @@ static void barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkIm
 // DONT_CARE texels on even output edges.
 static bool blur_step(struct vela_pass *pass, VkCommandBuffer cmd, enum vela_pipeline_kind kind, VkImageView source,
     const struct wlr_box *src, uint32_t src_width, uint32_t src_height, int level, uint32_t used_width,
-    uint32_t used_height, float strength, bool pad_edge)
+    uint32_t used_height, const struct blur_op *op)
 {
     struct vela_renderer *renderer = pass->renderer;
     VkPipeline pipeline = vela_renderer_pipeline(renderer, VELA_BLUR_FORMAT, kind, false);
@@ -684,6 +708,7 @@ static bool blur_step(struct vela_pass *pass, VkCommandBuffer cmd, enum vela_pip
         return false;
     }
     const struct vela_blur_image *dst = &renderer->blur[level];
+    const bool pad_edge = kind == VELA_PIPELINE_BLUR_UP && level == 0;
     const uint32_t render_w = pad_edge && used_width < dst->width ? used_width + 1 : used_width;
     const uint32_t render_h = pad_edge && used_height < dst->height ? used_height + 1 : used_height;
     VkPipelineLayout layout = renderer->layout;
@@ -706,7 +731,8 @@ static bool blur_step(struct vela_pass *pass, VkCommandBuffer cmd, enum vela_pip
     vkCmdBeginRendering(cmd, &rendering);
     const VkViewport viewport = { 0.0f, 0.0f, (float)dst->width, (float)dst->height, 0.0f, 1.0f };
     vkCmdSetViewport(cmd, 0, 1, &viewport);
-    const VkRect2D scissor = { { 0, 0 }, { render_w, render_h } };
+    VkRect2D scissor = rendering.renderArea;
+    if (pad_edge) scissor = final_blur_clip(pass->target, op, scissor.extent);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     const VkDescriptorImageInfo image = {
@@ -733,8 +759,8 @@ static bool blur_step(struct vela_pass *pass, VkCommandBuffer cmd, enum vela_pip
     p.uv_x[0] = ((float)src->width / (float)src_width) * ((float)render_w / (float)used_width);
     p.uv_y[1] = ((float)src->height / (float)src_height) * ((float)render_h / (float)used_height);
     // Half a source texel, for the reach; and where it can read.
-    p.shape[0] = 0.5f / (float)src_width * strength;
-    p.shape[1] = 0.5f / (float)src_height * strength;
+    p.shape[0] = 0.5f / (float)src_width * op->strength;
+    p.shape[1] = 0.5f / (float)src_height * op->strength;
     p.shape_rect[0] = ((float)src->x + 0.5f) / (float)src_width;
     p.shape_rect[1] = ((float)src->y + 0.5f) / (float)src_height;
     p.shape_rect[2] = ((float)(src->x + src->width) - 0.5f) / (float)src_width;
@@ -768,13 +794,13 @@ static bool run_blur(struct vela_pass *pass, VkCommandBuffer cmd, const struct b
     }
     // Down: from the output to level 0, then each level from the previous one.
     if (!blur_step(pass, cmd, VELA_PIPELINE_BLUR_DOWN, target->view, &op->source, target->width, target->height, 0,
-            used_width[0], used_height[0], op->strength, false))
+            used_width[0], used_height[0], op))
         return false;
     for (int level = 1; level < VELA_BLUR_LEVELS; ++level) {
         const struct vela_blur_image *from = &pass->renderer->blur[level - 1];
         const struct wlr_box zone = { 0, 0, (int)used_width[level - 1], (int)used_height[level - 1] };
         if (!blur_step(pass, cmd, VELA_PIPELINE_BLUR_DOWN, from->view, &zone, from->width, from->height, level,
-                used_width[level], used_height[level], op->strength, false))
+                used_width[level], used_height[level], op))
             return false;
     }
     // Up: back to level 0.
@@ -782,7 +808,7 @@ static bool run_blur(struct vela_pass *pass, VkCommandBuffer cmd, const struct b
         const struct vela_blur_image *from = &pass->renderer->blur[level + 1];
         const struct wlr_box zone = { 0, 0, (int)used_width[level + 1], (int)used_height[level + 1] };
         if (!blur_step(pass, cmd, VELA_PIPELINE_BLUR_UP, from->view, &zone, from->width, from->height, level,
-                used_width[level], used_height[level], op->strength, level == 0))
+                used_width[level], used_height[level], op))
             return false;
     }
 

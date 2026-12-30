@@ -44,7 +44,7 @@ void _wlr_log(enum wlr_log_importance importance, const char *format, ...) {}
 static uint64_t completed_point; // what the "GPU" has finished
 static uintptr_t next_handle = 0x1000;
 static int open_handles; // created minus destroyed images, views and memory
-static bool fail_create_image;
+static bool fail_create_image, fail_import;
 static bool fail_allocation, fail_binding;
 static uint32_t image_memory_types = 1;
 static VkResult map_result = VK_SUCCESS, wait_result = VK_SUCCESS;
@@ -60,6 +60,7 @@ static VkResult calibrated_timestamps_result = VK_SUCCESS;
 bool vela_vulkan_import_dmabuf(struct vela_vulkan *vk, const struct wlr_dmabuf_attributes *dmabuf,
     VkFormat format, VkImageUsageFlags usage, VkImage *image, VkDeviceMemory *memory)
 {
+    if (fail_import) return false;
     *image = HANDLE(VkImage);
     *memory = HANDLE(VkDeviceMemory);
     open_handles += 2;
@@ -968,12 +969,39 @@ static void mapped_readback(struct vela_renderer *renderer, struct mapped_buffer
     wl_event_loop_destroy(loop);
 }
 
+// A failed hardware import must not register an addon or switch a live
+// renderer to the CPU path. The next valid DMA-BUF still imports normally.
+static void hardware_targets(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    struct mapped_buffer shm = { .format = DRM_FORMAT_XRGB8888, .stride = 36 };
+    wlr_buffer_init(&shm.base, &mapped_impl, 7, 5);
+    int baseline = open_handles;
+    assert(get_texture_formats(&f.renderer->base, WLR_BUFFER_CAP_DMABUF) == &f.vk.texture_formats);
+    assert(!vela_renderer_validate_target(f.renderer, &shm.base));
+    wlr_drm_format_set_finish(&f.vk.render_formats);
+    assert(!vela_renderer_validate_target(f.renderer, f.output));
+    assert(wlr_drm_format_set_add(&f.vk.render_formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR));
+    fail_import = true;
+    assert(!vela_renderer_validate_target(f.renderer, f.output));
+    fail_import = false;
+    assert(open_handles == baseline && wl_list_empty(&f.renderer->targets));
+    assert(vela_renderer_validate_target(f.renderer, f.output));
+    const struct vela_target *target = vela_renderer_find_target(f.renderer, f.output);
+    assert(target && !target->pixels && target->dmabuf_fd >= 0);
+    wlr_buffer_drop(&shm.base);
+    fixture_finish(&f);
+}
+
 static void mapped_targets(void)
 {
     completed_point = 0;
     struct fixture f;
     fixture_init(&f);
     f.vk.lavapipe = true;
+    assert(!get_texture_formats(&f.renderer->base, WLR_BUFFER_CAP_DMABUF));
+    assert(get_texture_formats(&f.renderer->base, WLR_BUFFER_CAP_DATA_PTR) == &f.renderer->shm_formats);
     f.vk.linear_max = (struct vela_extent) { 7, 5 };
     f.vk.linear_usage =
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -1074,6 +1102,56 @@ static void mapped_targets(void)
     fixture_finish(&f);
 }
 
+// At an output pixel center the blur shader reads two adjacent texels
+// per axis, clamped to the image. Both must be in the final upsample.
+static void blur_texels(int first, int end, int origin, int size, int offset, int count)
+{
+    assert(offset >= 0 && count > 0 && offset + count <= size);
+    for (int p = first; p < end; ++p) {
+        double texel = (p + 0.5 - origin) / 2.0 - 0.5;
+        int left = (int)floor(texel);
+        assert(vela_max(0, left) >= offset && vela_min(size - 1, left + 1) < offset + count);
+    }
+}
+
+static void blur_clips(void)
+{
+    const struct wlr_box output = { 0, 0, 537, 504 };
+    struct vela_target target = { .width = 537, .height = 504 };
+    const struct wlr_box panels[] = {
+        { 0, 0, 1, 2 },
+        { 0, 455, 537, 49 },
+        { 14, 158, 480, 200 },
+        { 201, 202, 97, 88 },
+        { 505, 5, 32, 499 },
+    };
+    for (unsigned i = 0; i < sizeof(panels) / sizeof(*panels); ++i) {
+        const struct wlr_box p = panels[i];
+        // Exercise both odd and even filter margins, including fractional strengths.
+        for (int step = 5; step <= 80; ++step) {
+            struct blur_op op = { .strength = (float)step / 20.0f };
+            int pad = vela_blur_reach(op.strength);
+            struct wlr_box zone = { p.x - pad, p.y - pad, p.width + 2 * pad, p.height + 2 * pad };
+            assert(wlr_box_intersection(&op.source, &zone, &output));
+            for (int extra = 0; extra <= 1; ++extra) {
+                int w = (op.source.width + 1) / 2 + extra;
+                int h = (op.source.height + 1) / 2 + extra;
+                VkExtent2D extent = { (uint32_t)w, (uint32_t)h };
+                target.pixels = NULL;
+                VkRect2D full = final_blur_clip(&target, &op, extent);
+                assert(!full.offset.x && !full.offset.y && full.extent.width == extent.width
+                    && full.extent.height == extent.height);
+                target.pixels = linear_memory;
+                VkRect2D clip = final_blur_clip(&target, &op, extent);
+                blur_texels(p.x, p.x + p.width, op.source.x, w, clip.offset.x, (int)clip.extent.width);
+                blur_texels(p.y, p.y + p.height, op.source.y, h, clip.offset.y, (int)clip.extent.height);
+                if (op.source.x > 0) assert(clip.offset.x > 0);
+                if (op.source.y > 0) assert(clip.offset.y > 0);
+            }
+        }
+    }
+}
+
 static void covered_draws(void)
 {
     // Every visible pixel must be shaded exactly once for all combinations
@@ -1138,9 +1216,23 @@ static void covered_draws(void)
     }
     find_coverage(&pass);
     assert(wlr_box_empty(&pass.covered[0]) && wlr_box_empty(&pass.covered[1]));
-    assert(pass.covered[2].x == 16 && pass.covered[2].y == 11);
-    assert(pass.covered[2].width == 38 && pass.covered[2].height == 28);
+    assert(pass.covered[2].x == 13 && pass.covered[2].y == 8);
+    assert(pass.covered[2].width == 44 && pass.covered[2].height == 34);
     assert(wlr_box_empty(&pass.covered[7]));
+
+    // Check the nearest pixel center to a rounded corner against the
+    // antialiasing edge in shape.glsl. Larger radii clamp to half the height.
+    for (int step = 1; step <= 256; ++step) {
+        pass.draw_count = 3;
+        input.shape_radius = (float)step / 8.0f;
+        vela_pass_add_texture(&pass, &input);
+        assert(pass.draw_count == 8 && !pass.draws[7].blend);
+        struct wlr_box inner = scissor_box(&pass.draws[7].scissor);
+        double r = fmin(input.shape_radius, 0.5 * input.shape_rect.height);
+        double x = inner.x - input.shape_rect.x + 0.5;
+        double y = inner.y - input.shape_rect.y + 0.5;
+        if (x < r || y < r) assert(hypot(fmax(0, r - x), fmax(0, r - y)) <= r - 0.5);
+    }
 
     // No split on the hardware path or if opacity is uncertain.
     for (int i = 0; i < 5; ++i) {
@@ -1161,7 +1253,9 @@ static void covered_draws(void)
 
 int main(void)
 {
+    blur_clips();
     covered_draws();
+    hardware_targets();
     mapped_targets();
     steady_frames_allocate_nothing();
     clips_respect_target_and_quad();
