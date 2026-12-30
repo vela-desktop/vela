@@ -37,6 +37,13 @@ the dependency to this target. Use the full build when collecting coverage.
 
 ## Test suites
 
+Run `ctest --test-dir build -R '^(functional-foreign|functional-outputs|compositor\.SecurityPolicy\..*)$' --output-on-failure`
+to check cross-client Wayland dialogs. Independent `vela-pattern` clients
+export a parent through xdg-foreign v1 or v2 and import it through v2.
+The tests cover two outputs at 100%, 125% and 150%, placement during
+the opening animation, focus on remap, late imports and lost handles.
+Same-client dialogs retain their output-centered placement.
+
 | Suite | What it covers | GPU required |
 |---|---|---:|
 | **Lock screen** (`lock-keyboard`, `lock-services`, `lock-security`, `lock-wallpaper-blur`, `lock-drawing`) | XKB and Compose, local panel actions, async picture delivery, private UPower and sleep signals, simulated authentication outcomes, contrast and partial repaint equivalence. `settings-preferences` checks the preview and persistence. | No |
