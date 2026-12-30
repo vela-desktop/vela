@@ -39,6 +39,7 @@ struct vela_element {
     struct wlr_surface *surface; // app surfaces, otherwise NULL
     struct wlr_texture *texture; // NULL: solid color
     uint64_t content; // vela_texture_content: a new value is a new image of the texture
+    uint64_t buffer_serial; // frozen nodes only
     struct wlr_render_color color;
     struct wlr_fbox src;
     enum wl_output_transform transform;

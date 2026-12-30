@@ -162,3 +162,5 @@ void NotificationStack::release(int key)
     Q_EMIT leavingChanged();
     Q_EMIT countChanged();
 }
+
+#include "moc_notificationstack.cpp"

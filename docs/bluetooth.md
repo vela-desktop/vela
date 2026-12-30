@@ -763,7 +763,7 @@ Arch. [installation](installation.md) says it is all Bluetooth needs.
 
 ## 11. Tests
 
-**Fake BlueZ.** This is `tests/bluetooth/fakebluez.h`, grown out of
+**Fake BlueZ.** The tests share `tests/bluetooth/fakebluez.cpp` and its header, derived from
 `FakeServices` in `shell/tests/requested_switches.cpp`. It runs on a private
 system bus, in its own thread. It serves:
 

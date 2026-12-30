@@ -3,9 +3,15 @@
 
 #pragma once
 
-#include "permanentremoval.h"
+#include "fileidentity.h"
 
+#include <QPair>
+
+#include <functional>
+#include <optional>
 #include <sys/types.h>
+
+class QObject;
 
 class QThreadPool;
 

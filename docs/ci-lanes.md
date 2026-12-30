@@ -1,6 +1,6 @@
 # CI lanes: native and Qt
 
-> **Status:** Implemented. **Checked:** 10 December 2026, `8cae03c`.
+> **Status:** Implemented. Updated on 29 December 2026 for 0.3.0.
 >
 > **Remaining:** lowering the remaining Qt-lane Clazy and `qmllint`
 > [ceilings](#ceilings), and a Memcheck harness for the wrapper-launched
@@ -102,16 +102,40 @@ push of `889acefa` (run 45840870212):
 over a Clang compilation database. In the Static Analysis workflow:
 
 - Both lanes split clang-tidy across three runners (`--only clang-tidy
-  --shard I/3`, every third file by name). Native shards generate protocol
+  --shard I/3`). Native shards generate protocol
   headers and embedded shaders with `bash scripts/ci/native-headers.sh BUILD`.
 - Native cppcheck runs alongside those shards. Its full Clang build still
   checks every executable and the ELF-based test partition.
 - Qt cppcheck and Clazy run together (`--only cppcheck-clazy`). A separate
   runner builds and checks every QML module (`--only qmllint`).
 - `static-analysis` and `static-analysis-qt` collect their respective logs
-  and compare the entire lane with its ceilings. A failed job or a missing
-  log fails the comparison. The native check retains the name required by
+  and compare the entire lane with its ceilings. Each clang-tidy log must
+  match its assignment. The three assignments together must cover every
+  file of the cppcheck runner's database exactly once. A failed job or a
+  missing log fails the comparison. The native check retains the name required by
   the `Main protection` ruleset.
+
+The [partitioner](../scripts/ci-tidy.py) replaces alphabetical round-robin.
+It assigns the most expensive remaining file to the lightest shard. Ties
+use the source path and shard number. New files get the upper quartile of
+known costs in their lane. Only the current database determines membership.
+Each worker on a runner takes the most expensive remaining file in its
+shard. The script calls clang-tidy directly with the same checks and
+compilation database because run-clang-tidy discards input order. On run
+52530675774 the 158-second touch sequence test started about 87 seconds
+into the analysis. Starting it first lets other files run alongside it.
+To refresh [costs in tenths of a second](../scripts/ci-tidy-costs.json)
+from a successful Static Analysis run, download into an empty directory.
+
+```sh
+gh run download RUN --pattern 'static-analysis-*-logs-*' --dir REPORTS
+python3 scripts/ci-tidy.py update REPORTS
+```
+
+With estimates from run 52433516852, replaying the timings from main run
+52425523652 reduced the largest sum of file times from 888 to 742 seconds
+for native and from 1,267 to 1,014 for Qt. Files execute concurrently.
+Use actual step durations to assess elapsed time.
 
 On main (0.3.0), the shards check tracked sources with
 `ci-lanes.py check BUILD --sources-only`. To reproduce Qt preparation:
@@ -119,29 +143,36 @@ On main (0.3.0), the shards check tracked sources with
 ```sh
 cmake -S . -B build-analysis-qt -G Ninja -DCMAKE_BUILD_TYPE=Debug \
     -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-    -DCMAKE_GLOBAL_AUTOGEN_TARGET=ON -DCMAKE_AUTOGEN_ORIGIN_DEPENDS=OFF
-cmake --build build-analysis-qt --target autogen vela-capture vela-lock
+    -DCMAKE_GLOBAL_AUTOGEN_TARGET=ON -DCMAKE_AUTOGEN_ORIGIN_DEPENDS=OFF \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build-analysis-qt --target autogen vela-capture-protocols vela-languages vela-theme-tokens
 ```
 
 The global target generates moc output without first linking the applications.
-Capture and Lock supply additional Wayland headers. The qmllint job also builds
-the dependencies of `all_qmllint`. Keep normal build dependencies in the
-full Clang job. Verify changes to generated headers with a clean Qt build
+The protocol target generates the capture headers needed by the Qt sources.
+Build the language and theme registries directly so their headers are
+available without linking the lock screen. Only the qmllint shard restores
+the compiler cache and builds the dependencies of `all_qmllint`.
+Keep normal build dependencies in the full Clang job. Verify changes to
+generated headers with a clean Qt build
 and compare the Qt compilation database and findings against a full build.
 
 | Analyser | Native lane | Qt lane |
 |---|---|---|
-| Clang Static Analyzer, through clang-tidy | scan-build's default checkers, plus `bugprone-sizeof-expression` | the same, without `cplusplus.NewDeleteLeaks` |
+| Clang Static Analyzer, through clang-tidy | scan-build's default checkers, plus `bugprone-sizeof-expression` | the same, including `cplusplus.NewDeleteLeaks` |
 | cppcheck (`--enable=warning`) | every translation unit | every translation unit, with `--library=qt` |
 | Clazy (`level0`, `level1`) | – | every translation unit, without `connect-not-normalized` |
 | qmllint (`all_qmllint`) | – | every QML module |
 
 The exceptions, and why:
 
-- **`cplusplus.NewDeleteLeaks` in Qt code.** A QObject's parent deletes it,
-  which the analyzer cannot see. All 8 of its findings were parented
-  `QDBusPendingCallWatcher`s and similar. Leaks at run time are
-  LeakSanitizer's job.
+- **Qt ownership.** On main (0.3.0), the full Qt lane checks
+  `cplusplus.NewDeleteLeaks`. The single exception in
+  [dbuscall.h](../common/dbuscall.h) covers the return from the helper that
+  parents its watcher to the receiver and schedules deletion on completion.
+  [The test](../common/tests/dbuscall_test.cpp) checks that the watcher
+  disappears after a reply while the receiver is alive, and immediately
+  if the receiver is destroyed first.
 - **Clazy's `connect-not-normalized`.** clang-format puts back the spaces in
   `SLOT(f(A, B))`, and Qt normalizes the signature when it connects.
 - **Clazy and `-Werror`.** Clazy runs with `-Wno-error`. Its findings count
@@ -191,9 +222,26 @@ Fixed in this change:
   from 233 to 0 and `[unqualified]` from 3,363 to 1,709. Each of those
   warnings had been a place where qmllint could check nothing.
 
-Suppressions are inline, with the reason next to them: three analyzer paths
-that exist only through a test's partial fixtures, and one cppcheck memory
-leak where the callee frees the block.
+### Rechecking the exceptions
+
+The [#496 audit](https://github.com/vela-desktop/vela/issues/496) on
+`94c3a439` supersedes the earlier Qt exclusion. Enabling only the leak
+checker in a Debug build with clang-tidy 23.1.7 and Qt 6.12.1 gave 14
+reports across 203 Qt translation units. Twelve pointed to the same
+pending watcher. The other two were the service watcher parented to
+`SleepGuard` and the translation callback retained by the application's
+file watcher. The guard checks its parent relationship and the shell moves
+a named callback into the watcher. Tests check both lifetimes through
+destruction. With the full check set, the Qt lane has zero clang-tidy findings.
+
+Removing the three renderer annotations and the capture test's cppcheck
+exception reproduced four reports. The readback fixture now supplies
+initialized bytes, the Vulkan stub checks the enumeration capacity, and
+the capture test registers real frames and emits their destroy signals.
+Removing the free from that callback leaked four allocations under
+LeakSanitizer. These CPU fixtures exercise ownership and byte copies.
+They cannot validate pixels produced by a GPU. See the
+[exception policy](static-checks.md#analyzer-exceptions) for remaining sites.
 
 ### Ceilings
 
@@ -219,11 +267,13 @@ new finding.
 job whatever the counts: a module that could not be linted, or a finding at
 error level.
 
-After stage 2, the native lane has no findings and no ceilings. The Qt lane
+At the #496 audit, the native lane has no findings and no ceilings. The Qt lane
 has ceilings for three Clazy checks about copies and statics
-(`range-loop-detach` 137, `detaching-temporary` 145,
-`non-pod-global-static` 87). It also has ceilings for qmllint's remaining
-categories, mostly `unqualified` (2,043) and `missing-property` (276). These
+(`range-loop-detach` 131, `detaching-temporary` 141,
+`non-pod-global-static` 86). It also has ceilings for qmllint's remaining
+categories, mostly `unqualified` (1,671) and `missing-property` (235).
+[Issue #495](https://github.com/vela-desktop/vela/issues/495) tracks this
+separate count-based baseline and the risk of equal-count substitution. These
 counts tell findings apart by column; the qmllint figures in
 [What extending the analysers found](#what-extending-the-analysers-found)
 were counted by line, before the column was part of a finding. The 14
@@ -240,14 +290,18 @@ separate change.
 ## Stage 3: Memcheck per lane
 
 `valgrind.yml` runs nightly, by hand and on PRs touching the workflow,
-the Memcheck target definitions, selection scripts, launcher or suppressions.
+the compiler cache actions, Memcheck target definitions, selection scripts,
+launcher or suppressions.
 On main (0.3.0), three runners build `vela-memcheck-native`,
 `vela-memcheck-qt` and `vela-memcheck-notifications` separately. They run
 `scripts/memcheck.sh LANE BUILD --split` with identical defect checks. CTest
 starts expensive cases first when timeouts are scaled. The notification
-replay occupies one core for most of its job. The same runner uses its other
-cores for controls, taskbar (including clock formats), custom shortcuts and
-the theme file replay. Moving whole executables keeps each test program in
+replay shares its runner with all Shell and Settings programs, the common
+controls and the theme file replay. Files starts its three slow tab suites
+first on the other Qt runner. The nightly run 52511816892 spent 1,097 s
+in the original Qt group and 521 s in notifications. Moving Shell and
+Settings takes about 1,382 s of summed test times off the busier runner.
+Moving whole executables keeps each test program in
 one build. Without `--split` a local Qt run on a full build includes both groups.
 
 Files registers each `explorer/tests/tst_*.qml` suite as a separate CTest
@@ -274,13 +328,106 @@ declare the dependency on its test target. To verify the split, compare
 with the two unsplit lists on a full build using the same options
 (`-DVELA_BUILD_GPU_TEST_TOOLS=OFF`). On PR #403 the same 531 tests
 were selected once each (446 native, 72 Qt and 13 in the notifications job).
+With the new split, three local Debug builds selected the same 705 direct
+tests as a complete build on the same host (598 native, 37 Qt and 70 in
+notifications). Counts vary with the installed dependencies.
 
 `scripts/memcheck.sh LANE BUILD` takes the lane's tests from `ci-lanes.py`
 and keeps those that directly run a build-tree program, including tests
 with [XDG isolation](testing.md#qt-unit-test-isolation). For these,
 [`valgrind-ctest.sh`](../scripts/valgrind-ctest.sh) moves Valgrind inside
 the temporary environment so it checks the Qt binary. Tests started through
-other Python wrappers or `dbus-run-session` remain excluded.
+other Python wrappers or `dbus-run-session` remain excluded
+([#493](https://github.com/vela-desktop/vela/issues/493)).
+
+### Checking what Memcheck suppresses
+
+The standard run checks both the test result and CTest's defect count.
+It saves JUnit output and a per-test TSV under `BUILD/Testing/memcheck-LANE.*`.
+The [reporter](../scripts/memcheck-report.py) reconciles Valgrind's `-s`
+records with the final summary for each process, including default library
+rules. A forked child can lack the startup banner and emit only warnings
+before exec. Any other diagnostic from that child requires a final error
+summary for its PID, even if the log stops before the heap summary.
+Missing reports, unsuppressed errors even in children, and uses of
+Vela rules outside the [named tests](../scripts/memcheck-allowlist.json)
+fail the run. The two definite-loss rules allow at most one record per
+process, librsvg four. The GLib queue rule is restricted to forked children.
+Qt vector reads depend on alignment, so the list includes named variants
+of the same test executables and does not pin the number of reads.
+
+On the native runner [the canary](../scripts/tests/memcheck-canary.sh)
+builds an isolated C fixture. A clean run must pass. An invalid read, a
+definite leak and an invalid read in a child whose parent returns success
+must each fail with the expected stack and diagnosis.
+
+Nightly and manual runs repeat only tests that used Vela rules, plus
+`shell-searchresults`. To reproduce locally in the same build tree, run
+`bash scripts/memcheck.sh LANE BUILD --split` followed by
+`bash scripts/memcheck.sh LANE BUILD --diagnose`. This second pass omits
+the Vela file, restores child diagnostics and keeps Valgrind's own defaults.
+Expected memory reports are diagnostic. The standard notifications run
+must include `shell-searchresults` so it always reaches diagnosis. Each of its two
+detached launches must produce a distinct child summary in that pass.
+Test failures or any use of Vela rules still fail the diagnostic run. The
+artifact includes the package versions, ordinary logs and a separate
+`Testing/diagnose-LANE` tree with up to 40 frames per trace. Review the
+stacks when libraries change before extending a limit or the test list.
+CTest can count a repeated diagnostic twice with `-s`. Use the final
+summary per PID to quantify errors and the TSV to quantify suppression use.
+
+The #496 local Debug audit of main (0.3.0) used GCC 16.2.1, CMake 4.5.2,
+Valgrind 3.25.1, Qt 6.12.1, GLib 2.90.3, glibc 2.44, libglvnd 1.7.1 and
+librsvg 2.63.5 on Arch x86-64. The three standard runs selected 598 native,
+94 Qt and 13 notifications tests. They reported zero unsuppressed memory
+errors and 318 uses of seven Vela rules in 54 tests. All 55 targeted
+tests passed without the Vela file. The 330 occurrences in those summaries
+included 225 vector reads, 51 probes, 35 TLS reports, the same 18 records
+for the other four rules and one inherited connection. The table counts
+ordinary uses and describes the rerun stacks.
+
+| Rule | Uses | Evidence without Vela rules |
+|---|---:|---|
+| Qt AES hash | 219 | Whole-vector reads in `aeshash128` beyond the key, masked by Qt |
+| Qt forkfd | 49 | `waitid(infop)` with a null output pointer in the kernel support probe |
+| libglvnd | 4 | `RegisterStubCallbacks` at library load in `shell-desktop-clipboard`, retained for process lifetime |
+| librsvg | 4 | `compositor.icons` had three interior-pointer reports in CSS selectors (2,320 bytes) and one process-wide element factory table in `OnceLock` (2,128 bytes) |
+| glibc TLS | 32 | `allocate_dtv` on thread creation, including parent threads absent from forked children |
+| glibc scopes | 2 | `resize_scopes` under `dl_open_worker_begin`, 64 bytes each in the two Settings controls runs |
+| GLib thread defaults | 8 | `g_queue_new` from the Qt event dispatcher in `QThreadPrivate::start`, 24 direct and 24 indirect bytes per child of `shell-service-models`, none in the parent |
+
+The hosted runner also used the AES rule once in `shell-appearance-effects`.
+A subsequent local run of 95 Qt tests after #525 caught the same rule in
+`shell-notification-limits`. With the same package versions and different
+temporary directory names, five of eight unsuppressed runs of the first
+test and three of eight of the second reproduced the 16-byte read in
+`aeshash128` from `findMetaTypeByName`. In the second test, the call came
+from `QGuiApplicationPrivate::init` before the first assertion. Only this
+rule applies to those two tests.
+
+Under Memcheck, `shell-controls-no-effects` intermittently stopped at 718
+or 719 pixels after ten wheel notches, including with the previous options.
+The menu test now waits for each short flick to finish when effects are off
+and checks all ten 72-pixel steps. The animated case still sends overlapping
+events. Both check the final 720 pixels and the row under the pointer.
+
+With child diagnostics restored, the `shell-searchresults` parent was
+clean. Its two children reported the Qt probe and TLS, and one showed the
+416-byte connection from the live `SearchResults` constructor described
+below. This checks the observed pre-exec paths on each diagnostic run.
+
+[Instrumentation checks](../scripts/check-instrumentation.py) require the
+ordinary build to pass the allocator, descriptor, secret-wiping and failed
+launch cases. Memcheck reports eight instrumentation skips in the native
+lane (six `polkit.Secret` cases, `alloc.new-handler`, `compositor.damage-fallback`)
+and separately allows two environment-dependent tests. Other CTest skips
+fail Memcheck. The log also lists nested Qt skips. ASan/UBSan requires the
+secret, descriptor and launcher checks, but replaces allocation functions
+itself. It omits damage injection, skips the new handler and cannot exercise
+the address-space limit in `alloc.helpers`. The two non-Valgrind jobs retain
+enough JUnit output to verify the individual `brokenFolderOpener` assertion.
+
+### Earlier Memcheck results
 
 Failures in the first full run (45841386812) and after this stage (run
 46031469788, `073ffa14`):
@@ -337,17 +484,67 @@ What the failures were, and what removed them:
 
 ## Compiler caches
 
-On main (0.3.0), Ninja builds use configuration-specific key prefixes.
-Switching from Make changes compilation working directories and invalidates
-debug objects. Only restore archives with the same prefix. Pushes publish
-under their commit SHA. PRs use the base SHA so subsequent pushes to the
-same PR can reuse an archive while the base stays fixed. The first run
-after a key change or eviction can be cold. Check both the restored archive
-and ccache's object hit rate when comparing times.
+On main (0.3.0), the [restore action](../.github/actions/restore-ccache/action.yml)
+keeps the existing Ninja archive per build configuration. It tries the
+base SHA on PRs and the current SHA on branches, then the newest matching
+prefix. Keep separate prefixes for different distributions, build flags,
+generators and Memcheck lanes. Compilation directories affect debug objects.
 
-Each Memcheck runner caches its own subset. In Static Analysis the full
-Clang job publishes the cache, Qt jobs only restore it and native
-header-only jobs skip the download.
+The old base-only key left every new PR object uncached on an exact base
+hit. A PR now also restores its latest archive by configuration and PR
+number, even after the base changes. The second ccache store is a directory
+on the same runner. Local hits stay local. On a miss in both stores ccache
+writes the new result to both. The PR can only upload the second store,
+under the merge SHA. Branch and tag builds never request PR archives.
+The compiler still validates inputs on every lookup.
+
+The [save action](../.github/actions/save-ccache/prepare.sh) runs after
+successful checks. The runner allows 2 GB during compilation to avoid
+evicting objects before the build reaches them. The archived budgets
+are smaller because all revisions compete for repository storage.
+
+- PRs keep up to 192 MB of the newest writes. Exact hits, builds with
+  no misses and runs without new PR writes skip the upload. A PR archive
+  must grow by at least 1% before trimming to merit a new upload.
+  Otherwise timestamps in generated Qt resources can duplicate a large
+  archive on every push. Small changes below the threshold may recompile.
+- Pushes to `main` and `release/**` and nightly Memcheck refresh a branch
+  archive when at least 5% of cacheable calls miss. Otherwise the next
+  build can still use the previous archive. Before saving, ccache drops
+  entries unused by this run and cleans up with a 750 MB target.
+- Manual runs, release tags and rehearsals only restore. GitHub expires
+  older archives. The workflows need no cache deletion privileges.
+
+Each Memcheck runner caches its own subset. Six consecutive Qt nightlies
+missed the repository cache in December 2026. A successful scheduled job on
+main now keeps up to 160 MiB of compiler objects for two days as an Actions
+artifact. On a branch cache miss only, the runner looks up the latest
+successful scheduled workflow on main. It uses a separate staging directory
+and accepts only a complete download for its lane. Expired, missing or
+failed downloads leave the normal compile and all Memcheck checks in place.
+
+In Static Analysis only the full Clang job publishes the cache. Of the Qt
+jobs only qmllint restores it. The four other Qt jobs and native clang-tidy
+shards skip the download.
+
+For comparison, 44 of 45 successful Arch PR builds sampled on December
+27–29, 2026 ran cache cleanup during compilation. In a local four-worker
+test on a Ryzen 9 9950X with ccache 4.14.2, five clean builds of six C and
+Qt sources per configuration went from 15 to 5 misses per 30 calls, including
+a change of base. This held for GCC 16.2.1 with RelWithDebInfo, coverage or
+sanitizers and for Clang 23.1.7 Debug.
+
+On the same machine, an eight-worker RelWithDebInfo build with the full
+base cache took about 10.4 s with either policy. Trimming that base to
+150 MB to simulate eviction left 218 misses out of 812 calls. Both first
+builds took 58.2 s. A clean rebuild reusing the PR archive took 10.6 s
+with 13 misses. The 355 KB of new data would have caused a second upload
+of nearly 97 MB. These measurements exclude configuration and transfers.
+
+To evaluate hosted runs, compare
+successive PR revisions with unchanged compiler inputs. Check local and
+secondary hits, cleanups, archive bytes and transfer times alongside build
+and queue times. A cold run after eviction is a separate measurement.
 
 ## Wall time
 
@@ -421,10 +618,30 @@ from the full build. GPU coverage runs build `all` so unexecuted sources
 still contribute to the coverage denominator. Use `vela-cpu-tests` for
 the CPU suites and the default build for RHI.
 
-With Clang 23 in Debug mode, each Qt shard prepared 15 objects. The tools
+Before the switch to `vela-capture-protocols`, with Clang 23 in Debug mode,
+each Qt shard prepared 15 objects. The tools
 job built another 152 for `all_qmllint`. All 167 Qt translation units passed
 a syntax check after preparation. The local QML findings matched the full
 baseline after normalizing paths.
+
+On Fedora and Ubuntu PRs, build `vela-desktop`, `vela-cpu-tests` and
+`vela-text-rendering-test` for the non-GPU suite. Keep GPU tools enabled
+at configure time because two CPU benchmarks also depend on them. The
+separate RHI target preserves the glyph check. Package builds, pushes, tags,
+manual builds and coverage still use the full targets for their configuration.
+Compare `ctest --show-only=json-v1` with each distribution's filters before
+and after building `all` in the same clean build directory. On a Ryzen 9
+9950X with GCC 16.2.1, Ninja and RelWithDebInfo, the partial build avoided
+37 compilations and 22 executable links. Test names, commands and properties
+matched for both filters in two environments (766 and 761 tests).
+
+Qt Quick fixtures can dismiss an open dialog immediately between tests.
+Keep real entrance and exit animations, input, timers and intermediate
+assertions in the tests that exercise them. Wait for the panel to finish
+moving before measuring geometry. In three alternating offscreen runs on
+the same CPU with Qt 6.12.1, the median sum for the six default and
+no-effects Controls suites fell from 198.4 to 175.5 s. Each run passed the
+same 939 cases and data rows and skipped the same 137 across variants.
 
 ## Not in this plan
 
@@ -432,5 +649,3 @@ baseline after normalizing paths.
   already merges the reports uploaded for a commit.
 - **Skipping lanes by path.** `common/`, CMake and the workflows feed both
   lanes.
-- **Documentation-only PRs still run Code coverage and the Ubuntu build.**
-  That is a separate fix.

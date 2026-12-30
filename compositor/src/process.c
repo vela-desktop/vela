@@ -158,11 +158,20 @@ static void stop_watching(struct vela_child *child)
     child->pid = -1;
 }
 
+void vela_child_reason(int status, char *reason, size_t size)
+{
+    if (WIFSIGNALED(status)) {
+        snprintf(reason, size, "signal %s", strsignal(WTERMSIG(status)));
+    } else {
+        snprintf(reason, size, "code %d", WEXITSTATUS(status));
+    }
+}
+
 static int handle_exit(int fd, uint32_t mask, void *data)
 {
     struct vela_child *child = data;
     int status = 0;
-    waitpid(child->pid, &status, 0);
+    while (waitpid(child->pid, &status, 0) < 0 && errno == EINTR) { }
     double uptime = (vela_now_ns() - child->started_ns) / 1e9;
     stop_watching(child);
     char *command = child->command;
@@ -180,11 +189,7 @@ static int handle_exit(int fd, uint32_t mask, void *data)
         return 0;
     }
     char reason[64];
-    if (WIFSIGNALED(status)) {
-        snprintf(reason, sizeof(reason), "signal %s", strsignal(WTERMSIG(status)));
-    } else {
-        snprintf(reason, sizeof(reason), "code %d", WEXITSTATUS(status));
-    }
+    vela_child_reason(status, reason, sizeof(reason));
     // When it keeps exiting right after starting, restarting it is pointless.
     child->quick_crashes = uptime < 5.0 ? child->quick_crashes + 1 : 0;
     if (child->quick_crashes >= 3) {

@@ -6,6 +6,7 @@ import QtTest
 import Vela.Bluetooth
 import Vela.Controls
 import "../qml"
+import "../../common/tests/dialogs.js" as Dialogs
 
 // The shell's dialog for the Bluetooth agent's questions
 // (docs/bluetooth.md §9.3): it opens on the primary screen when
@@ -58,7 +59,7 @@ Item {
             Shell.placed = []
         }
         function cleanup() {
-            close()
+            Dialogs.reset(dialog.contentItem, close)
             tryVerify(() => !dialog.visible)
         }
 

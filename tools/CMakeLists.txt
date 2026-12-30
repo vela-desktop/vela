@@ -256,6 +256,12 @@ add_executable(vela-pattern vela-pattern.c pattern-foreign.c)
 target_link_libraries(vela-pattern PRIVATE proto-xdg-foreign-v1 proto-xdg-foreign-v2)
 target_link_libraries(vela-pattern PRIVATE proto-xdg-shell proto-viewporter proto-fractional-scale
     proto-xdg-decoration proto-pointer-constraints proto-background-effect)
+set(TOPLEVEL_ICON_XML ${TOOLS_WAYLAND_PROTOCOLS_DIR}/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml)
+if(EXISTS "${TOPLEVEL_ICON_XML}")
+    vela_client_protocol(proto-xdg-toplevel-icon ${TOPLEVEL_ICON_XML} xdg-toplevel-icon-v1)
+    target_link_libraries(vela-pattern PRIVATE proto-xdg-toplevel-icon)
+    target_compile_definitions(vela-pattern PRIVATE HAVE_XDG_TOPLEVEL_ICON)
+endif()
 
 # Fake shell pieces (wallpaper, blurred taskbar) for tests without the Qt
 # shell.

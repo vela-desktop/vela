@@ -11,6 +11,8 @@ on:
   pull_request:
     paths:
       - 'fuzz/**'
+      - '.github/images/fuzz/**'
+      - 'scripts/tests/test_ci_fuzz*.py'
       - 'CMakeLists.txt'
       - 'compositor/src/command_parse.c'
       - 'compositor/src/config.c'
@@ -30,6 +32,8 @@ on:
       - 'common/controls/Theme.qml'
       - 'common/controls/surface-tokens.txt'
       - 'common/src/themefile.h'
+      - 'common/src/themefile.cpp'
+      - 'common/src/themetypes.h'
       - 'shell/src/calculator.cpp'
       - 'shell/src/calculator.h'
       - 'shell/src/notification_parse.cpp'
@@ -58,22 +62,33 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [config, ini, ddc, command, icons, notifications, themefile, calculator]
+        include:
+          - group: native
+            targets: config ini command icons
+          - group: qt-and-ddc
+            targets: notifications themefile calculator ddc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Clang, libFuzzer, and Qt6 Core/Gui
+      - name: Install fuzzing dependencies
+        if: vars.VELA_FUZZ_IMAGE_SHA256 == ''
+        env:
+          GROUP_NAME: ${{ matrix.group }}
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends clang-18 libclang-rt-18-dev qt6-base-dev pkgconf
-      - name: Build
-        run: CC=clang-18 CXX=clang++-18 VELA_FUZZ_REQUIRE_QT=1 sh fuzz/build.sh build-fuzz
-      - name: Fuzz ${{ matrix.target }}
+          packages=(clang-18 libclang-rt-18-dev)
+          if [[ $GROUP_NAME == qt-and-ddc ]]; then packages+=(qt6-base-dev pkgconf); fi
+          sudo apt-get install -y -q --no-install-recommends "${packages[@]}"
+      - name: Build and fuzz ${{ matrix.targets }}
         env:
+          CC: clang-18
+          CXX: clang++-18
           EVENT: ${{ github.event_name }}
           SECONDS_INPUT: ${{ inputs.seconds }}
-          TARGET: ${{ matrix.target }}
+          TARGETS: ${{ matrix.targets }}
+          IMAGE_DIGEST: ${{ vars.VELA_FUZZ_IMAGE_SHA256 }}
+          OWNER: ${{ github.repository_owner }}
         run: |
           set -eu
           case "$EVENT" in
@@ -81,15 +96,23 @@ jobs:
             workflow_dispatch) seconds=$SECONDS_INPUT ;;
             *) seconds=600 ;;
           esac
-          # A scratch corpus seeded from the repository's: the run may grow it.
-          mkdir -p corpus crashes
-          cp "fuzz/corpus/$TARGET/"* corpus/
-          "build-fuzz/vela-fuzz-$TARGET" -max_total_time="$seconds" -timeout=10 -rss_limit_mb=2048 \
-              -artifact_prefix=crashes/ -print_final_stats=1 corpus
-      - name: Upload reproducers
+          read -ra targets <<< "$TARGETS"
+          runner=()
+          out=build-fuzz
+          if [[ -n $IMAGE_DIGEST ]]; then
+            mkdir -p "$out"
+            runner=(docker run --rm --init --network none --user "$(id -u):$(id -g)"
+              -v "$PWD:/src:ro" -v "$PWD/$out:/build-fuzz" -w /src -e CC -e CXX
+              "ghcr.io/$OWNER/vela-ci-fuzz@sha256:$IMAGE_DIGEST")
+            out=/build-fuzz
+          fi
+          "${runner[@]}" bash fuzz/ci.sh "$out" "$seconds" "${targets[@]}"
+      - name: Upload reproducers and logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-crashes-${{ matrix.target }}
-          path: crashes/
+          name: fuzz-crashes-${{ matrix.group }}
+          path: |
+            build-fuzz/crashes/
+            build-fuzz/logs/
           if-no-files-found: ignore

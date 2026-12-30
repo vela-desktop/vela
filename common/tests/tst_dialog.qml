@@ -4,6 +4,7 @@
 import QtQuick
 import QtTest
 import Vela.Controls
+import "dialogs.js" as Dialogs
 
 // Dialog: the buttons it is given, Esc and Enter, a disabled accent button,
 // closing without choosing, and its panel's PanelMotion: it fades out and
@@ -40,13 +41,22 @@ Item {
 
         function init() {
             root.valid = false
-            dialog.close()
+            Dialogs.reset(dialog, () => dialog.close())
             tryCompare(dialog, "visible", false, 3000)
             chosen.clear()
         }
 
         function button(value) {
             return findChild(dialog, "button:" + value)
+        }
+
+        // The panel grows in from 1.05. Wait for its final geometry before
+        // clicking or measuring, even when only the opacity animates.
+        function waitForEntrance(item) {
+            const motion = Dialogs.panel(item)
+            verify(motion !== undefined)
+            tryCompare(motion, "moving", false, 3000)
+            verify(motion.opened)
         }
 
         function test_content_and_buttons() {
@@ -101,7 +111,7 @@ Item {
 
         function test_a_click_chooses() {
             dialog.open()
-            wait(Theme.normal * 2)
+            waitForEntrance(dialog)
             mouseClick(button("cancel"))
             compare(chosen.count, 1)
             compare(chosen.signalArguments[0][0], "cancel")
@@ -129,7 +139,7 @@ Item {
             dialog.open()
             verify(!findChild(dialog, "dialogBody").interactive, "short content doesn't scroll")
             tall.open()
-            wait(Theme.normal * 2) // past the grow-in from 1.05
+            waitForEntrance(tall)
             const body = findChild(tall, "dialogBody")
             const button = findChild(tall, "button:ok")
             const top = body.mapToItem(root, 0, 0).y

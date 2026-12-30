@@ -18,6 +18,7 @@
 #include "bluetooth/bluetooth.h"
 #include "updates/updates.h"
 #include "brightness.h"
+#include "backgroundeffects.h"
 #include "controls.h"
 #include "customshortcuts.h"
 #include "dates.h"
@@ -282,7 +283,7 @@ int main(int argc, char* argv[])
     if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst())) {
         vela::rendering::requireVulkan(window);
         vela::controls::recoverAfterReconnect(window);
-        EffectsForeign::instance->registerWindow(window);
+        vela::controls::effects()->registerWindow(window);
         auto connection = std::make_shared<QMetaObject::Connection>();
         *connection = QObject::connect(
             window, &QQuickWindow::frameSwapped, &preferences,

@@ -5,6 +5,7 @@
 
 #include "dbuscall.h"
 
+#include <QPointer>
 #include <QTest>
 
 #include <memory>
@@ -33,10 +34,14 @@ private slots:
     void readsAll()
     {
         std::optional<QVariantMap> got;
-        vela::dbus::getAll(m_client, m_service, m_path, m_interface, this,
+        QObject receiver;
+        vela::dbus::getAll(m_client, m_service, m_path, m_interface, &receiver,
             [&got](const std::optional<QVariantMap>& properties) { got = properties; });
+        QPointer<QDBusPendingCallWatcher> watcher = receiver.findChild<QDBusPendingCallWatcher*>();
+        QVERIFY(watcher);
         QVERIFY(!got); // later, never within the call
         QTRY_VERIFY(got);
+        QTRY_VERIFY(!watcher); // The receiver outlives the completed request.
         QCOMPARE(
             *got, QVariantMap({ { QStringLiteral("On"), true }, { QStringLiteral("Name"), QStringLiteral("Desk") } }));
     }
@@ -102,7 +107,10 @@ private slots:
         auto receiver = std::make_unique<QObject>();
         vela::dbus::getAll(m_client, m_service, m_path, m_interface, receiver.get(),
             [&called](const std::optional<QVariantMap>&) { called = true; });
+        QPointer<QDBusPendingCallWatcher> watcher = receiver->findChild<QDBusPendingCallWatcher*>();
+        QVERIFY(watcher);
         receiver.reset();
+        QVERIFY(!watcher);
         bool after = false;
         vela::dbus::getAll(m_client, m_service, m_path, m_interface, this,
             [&after](const std::optional<QVariantMap>&) { after = true; });

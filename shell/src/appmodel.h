@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "appsearch.h"
+#include "appsearchfields.h"
 
 #include <QAbstractListModel>
 #include <QFileSystemWatcher>

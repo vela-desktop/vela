@@ -36,8 +36,9 @@ class Lanes(unittest.TestCase):
         self.programs = {}
         self.lanes.needs_qt = lambda path, seen=None: self.programs.get(Path(path).name)
 
-    def program(self, name, qt):
-        path = self.build / name
+    def program(self, name, qt, directory=""):
+        path = self.build / directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"\x7fELF")
         self.programs[name] = qt
         return str(path)
@@ -58,14 +59,21 @@ class Lanes(unittest.TestCase):
     def test_memcheck_moves_whole_qt_programs_to_the_notifications_job(self):
         launcher = str(self.source / "scripts" / "qt-test-xdg.sh")
         qt = self.program("shell-test", True)
-        taskbar = self.program("vela-taskbar-test", True)
+        taskbar = self.program("vela-taskbar-test", True, "shell")
+        settings = self.program("vela-settings-test", True, "settings")
+        views = self.program("vela-files-views-test", True, "explorer")
         tests = [
             test("shell", [launcher, qt]),
+            test("files-views-tabs", [launcher, views, "-input", "tabs"]),
             test("fuzz-replay.notifications", [self.program("vela-fuzz-replay-notifications", True)]),
             test("shell-taskbar", [launcher, taskbar]),
             test("shell-clock-formats", [launcher, taskbar, "-input", "clock"]),
             test("controls", [launcher, self.program("vela-controls-test", True)]),
-            test("settings-customshortcuts", [self.program("vela-customshortcuts-test", True)]),
+            test("settings-customshortcuts", [self.program("vela-customshortcuts-test", True, "settings")]),
+            test("settings-controls", [launcher, settings]),
+            test("settings-controls-no-effects", [launcher, settings]),
+            test("shell-controls", [launcher, self.program("vela-shell-test", True, "shell")]),
+            test("shell-searchresults", [self.program("vela-searchresults-test", True, "shell")]),
             test("fuzz-replay.themefile", [self.program("vela-fuzz-replay-themefile", True)]),
             test("gpu", [qt], ["gpu"]),
             test("wrapped", ["/usr/bin/dbus-run-session", "--", qt]),
@@ -79,10 +87,12 @@ class Lanes(unittest.TestCase):
                 return out.getvalue().splitlines()
 
         moved = ["fuzz-replay.notifications", "shell-taskbar", "shell-clock-formats",
-                 "controls", "settings-customshortcuts", "fuzz-replay.themefile"]
-        self.assertEqual(selected("qt"), ["shell", *moved])
-        self.assertEqual(selected("qt", "--split"), ["shell"])
-        self.assertEqual(selected("qt", "--split", "--with-programs"), [f"shell\t{qt}"])
+                 "controls", "settings-customshortcuts", "settings-controls",
+                 "settings-controls-no-effects", "shell-controls", "shell-searchresults", "fuzz-replay.themefile"]
+        self.assertEqual(selected("qt"), ["shell", "files-views-tabs", *moved])
+        self.assertEqual(selected("qt", "--split"), ["shell", "files-views-tabs"])
+        self.assertEqual(selected("qt", "--split", "--with-programs"),
+                         [f"shell\t{qt}", f"files-views-tabs\t{views}"])
         self.assertEqual(selected("notifications", "--split"), moved)
         self.assertEqual(selected("native", "--split"), ["core"])
 

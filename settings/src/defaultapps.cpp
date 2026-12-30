@@ -478,3 +478,5 @@ void DefaultApps::setTerminal(const QString& appId)
     ++m_terminalRevision;
     emit changed();
 }
+
+#include "moc_defaultapps.cpp"
