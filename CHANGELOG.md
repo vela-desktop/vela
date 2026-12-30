@@ -14,6 +14,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
   managing app credentials with oo7 and importing copies from KWallet
   and GNOME Keyring. It is off by default and intended for disposable VMs.
 
+- If a monitor fails to wake or display its first frame after inactivity,
+  Vela retries automatically. A change of power source during wake now
+  keeps the correct screen timeout. A GPU failure during compositor
+  startup returns control to the supervisor.
+
 - If the taskbar and desktop repeatedly crash, Vela keeps the session open
   and retries with longer pauses. A recovery panel lets you retry sooner,
   open a terminal or sign out. You can minimize it to keep working and

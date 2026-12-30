@@ -7,6 +7,7 @@
 #include "output_preview.h"
 #include "output.h"
 #include "output_key.h"
+#include "render/renderer.h"
 #include "server.h"
 #include "view.h"
 #include "scene/scene.h"
@@ -45,6 +46,14 @@ bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state
         return false;
     }
     return wlr_output_commit_state(output->wlr, state);
+}
+void vela_output_clear_blanking(struct vela_output* output)
+{
+    output->powered = true;
+}
+bool vela_vulkan_terminal_failure(const struct vela_vulkan* vk)
+{
+    return false;
 }
 void vela_output_arrange_layers(struct vela_output *output) {}
 void vela_layers_close_output(struct vela_server* server, struct vela_output* output)
