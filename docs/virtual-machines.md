@@ -85,16 +85,29 @@ four. A smaller area changes the cost. With the same animation in a
 1600×900 window and the same panel proportions, two vCPUs delivered
 59.02 frames/s over 1,200 intervals with live blur.
 
-In a separate instrumented run on two vCPUs at 100% scale, the 95th
-percentile from virtual input to the first changed frame in the affected
-area was 23.3 ms for dragging a window, 40.8 ms for scrolling in Files
-(24 actions each) and 82.8 ms for opening and closing Start (80 actions).
-Opening Start took longer than closing it. In a repeat at 125% scale,
-four of 40 openings took more than 100 ms, with a p95 of 103.3 ms.
-The probe sampled the rendered pixels and matched the changed buffer to
-its KMS presentation event. These measurements on virtio-gpu exclude the
-host viewer and physical display. Login management, audio and portals
-need separate coverage.
+In an instrumented build on two vCPUs, a probe sampled rendered pixels
+and matched the changed buffer to its KMS presentation event. The clock
+started at virtual input. The host viewer and physical display are excluded.
+Dragging and scrolling in Files each used 72 actions per scale. Opening
+Start can first change the focus of another window. For Start, the probe
+also required the drawn menu to contain visible pixels.
+
+| Scale | Drag p95 | Scroll p95 | First Start in a session | Reopen Start p95 |
+|---|---:|---:|---:|---:|
+| 100% | 21 ms | 41 ms | 172–193 ms | 92 ms |
+| 125% | 28 ms | 51 ms | 157–201 ms | 105 ms |
+| 150% | 28 ms | 51 ms | 166–184 ms | 114 ms |
+
+Each scale had three fresh boots with an empty Mesa shader cache. In
+each session, Super opened Start once and reopened it 39 times with
+short pauses. The 100 ms target for the first visible menu frame was
+exceeded on 2, 9 and 16 of 117 reopens respectively.
+
+In a separate Arch guest with AVX2 and no AVX-512, two vCPUs and
+Linux 7.3.11, the ScreenCast portal handled cancellation and streamed
+both the 1920×1080 display and a 960×544 window over PipeWire. At all
+three scales a test client verified 32 frames of a moving pattern
+from each source. Full login and audio still need separate testing.
 
 ## Configure the virtual GPU
 
