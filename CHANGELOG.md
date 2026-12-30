@@ -10,6 +10,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Repeatedly opening dialogs in GTK 4 apps using Vulkan on supported Mesa
+  drivers now leaves fewer temporary objects in the compositor.
 - Vela can start in a [virtual machine without 3D acceleration](docs/virtual-machines.md#without-3d-acceleration)
   using Mesa Lavapipe with Vulkan 1.4. It keeps live blur and automatically
   prefers a compatible GPU when one is available.
