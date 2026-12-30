@@ -838,6 +838,14 @@ if(VELA_BUILD_TOOLS)
         PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
     add_test(NAME compositor.swipe COMMAND vela-swipe-test)
 
+    add_executable(vela-window-capture-test tests/window_capture_test.c)
+    target_include_directories(vela-window-capture-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-window-capture-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-window-capture-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(vela-window-capture-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM PkgConfig::VULKAN)
+    add_test(NAME compositor.window-capture COMMAND vela-window-capture-test)
+
     # The dedicated cursor allocator on the real GPU: Vulkan-drawable cursor
     # buffers on the render node, or the fallback where Vulkan can't draw into
     # ARGB8888 LINEAR. Skipped (77) without a Vulkan 1.4 GPU.

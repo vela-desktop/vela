@@ -48,16 +48,18 @@ def check(session):
     session.wait_still(window)
     session.wait_for(lambda _: session.pixels().at(400, 300) != background,
                      read_state=False, what="the translucent window")
-    # Window previews use a separate ARGB swapchain. Wait for the first
-    # actual frame, then let the client close its session normally.
-    share = subprocess.Popen([tool("vela-share"), "ext-window", window], env=session.client_env,
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    session.clients.append(share)
-    if not select.select([share.stdout], [], [], 10)[0] or share.stdout.readline() != b"sharing\n":
-        raise AssertionError("Window capture did not complete")
-    share.stdin.close()
-    if share.wait(timeout=5):
-        raise AssertionError("Window capture failed")
+    # Window previews need alpha. A portal client can negotiate BGRx for
+    # the same window and needs the matching XRGB buffer to be advertised.
+    for fmt in ("argb8888", "xrgb8888"):
+        env = dict(session.client_env, VELA_SHARE_SHM_FORMAT=fmt)
+        share = subprocess.Popen([tool("vela-share"), "ext-window", window], env=env,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        session.clients.append(share)
+        if not select.select([share.stdout], [], [], 10)[0] or share.stdout.readline() != b"sharing\n":
+            raise AssertionError(f"Window capture did not complete with {fmt}")
+        share.stdin.close()
+        if share.wait(timeout=5):
+            raise AssertionError(f"Window capture failed with {fmt}")
     subprocess.run([tool("vela-share"), "screencopy-once"], env=session.client_env, check=True, timeout=10)
     readback = session.state()["readback"]
     if readback["submitted"] or readback["failed"]:

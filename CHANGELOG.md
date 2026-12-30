@@ -14,6 +14,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
   using Mesa Lavapipe with Vulkan 1.4. It keeps live blur and automatically
   prefers a compatible GPU when one is available.
 
+- Sharing a window can recover from a failed buffer allocation when
+  starting a capture or resizing the window.
+
 - A Wayland dialog opened by another application can appear over the
   window that requested it, even on a second monitor. If that window is
   on another desktop, Vela signals the dialog there without switching

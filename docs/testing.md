@@ -770,12 +770,17 @@ validation.
 
 `compositor.lavapipe` restricts the Vulkan loader to Mesa's CPU driver in
 a private headless session. It checks selection, shared-memory uploads,
-parallel captures with padded rows, window capture, legacy screencopy and
+parallel captures with padded rows, ARGB and XRGB window capture, legacy screencopy and
 pixels under a translucent window before and after close. A second check
 compares bands on a wallpaper with and without live blur under the taskbar.
 Shell builds also check the Qt Quick device preference on the real Wayland
 registry, explicit overrides and the environment inherited by child processes.
 The functional Vulkan test checks that GPU sessions retain their Qt defaults.
+
+`compositor.window-capture` exercises the wlroots swapchain and capture
+source with a simulated allocator. It checks format order, allocation
+failure, retry at the same size, a resize with a listener attached and
+the transition to a DMA-BUF-only offer.
 
 `compositor.lavapipe` skips if no Vulkan 1.4 Lavapipe manifest is installed in a standard
 location. To test a private driver, specify the

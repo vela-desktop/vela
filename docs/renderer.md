@@ -736,6 +736,17 @@ the event loop copies bounded slices. Synchronous cursor and legacy capture
 reads can also use this image while a texture upload is pending. Direct
 client scanout is unavailable.
 
+For window capture on Lavapipe, Vela advertises ARGB8888 first so
+previews keep their alpha channel. It also offers XRGB8888 from the
+same image. A PipeWire client may negotiate BGRx and the portal needs
+the corresponding buffer format before it can start the stream.
+
+On a GPU, Vela checks the first window buffer and uses wlroots to
+negotiate capture formats on a temporary source. On resize, existing
+sessions receive a single update once the new constraints are usable.
+A failed request gets a stopped source and the next request can retry
+at the same size.
+
 At startup Vela's Qt Quick clients check Qt's existing Wayland registry.
 When the private Vela surface discovery global is visible and Linux DMA-BUF
 is absent, they default to `QSG_RHI_PREFER_SOFTWARE_RENDERER=1`. This lets
