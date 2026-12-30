@@ -211,8 +211,9 @@ provisional targets.
 
 Decisions already taken. Each design document explains why.
 
-- **A GL or software renderer.** Vela needs Vulkan 1.4 and has no fallback
-  ([renderer §2](renderer.md#2-decisions-taken)).
+- **A separate GL or CPU renderer.** Vela keeps one Vulkan 1.4 renderer.
+  Since 0.3 it can also run on the CPU through
+  [Mesa Lavapipe](renderer.md#71-minimum-requirement).
 - **Fewer effects on battery.** There is no automatic power-saving mode that
   turns off blur or animations ([renderer §2](renderer.md#2-decisions-taken)).
 - **PulseAudio without PipeWire**, and `libpulse` as a backend

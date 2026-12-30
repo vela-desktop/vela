@@ -20,6 +20,8 @@
 // frames (default 16); VELA_SHARE_FRAMES=N stops asking for frames after N,
 // staying connected. VELA_SHARE_DAMAGE=1 asks screencopy for frames with
 // damage (copy_with_damage): each waits until the output changes.
+// VELA_SHARE_SHM_FORMAT=argb8888 or xrgb8888 requires that exact format
+// from an ext-image-copy-capture session.
 // VELA_SHARE_KEEP=1 never destroys a finished screencopy frame, like a lazy
 // client. Lines on stdin: "window" opens a window of its own (app id
 // org.vela.Share), "close" closes it, as an app that shares does.
@@ -133,6 +135,8 @@ static struct ext_image_copy_capture_session_v1 *session;
 static struct ext_image_copy_capture_frame_v1 *frame;
 static struct buffer ext_buffer;
 static uint32_t ext_width, ext_height, ext_format = UINT32_MAX;
+static uint32_t required_format = UINT32_MAX;
+static bool format_offered;
 
 static void ext_capture(void);
 
@@ -179,6 +183,12 @@ static void session_size(void *data, struct ext_image_copy_capture_session_v1 *s
 
 static void session_shm_format(void *data, struct ext_image_copy_capture_session_v1 *s, uint32_t format)
 {
+    if (required_format != UINT32_MAX) {
+        if (format == required_format) {
+            format_offered = true;
+        }
+        return;
+    }
     if (ext_format == UINT32_MAX || format == WL_SHM_FORMAT_XRGB8888 || format == WL_SHM_FORMAT_ARGB8888) {
         ext_format = format;
     }
@@ -190,6 +200,15 @@ static void session_dmabuf_format(void *data, struct ext_image_copy_capture_sess
 
 static void session_done(void *data, struct ext_image_copy_capture_session_v1 *s)
 {
+    if (required_format != UINT32_MAX) {
+        if (!format_offered) {
+            fprintf(stderr, "vela-share: required SHM format %u was not offered\n", required_format);
+            failed = true;
+            return;
+        }
+        format_offered = false;
+        ext_format = required_format;
+    }
     if (!frame && !next_frame_ns) {
         ext_capture();
     }
@@ -484,6 +503,16 @@ int main(int argc, char **argv)
         return usage();
     }
     const char *mode = argv[1];
+    const char *format = getenv("VELA_SHARE_SHM_FORMAT");
+    if (format && *format) {
+        if (strcmp(format, "argb8888") == 0) {
+            required_format = WL_SHM_FORMAT_ARGB8888;
+        } else if (strcmp(format, "xrgb8888") == 0) {
+            required_format = WL_SHM_FORMAT_XRGB8888;
+        } else {
+            return usage();
+        }
+    }
     const char *frames = getenv("VELA_SHARE_FRAMES");
     if (frames && *frames) {
         frames_left = atoi(frames);

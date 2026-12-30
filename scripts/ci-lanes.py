@@ -7,8 +7,8 @@
 A test is in the Qt lane when a program it runs from the build tree needs a
 libQt6 library, directly or through a shared library of the build tree; in
 the native lane when it runs build-tree programs and none needs Qt; in the
-scripts lane when it runs none. Tests labelled gpu or rhi are in no CPU
-lane. A first-party translation unit is Qt when it is compiled with Qt 6's
+scripts lane when it runs none. Tests labelled gpu, rhi or lavapipe need
+graphics drivers and run separately. A translation unit is Qt when it uses Qt 6's
 headers, native otherwise.
 
   ci-lanes.py tests BUILD --lane native|qt|scripts   test names, one per line
@@ -33,7 +33,7 @@ from pathlib import Path
 
 TEST_LANES = ("native", "qt", "scripts")
 SOURCE_LANES = ("native", "qt")
-GPU_LABELS = {"gpu", "rhi"}
+GPU_LABELS = {"gpu", "rhi", "lavapipe"}
 QT_LIBRARY = re.compile(r"^libQt6[A-Za-z0-9]*\.so")
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
 NOTIFICATION_PROGRAMS = {

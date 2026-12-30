@@ -30,7 +30,8 @@ struct vela_window_capture *vela_window_capture_create(struct vela_scene *scene,
     struct vela_view *view, struct vela_renderer *renderer, struct wlr_allocator *allocator);
 void vela_window_capture_destroy(struct vela_window_capture *capture);
 
-// The source, with sizes and formats kept up to date with the window.
+// NULL if the current size and formats cannot be offered. Accepting a
+// request with NULL gives that client a stopped source and permits a retry.
 struct wlr_ext_image_capture_source_v1 *vela_window_capture_source(struct vela_window_capture *capture);
 // Notifies a waiting window capture that the window content or decoration changed.
 void vela_window_capture_mark_dirty(struct vela_window_capture *capture);
