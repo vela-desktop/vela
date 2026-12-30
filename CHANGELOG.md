@@ -18,6 +18,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - File Explorer and the desktop now respect drags that allow copying
   only. Replacing a file or merging folders cannot overwrite another
   selected original through a directory alias.
+- Vela can start in a [virtual machine without 3D acceleration](docs/virtual-machines.md#without-3d-acceleration)
+  using Mesa Lavapipe with Vulkan 1.4. It keeps live blur and automatically
+  prefers a compatible GPU when one is available.
+
+- Sharing a window can recover from a failed buffer allocation when
+  starting a capture or resizing the window.
 
 - A Wayland dialog opened by another application can appear over the
   window that requested it, even on a second monitor. If that window is

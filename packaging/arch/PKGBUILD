@@ -38,6 +38,7 @@ depends=(
 )
 makedepends=('cmake' 'shaderc' 'vulkan-headers' 'wayland-protocols>=1.37' 'qt6-tools' 'qt6-multimedia')
 optdepends=(
+    'vulkan-swrast: Vulkan 1.4 CPU rendering with Mesa Lavapipe when no suitable GPU is available'
     'cosign: verify downloaded prebuilt package attestations without gh'
     'networkmanager: network and Wi-Fi (quick settings and Settings)'
     'bluez: Bluetooth, all it needs (docs/bluetooth.md)'

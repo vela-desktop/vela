@@ -146,6 +146,33 @@ TEST(FrameClock, CostIsWorstOfLastSecondButAtLeastEightFrames)
     EXPECT_EQ(vela_frame_clock_cost(&few, 3 * second + 20 * ms), 9 * ms); // among the last 8: it counts
 }
 
+TEST(FrameClock, SoftwareForgetsAnIsolatedStallAfterFourDeliveredFrames)
+{
+    for (int hz : { 60, 75, 120, 144, 180, 240, 360 }) {
+        SCOPED_TRACE(hz);
+        for (bool software : { false, true }) {
+            Simulation sim(hz);
+            sim.clock.software = software;
+            const int64_t fast = 625'000;
+            const int64_t stall = 39 * ms;
+            const int64_t now = sim.now + sim.period / 4;
+            vela_frame_clock_add_cost(&sim.clock, now - 4 * sim.period, stall);
+            for (int i = 3; i > 0; --i) {
+                vela_frame_clock_add_cost(&sim.clock, now - i * sim.period, fast);
+            }
+            EXPECT_EQ(vela_frame_clock_cost(&sim.clock, now), stall);
+            vela_frame_clock_add_cost(&sim.clock, now, fast);
+            EXPECT_EQ(vela_frame_clock_cost(&sim.clock, now), software ? fast : stall);
+            for (bool latch : { false, true }) {
+                const auto plan = vela_frame_clock_plan(&sim.clock, now, latch);
+                EXPECT_EQ(plan.deadline, sim.now + (software ? 1 : 2) * sim.period);
+            }
+            vela_frame_clock_add_cost(&sim.clock, now + sim.period, stall);
+            EXPECT_EQ(vela_frame_clock_cost(&sim.clock, now + sim.period), stall);
+        }
+    }
+}
+
 // The budget never exceeds "period − min(0.5 ms, period/4)": right after a
 // vblank there is always time for the next one, the rate never halves, at any
 // refresh rate and any cost.

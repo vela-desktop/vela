@@ -47,7 +47,8 @@ target_link_libraries(vela-removal PUBLIC Qt6::Core)
 add_library(vela-rendering STATIC src/renderingpolicy.cpp)
 target_include_directories(vela-rendering PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(vela-rendering PRIVATE -Wall -Wextra)
-target_link_libraries(vela-rendering PUBLIC Qt6::Quick PRIVATE vela-process)
+target_link_libraries(vela-rendering PUBLIC Qt6::Quick PRIVATE vela-process Qt6::WaylandClient
+    PkgConfig::CONTROLS_WAYLAND_CLIENT)
 
 # vela-color: Material's HCT color space, tonal palettes, the Tonal Spot
 # scheme and a wallpaper's source color, ported from Material Color
