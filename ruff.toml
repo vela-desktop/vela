@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-required-version = "==0.17.5"
+# Review tools can use newer patches. The static CI image pins the exact version.
+required-version = "~=0.17.5"
 target-version = "py313"
 
 # Include Python entry points that do not use the .py extension.

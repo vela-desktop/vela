@@ -20,6 +20,9 @@ int64_t vela_timespec_ns(const struct timespec *t);
 int64_t vela_now_ns(void);
 struct timespec vela_ns_timespec(int64_t ns);
 
+// Length of the first character in a non-empty byte span, or zero for invalid UTF-8.
+size_t vela_utf8_char_length(const unsigned char *s, size_t remaining);
+
 // Region operations that failed, out of memory, since the process
 // started. A failure leaves a broken destination,
 // and every later operation that reads it fails too: damage that went

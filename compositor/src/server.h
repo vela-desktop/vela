@@ -204,6 +204,9 @@ struct vela_server {
     // Who captures the screen or a window (capture_watch.h).
     struct vela_capture_watch *capture_watch;
     struct wl_listener new_toplevel;
+    struct wl_listener set_window_icon;
+    struct wl_list icon_clients; // privileged vela_toplevel_icon_v1 resources
+    size_t window_icon_bytes; // including pending and cached commits
     struct wl_listener new_capture_request;
     struct wl_listener new_decoration;
     struct wlr_xdg_activation_v1 *activation;
@@ -223,6 +226,11 @@ struct vela_server {
     struct wl_listener xwayland_shell_surface;
     uint32_t xwayland_wake_atom; // the root property that wakes the X window manager (xwayland.c)
     uint32_t xwayland_wine_style_atom; // _WINE_HWND_STYLE, interned on Xwayland ready
+    uint32_t xwayland_icon_atom; // _NET_WM_ICON
+    struct wl_list xwayland_icons; // vela_view.x11_icon_link, in request order
+    struct vela_view *xwayland_icon_view; // NULL if the pending reply was cancelled
+    unsigned int xwayland_icon_cookie;
+    bool xwayland_icon_pending;
     uint8_t xwayland_xres_opcode; // X-Resource major opcode for kernel-verified X11 client PIDs
     // _NET_WM_STATE and its FULLSCREEN, MAXIMIZED_VERT and MAXIMIZED_HORZ, for
     // the state an app sets before mapping (xwayland.c)
@@ -274,6 +282,8 @@ struct vela_server {
     // App commits held until their GPU has finished (§7.3).
     struct vela_ready ready;
     struct vela_child shell; // the launched and supervised shell (shell.h)
+    struct vela_shell_recovery shell_recovery;
+    struct vela_recovery_panel *recovery_panel;
     struct vela_child polkit_agent; // the polkit agent (polkit.h)
     struct vela_child bluetooth; // vela-bluetooth (bluetooth.h)
     struct vela_child updates; // vela-update-daemon (updates.h)
@@ -303,6 +313,7 @@ bool vela_server_start(struct vela_server *server, const char *startup_command);
 
 // The event loop, until exit.
 void vela_server_run(struct vela_server *server);
+void vela_server_quit(struct vela_server *server);
 
 // Closes the clients and frees everything.
 void vela_server_destroy(struct vela_server *server);

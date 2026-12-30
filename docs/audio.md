@@ -34,7 +34,7 @@ came before the code: the decisions were made here, and the code follows them.
 | Sound server | **PipeWire with WirePlumber only** | PulseAudio without PipeWire is not supported. `pipewire` and `wireplumber` become hard dependencies of the package; `libpulse` goes (§12) |
 | Library | **libwireplumber 0.5** (the library `wpctl` is built on), with its `mixer-api` and `default-nodes-api` plugins | volume scale, device routes and defaults behave exactly as with `wpctl` today; libpulse is out of the question |
 | Where it lives | a library, **`common/audio`**, linked by the shell and by Settings | each process has its own connection to PipeWire. PipeWire itself is the shared service: no Vela audio daemon |
-| Event loop | WirePlumber's GLib sources on the **default `GMainContext`**, run by Qt's own loop (`QEventDispatcherGlib`), in the interface thread | no threads, no locks, no glue code (§4.1) |
+| Event loop | WirePlumber's GLib sources on the **default `GMainContext`**, run by Qt's own loop in the interface thread | no threads, no locks, no glue code (§4.1) |
 | Maximum volume | **100%** everywhere | Settings no longer goes up to 150% (§5.3) |
 | Vela's settings | WirePlumber's **runtime settings** where they exist; otherwise **two files owned by Vela**: `~/.config/wireplumber/wireplumber.conf.d/90-vela.conf` (per device) and `~/.config/pipewire/pipewire.conf.d/90-vela.conf` (the graph's sample rates) | changes to WirePlumber's file need a WirePlumber restart, with a short audio gap, said before applying; the sample rates apply at once (§8) |
 | Sample rate | **automatic by default**: the mix follows what plays (44.1 kHz music is not converted), on every device | better than Windows, whose shared mode converts everything to one fixed format. When a device has trouble, the fix is a setting on that device, even at the cost of an audio restart, never lower quality for everyone (§8.1) |
@@ -91,9 +91,11 @@ sees.
 - The `WpCore` is created on the default `GMainContext`. On Linux Qt runs on
   GLib's main loop, so WirePlumber's callbacks arrive in the interface thread
   between Qt's events. They update the model and emit Qt signals directly.
-- At startup the library checks that the event dispatcher is GLib's
-  (`QT_NO_GLIB` or a Qt built without GLib). If not, audio is reported as not
-  available, with a message in the log.
+- On the first Qt timer and each retry, `Core` checks that the GLib source
+  dispatching the timer belongs to the default context. This tests actual
+  dispatch without relying on a Qt class name or starting a nested event
+  loop. With `QT_NO_GLIB` or a Qt build without GLib, audio stays unavailable
+  and the library logs a warning.
 - The audio samples never pass through Vela's threads. The only streams Vela
   opens (level meters, test sound, §7) are processed by PipeWire's real-time
   thread inside our process, which libpipewire creates by itself.
@@ -556,6 +558,9 @@ audio or WirePlumber state.
     layouts, playback following the default output, recording from the
     microphone, levels following amplitude and volume, pause and resume,
     WirePlumber and PipeWire restarts, isolation, clean shutdown. About 4 s.
+- **Startup**: `audio-core` destroys a pending connection before the first
+  timer and verifies that a replacement connects. `audio-noglib` runs with
+  `QT_NO_GLIB=1` and checks that no connection opens.
 - **Library (`audio-core`, `audio-view`, done in A1)**: `tests/audio/core.cpp`
   and `view.cpp`, QtTest programs run inside the fixture, which they drive
   through its control socket (stop, start and restart the daemons, devices

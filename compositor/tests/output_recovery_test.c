@@ -6,6 +6,7 @@
 #undef NDEBUG
 #include "output.h"
 #include "output_manager.h"
+#include "render/render.h"
 #include "server.h"
 
 #include <assert.h>
@@ -16,6 +17,7 @@
 
 static int attempts;
 static bool ready;
+static bool lose_device;
 static int delay;
 
 // Compress backoff for this fixture while checking every requested delay.
@@ -36,6 +38,7 @@ static void tick(struct vela_server *server)
 bool __wrap_vela_output_enable_fallback(struct vela_output *output)
 {
     ++attempts;
+    if (lose_device) output->server->vulkan->loss.lost = true;
     if (!ready) return false;
     assert(output->server->locked);
     assert(wlr_output_layout_add(output->server->output_layout, output->wlr, 0, 0));
@@ -45,7 +48,8 @@ bool __wrap_vela_output_enable_fallback(struct vela_output *output)
 
 int main(void)
 {
-    struct vela_server server = { .display = wl_display_create(), .locked = true };
+    struct vela_vulkan vk = { 0 };
+    struct vela_server server = { .display = wl_display_create(), .locked = true, .vulkan = &vk };
     assert(server.display);
     server.loop = wl_display_get_event_loop(server.display);
     server.backend = wlr_headless_backend_create(server.loop);
@@ -83,18 +87,25 @@ int main(void)
     }
     assert(attempts == 8 && !delay);
 
+    // A terminal failure during the locked modeset must not arm a retry.
+    lose_device = true;
+    vela_output_manager_hotplug(&server);
+    wl_event_loop_dispatch_idle(server.loop);
+    assert(attempts == 9 && vk.loss.lost && !delay);
+    lose_device = vk.loss.lost = false;
+
     // A new hotplug batch resets the budget. Unplug the last panel
     // before the next retry and ensure it does not rearm.
     vela_output_manager_hotplug(&server);
     wl_event_loop_dispatch_idle(server.loop);
-    assert(attempts == 9 && delay == 100);
+    assert(attempts == 10 && delay == 100);
     wl_list_remove(&panel.link);
     wlr_output_destroy(panel.wlr);
     vela_output_manager_hotplug(&server);
     wl_event_loop_dispatch_idle(server.loop);
     assert(!delay);
     tick(&server);
-    assert(attempts == 9 && !delay);
+    assert(attempts == 10 && !delay);
     vela_output_manager_finish(&server);
     wlr_backend_destroy(server.backend);
     wl_display_destroy(server.display);

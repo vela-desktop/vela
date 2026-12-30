@@ -31,7 +31,7 @@ if(VELA_BUILD_SHELL)
     # Only the build tool links Qt. The resident agent uses a constant table.
     find_package(Qt6 6.7 REQUIRED COMPONENTS Core)
     add_executable(vela-polkit-locale-generator agent/generate_locales.cpp)
-    target_link_libraries(vela-polkit-locale-generator PRIVATE Qt6::Core)
+    target_link_libraries(vela-polkit-locale-generator PRIVATE Qt6::Core vela-languages)
     function(vela_polkit_locales target)
         # The agent and tests include the same name but use different catalogs.
         set(table_dir "${CMAKE_CURRENT_BINARY_DIR}/${target}-locales")

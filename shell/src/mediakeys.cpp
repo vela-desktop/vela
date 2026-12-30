@@ -135,3 +135,5 @@ void MediaKeys::send(const QString& service)
         findPlayer();
     }
 }
+
+#include "moc_mediakeys.cpp"

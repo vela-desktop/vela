@@ -460,6 +460,7 @@ These variables are for diagnosis rather than normal user configuration.
 | Variable | Effect |
 |---|---|
 | `VELA_STATS=1` | Print per-output FPS, frame cost, draw-to-light latency and missed vblanks every two seconds. |
+| `VELA_REQUIRE_GPU=1` | Require hardware Vulkan. A session with only [Mesa Lavapipe](virtual-machines.md#without-3d-acceleration) exits at startup. |
 | `VELA_VULKAN_VALIDATION=1` | Enable Vulkan validation layers. |
 | `VELA_DEBUG=1` | Enable verbose wlroots logging. |
 | `VELA_DEBUG_SCANOUT=1` | Log why a fullscreen surface is not eligible for direct scanout. |
@@ -468,7 +469,7 @@ These variables are for diagnosis rather than normal user configuration.
 | `VELA_DEBUG_SYNC=1` | Make the CPU wait for the GPU on every renderer submission; useful when isolating synchronization problems. |
 | `VELA_DEBUG_LINEAR=1` | Force linear render buffers instead of normal tiled/modifier allocation; useful for allocator/modifier diagnosis. |
 | `VELA_DEBUG_DMABUF=1` | Trace output commits and DMA-BUF allocation/import, including Vulkan calls and FD identities; see [VM diagnostics](virtual-machines.md). |
-| `VELA_ALLOCATOR=auto\|gbm\|vulkan` | Output buffers: auto selects Vulkan DMA-BUF export for Venus and AMD DRM native context (`virtio_gpu` + RADV), and GBM otherwise. Overrides allow controlled [VM comparisons](virtual-machines.md). |
+| `VELA_ALLOCATOR=auto\|gbm\|vulkan` | Auto selects Vulkan DMA-BUF export on Venus and AMD DRM native context, GBM on other GPUs and writable buffers on Lavapipe. Both explicit overrides require a GPU. See [VM comparisons](virtual-machines.md). |
 | `MESA_LOADER_DRIVER_OVERRIDE` | On Venus and AMD DRM native context (`virtio_gpu` + RADV), Vela defaults this to `zink` for launched OpenGL clients, so their buffers come from the Vulkan device too. Explicit values are preserved; see [VM diagnostics](virtual-machines.md). |
 | `VELA_DEBUG_INPUT=1` | Enable the virtual keyboard/pointer protocol used by `vela-input`. Off by default for security. |
 | `VELA_FILES_TIMING=1` | Make `vela-files` print startup timing data; used by `scripts/measure.sh`. |

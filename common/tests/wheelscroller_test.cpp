@@ -24,7 +24,7 @@ const char scene[] = R"(
 import QtQuick
 import Vela.Controls
 Item {
-    width: 800; height: 200
+    width: 1000; height: 200
     Flickable {
         objectName: "drags"; width: 100; height: 200; contentHeight: 9000
         boundsBehavior: Flickable.StopAtBounds
@@ -58,6 +58,9 @@ Item {
     }
     Flickable {
         objectName: "both"; x: 500; width: 100; height: 200; contentWidth: 9000; contentHeight: 9000
+        // These names alone must not limit a plain Flickable to one axis.
+        property int orientation: Qt.Vertical
+        property int flow: GridView.FlowTopToBottom
         boundsBehavior: Flickable.StopAtBounds
         WheelScroller { duration: 120 }
     }
@@ -74,6 +77,22 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         delegate: Item { width: 400; height: 40 }
         WheelScroller { duration: 120 }
+    }
+    GridView {
+        objectName: "rows"; x: 800; width: 100; height: 200
+        interactive: false; flow: GridView.FlowLeftToRight
+        flickableDirection: Flickable.AutoFlickDirection
+        rightMargin: 40; contentWidth: 100
+        model: 100; cellWidth: 50; cellHeight: 40; delegate: Item {}
+        WheelScroller {}
+    }
+    GridView {
+        objectName: "columns"; x: 900; width: 100; height: 200
+        interactive: false; flow: GridView.FlowTopToBottom
+        flickableDirection: Flickable.AutoFlickDirection
+        bottomMargin: 40; contentHeight: 200
+        model: 100; cellWidth: 50; cellHeight: 40; delegate: Item {}
+        WheelScroller {}
     }
 })";
 
@@ -238,6 +257,30 @@ private slots:
         QQuickItem* twoAxis = item(QStringLiteral("twoAxisList"));
         send(twoAxis, { -15, 0 }, { -120, 0 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
         QTRY_COMPARE(twoAxis->property("contentX").toReal(), 72);
+    }
+
+    // Both axes have room, but only the one across the grid's flow should move.
+    void gridScrollsAcrossItsFlow()
+    {
+        QQuickItem* rows = item(QStringLiteral("rows"));
+        QQuickItem* columns = item(QStringLiteral("columns"));
+        for (auto* grid : { rows, columns }) {
+            send(grid, { -10, -10 }, { -120, -120 }, Qt::ScrollUpdate, Qt::MouseEventSynthesizedBySystem);
+        }
+        QCOMPARE(rows->property("contentX").toReal(), 0);
+        QCOMPARE(rows->property("contentY").toReal(), 10);
+        QCOMPARE(columns->property("contentX").toReal(), 10);
+        QCOMPARE(columns->property("contentY").toReal(), 0);
+    }
+
+    void customPropertiesDoNotRestrictAFlickable()
+    {
+        QQuickItem* both = item(QStringLiteral("both"));
+        // Disable the view's own gesture handling so it cannot hide a missed event.
+        QVERIFY(both->setProperty("interactive", false));
+        send(both, { -10, -20 }, { -120, -120 }, Qt::ScrollUpdate, Qt::MouseEventSynthesizedBySystem);
+        QCOMPARE(both->property("contentX").toReal(), 10);
+        QCOMPARE(both->property("contentY").toReal(), 20);
     }
 
     // Simultaneous X+Y wheel deltas glide along both axes instead of cancelling X.

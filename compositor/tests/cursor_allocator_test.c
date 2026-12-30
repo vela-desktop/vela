@@ -118,7 +118,8 @@ int main(void)
     wlr_log_init(WLR_INFO, collect_log);
     struct wl_display *display = wl_display_create();
     struct vela_vulkan *vk = vela_vulkan_create(-1, NULL);
-    if (!vk) {
+    if (!vk || vela_vulkan_is_lavapipe(vk)) {
+        vela_vulkan_destroy(vk);
         fprintf(stderr, "cursor allocator: no Vulkan 1.4 GPU with a render node, skipped\n");
         wl_display_destroy(display);
         return SKIP;

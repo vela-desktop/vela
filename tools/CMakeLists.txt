@@ -45,6 +45,12 @@ target_compile_options(vela-screen-record PRIVATE -Wall -Wextra -Wno-unused-para
 
 if(VELA_BUILD_TOOLS)
 
+if(TARGET vela-rendering)
+    add_executable(vela-rendering-probe vela-rendering-probe.cpp)
+    target_link_libraries(vela-rendering-probe PRIVATE vela-rendering vela-process)
+    target_compile_options(vela-rendering-probe PRIVATE -Wall -Wextra)
+endif()
+
 add_executable(vela-capture-probe vela-capture-probe.c)
 target_link_libraries(vela-capture-probe PRIVATE vela-capture)
 target_compile_options(vela-capture-probe PRIVATE -Wall -Wextra -Wno-unused-parameter)
@@ -247,9 +253,21 @@ target_link_libraries(vela-testlock PRIVATE proto-session-lock)
 vela_client_protocol(proto-pointer-constraints
     ${TOOLS_WAYLAND_PROTOCOLS_DIR}/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml
     pointer-constraints-unstable-v1)
-add_executable(vela-pattern vela-pattern.c)
+foreach(version v1 v2)
+    vela_client_protocol(proto-xdg-foreign-${version}
+        ${TOOLS_WAYLAND_PROTOCOLS_DIR}/unstable/xdg-foreign/xdg-foreign-unstable-${version}.xml
+        xdg-foreign-unstable-${version})
+endforeach()
+add_executable(vela-pattern vela-pattern.c pattern-foreign.c)
+target_link_libraries(vela-pattern PRIVATE proto-xdg-foreign-v1 proto-xdg-foreign-v2)
 target_link_libraries(vela-pattern PRIVATE proto-xdg-shell proto-viewporter proto-fractional-scale
     proto-xdg-decoration proto-pointer-constraints proto-background-effect)
+set(TOPLEVEL_ICON_XML ${TOOLS_WAYLAND_PROTOCOLS_DIR}/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml)
+if(EXISTS "${TOPLEVEL_ICON_XML}")
+    vela_client_protocol(proto-xdg-toplevel-icon ${TOPLEVEL_ICON_XML} xdg-toplevel-icon-v1)
+    target_link_libraries(vela-pattern PRIVATE proto-xdg-toplevel-icon)
+    target_compile_definitions(vela-pattern PRIVATE HAVE_XDG_TOPLEVEL_ICON)
+endif()
 
 # Fake shell pieces (wallpaper, blurred taskbar) for tests without the Qt
 # shell.

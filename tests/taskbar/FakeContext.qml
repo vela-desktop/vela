@@ -114,12 +114,14 @@ QtObject {
     }
     property QtObject effects: QtObject { function setBlur(window, rects, radius) {} }
     property QtObject apps: QtObject {
+        property int catalogRevision: 0
         property var launchedIds: []
         function launchId(id) { launchedIds = launchedIds.concat([id]) }
         function actions(id) { return [] }
         function iconForAppId(id) { return "" }
     }
     property QtObject capture: QtObject {
+        signal windowAppIdChanged(string identifier)
         signal thumbnailReady(string identifier)
         signal windowClosed(string identifier)
         function capture(identifiers) {}

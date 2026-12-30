@@ -1242,6 +1242,11 @@ change, so it only shrinks, down to empty. `--write-baseline` rewrites it.
     is back after each frame. It also covers a pass ended by a lost device,
     the cap of the free list, the trim after one huge drawing, and the
     renderer's teardown with passes kept and one open, each freed once.
+    On Lavapipe a writable buffer owns one extra mapped Vulkan image for its
+    lifetime (four bytes per pixel plus driver padding). It backs both
+    damage copies and readback. The pass reuses and trims its array of
+    opaque rectangles alongside its draw list. The test also checks 240
+    warmed frames on this path.
   - `functional-frame-path`, on a GPU (label `gpu`, skipped without one):
     `vela-compositor-alloc-count`, the compositor's own objects linked with
     the counter, in a headless session that redraws every frame (a

@@ -45,7 +45,8 @@ struct wl_display;
 // ------------------------------------------------------------- device --
 
 // backend_drm_fd: the backend's DRM device (-1 if it has none, such as
-// headless): the matching GPU is chosen. NULL on failure; device_lost reports
+// headless). Prefer the matching GPU, then another GPU, then Mesa Lavapipe.
+// NULL on failure. device_lost reports
 // VK_ERROR_DEVICE_LOST even when the context was already destroyed.
 struct vela_vulkan *vela_vulkan_create(int backend_drm_fd, bool *device_lost);
 void vela_vulkan_destroy(struct vela_vulkan *vk);
@@ -54,8 +55,9 @@ bool vela_vulkan_device_lost(const struct vela_vulkan *vk);
 bool vela_vulkan_terminal_failure(const struct vela_vulkan *vk);
 void vela_vulkan_abort(struct vela_vulkan *vk, const char *operation);
 // The render node of the same GPU, opened by the device: the allocator and the
-// syncobj timelines need it.
+// syncobj timelines need it. Returns -1 on Lavapipe.
 int vela_vulkan_render_fd(const struct vela_vulkan *vk);
+bool vela_vulkan_is_lavapipe(const struct vela_vulkan *vk);
 bool vela_vulkan_exports_buffers(const struct vela_vulkan *vk);
 // Venus and AMD DRM native context clients must allocate on the Vulkan device
 // too: OpenGL through Zink. Configure the environment inherited by children,
@@ -171,8 +173,8 @@ struct vela_readback_stats vela_renderer_readback_stats(const struct vela_render
 
 // ------------------------------------------------------------- drawing --
 
-// Starts drawing on `buffer` (a dmabuf in one of the drawing formats). NULL if
-// it can't.
+// Draw into a supported DMA-BUF, or a writable 32-bit buffer on Lavapipe.
+// Returns NULL when the renderer cannot use the target.
 struct vela_pass *vela_renderer_begin_pass(struct vela_renderer *renderer, struct wlr_buffer *buffer);
 
 struct wlr_render_pass *vela_pass_wlr(struct vela_pass *pass);
@@ -228,6 +230,10 @@ void vela_pass_set_color_filter(struct vela_pass *pass, const float *matrix);
 
 // Measures the GPU times of this drawing (vela_renderer_read_timing).
 void vela_pass_measure(struct vela_pass *pass);
+
+// Buffer-space pixels redrawn, including damage history, blur and cursors.
+// Borrowed until submit. Omit for a full copy on mapped targets.
+void vela_pass_set_damage(struct vela_pass *pass, const struct vela_region *damage);
 
 // When the work is done, also signals this point (for wlroots, such as a
 // capture with explicit sync).

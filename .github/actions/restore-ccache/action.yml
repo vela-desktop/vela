@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Restore compiler caches
+description: Use the branch archive locally and keep new PR objects in a separate file store.
+inputs:
+  path:
+    description: Workspace-relative ccache directory
+    required: true
+  prefix:
+    description: Compiler and build configuration, including the cache version
+    required: true
+outputs:
+  base-match:
+    description: Restored branch key, including prefix matches
+    value: ${{ steps.base.outputs.cache-matched-key }}
+  save-key:
+    description: Immutable key for the writer, empty on exact hits and read-only events
+    value: ${{ steps.configure.outputs.save-key }}
+runs:
+  using: composite
+  steps:
+    - id: base
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.prefix }}-${{ github.event.pull_request.base.sha || github.sha }}
+        restore-keys: ${{ inputs.prefix }}-
+    - id: delta
+      if: github.event_name == 'pull_request'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .ccache-pr
+        key: pr-v1-${{ inputs.prefix }}-${{ github.event.pull_request.number }}-${{ github.sha }}
+        restore-keys: pr-v1-${{ inputs.prefix }}-${{ github.event.pull_request.number }}-
+    - id: configure
+      shell: bash
+      env:
+        CACHE_PATH: ${{ inputs.path }}
+        BASE_KEY: ${{ steps.base.outputs.cache-primary-key }}
+        BASE_HIT: ${{ steps.base.outputs.cache-hit }}
+        DELTA_KEY: ${{ steps.delta.outputs.cache-primary-key }}
+        DELTA_HIT: ${{ steps.delta.outputs.cache-hit }}
+      run: bash .github/actions/restore-ccache/configure.sh

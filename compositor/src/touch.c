@@ -18,6 +18,7 @@
 #include "listen.h"
 #include "lock.h"
 #include "output.h"
+#include "recovery_panel.h"
 #include "scene/scene.h"
 #include "scene/surface.h"
 #include "server.h"
@@ -54,6 +55,7 @@ _Static_assert(VELA_POINTER_OWNER_BUTTONS >= WLR_POINTER_BUTTONS_CAP, "track eve
 struct touch_destination {
     struct wlr_surface *surface;
     enum vela_decoration_part part;
+    enum vela_recovery_action recovery;
     uint32_t edges;
     bool decoration;
 };
@@ -455,6 +457,9 @@ static struct touch_destination destination_at(
     struct vela_server *server, const struct vela_hit *hit, double lx, double ly)
 {
     struct touch_destination dest = { .surface = hit->surface };
+    if (server->recovery_panel) {
+        dest.recovery = vela_recovery_panel_hit(server, hit->node, lx, ly);
+    }
     struct vela_view *view = vela_interact_touch_decoration(server, hit, lx, ly, &dest.edges);
     if (view) {
         dest.decoration = true;
@@ -483,7 +488,7 @@ static bool op_same_target(void *data, const struct vela_touch_sequence *sequenc
     struct vela_hit hit = vela_scene_at(touch->server->scene, lx, ly);
     struct touch_destination here = destination_at(touch->server, &hit, lx, ly);
     return down->surface == here.surface && down->decoration == here.decoration && down->part == here.part
-        && down->edges == here.edges;
+        && down->edges == here.edges && down->recovery == here.recovery;
 }
 
 static struct vela_touch_pick op_route_at(void *data, struct vela_touch_sequence *sequence, double lx, double ly)
@@ -940,10 +945,11 @@ static void handle_touch_cancel(struct wl_listener *listener, void *data)
         if (finger) {
             vela_touch_mark_hide(&device->feedback.dots[finger - device->sequence.fingers]);
         }
-        // A release into the drag grab would commit the drop. Keep the
-        // normal device-cancel release for ordinary pointer presses.
+        // A synthetic release must not commit a drop or a recovery action
+        // (including confirming logout). Ordinary clients still get one.
         struct wlr_drag *drag = touch->server->seat->drag;
-        if (drag && drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_POINTER
+        if (((drag && drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_POINTER)
+                || touch->server->interaction->recovery_press != VELA_RECOVERY_NONE)
             && touch->core.pointer_sequence == &device->sequence && event->touch_id == device->sequence.first_id) {
             vela_touch_sequence_take_back(&touch->core, &device->sequence, event->time_msec);
         }
@@ -990,6 +996,9 @@ static void handle_tool_proximity(struct wl_listener *listener, void *data)
     if (event->state == WLR_TABLET_TOOL_PROXIMITY_OUT) {
         device->tip_down = false;
         device->pen_axes = 0;
+        if (touch->core.pointer_pen == &device->pen) {
+            touch->server->interaction->recovery_press = VELA_RECOVERY_NONE;
+        }
         vela_touch_pen_release_all(&touch->core, &device->pen, event->time_msec);
         return;
     }

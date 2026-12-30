@@ -752,6 +752,12 @@ static void handle_button(struct wl_listener *listener, void *data)
         const struct wlr_pointer *pointer = wlr_pointer_from_input_device(other->device);
         for (size_t i = 0; i < pointer->button_count; ++i) {
             if (pointer->buttons[i] == event->button) {
+                // A merged release can come from a different mouse, even
+                // after the one that pressed the recovery button is gone.
+                struct vela_interaction *interaction = input->server->interaction;
+                if (interaction->grab_button == event->button) {
+                    interaction->recovery_press = VELA_RECOVERY_NONE;
+                }
                 return;
             }
         }
