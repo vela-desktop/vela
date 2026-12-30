@@ -7,7 +7,9 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
+#include <QScopeGuard>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <cstring>
@@ -16,6 +18,15 @@
 using namespace Qt::StringLiterals;
 
 namespace {
+
+const auto service = u"org.freedesktop.secrets"_s;
+const auto login = u"/org/freedesktop/secrets/collection/login"_s;
+const auto collection = u"org.freedesktop.Secret.Collection"_s;
+
+QString markerPath(const QString& name)
+{
+    return qEnvironmentVariable("VELA_TEST_MARKERS") + u'/' + name;
+}
 
 // Use the real QProcess framing and lifetime. The test binary substitutes
 // only its own --worker branch, with no libsecret or desktop connection.
@@ -29,10 +40,19 @@ int fixture()
         return 1;
     const auto request = QJsonDocument::fromJson(input.readLine(8192)).object();
     const auto action = request.value(u"action").toString();
-    if (action == u"lock") {
+    if (action == u"list" && QFile::exists(markerPath(u"busy"_s))) {
+        return output.write(R"({"result":"busy"})") > 0 ? 0 : 1;
+    }
+    if (action == u"lock" || (action == u"list" && QFile::exists(markerPath(u"locked"_s)))) {
         return output.write(R"({"state":"locked","result":"ok"})") > 0 ? 0 : 1;
     }
     if (action == u"list" || action == u"unlock") {
+        if (action == u"list" && QFile::exists(markerPath(u"pause"_s))) {
+            QFile reading(markerPath(u"reading"_s));
+            if (!reading.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return 1;
+            // Hold the old snapshot while the lock notification is delivered.
+            for (int i = 0; i < 500 && QFile::exists(markerPath(u"pause"_s)); ++i) QTest::qSleep(10);
+        }
         return output.write(R"({"state":"ready","result":"ok","entries":[{"label":"Current"}]})") > 0 ? 0 : 1;
     }
     if (action == u"remove") {
@@ -76,7 +96,6 @@ class VaultTest : public QObject {
 private slots:
     void lockUnlock()
     {
-        const auto service = u"org.freedesktop.secrets"_s;
         auto bus = QDBusConnection::sessionBus();
         QVERIFY(bus.registerService(service));
         Vault vault;
@@ -93,6 +112,128 @@ private slots:
         QVERIFY(bus.unregisterService(service));
     }
 
+    void itemNotifications()
+    {
+        auto bus = QDBusConnection::sessionBus();
+        QVERIFY(bus.registerService(service));
+        Vault vault;
+        vault.refresh();
+        QTRY_COMPARE(vault.state(), u"ready"_s);
+        QSignalSpy invalidated(&vault, &Vault::itemInvalidated);
+        const auto path = login + u"/4"_s;
+        for (const auto& member : { u"ItemChanged"_s, u"ItemDeleted"_s }) {
+            auto change = QDBusMessage::createSignal(login, collection, member);
+            change << QDBusObjectPath(path);
+            QVERIFY(bus.send(change));
+        }
+        auto properties =
+            QDBusMessage::createSignal(path, u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s);
+        properties << u"org.freedesktop.Secret.Item"_s << QVariantMap { { u"Label"_s, u"Changed"_s } } << QStringList();
+        QVERIFY(bus.send(properties));
+        QTRY_COMPARE(invalidated.count(), 3);
+        for (const auto& args : invalidated) QCOMPARE(args.first().toString(), path);
+        QTRY_VERIFY(!vault.busy() && !vault.pending());
+        QCOMPARE(vault.state(), u"ready"_s);
+        QVERIFY(bus.unregisterService(service));
+    }
+
+    void contention_data()
+    {
+        QTest::addColumn<bool>("stalled");
+        QTest::newRow("finished") << false;
+        QTest::newRow("stalled") << true;
+    }
+
+    void contention()
+    {
+        QFETCH(bool, stalled);
+        auto bus = QDBusConnection::sessionBus();
+        QVERIFY(bus.registerService(service));
+        QFile writer(markerPath(u"busy"_s));
+        const auto cleanup = qScopeGuard([&] {
+            if (writer.exists()) writer.remove();
+            bus.unregisterService(service);
+        });
+        Vault vault;
+        vault.refresh();
+        QTRY_COMPARE(vault.state(), u"ready"_s);
+        QVERIFY(writer.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        vault.refresh();
+        QTRY_VERIFY(!vault.busy() && vault.pending());
+        QCOMPARE(vault.state(), u"ready"_s);
+        QCOMPARE(vault.entries().size(), 1);
+        vault.remove(u"ok"_s);
+        QVERIFY(!vault.busy());
+        if (stalled) {
+            // Exercise the same retry limit with explicit refreshes instead
+            // of sleeping through each backoff interval.
+            for (int i = 0; i < 12 && vault.pending(); ++i) {
+                vault.refresh();
+                QTRY_VERIFY(!vault.busy());
+            }
+            QCOMPARE(vault.state(), u"unavailable"_s);
+            QVERIFY(vault.entries().isEmpty());
+            QVERIFY(vault.error());
+        } else {
+            QVERIFY(writer.remove());
+            QTRY_VERIFY(!vault.busy() && !vault.pending());
+            QCOMPARE(vault.state(), u"ready"_s);
+            QVERIFY(vault.message().isEmpty());
+        }
+    }
+
+    void lockDuringRefresh_data()
+    {
+        QTest::addColumn<bool>("invalidate");
+        QTest::newRow("Locked changed") << false;
+        QTest::newRow("Locked invalidated") << true;
+    }
+
+    void lockDuringRefresh()
+    {
+        QFETCH(bool, invalidate);
+        auto bus = QDBusConnection::sessionBus();
+        QVERIFY(bus.registerService(service));
+        QFile pause(markerPath(u"pause"_s));
+        QFile locked(markerPath(u"locked"_s));
+        const auto cleanup = qScopeGuard([&] {
+            if (pause.exists()) pause.remove();
+            locked.remove();
+            QFile::remove(markerPath(u"reading"_s));
+            bus.unregisterService(service);
+        });
+        Vault vault;
+        vault.refresh();
+        QTRY_COMPARE(vault.state(), u"ready"_s);
+        QVERIFY(pause.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        vault.refresh();
+        QTRY_VERIFY(QFile::exists(markerPath(u"reading"_s)));
+        QVERIFY(locked.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+        auto change = QDBusMessage::createSignal(login, u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s);
+        QVariantMap changed;
+        QStringList invalidated;
+        if (invalidate)
+            invalidated << u"Locked"_s;
+        else
+            changed.insert(u"Locked"_s, true);
+        change << collection << changed << invalidated;
+        QVERIFY(bus.send(change));
+        QTRY_VERIFY(vault.entries().isEmpty());
+        QVERIFY(vault.busy());
+        QVERIFY(vault.pending());
+        bool obsolete = false;
+        connect(&vault, &Vault::contentsChanged, &vault, [&] { obsolete |= vault.state() == u"ready"; });
+        QVERIFY(pause.remove());
+        QTimer burst;
+        connect(&burst, &QTimer::timeout, &vault, [&] { QVERIFY(bus.send(change)); });
+        burst.start(25);
+        QTRY_COMPARE_WITH_TIMEOUT(vault.state(), u"locked"_s, 2000);
+        burst.stop();
+        QTRY_VERIFY(!vault.busy() && !vault.pending());
+        QVERIFY(!obsolete);
+        QVERIFY(vault.message().isEmpty());
+    }
+
     void missingSnapshot_data()
     {
         QTest::addColumn<QString>("result");
@@ -103,7 +244,6 @@ private slots:
     void missingSnapshot()
     {
         QFETCH(QString, result);
-        const auto service = u"org.freedesktop.secrets"_s;
         auto bus = QDBusConnection::sessionBus();
         QVERIFY(bus.registerService(service));
         Vault vault;
@@ -130,7 +270,6 @@ private slots:
     void interrupted()
     {
         QFETCH(QString, mode);
-        const auto service = u"org.freedesktop.secrets"_s;
         auto bus = QDBusConnection::sessionBus();
         QVERIFY(bus.registerService(service));
         Vault vault;
@@ -178,6 +317,8 @@ int main(int argc, char** argv)
 {
     if (qgetenv("VELA_TEST_PRIVATE_BUS") != "1" || qEnvironmentVariableIsEmpty("XDG_RUNTIME_DIR")) return 1;
     if (argc == 2 && std::strcmp(argv[1], "--worker") == 0) return fixture();
+    QTemporaryDir markers;
+    if (!markers.isValid() || !qputenv("VELA_TEST_MARKERS", QFile::encodeName(markers.path()))) return 1;
     QCoreApplication app(argc, argv);
     VaultTest test;
     return QTest::qExec(&test, argc, argv);

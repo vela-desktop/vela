@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <QDBusMessage>
+#include <QDBusObjectPath>
 #include <QDBusServiceWatcher>
 #include <QJsonObject>
 #include <QProcess>
@@ -19,6 +21,7 @@ class Vault final : public QObject {
     Q_PROPERTY(QVariantList entries READ entries NOTIFY contentsChanged FINAL)
     Q_PROPERTY(QVariantList sources READ sources NOTIFY contentsChanged FINAL)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged FINAL)
+    Q_PROPERTY(bool pending READ pending NOTIFY pendingChanged FINAL)
     Q_PROPERTY(bool error READ error NOTIFY messageChanged FINAL)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged FINAL)
 
@@ -30,6 +33,7 @@ public:
     QVariantList entries() const { return m_entries; }
     QVariantList sources() const { return m_sources; }
     bool busy() const { return m_busy; }
+    bool pending() const { return m_dirty; }
     bool error() const { return m_error; }
     QString message() const { return m_message; }
 
@@ -46,10 +50,14 @@ public:
 signals:
     void contentsChanged();
     void busyChanged();
+    void pendingChanged();
+    void itemInvalidated(const QString& path);
     void messageChanged();
 
 private slots:
-    void scheduleRefresh();
+    void itemChanged(const QDBusObjectPath& path);
+    void propertiesChanged(const QString& interface, const QVariantMap& changed, const QStringList& invalidated,
+        const QDBusMessage& message);
 
 private:
     void start(QJsonObject request, const QString& password = {});
@@ -58,6 +66,8 @@ private:
     void showMessage(const QString& text, bool error);
     void clearContents();
     void ownerChanged();
+    void scheduleRefresh();
+    void beginRequest(const QString& action);
 
     QDBusServiceWatcher m_watcher;
     std::unique_ptr<QTemporaryDir> m_importDir;
@@ -75,6 +85,7 @@ private:
     bool m_changed = false;
     bool m_expired = false;
     bool m_dirty = false;
-    bool m_mutation = false;
-    bool m_unlocking = false;
+    bool m_lockedDuringRequest = false;
+    int m_readRetries = 0;
+    QString m_action;
 };

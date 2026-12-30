@@ -1,6 +1,6 @@
 # Vela Secrets
 
-> **Status:** Accepted. **Checked:** 27 December 2026, `016ab161`.
+> **Status:** Accepted. **Checked:** 30 December 2026, 0.3 development branch.
 >
 > **Remaining:** This 0.3 development prototype is for a disposable VM.
 > [Limits](#limits) cover sign-in, application compatibility and recovery.
@@ -69,6 +69,14 @@ stop failed, the next launcher must retire that private service before the
 regular selector can mistake it for the distribution's oo7. It refuses to
 do this while another graphical session may still need the service.
 
+Both builds install the recovery hook. A failed service stop keeps the
+login record for a retry but still requests target shutdown. If an earlier
+login left the target running, recovery requires a matching display record,
+no live display lock or starting worker, and no competing desktop or queued
+target job. The ordinary login reserves its display before starting its
+asynchronous credential check, including when logind still calls it a TTY.
+Keep the records in place if recovery refuses a login.
+
 The unit uses a separate data home under `$XDG_STATE_HOME/vela/secrets`
 (normally `~/.local/state/vela/secrets`) and a private PAM socket. This
 keeps [oo7's automatic discovery](https://github.com/linux-credentials/oo7/blob/0.7.3/server/src/service/discovery.rs)
@@ -81,6 +89,20 @@ address a specific D-Bus owner. A changed owner invalidates the displayed
 records. A per-user lock serializes Vela writers. Values travel by pipe to
 the worker and over an encrypted Secret Service session to the destination.
 Vela never puts passwords in command arguments or environment variables.
+
+oo7 exposes timestamps in seconds. Before changing or deleting a record,
+Vela publishes a new random revision for that item in a private runtime
+file. It stores only D-Bus object paths and revisions. A stale confirmation
+is rejected even if two Vela windows submit edits during the same second.
+An interrupted write can require a refresh even when the value did not
+change. A separate record lock protects revision reads without blocking
+lists during a long import.
+
+The manager preserves drafts across unrelated writes. A changed target or
+source invalidates its dialog. Lock and owner changes clear the view.
+Notifications start a 100 ms refresh timer without postponing a pending
+refresh. A stalled edit can prevent a consistent read. After ten retries
+at 500 ms intervals the manager discards the old view and drafts.
 
 ## What import copies
 
@@ -98,14 +120,20 @@ cancellation remove it.
 | `keyrings/*.keyring` | Legacy GNOME Keyring files supported by oo7, including unprotected files. Keep the application attributes. |
 | `kwalletd/*.kwl` | Password-protected classic KWallet files. Use the matching `.salt` and `_attributes.json` when present. Restore Secret Service attributes and binary data. Recognize Chrome, Chromium and Brave Safe Storage by both folder and key. |
 
+The worker checks the whole source before reading individual values.
 Matching uses lookup attributes, including browser application names and
-CLI service/username pairs. Creation never requests replacement. Ambiguous
-matches are skipped, and entries without a usable identity or value count
-as failures. An interruption can leave earlier copies in place. The service
-can also finish a write just as a cancellation arrives. The manager reports
+CLI service/username pairs. When a lookup could identify several source
+entries, the worker skips all of them regardless of order. It also skips
+all KWallet locations sharing one ambiguous attributes-file key. A slash
+in an otherwise unambiguous entry name remains valid. Existing matches
+are skipped and creation never requests replacement. Entries without a
+usable identity or value count as failures. An interruption can leave
+earlier copies in place. The service can also finish a write just as a
+cancellation arrives. The manager reports
 the minimum confirmed number of copies and stops on an unconfirmed write.
-Refresh and retry to skip any saved items. The manager refuses ambiguous
-changes and deletions.
+Refresh and retry to skip any saved items. The manager refuses changes
+and deletions if the displayed name, service and account do not distinguish
+the record, even when hidden profile attributes differ.
 
 Totals cover entries exposed by [oo7's converter](https://github.com/linux-credentials/oo7/blob/0.7.3/server/src/migration.rs).
 It can omit unsupported wallet entries and normalize custom MIME types to
@@ -126,7 +154,8 @@ and the configured oo7 binary. Pass `--daemon PATH` for a nonstandard
 installation. It starts an isolated test bus, simulates the systemd identity
 queries and uses a real oo7 store in tmpfs. It exercises ownership changes,
 duplicate handling, interrupted input, writer contention, persistence,
-ambiguous deletion, locking and resuming a cancelled batch of 128 items.
+ambiguous deletion, same-second changes, both import orders, locking and
+resuming a cancelled batch of 128 items.
 
 For a session test record the source checksums and create synthetic browser
 and CLI entries with the original providers before signing out. Verify the

@@ -42,8 +42,46 @@ Window {
     }
     onShownChanged: if (!shown) reset()
     onReadyChanged: if (!ready) reset()
-    onBusyChanged: if (busy) dialog.dismiss()
-    onEntriesChanged: if (dialog.target) dialog.dismiss()
+    onEntriesChanged: {
+        if (dialog.target && !entries.some(item => item.id === dialog.target.id))
+            dialog.dismiss()
+    }
+    Connections {
+        target: root.vault
+        function onItemInvalidated(path) {
+            if (dialog.target?.path === path)
+                dialog.dismiss()
+        }
+    }
+
+    // Both the details and the dialog body can exceed their viewport.
+    // A ListView handles its own current row, but it can be inside the body.
+    readonly property Flickable focusView: {
+        for (let item = activeFocusItem?.parent; item; item = item.parent) {
+            const view = item as Flickable
+            if (view && !(view instanceof ListView))
+                return view
+        }
+        return null
+    }
+    function showFocus() {
+        const view = focusView
+        const item = activeFocusItem
+        if (!view || !item || !item.visible)
+            return
+        const top = item.mapToItem(view.contentItem, 0, 0).y
+        const bottom = top + item.height
+        if (top < view.contentY + 4)
+            view.contentY = Math.max(0, top - 8)
+        else if (bottom > view.contentY + view.height - 4)
+            view.contentY = Math.max(0, Math.min(view.contentHeight, bottom + 8) - view.height)
+    }
+    onActiveFocusItemChanged: Qt.callLater(showFocus)
+    Connections {
+        target: root.focusView
+        function onHeightChanged() { Qt.callLater(root.showFocus) }
+        function onContentHeightChanged() { Qt.callLater(root.showFocus) }
+    }
 
     Shortcut {
         sequences: [StandardKey.Find]
@@ -302,6 +340,7 @@ Window {
 
                     Flickable {
                         id: detailsView
+                        objectName: "detailsView"
                         anchors { fill: parent; margins: 8 }
                         contentWidth: width
                         contentHeight: details.height
@@ -342,11 +381,13 @@ Window {
                                 Button {
                                     objectName: "update"
                                     visible: !!root.entry?.editable
+                                    enabled: !root.backend.pending
                                     text: qsTr("Change password…")
                                     onClicked: dialog.begin("update", root.entry)
                                 }
                                 Button {
                                     objectName: "remove"
+                                    enabled: !root.backend.pending
                                     text: qsTr("Delete…")
                                     icon.name: "edit-delete"
                                     onClicked: dialog.begin("remove", root.entry)

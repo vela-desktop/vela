@@ -11,11 +11,13 @@ Item {
         id: fake
         property string state: "ready"
         property bool busy: false
+        property bool pending: false
         property string message
         property bool error: false
         property var entries: []
         property var sources: []
         property var calls: []
+        signal itemInvalidated(string path)
         function refresh() { calls.push("refresh") }
         function lock() { calls.push("lock") }
         function unlock() { calls.push("unlock") }
@@ -28,6 +30,11 @@ Item {
     }
 
     Secrets.Main { id: manager; vault: fake }
+
+    Component {
+        id: largerHeading
+        Binding { property: "font.pixelSize"; value: 32 }
+    }
 
     TestCase {
         name: "SecretsManager"
@@ -46,12 +53,13 @@ Item {
         function init() {
             fake.state = "ready"
             fake.busy = false
+            fake.pending = false
             fake.error = false
             fake.message = ""
             fake.calls = []
             fake.entries = [
-                { id: "1", label: "Browser", account: "alice", service: "local", editable: false },
-                { id: "2", label: "<b>Server</b>", account: "bob", service: "example.test", editable: true }
+                { id: "1", path: "/one", label: "Browser", account: "alice", service: "local", editable: false },
+                { id: "2", path: "/two", label: "<b>Server</b>", account: "bob", service: "example.test", editable: true }
             ]
             fake.sources = [
                 { id: "a", name: "Personal", kind: "kwallet" },
@@ -66,6 +74,8 @@ Item {
         function cleanup() {
             manager.hide()
             tryCompare(ui("credentialDialog"), "closing", false)
+            manager.width = 820
+            manager.height = 610
         }
 
         function test_search_and_display() {
@@ -235,7 +245,7 @@ Item {
         }
 
         function test_interruption_data() {
-            return ["lock", "unavailable", "hide", "escape", "busy", "archive"].map(tag => ({ tag }))
+            return ["lock", "unavailable", "hide", "escape", "archive"].map(tag => ({ tag }))
         }
         function test_interruption(data) {
             click(data.tag === "archive" ? "import" : "add")
@@ -250,13 +260,113 @@ Item {
             case "unavailable": fake.state = "unavailable"; break
             case "hide": manager.hide(); break
             case "escape": keyClick(Qt.Key_Escape); break
-            case "busy": fake.busy = true; break
             case "archive": fake.sources = []; break
             }
             compare(field.text, "")
             verify(!field.canUndo)
             compare(fake.calls.length, 0)
             tryCompare(ui("credentialDialog"), "visible", false)
+        }
+
+        function test_unrelated_refresh_data() {
+            return ["add", "update", "import"].map(tag => ({ tag }))
+        }
+        function test_unrelated_refresh(data) {
+            if (data.tag === "update") {
+                ui("entries").currentIndex = 1
+                waitForItemPolished(ui("update").parent)
+            }
+            click(data.tag)
+            if (data.tag === "import")
+                keyClick(Qt.Key_Return)
+            if (data.tag === "add")
+                ui("name").text = "mailbox"
+            const field = ui("password")
+            field.forceActiveFocus()
+            field.text = "sample"
+            verify(ui("button:apply").enabled)
+            fake.itemInvalidated("/one")
+            fake.pending = true
+            verify(!ui("button:apply").enabled)
+            fake.busy = true
+            fake.pending = false
+            verify(!ui("button:apply").enabled)
+            keyClick(Qt.Key_Return)
+            fake.entries = [fake.entries[1]]
+            fake.sources = fake.sources.slice()
+            fake.busy = false
+            verify(field.activeFocus)
+            compare(field.text, "sample")
+            compare(fake.calls.length, 0)
+            keyClick(Qt.Key_Return)
+            compare(fake.calls.length, 1)
+            compare(fake.calls[0][0], data.tag)
+            compare(field.text, "")
+        }
+
+        function test_invalidate_before_refresh_data() {
+            return ["update", "remove"].map(tag => ({ tag }))
+        }
+        function test_invalidate_before_refresh(data) {
+            ui("entries").currentIndex = 1
+            waitForItemPolished(ui("update").parent)
+            click(data.tag)
+            if (data.tag === "update")
+                ui("password").text = "sample"
+            verify(ui("button:apply").enabled)
+            fake.pending = true
+            verify(!ui("button:apply").enabled)
+            fake.itemInvalidated("/two")
+            compare(ui("password").text, "")
+            verify(!ui("credentialDialog").target)
+            tryCompare(ui("credentialDialog"), "visible", false)
+            verify(!ui("remove").enabled)
+            verify(!ui("update").enabled)
+            compare(fake.calls.length, 0)
+        }
+
+        function checkFocus(name, viewport) {
+            const item = ui(name)
+            tryCompare(item, "activeFocus", true)
+            tryVerify(() => {
+                const y = item.mapToItem(viewport, 0, 0).y
+                return y >= 0 && y + item.height <= viewport.height
+            }, 2000, name + " outside viewport")
+        }
+
+        function test_focus_in_small_window() {
+            manager.width = manager.minimumWidth
+            manager.height = manager.minimumHeight
+            fake.entries = [
+                { id: "1", label: "W".repeat(256), account: "A".repeat(256), service: "W".repeat(256), editable: true }
+            ]
+            const view = ui("detailsView")
+            tryVerify(() => view.contentHeight > view.height)
+            ui("entries").forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Tab)
+            checkFocus("update", view)
+            const previousHeight = view.contentHeight
+            createTemporaryObject(largerHeading, manager, { target: ui("entryName") })
+            tryVerify(() => view.contentHeight > previousHeight)
+            checkFocus("update", view)
+            keyClick(Qt.Key_Tab)
+            checkFocus("remove", view)
+            view.contentY = 0
+            keyClick(Qt.Key_Backtab, Qt.ShiftModifier)
+            checkFocus("update", view)
+            keyClick(Qt.Key_Space)
+            const body = ui("dialogBody")
+            tryVerify(() => body.contentHeight > body.height)
+            checkFocus("password", body)
+            const previousBodyHeight = body.contentHeight
+            createTemporaryObject(largerHeading, manager, { target: findChild(ui("credentialDialog"), "entryName") })
+            tryVerify(() => body.contentHeight > previousBodyHeight)
+            checkFocus("password", body)
+            keyClick(Qt.Key_Tab)
+            checkFocus("button:cancel", manager.contentItem)
+            body.contentY = 0
+            keyClick(Qt.Key_Backtab, Qt.ShiftModifier)
+            checkFocus("password", body)
         }
 
         function test_replaced_entry_cancels_delete() {

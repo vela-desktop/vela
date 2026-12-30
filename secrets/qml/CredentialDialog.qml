@@ -19,11 +19,12 @@ Dialog {
     readonly property bool gnome: importing && sources.some(source => source.id === sourceId && source.kind === "gnome")
     readonly property bool missing: importing && sources.length === 0
     readonly property bool tooLong: label.length > 256 || account.length > 256 || secretField.length > 4096
-    readonly property bool valid: !tooLong && (removing ? !!target : (secretField.length > 0 || gnome)
+    readonly property bool valid: !backend.busy && !backend.pending
+        && !tooLong && (removing ? !!target : (secretField.length > 0 || gnome)
         && (adding ? label.text.trim() !== "" : importing ? sourceId !== "" : !!target?.editable))
 
     function begin(operation, entry = null) {
-        if (visible || backend.busy || backend.state !== "ready")
+        if (visible || backend.busy || (entry && backend.pending) || backend.state !== "ready")
             return
         target = entry
         action = operation
@@ -49,12 +50,15 @@ Dialog {
         close()
         clearFields()
     }
-    onSourcesChanged: if (visible && importing) dismiss()
+    onSourcesChanged: {
+        if (visible && importing && sourceId && !sources.some(source => source.id === sourceId))
+            dismiss()
+    }
     onVisibleChanged: if (!visible) action = ""
 
     onChosen: value => {
         try {
-            if (value !== "apply" || !valid || backend.busy || backend.state !== "ready")
+            if (value !== "apply" || !valid || backend.state !== "ready")
                 return
             if (adding)
                 backend.add(label.text.trim(), account.text.trim(), secretField.text)

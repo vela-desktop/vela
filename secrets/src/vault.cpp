@@ -18,6 +18,9 @@ using namespace Qt::StringLiterals;
 
 namespace {
 const auto service = u"org.freedesktop.secrets"_s;
+const auto login = u"/org/freedesktop/secrets/collection/login"_s;
+const auto collection = u"org.freedesktop.Secret.Collection"_s;
+constexpr int refreshDelay = 100;
 }
 
 Vault::Vault(QObject* parent)
@@ -26,15 +29,14 @@ Vault::Vault(QObject* parent)
 {
     connect(&m_watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, &Vault::ownerChanged);
     m_refresh.setSingleShot(true);
-    m_refresh.setInterval(100);
     connect(&m_refresh, &QTimer::timeout, this, &Vault::refresh);
     // Coalesce a burst of writes from one application. A notification never
     // carries the value. Read a fresh snapshot through the checked worker.
     auto bus = QDBusConnection::sessionBus();
-    bus.connect(
-        service, {}, u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s, this, SLOT(scheduleRefresh()));
+    bus.connect(service, {}, u"org.freedesktop.DBus.Properties"_s, u"PropertiesChanged"_s, this,
+        SLOT(propertiesChanged(QString, QVariantMap, QStringList, QDBusMessage)));
     for (const auto& member : { u"ItemCreated"_s, u"ItemDeleted"_s, u"ItemChanged"_s }) {
-        bus.connect(service, {}, u"org.freedesktop.Secret.Collection"_s, member, this, SLOT(scheduleRefresh()));
+        bus.connect(service, login, collection, member, this, SLOT(itemChanged(QDBusObjectPath)));
     }
     m_worker.setStandardErrorFile(QProcess::nullDevice());
     connect(&m_worker, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -67,7 +69,6 @@ Vault::~Vault()
 void Vault::clearContents()
 {
     m_state = u"unavailable"_s;
-    m_owner.clear();
     m_entries.clear();
     m_sources.clear();
     emit contentsChanged();
@@ -76,26 +77,66 @@ void Vault::clearContents()
 void Vault::ownerChanged()
 {
     m_changed = true;
+    m_owner.clear();
     clearContents();
     cancel();
     scheduleRefresh();
 }
 
+void Vault::itemChanged(const QDBusObjectPath& path)
+{
+    // An external writer can replace a password without changing the
+    // second-resolution timestamp used in a snapshot.
+    emit itemInvalidated(path.path());
+    scheduleRefresh();
+}
+
+void Vault::propertiesChanged(
+    const QString& interface, const QVariantMap& changed, const QStringList& invalidated, const QDBusMessage& message)
+{
+    const bool item = interface == u"org.freedesktop.Secret.Item" && message.path().startsWith(login + u'/');
+    if (!item && (interface != collection || message.path() != login)) return;
+    if (changed.value(u"Locked"_s).toBool() || invalidated.contains(u"Locked"_s)) {
+        // Drop the view before waiting for a worker. Ignore an older list
+        // even if its process had already finished when the signal arrived.
+        if (m_busy) {
+            m_lockedDuringRequest = true;
+            if (m_action != u"list" && m_action != u"lock") cancel();
+        }
+        if (m_state == u"ready") clearContents();
+    } else if (item) {
+        emit itemInvalidated(message.path());
+    }
+    scheduleRefresh();
+}
+
 void Vault::scheduleRefresh()
 {
-    if (m_busy)
-        m_dirty = true;
-    else
-        m_refresh.start();
+    // Start the interval on the first notification, even under a steady
+    // stream of writes. A busy worker leaves one follow-up read queued.
+    if (m_dirty) return;
+    m_dirty = true;
+    if (!m_busy) m_refresh.start(refreshDelay);
+    emit pendingChanged();
+}
+
+void Vault::beginRequest(const QString& action)
+{
+    m_refresh.stop();
+    m_busy = true;
+    m_action = action;
+    m_cancelled = m_changed = m_expired = m_lockedDuringRequest = false;
+    emit busyChanged();
+    if (m_dirty) {
+        m_dirty = false;
+        emit pendingChanged();
+    }
 }
 
 void Vault::refresh()
 {
     if (m_busy || qgetenv("VELA_SECRET_BACKEND") != "oo7") return;
-    m_refresh.stop();
-    m_busy = true;
-    m_cancelled = m_changed = m_expired = m_dirty = m_mutation = false;
-    emit busyChanged();
+    beginRequest(u"list"_s);
     auto query = QDBusMessage::createMethodCall(
         u"org.freedesktop.DBus"_s, u"/org/freedesktop/DBus"_s, u"org.freedesktop.DBus"_s, u"GetNameOwner"_s);
     query << service;
@@ -117,6 +158,7 @@ void Vault::start(QJsonObject request, const QString& password)
     const auto action = request.value(u"action"_s).toString();
     if (action != u"list") {
         if (m_busy || m_owner.isEmpty() || m_state != (action == u"unlock" ? u"locked" : u"ready")) return;
+        if (m_dirty && action != u"lock" && action != u"unlock") return;
         if (action == u"add" || action == u"update" || action == u"import") {
             if ((password.isEmpty() && action != u"import") || password.size() > 4096 || password.contains(QChar::Null)
                 || !password.isValidUtf16()) {
@@ -124,10 +166,7 @@ void Vault::start(QJsonObject request, const QString& password)
                 return;
             }
         }
-        m_refresh.stop();
-        m_cancelled = m_changed = m_expired = m_dirty = false;
-        m_busy = m_mutation = true;
-        emit busyChanged();
+        beginRequest(action);
         clearMessage();
     }
 
@@ -137,7 +176,6 @@ void Vault::start(QJsonObject request, const QString& password)
     env.remove(u"G_DBUS_DEBUG"_s);
     env.remove(u"G_MESSAGES_DEBUG"_s);
     env.insert(u"SECRET_SERVICE_BUS_NAME"_s, m_owner);
-    m_unlocking = action == u"unlock";
     if (action == u"import") {
         // The parent can still remove the worker's temporary copy if the
         // worker had to be killed. A normal cancellation also cleans up in
@@ -174,7 +212,23 @@ void Vault::finish(const QJsonObject& response)
     m_deadline.stop();
     m_importDir.reset();
     const auto state = response.value(u"state"_s).toString();
-    if (m_changed || m_cancelled || (state != u"ready" && state != u"locked")) {
+    const bool mutation = m_action != u"list";
+    // A concurrent Vela writer can briefly prevent a coherent list. Keep
+    // drafts and disable submission until a new snapshot arrives. Limit
+    // retries so a stalled writer cannot leave old information on screen.
+    const bool retry = !mutation && !m_changed && !m_cancelled && response.value(u"result"_s).toString() == u"busy"
+        && m_readRetries < 10;
+    if (retry) {
+        ++m_readRetries;
+        scheduleRefresh();
+        m_refresh.start(500);
+        m_busy = false;
+        emit busyChanged();
+        return;
+    }
+    m_readRetries = 0;
+    const bool usable = state == u"locked" || (state == u"ready" && !m_lockedDuringRequest);
+    if (m_changed || m_cancelled || !usable) {
         clearContents();
     } else {
         m_state = state;
@@ -185,19 +239,21 @@ void Vault::finish(const QJsonObject& response)
 
     // A refresh after a service disappearance can fail too. Keep the
     // operation's outcome visible until dismissed or a new operation starts.
-    if (m_mutation || m_message.isEmpty()) report(response, state);
+    if (mutation || m_message.isEmpty()) report(response, state);
     m_busy = false;
     emit busyChanged();
-    if (m_dirty || (m_mutation && (m_cancelled || m_state == u"unavailable"))) m_refresh.start();
+    if (m_dirty || (mutation && (m_cancelled || m_state == u"unavailable"))) m_refresh.start(refreshDelay);
 }
 
 void Vault::report(const QJsonObject& response, const QString& state)
 {
     const auto result = response.value(u"result"_s).toString();
+    const bool unlocking = m_action == u"unlock";
+    const bool mutation = m_action != u"list";
     QStringList summary;
     if (m_changed)
         summary << tr("The password service changed. Check the list before trying again.");
-    else if (result == u"unlockFailed" || (m_unlocking && (m_cancelled || result == u"cancelled"))) {
+    else if (result == u"unlockFailed" || (unlocking && (m_cancelled || result == u"cancelled"))) {
         summary << tr(
             "Unlock did not finish. Close any open password prompt. If you cannot retry, sign out and back in.");
     } else if (m_expired)
@@ -220,7 +276,7 @@ void Vault::report(const QJsonObject& response, const QString& state)
         if (interrupted && !m_cancelled) summary << tr("Import interrupted. Check the list before trying again.");
         showMessage(summary.join(u' '), failed > 0 || interrupted || m_expired || m_changed);
     } else if (!summary.isEmpty()) {
-        showMessage(summary.first(), m_changed || m_expired || m_unlocking || result == u"unlockFailed");
+        showMessage(summary.first(), m_changed || m_expired || unlocking || result == u"unlockFailed");
     } else if (result == u"duplicate") {
         showMessage(tr("A matching credential already exists."), true);
     } else if (result == u"stale") {
@@ -229,11 +285,11 @@ void Vault::report(const QJsonObject& response, const QString& state)
         showMessage(tr("Could not identify a single credential. No changes were made."), true);
     } else if (result == u"archive") {
         showMessage(tr("Could not open the archive. Check its password and format."), true);
-    } else if (result == u"unconfirmed" || (m_mutation && result.isEmpty())) {
+    } else if (result == u"unconfirmed" || (mutation && result.isEmpty())) {
         showMessage(tr("The service did not confirm the change. Check the list before trying again."), true);
     } else if (result != u"ok") {
         showMessage(tr("The operation failed. Check that the Vela Secrets session is running and refresh."), true);
-    } else if (m_mutation && !m_unlocking && state != u"locked") {
+    } else if (mutation && !unlocking && state != u"locked") {
         showMessage(tr("Changes saved."), false);
     }
 }
