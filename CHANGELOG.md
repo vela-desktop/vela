@@ -10,6 +10,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Apps installed during a session, including Firefox, now get their icons
+  in Start and on the taskbar without signing out.
+- Settings > System offers only installed password managers. If yours is
+  missing, you can reinstall it or choose a replacement. Vela keeps your
+  saved choice until you change it.
+
 - Repeatedly opening dialogs in GTK 4 apps using Vulkan on supported Mesa
   drivers now leaves fewer temporary objects in the compositor.
 - Vela can start in a [virtual machine without 3D acceleration](docs/virtual-machines.md#without-3d-acceleration)
