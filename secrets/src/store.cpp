@@ -12,7 +12,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QSaveFile>
 #include <QStandardPaths>
+#include <QUuid>
 #include <QScopeGuard>
 
 #include <algorithm>
@@ -40,21 +42,34 @@ bool persistentDefault(SecretCollection* collection)
     return collection && std::strcmp(g_dbus_proxy_get_object_path(G_DBUS_PROXY(collection)), loginPath) == 0;
 }
 
-bool takeLock(QFile& file)
+enum class LockResult { Acquired, Busy, Failed };
+
+LockResult takeLock(QFile& file, const QString& action)
 {
     const auto path = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    if (path.isEmpty()) return false;
+    if (path.isEmpty()) return LockResult::Failed;
     const int fd = open(QFile::encodeName(path + u"/vela-secrets.lock"_s).constData(),
         O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
-    if (fd < 0) return false;
+    if (fd < 0) return LockResult::Failed;
     if (!file.open(fd, QIODevice::ReadWrite, QFileDevice::AutoCloseHandle)) {
         close(fd);
-        return false;
+        return LockResult::Failed;
     }
     // Keep this inode in place. The kernel releases an interrupted writer's
     // lock on exit, including when a timed-out child had to be killed.
     struct stat st { };
-    return fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && flock(fd, LOCK_EX | LOCK_NB) == 0;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_uid != geteuid()) return LockResult::Failed;
+    const bool reader = action == u"list";
+    if (!reader && flock(fd, LOCK_EX | LOCK_NB) != 0) return LockResult::Failed;
+    // On Linux the record lock is independent of flock. Serialize only
+    // snapshot versions with edits and deletions. A long import appends
+    // records but never changes a version or blocks other windows' lists.
+    if (!reader && action != u"update" && action != u"remove") return LockResult::Acquired;
+    struct flock revisions { };
+    revisions.l_type = reader ? F_RDLCK : F_WRLCK;
+    revisions.l_whence = SEEK_SET;
+    if (fcntl(fd, F_OFD_SETLK, &revisions) == 0) return LockResult::Acquired;
+    return errno == EAGAIN || errno == EACCES ? LockResult::Busy : LockResult::Failed;
 }
 
 // A stock oo7 process can be running in another desktop. Its executable
@@ -100,10 +115,61 @@ GHashTable* table(const Attributes& attrs)
     return result;
 }
 
+QString itemPath(SecretItem* item)
+{
+    return QString::fromUtf8(g_dbus_proxy_get_object_path(G_DBUS_PROXY(item)));
+}
+
+// oo7 timestamps have one-second precision. Bind each confirmation to a
+// Vela write generation as well. Keep only object paths and random stamps,
+// never credential attributes or values. All writers hold the same flock.
+struct Revisions {
+    QJsonObject stamps;
+    QString fileName;
+
+    bool load()
+    {
+        fileName = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + u"/vela-secrets.revisions"_s;
+        const int fd = open(QFile::encodeName(fileName).constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        if (fd < 0) return errno == ENOENT;
+        QFile file;
+        if (!file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+            close(fd);
+            return false;
+        }
+        struct stat st { };
+        if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1) return false;
+        const auto doc = QJsonDocument::fromJson(file.readAll());
+        if (!doc.isObject() || file.error() != QFileDevice::NoError) return false;
+        stamps = doc.object();
+        return true;
+    }
+
+    bool advance(SecretItem* target, GList* items)
+    {
+        // Publish before the D-Bus call. A lost reply or killed worker
+        // must never leave the old confirmation usable after a write.
+        QJsonObject next;
+        for (auto* node = items; node; node = node->next) {
+            const auto path = itemPath(SECRET_ITEM(node->data));
+            if (stamps.contains(path)) next.insert(path, stamps.value(path));
+        }
+        next.insert(itemPath(target), QUuid::createUuid().toString());
+        QSaveFile file(fileName);
+        const auto bytes = QJsonDocument(next).toJson(QJsonDocument::Compact);
+        if (!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
+            || file.write(bytes) != bytes.size() || !file.commit())
+            return false;
+        stamps = next;
+        return true;
+    }
+};
+
 // A D-Bus path can be reused after a service restart. Bind each UI action
 // to the exact snapshot shown at confirmation, without ever fetching a value.
-QJsonObject describe(SecretItem* item)
+QJsonObject describe(SecretItem* item, const Revisions& revisions)
 {
+    const auto path = itemPath(item);
     const auto attrs = itemAttributes(item);
     g_autofree char* text = secret_item_get_label(item);
     const auto label = QString::fromUtf8(text);
@@ -111,20 +177,26 @@ QJsonObject describe(SecretItem* item)
     QByteArray identity;
     QDataStream out(&identity, QIODevice::WriteOnly);
     out << QByteArray(g_dbus_proxy_get_name(proxy)) << QByteArray(g_dbus_proxy_get_object_path(proxy)) << label << attrs
-        << quint64(secret_item_get_created(item)) << quint64(secret_item_get_modified(item));
+        << quint64(secret_item_get_created(item)) << quint64(secret_item_get_modified(item))
+        << revisions.stamps.value(path).toString();
     const auto id = QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex();
-    return { { u"id"_s, QString::fromLatin1(id) }, { u"label"_s, label },
+    return { { u"id"_s, QString::fromLatin1(id) }, { u"path"_s, path }, { u"label"_s, label },
         { u"account"_s, attrs.value(u"username"_s, attrs.value(u"user"_s)) },
         { u"service"_s, attrs.value(u"service"_s, attrs.value(u"application"_s, attrs.value(u"server"_s))) },
         { u"editable"_s, attrs.value(u"xdg:schema"_s) == QLatin1String(schema) } };
 }
 
-bool contains(const Attributes& attrs, const Attributes& lookup)
+// CredentialSummary shows just these three fields. An invisible attribute
+// like a browser profile cannot tell a user which entry they are deleting.
+bool indistinguishable(const QJsonObject& a, const QJsonObject& b)
 {
-    if (lookup.isEmpty()) return false;
-    for (auto it = lookup.cbegin(); it != lookup.cend(); ++it) {
-        const auto match = attrs.constFind(it.key());
-        if (match == attrs.cend() || *match != it.value()) return false;
+    for (const auto& field : { u"label"_s, u"account"_s, u"service"_s }) {
+        const auto left = a.value(field).toString().normalized(QString::NormalizationForm_C);
+        const auto right = b.value(field).toString().normalized(QString::NormalizationForm_C);
+        // A missing label uses a translated placeholder. That exact text
+        // could also be a real label in the user's locale.
+        if (field == u"label" && (left.isEmpty() || right.isEmpty())) continue;
+        if (left != right) return false;
     }
     return true;
 }
@@ -133,6 +205,7 @@ struct Store {
     SecretService* service = nullptr;
     SecretCollection* collection = nullptr;
     GCancellable* cancel = nullptr;
+    Revisions& revisions;
     QList<Attributes> existing;
 
     bool current() const
@@ -174,7 +247,8 @@ struct Store {
         if (entry.label.isEmpty() || lookup.isEmpty() || bytes.isEmpty()) return u"failed"_s;
         if (!current()) return u"interrupted"_s;
         for (const auto& attrs : std::as_const(existing)) {
-            if (contains(attrs, lookup) || contains(entry.attributes, lookupAttributes(attrs))) return u"duplicate"_s;
+            if (matchesLookup(attrs, lookup) || matchesLookup(entry.attributes, lookupAttributes(attrs)))
+                return u"duplicate"_s;
         }
         // Also check other collections and concurrent application writes.
         g_autoptr(GHashTable) query = table(lookup);
@@ -219,12 +293,17 @@ struct Store {
                 existing.append(itemAttributes(item));
                 continue;
             }
-            const auto snapshot = describe(item);
+            const auto snapshot = describe(item, revisions);
             if (snapshot.value(u"id"_s) != id) continue;
+            for (auto* other = items; other; other = other->next) {
+                if (other != node && indistinguishable(snapshot, describe(SECRET_ITEM(other->data), revisions)))
+                    return u"ambiguous"_s;
+            }
             if (!unique(item)) return u"ambiguous"_s;
-            if (!current()) return u"failed"_s;
+            if (action == u"update" && (!snapshot.value(u"editable"_s).toBool() || password.isEmpty()))
+                return u"failed"_s;
+            if (!current() || !revisions.advance(item, items)) return u"failed"_s;
             if (action == u"remove") return secret_item_delete_sync(item, cancel, nullptr) ? u"ok"_s : u"unconfirmed"_s;
-            if (!snapshot.value(u"editable"_s).toBool() || password.isEmpty()) return u"failed"_s;
             g_autoptr(SecretValue) value = secret_value_new(password.data(), password.size(), "text/plain");
             return secret_item_set_secret_sync(item, value, cancel, nullptr) ? u"ok"_s : u"unconfirmed"_s;
         }
@@ -260,7 +339,7 @@ struct Store {
                     return false;
                 return current();
             },
-            failed);
+            skipped, failed);
         if (loaded == ArchiveResult::Unavailable) return u"archive"_s;
         response.insert(u"copied"_s, copied);
         response.insert(u"skipped"_s, skipped);
@@ -280,9 +359,19 @@ QJsonObject execute(const QJsonObject& request, QByteArrayView password, GCancel
     const auto action = request.value(u"action"_s).toString();
     QJsonObject result;
     QString status = u"ok"_s;
-    if (action != u"list") {
-        QFile guard;
-        if (!takeLock(guard)) return {};
+    const bool listing = action == u"list";
+    QFile guard;
+    const auto lock = takeLock(guard, action);
+    if (listing && lock == LockResult::Busy) return { { u"result"_s, u"busy"_s } };
+    if (lock != LockResult::Acquired) return {};
+    Revisions revisions;
+    // Keep locking available even if the revision file is unreadable.
+    const bool versioned = revisions.load();
+    if (!versioned && action != u"lock") return {};
+    // Copy stamps before obtaining the metadata. A later write changes its
+    // stamp, so even a racing snapshot cannot authorize a stale action.
+    if (listing) guard.close();
+    if (!listing) {
         g_autoptr(SecretCollection) collection = secret_collection_for_alias_sync(
             service, SECRET_COLLECTION_DEFAULT, SECRET_COLLECTION_NONE, cancel, nullptr);
         if (!persistentDefault(collection) || !verified(bus, name, cancel)) return {};
@@ -291,7 +380,7 @@ QJsonObject execute(const QJsonObject& request, QByteArrayView password, GCancel
             const char* algorithm = secret_service_get_session_algorithms(service);
             if (!algorithm || std::strcmp(algorithm, "plain") == 0) return {};
         }
-        Store store { service, collection, cancel, {} };
+        Store store { service, collection, cancel, revisions, {} };
         status = store.change(request, password, result);
     }
     // A follow-up list can fail even after the service accepted the write.
@@ -309,14 +398,14 @@ QJsonObject execute(const QJsonObject& request, QByteArrayView password, GCancel
         result.insert(u"state"_s, u"locked"_s);
         return result;
     }
-    if (!secret_collection_load_items_sync(snapshot, cancel, nullptr)) return result;
+    if (!versioned || !secret_collection_load_items_sync(snapshot, cancel, nullptr)) return result;
     if (status == u"ok" && action == u"lock") status = u"failed"_s;
     result.insert(u"result"_s, status);
     g_autolist(SecretItem) items = secret_collection_get_items(snapshot);
     QList<QJsonObject> entries;
     for (auto* node = items; node; node = node->next) {
         auto* item = SECRET_ITEM(node->data);
-        if (!secret_item_get_locked(item)) entries.append(describe(item));
+        if (!secret_item_get_locked(item)) entries.append(describe(item, revisions));
     }
     std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
         const int cmp = a.value(u"label"_s).toString().localeAwareCompare(b.value(u"label"_s).toString());

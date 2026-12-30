@@ -20,6 +20,6 @@ QJsonArray listArchives();
 using CopyItem = std::function<bool(const ImportMetadata&, QByteArrayView)>;
 enum class ArchiveResult { Unavailable, Interrupted, Complete };
 ArchiveResult readArchive(
-    const QString& id, QByteArrayView password, _GCancellable* cancel, const CopyItem& copy, int& failed);
+    const QString& id, QByteArrayView password, _GCancellable* cancel, const CopyItem& copy, int& skipped, int& failed);
 
 } // namespace vela::secrets

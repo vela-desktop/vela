@@ -3,6 +3,10 @@
 
 #include "importmetadata.h"
 
+#include <QHash>
+
+#include <utility>
+
 namespace vela::secrets {
 
 using namespace Qt::StringLiterals;
@@ -25,6 +29,31 @@ constexpr QStringView browserSchema = u"chrome_libsecret_os_crypt_password_v2";
 bool validString(const QString& text)
 {
     return text.isValidUtf16() && !text.contains(QChar::Null);
+}
+
+bool restoreWallet(QList<ImportEntry>& entries, const QJsonObject& sidecar, const std::function<bool()>& cancelled)
+{
+    // The sidecar flattens folder and key into one string. Count raw labels
+    // before validating either part or rewriting Secret Service labels.
+    QHash<QString, qsizetype> locations;
+    for (const auto& entry : std::as_const(entries)) {
+        if (cancelled()) return false;
+        if (sidecar.contains(entry.metadata.label)) ++locations[entry.metadata.label];
+    }
+    for (auto& entry : entries) {
+        if (cancelled()) return false;
+        auto& meta = entry.metadata;
+        if (locations.value(meta.label) > 1) {
+            entry.action = ImportAction::Skip;
+            continue;
+        }
+        const auto mapped = kwalletMetadata(meta.label, meta.attributes, sidecar);
+        if (mapped)
+            meta = *mapped;
+        else
+            entry.action = ImportAction::Fail;
+    }
+    return true;
 }
 
 } // namespace
@@ -106,6 +135,59 @@ Attributes lookupAttributes(const Attributes& attributes)
         && lookup.contains(u"service"_s) && lookup.contains(u"username"_s))
         return { { u"service"_s, lookup.value(u"service"_s) }, { u"username"_s, lookup.value(u"username"_s) } };
     return lookup;
+}
+
+bool matchesLookup(const Attributes& attributes, const Attributes& lookup)
+{
+    if (lookup.isEmpty()) return false;
+    for (auto it = lookup.cbegin(); it != lookup.cend(); ++it) {
+        const auto match = attributes.constFind(it.key());
+        if (match == attributes.cend() || *match != it.value()) return false;
+    }
+    return true;
+}
+
+bool prepareImport(QList<ImportEntry>& entries, const QJsonObject* sidecar, const std::function<bool()>& cancelled)
+{
+    if (sidecar && !restoreWallet(entries, *sidecar, cancelled)) return false;
+
+    QHash<QPair<QString, QString>, QList<qsizetype>> index;
+    QHash<Attributes, qsizetype> lookups;
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        if (cancelled()) return false;
+        auto& entry = entries[i];
+        if (entry.action != ImportAction::Copy) continue;
+        const auto& meta = entry.metadata;
+        const auto lookup = lookupAttributes(meta.attributes);
+        if (lookup.isEmpty()) {
+            entry.action = ImportAction::Fail;
+            continue;
+        }
+        lookups.insert(lookup, i);
+        for (auto it = meta.attributes.cbegin(); it != meta.attributes.cend(); ++it)
+            index[{ it.key(), it.value() }].append(i);
+    }
+
+    // Search each distinct lookup against *all* attributes, including those
+    // of already ambiguous entries. A subset match disqualifies both ends.
+    for (auto it = lookups.cbegin(); it != lookups.cend(); ++it) {
+        const auto& lookup = it.key();
+        // Every lookup field occurs in its own entry. Start with the rarest
+        // field to avoid scanning a whole archive of e.g. one CLI service.
+        auto candidates = index.cend();
+        for (auto field = lookup.cbegin(); field != lookup.cend(); ++field) {
+            const auto found = index.constFind({ field.key(), field.value() });
+            if (found == index.cend()) return false;
+            if (candidates == index.cend() || found->size() < candidates->size()) candidates = found;
+        }
+        for (const auto other : *candidates) {
+            if (cancelled()) return false;
+            if (other == it.value() || !matchesLookup(entries.at(other).metadata.attributes, lookup)) continue;
+            entries[it.value()].action = ImportAction::Skip;
+            entries[other].action = ImportAction::Skip;
+        }
+    }
+    return true;
 }
 
 } // namespace vela::secrets

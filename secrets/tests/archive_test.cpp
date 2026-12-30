@@ -30,14 +30,16 @@ class ArchiveTest : public QObject {
     {
         const auto sources = listArchives();
         for (const auto& row : sources) QVERIFY(row.toObject().value(u"id").toString() != id);
+        int skipped = 0;
         int failed = 0;
         bool copied = false;
         const auto copy = [&](const ImportMetadata&, QByteArrayView) {
             copied = true;
             return false;
         };
-        QCOMPARE(readArchive(id, "fixture", nullptr, copy, failed), ArchiveResult::Unavailable);
+        QCOMPARE(readArchive(id, "fixture", nullptr, copy, skipped, failed), ArchiveResult::Unavailable);
         QVERIFY(!copied);
+        QCOMPARE(skipped, 0);
         QCOMPARE(failed, 0);
     }
 

@@ -190,8 +190,99 @@ class Smoke(unittest.TestCase):
         with lock.open("w") as other:
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.assertEqual(self.worker("add", b"fixture", label="Contended"), {})
+            # Long imports take the writer lock but must not block a list.
             self.assertEqual(self.worker()["entries"], [])
+            fcntl.lockf(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(self.worker(), {"result": "busy"})
         self.assertEqual(self.worker("add", b"fixture", label="Retry")["result"], "ok")
+
+    def test_snapshot_generation(self):
+        other = self.worker("add", b"first-sample", label="Other")["entries"][0]
+        # Fit the creation and a write into oo7's same timestamp tick.
+        time.sleep(1 - time.time() % 1)
+        original = self.worker("add", b"initial-value", label="Example")["entries"][0]
+        first = self.worker("update", b"first-change", id=original["id"])
+        self.assertEqual(first["result"], "ok")
+        current = first["entries"][0]
+        self.assertNotEqual(current["id"], original["id"])
+        self.assertEqual(current["path"], original["path"])
+        proxy = self.bus.get_object(self.owner, current["path"], introspect=False)
+        props = dbus.Interface(proxy, dbus.PROPERTIES_IFACE)
+        info = props.GetAll("org.freedesktop.Secret.Item")
+        self.assertEqual(info["Created"], info["Modified"])
+        self.assertEqual(first["entries"][1], other)
+        self.assertEqual(self.worker("update", b"obsolete-value", id=original["id"])["result"], "stale")
+        self.assertEqual(self.worker("remove", id=original["id"])["result"], "stale")
+        self.assertEqual(self.cli("lookup", "service", "Example"), b"first-change")
+        self.assertEqual(self.worker("update", b"next-change", id=current["id"])["result"], "ok")
+        self.assertEqual(self.worker("remove", id=other["id"])["result"], "ok")
+        revisions = self.home / "vela-secrets.revisions"
+        self.assertEqual(revisions.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(b"next-change", revisions.read_bytes())
+        self.assertNotIn(b"Example", revisions.read_bytes())
+
+    def test_unavailable_generation(self):
+        item = self.worker("add", b"initial-value", label="Example")["entries"][0]
+        revisions = self.home / "vela-secrets.revisions"
+        target = self.home / "unrelated"
+        target.write_bytes(b"{}")
+        revisions.symlink_to(target)
+        self.assertEqual(self.worker("update", b"rejected-change", id=item["id"]), {})
+        self.assertEqual(target.read_bytes(), b"{}")
+        revisions.unlink()
+        revisions.write_bytes(b"{")
+        self.assertEqual(self.worker("remove", id=item["id"]), {})
+        self.assertEqual(self.cli("lookup", "service", "Example"), b"initial-value")
+        self.assertEqual(self.worker("lock")["state"], "locked")
+
+    def test_identical_summaries(self):
+        for profile in ["work", "personal"]:
+            self.cli("store", "--label=App", "service", "example.invalid", "username", "demo",
+                     "profile", profile, value=b"sample-" + profile.encode())
+        entries = self.worker()["entries"]
+        self.assertEqual(len(entries), 2)
+        for entry in entries:
+            self.assertEqual(self.worker("remove", id=entry["id"])["result"], "ambiguous")
+        self.assertEqual(self.worker()["entries"], entries)
+        for profile in ["work", "personal"]:
+            self.assertEqual(self.cli("lookup", "profile", profile), b"sample-" + profile.encode())
+
+    def test_placeholder_summary(self):
+        for profile, label in [("work", ""), ("personal", "Unnamed credential")]:
+            self.cli("store", "--label=" + label, "service", "example.invalid", "username", "demo",
+                     "profile", profile, value=b"sample-" + profile.encode())
+        entries = self.worker()["entries"]
+        self.assertEqual({e["label"] for e in entries}, {"", "Unnamed credential"})
+        for entry in entries:
+            self.assertEqual(self.worker("remove", id=entry["id"])["result"], "ambiguous")
+
+    def test_import_ambiguity(self):
+        source = self.home / "data/keyrings/exercise.keyring"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        for browser in (False, True):
+            for reverse in (False, True):
+                with self.subTest(browser=browser, reverse=reverse):
+                    labels = ["B", "A"] if reverse else ["A", "B"]
+                    text = "[keyring]\ndisplay-name=Trial\n\n"
+                    for index, tag in enumerate([*labels, "Independent"], 1):
+                        attrs = {"profile": tag}
+                        if browser:
+                            attrs["xdg:schema"] = "chrome_libsecret_os_crypt_password_v2"
+                            attrs["application"] = "brave" if index == 3 else "chromium"
+                        else:
+                            attrs["service"] = "trial.invalid"
+                            attrs["username"] = "independent" if index == 3 else "demo"
+                        text += f"[{index}]\ndisplay-name={tag}\nsecret=synthetic-{tag}\n\n"
+                        for n, (key, value) in enumerate(attrs.items()):
+                            text += f"[{index}:attribute{n}]\nname={key}\ntype=string\nvalue={value}\n\n"
+                    source.write_text(text)
+                    selected = self.worker()["sources"][0]["id"]
+                    reply = self.worker("import", id=selected)
+                    self.assertEqual(reply["result"], "imported")
+                    self.assertEqual((reply["copied"], reply["skipped"], reply["failed"]), (1, 2, 0))
+                    self.assertEqual([e["label"] for e in reply["entries"]], ["Independent"])
+                    self.assertEqual(source.read_text(), text)
+                    self.assertEqual(self.worker("remove", id=reply["entries"][0]["id"])["entries"], [])
 
     def test_cancel_before_write(self):
         child = self.start([args.manager, "--worker"], SECRET_SERVICE_BUS_NAME=self.owner)

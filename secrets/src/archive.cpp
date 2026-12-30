@@ -33,6 +33,7 @@ namespace {
 
 constexpr qint64 maxFile = 32 * 1024 * 1024;
 constexpr auto collectionInterface = "org.freedesktop.Secret.Collection";
+constexpr auto itemInterface = "org.freedesktop.Secret.Item";
 constexpr auto servicePath = "/org/freedesktop/secrets";
 constexpr auto serviceInterface = "org.freedesktop.Secret.Service";
 
@@ -146,14 +147,12 @@ void stopChild(QProcess& child)
     }
 }
 
-bool copyEntry(GDBusConnection* bus, const char* name, const char* path, const char* session, bool wallet,
-    const QJsonObject& sidecar, GCancellable* cancel, const CopyItem& copy, int& failed)
+bool readMetadata(GDBusConnection* bus, const char* name, const char* path, GCancellable* cancel, ImportMetadata& meta)
 {
-    constexpr auto item = "org.freedesktop.Secret.Item";
-    g_autoptr(GVariant) label = property(bus, name, path, item, "Label", G_VARIANT_TYPE_STRING, cancel);
-    g_autoptr(GVariant) attrs = property(bus, name, path, item, "Attributes", G_VARIANT_TYPE("a{ss}"), cancel);
+    g_autoptr(GVariant) label = property(bus, name, path, itemInterface, "Label", G_VARIANT_TYPE_STRING, cancel);
+    g_autoptr(GVariant) attrs = property(bus, name, path, itemInterface, "Attributes", G_VARIANT_TYPE("a{ss}"), cancel);
     if (!label || !attrs) return false;
-    ImportMetadata meta { QString::fromUtf8(g_variant_get_string(label, nullptr)), {}, {} };
+    meta.label = QString::fromUtf8(g_variant_get_string(label, nullptr));
     GVariantIter iter;
     g_variant_iter_init(&iter, attrs);
     const char* key = nullptr;
@@ -161,16 +160,14 @@ bool copyEntry(GDBusConnection* bus, const char* name, const char* path, const c
     while (g_variant_iter_next(&iter, "{&s&s}", &key, &value))
         meta.attributes.insert(QString::fromUtf8(key), QString::fromUtf8(value));
     meta.contentType = meta.attributes.take(u"xdg:content-type"_s);
-    if (wallet) {
-        const auto mapped = kwalletMetadata(meta.label, meta.attributes, sidecar);
-        if (!mapped) {
-            ++failed;
-            return true;
-        }
-        meta = *mapped;
-    }
-    g_autoptr(GVariant) result =
-        call(bus, name, path, item, "GetSecret", g_variant_new("(o)", session), G_VARIANT_TYPE("((oayays))"), cancel);
+    return true;
+}
+
+bool copyEntry(GDBusConnection* bus, const char* name, const char* path, const char* session, ImportMetadata meta,
+    GCancellable* cancel, const CopyItem& copy, int& failed)
+{
+    g_autoptr(GVariant) result = call(bus, name, path, itemInterface, "GetSecret", g_variant_new("(o)", session),
+        G_VARIANT_TYPE("((oayays))"), cancel);
     if (!result) return false;
     const char* returnedSession = nullptr;
     const char* mime = nullptr;
@@ -195,7 +192,7 @@ bool copyEntry(GDBusConnection* bus, const char* name, const char* path, const c
 }
 
 bool readItems(GDBusConnection* bus, const char* name, bool wallet, const QJsonObject& sidecar, GCancellable* cancel,
-    const CopyItem& copy, int& failed)
+    const CopyItem& copy, int& skipped, int& failed)
 {
     g_autoptr(GVariant) alias = call(bus, name, servicePath, serviceInterface, "ReadAlias",
         g_variant_new("(s)", "source"), G_VARIANT_TYPE("(o)"), cancel);
@@ -207,6 +204,17 @@ bool readItems(GDBusConnection* bus, const char* name, bool wallet, const QJsonO
     if (!locked || g_variant_get_boolean(locked)) return false;
     g_autoptr(GVariant) objects = property(bus, name, path, collectionInterface, "Items", G_VARIANT_TYPE("ao"), cancel);
     if (!objects) return false;
+    // Keep the original path order for both passes. Only the metadata is
+    // retained. Rejected items never need a GetSecret call.
+    const auto cancelled = [cancel] { return g_cancellable_is_cancelled(cancel); };
+    gsize count = 0;
+    g_autofree const char** paths = g_variant_get_objv(objects, &count);
+    QList<ImportEntry> entries(static_cast<qsizetype>(count));
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        if (cancelled() || !readMetadata(bus, name, paths[i], cancel, entries[i].metadata)) return false;
+    }
+    if (!prepareImport(entries, wallet ? &sidecar : nullptr, cancelled)) return false;
+
     // The import bus admits just this worker and its oo7 child. No real
     // session clients or activation directories participate in this transfer.
     g_autoptr(GVariant) opened = call(bus, name, servicePath, serviceInterface, "OpenSession",
@@ -214,13 +222,18 @@ bool readItems(GDBusConnection* bus, const char* name, bool wallet, const QJsonO
     if (!opened) return false;
     const char* session = nullptr;
     g_variant_get_child(opened, 1, "&o", &session);
-    GVariantIter iter;
-    g_variant_iter_init(&iter, objects);
-    const char* entry = nullptr;
-    while (g_variant_iter_next(&iter, "&o", &entry)) {
-        if (g_cancellable_is_cancelled(cancel)
-            || !copyEntry(bus, name, entry, session, wallet, sidecar, cancel, copy, failed))
-            return false;
+    for (qsizetype i = 0; i < entries.size(); ++i) {
+        if (cancelled()) return false;
+        const auto& entry = entries.at(i);
+        if (entry.action == ImportAction::Skip) {
+            ++skipped;
+            continue;
+        }
+        if (entry.action == ImportAction::Fail) {
+            ++failed;
+            continue;
+        }
+        if (!copyEntry(bus, name, paths[i], session, entry.metadata, cancel, copy, failed)) return false;
     }
     return true;
 }
@@ -238,7 +251,7 @@ QJsonArray listArchives()
 }
 
 ArchiveResult readArchive(
-    const QString& id, QByteArrayView password, GCancellable* cancel, const CopyItem& copy, int& failed)
+    const QString& id, QByteArrayView password, GCancellable* cancel, const CopyItem& copy, int& skipped, int& failed)
 {
     auto sources = archives();
     auto it = std::find_if(sources.begin(), sources.end(), [&id](const auto& source) { return source.id == id; });
@@ -317,8 +330,9 @@ ArchiveResult readArchive(
     if (!daemon.processId() || ownerPid(bus, name, cancel) != daemon.processId()) return ArchiveResult::Unavailable;
     const auto stamp = target + (it->wallet ? u".kwl.migrated"_s : u".keyring.migrated"_s);
     if (!QFile::exists(stamp) || !inspect(*it)) return ArchiveResult::Unavailable;
-    return readItems(bus, name.constData(), it->wallet, sidecar, cancel, copy, failed) ? ArchiveResult::Complete
-                                                                                       : ArchiveResult::Interrupted;
+    return readItems(bus, name.constData(), it->wallet, sidecar, cancel, copy, skipped, failed)
+        ? ArchiveResult::Complete
+        : ArchiveResult::Interrupted;
 }
 
 } // namespace vela::secrets

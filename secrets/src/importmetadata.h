@@ -4,9 +4,11 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QList>
 #include <QMap>
 #include <QString>
 
+#include <functional>
 #include <optional>
 
 namespace vela::secrets {
@@ -28,5 +30,16 @@ std::optional<ImportMetadata> kwalletMetadata(
 // The subset an application will look up, for detecting collisions. Never
 // replace the stored attributes with the result of this function.
 Attributes lookupAttributes(const Attributes& attributes);
+bool matchesLookup(const Attributes& attributes, const Attributes& lookup);
+
+enum class ImportAction { Copy, Skip, Fail };
+struct ImportEntry {
+    ImportMetadata metadata;
+    ImportAction action = ImportAction::Copy;
+};
+
+// Pass a sidecar (possibly empty) only for KWallet. Normalize the entire
+// source before copying anything. On cancellation discard the partial plan.
+bool prepareImport(QList<ImportEntry>& entries, const QJsonObject* sidecar, const std::function<bool()>& cancelled);
 
 } // namespace vela::secrets

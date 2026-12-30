@@ -17,7 +17,109 @@ class ImportMetadataTest : public QObject {
             { u"xdg:content-type"_s, u"application/octet-stream"_s } };
     }
 
+    static ImportEntry entry(const Attributes& attrs, const QString& label = u"Fixture"_s)
+    {
+        return { { label, attrs, {} } };
+    }
+
+    static bool neverCancelled() { return false; }
+
 private slots:
+    void sourceCollisions()
+    {
+        const Attributes cli { { u"service"_s, u"fixture"_s }, { u"username"_s, u""_s } };
+        const Attributes browser { { u"xdg:schema"_s, u"chrome_libsecret_os_crypt_password_v2"_s },
+            { u"application"_s, u"chromium"_s } };
+        for (const auto& attrs : { cli, browser }) {
+            auto a = attrs;
+            auto b = attrs;
+            a.insert(u"profile"_s, u"A"_s);
+            b.insert(u"profile"_s, u"B"_s);
+            auto distinct = attrs;
+            if (attrs == cli)
+                distinct.insert(u"username"_s, u"other"_s);
+            else
+                distinct.insert(u"application"_s, u"brave"_s);
+
+            for (const bool reverse : { false, true }) {
+                QList<ImportEntry> entries { entry(a), entry(distinct), entry(b) };
+                if (reverse) entries.swapItemsAt(0, 2);
+                QVERIFY(prepareImport(entries, nullptr, neverCancelled));
+                QCOMPARE(entries.at(0).action, ImportAction::Skip);
+                QCOMPARE(entries.at(1).action, ImportAction::Copy);
+                QCOMPARE(entries.at(1).metadata.attributes, distinct);
+                QCOMPARE(entries.at(2).action, ImportAction::Skip);
+            }
+        }
+    }
+
+    void subsetCollisions()
+    {
+        // A broad lookup shadows both specific items, even if they would
+        // never match each other. Missing fields are distinct from empty ones.
+        const Attributes broad { { u"service"_s, u"fixture"_s }, { u"username"_s, u""_s } };
+        Attributes specific = broad;
+        specific.insert(u"xdg:schema"_s, u"org.example.Other"_s);
+        auto other = specific;
+        other.insert(u"profile"_s, u"other"_s);
+        specific.insert(u"profile"_s, u"first"_s);
+        auto missing = specific;
+        missing.remove(u"username"_s);
+        missing.insert(u"profile"_s, u"third"_s);
+        const Attributes note { { u"xdg:schema"_s, u"org.example.Other"_s } };
+        QList<ImportEntry> entries { entry(specific), entry(broad), entry(other), entry(missing), entry(note) };
+        QVERIFY(prepareImport(entries, nullptr, neverCancelled));
+        QCOMPARE(entries.at(0).action, ImportAction::Skip);
+        QCOMPARE(entries.at(1).action, ImportAction::Skip);
+        QCOMPARE(entries.at(2).action, ImportAction::Skip);
+        QCOMPARE(entries.at(3).action, ImportAction::Copy);
+        QCOMPARE(entries.at(4).action, ImportAction::Fail);
+    }
+
+    void sharedWalletLocation()
+    {
+        const auto label = u"A/B/C"_s;
+        const auto first = entry(source(u"A"_s, u"B/C"_s), label);
+        const auto second = entry(source(u"A/B"_s, u"C"_s), label);
+        const auto distinct = entry(source(u"A"_s, u"B/D"_s), u"A/B/D"_s);
+        const QJsonObject fields { { u"account"_s, u"restored"_s } };
+        const QJsonObject params { { u"attributes"_s, fields } };
+        const QJsonObject sidecar { { label, params }, { distinct.metadata.label, params } };
+
+        for (const bool reverse : { false, true }) {
+            QList<ImportEntry> entries { first, second, distinct };
+            if (reverse) entries.swapItemsAt(0, 1);
+            QVERIFY(prepareImport(entries, &sidecar, neverCancelled));
+            for (int i = 0; i < 2; ++i) {
+                QCOMPARE(entries.at(i).action, ImportAction::Skip);
+                QVERIFY(!entries.at(i).metadata.attributes.contains(u"account"_s));
+            }
+            QCOMPARE(entries.at(2).action, ImportAction::Copy);
+            QCOMPARE(entries.at(2).metadata.attributes.value(u"account"_s), u"restored"_s);
+        }
+        // Without a shared sidecar mapping the two native locations have
+        // distinct attributes. A unique slash in a key is legal either way.
+        const QJsonObject unrelated { { distinct.metadata.label, params } };
+        QList<ImportEntry> native { first, second };
+        QVERIFY(prepareImport(native, &unrelated, neverCancelled));
+        QCOMPARE(native.at(0).action, ImportAction::Copy);
+        QCOMPARE(native.at(1).action, ImportAction::Copy);
+        QVERIFY(native.at(0).metadata.attributes != native.at(1).metadata.attributes);
+
+        QList<ImportEntry> mapped { first, distinct };
+        QVERIFY(prepareImport(mapped, &sidecar, neverCancelled));
+        QCOMPARE(mapped.at(0).action, ImportAction::Skip);
+        QCOMPARE(mapped.at(1).action, ImportAction::Skip);
+    }
+
+    void cancelledImport()
+    {
+        const Attributes attrs { { u"account"_s, u"test"_s } };
+        QList<ImportEntry> entries { entry(attrs), entry(attrs) };
+        int checks = 0;
+        QVERIFY(!prepareImport(entries, nullptr, [&] { return ++checks > entries.size(); }));
+    }
+
     void nativeBrowsers()
     {
         for (const auto& name : { u"Chrome"_s, u"Chromium"_s, u"Brave"_s }) {
