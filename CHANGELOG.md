@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- File Explorer and the desktop now respect drags that allow copying
+  only. Replacing a file or merging folders cannot overwrite another
+  selected original through a directory alias.
+
 - A Wayland dialog opened by another application can appear over the
   window that requested it, even on a second monitor. If that window is
   on another desktop, Vela signals the dialog there without switching

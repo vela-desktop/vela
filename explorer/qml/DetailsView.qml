@@ -289,19 +289,14 @@ Item {
             }
             // Folders accept dragged files (even when selected, unless the drag contains this folder itself).
             FileDropArea {
+                operations: view.operations
                 id: rowDrop
                 anchors.fill: parent
                 enabled: !!view.operations && row.isDir
                 onFilesEntered: drag => {
                     if (drag.urls.map(u => u.toString()).indexOf(row.url) >= 0) drag.accepted = false
                 }
-                onFilesDropped: drop => {
-                    const urls = drop.urls.map(u => u.toString())
-                    if (urls.indexOf(row.url) >= 0) return
-                    const act = view.operations.dropActionFromModifiers()
-                    view.operations.drop(urls, row.path, act)
-                    drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-                }
+                transfer: (urls, action) => !urls.includes(row.url) && operations.drop(urls, row.path, action)
             }
         }
 
@@ -381,14 +376,11 @@ Item {
 
     // Files dropped in the folder's space.
     FileDropArea {
+        operations: view.operations
         enabled: !!view.operations
         anchors.fill: list
         z: -2
         onFilesEntered: drag => { if (!view.tab.writable) drag.accepted = false }
-        onFilesDropped: drop => {
-            const act = view.operations.dropActionFromModifiers()
-            view.tab.dropHere(drop.urls.map(u => u.toString()), act)
-            drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-        }
+        transfer: (urls, action) => view.tab.dropHere(urls, action)
     }
 }

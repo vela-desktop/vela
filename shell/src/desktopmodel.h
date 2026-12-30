@@ -125,9 +125,10 @@ public:
     Q_INVOKABLE void paste(const QString& directoryId = {});
     Q_INVOKABLE void copyAsPath(const QStringList& paths);
     // Files dropped here by an app (dragged): on the desktop at point (x, y),
-    // in a folder, or in the Recycle Bin ("trash:/"). Like Windows: moved if
-    // on the same disk, otherwise copied.
-    Q_INVOKABLE void drop(const QStringList& urls, const QString& target, qreal x, qreal y);
+    // in a folder, or in the Recycle Bin ("trash:/"). Automatic (0) moves
+    // on the same disk and copies otherwise. A source may limit its offer
+    // to copy (1) or move (2). Return false if the request was refused.
+    Q_INVOKABLE bool drop(const QStringList& urls, const QString& target, qreal x, qreal y, int action = 0);
     // Compress to: "zip", "7z" or "tar".
     Q_INVOKABLE void compress(const QStringList& paths, const QString& format, const QVariant& snapshot);
 

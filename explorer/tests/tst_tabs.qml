@@ -57,6 +57,35 @@ Item {
             verify(c.model.isSelected(2))
         }
 
+        function test_copy_only_drops_keep_the_original() {
+            tryVerify(() => c.model.count > 0)
+            const x = c.width - 80
+            const y = c.height - 100
+            verify(Ops.enterFiles(c, x, y))
+            verify(Ops.dropFiles(c, x, y))
+            tryCompare(asked, "count", 1)
+            compare(Ops.lastDropAction(), 1)
+            // A regular file drag still uses the automatic action.
+            verify(Ops.enterFiles(c, x, y, Qt.CopyAction | Qt.MoveAction))
+            verify(Ops.dropFiles(c, x, y, Qt.CopyAction | Qt.MoveAction))
+            tryCompare(asked, "count", 2)
+            compare(Ops.lastDropAction(), 0)
+            verify(Ops.enterFiles(c, x, y, Qt.CopyAction))
+            verify(Ops.dropFiles(c, x, y, Qt.CopyAction, 2))
+            compare(Ops.lastDropAction(), 1)
+            verify(Ops.enterFiles(c, x, y, Qt.MoveAction))
+            verify(Ops.dropFiles(c, x, y, Qt.MoveAction))
+            compare(Ops.lastDropAction(), 2)
+            verify(Ops.enterFiles(c, x, y, Qt.MoveAction))
+            verify(!Ops.dropFiles(c, x, y, Qt.MoveAction, 1))
+            compare(asked.count, 4)
+            // A refused transfer must keep the offer at its source.
+            verify(Ops.enterFiles(c, x, y))
+            verify(!Ops.dropFiles(c, x, y, Qt.CopyAction, 0, false))
+            compare(asked.count, 5)
+            verify(!Ops.enterFiles(c, x, y, Qt.LinkAction))
+        }
+
         function test_modal_blocks_external_drags() {
             const target = findChild(win.contentItem, "fileTab:1")
             tryVerify(() => target.width > 0)

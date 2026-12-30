@@ -162,12 +162,9 @@ Flickable {
                         }
                     }
                     FileDropArea {
+                        operations: Ops
                         anchors.fill: parent
-                        onFilesDropped: drop => {
-                            const act = Ops.dropActionFromModifiers()
-                            Ops.drop(drop.urls.map(u => u.toString()), tile.modelData.path, act)
-                            drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-                        }
+                        transfer: (urls, action) => operations.drop(urls, tile.modelData.path, action)
                     }
                 }
             }
