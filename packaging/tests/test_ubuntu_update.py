@@ -59,6 +59,8 @@ elif name == "cmake":
         (build / "selected-sha").write_text(sha)
 elif name == "cpack":
     record()
+    if "TEST_DEB_DURING_BUILD" in os.environ:
+        state_file.write_text(os.environ["TEST_DEB_DURING_BUILD"])
     if os.environ.get("TEST_FAIL_CPACK"):
         sys.exit(1)
     build = pathlib.Path(args[args.index("--config") + 1]).parent
@@ -211,6 +213,16 @@ class UbuntuUpdates(UbuntuFixture):
         self.assertEqual(json.loads(self.state_file.read_text())["status"],
                          "install ok installed")
         self.assertEqual(len(self.package_install_calls()), 1)
+
+    def test_partial_deb_changes_during_build_stop_install(self):
+        for sha, status in ((self.main, "install ok unpacked"), (self.base, "install ok half-configured")):
+            with self.subTest(sha=sha, status=status):
+                self.set_installed(sha, status)
+                self.env["TEST_DEB_DURING_BUILD"] = self.state_file.read_text()
+                self.set_installed(self.base, "install ok unpacked")
+                self.run_update("--build", status=1)
+                self.assertEqual(json.loads((self.state / "install.json").read_text())["error"]["code"], "busy")
+                self.assertEqual(self.package_install_calls(), [])
 
     def test_failed_build_does_not_replace_installed_desktop(self):
         self.set_installed(self.base)

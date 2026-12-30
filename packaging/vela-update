@@ -371,7 +371,7 @@ packageVersion() {
 installPackage() {
     cached=$1
     install_kind=${2:-}
-    readInstalledPackages "$backend" "$report_package" "$report_version"
+    readInstalledPackages "$backend" "$report_package" "$package_record"
     phase installing
     if [ "$backend" = arch ]; then
         if [ "$report_package" = vela ]; then
@@ -444,6 +444,7 @@ fi
 locked=1
 state begin --pid $$ --action "$action" --channel experimental || true
 readInstalledPackages "$backend"
+report_version=$(configuredVersion "$package_record")
 if [ "$explicit_channel" = 0 ] && [ "$report_package" = vela ]; then
     fail busy "the installed channel changed while starting this update. Please retry."
 fi

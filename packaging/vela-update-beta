@@ -189,6 +189,7 @@ fi
 locked=1
 state begin --pid $$ --action "$action" --channel beta || true
 readInstalledPackages "$backend"
+report_version=$(configuredVersion "$package_record")
 if [ "$explicit_channel" = 0 ] && [ "$report_package" = vela-git ]; then
     fail busy "the installed channel changed while starting this update. Please retry."
 fi
@@ -292,7 +293,21 @@ if ! printf '%s\n' "$latestFull" | grep -Eq '^[0-9a-f]{40}$'; then
     fail not-found "cannot resolve the Beta release tag $tag"
 fi
 
-comparison=$(python3 - "$installed" "$version" <<'PY'
+# APT compares even a partially installed DEB against the requested
+# version. Let dpkg account for epochs, revisions and prerelease suffixes.
+if [ "$backend" = ubuntu ] && [ "$report_package" = vela ]; then
+    deb_version=${package_record%% *}
+    if dpkg --compare-versions "$deb_version" gt "$version"; then
+        comparison=newer
+    elif dpkg --compare-versions "$deb_version" lt "$version"; then
+        comparison=older
+    elif dpkg --compare-versions "$deb_version" eq "$version"; then
+        comparison=same
+    else
+        fail failed "cannot compare the installed DEB with the requested release"
+    fi
+else
+    comparison=$(python3 - "$installed" "$version" <<'PY'
 import re, sys
 match = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:$|[-+])", sys.argv[1])
 if not match:
@@ -302,7 +317,8 @@ else:
     target = tuple(map(int, sys.argv[2].split(".")))
     print("same" if current == target else "newer" if current > target else "older")
 PY
-)
+    )
+fi
 # After a Fedora upgrade, install the native RPM even if the Vela version
 # is unchanged (e.g. the installed .fc44 package on a Fedora 45 host).
 native_rpm_mismatch=0
@@ -313,10 +329,12 @@ if [ "$backend" = fedora ] && [ "$comparison" = same ] && [ -n "$installed" ]; t
     esac
 fi
 current=0
-[ "$comparison" != same ] || [ "$native_rpm_mismatch" = 1 ] || current=1
+if [ "$comparison" = same ] && [ -n "$installed" ] && [ "$native_rpm_mismatch" = 0 ]; then
+    current=1
+fi
 status=update-available
 [ "$comparison" != newer ] || status=downgrade-available
-[ "$comparison" != same ] || [ "$native_rpm_mismatch" = 1 ] || status=up-to-date
+[ "$current" = 0 ] || status=up-to-date
 [ -n "$report_package" ] || status=not-installed
 if [ "$check" = 1 ]; then
     report_check --status "$status" --installed-package "$report_package" \
@@ -487,7 +505,7 @@ installVerified() {
     (cd "$PACKAGES" && sudo /usr/bin/python3 -I -S "$@")
 }
 # A package manager or a different user's updater can run during the download.
-readInstalledPackages "$backend" "$report_package" "$report_version"
+readInstalledPackages "$backend" "$report_package" "$package_record"
 phase installing
 case "$backend" in
 arch)
@@ -510,7 +528,9 @@ ubuntu)
     if [ -n "$requested_tag" ] && [ "$comparison" = newer ]; then
         set -- "$@" --allow-downgrades
     fi
-    if [ "$force" = 1 ] && [ "$current" = 1 ]; then
+    # An equal version reaches installation on --force or to repair a
+    # partially configured package.
+    if [ "$comparison" = same ]; then
         set -- "$@" --reinstall
     fi ;;
 esac

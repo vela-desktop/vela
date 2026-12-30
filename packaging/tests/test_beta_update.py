@@ -124,7 +124,13 @@ elif name == "dpkg-query":
         os.environ["TEST_INSTALLED"] = "0.2.0"
     if args[-1] != "vela" or not os.environ.get("TEST_INSTALLED"):
         sys.exit(1)
-    print("vela\tinstall ok installed\t" + os.environ["TEST_INSTALLED"])
+    status = os.environ.get("TEST_DEB_STATUS", "install ok installed")
+    print("vela\t" + status + "\t" + os.environ["TEST_INSTALLED"])
+elif name == "dpkg":
+    # Version order for the fixture's published Beta and local DEBs.
+    assert args[0] == "--compare-versions" and args[3] == "0.1.11"
+    order = {"0.1.9": "lt", "0.1.11": "eq", "0.1.11-1": "gt", "0.2.0": "gt"}
+    sys.exit(0 if args[2] == order[args[1]] else 1)
 elif name == "flock":
     if os.environ.get("TEST_REMOVED_AT_LOCK"):
         pathlib.Path(os.environ["HOME"], "removed").touch()
@@ -167,7 +173,7 @@ class BetaUpdateTests(unittest.TestCase):
         self.root = Path(temp.name)
         bindir = self.root / "bin"
         bindir.mkdir()
-        for name in ("curl", "git", "pacman", "rpm", "dpkg-query",
+        for name in ("curl", "git", "pacman", "rpm", "dpkg", "dpkg-query",
                      "dnf", "apt-get", "cosign", "flock", "sudo"):
             path = bindir / name
             path.write_text(MOCK)
@@ -576,6 +582,49 @@ class BetaUpdateTests(unittest.TestCase):
         result = self.run_update()
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("changed during this update", result.stderr)
+        self.assertFalse(self.calls.exists())
+
+    def test_partial_deb_requires_explicit_rollback_even_on_retry(self):
+        self.configure_os("ubuntu", "26.10")
+        self.env.update(TEST_SIGNED_MANIFEST="1", TEST_INSTALLED="0.2.0", TEST_DEB_STATUS="install ok unpacked")
+        result = self.run_update("--force")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.read_state("install.json")["error"]["code"], "downgrade-refused")
+        self.assertFalse(self.calls.exists())
+        for state in ("unpacked", "half-installed", "half-configured", "triggers-awaited", "triggers-pending"):
+            with self.subTest(state=state):
+                self.env["TEST_DEB_STATUS"] = "install ok " + state
+                retry = [] if state == "unpacked" else ["--force"]
+                result = self.run_update("--tag=v0.1.11", *retry)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(self.calls.read_text())[:-1],
+                                 ["apt-get", "install", "-y", "--allow-downgrades"])
+                self.calls.unlink()
+
+    def test_partial_deb_uses_debian_revision_for_rollback(self):
+        self.configure_os("debian", "13", target="ubuntu")
+        self.env.update(TEST_SIGNED_MANIFEST="1", TEST_INSTALLED="0.1.11-1", TEST_DEB_STATUS="install ok unpacked")
+        result = self.run_update("--allow-unsupported=ubuntu", "--tag=v0.1.11", "--force")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--allow-downgrades", json.loads(self.calls.read_text()))
+
+    def test_partial_deb_at_target_is_not_current_or_a_downgrade(self):
+        self.configure_os("ubuntu", "26.10")
+        self.env.update(TEST_SIGNED_MANIFEST="1", TEST_INSTALLED="0.1.11", TEST_DEB_STATUS="install ok unpacked")
+        report = json.loads(self.run_update("--check", "--json").stdout)
+        self.assertEqual(report["status"], "update-available")
+        self.assertEqual(report["installed_version"], "")
+        result = self.run_update("--tag=v0.1.11")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.calls.read_text())[:-1], ["apt-get", "install", "-y", "--reinstall"])
+
+    def test_partial_deb_version_change_during_download_stops_install(self):
+        self.configure_os("ubuntu", "26.10")
+        self.env.update(TEST_SIGNED_MANIFEST="1", TEST_INSTALLED="0.1.9", TEST_UPDATED_DURING_DOWNLOAD="1",
+                        TEST_DEB_STATUS="install ok half-configured")
+        result = self.run_update("--tag=v0.1.11")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.read_state("install.json")["error"]["code"], "busy")
         self.assertFalse(self.calls.exists())
 
     def test_unsupported_distributions_and_versions_are_rejected(self):

@@ -94,6 +94,10 @@ another package manager. The quick installer passes the package the user
 saw in `VELA_EXPECTED_PACKAGE` (`vela`, `vela-git` or `none`) for that
 invocation only. A change during the download requires a fresh confirmation.
 Beta only asks APT to allow a downgrade for an explicitly selected older tag.
+It uses dpkg's version ordering even when a DEB is only unpacked. Both
+channels check the version and configuration state again before installing.
+A partially configured package still owns files and needs repair even if
+its version matches the target.
 
 ### 5.1 `--check --json`, schema 2
 

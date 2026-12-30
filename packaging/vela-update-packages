@@ -4,8 +4,8 @@
 #
 # Shared by both update channels. Match the package's own name. In
 # particular, pacman -Q vela also lists vela-git, which provides it.
-# A partially installed DEB still owns files. Return "-" for such a
-# record so it cannot hide a conflict or count as an up-to-date version.
+# The record starts with the version. Append dpkg's full status so a
+# change in version or configuration during an update invalidates it.
 packageRecord() {
     case "$1" in
     arch)
@@ -17,15 +17,22 @@ packageRecord() {
     ubuntu)
         dpkg-query -W -f='${Package}\t${Status}\t${Version}\n' "$2" 2>/dev/null |
             awk -F '\t' -v name="$2" '
-                $1 == name && $2 !~ / (not-installed|config-files)$/ {
-                    print ($2 ~ / ok installed$/ ? $3 : "-")
-                }' ;;
+                $1 == name && $2 !~ / (not-installed|config-files)$/ { print $3, $2 }' ;;
+    esac
+}
+
+# An incomplete DEB owns files but cannot count as a working installation.
+# Arch and RPM records consist of the version alone.
+configuredVersion() {
+    case "$1" in
+        *" ok installed") printf '%s\n' "${1%% *}" ;;
+        *" "*) ;;
+        *) printf '%s\n' "$1" ;;
     esac
 }
 
 installedVersion() {
-    record=$(packageRecord "$1" "$2")
-    [ "$record" = - ] || printf '%s\n' "$record"
+    configuredVersion "$(packageRecord "$1" "$2")"
 }
 
 # Query the databases even when the corresponding installer isn't present.
@@ -33,11 +40,11 @@ installedVersion() {
 # Repeat the snapshot before installation to catch changes during a build.
 readInstalledPackages() {
     report_package=""
-    report_version=""
+    package_record=""
     for family in arch fedora ubuntu; do
         for package_name in vela vela-git; do
-            version_found=$(packageRecord "$family" "$package_name")
-            [ -n "$version_found" ] || continue
+            record=$(packageRecord "$family" "$package_name")
+            [ -n "$record" ] || continue
             if [ "$family" != "$1" ]; then
                 fail unsupported "package conflict: $package_name already belongs to the $family package family. Use the same package manager."
             fi
@@ -45,14 +52,14 @@ readInstalledPackages() {
                 fail unsupported "both vela and vela-git are installed. Resolve the package conflict first."
             fi
             report_package=$package_name
-            [ "$version_found" = - ] || report_version=$version_found
+            package_record=$record
         done
     done
     # Check the package seen by the installer or dispatcher under the lock.
     if [ -n "${VELA_EXPECTED_PACKAGE:-}" ] && [ "${report_package:-none}" != "$VELA_EXPECTED_PACKAGE" ]; then
         fail busy "the installed package changed since the last check. Please retry."
     fi
-    if [ "$#" = 3 ] && { [ "$report_package" != "$2" ] || [ "$report_version" != "$3" ]; }; then
+    if [ "$#" = 3 ] && { [ "$report_package" != "$2" ] || [ "$package_record" != "$3" ]; }; then
         fail busy "the installed package changed during this update. Please retry."
     fi
 }
