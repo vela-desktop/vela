@@ -45,6 +45,8 @@ static uint64_t completed_point; // what the "GPU" has finished
 static uintptr_t next_handle = 0x1000;
 static int open_handles; // created minus destroyed images, views and memory
 static bool fail_create_image;
+static bool fail_allocation, fail_binding;
+static uint32_t image_memory_types = 1;
 static VkResult map_result = VK_SUCCESS, wait_result = VK_SUCCESS;
 static uint8_t linear_memory[4096];
 static VkSubresourceLayout linear_layout = { .offset = 32, .rowPitch = 128, .size = 4064 };
@@ -99,6 +101,7 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyImageView(VkDevice device, VkImageView view,
 VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, const VkMemoryAllocateInfo *info,
     const VkAllocationCallbacks *allocator, VkDeviceMemory *memory)
 {
+    if (fail_allocation) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     *memory = HANDLE(VkDeviceMemory);
     ++open_handles;
     return VK_SUCCESS;
@@ -110,7 +113,7 @@ VKAPI_ATTR void VKAPI_CALL vkFreeMemory(VkDevice device, VkDeviceMemory memory, 
 VKAPI_ATTR void VKAPI_CALL vkGetImageMemoryRequirements(VkDevice device, VkImage image,
     VkMemoryRequirements *requirements)
 {
-    *requirements = (VkMemoryRequirements) { .size = 4096, .alignment = 16, .memoryTypeBits = 1 };
+    *requirements = (VkMemoryRequirements) { .size = 4096, .alignment = 16, .memoryTypeBits = image_memory_types };
 }
 VKAPI_ATTR void VKAPI_CALL vkGetImageSubresourceLayout(
     VkDevice device, VkImage image, const VkImageSubresource *subresource, VkSubresourceLayout *layout)
@@ -121,7 +124,7 @@ VKAPI_ATTR void VKAPI_CALL vkGetImageSubresourceLayout(
 VKAPI_ATTR VkResult VKAPI_CALL vkBindImageMemory(VkDevice device, VkImage image, VkDeviceMemory memory,
     VkDeviceSize offset)
 {
-    return VK_SUCCESS;
+    return fail_binding ? VK_ERROR_OUT_OF_DEVICE_MEMORY : VK_SUCCESS;
 }
 VKAPI_ATTR void VKAPI_CALL vkDestroyBuffer(VkDevice device, VkBuffer buffer, const VkAllocationCallbacks *allocator) {}
 
@@ -917,6 +920,54 @@ static void mapped_copies(struct fixture *f, struct mapped_buffer *buffer, const
     f->shm->format = argb;
 }
 
+static void capture_result(void *data, bool ok)
+{
+    int *result = data;
+    assert(!*result);
+    *result = ok ? 1 : -1;
+}
+
+// Two readers hold the same completed output. Cancelling one must leave
+// the other's source and timer intact. The padded destination needs opaque
+// alpha even when a direct image copy can bypass the texture view.
+static void mapped_readback(struct vela_renderer *renderer, struct mapped_buffer *buffer)
+{
+    struct wl_event_loop *loop = wl_event_loop_create();
+    assert(loop);
+    struct mapped_buffer dst = { .format = DRM_FORMAT_ABGR8888, .stride = 36 };
+    wlr_buffer_init(&dst.base, &mapped_impl, 7, 5);
+    memset(dst.data, 0x55, sizeof(dst.data));
+    int result = 0;
+    assert(!vela_renderer_readback(renderer, loop, &buffer->base, &dst.base, capture_result, &result));
+    assert(!buffer->base.n_locks && !dst.base.n_locks && !renderer->readback_timer);
+    dst.format = DRM_FORMAT_ARGB8888;
+    struct vela_readback *first =
+        vela_renderer_readback(renderer, loop, &buffer->base, &dst.base, capture_result, &result);
+    assert(first && vela_renderer_readback(renderer, loop, &buffer->base, &dst.base, capture_result, &result));
+    assert(buffer->base.n_locks == 2 && dst.base.n_locks == 2);
+    vela_readback_cancel(first);
+    assert(!result && buffer->base.n_locks == 1 && dst.base.n_locks == 1);
+    for (int i = 0; i < 10 && !result; ++i) wl_event_loop_dispatch(loop, 100);
+    assert(result == 1 && !buffer->base.n_locks && !dst.base.n_locks);
+    for (int y = 0; y < 5; ++y) {
+        for (int x = 0; x < 36; ++x) {
+            assert(dst.data[36 * y + x] == (x >= 28 ? 0x55 : x % 4 == 3 ? 0xff : 10 + y));
+        }
+    }
+
+    // A client changing the row layout after the request must fail cleanly.
+    result = 0;
+    assert(vela_renderer_readback(renderer, loop, &buffer->base, &dst.base, capture_result, &result));
+    dst.stride = 28;
+    for (int i = 0; i < 10 && !result; ++i) wl_event_loop_dispatch(loop, 100);
+    assert(result == -1 && !buffer->base.n_locks && !dst.base.n_locks);
+    struct vela_readback_stats stats = vela_renderer_readback_stats(renderer);
+    assert(stats.completed == 1 && stats.cancelled == 1 && stats.failed == 1);
+    assert(!stats.pending && !stats.submitted && !stats.bytes && !renderer->readback_timer);
+    wlr_buffer_drop(&dst.base);
+    wl_event_loop_destroy(loop);
+}
+
 static void mapped_targets(void)
 {
     completed_point = 0;
@@ -930,6 +981,18 @@ static void mapped_targets(void)
     wlr_buffer_init(&buffer.base, &mapped_impl, 7, 5);
     int baseline = open_handles;
     assert(!vela_renderer_target(f.renderer, f.output)); // exceeds linear capabilities
+    fail_create_image = true;
+    assert(!vela_renderer_target(f.renderer, &buffer.base));
+    fail_create_image = false;
+    image_memory_types = 0;
+    assert(!vela_renderer_target(f.renderer, &buffer.base));
+    image_memory_types = 1;
+    fail_allocation = true;
+    assert(!vela_renderer_target(f.renderer, &buffer.base));
+    fail_allocation = false;
+    fail_binding = true;
+    assert(!vela_renderer_target(f.renderer, &buffer.base));
+    fail_binding = false;
     linear_layout.offset = 4096;
     assert(!vela_renderer_target(f.renderer, &buffer.base));
     linear_layout.offset = 32;
@@ -952,12 +1015,19 @@ static void mapped_targets(void)
     assert(!mapped_pass(&f, &buffer, &damage));
     const struct vela_target *target = vela_renderer_find_target(f.renderer, &buffer.base);
     assert(target && target->initialized && target->drm_format == DRM_FORMAT_INVALID);
+    assert(!readable_target(f.renderer, &buffer.base));
     assert(!buffer.writes && buffer.data[0] == 0x55);
     buffer.refuse = false;
     // The first successful copy writes the whole image. Then only three
     // pixels of two rows change, though our stub writes every mapped byte.
     assert(mapped_pass(&f, &buffer, &damage));
+    struct vela_region empty;
+    vela_region_init(&empty);
+    assert(mapped_pass(&f, &buffer, &empty));
+    assert(buffer.writes == 1 && readable_target(f.renderer, &buffer.base) == target);
+    vela_region_fini(&empty);
     mapped_screencopy(&f, &buffer);
+    mapped_readback(f.renderer, &buffer);
     mapped_copies(&f, &buffer, &damage);
     memset(linear_memory, 0x99, sizeof(linear_memory));
     assert(mapped_pass(&f, &buffer, &damage));

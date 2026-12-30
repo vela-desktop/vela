@@ -41,8 +41,8 @@ argument that is an ELF file inside the build tree, wrappers included
 follows `DT_NEEDED` through the build tree's shared libraries.
 
 - **GPU** groups tests with the `gpu`, `rhi` or `lavapipe` label. They
-  depend on a working graphics driver. The full Arch build installs
-  `vulkan-swrast` and runs `compositor.lavapipe` with the real CPU driver.
+  depend on a working graphics driver. The full Arch build and the CPU
+  coverage job install `vulkan-swrast` to run `compositor.lavapipe`.
   Only the `gpu` label counts toward hardware coverage. Driver-independent
   renderer tests stay in the native sanitizer and Memcheck lanes.
 - **Qt**: one of those programs needs a `libQt6*` library.

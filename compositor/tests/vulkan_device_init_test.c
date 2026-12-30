@@ -17,6 +17,7 @@ static uint32_t cpu_version = VK_API_VERSION_1_4;
 static bool missing_extension, missing_render_node;
 static VkPhysicalDevice no_queue, no_features;
 static VkResult enumerate_result, extensions_result;
+static bool devices_changed, extensions_changed;
 static VkResult device_creation_result;
 static int device_creations, instance_destroys;
 static VkResult format_result, linear_result, shm_result;
@@ -59,6 +60,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkEnumeratePhysicalDevices(
     VkInstance instance, uint32_t *count, VkPhysicalDevice *output)
 {
     if (enumerate_result != VK_SUCCESS) return enumerate_result;
+    if (output && devices_changed) return VK_INCOMPLETE;
     *count = devices[1] ? 2 : 1;
     if (output) memcpy(output, devices, *count * sizeof(*output));
     return VK_SUCCESS;
@@ -94,6 +96,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateDeviceExtensionProperties(VkPhysicalDe
 {
     assert(physical == GPU);
     if (extensions_result != VK_SUCCESS) return extensions_result;
+    if (properties && extensions_changed) return VK_INCOMPLETE;
     // device_extensions starts with a zero count, then must supply storage
     // for the extensions reported by the first call.
     if (properties) {
@@ -257,7 +260,9 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFormatProperties2(
         list->pDrmFormatModifierProperties[0] = (VkDrmFormatModifierPropertiesEXT) {
             .drmFormatModifier = DRM_FORMAT_MOD_LINEAR,
             .drmFormatModifierPlaneCount = 1,
-            .drmFormatModifierTilingFeatures = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT,
+            .drmFormatModifierTilingFeatures = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+                | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT
+                | (missing_blend ? 0 : VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT),
         };
     }
 }
@@ -267,6 +272,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceImageFormatProperties2(VkPhysi
 {
     VkExternalImageFormatProperties *external = properties->pNext;
     external->externalMemoryProperties.externalMemoryFeatures = external_features;
+    properties->imageFormatProperties.maxExtent = (VkExtent3D) { 16384, 4096, 1 };
     return format_result;
 }
 
@@ -379,6 +385,22 @@ static void expect_device(VkPhysicalDevice expected)
     }
 }
 
+// After selection the hardware path must keep both import and render
+// modifiers and their per-format limits. Lavapipe advertises neither.
+static void hardware_formats(void)
+{
+    struct vela_vulkan *vk = VELA_NEW(struct vela_vulkan);
+    vk->physical = GPU;
+    vk->render_fd = -1;
+    assert(query_formats(vk));
+    assert(wlr_drm_format_set_has(&vk->render_formats, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_LINEAR));
+    assert(wlr_drm_format_set_has(&vk->texture_formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR));
+    struct vela_extent limit = vela_vulkan_dmabuf_max_extent(vk, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR);
+    assert(limit.width == 8192 && limit.height == 4096);
+    assert(!vk->linear_usage);
+    vela_vulkan_destroy(vk);
+}
+
 static void software_formats(void)
 {
     bool lost = true;
@@ -387,6 +409,12 @@ static void software_formats(void)
     struct vela_vulkan *vk = vela_vulkan_create(-1, &lost);
     assert(vk && !lost && vk->lavapipe && vk->queue && !vk->sync_file && vk->render_fd == -1);
     assert(!vk->texture_formats.len && !vk->texture_extent_count);
+    struct wlr_dmabuf_attributes attributes = { .n_planes = 1, .format = DRM_FORMAT_ARGB8888 };
+    VkImage image = (VkImage)(uintptr_t)1;
+    VkDeviceMemory memory = (VkDeviceMemory)(uintptr_t)1;
+    assert(!vela_vulkan_import_dmabuf(
+        vk, &attributes, VK_FORMAT_B8G8R8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT, &image, &memory));
+    assert(!image && !memory);
     assert(vk->linear_usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT);
     assert(vk->linear_max.width == 8192 && vk->linear_max.height == 4096);
     assert(wlr_drm_format_set_has(&vk->render_formats, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_LINEAR));
@@ -434,6 +462,15 @@ static void software_selection(void)
     devices[0] = CPU;
     devices[1] = GPU;
     expect_device(GPU);
+    hardware_formats();
+    // Both enumeration calls must succeed, even when Lavapipe was listed
+    // first. A truncated device or extension list cannot prove GPU absence.
+    devices_changed = true;
+    expect_device(VK_NULL_HANDLE);
+    devices_changed = false;
+    extensions_changed = true;
+    expect_device(VK_NULL_HANDLE);
+    extensions_changed = false;
     devices[0] = GPU;
     devices[1] = CPU;
     expect_device(GPU);
@@ -458,6 +495,9 @@ static void software_selection(void)
     missing_modifiers = true;
     expect_device(CPU);
     missing_modifiers = false;
+    missing_blend = true;
+    expect_device(CPU);
+    missing_blend = false;
     format_result = VK_ERROR_FORMAT_NOT_SUPPORTED;
     expect_device(CPU);
     format_result = VK_ERROR_OUT_OF_HOST_MEMORY;

@@ -22,7 +22,7 @@ void vela_vulkan_abort(struct vela_vulkan *vk, const char *operation)
 
 uint32_t vela_vulkan_memory_type(const struct vela_vulkan *vk, uint32_t bits, VkMemoryPropertyFlags flags)
 {
-    return 0;
+    return bits & 1u ? 0 : UINT32_MAX;
 }
 
 bool vela_vulkan_supports_dmabuf(
