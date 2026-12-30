@@ -108,7 +108,7 @@ static VkResult next_submit_result = VK_SUCCESS;
 static VkResult next_export_result = VK_SUCCESS;
 static VkResult next_wait_idle_result = VK_SUCCESS;
 static bool fail_watch, fail_update;
-static bool fail_view;
+static bool fail_view, fail_readback_buffer;
 static bool fail_timers; // wl_event_loop_add_timer returns NULL
 static uint64_t queued_end; // the latest point any batch queued so far ends at
 // Semaphores destroyed, in order: a handle must appear at most once.
@@ -353,6 +353,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBindImageMemory(VkDevice device, VkImage image,
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateBuffer(VkDevice device, const VkBufferCreateInfo *info,
     const VkAllocationCallbacks *allocator, VkBuffer *buffer)
 {
+    if (fail_readback_buffer && (info->usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT)) return VK_ERROR_OUT_OF_HOST_MEMORY;
     struct fake_buffer *fake = make(sizeof(*fake));
     fake->size = info->size;
     *buffer = (VkBuffer)fake;
@@ -2205,6 +2206,34 @@ static void capture_done(void *data, bool ok)
     captures_failed += !ok;
 }
 
+// Exercise the GPU path alongside the mapped readback in frame_path_test.
+// A failed request never takes ownership of a callback or pins its staging.
+static void failed_readbacks_release_buffers(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    struct wl_event_loop *loop = wl_event_loop_create();
+    assert(loop);
+    struct shm_buffer *src = new_shm(64, 32, 3);
+    struct shm_buffer *dst = new_shm(64, 32, 0);
+    captures_done = captures_failed = 0;
+    for (int i = 0; i < 3; ++i) {
+        fail_view = i == 0;
+        fail_readback_buffer = i == 1;
+        if (i == 2) next_submit_result = VK_ERROR_DEVICE_LOST;
+        assert(!vela_renderer_readback(f.renderer, loop, &src->base, &dst->base, capture_done, NULL));
+        assert(f.vk.loss.lost == (i == 2));
+        assert(released(src) && released(dst) && !captures_done);
+        assert(!f.renderer->readback_timer && !f.renderer->readback_count && !f.renderer->readback_bytes);
+        for (int j = 0; j < f.renderer->staging_count; ++j) assert(!f.renderer->staging[j].readers);
+    }
+    assert(next_submit_result == VK_SUCCESS);
+    wl_event_loop_destroy(loop);
+    drop_shm(dst);
+    drop_shm(src);
+    fixture_finish(&f);
+}
+
 static void readbacks_return_the_committed_pixels(void)
 {
     struct fixture f;
@@ -2230,7 +2259,16 @@ static void readbacks_return_the_committed_pixels(void)
     assert(loop);
     struct shm_buffer *copy = new_shm(64, 32, 0);
     captures_done = captures_failed = 0;
-    assert(vela_renderer_readback(f.renderer, loop, &shm->base, &copy->base, capture_done, NULL));
+    // Two simultaneous requests share one submission. Cancelling the
+    // original must leave the other reader's staging and timer alive.
+    struct shm_buffer *first = new_shm(64, 32, 1);
+    struct vela_readback *request =
+        vela_renderer_readback(f.renderer, loop, &shm->base, &first->base, capture_done, NULL);
+    assert(request && vela_renderer_readback(f.renderer, loop, &shm->base, &copy->base, capture_done, NULL));
+    assert(f.renderer->readback_submitted == 1 && f.renderer->readback_count == 2);
+    vela_readback_cancel(request);
+    assert(released(first) && !released(copy) && !captures_done);
+    drop_shm(first);
     for (int i = 0; i < 100 && !captures_done; ++i) wl_event_loop_dispatch(loop, 100);
     assert(captures_done == 1 && captures_failed == 0);
     assert(memcmp(copy->pixels, shm->pixels, (size_t)64 * 32 * BPP) == 0);
@@ -2240,6 +2278,7 @@ static void readbacks_return_the_committed_pixels(void)
     assert(captures_done == 2 && captures_failed == 1);
     const struct vela_readback_stats stats = vela_renderer_readback_stats(f.renderer);
     assert(stats.completed == 1 && stats.failed == 1 && stats.pending == 0);
+    assert(stats.submitted == 2 && stats.cancelled == 1 && !stats.bytes && released(copy));
 
     wl_event_loop_destroy(loop);
     drop_shm(copy);
@@ -2283,6 +2322,7 @@ int main(void)
     shutdown_allows_reentrant_shm_release();
     device_loss_releases_pending_uploads();
     uploads_allocate_nothing_once_warm();
+    failed_readbacks_release_buffers();
     readbacks_return_the_committed_pixels();
     printf("upload: all passed\n");
     return 0;
