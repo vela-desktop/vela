@@ -3,8 +3,13 @@
 Vela is beta software. Keep a working desktop or TTY available, and review
 the [hardware coverage](hardware.md) before using a full session.
 
-Vela requires Python 3.13 or newer, Linux 6.5 or later ([why](security-model.md#privileged-protocols)), a Vulkan 1.4 GPU and a working PipeWire/WirePlumber audio stack.
-`vela-update` installs it on Arch, Fedora 44/45 and Ubuntu 26.10 as a native
+Vela requires Python 3.13 or newer, Linux 6.5 or later ([why](security-model.md#privileged-protocols)), Vulkan 1.4 and a working PipeWire/WirePlumber audio stack.
+
+Beta 0.2 requires a GPU with DMA-BUF support. On the experimental branch
+(0.3), machines without a suitable GPU can use the optional
+[Mesa Lavapipe driver](virtual-machines.md#without-3d-acceleration).
+
+`vela-update` installs Vela on Arch, Fedora 44/45 and Ubuntu 26.10 as a native
 package, on one of two [channels](release-channels.md):
 
 | Channel | Package | What it installs |

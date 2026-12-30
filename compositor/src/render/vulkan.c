@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Vela's Vulkan device (docs/renderer.md §7). One, for the GPU driving the
-// outputs; all the renderer's drawing goes through here.
+// One Vulkan device for the desktop (docs/renderer.md §7). Prefer the GPU
+// driving the outputs and keep Mesa Lavapipe as a compatibility option.
 
 #include "render/render.h"
 
@@ -44,13 +44,20 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL on_debug_message(VkDebugUtilsMessageSeveri
 }
 
 // A device's extensions, in an allocated array to free.
-static VkExtensionProperties *device_extensions(VkPhysicalDevice physical, uint32_t *count)
+static bool device_extensions(
+    struct vela_vulkan *vk, VkPhysicalDevice physical, uint32_t *count, VkExtensionProperties **list)
 {
     *count = 0;
-    vkEnumerateDeviceExtensionProperties(physical, NULL, count, NULL);
-    VkExtensionProperties *list = VELA_NEW_N(VkExtensionProperties, *count);
-    vkEnumerateDeviceExtensionProperties(physical, NULL, count, list);
-    return list;
+    if (!vela_vulkan_result(vk, vkEnumerateDeviceExtensionProperties(physical, NULL, count, NULL),
+            "vkEnumerateDeviceExtensionProperties"))
+        return false;
+    *list = VELA_NEW_N(VkExtensionProperties, *count);
+    if (!vela_vulkan_result(vk, vkEnumerateDeviceExtensionProperties(physical, NULL, count, *list),
+            "vkEnumerateDeviceExtensionProperties")) {
+        free(*list);
+        return false;
+    }
+    return true;
 }
 
 static bool has_extension(const VkExtensionProperties *list, uint32_t count, const char *name)
@@ -139,7 +146,55 @@ static bool create_instance(struct vela_vulkan *vk)
     return true;
 }
 
-static bool pick_physical_device(struct vela_vulkan *vk, int backend_drm_fd)
+static bool graphics_queue(VkPhysicalDevice physical, const char *name, uint32_t *queue_family, uint32_t *valid_bits)
+{
+    uint32_t family_count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physical, &family_count, NULL);
+    VkQueueFamilyProperties *families = VELA_NEW_N(VkQueueFamilyProperties, family_count);
+    vkGetPhysicalDeviceQueueFamilyProperties(physical, &family_count, families);
+    bool found = false;
+    for (uint32_t i = 0; i < family_count && !found; ++i) {
+        if (families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+            *queue_family = i;
+            found = true;
+        }
+    }
+    *valid_bits = found ? families[*queue_family].timestampValidBits : 0;
+    free(families);
+    if (!found) {
+        wlr_log(WLR_INFO, "%s: no graphics queue", name);
+        return false;
+    }
+
+    // What we use from core: timeline semaphores (1.2) to know when the GPU is
+    // done, dynamic rendering and synchronization2 (1.3), push descriptors
+    // (1.4) to bind textures without descriptor pools.
+    VkPhysicalDeviceVulkan14Features supported14 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES };
+    VkPhysicalDeviceVulkan13Features supported13 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+        .pNext = &supported14 };
+    VkPhysicalDeviceVulkan12Features supported12 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+        .pNext = &supported13 };
+    VkPhysicalDeviceFeatures2 supported = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+        .pNext = &supported12 };
+    vkGetPhysicalDeviceFeatures2(physical, &supported);
+    if (!supported12.timelineSemaphore || !supported13.dynamicRendering || !supported13.synchronization2
+        || !supported14.pushDescriptor) {
+        wlr_log(WLR_INFO, "%s: required Vulkan 1.4 features are missing", name);
+        return false;
+    }
+    return true;
+}
+
+// Explicit allocator requests and hardware tests must never silently use the CPU.
+static bool allow_lavapipe(void)
+{
+    const char *allocator = getenv("VELA_ALLOCATOR");
+    return !vela_env_one("VELA_REQUIRE_GPU") && (!allocator || strcmp(allocator, "auto") == 0);
+}
+
+static VkResult check_output_support(VkPhysicalDevice physical);
+
+static bool pick_physical_device(struct vela_vulkan *vk, int backend_drm_fd, uint32_t *valid_bits)
 {
     dev_t backend_dev = 0;
     struct stat st;
@@ -148,19 +203,42 @@ static bool pick_physical_device(struct vela_vulkan *vk, int backend_drm_fd)
     }
 
     uint32_t count = 0;
-    vkEnumeratePhysicalDevices(vk->instance, &count, NULL);
+    if (!vela_vulkan_result(vk, vkEnumeratePhysicalDevices(vk->instance, &count, NULL), "vkEnumeratePhysicalDevices"))
+        return false;
     VkPhysicalDevice *devices = VELA_NEW_N(VkPhysicalDevice, count);
-    vkEnumeratePhysicalDevices(vk->instance, &count, devices);
+    if (!vela_vulkan_result(
+            vk, vkEnumeratePhysicalDevices(vk->instance, &count, devices), "vkEnumeratePhysicalDevices")) {
+        free(devices);
+        return false;
+    }
 
     VkPhysicalDevice best = VK_NULL_HANDLE;
+    VkPhysicalDevice cpu = VK_NULL_HANDLE;
     int best_score = -1;
     for (uint32_t d = 0; d < count; ++d) {
         VkPhysicalDevice candidate = devices[d];
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(candidate, &props);
 
-        uint32_t ext_count = 0;
-        VkExtensionProperties *exts = device_extensions(candidate, &ext_count);
+        if (props.apiVersion < VK_API_VERSION_1_4) {
+            wlr_log(WLR_INFO, "%s skipped: Vulkan 1.4 not supported", props.deviceName);
+            continue;
+        }
+        if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
+            VkPhysicalDeviceDriverProperties driver = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+            VkPhysicalDeviceProperties2 info = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+                .pNext = &driver };
+            vkGetPhysicalDeviceProperties2(candidate, &info);
+            if (driver.driverID == VK_DRIVER_ID_MESA_LLVMPIPE && allow_lavapipe()) cpu = candidate;
+            continue;
+        }
+
+        uint32_t ext_count;
+        VkExtensionProperties *exts;
+        if (!device_extensions(vk, candidate, &ext_count, &exts)) {
+            free(devices);
+            return false;
+        }
         const char *missing = NULL;
         for (size_t i = 0; i < REQUIRED_COUNT && !missing; ++i) {
             if (!has_extension(exts, ext_count, required_extensions[i])) {
@@ -168,8 +246,8 @@ static bool pick_physical_device(struct vela_vulkan *vk, int backend_drm_fd)
             }
         }
         free(exts);
-        if (props.apiVersion < VK_API_VERSION_1_4 || missing) {
-            wlr_log(WLR_INFO, "GPU %s skipped: %s", props.deviceName, missing ? missing : "Vulkan 1.4 not supported");
+        if (missing) {
+            wlr_log(WLR_INFO, "GPU %s skipped: %s", props.deviceName, missing);
             continue;
         }
 
@@ -192,7 +270,19 @@ static bool pick_physical_device(struct vela_vulkan *vk, int backend_drm_fd)
                 score = 100;
             }
         }
-        if (score > best_score) {
+        uint32_t family, bits;
+        if (score > best_score && graphics_queue(candidate, props.deviceName, &family, &bits)) {
+            VkResult support = check_output_support(candidate);
+            if (support == VK_ERROR_FORMAT_NOT_SUPPORTED) {
+                wlr_log(WLR_INFO, "GPU %s skipped: no importable sRGB output modifier", props.deviceName);
+                continue;
+            }
+            if (!vela_vulkan_result(vk, support, "vkGetPhysicalDeviceImageFormatProperties2(output)")) {
+                free(devices);
+                return false;
+            }
+            vk->queue_family = family;
+            *valid_bits = bits;
             best = candidate;
             best_score = score;
             vk->drm = drm;
@@ -201,8 +291,20 @@ static bool pick_physical_device(struct vela_vulkan *vk, int backend_drm_fd)
     }
     free(devices);
 
+    // Only missing capabilities justify a fallback. Once a device is selected,
+    // a failure to initialize or a lost device stays fatal for this session.
+    if (!best && cpu) {
+        VkPhysicalDeviceProperties props;
+        vkGetPhysicalDeviceProperties(cpu, &props);
+        if (!graphics_queue(cpu, props.deviceName, &vk->queue_family, valid_bits)) return false;
+        vk->physical = cpu;
+        vk->lavapipe = true;
+        snprintf(vk->name, sizeof(vk->name), "%s", props.deviceName);
+        return true;
+    }
     if (!best) {
-        wlr_log(WLR_ERROR, "No GPU with Vulkan 1.4 and the dmabuf extensions: Vela can't draw");
+        wlr_log(WLR_ERROR, "No compatible Vulkan 1.4 device (%s)",
+            allow_lavapipe() ? "GPU with DMA-BUF or Mesa Lavapipe" : "GPU with DMA-BUF required");
         return false;
     }
     if (backend_dev != 0 && best_score < 100) {
@@ -293,41 +395,8 @@ static bool supports_release_fences(const struct vela_vulkan *vk, const VkExtens
     return (props.externalFenceFeatures & VK_EXTERNAL_FENCE_FEATURE_EXPORTABLE_BIT) != 0;
 }
 
-static bool create_device(struct vela_vulkan *vk, VkPhysicalDeviceDriverProperties *driver_out)
+static bool create_device(struct vela_vulkan *vk, uint32_t valid_bits, VkPhysicalDeviceDriverProperties *driver_out)
 {
-    uint32_t family_count = 0;
-    vkGetPhysicalDeviceQueueFamilyProperties(vk->physical, &family_count, NULL);
-    VkQueueFamilyProperties *families = VELA_NEW_N(VkQueueFamilyProperties, family_count);
-    vkGetPhysicalDeviceQueueFamilyProperties(vk->physical, &family_count, families);
-    bool found = false;
-    for (uint32_t i = 0; i < family_count && !found; ++i) {
-        if (families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
-            vk->queue_family = i;
-            found = true;
-        }
-    }
-    uint32_t valid_bits = found ? families[vk->queue_family].timestampValidBits : 0;
-    free(families);
-    if (!found) {
-        wlr_log(WLR_ERROR, "%s: no graphics queue", vk->name);
-        return false;
-    }
-
-    // What we use from core: timeline semaphores (1.2) to know when the GPU is
-    // done, dynamic rendering and synchronization2 (1.3), push descriptors
-    // (1.4) to bind textures without descriptor pools.
-    VkPhysicalDeviceVulkan14Features supported14 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES };
-    VkPhysicalDeviceVulkan13Features supported13
-        = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = &supported14 };
-    VkPhysicalDeviceVulkan12Features supported12
-        = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &supported13 };
-    VkPhysicalDeviceFeatures2 supported = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &supported12 };
-    vkGetPhysicalDeviceFeatures2(vk->physical, &supported);
-    if (!supported12.timelineSemaphore || !supported13.dynamicRendering || !supported13.synchronization2
-        || !supported14.pushDescriptor) {
-        wlr_log(WLR_ERROR, "%s: required Vulkan 1.4 features are missing", vk->name);
-        return false;
-    }
     VkPhysicalDeviceVulkan14Features enabled14 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES,
         .pushDescriptor = VK_TRUE,
@@ -349,7 +418,7 @@ static bool create_device(struct vela_vulkan *vk, VkPhysicalDeviceDriverProperti
         .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
     };
     VkExternalSemaphoreProperties semaphore_props = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES };
-    vkGetPhysicalDeviceExternalSemaphoreProperties(vk->physical, &semaphore_info, &semaphore_props);
+    if (!vk->lavapipe) vkGetPhysicalDeviceExternalSemaphoreProperties(vk->physical, &semaphore_info, &semaphore_props);
     const VkExternalSemaphoreFeatureFlags both =
         VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT | VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT;
     bool sync_supported = (semaphore_props.externalSemaphoreFeatures & both) == both;
@@ -364,7 +433,7 @@ static bool create_device(struct vela_vulkan *vk, VkPhysicalDeviceDriverProperti
     bool nvidia = driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
     unsigned driver_major = properties.properties.driverVersion >> 22;
     const char *override = getenv("VELA_SYNC_FILE");
-    vk->sync_file = vela_sync_file_enabled(sync_supported, nvidia, driver_major, override);
+    vk->sync_file = !vk->lavapipe && vela_sync_file_enabled(sync_supported, nvidia, driver_major, override);
 
     // The extensions: the required ones, calibrated timestamps (optional:
     // when, on our clock, the GPU finishes a frame) and the high-priority
@@ -372,10 +441,11 @@ static bool create_device(struct vela_vulkan *vk, VkPhysicalDeviceDriverProperti
     // game keeping the GPU at 100%; the kernel grants it only to whoever has
     // CAP_SYS_NICE, like kwin_wayland).
     uint32_t ext_count = 0;
-    VkExtensionProperties *exts = device_extensions(vk->physical, &ext_count);
+    VkExtensionProperties *exts = NULL;
+    if (!vk->lavapipe && !device_extensions(vk, vk->physical, &ext_count, &exts)) return false;
     const char *extensions[REQUIRED_COUNT + 3];
     uint32_t extension_count = 0;
-    for (size_t i = 0; i < REQUIRED_COUNT; ++i) {
+    for (size_t i = 0; !vk->lavapipe && i < REQUIRED_COUNT; ++i) {
         extensions[extension_count++] = required_extensions[i];
     }
     bool calibrated = has_extension(exts, ext_count, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)
@@ -383,7 +453,7 @@ static bool create_device(struct vela_vulkan *vk, VkPhysicalDeviceDriverProperti
     if (calibrated) {
         extensions[extension_count++] = VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;
     }
-    bool may_raise = may_raise_priority();
+    bool may_raise = !vk->lavapipe && may_raise_priority();
     bool global_priority = may_raise && has_extension(exts, ext_count, VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME);
     if (global_priority) {
         extensions[extension_count++] = VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME;
@@ -421,7 +491,7 @@ static bool create_device(struct vela_vulkan *vk, VkPhysicalDeviceDriverProperti
         wlr_log(WLR_INFO, "%s: normal-priority GPU queue (high priority was refused)", vk->name);
     } else if (global_priority && result == VK_SUCCESS) {
         wlr_log(WLR_INFO, "%s: high-priority GPU queue", vk->name);
-    } else if (!may_raise) {
+    } else if (!vk->lavapipe && !may_raise) {
         wlr_log(WLR_INFO, "%s: normal-priority GPU queue (high priority needs CAP_SYS_NICE)", vk->name);
     }
     if (!vela_vulkan_result(vk, result, "vkCreateDevice")) {
@@ -431,6 +501,9 @@ static bool create_device(struct vela_vulkan *vk, VkPhysicalDeviceDriverProperti
     }
     vkGetDeviceQueue(vk->device, vk->queue_family, 0, &vk->queue);
 
+    // Each CPU frame waits for the timeline before copying into the output.
+    // The CPU duration already includes rendering. There are no external FDs.
+    if (vk->lavapipe) return true;
     if (valid_bits > 0) {
         VkPhysicalDeviceProperties props;
         vkGetPhysicalDeviceProperties(vk->physical, &props);
@@ -490,7 +563,7 @@ static bool open_render_node(struct vela_vulkan *vk)
 
 // Whether a dmabuf of that format and modifier can be imported for that use,
 // and the largest one (max, if not NULL).
-static bool probe_dmabuf(const struct vela_vulkan *vk, VkFormat format, uint64_t modifier, VkImageUsageFlags usage,
+static VkResult probe_dmabuf(VkPhysicalDevice physical, VkFormat format, uint64_t modifier, VkImageUsageFlags usage,
     VkExternalMemoryFeatureFlags required, VkExtent3D *max)
 {
     const VkPhysicalDeviceImageDrmFormatModifierInfoEXT modifier_info = {
@@ -519,22 +592,24 @@ static bool probe_dmabuf(const struct vela_vulkan *vk, VkFormat format, uint64_t
         wlr_log(WLR_INFO, "DMABUF trace: before vkGetPhysicalDeviceImageFormatProperties2 format=%d modifier=0x%llx usage=0x%x",
             (int)format, (unsigned long long)modifier, (unsigned)usage);
     }
-    VkResult result = vkGetPhysicalDeviceImageFormatProperties2(vk->physical, &image_info, &image_props);
+    VkResult result = vkGetPhysicalDeviceImageFormatProperties2(physical, &image_info, &image_props);
     VkExternalMemoryFeatureFlags features = result == VK_SUCCESS
         ? external_props.externalMemoryProperties.externalMemoryFeatures : 0;
     if (trace) {
         wlr_log(WLR_INFO, "DMABUF trace: after vkGetPhysicalDeviceImageFormatProperties2 result=%d externalFeatures=0x%x",
             (int)result, (unsigned)features);
     }
-    if (result != VK_SUCCESS || (features & required) != required) return false;
+    if (result != VK_SUCCESS) return result;
+    if ((features & required) != required) return VK_ERROR_FORMAT_NOT_SUPPORTED;
     if (max) *max = image_props.imageFormatProperties.maxExtent;
-    return true;
+    return VK_SUCCESS;
 }
 
 bool vela_vulkan_supports_dmabuf(const struct vela_vulkan *vk, VkFormat format, uint64_t modifier,
     VkImageUsageFlags usage)
 {
-    return probe_dmabuf(vk, format, modifier, usage, VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT, NULL);
+    return probe_dmabuf(vk->physical, format, modifier, usage, VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT, NULL)
+        == VK_SUCCESS;
 }
 
 bool vela_vulkan_can_export_dmabuf_extent(
@@ -542,9 +617,10 @@ bool vela_vulkan_can_export_dmabuf_extent(
 {
     VkExtent3D format_max = { 0 };
     // The renderer imports the exported buffer through its usual target cache.
-    if (!probe_dmabuf(vk, format, modifier, usage,
+    if (probe_dmabuf(vk->physical, format, modifier, usage,
             VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT | VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT,
-            max ? &format_max : NULL)) {
+            max ? &format_max : NULL)
+        != VK_SUCCESS) {
         return false;
     }
     if (max) {
@@ -597,23 +673,83 @@ static struct vela_extent limit_extent(VkExtent3D format_max, uint32_t device_ma
 }
 
 // A format's modifiers with their properties, in an allocated array.
-static VkDrmFormatModifierPropertiesEXT *format_modifiers(const struct vela_vulkan *vk, VkFormat format,
-    uint32_t *count, VkFormatFeatureFlags *optimal_features)
+static VkDrmFormatModifierPropertiesEXT *format_modifiers(
+    VkPhysicalDevice physical, VkFormat format, uint32_t *count, VkFormatFeatureFlags *optimal_features)
 {
     VkDrmFormatModifierPropertiesListEXT list = { .sType = VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT };
     VkFormatProperties2 props = { .sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, .pNext = &list };
-    vkGetPhysicalDeviceFormatProperties2(vk->physical, format, &props);
+    vkGetPhysicalDeviceFormatProperties2(physical, format, &props);
     *count = list.drmFormatModifierCount;
     VkDrmFormatModifierPropertiesEXT *modifiers = VELA_NEW_N(VkDrmFormatModifierPropertiesEXT, *count);
     list.pDrmFormatModifierProperties = modifiers;
-    vkGetPhysicalDeviceFormatProperties2(vk->physical, format, &props);
+    vkGetPhysicalDeviceFormatProperties2(physical, format, &props);
+    *count = list.drmFormatModifierCount;
     if (optimal_features) {
         *optimal_features = props.formatProperties.optimalTilingFeatures;
     }
     return modifiers;
 }
 
-static void query_formats(struct vela_vulkan *vk)
+// Even the Vulkan export allocator must import its output. Check this
+// common minimum before choosing a GPU. Stop at the first usable modifier,
+// and keep operational errors distinct from absent format support.
+static VkResult check_output_support(VkPhysicalDevice physical)
+{
+    VkFormat previous = VK_FORMAT_UNDEFINED;
+    for (int f = 0; f < vela_pixel_format_count; ++f) {
+        VkFormat format = vela_pixel_formats[f].srgb;
+        if (format == VK_FORMAT_UNDEFINED || format == previous) continue;
+        previous = format;
+        uint32_t count;
+        VkDrmFormatModifierPropertiesEXT *modifiers = format_modifiers(physical, format, &count, NULL);
+        VkResult result = VK_ERROR_FORMAT_NOT_SUPPORTED;
+        for (uint32_t i = 0; i < count && result == VK_ERROR_FORMAT_NOT_SUPPORTED; ++i) {
+            if (!(modifiers[i].drmFormatModifierTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT))
+                continue;
+            result = probe_dmabuf(physical, format, modifiers[i].drmFormatModifier, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT, NULL);
+        }
+        free(modifiers);
+        if (result != VK_ERROR_FORMAT_NOT_SUPPORTED) return result;
+    }
+    return VK_ERROR_FORMAT_NOT_SUPPORTED;
+}
+
+// The Vulkan image stays private. wlroots negotiates the format of the
+// writable destination, e.g. a KMS dumb buffer, separately from Vulkan.
+static bool linear_formats(struct vela_vulkan *vk, uint32_t device_max)
+{
+    VkFormatProperties format;
+    vkGetPhysicalDeviceFormatProperties(vk->physical, VK_FORMAT_B8G8R8A8_SRGB, &format);
+    const VkFormatFeatureFlags needed = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
+        | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+        | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    if ((format.linearTilingFeatures & needed) != needed) return false;
+    const VkImageUsageFlags required = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    vk->linear_usage = required;
+    if (format.linearTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_DST_BIT)
+        vk->linear_usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VkImageFormatProperties props;
+    VkResult result = vkGetPhysicalDeviceImageFormatProperties(
+        vk->physical, VK_FORMAT_B8G8R8A8_SRGB, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_LINEAR, vk->linear_usage, 0, &props);
+    if (result == VK_ERROR_FORMAT_NOT_SUPPORTED && vk->linear_usage != required) {
+        vk->linear_usage = required;
+        result = vkGetPhysicalDeviceImageFormatProperties(
+            vk->physical, VK_FORMAT_B8G8R8A8_SRGB, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_LINEAR, required, 0, &props);
+    }
+    if (!vela_vulkan_result(vk, result, "vkGetPhysicalDeviceImageFormatProperties(linear)")) return false;
+    vk->linear_max = limit_extent(props.maxExtent, device_max);
+    uint32_t formats[] = { DRM_FORMAT_XRGB8888, DRM_FORMAT_ARGB8888 };
+    for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); ++i) {
+        struct vela_extent shm = vela_vulkan_shm_max_extent(vk, formats[i]);
+        if (!shm.width || !shm.height || !wlr_drm_format_set_add(&vk->render_formats, formats[i], DRM_FORMAT_MOD_LINEAR)
+            || !wlr_drm_format_set_add(&vk->render_formats, formats[i], DRM_FORMAT_MOD_INVALID))
+            return false;
+    }
+    return vk->linear_max.width && vk->linear_max.height;
+}
+
+static bool query_formats(struct vela_vulkan *vk)
 {
     const VkFormatFeatureFlags sampled = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
         | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
@@ -626,14 +762,22 @@ static void query_formats(struct vela_vulkan *vk)
         // drawn on (outputs, captures, cursors).
         uint32_t count = 0;
         VkFormatFeatureFlags optimal = 0;
-        VkDrmFormatModifierPropertiesEXT *modifiers = format_modifiers(vk, format->unorm, &count, &optimal);
+        VkDrmFormatModifierPropertiesEXT *modifiers = NULL;
+        if (vk->lavapipe) {
+            VkFormatProperties props;
+            vkGetPhysicalDeviceFormatProperties(vk->physical, format->unorm, &props);
+            optimal = props.optimalTilingFeatures;
+        } else {
+            modifiers = format_modifiers(vk->physical, format->unorm, &count, &optimal);
+        }
         for (uint32_t i = 0; i < count; ++i) {
             // The uses of import_dmabuf in texture.c.
             VkExtent3D max = { 0 };
             if ((modifiers[i].drmFormatModifierTilingFeatures & sampled) == sampled
-                && probe_dmabuf(vk, format->unorm, modifiers[i].drmFormatModifier,
-                    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                    VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT, &max)) {
+                && probe_dmabuf(vk->physical, format->unorm, modifiers[i].drmFormatModifier,
+                       VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                       VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT, &max)
+                    == VK_SUCCESS) {
                 wlr_drm_format_set_add(&vk->texture_formats, format->drm, modifiers[i].drmFormatModifier);
                 vk->texture_extents = vela_grow(vk->texture_extents, &vk->texture_extent_capacity,
                     vk->texture_extent_count + 1, sizeof(*vk->texture_extents));
@@ -644,8 +788,8 @@ static void query_formats(struct vela_vulkan *vk)
         }
         free(modifiers);
 
-        if (format->srgb != VK_FORMAT_UNDEFINED) {
-            modifiers = format_modifiers(vk, format->srgb, &count, NULL);
+        if (!vk->lavapipe && format->srgb != VK_FORMAT_UNDEFINED) {
+            modifiers = format_modifiers(vk->physical, format->srgb, &count, NULL);
             for (uint32_t i = 0; i < count; ++i) {
                 uint64_t modifier = modifiers[i].drmFormatModifier;
                 VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
@@ -670,20 +814,41 @@ static void query_formats(struct vela_vulkan *vk)
         // The uses of the image upload_buffer creates in texture.c.
         const VkFormatFeatureFlags shm_needs = sampled | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
         VkImageFormatProperties shm_props = { 0 };
-        if ((optimal & shm_needs) == shm_needs && vk->shm_format_count < VELA_MAX_SHM_FORMATS
-            && vkGetPhysicalDeviceImageFormatProperties(vk->physical, format->unorm, VK_IMAGE_TYPE_2D,
-                   VK_IMAGE_TILING_OPTIMAL,
-                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 0,
-                   &shm_props) == VK_SUCCESS) {
-            vk->shm_max_extent[vk->shm_format_count] = limit_extent(shm_props.maxExtent, device_max);
-            vk->shm_formats[vk->shm_format_count++] = format->drm;
-        }
+        if ((optimal & shm_needs) != shm_needs || vk->shm_format_count >= VELA_MAX_SHM_FORMATS) continue;
+        VkResult result = vkGetPhysicalDeviceImageFormatProperties(vk->physical, format->unorm, VK_IMAGE_TYPE_2D,
+            VK_IMAGE_TILING_OPTIMAL,
+            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 0,
+            &shm_props);
+        if (result == VK_ERROR_FORMAT_NOT_SUPPORTED) continue;
+        if (!vela_vulkan_result(vk, result, "vkGetPhysicalDeviceImageFormatProperties(shm)")) return false;
+        vk->shm_max_extent[vk->shm_format_count] = limit_extent(shm_props.maxExtent, device_max);
+        vk->shm_formats[vk->shm_format_count++] = format->drm;
     }
     struct vela_extent shm_max = vela_vulkan_shm_max_extent(vk, DRM_FORMAT_XRGB8888);
+    if (vk->lavapipe) {
+        if (!linear_formats(vk, device_max)) return false;
+        wlr_log(WLR_INFO, "Vela renderer: %s (Mesa Lavapipe, CPU, shared-memory clients up to %ux%u)", vk->name,
+            shm_max.width, shm_max.height);
+        return true;
+    }
     struct vela_extent dmabuf_max = vela_vulkan_dmabuf_max_extent(vk, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_LINEAR);
     wlr_log(WLR_INFO, "%s: client buffers up to %ux%u in shared memory, %ux%u as linear dmabufs (XRGB8888; "
         "maxImageDimension2D %u)", vk->name, shm_max.width, shm_max.height, dmabuf_max.width, dmabuf_max.height,
         device_max);
+    return vk->render_formats.len > 0;
+}
+
+static bool setup_gpu(struct vela_vulkan *vk, const VkPhysicalDeviceDriverProperties *driver)
+{
+    if (!open_render_node(vk)) return false;
+    drmVersionPtr version = drmGetVersion(vk->render_fd);
+    if (!version) {
+        wlr_log(WLR_INFO, "%s: cannot query DRM driver name on render node", vk->name);
+    }
+    // Must run before query_formats(), which checks vk->export_buffers.
+    bool ok = select_buffer_allocator(vk, driver, version ? version->name : NULL);
+    if (version) drmFreeVersion(version);
+    return ok;
 }
 
 struct vela_vulkan *vela_vulkan_create(int backend_drm_fd, bool *device_lost)
@@ -692,27 +857,17 @@ struct vela_vulkan *vela_vulkan_create(int backend_drm_fd, bool *device_lost)
     struct vela_vulkan *vk = VELA_NEW(struct vela_vulkan);
     vk->render_fd = -1;
     VkPhysicalDeviceDriverProperties driver = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
-    if (!create_instance(vk) || !pick_physical_device(vk, backend_drm_fd) || !create_device(vk, &driver)
-        || !open_render_node(vk)) {
+    uint32_t valid_bits = 0;
+    if (!create_instance(vk) || !pick_physical_device(vk, backend_drm_fd, &valid_bits)
+        || !create_device(vk, valid_bits, &driver) || (!vk->lavapipe && !setup_gpu(vk, &driver))) {
         // The Vulkan context is destroyed before returning NULL; preserve the
         // reason so the caller does not mistake device loss for missing features.
         if (device_lost) *device_lost = vk->loss.lost;
         vela_vulkan_destroy(vk);
         return NULL;
     }
-    drmVersionPtr version = drmGetVersion(vk->render_fd);
-    if (!version) {
-        wlr_log(WLR_INFO, "%s: cannot query DRM driver name on render node", vk->name);
-    }
-    // Must run before query_formats(), which checks vk->export_buffers.
-    bool allocator_ok = select_buffer_allocator(vk, &driver, version ? version->name : NULL);
-    if (version) drmFreeVersion(version);
-    if (!allocator_ok) {
-        vela_vulkan_destroy(vk);
-        return NULL;
-    }
-    query_formats(vk);
-    if (vk->render_formats.len == 0) {
+    if (!query_formats(vk)) {
+        if (device_lost) *device_lost = vk->loss.lost;
         wlr_log(WLR_ERROR, "%s: no format usable for drawing to outputs", vk->name);
         vela_vulkan_destroy(vk);
         return NULL;
@@ -785,6 +940,11 @@ void vela_vulkan_destroy(struct vela_vulkan *vk)
     free(vk);
 }
 
+bool vela_vulkan_is_lavapipe(const struct vela_vulkan *vk)
+{
+    return vk->lavapipe;
+}
+
 int vela_vulkan_render_fd(const struct vela_vulkan *vk)
 {
     return vk->render_fd;
@@ -818,7 +978,7 @@ static uint32_t expected_dmabuf_planes(
         }
     }
     uint32_t count = 0;
-    VkDrmFormatModifierPropertiesEXT *modifiers = format_modifiers(vk, vk_format, &count, NULL);
+    VkDrmFormatModifierPropertiesEXT *modifiers = format_modifiers(vk->physical, vk_format, &count, NULL);
     uint32_t planes = 0;
     for (uint32_t i = 0; i < count; ++i) {
         if (modifiers[i].drmFormatModifier == modifier) {
@@ -836,6 +996,7 @@ bool vela_vulkan_import_dmabuf(struct vela_vulkan *vk, const struct wlr_dmabuf_a
     *image = VK_NULL_HANDLE;
     *memory = VK_NULL_HANDLE;
     const bool trace = vela_env_one("VELA_DEBUG_DMABUF");
+    if (vk->lavapipe) return false;
     if (dmabuf->n_planes < 1 || dmabuf->n_planes > WLR_DMABUF_MAX_PLANES) {
         wlr_log(WLR_ERROR, "DMABUF import: invalid plane count %d", dmabuf->n_planes);
         return false;

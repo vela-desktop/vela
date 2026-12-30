@@ -391,6 +391,7 @@ void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
 
     output->frame = vela_output_frame_create(server->scene, server->renderer, wlr, output);
     vela_frame_clock_init(&output->clock);
+    output->clock.software = vela_vulkan_is_lavapipe(server->vulkan);
     vela_frame_clock_set_mode_refresh(&output->clock, wlr->refresh);
     // Late latching (§4.3): VELA_LATCH=0 turns it off (drawing starts as soon
     // as the backend says "frame"); VELA_LATCH_MARGIN: minimum margin in ms.

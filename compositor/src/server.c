@@ -224,16 +224,15 @@ static bool init(struct vela_server *server)
     }
     wlr_multi_for_each_backend(server->backend, find_windowed, &server->nested);
 
-    // Vela's renderer (docs/renderer.md): Vulkan 1.4 only, on the device of
-    // the GPU driving the outputs. Without it Vela doesn't start and the log
-    // says why.
+    // Prefer the GPU driving the outputs. Mesa Lavapipe can run the same
+    // Vulkan 1.4 renderer without a render node (docs/renderer.md).
     server->vulkan = vela_vulkan_create(wlr_backend_get_drm_fd(server->backend), &server->init_device_lost);
     if (server->vulkan) {
         vela_vulkan_set_display(server->vulkan, display);
         server->renderer = vela_renderer_create(server->vulkan);
     }
     if (!server->renderer) {
-        wlr_log(WLR_ERROR, "Vela needs a GPU with Vulkan 1.4 and dmabuf support: can't draw");
+        wlr_log(WLR_ERROR, "Can't start the Vulkan 1.4 renderer (GPU with DMA-BUF or Mesa Lavapipe)");
         server->unsupported_gpu = !server->init_device_lost && !vela_vulkan_device_lost(server->vulkan);
         if (server->unsupported_gpu) {
             vela_error_screen_no_vulkan(wlr_backend_get_drm_fd(server->backend));
@@ -242,10 +241,20 @@ static bool init(struct vela_server *server)
     }
     server->wlr_renderer = vela_renderer_wlr(server->renderer);
     bool vulkan_buffers = vela_vulkan_exports_buffers(server->vulkan);
-    server->allocator = vulkan_buffers ? vela_vulkan_allocator_create(server->vulkan)
-        : vela_gbm_allocator_create(vela_vulkan_render_fd(server->vulkan));
-    if (!server->allocator) {
-        wlr_log(WLR_ERROR, "Can't create the buffer allocator (%s)", vulkan_buffers ? "Vulkan" : "GBM");
+    bool lavapipe = vela_vulkan_is_lavapipe(server->vulkan);
+    if (lavapipe) {
+        // wlroots chooses writable KMS dumb buffers for DRM or SHM for
+        // headless and nested outputs. Never expose their FDs to clients.
+        server->allocator = wlr_allocator_autocreate(server->backend, server->wlr_renderer);
+    } else {
+        server->allocator = vulkan_buffers ? vela_vulkan_allocator_create(server->vulkan)
+                                           : vela_gbm_allocator_create(vela_vulkan_render_fd(server->vulkan));
+    }
+    if (!server->allocator || (lavapipe && !(server->allocator->buffer_caps & WLR_BUFFER_CAP_DATA_PTR))) {
+        wlr_log(WLR_ERROR, "Can't create the buffer allocator (%s)",
+            lavapipe             ? "writable buffers"
+                : vulkan_buffers ? "Vulkan"
+                                 : "GBM");
         return false;
     }
     // Optional optimization: keep the normal allocator even if cursor-only
@@ -253,14 +262,15 @@ static bool init(struct vela_server *server)
     // swapchains themselves are per-output and hotplug-safe.
     // Venus and AMD DRM native context must not fall back to GBM cursor buffers
     // either.
-    if (!vulkan_buffers) {
+    if (!lavapipe && !vulkan_buffers) {
         server->cursor_allocator = vela_gbm_cursor_allocator_create(vela_vulkan_render_fd(server->vulkan),
             server->renderer);
     }
-    wlr_renderer_init_wl_shm(server->wlr_renderer, display);
+    if (!wlr_renderer_init_wl_shm(server->wlr_renderer, display)) return false;
     // GPU buffers shared with apps, without copies: the formats are those our
     // device can read.
-    struct wlr_linux_dmabuf_v1 *dmabuf = wlr_linux_dmabuf_v1_create_with_renderer(display, 4, server->wlr_renderer);
+    struct wlr_linux_dmabuf_v1 *dmabuf =
+        lavapipe ? NULL : wlr_linux_dmabuf_v1_create_with_renderer(display, 4, server->wlr_renderer);
     // Explicit sync (§7.3): apps say when the buffer is ready and we say when
     // we're done reading it, with kernel timelines instead of the dmabufs'
     // implicit fences. Vulkan (Mesa, NVIDIA) and games use it.

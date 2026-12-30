@@ -4,17 +4,110 @@ For an end-to-end walkthrough starting with host packages and continuing
 through virt-manager, Fedora 44 KDE and a full Vela login, see the
 [setup guide](vm-fedora44-venus.md).
 
-The experimental path is **QEMU/KVM + virtio-gpu + Venus**, with a Vulkan 1.4
-host driver. The host GPU remains available to the host desktop; PCI GPU
-passthrough is not required. A VM exposing only VirGL/OpenGL, QXL or a basic
-framebuffer does not meet Vela's Vulkan requirements. There is no software
-compositor fallback.
+For hardware acceleration use **QEMU/KVM + virtio-gpu + Venus** with a
+Vulkan 1.4 host driver. The host desktop can keep using the GPU. On `main`
+(0.3) a guest [without 3D acceleration](#without-3d-acceleration) can also
+run Vela with Mesa Lavapipe. This supersedes the earlier requirement for
+accelerated graphics in every VM. Beta 0.2 still requires a GPU.
 
 Nested and full DRM/KMS startup, shell, Files, Vulkan/X11 clients and output
 capture have been verified on one Fedora 44 KDE guest (see
 [validation](#verified-guest)). Other host/driver combinations and the full
 GPU suites still need verification. CPU tests and compilation alone do not
 demonstrate VM support.
+
+## Without 3D acceleration
+
+Use a virtio video device with 3D disabled and install a Vulkan 1.4 Mesa
+Lavapipe driver **inside the guest**. The package is `vulkan-swrast` on
+Arch and `mesa-vulkan-drivers` on Fedora and Ubuntu. Vela's usual CPU
+instruction set requirement still applies. These are QEMU device and
+resource options for an existing x86-64 KVM guest.
+
+```text
+-cpu host -smp 2 -m 6144 -vga none
+-device virtio-gpu-pci,edid=on,xres=1920,yres=1080,blob=off
+```
+
+Check `vulkaninfo --summary` in the guest. The CPU device often appears as
+`llvmpipe` and must report device API version 1.4 or newer. Leave
+`VELA_ALLOCATOR` unset or set it to `auto`. Start Vela normally and look
+for `Mesa Lavapipe, CPU, shared-memory clients` in the compositor log.
+A compatible GPU takes priority when available. `VELA_REQUIRE_GPU=1` is
+useful to check that acceleration works.
+
+Vela still uses its Vulkan renderer and live blur. The desktop and apps
+now share the virtual CPUs. Large animated areas cost more time and every
+swapchain buffer needs an additional image. The backend must supply
+writable XRGB8888 or ARGB8888 buffers. Clients need a shared-memory path.
+DMA-BUF import, direct client scanout and the explicit sync protocol are
+unavailable. See [renderer requirements](renderer.md#71-minimum-requirement).
+
+The compatibility test used QEMU 11.2.0 on a Ryzen 9 9950X, two or four vCPUs,
+6 GiB of RAM, Linux 7.4.0, virtio-gpu without VirGL or Venus and Mesa
+26.3.3 Lavapipe (LLVM 23.1.7). It ran the release build on DRM/KMS at
+1920×1080 at 60 Hz with a private session bus, Vela's shell, Files with
+300 entries and Settings. Three cold starts on two vCPUs at 100%, 125%
+and 150% scale passed Vulkan synchronization validation. All 15 guest
+captures matched a screen dump from QEMU pixel for pixel. A separate
+boot exercised an XWayland window, including maximize and restore.
+With a virtio keyboard and tablet, Firefox on Wayland received input and
+scrolled a local page at all three scales.
+
+In a two-vCPU guest with 4 GiB of RAM, Files stayed open across changes
+of orientation, scale and resolution. A switch to 3840×2160 at 200%
+and back to 1920×1080 at 100% was part of this check. All 15 captures
+matched the QEMU display after accounting for rotation and reflection.
+The performance measurements below use the 6 GiB guest at 1920×1080.
+
+With the same kernel and two vCPUs, the shell, Files, Settings, scrolling
+and Start also worked with QEMU standard VGA and `bochs-display` at
+1920×1080 and `qxl-vga` at 1024×768. All three sets of five captures
+matched the QEMU display. The guest's `vmwgfx` driver rejected QEMU's
+`vmware-svga` device at probe time (`Hardware has no pitchlock`). There
+was no DRM display to use. This result is specific to the emulated device.
+
+In a presentation timing test a shared-memory client animated its entire
+1920×1080 XRGB buffer under a 1440×810 translucent panel. The client
+requested live blur through the background effect protocol. At 60 Hz
+the same workload without that blur gives a reference for the effect's cost.
+
+| vCPUs | Panel | Presentation intervals | Frames/s | p95 | p99 |
+|---:|---|---:|---:|---:|---:|
+| 2 | Translucent | 2 × 180 | 60.00 | 16.67 ms | 16.67 ms |
+| 2 | Translucent with live blur | 1,200 | 30.00 | 33.33 ms | 33.33 ms |
+| 4 | Translucent | 2 × 180 | 60.00 | 16.67 ms | 16.67 ms |
+| 4 | Translucent with live blur | 1,200 | 59.85 | 16.67 ms | 16.67 ms |
+
+There were no discarded presentations. Over the longer runs, including
+45 warm-up frames, the compositor averaged 1.00 of two vCPUs and 2.08 of
+four. A smaller area changes the cost. With the same animation in a
+1600×900 window and the same panel proportions, two vCPUs delivered
+59.02 frames/s over 1,200 intervals with live blur.
+
+In an instrumented build on two vCPUs, a probe sampled rendered pixels
+and matched the changed buffer to its KMS presentation event. The clock
+started at virtual input. The host viewer and physical display are excluded.
+Dragging and scrolling in Files each used 72 actions per scale. Opening
+Start can first change the focus of another window. For Start, the probe
+also required the drawn menu to contain visible pixels.
+
+| Scale | Drag p95 | Scroll p95 | First Start in a session | Reopen Start p95 |
+|---|---:|---:|---:|---:|
+| 100% | 21 ms | 41 ms | 172–193 ms | 92 ms |
+| 125% | 28 ms | 51 ms | 157–201 ms | 105 ms |
+| 150% | 28 ms | 51 ms | 166–184 ms | 114 ms |
+
+Each scale had three fresh boots with an empty Mesa shader cache. In
+each session, Super opened Start once and reopened it 39 times with
+short pauses. The 100 ms target for the first visible menu frame was
+exceeded on 2, 9 and 16 of 117 reopens respectively.
+
+In a separate Arch guest with AVX2 and no AVX-512, two vCPUs and
+Linux 7.3.11, the ScreenCast portal handled cancellation and streamed
+both the 1920×1080 display and a 960×544 window over PipeWire. At all
+three scales a test client verified 32 frames of a moving pattern
+from each source. Full login and audio still need separate testing.
 
 ## Configure the virtual GPU
 
@@ -79,11 +172,10 @@ then run:
 vulkaninfo --summary
 ```
 
-Confirm a **Venus** driver/device and **device API Vulkan 1.4**, rather than
-only the loader's instance version. llvmpipe/lavapipe alone is insufficient:
-Vela also needs a render node and the [required DMA-BUF/DRM
-extensions](renderer.md#71-minimum-requirement). If Venus is absent, correct the
-host/guest graphics configuration before testing Vela.
+For acceleration confirm a **Venus** device with **device API Vulkan 1.4**,
+a render node and the [required DMA-BUF/DRM extensions](renderer.md#71-minimum-requirement).
+The loader's instance version or a CPU device alone cannot confirm
+acceleration. If Venus is absent, check the host and guest configuration.
 
 ## Build and first launch
 
@@ -94,7 +186,7 @@ test from the checkout:
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build --parallel 4
-VELA_DEBUG_DMABUF=1 sh scripts/run-nested.sh
+VELA_REQUIRE_GPU=1 VELA_DEBUG_DMABUF=1 sh scripts/run-nested.sh
 ```
 
 Vela detects `VK_DRIVER_ID_MESA_VENUS`, as well as `VK_DRIVER_ID_MESA_RADV` on
@@ -189,8 +281,9 @@ ctest --test-dir build -R 'compositor.vulkan-(allocator|device-init)' --output-o
 VELA_BUILD="$PWD/build" python3 tests/functional/run.py test_session.DmabufDiagnostics
 ```
 
-The functional tests require a real Vulkan device and are reported as skipped
-without one. They need to pass on GPU runners as well as in the target guest.
+The GPU functional tests require hardware rendering. They skip if there is
+no render node and must pass on GPU runners and in the accelerated guest.
+The [Lavapipe integration test](testing.md) runs separately.
 In the VM, also verify nested and full-session startup, shell and client
 windows (including EGL and Vulkan clients), resizing, cursor movement,
 screenshots, lock/unlock and logout. Record failures and untested cases.

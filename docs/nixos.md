@@ -101,8 +101,9 @@ configuration can turn them off, for example with
 - **NixOS.** On other distributions Nix's Vulkan loader doesn't find the
   graphics driver, which NixOS puts in `/run/opengl-driver`. Use
   [`vela-update`](installation.md) or build from source there.
-- **A Vulkan 1.4 GPU**, as everywhere else ([hardware](hardware.md)). A virtual
-  machine needs [Venus](virtual-machines.md); software rendering isn't enough.
+- **Vulkan 1.4** and a [compatible driver](hardware.md). For virtual machines
+  see [Venus and Mesa Lavapipe](virtual-machines.md). The Lavapipe session
+  path on `main` (0.3) has yet to be verified on NixOS.
 - **The package alone isn't a session.** Adding it to `environment.systemPackages`
   doesn't set up login, PAM for the lock screen, portals or password managers.
   Use the module.

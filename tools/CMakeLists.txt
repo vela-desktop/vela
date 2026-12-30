@@ -45,6 +45,12 @@ target_compile_options(vela-screen-record PRIVATE -Wall -Wextra -Wno-unused-para
 
 if(VELA_BUILD_TOOLS)
 
+if(TARGET vela-rendering)
+    add_executable(vela-rendering-probe vela-rendering-probe.cpp)
+    target_link_libraries(vela-rendering-probe PRIVATE vela-rendering vela-process)
+    target_compile_options(vela-rendering-probe PRIVATE -Wall -Wextra)
+endif()
+
 add_executable(vela-capture-probe vela-capture-probe.c)
 target_link_libraries(vela-capture-probe PRIVATE vela-capture)
 target_compile_options(vela-capture-probe PRIVATE -Wall -Wextra -Wno-unused-parameter)
