@@ -65,6 +65,7 @@
 #include <wlr/types/wlr_data_control_v1.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_ext_data_control_v1.h>
+#include <wlr/types/wlr_fixes.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
@@ -286,6 +287,8 @@ static bool init(struct vela_server *server)
     server->compositor = VELA_MUST(wlr_compositor_create(display, 6, server->wlr_renderer));
     vela_ready_init(&server->ready, server->compositor);
     VELA_MUST(wlr_subcompositor_create(display));
+    // Let clients such as Mesa release temporary registries before disconnect.
+    VELA_MUST(wlr_fixes_create(display, 1));
     VELA_MUST(wlr_data_device_manager_create(display));
     VELA_MUST(wlr_primary_selection_v1_device_manager_create(display));
     VELA_MUST(wlr_data_control_manager_v1_create(display));
