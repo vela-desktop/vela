@@ -33,6 +33,10 @@ framework: it never opens, reads, deletes, migrates, or copies credential files.
   Supervised compositor restarts never relaunch the dialog.
 - The choice is fixed before the compositor/supervisor and autostarts launch.
   Changing it requires a full logout/login. No password migration takes place.
+- In 0.3, Settings > System lists only installed providers. With none, it
+  explains what to install. With one, it shows the name unless a saved
+  choice is missing. In that case the user can explicitly select the
+  remaining provider. A package change never rewrites the saved choice.
 - `VELA_SECRET_CONFIGURED` only communicates whether the choice was explicit
   during this session; it does not change the selected provider.
 
@@ -241,8 +245,10 @@ of an unconfigured session.
   persists `secret-backend` in `vela.conf`. After saving, verify that it
   does not return, including after a supervised compositor restart. Verify that
   forwarding to an already-open Settings instance still displays the modal.
-  Also verify that a delayed prompt cannot open after logout, and unavailable
-  provider choices are visibly disabled.
+  Also verify that a delayed prompt cannot open after logout. Remove one
+  provider and refocus Settings. The prompt should close and the unavailable
+  provider should disappear from the list. Check that the saved choice only
+  changes after an explicit selection.
 - With GNOME and with Plasma active on another VT, confirm that Vela neither
   steals their bus name nor stops their daemon. Switch desktop environments
   and confirm previous credentials remain available.

@@ -502,14 +502,139 @@ private slots:
     {
         Preferences prefs;
         const QMetaProperty installed =
-            prefs.metaObject()->property(prefs.metaObject()->indexOfProperty("anySecretBackendInstalled"));
+            prefs.metaObject()->property(prefs.metaObject()->indexOfProperty("installedSecretBackends"));
         QVERIFY(installed.hasNotifySignal());
         QSignalSpy changed(&prefs, installed.notifySignal());
         prefs.reload();
         QVERIFY(!changed.isEmpty());
-        QCOMPARE(installed.read(&prefs).toBool(),
-            prefs.isSecretBackendInstalled(QStringLiteral("kwallet"))
-                || prefs.isSecretBackendInstalled(QStringLiteral("gnome")));
+        const auto available = installed.read(&prefs).toStringList();
+        for (const auto& backend : { QStringLiteral("kwallet"), QStringLiteral("gnome") }) {
+            QCOMPARE(available.contains(backend), prefs.isSecretBackendInstalled(backend));
+        }
+    }
+
+    void passwordManagerChoices()
+    {
+        // Change the available providers while the real System page is open.
+        struct TestPreferences : Preferences {
+            QStringList installed;
+            bool isSecretBackendInstalled(const QString& backend) const override { return installed.contains(backend); }
+        } prefs;
+        const auto previous = qgetenv("VELA_SECRET_BACKEND");
+        const auto restore = qScopeGuard([&] {
+            if (previous.isNull()) {
+                qunsetenv("VELA_SECRET_BACKEND");
+            } else {
+                qputenv("VELA_SECRET_BACKEND", previous);
+            }
+        });
+        qputenv("VELA_SECRET_BACKEND", "kwallet");
+        const auto path = QStringLiteral("config/vela/vela.conf");
+        QVERIFY(writeFile(path, ""));
+        prefs.reload();
+        const QUrl updates =
+            QUrl::fromLocalFile(QStringLiteral(SETTINGS_QML_DIR "/../../common/updates/tests/FakeUpdates.qml"));
+        qmlRegisterSingletonType(updates, "Vela.Updates", 1, 0, "Updates");
+        QQmlEngine engine;
+        vela::controls::install(engine, Appearance::Mode::Apps);
+        const QVariantMap power { { "title", "Power" } };
+        const QVariantMap pages { { "power", power } };
+        engine.rootContext()->setContextProperty(QStringLiteral("root"), QVariantMap { { "pages", pages } });
+        engine.rootContext()->setContextProperty(QStringLiteral("Status"), QVariantMap { { "batteryPresent", false } });
+        engine.rootContext()->setContextProperty(QStringLiteral("Prefs"), &prefs);
+        QFile page(QStringLiteral(SETTINGS_QML_DIR "/pages/SystemPage.qml"));
+        QVERIFY(page.open(QIODevice::ReadOnly));
+        QQmlComponent component(&engine);
+        component.setData(page.readAll(), QUrl::fromLocalFile(QStringLiteral(SETTINGS_QML_DIR "/SystemPage.qml")));
+        QQuickWindow window;
+        window.resize(900, 720);
+        QScopedPointer<QObject> object(component.createWithInitialProperties(
+            { { QStringLiteral("width"), window.width() }, { QStringLiteral("height"), window.height() } }));
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto* system = qobject_cast<QQuickItem*>(object.data());
+        QVERIFY(system);
+        system->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* choice = object->findChild<QQuickItem*>(QStringLiteral("secretBackend"));
+        auto* label = object->findChild<QQuickItem*>(QStringLiteral("onlySecretBackend"));
+        auto* card = object->findChild<QQuickItem*>(QStringLiteral("temporaryCredentials"));
+        QVERIFY(choice && label && card);
+        QCOMPARE(choice->property("count").toInt(), 0);
+        QVERIFY(!choice->isVisible() && !label->isVisible());
+        QVERIFY(card->property("description").toString().startsWith(QStringLiteral("No supported")));
+
+        const auto kwallet = QStringLiteral("kwallet");
+        const auto gnome = QStringLiteral("gnome");
+        prefs.installed = { kwallet };
+        prefs.reload();
+        QCOMPARE(label->property("text").toString(), QStringLiteral("KWallet (KDE)"));
+        QVERIFY(label->isVisible() && !choice->isVisible());
+        QVERIFY(card->property("description").toString().startsWith(QStringLiteral("Vela uses the only")));
+        prefs.installed = { gnome };
+        prefs.reload();
+        QCOMPARE(choice->property("count").toInt(), 1);
+        QCOMPARE(label->property("text").toString(), QStringLiteral("GNOME (Keyring/oo7)"));
+        QVERIFY(label->isVisible() && !choice->isVisible());
+        QVERIFY(card->property("description").toString().contains(QStringLiteral("after signing out")));
+        QVERIFY(!prefs.secretBackendConfigured());
+
+        prefs.installed = { kwallet, gnome };
+        prefs.reload();
+        QCOMPARE(choice->property("count").toInt(), 2);
+        QCOMPARE(choice->property("currentIndex").toInt(), -1);
+        QVERIFY(choice->isVisible() && !label->isVisible() && prefs.secretBackendChoiceNeeded());
+        const auto chooseFirst = [&] {
+            // Let the trailing row place the newly visible control.
+            QTRY_COMPARE(choice->parentItem()->width(), choice->width());
+            const auto center = choice->mapToScene(choice->boundingRect().center());
+            QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
+            auto* popup = choice->property("popup").value<QObject*>();
+            QVERIFY(popup);
+            QTRY_VERIFY(popup->property("visible").toBool());
+            QTest::keyClick(&window, Qt::Key_Home);
+            QTest::keyClick(&window, Qt::Key_Return);
+            QTRY_VERIFY(!popup->property("visible").toBool());
+        };
+        QLockFile busy(home().filePath(path) + QStringLiteral(".lock"));
+        QVERIFY(busy.tryLock());
+        chooseFirst();
+        QVERIFY(!prefs.saveError().isEmpty());
+        QVERIFY(!prefs.secretBackendConfigured());
+        QCOMPARE(choice->property("currentIndex").toInt(), -1);
+        busy.unlock();
+        chooseFirst();
+        QVERIFY(prefs.secretBackendConfigured());
+        QCOMPARE(prefs.secretBackend(), kwallet);
+        QCOMPARE(choice->property("currentIndex").toInt(), 0);
+
+        // A saved choice disappearing must not silently switch stores.
+        prefs.installed.clear();
+        prefs.reload();
+        QVERIFY(!choice->isVisible() && !label->isVisible());
+        QVERIFY(card->property("description").toString().contains(QStringLiteral("KWallet (KDE)")));
+        prefs.installed = { gnome };
+        prefs.reload();
+        QCOMPARE(prefs.secretBackend(), kwallet);
+        QCOMPARE(choice->property("currentIndex").toInt(), -1);
+        QVERIFY(choice->isVisible() && !label->isVisible());
+        QVERIFY(card->property("description").toString().contains(QStringLiteral("not installed")));
+        chooseFirst();
+        prefs.reload();
+        QCOMPARE(prefs.secretBackend(), gnome);
+        QCOMPARE(choice->property("currentIndex").toInt(), 0);
+        QVERIFY(!choice->isVisible() && label->isVisible());
+
+        // A provider can disappear before the next refresh.
+        prefs.installed = { kwallet, gnome };
+        prefs.reload();
+        QCOMPARE(choice->property("currentIndex").toInt(), 1);
+        prefs.installed = { gnome };
+        QVERIFY(QMetaObject::invokeMethod(choice, "chosen", Q_ARG(int, 0)));
+        QCOMPARE(choice->property("count").toInt(), 1);
+        prefs.reload();
+        QCOMPARE(prefs.secretBackend(), gnome);
+        QVERIFY(QFile::remove(home().filePath(path)));
     }
 
     void defaultsBeforeAnyChoice()

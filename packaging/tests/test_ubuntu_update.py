@@ -26,10 +26,7 @@ def record(**values):
 if name == "dpkg-query":
     if args[-1] == "vela":
         if os.environ.get("TEST_BETA_INSTALLED") == "1":
-            if any('Status' in arg and 'Version' not in arg for arg in args):
-                print("install ok installed")
-            else:
-                print("install ok installed\t0.1.0")
+            print("vela\tinstall ok installed\t0.1.0")
             sys.exit(0)
         sys.exit(1)
     packages = [arg for arg in args if not arg.startswith("-")]
@@ -43,7 +40,7 @@ if name == "dpkg-query":
     if not state_file.exists():
         sys.exit(1)
     state = json.loads(state_file.read_text())
-    print(state["status"] + "\t" + state["version"])
+    print("vela-git\t" + state["status"] + "\t" + state["version"])
 elif name == "dpkg-deb":
     data = json.loads(pathlib.Path(args[1]).read_text())
     print(data[args[2]])
@@ -62,6 +59,8 @@ elif name == "cmake":
         (build / "selected-sha").write_text(sha)
 elif name == "cpack":
     record()
+    if "TEST_DEB_DURING_BUILD" in os.environ:
+        state_file.write_text(os.environ["TEST_DEB_DURING_BUILD"])
     if os.environ.get("TEST_FAIL_CPACK"):
         sys.exit(1)
     build = pathlib.Path(args[args.index("--config") + 1]).parent
@@ -96,7 +95,7 @@ class UbuntuFixture(UpdateFixture):
         super().setUp()
         self.os_release.write_text('ID=ubuntu\nVERSION_ID="26.10"\n')
         bin_dir = self.directory / "bin"
-        (bin_dir / "pacman").unlink()  # Other Debian derivatives must not select Arch.
+        (bin_dir / "pacman").write_text("#!/bin/sh\nexit 1\n")
         for name in ("dpkg-query", "dpkg-deb", "apt-get", "cmake", "cpack", "sudo"):
             stub = bin_dir / name
             stub.write_text(UBUNTU_STUB)
@@ -215,6 +214,16 @@ class UbuntuUpdates(UbuntuFixture):
                          "install ok installed")
         self.assertEqual(len(self.package_install_calls()), 1)
 
+    def test_partial_deb_changes_during_build_stop_install(self):
+        for sha, status in ((self.main, "install ok unpacked"), (self.base, "install ok half-configured")):
+            with self.subTest(sha=sha, status=status):
+                self.set_installed(sha, status)
+                self.env["TEST_DEB_DURING_BUILD"] = self.state_file.read_text()
+                self.set_installed(self.base, "install ok unpacked")
+                self.run_update("--build", status=1)
+                self.assertEqual(json.loads((self.state / "install.json").read_text())["error"]["code"], "busy")
+                self.assertEqual(self.package_install_calls(), [])
+
     def test_failed_build_does_not_replace_installed_desktop(self):
         self.set_installed(self.base)
         self.env["TEST_FAIL_BUILD"] = "1"
@@ -251,8 +260,45 @@ class UbuntuUpdates(UbuntuFixture):
         self.assertIn("Ubuntu 26.10", result.stderr)
         self.assertEqual(self.calls("sudo"), [])
 
+    def test_unsupported_install_uses_apt_even_with_pacman_in_path(self):
+        self.os_release.write_text("ID=debian\nVERSION_ID=13\n")
+        self.run_update("--channel", "experimental", "--allow-unsupported=ubuntu")
+        self.assertEqual(self.installed_version(), "0.1.0+git" + self.main[:7])
+        self.assertEqual(len(self.package_install_calls()), 1)
+        # Neither the daemon nor a later unqualified install can infer
+        # permission to use pacman instead of the original DEB.
+        before = self.calls("sudo")
+        check = self.run_update("--check", "--json", status=1)
+        self.assertEqual(json.loads(check.stdout)["error"]["code"], "unsupported")
+        self.run_update("--build", status=1)
+        self.run_update("--allow-unsupported=arch", status=1)
+        self.assertEqual(self.calls("sudo"), before)
+
+    def test_explicit_target_does_not_dispatch_another_managers_beta(self):
+        self.os_release.write_text("ID=debian\n")
+        self.set_installed(self.main)
+        (self.directory / "bin/pacman").write_text(
+            '#!/bin/sh\n[ "$2" = vela ] || exit 1\necho "vela 0.1.0-1"\n')
+        result = self.run_update("--allow-unsupported=ubuntu", source=False, status=1)
+        self.assertNotIn("beta-dispatched", result.stdout)
+        self.assertIn("package conflict", result.stderr)
+        self.assertEqual(self.calls("sudo"), [])
+
+    def test_dpkg_selection_does_not_change_the_installed_version(self):
+        for selection in ("hold", "deinstall", "purge"):
+            with self.subTest(selection=selection):
+                self.set_installed(self.main, status=selection + " ok installed")
+                result = self.run_update("--check", "--json")
+                self.assertEqual(json.loads(result.stdout)["status"], "up-to-date")
+
+    def test_partially_configured_deb_still_owns_its_files(self):
+        self.os_release.write_text("ID=debian\n")
+        self.set_installed(self.main, status="install ok unpacked")
+        result = self.run_update("--allow-unsupported=arch", status=1)
+        self.assertIn("package conflict", result.stderr)
+        self.assertEqual(self.calls("sudo"), [])
+
     def test_rejects_other_debian_derivatives(self):
-        self.skip_if_host_pacman()
         self.os_release.write_text('ID=debian\nID_LIKE=ubuntu\nVERSION_ID="26.10"\n')
         result = self.run_update("--check", status=1)
         self.assertIn("unsupported distribution", result.stderr)

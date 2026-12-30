@@ -4590,6 +4590,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>No supported password manager is installed. Reinstall %1 to keep your saved choice, then sign out and back in.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>No supported password manager is installed. Install KWallet, GNOME Keyring or oo7, then sign out and back in.</source>
         <translation type="unfinished"></translation>
     </message>

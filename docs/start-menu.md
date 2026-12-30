@@ -491,9 +491,16 @@ load budget in §9.1. Scans never run `flatpak` or change the environment
 of launched apps.
 
 An icon can arrive after its launcher in an existing `hicolor/<size>/apps`
-directory. Start watches those directories and their parents. Changes
-invalidate the Qt pixmap cache and update QML icon URLs because Flatpak
-can replace a PNG while preserving its name, size and timestamp.
+directory. Starting in 0.3, the catalogue watches these directories and
+their parents in native XDG data locations as well as Flatpak exports.
+An installer can replace the whole `icons` tree while its old directories
+remain alive. On parent notifications the catalogue checks the identity
+of `icons` and `hicolor` so unrelated writes to the data directory neither
+trigger a scan nor delay one already scheduled.
+Qt can remember a failed lookup across a package installation, and Flatpak
+can replace a PNG while preserving its name, size and timestamp. Changes
+refresh Qt's icon index, invalidate the pixmap cache and update QML icon
+URLs without changing the order of native theme search paths.
 `shell-appearance-effects` checks the rendered pixels in both cases.
 `shell-appmodel-watch` covers installation, search, launch, whole-tree
 replacement and removal. `shell-uninstall` checks commands using a
