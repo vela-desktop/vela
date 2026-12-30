@@ -160,9 +160,14 @@ CardGroup {
         visible: Updates.installedVersion !== "" || Updates.status === "not-installed"
         icon: "help-about"
         title: qsTr("Installed version")
-        description: Updates.installedVersion === "" ? qsTr("Not installed from a package")
-            : options.channelIndex < 0 ? Updates.installedVersion
-            : qsTr("%1, %2 channel").arg(Updates.installedVersion).arg(options.channelName(options.channel))
+        description: {
+            const version = Updates.installedVersion
+            if (version === "") {
+                return qsTr("Not installed from a package")
+            }
+            return options.channelIndex < 0 ? version
+                : qsTr("%1, %2 channel").arg(version).arg(options.channelName(options.channel))
+        }
     }
 
     Dialog {
