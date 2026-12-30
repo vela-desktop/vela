@@ -4834,6 +4834,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Janelas abertas e áreas de trabalho virtuais (também com Win+Tab)</translation>
     </message>
     <message>
+        <source>Other layouts keep their own position.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Time format</source>
         <translation>Formato de hora</translation>
     </message>
@@ -4886,10 +4890,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Posição da barra de tarefas</translation>
     </message>
     <message>
-        <source>Orbit uses the top edge. Your choice is kept for other layouts.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Bottom</source>
         <translation>Inferior</translation>
     </message>
@@ -4904,6 +4904,14 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Right</source>
         <translation>Direita</translation>
+    </message>
+    <message>
+        <source>Compact Orbit taskbar</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save space with a shorter bar and smaller gaps.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Show the taskbar on all displays</source>

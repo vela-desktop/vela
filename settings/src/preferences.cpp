@@ -542,6 +542,8 @@ void Preferences::loadShell(const QSettings& settings)
         ? QStringLiteral("left")
         : QStringLiteral("center");
     m_taskbarPosition = vela::taskbar::position(settings);
+    m_orbitPosition = vela::taskbar::orbitPosition(settings);
+    m_orbitCompact = vela::taskbar::orbitCompact(settings);
     m_endTask = settings.value(QStringLiteral("taskbar/endTask"), true).toBool();
     m_taskView = settings.value(QStringLiteral("taskbar/taskView"), true).toBool();
     m_taskbarAllScreens = settings.value(QStringLiteral("taskbar/allScreens"), true).toBool();
@@ -1621,6 +1623,27 @@ void Preferences::setTaskbarPosition(const QString& position)
     if (known && position != m_taskbarPosition) {
         if (setShell(QStringLiteral("taskbar/position"), position)) {
             m_taskbarPosition = position;
+        }
+        emit taskbarChanged();
+    }
+}
+
+void Preferences::setOrbitPosition(const QString& position)
+{
+    const bool known = position == QLatin1String("bottom") || position == QLatin1String("top");
+    if (known && position != m_orbitPosition) {
+        if (setShell(QStringLiteral("taskbar/orbitPosition"), position)) {
+            m_orbitPosition = position;
+        }
+        emit taskbarChanged();
+    }
+}
+
+void Preferences::setOrbitCompact(bool compact)
+{
+    if (compact != m_orbitCompact) {
+        if (setShell(QStringLiteral("taskbar/orbitCompact"), compact)) {
+            m_orbitCompact = compact;
         }
         emit taskbarChanged();
     }

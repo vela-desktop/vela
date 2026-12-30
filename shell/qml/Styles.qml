@@ -38,6 +38,7 @@ QtObject {
         // Named built-in layouts; existing per-property styles remain compatible.
         readonly property string variant: layout.variant
         readonly property bool orbit: variant === "orbit"
+        readonly property bool compact: orbit && typeof Config !== "undefined" && !!Config.orbitCompact
         // A look of its own (a style, or the theme's keys for it): the
         // compositor makes the bar glass from 4% alpha.
         readonly property bool chosen: Style.chosenStyles.indexOf("taskbar") >= 0
@@ -89,11 +90,14 @@ QtObject {
         // tall as the pill's buttons with 4 units above and below, plus the
         // margins: Vela Floating's 48 with margins of 10 left a 28-unit pill
         // for 40-unit buttons and a two-line clock, which it cut.
-        readonly property int height: Math.max(styles.size("taskbar-height", 48, 32, 96), floating ? buttonHeight + 8 + 2 * margin : 0)
+        // Keep 32-unit targets in compact Orbit, with two units inside each
+        // end of the pill and four outside. The layer reserves 44 in total.
+        readonly property int height: compact ? buttonHeight + 4 + 2 * margin
+            : Math.max(styles.size("taskbar-height", 48, 32, 96), floating ? buttonHeight + 8 + 2 * margin : 0)
         // Floating: the bar is a pill this far from the window's edges, with
         // these corners; a margin or a radius makes it float.
-        readonly property int margin: layout.margin
-        readonly property int radius: layout.radius
+        readonly property int margin: compact ? 4 : layout.margin
+        readonly property int radius: compact ? pillHeight / 2 : layout.radius
         readonly property bool floating: layout.floating
         // A floating bar that spans the screen keeps this gap at its sides.
         readonly property int sideMargin: styles.size("taskbar-side-margin", margin, 0, 400)

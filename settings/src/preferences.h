@@ -79,6 +79,8 @@ class Preferences : public QObject {
     Q_PROPERTY(bool cursorSizeChosen READ cursorSizeChosen NOTIFY desktopThemesChanged)
     Q_PROPERTY(QString taskbarAlignment READ taskbarAlignment WRITE setTaskbarAlignment NOTIFY taskbarChanged)
     Q_PROPERTY(QString taskbarPosition READ taskbarPosition WRITE setTaskbarPosition NOTIFY taskbarChanged)
+    Q_PROPERTY(QString orbitPosition READ orbitPosition WRITE setOrbitPosition NOTIFY taskbarChanged)
+    Q_PROPERTY(bool orbitCompact READ orbitCompact WRITE setOrbitCompact NOTIFY taskbarChanged)
     Q_PROPERTY(bool endTask READ endTask WRITE setEndTask NOTIFY taskbarChanged)
     Q_PROPERTY(bool taskView READ taskView WRITE setTaskView NOTIFY taskbarChanged)
     Q_PROPERTY(QString taskbarWindowsFrom READ taskbarWindowsFrom WRITE setTaskbarWindowsFrom NOTIFY taskbarChanged)
@@ -318,6 +320,10 @@ public:
     void setTaskbarAlignment(const QString& alignment);
     QString taskbarPosition() const { return m_taskbarPosition; }
     void setTaskbarPosition(const QString& position);
+    QString orbitPosition() const { return m_orbitPosition; }
+    void setOrbitPosition(const QString& position);
+    bool orbitCompact() const { return m_orbitCompact; }
+    void setOrbitCompact(bool compact);
     bool endTask() const { return m_endTask; }
     void setEndTask(bool on);
     bool taskView() const { return m_taskView; }
@@ -683,6 +689,8 @@ private:
     QString m_shellTheme;
     QString m_taskbarAlignment;
     QString m_taskbarPosition = QStringLiteral("bottom");
+    QString m_orbitPosition = QStringLiteral("top");
+    bool m_orbitCompact = false;
     bool m_endTask = true;
     bool m_taskView = true;
     QString m_taskbarWindowsFrom = QStringLiteral("desktop");

@@ -14,6 +14,7 @@ QtObject {
     property TaskbarStyle taskbar: TaskbarStyle {}
     component TaskbarStyle: QtObject {
         property bool orbit: false
+        property bool compact: false
         property int height: 48
         property string position: "bottom"
         readonly property bool vertical: position === "left" || position === "right"

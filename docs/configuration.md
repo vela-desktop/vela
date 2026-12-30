@@ -113,9 +113,9 @@ The user's own keyboard shortcuts live in `$XDG_CONFIG_HOME/vela/shortcuts.conf`
 Select **Vela Orbit** in Settings → Personalization → Themes or set
 `theme=vela-orbit` in `vela.conf`. Choose **From the theme** for Start and
 the taskbar to see both layouts. The separate `startmenu-style=orbit` and
-`taskbar-style=orbit` choices bring the radial launcher and the top islands
-to other themes. Switching away restores the saved taskbar position and
-alignment. See [Vela Orbit](theme-system.md#vela-orbit).
+`taskbar-style=orbit` choices bring the radial launcher and the three islands
+to other themes. Orbit remembers its own Start lists, taskbar edge and
+compact setting. Switching away restores the other layouts’ choices. See [Vela Orbit](theme-system.md#vela-orbit).
 
 A **theme** is a complete look of the shell and of Vela's apps: colors and corner radii, the blur behind the shell's panels, and the shape of any shell surface. A **style** changes one surface of the shell over the theme, like Windhawk's three stylers: the taskbar, the Start menu, or quick settings with the notification center. `theme=mine` loads the first `vela/themes/mine.conf` found in `~/.config` (your own) and then in the data directories (`/usr/share/vela/themes/`, the installed ones); `taskbar-style=aero` loads `vela/themes/taskbar/aero.conf` the same way. A style's values win over the theme's. The shell and the apps reload them when they, or what they inherit, change.
 
@@ -259,6 +259,8 @@ The shell's own choices (wallpaper, accent, mode, taskbar, Start, desktop) are i
 | `lock/mediaControls` | `false` | Show Previous, Play/Pause and Next on the clock. Anyone can operate them while locked. The lock screen never displays track details. |
 | `clock/date` | *(empty)* | The order of a date's day, month and year everywhere in Vela: `dmy` (`14/01/2026`), `mdy` (`01/14/2026`) or `ymd` (`2026-01-14`). Empty or anything else follows the interface language and its region ([dates](development.md#dates)) |
 | `taskbar/position` | `bottom` | The edge of every display the taskbar sits on: `bottom`, `top`, `left` or `right`. Start, the previews and the tray's panels open from that edge; on the left and the right the bar is a column at least 56 wide. |
+| `taskbar/orbitPosition` | `top` | Move all Orbit islands to the `top` or `bottom` of each display |
+| `taskbar/orbitCompact` | `false` | Reserve 44 logical pixels for Orbit instead of 64, keeping 32-unit buttons |
 | `taskbar/windowsFrom` | `desktop` | `desktop` shows windows on the current desktop, `all` shows windows on every desktop. |
 | `taskbar/appsOn` | `all` | `window` limits windows to their display's taskbar when taskbars are on all displays. |
 | `taskbar/clickActive` | `previews` | On an active app with several windows, show `previews` or cycle to the `next` window. |

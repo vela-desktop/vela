@@ -46,6 +46,7 @@ Item {
             Shell.superHintsHidden()
             Styles.taskbar.floating = false
             Styles.taskbar.orbit = false
+            Styles.taskbar.compact = false
             Styles.taskbar.buttonHeight = 40
             Relay.clear()
             Styles.taskbar.fit = false
@@ -281,15 +282,19 @@ Item {
             }
         }
 
-        function test_orbit_islands() {
+        function test_orbit_islands_data() {
+            return [{ tag: "standard", compact: false }, { tag: "compact", compact: true }]
+        }
+        function test_orbit_islands(data) {
             const style = Styles.taskbar
-            style.position = "top"
+            style.position = data.compact ? "bottom" : "top"
             style.orbit = true
-            style.height = 64
+            style.compact = data.compact
+            style.height = data.compact ? 44 : 64
             style.floating = true
             style.fit = true
             style.edge = 2
-            style.margin = 12
+            style.margin = data.compact ? 4 : 12
             style.buttonHeight = 32
             Config.clockDate = true
             addApps(8)
@@ -312,6 +317,8 @@ Item {
             verify(Relay.holdText("private text"))
             const satellite = child(b, "orbitSatellite")
             tryVerify(() => satellite.visible)
+            compare(satellite.height, style.height - 2 * style.margin)
+            compare(satellite.mapToItem(b.contentItem, 0, 0).y, style.margin)
             verify(satellite.mapToItem(b.contentItem, satellite.width, 0).x < tray.x)
             mouseClick(satellite)
             tryCompare(Shell, "startMenuOpen", true)
@@ -319,12 +326,15 @@ Item {
             tryVerify(() => Menus.entries.length > 0)
             Menus.entries[Menus.entries.length - 1].action()
             tryVerify(() => !satellite.visible)
+            verify(Relay.holdText("another item"))
             Shell.superHeld()
             tryVerify(() => !b.orbit && strip.visible)
+            verify(satellite.mapToItem(b.contentItem, satellite.width, 0).x < clock.x)
             Shell.superReleased()
             tryVerify(() => b.orbit && !strip.visible)
             b.width = 600
             tryVerify(() => !b.orbit && strip.visible)
+            verify(satellite.mapToItem(b.contentItem, satellite.width, 0).x < clock.x)
             b.width = 1280
             tryVerify(() => b.orbit && !strip.visible)
         }

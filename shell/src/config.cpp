@@ -173,6 +173,8 @@ void Config::reload()
         ? QStringLiteral("left")
         : QStringLiteral("center");
     const QString position = vela::taskbar::position(settings);
+    const QString orbitPosition = vela::taskbar::orbitPosition(settings);
+    const bool orbitCompact = vela::taskbar::orbitCompact(settings);
     const bool endTask = settings.value(QStringLiteral("taskbar/endTask"), true).toBool();
     const bool taskView = settings.value(QStringLiteral("taskbar/taskView"), true).toBool();
     const bool allScreens = settings.value(QStringLiteral("taskbar/allScreens"), true).toBool();
@@ -199,13 +201,16 @@ void Config::reload()
     const bool taskbarProgress = vela::taskbar::enabled(settings, QStringLiteral("taskbar/progress"));
     const bool taskbarNumberHints = vela::taskbar::enabled(settings, QStringLiteral("taskbar/numberHints"));
     if (alignment != m_taskbarAlignment || position != m_taskbarPosition || endTask != m_endTask
-        || taskView != m_taskView || allScreens != m_taskbarAllScreens || showDesktopCorner != m_showDesktopCorner
+        || orbitPosition != m_orbitPosition || orbitCompact != m_orbitCompact || taskView != m_taskView
+        || allScreens != m_taskbarAllScreens || showDesktopCorner != m_showDesktopCorner
         || taskbarWindowsFrom != m_taskbarWindowsFrom || taskbarAppsOn != m_taskbarAppsOn
         || taskbarClickActive != m_taskbarClickActive || taskbarTrayShown != m_taskbarTrayShown
         || taskbarAttention != m_taskbarAttention || taskbarBadges != m_taskbarBadges
         || taskbarProgress != m_taskbarProgress || taskbarNumberHints != m_taskbarNumberHints) {
         m_taskbarAlignment = alignment;
         m_taskbarPosition = position;
+        m_orbitPosition = orbitPosition;
+        m_orbitCompact = orbitCompact;
         m_endTask = endTask;
         m_taskView = taskView;
         m_taskbarAllScreens = allScreens;

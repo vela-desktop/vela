@@ -155,9 +155,12 @@ The [taskbar](../themes/taskbar/orbit.conf) and [Start](../themes/startmenu/orbi
 styles can also be selected independently. An unset token still inherits.
 For example, a style that only changes colors leaves Orbit's layout in place.
 
-The taskbar uses a fitted top row with 12 units of margin and 32-unit
-buttons. Reserving the row keeps maximized windows out of the three islands.
-Settings retains the previous edge and alignment. The left island shows the
+The three islands sit at the top by default. In Personalization → Taskbar,
+choose Top or Bottom and turn on **Compact Orbit taskbar** to reclaim 20
+logical pixels. The two choices are independent. Standard Orbit reserves
+64 units with 12 above and below the islands. Compact Orbit reserves 44
+with 4 on each side. Both keep the 32-unit buttons. The saved edge and
+alignment of other layouts stay intact. The left island shows the
 active app and opens Start. The clock stays centered as the tray changes and
 can show sharing, file progress or a request for attention. Holding Super
 reveals the existing numbered app buttons. A narrow output also uses that

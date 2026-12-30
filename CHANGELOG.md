@@ -10,8 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
-- **Vela Orbit** is an optional theme with three islands along the top
-  and a radial Start menu. Open apps, switch windows or type to search.
+- **Vela Orbit** adds a radial Start menu with its own pins, hidden apps
+  and shortcuts. Place its three islands at the top or bottom and choose
+  the compact taskbar to save 20 logical pixels of vertical space.
   Drop text or files on the clock to carry them between apps with Relay.
 - The clock and system icons keep their places when switching from
   a taskbar that started on a side to a horizontal layout.

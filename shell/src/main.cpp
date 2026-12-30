@@ -451,7 +451,7 @@ void placeForPosition(QQuickWindow* window, const char* qml, const Config& confi
     LayerWindow* layer = LayerWindow::get(window);
     const auto position = config.taskbarPosition();
     if (config.orbitTaskbar() && qstrcmp(qml, "NotificationPopups") == 0) {
-        layer->setAnchors(LayerWindow::AnchorTop);
+        layer->setAnchors(barEdge(position));
     } else if (qstrcmp(qml, "NotificationPopups") == 0 || qstrcmp(qml, "ClipboardPanel") == 0) {
         layer->setAnchors(trayCorner(position));
     } else if (qstrcmp(qml, "VolumeOsd") == 0 || qstrcmp(qml, "CapsLockOsd") == 0) {

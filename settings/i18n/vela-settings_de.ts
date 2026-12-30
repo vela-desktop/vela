@@ -4836,6 +4836,10 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Geöffnete Fenster und virtuelle Desktops (auch mit Win+Tab)</translation>
     </message>
     <message>
+        <source>Other layouts keep their own position.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Time format</source>
         <translation>Zeitformat</translation>
     </message>
@@ -4888,10 +4892,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Position der Taskleiste</translation>
     </message>
     <message>
-        <source>Orbit uses the top edge. Your choice is kept for other layouts.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Bottom</source>
         <translation>Unten</translation>
     </message>
@@ -4906,6 +4906,14 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Right</source>
         <translation>Rechts</translation>
+    </message>
+    <message>
+        <source>Compact Orbit taskbar</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save space with a shorter bar and smaller gaps.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Show the taskbar on all displays</source>

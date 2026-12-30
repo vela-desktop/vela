@@ -32,6 +32,15 @@ Window {
     readonly property string position: style.position
     readonly property bool vertical: style.vertical
     readonly property bool atTop: position === "top"
+    // These panels store their anchor when opened. Retire it when the
+    // bar moves so the panel cannot stay on the opposite edge.
+    onPositionChanged: {
+        if (!visible) return
+        if (Menus.isOpen) Menus.close()
+        Menus.preview = null
+        Menus.trayOverflow = null
+        Menus.tooltip = null
+    }
     // An item's place along the bar and its size there, in the bar's
     // coordinates.
     function along(item) {
@@ -90,7 +99,8 @@ Window {
     }
     // Keep the source app's name when the overview takes keyboard focus.
     property AppButton recentTask: null
-    readonly property int satelliteRoom: style.orbit && root.relay.holding ? 46 : 0
+    readonly property int satelliteSize: style.compact ? 36 : 40
+    readonly property int satelliteRoom: style.orbit && root.relay.holding ? satelliteSize + 6 : 0
     readonly property real fixedTrayWidth: indicatorsWidth + (orbit ? 0 : clock.width + satelliteRoom)
         + (transferIndicator.visible ? transferIndicator.width + 4 : 0)
     readonly property real islandTraySpace: width / 2 - clock.width / 2 - satelliteRoom - indicatorsWidth - edgeGap - 52
@@ -1753,7 +1763,8 @@ Window {
             : Sharing.active ? "sharing"
             : Transfers.activeCount > 0 ? "transfer"
             : urgent ? "attention" : ""
-        width: clockColumn.implicitWidth + (root.orbit ? dateWidth + 44 : 16) + (badge.visible ? 22 : 0)
+        readonly property int padding: root.style.compact ? 16 : 22
+        width: clockColumn.implicitWidth + (root.orbit ? dateWidth + 2 * padding : 16) + (badge.visible ? 22 : 0)
         // On a vertical bar, with room for the badge above the time; a row's
         // spans the bar.
         height: clockColumn.implicitHeight + 16 + (root.vertical && badge.visible ? badge.height + 2 : 0)
@@ -1839,7 +1850,7 @@ Window {
         Text {
             id: orbitDate
             objectName: "orbitDate"
-            x: 22
+            x: clock.padding
             anchors.verticalCenter: parent.verticalCenter
             visible: root.orbit && (Config.clockDate || clock.activity !== "")
             width: Math.min(implicitWidth, 130)
@@ -1866,7 +1877,7 @@ Window {
         }
         Column {
             id: clockColumn
-            x: root.orbit ? 22 + clock.dateWidth : root.vertical ? Math.round((parent.width - width) / 2) : 8
+            x: root.orbit ? clock.padding + clock.dateWidth : root.vertical ? Math.round((parent.width - width) / 2) : 8
             anchors.verticalCenter: parent.verticalCenter
             anchors.verticalCenterOffset: root.vertical && badge.visible ? (badge.height + 2) / 2 : 0
             spacing: 1
@@ -1942,7 +1953,9 @@ Window {
     Loader {
         id: satellite
         active: root.style.orbit
-        x: root.orbit ? clock.x + clock.width + 6 : clock.x - 46
+        x: root.orbit ? clock.x + clock.width + 6 : clock.x - root.satelliteSize - 6
+        width: root.satelliteSize
+        height: width
         anchors.verticalCenter: parent.verticalCenter
         sourceComponent: OrbitSatellite {
             relay: root.relay

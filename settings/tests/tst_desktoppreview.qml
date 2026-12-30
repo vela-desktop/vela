@@ -42,6 +42,31 @@ Item {
             compare(preview.appsTonal, null)
         }
 
+        function test_orbit_position_and_density_follow_its_own_settings() {
+            const start = findChild(preview, "previewBar")
+            const clock = findChild(preview, "previewClock")
+            const bar = start.parent
+            const normalHeight = bar.height
+            Prefs.taskbarPosition = "right"
+            preview.themeTokens = { "taskbar-variant": "orbit" }
+            verify(clock.visible)
+            compare(bar.y, 4)
+            compare(bar.height, normalHeight)
+            Prefs.orbitPosition = "bottom"
+            compare(bar.y + bar.height, bar.parent.height - 4)
+            Prefs.orbitCompact = true
+            verify(bar.height < normalHeight)
+            compare(bar.y + bar.height, bar.parent.height - 2)
+            compare(clock.height, bar.height)
+            compare(clock.x + clock.width / 2, bar.width / 2)
+            Prefs.orbitPosition = "top"
+            compare(bar.y, 2)
+            preview.themeTokens = {}
+            verify(!clock.visible)
+            compare(bar.height, normalHeight)
+            compare(bar.y + bar.height, bar.parent.height)
+        }
+
         function test_an_expressive_theme_previews_its_tonal_roles() {
             preview.themeTokens = { "controls-variant": "expressive", accent: "#7a5af8" }
             const dark = Style.tonalOf("#7a5af8", false)

@@ -175,6 +175,24 @@ private slots:
         QVERIFY(config.showDesktopCorner());
     }
 
+    void orbitKeepsItsOwnEdgeAndDensity()
+    {
+        write("[taskbar]\nposition=right\norbitPosition=left\norbitCompact=invalid\n");
+        Config config;
+        config.setOrbitTaskbar(true);
+        QCOMPARE(config.taskbarPosition(), QStringLiteral("top"));
+        QVERIFY(!config.orbitCompact());
+        write("[taskbar]\nposition=right\norbitPosition=Bottom\n");
+        QTRY_COMPARE_WITH_TIMEOUT(config.taskbarPosition(), QStringLiteral("bottom"), 3000);
+        write("[taskbar]\nposition=right\norbitPosition=Bottom\norbitCompact=1\n");
+        QTRY_VERIFY_WITH_TIMEOUT(config.orbitCompact(), 3000);
+        config.setOrbitTaskbar(false);
+        QCOMPARE(config.taskbarPosition(), QStringLiteral("right"));
+        config.setOrbitTaskbar(true);
+        QCOMPARE(config.taskbarPosition(), QStringLiteral("bottom"));
+        QVERIFY(config.orbitCompact());
+    }
+
     // Every choice of Settings' taskbar page, live (docs/taskbar.md).
     void followsTheTaskbarChoices()
     {

@@ -4836,6 +4836,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Le finestre aperte e i desktop virtuali (anche con Win+Tab)</translation>
     </message>
     <message>
+        <source>Other layouts keep their own position.</source>
+        <translation>Gli altri layout mantengono la propria posizione.</translation>
+    </message>
+    <message>
         <source>Time format</source>
         <translation>Formato dell&apos;ora</translation>
     </message>
@@ -4888,10 +4892,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Posizione della barra delle applicazioni</translation>
     </message>
     <message>
-        <source>Orbit uses the top edge. Your choice is kept for other layouts.</source>
-        <translation>Orbit usa il bordo superiore. La tua scelta resta valida per gli altri layout.</translation>
-    </message>
-    <message>
         <source>Bottom</source>
         <translation>In basso</translation>
     </message>
@@ -4906,6 +4906,14 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Right</source>
         <translation>A destra</translation>
+    </message>
+    <message>
+        <source>Compact Orbit taskbar</source>
+        <translation>Barra delle applicazioni Orbit compatta</translation>
+    </message>
+    <message>
+        <source>Save space with a shorter bar and smaller gaps.</source>
+        <translation>Riduci l’altezza della barra e la spaziatura per lasciare più spazio alle finestre.</translation>
     </message>
     <message>
         <source>Show the taskbar on all displays</source>

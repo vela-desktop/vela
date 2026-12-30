@@ -599,6 +599,38 @@ class OrbitShell(test_shell.RealShell):
             self.assertEqual(pins()["pinned"], "shared.desktop, vela-orbit-probe.desktop")
         self.assert_clean()
 
+    def set_islands(self, edge, compact):
+        path = os.path.join(self.vela.env["XDG_CONFIG_HOME"], "Vela", "vela-shell.conf")
+        with open(path) as file:
+            lines = [line for line in file.read().splitlines() if not line.startswith(("orbitPosition=", "orbitCompact="))]
+        lines.insert(lines.index("[taskbar]") + 1, f"orbitPosition={edge}\norbitCompact={int(compact)}")
+        with open(path + ".new", "w") as file:
+            file.write("\n".join(lines) + "\n")
+        os.replace(path + ".new", path)
+        height = 44 if compact else 64
+        top = 0 if edge == "top" else 1080 - height
+        self.vela.wait_for(lambda s: (bar := self.layer(s, "vela-taskbar")) and (bar["y"], bar["h"]) == (top, height),
+                           what=f"Orbit at {edge}, height {height}")
+
+    def test_moving_and_resizing_the_islands(self):
+        with self.input_session() as send:
+            self.open_panel(send, "super", "vela-start-menu")
+            for position, compact in (("bottom", False), ("top", True), ("bottom", True)):
+                self.set_islands(position, compact)
+                height = 44 if compact else 64
+                area = (height if position == "top" else 0, 1080 - height)
+                self.vela.wait_for(lambda s: (menu := self.layer(s, "vela-start-menu"))
+                                   and (menu["y"], menu["h"]) == area, what="Start fits beside the islands")
+            self.close_panel(send, "vela-start-menu")
+            self.send_notification("Orbit")
+            self.vela.wait_for(lambda s: (popup := self.layer(s, "vela-notifications"))
+                               and popup["y"] + popup["h"] == 1036 and popup["x"] * 2 + popup["w"] == 1920,
+                               what="notification centered above the compact clock")
+            self.use("theme=vela\n", (56, 1080))
+            self.use("theme=vela-orbit\n", (1920, 44))
+            self.assertEqual(self.layer(self.vela.state(), "vela-taskbar")["y"], 1036)
+        self.assert_clean()
+
     def test_search_and_switch_to_a_real_window(self):
         window = self.vela.open_window(app_id="orbit-source", title="Orbit document")
         with self.input_session() as send:
@@ -664,13 +696,17 @@ class OrbitShell(test_shell.RealShell):
             output = self.secondary_output(transform, scale, "right")
             # vela-input takes the current layout at startup.
             with self.input_session() as send:
-                send("move", output["x"] + 42, output["y"] + 32, "sleep", 300, "click")
-                self.vela.wait_for(lambda s: self.mapped(s, "vela-start-menu"), what="Start on second monitor")
-                menu = self.layer(self.vela.state(), "vela-start-menu")
-                self.assertEqual(menu["output"], output["name"])
-                self.assertEqual((menu["x"], menu["y"], menu["w"], menu["h"]),
-                                 (output["x"], output["y"] + 64, output["w"], output["h"] - 64))
-                self.close_panel(send, "vela-start-menu")
+                for edge, compact in (("top", False), ("bottom", True)):
+                    self.set_islands(edge, compact)
+                    y = 32 if edge == "top" else output["h"] - 22
+                    send("move", output["x"] + 42, output["y"] + y, "sleep", 300, "click")
+                    self.vela.wait_for(lambda s: self.mapped(s, "vela-start-menu"), what="Start on second monitor")
+                    menu = self.layer(self.vela.state(), "vela-start-menu")
+                    self.assertEqual(menu["output"], output["name"])
+                    self.assertEqual((menu["x"], menu["y"], menu["w"], menu["h"]),
+                                     (output["x"], output["y"] + (64 if edge == "top" else 0),
+                                      output["w"], output["h"] - (44 if compact else 64)))
+                    self.close_panel(send, "vela-start-menu")
         self.assert_clean()
 
     def test_six_previews_and_a_second_page(self):
@@ -709,14 +745,14 @@ class OrbitShell(test_shell.RealShell):
         self.vela.wait_still(target)
         return source_log, target_log, target
 
-    def satellite_x(self, present=True):
+    def satellite_x(self, present=True, y=32):
         # Find the amber outline independently of the date format,
         # font metrics and icon theme.
         image = self.vela.pixels()
         accent = [x for x in range(990, 1220)
-                  if image.at(x, 32)[0] > 220 and image.at(x, 32)[1] > 150 and image.at(x, 32)[2] < 110]
+                  if image.at(x, y)[0] > 220 and image.at(x, y)[1] > 150 and image.at(x, y)[2] < 110]
         self.assertEqual(bool(accent), present, "Relay satellite visibility")
-        return min(accent) + 20 if accent else None
+        return (min(accent) + max(accent)) // 2 if accent else None
 
     def hold_at_clock(self, send):
         send("move", 300, 400, "sleep", 200, "down", "sleep", 100, "move", 400, 380, "sleep", 100,
@@ -755,6 +791,19 @@ class OrbitShell(test_shell.RealShell):
                      "move", destination, 400, "sleep", 220, "up", "sleep", 350)
             self.vela.wait_for_client_log(target_log, lambda t: "vela-pattern: drop " in t, "client received the drop")
             self.satellite_x(present=False)
+        self.assert_clean()
+
+    def test_relay_survives_moving_to_the_compact_bottom_bar(self):
+        _, target_log, _ = self.drag_windows()
+        with self.input_session() as send:
+            self.hold_at_clock(send)
+            self.set_islands("bottom", True)
+            send("sleep", 350)
+            x = self.satellite_x(y=1058)
+            send("move", x, 1058, "sleep", 200, "down", "sleep", 100, "move", x, 1040, "sleep", 200,
+                 "move", 1400, 400, "sleep", 200, "up", "sleep", 350)
+            self.vela.wait_for_client_log(target_log, lambda t: "vela-pattern: drop " in t, "drop from bottom bar")
+            self.satellite_x(present=False, y=1058)
         self.assert_clean()
 
     def drag_through_ring(self, from_center):

@@ -452,6 +452,12 @@ display. KDE and COSMIC let each panel pick its edge, macOS' Dock has
 three; one choice for every display keeps a single picture of where things
 are, and a taskbar per display is already a choice of its own.
 
+Orbit offers Top and Bottom here and remembers the choice separately.
+Moving the bar moves Start, the clock and the tray together. Toasts follow
+the clock and open toward the center of the display. The optional compact
+layout reduces the reserved height from 64 to 44 logical pixels. Changing
+the edge or height keeps the item held by Relay.
+
 ### 11.2 Layout
 
 - **Top** mirrors bottom: the same row, the hairline on the edge facing the
@@ -532,6 +538,8 @@ New keys (`vela-shell.conf`, unless said):
 
 | Key | Default | Meaning |
 |---|---|---|
+| `taskbar/orbitPosition` | `top` | `top` or `bottom` for the Orbit islands (§11) |
+| `taskbar/orbitCompact` | `false` | Use the shorter Orbit row (§11) |
 | `taskbar/windowsFrom` | `desktop` | `desktop` or `all` (§4) |
 | `taskbar/appsOn` | `all` | `all` or `window` (§4) |
 | `taskbar/clickActive` | `previews` | `previews` or `next` (§6) |

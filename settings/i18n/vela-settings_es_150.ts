@@ -4836,6 +4836,10 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>Ventanas abiertas y escritorios virtuales (también con Win+Tab)</translation>
     </message>
     <message>
+        <source>Other layouts keep their own position.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Time format</source>
         <translation>Formato de hora</translation>
     </message>
@@ -4888,10 +4892,6 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>Posición de la barra de tareas</translation>
     </message>
     <message>
-        <source>Orbit uses the top edge. Your choice is kept for other layouts.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Bottom</source>
         <translation>Parte inferior</translation>
     </message>
@@ -4906,6 +4906,14 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>Right</source>
         <translation>Derecha</translation>
+    </message>
+    <message>
+        <source>Compact Orbit taskbar</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save space with a shorter bar and smaller gaps.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Show the taskbar on all displays</source>

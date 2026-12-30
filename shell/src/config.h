@@ -21,6 +21,7 @@ class Config : public QObject {
     // The edge it sits on: "bottom", "top", "left" or "right" (§11 of
     // docs/taskbar.md).
     Q_PROPERTY(QString taskbarPosition READ taskbarPosition NOTIFY taskbarChanged)
+    Q_PROPERTY(bool orbitCompact READ orbitCompact NOTIFY taskbarChanged)
     // "End task" in the taskbar buttons' menu.
     Q_PROPERTY(bool endTask READ endTask NOTIFY taskbarChanged)
     // The Task View button on the taskbar.
@@ -80,8 +81,8 @@ public:
 
     QString wallpaper() const { return m_wallpaper; }
     QString taskbarAlignment() const { return m_taskbarAlignment; }
-    // Keep the configured edge intact while Orbit owns the top edge.
-    QString taskbarPosition() const { return m_orbitTaskbar ? QStringLiteral("top") : m_taskbarPosition; }
+    QString taskbarPosition() const { return m_orbitTaskbar ? m_orbitPosition : m_taskbarPosition; }
+    bool orbitCompact() const { return m_orbitCompact; }
     bool orbitTaskbar() const { return m_orbitTaskbar; }
     void setOrbitTaskbar(bool orbit)
     {
@@ -171,6 +172,8 @@ private:
     QString m_taskbarAlignment;
     QString m_taskbarPosition = QStringLiteral("bottom");
     bool m_orbitTaskbar = false;
+    QString m_orbitPosition = QStringLiteral("top");
+    bool m_orbitCompact = false;
     QString m_primaryOutput;
     bool m_endTask = true;
     bool m_taskView = true;
