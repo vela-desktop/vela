@@ -211,6 +211,41 @@ private Q_SLOTS:
         QCOMPARE(property(QStringLiteral("Status")).toString(), QStringLiteral("up-to-date"));
     }
 
+    void firstFailedCheckReportsDetectedChannel()
+    {
+        // A manual check may have selected a different channel with --channel.
+        nextCheck({ { "status", "error" }, { "error", QJsonObject { { "code", "network" } } } }, 1);
+        QVERIFY(write(state(QStringLiteral("check.json")), read(fake(QStringLiteral("check-output")))));
+        QVERIFY(startDaemon());
+        QCOMPARE(property(QStringLiteral("Error")).toStringList().value(0), QStringLiteral("network"));
+        QCOMPARE(property(QStringLiteral("Channel")).toString(), QString());
+
+        // The daemon's own check detects Beta before rejecting the distribution.
+        nextCheck({ { "status", "error" }, { "channel", "beta" }, { "installed_package", "" },
+                      { "installed_version", "" }, { "error", QJsonObject { { "code", "unsupported" } } } },
+            1);
+        QCOMPARE(call(QStringLiteral("Check")).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(property(QStringLiteral("Activity")).toString(), QStringLiteral("idle"));
+        QCOMPARE(property(QStringLiteral("Error")).toStringList().value(0), QStringLiteral("unsupported"));
+        QCOMPARE(property(QStringLiteral("Channel")).toString(), QStringLiteral("beta"));
+        QCOMPARE(property(QStringLiteral("InstalledPackage")).toString(), QString());
+        QCOMPARE(property(QStringLiteral("Status")).toString(), QStringLiteral("unknown"));
+        QCOMPARE(property(QStringLiteral("LastCheck")).toLongLong(), 0);
+        QCOMPARE(property(QStringLiteral("Commit")).toString(), QString());
+
+        // A concurrent install can invalidate even the previously detected channel.
+        nextCheck({ { "status", "error" }, { "channel", "beta" }, { "error", QJsonObject { { "code", "busy" } } } }, 1);
+        QCOMPARE(call(QStringLiteral("Check")).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(property(QStringLiteral("Activity")).toString(), QStringLiteral("idle"));
+        QCOMPARE(property(QStringLiteral("Error")).toStringList().value(0), QStringLiteral("busy"));
+        QCOMPARE(property(QStringLiteral("Channel")).toString(), QString());
+
+        nextCheck({});
+        QCOMPARE(call(QStringLiteral("Check")).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(property(QStringLiteral("Status")).toString(), QStringLiteral("up-to-date"));
+        QCOMPARE(property(QStringLiteral("Channel")).toString(), QStringLiteral("experimental"));
+    }
+
     void failureKeepsTheLastCheck()
     {
         nextCheck({ { "status", "update-available" }, { "commit", commitB } });
@@ -219,13 +254,23 @@ private Q_SLOTS:
         QTRY_COMPARE(property(QStringLiteral("Status")).toString(), QStringLiteral("update-available"));
         QTRY_COMPARE(property(QStringLiteral("Activity")).toString(), QStringLiteral("idle"));
 
-        nextCheck({ { "status", "error" }, { "error", QJsonObject { { "code", "rate-limited" }, { "message", "HTTP 403" } } } }, 1);
+        nextCheck({ { "status", "error" }, { "channel", "beta" },
+                      { "error", QJsonObject { { "code", "rate-limited" }, { "message", "HTTP 403" } } } },
+            1);
         call(QStringLiteral("Check"));
         QTRY_COMPARE(property(QStringLiteral("Error")).toStringList(),
             (QStringList { QStringLiteral("rate-limited"), QStringLiteral("HTTP 403") }));
         QCOMPARE(property(QStringLiteral("Status")).toString(), QStringLiteral("update-available"));
         QCOMPARE(property(QStringLiteral("Commit")).toString(), commitB);
+        QCOMPARE(property(QStringLiteral("Channel")).toString(), QStringLiteral("experimental"));
         QTRY_COMPARE(property(QStringLiteral("Activity")).toString(), QStringLiteral("idle"));
+
+        nextCheck({ { "status", "error" }, { "channel", "beta" }, { "error", QJsonObject { { "code", "busy" } } } }, 1);
+        QCOMPARE(call(QStringLiteral("Check")).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE(property(QStringLiteral("Activity")).toString(), QStringLiteral("idle"));
+        QCOMPARE(property(QStringLiteral("Error")).toStringList().value(0), QStringLiteral("busy"));
+        QCOMPARE(property(QStringLiteral("Channel")).toString(), QStringLiteral("experimental"));
+        QCOMPARE(property(QStringLiteral("Commit")).toString(), commitB);
 
         // No report at all.
         QFile::remove(fake(QStringLiteral("check-output")));

@@ -115,6 +115,18 @@ static void check_finish(struct vela_up_daemon *d)
         check.checked_at = (int64_t)time(NULL);
     }
     bool failed = check.valid && strcmp(check.status, "error") == 0;
+    // Our check never passes --channel, so even an early failure can
+    // identify the default channel. A manual check.json may be an override.
+    // A concurrent install can make that early detection stale. Always
+    // keep the last completed check intact, including its channel.
+    if (failed && !d->check.valid) {
+        free(d->check.channel);
+        d->check.channel = NULL;
+        if (strcmp(check.error_code, "busy") != 0) {
+            d->check.channel = check.channel;
+            check.channel = NULL;
+        }
+    }
     bool network = failed
         && (strcmp(check.error_code, "network") == 0 || strcmp(check.error_code, "rate-limited") == 0);
     d->failures = network ? d->failures + 1 : 0;
