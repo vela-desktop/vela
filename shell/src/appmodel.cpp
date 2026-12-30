@@ -49,10 +49,9 @@ bool anyDirectoryExists(const QStringList& paths)
     return std::any_of(paths.cbegin(), paths.cend(), [](const QString& path) { return QFileInfo(path).isDir(); });
 }
 
-bool isExportedIconDirectory(const QString& path)
+bool isApplicationIconDirectory(const QString& path)
 {
-    return path.endsWith(QLatin1String("/exports/share/icons/hicolor"))
-        || path.contains(QLatin1String("/exports/share/icons/hicolor/"));
+    return path.endsWith(QLatin1String("/icons/hicolor")) || path.contains(QLatin1String("/icons/hicolor/"));
 }
 
 // The escapes the Desktop Entry spec provides for string values.
@@ -243,7 +242,7 @@ AppModel::AppModel(QObject* parent)
             && !anyDirectoryExists(*children)) {
             return;
         }
-        if (isExportedIconDirectory(path)) {
+        if (isApplicationIconDirectory(path)) {
             m_iconThemeChanged = true;
         }
         m_reloadTimer.start();
@@ -281,6 +280,9 @@ void AppModel::updateWatchPaths(const QStringList& directories, WatchPaths wante
     // exports/share need not touch the old applications or hicolor inodes.
     // Attach before checking those inodes so a later swap cannot go unseen.
     for (const QString& theme : iconThemes) {
+        if (!theme.endsWith(QLatin1String("/exports/share/icons/hicolor"))) {
+            continue;
+        }
         QString parent = theme;
         for (int i = 0; i < 3; ++i) { // icons, share, exports
             parent = QFileInfo(parent).absolutePath();
@@ -382,7 +384,7 @@ void AppModel::updateWatchPaths(const QStringList& directories, WatchPaths wante
                 // watch. Verify once with all replacement watches attached.
                 m_reloadTimer.start();
             }
-            if (isExportedIconDirectory(path)) {
+            if (isApplicationIconDirectory(path)) {
                 m_iconThemeChanged = true;
             }
         } else {
@@ -410,6 +412,13 @@ void AppModel::updateWatchPaths(const QStringList& directories, WatchPaths wante
     }
     for (const QString& path : failed) {
         failedPaths.insert(path);
+    }
+    // The first icon can create the whole theme, or arrive while a failed
+    // watch is waiting for its retry. Qt may already have cached a miss.
+    if (m_catalogRevision > 0 && !m_iconThemeChanged) {
+        m_iconThemeChanged = std::any_of(watchDirs.cbegin(), watchDirs.cend(), [&](const QString& path) {
+            return !activeDirs.contains(path) && !failedPaths.contains(path) && isApplicationIconDirectory(path);
+        });
     }
     if (failedPaths != m_failedWatchPaths) {
         if (!failedPaths.isEmpty()) {
@@ -456,8 +465,10 @@ void AppModel::reload()
     for (const QString& data : locations) {
         const QString dir = QDir(data).filePath(QStringLiteral("applications"));
         dirs.append(dir);
+        // A package can install icons after its launcher, or replace the
+        // hicolor cache while Qt still has the old index open.
+        iconThemes.append(QDir(data).filePath(QStringLiteral("icons/hicolor")));
         if (data.endsWith(QLatin1String("/exports/share"))) {
-            iconThemes.append(data + QStringLiteral("/icons/hicolor"));
             if (!QFileInfo(dir).isDir()) {
                 missingExports.append(dir);
                 continue;
@@ -508,6 +519,10 @@ void AppModel::reload()
     }
     QStringList iconPaths;
     for (const QString& theme : std::as_const(iconThemes)) {
+        // applyIconTheme already supplies native XDG paths in priority order.
+        if (!theme.endsWith(QLatin1String("/exports/share/icons/hicolor"))) {
+            continue;
+        }
         const QFileInfo info(theme);
         if (info.isDir()) {
             iconPaths.append(info.absolutePath());

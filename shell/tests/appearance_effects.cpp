@@ -102,18 +102,25 @@ private slots:
         setShell(QString(), QString());
     }
 
-    void lateFlatpakIcons_data()
+    void lateApplicationIcons_data()
     {
         QTest::addColumn<QString>("existing");
-        QTest::newRow("missing theme") << QString();
-        QTest::newRow("empty theme") << QStringLiteral("/hicolor");
-        QTest::newRow("empty size directory") << QStringLiteral("/hicolor/16x16");
-        QTest::newRow("empty apps directory") << QStringLiteral("/hicolor/16x16/apps");
+        QTest::addColumn<QString>("data");
+        const QString user = qEnvironmentVariable("XDG_DATA_HOME");
+        const QString flatpak = user + QStringLiteral("/flatpak/exports/share");
+        QTest::newRow("missing theme") << QString() << flatpak;
+        QTest::newRow("empty theme") << QStringLiteral("/hicolor") << flatpak;
+        QTest::newRow("empty size directory") << QStringLiteral("/hicolor/16x16") << flatpak;
+        QTest::newRow("empty apps directory") << QStringLiteral("/hicolor/16x16/apps") << flatpak;
+        QTest::newRow("native system package")
+            << QStringLiteral("/hicolor/16x16/apps") << qEnvironmentVariable("XDG_DATA_DIRS");
+        QTest::newRow("first user icon") << QString() << user;
     }
 
-    void lateFlatpakIcons()
+    void lateApplicationIcons()
     {
         QFETCH(QString, existing);
+        QFETCH(QString, data);
         const QStringList previous = QIcon::themeSearchPaths();
         const QString theme = QIcon::themeName();
         const auto restore = qScopeGuard([&] {
@@ -133,7 +140,6 @@ private slots:
         AppModel apps;
         connect(&apps, &AppModel::applicationIconPathsChanged, &style, &Appearance::setApplicationIconPaths);
         const QString name = QStringLiteral("org.example.Player");
-        const QString data = qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/flatpak/exports/share");
         const QString icons = data + QStringLiteral("/icons");
         if (!existing.isEmpty()) {
             QVERIFY(QDir().mkpath(icons + existing));
@@ -149,7 +155,7 @@ private slots:
         QCOMPARE(apps.index(0).data(AppModel::IconRole).toString(), name);
         QVERIFY(!QIcon::hasThemeIcon(name));
 
-        // Even when the export arrives after the launcher, QML must retry
+        // Even when the icon arrives after the launcher, QML must retry
         // its cached miss and find the PNG through the existing hicolor index.
         const int revision = style.iconRevision();
         const QString folder = icons + QStringLiteral("/hicolor/16x16/apps");
@@ -181,8 +187,11 @@ private slots:
         const QImage updated = provider.requestPixmap(name, nullptr, QSize(16, 16)).toImage();
         QVERIFY(!updated.isNull());
         QCOMPARE(updated.pixelColor(8, 8), QColor(Qt::blue));
+        const int beforeRemoval = style.iconRevision();
         QVERIFY(QDir(data).removeRecursively());
-        QTRY_VERIFY(!QIcon::themeSearchPaths().contains(icons));
+        QTRY_VERIFY(style.iconRevision() > beforeRemoval);
+        // Native search paths are set independently of installed themes.
+        QCOMPARE(QIcon::themeSearchPaths().contains(icons), !data.endsWith(QLatin1String("/exports/share")));
         QVERIFY(!QIcon::hasThemeIcon(name));
     }
 

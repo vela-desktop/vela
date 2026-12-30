@@ -404,6 +404,33 @@ private slots:
         QTRY_VERIFY(apps.catalogRevision() > recovered);
     }
 
+    void recoveredIconWatchInvalidatesMisses()
+    {
+        const QString root = qEnvironmentVariable("VELA_TEST_SYSTEM_DATA") + QStringLiteral("/icons/hicolor");
+        const QString folder = root + QStringLiteral("/16x16/apps");
+        QVERIFY(QDir().mkpath(folder));
+        const auto permissions = QFileInfo(folder).permissions();
+        const auto restore = qScopeGuard([&] {
+            QFile::setPermissions(folder, permissions);
+            QDir(root).removeRecursively();
+        });
+        QVERIFY(QFile::setPermissions(folder, QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        if (QFileInfo(folder).isReadable()) {
+            QSKIP("The current user can still watch the directory");
+        }
+
+        AppModel apps;
+        apps.reload();
+        QSignalSpy changes(&apps, &AppModel::applicationIconPathsChanged);
+        QVERIFY(writeDesktop(folder + QStringLiteral("/new.png"), "data"));
+        QVERIFY(QFile::setPermissions(folder, permissions));
+        // Run the retry before Qt can deliver any parent directory events.
+        apps.reload();
+        QCOMPARE(changes.size(), 1);
+        apps.reload();
+        QCOMPARE(changes.size(), 1);
+    }
+
     void replacementDuringFirstScan()
     {
         const QString root = qEnvironmentVariable("VELA_TEST_FLATPAK_DATA");
