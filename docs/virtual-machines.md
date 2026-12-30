@@ -52,6 +52,13 @@ passed Vulkan synchronization validation. In all 15 comparisons, guest
 captures matched a screen dump from QEMU pixel for pixel. A separate boot
 exercised an XWayland window, including maximize and restore.
 
+With the same kernel and two vCPUs, the shell, Files, Settings, scrolling
+and Start also worked with QEMU standard VGA and `bochs-display` at
+1920×1080 and `qxl-vga` at 1024×768. All three sets of five captures
+matched the QEMU display. The guest's `vmwgfx` driver rejected QEMU's
+`vmware-svga` device at probe time (`Hardware has no pitchlock`). There
+was no DRM display to use. This result is specific to the emulated device.
+
 In a presentation timing test a shared-memory client animated its entire
 1920×1080 XRGB buffer under a 1440×810 translucent panel. The client
 requested live blur through the background effect protocol. At 60 Hz
@@ -69,9 +76,9 @@ the affected area was 22.7 ms for dragging a window, 42.6 ms for scrolling
 in Files (24 actions each) and 72.3 ms for opening and closing Start
 (80 actions).
 The probe sampled the rendered pixels and matched the changed buffer to
-its KMS presentation event. These measurements exclude the host viewer
-and physical display. Login management, audio, portals and other
-virtual video devices need separate coverage.
+its KMS presentation event. These measurements on virtio-gpu exclude the
+host viewer and physical display. Login management, audio and portals
+need separate coverage.
 
 ## Configure the virtual GPU
 
