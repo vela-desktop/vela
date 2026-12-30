@@ -84,7 +84,11 @@ void vela_frame_clock_add_cost(struct vela_frame_clock *clock, int64_t now, int6
     clock->costs[clock->next_cost].at = now;
     clock->costs[clock->next_cost].ns = max64(0, cost);
     clock->next_cost = (clock->next_cost + 1) % VELA_FRAME_COST_SLOTS;
-    if (clock->cost_count < VELA_FRAME_COST_SLOTS) {
+    // A long CPU draw, e.g. the first restore, can keep predicting a late
+    // vblank after the work subsides. Faster outputs then repeatedly sample
+    // a motion before it starts. Keep the peak for four deliveries on CPU.
+    int limit = clock->software ? 4 : VELA_FRAME_COST_SLOTS;
+    if (clock->cost_count < limit) {
         ++clock->cost_count;
     }
 }

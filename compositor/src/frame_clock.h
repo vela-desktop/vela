@@ -52,6 +52,10 @@ struct vela_frame_clock {
     uint64_t frames_total;
     uint64_t missed_total;
 
+    // With synchronous CPU rendering the same cores handle client work
+    // and composition. Use a short history when the workload changes.
+    bool software;
+
     // The rest is private to frame_clock.c.
     int shift_candidate;
     int shift_count;
@@ -110,8 +114,8 @@ int64_t vela_frame_clock_vblank_after(const struct vela_frame_clock *clock, int6
 // (commit done and GPU finished).
 void vela_frame_clock_add_cost(struct vela_frame_clock *clock, int64_t now, int64_t cost);
 
-// The maximum cost in the ring over the last second (at least the last 8
-// frames), because a slow frame must not miss the vblank.
+// Peak over the last four CPU frames. On a GPU take the peak over the
+// last second in the ring, retaining at least eight samples if available.
 int64_t vela_frame_clock_cost(const struct vela_frame_clock *clock, int64_t now);
 
 int64_t vela_frame_clock_margin(const struct vela_frame_clock *clock, int64_t now);
