@@ -34,6 +34,36 @@ vela_credential_unlock()
     exec 9>&-
 }
 
+# An inactive target may already have a job queued for another login.
+vela_credential_unit_idle()
+(
+    status=0
+    state=$(systemctl --user show --all -p ActiveState -p Job "$1") || status=$?
+    if [ "$status" -ne 0 ]; then
+        # A local installation may have just the executable or a downgrade
+        # may have uninstalled the private unit. Never ignore a queued job.
+        [ "$status" -eq 4 ] || exit 1
+        case "$state" in
+            ''|'ActiveState=inactive
+Job='|'ActiveState=failed
+Job=') ;;
+            *) exit 1 ;;
+        esac
+        case "$1" in
+            oo7-daemon.service|vela-secrets.service) ;;
+            *) exit 1 ;;
+        esac
+        [ "$(systemctl --user show -p LoadState --value "$1")" = not-found ]
+        exit $?
+    fi
+    case "$state" in
+        'ActiveState=inactive
+Job='|'ActiveState=failed
+Job=') exit 0 ;;
+        *) exit 1 ;;
+    esac
+)
+
 vela_credential_action()
 {
     if [ -z "${VELA_CREDENTIAL_SESSION_TOKEN:-}" ]; then

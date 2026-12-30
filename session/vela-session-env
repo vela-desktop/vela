@@ -27,7 +27,10 @@ RESTORE='app-org.kde.plasma\x2dfallback\x2dsession\x2drestore@autostart.service'
 
 # Only the explicit greeter launcher requests a mandatory provider.
 prototype=0
-if [ "${VELA_SECRET_BACKEND:-}" = oo7 ]; then
+if [ "$1" = retire-secrets ]; then
+    # Called by the launcher before it selects a provider or a display.
+    command -v systemctl >/dev/null || exit 1
+elif [ "${VELA_SECRET_BACKEND:-}" = oo7 ]; then
     prototype=1
     if [ -z "${VELA_LOGIN_ID:-}" ] || [ -z "${WAYLAND_DISPLAY:-}" ] || ! command -v systemctl >/dev/null; then
         echo "vela-session-env: Vela Secrets requires the session launcher and systemd" >&2
@@ -37,6 +40,18 @@ elif [ "$1" = start-secrets ]; then
     echo "vela-session-env: missing Vela Secrets session identity" >&2
     exit 1
 fi
+# Check before opening the lock (even redirection can fail), then again
+# under the lock in case a private login won the race with this hook.
+vela_session_check_claim()
+{
+    if [ "$prototype" -eq 0 ] && { [ -e "$SECRETS_OWNER" ] || [ -e "$SECRETS_OWNER.active" ]; }; then
+        # A prototype won the race since the regular launcher checked.
+        # VELA_EXIT_SECRETS_UNAVAILABLE is fatal even for a normal start.
+        echo "vela-session-env: a Vela Secrets login owns the private service" >&2
+        exit 80
+    fi
+}
+if [ "$1" = start ]; then vela_session_check_claim; fi
 command -v systemctl > /dev/null || exit 0
 . "$(dirname "$0")/credential-compat/ensure-backend"
 # The standard session runs GUI provider queries outside this lock. The
@@ -169,6 +184,120 @@ Job=') ;;
     done
 }
 
+vela_session_stop_unshared_target()
+{
+    # shellcheck disable=SC2046
+    systemctl --user --no-block stop vela-session.target $(vela_session_pinning_units)
+}
+
+# The supervisor holds the Wayland socket lock across compositor restarts.
+vela_session_display_idle()
+(
+    socket_lock="$XDG_RUNTIME_DIR/$1.lock"
+    [ ! -e "$socket_lock" ] || { [ -f "$socket_lock" ] && flock -xn 8 8<"$socket_lock"; }
+)
+
+# A Vela login from a console can still be a tty in logind. The regular
+# credential worker holds its display record locked through target submission.
+# Only a starting compositor can account for its own socket lock.
+vela_session_no_peer()
+(
+    for record in "$XDG_RUNTIME_DIR"/vela-session-*; do
+        [ -f "$record" ] || continue
+        display=${record##*/vela-session-}
+        case "$display" in *.*) continue ;; esac # environment and unit records
+        flock -xn 8 8<"$record" || exit 1
+        [ "$display" != "${1:-}" ] || continue
+        vela_session_display_idle "$display" || exit 1
+    done
+)
+
+# Available in the regular build too. The launcher sets the deadline and
+# the session lock serializes recovery with both start and stop hooks.
+vela_session_retire_secrets()
+(
+    [ -e "$SECRETS_OWNER" ] || [ -e "$SECRETS_OWNER.active" ] || exit 0
+    claim=$(cat "$SECRETS_OWNER" 2>/dev/null || cat "$SECRETS_OWNER.active") || exit 1
+    vela_session_no_peer && vela_session_graphical_unshared || exit 1
+    record=
+    case "$claim" in
+        *@wayland-*:?*)
+            display=${claim#*@}
+            display=${display%%:*}
+            case "$display" in */*|*.*) exit 1 ;; esac
+            vela_session_display_idle "$display" || exit 1
+            record="$XDG_RUNTIME_DIR/vela-session-$display"
+            [ ! -e "$record" ] || [ "$(cat "$record")" = "${claim%:target}" ] || exit 1 ;;
+    esac
+    if ! vela_credential_unit_idle vela-session.target; then
+        # A previous hook may have exited at the first failed service stop.
+        # Only a matching target record authorizes retiring Vela's target.
+        [ -f "$record" ] && [ "$claim" != "${claim%:target}" ] || exit 1
+        target=$(systemctl --user show --all -p ActiveState -p Job vela-session.target) || exit 1
+        [ "$target" = 'ActiveState=active
+Job=' ] || exit 1
+        vela_session_stop_unshared_target || exit 1
+        # StopWhenUnneeded releases the graphical target asynchronously.
+        # Bound the wait even if another desktop appeared in the meantime.
+        for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if vela_credential_unit_idle vela-session.target && vela_credential_unit_idle graphical-session.target; then
+                break
+            fi
+            [ "$attempt" != 10 ] || exit 1
+            sleep 0.1
+        done
+        vela_session_graphical_unshared || exit 1
+    fi
+    vela_credential_unit_idle graphical-session.target || exit 1
+    unit=vela-secrets.service
+    case "$(systemctl --user show -p LoadState --value "$unit")" in
+        loaded)
+            if [ -n "$record" ]; then systemctl --user stop "$unit" || exit 1; fi ;;
+        not-found)
+            # A unit can outlive its file after daemon-reload. Require the
+            # matching login record, an idle job queue and the bus owner
+            # before stopping a surviving private service.
+            if ! vela_credential_unit_idle "$unit"; then
+                [ -f "$record" ] || exit 1
+                service_state=$(systemctl --user show --all -p ActiveState -p Job "$unit") || exit 1
+                [ "$service_state" = 'ActiveState=active
+Job=' ] || exit 1
+                pid=$(vela_credential_owner_pid)
+                case "$pid" in none|unknown|0) exit 1 ;; esac
+                [ "$pid" = "$(systemctl --user show -p MainPID --value "$unit")" ] || exit 1
+                [ "$(vela_credential_owner_pid)" = "$pid" ] || exit 1
+                systemctl --user --job-mode=fail stop "$unit" || exit 1
+            fi
+            # The next login may have already started its own keyring.
+            # Do not stop or mask that provider while retiring the claim.
+            pid=$(vela_credential_owner_pid)
+            case "$pid" in
+                none) ;;
+                unknown|0) exit 1 ;;
+                *)
+                    executable=$(readlink "/proc/$pid/exe") || exit 1
+                    case "$executable" in */oo7-daemon|*/oo7-daemon\ \(deleted\)) exit 1 ;; esac
+                    case "$(vela_credential_family "$executable")" in kwallet|gnome) ;; *) exit 1 ;; esac
+                    [ "$(vela_credential_owner_pid)" = "$pid" ] || exit 1 ;;
+            esac ;;
+        *) exit 1 ;;
+    esac
+    vela_credential_unit_idle "$unit" || exit 1
+    if [ -f "$record" ]; then
+        rm -f "$record" "$XDG_RUNTIME_DIR/vela-credential-compat.status" || exit 1
+        [ ! -r "$record.env" ] || vela_session_unset_own_environment "$record.env"
+    fi
+    rm -f "$SECRETS_OWNER" "$SECRETS_OWNER.active"
+)
+
+if [ "$1" = retire-secrets ]; then
+    if ! vela_session_retire_secrets; then
+        echo "vela-session-env: cannot safely retire the previous Vela Secrets login" >&2
+        exit 1
+    fi
+    exit 0
+fi
+
 # What an earlier login left running when it missed its stop.
 STALE_UNITS="vela-gnome-keyring-compat.service vela-kwallet-compat.service vela-session.target"
 
@@ -265,12 +394,7 @@ fi
 
 case "$1" in
 start|start-secrets)
-    if [ "$prototype" -eq 0 ] && { [ -e "$SECRETS_OWNER" ] || [ -e "$SECRETS_OWNER.active" ]; }; then
-        # A prototype won the race since the regular launcher checked.
-        # VELA_EXIT_SECRETS_UNAVAILABLE is fatal even for a normal start.
-        echo "vela-session-env: a Vela Secrets login owns the private service" >&2
-        exit 80
-    fi
+    vela_session_check_claim
     if [ "$prototype" -eq 1 ]; then
         if [ "$FIRST_START" -eq 1 ]; then
             if [ -n "${VELA_RESTARTED:-}" ]; then
@@ -279,6 +403,10 @@ start|start-secrets)
             fi
             # A stale display alone is reusable. Never replace a live target,
             # provider or concurrent desktop, even after a missed stop.
+            if ! vela_session_no_peer "$WAYLAND_DISPLAY"; then
+                echo "vela-session-env: another Vela login is still active" >&2
+                exit 1
+            fi
             vela_session_secrets preflight
         else
             session_token="$previous_login:$previous_token"
@@ -400,7 +528,11 @@ start|start-secrets)
     systemctl --user -q mask --runtime "$RESTORE" 2> /dev/null
     if [ "$FIRST_START" -eq 1 ]; then
         # The hook itself must return before a GUI provider needs Wayland.
-        # Verification runs independently while the compositor dispatches.
+        # Reserve the display record under the login lock before forking.
+        # The worker inherits this open file description, even if the hook
+        # returns before its first instruction.
+        exec 8<"$STATE"
+        flock -s 8 || exit 80
         (
             # Do not inherit the parent's open-file-description lock.
             exec 9>&-
@@ -430,17 +562,19 @@ start|start-secrets)
             if [ "${VELA_SECRET_CONFIGURED:-0}" = 1 ] && vela_credential_installed "$1"; then
                 vela_credential_claim "$1"
                 # Until this session ends or another desktop logs in.
-                vela_credential_watch_logins "$(dirname "$0")/vela-login-watch" &
+                vela_credential_watch_logins "$(dirname "$0")/vela-login-watch" 8<&- &
             fi
             vela_credential_ensure "$@" || credential_issue=1
             # Keep autostart activation behind provider verification, while
             # allowing the compositor itself to dispatch the provider's GUI.
             vela_credential_action vela_credential_activate_session
+            exec 8<&-
             if [ "$credential_issue" -ne 0 ]; then
                 sleep 3
                 vela_credential_action vela_credential_notify_issue
             fi
         ) </dev/null >/dev/null &
+        exec 8<&-
     fi
     if [ "$FIRST_START" -eq 0 ] &&
         [ -r "${XDG_RUNTIME_DIR:-/nonexistent}/vela-credential-compat.status" ] &&
@@ -507,6 +641,7 @@ stop)
         vela_credential_unlock
         exit 0
     fi
+    stop_failed=0
     if [ "$prototype" -eq 1 ]; then
         # A failed start may never have activated vela-session.target.
         # Only the login that requested this dedicated service may stop it.
@@ -516,16 +651,16 @@ stop)
         esac
         if ! timeout -k 1 7 systemctl --user stop vela-secrets.service; then
             echo "vela-session-env: failed to stop Vela Secrets, retaining its record for retry" >&2
-            exit 1
+            stop_failed=1
         fi
-        rm -f "$SECRETS_OWNER" "$SECRETS_OWNER.active"
         if [ "$target_requested" -eq 0 ]; then
-            rm -f "$STATE"
+            [ "$stop_failed" -eq 0 ] || exit 1
+            rm -f "$STATE" "$SECRETS_OWNER" "$SECRETS_OWNER.active"
             vela_session_unset_own_environment "$ENV_STATE"
             exit 0
         fi
     fi
-    rm -f "$STATE"
+    if [ "$prototype" -eq 0 ]; then rm -f "$STATE"; fi
     [ -z "${XDG_RUNTIME_DIR:-}" ] || rm -f "$XDG_RUNTIME_DIR/vela-credential-compat.status"
     # Only the services started by Vela. Other user/PAM-owned daemons remain.
     if [ "$prototype" -eq 0 ]; then
@@ -534,17 +669,20 @@ stop)
     vela_credential_release_units "$STATE.units"
     if systemctl --user cat vela-session.target > /dev/null 2>&1; then
         if vela_session_graphical_unshared; then
-            # shellcheck disable=SC2046
-            systemctl --user --no-block stop vela-session.target $(vela_session_pinning_units)
+            vela_session_stop_unshared_target
         else
             systemctl --user --no-block stop vela-session.target
-        fi
+        fi || stop_failed=1
     fi
     systemctl --user -q unmask --runtime "$RESTORE" 2> /dev/null
     vela_session_unset_own_environment "$ENV_STATE"
+    if [ "$prototype" -eq 1 ]; then
+        [ "$stop_failed" -eq 0 ] || exit 1
+        rm -f "$STATE" "$SECRETS_OWNER" "$SECRETS_OWNER.active" || exit 1
+    fi
     ;;
 *)
-    echo "Usage: vela-session-env start|stop" >&2
+    echo "Usage: vela-session-env start|start-secrets|stop|retire-secrets" >&2
     exit 1
     ;;
 esac

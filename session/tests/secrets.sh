@@ -72,8 +72,8 @@ cat > "$tmp/bin/loginctl" <<'EOF'
 #!/bin/sh
 if [ "$SCENARIO" = late ] && [ -f "$HOME/started" ]; then SCENARIO=concurrent; fi
 case "$*" in
-    show-user*) if [ "$SCENARIO" = concurrent ]; then echo "probe other"; else echo probe; fi ;;
-    *Type*) echo wayland ;;
+    show-user*) if [ "$SCENARIO" = concurrent ] || [ "$SCENARIO" = tty ]; then echo "probe other"; else echo probe; fi ;;
+    *Type*) if [ "$SCENARIO" = tty ]; then echo tty; else echo wayland; fi ;;
     *State*) echo active ;;
 esac
 EOF
@@ -87,31 +87,50 @@ case "$*" in
     *'show-environment') cat "$HOME/environment" 2>/dev/null || : ;;
     *'unset-environment KDE_SESSION_VERSION') [ "$SCENARIO" != kde-refused ] || { echo refused >&2; exit 1; } ;;
     *'unset-environment '*'WAYLAND_DISPLAY='*) rm -f "$HOME/environment" ;;
-    *'is-active graphical-session.target') exit 3 ;;
+    *'is-active graphical-session.target'|*'is-active vela-session.target') test -e "$HOME/active-target" ;;
+    *'show -p RequiredBy '*)
+        if [ "$SCENARIO" = holder ]; then echo plasma-workspace.target; else echo vela-session.target; fi ;;
+    *'show -p ActiveState -p Job plasma-workspace.target') printf 'ActiveState=active\nJob=\n' ;;
     *'show -p LoadState --value vela-secrets.service')
-        if [ "$SCENARIO" = absent ]; then echo not-found; else echo loaded; fi ;;
+        case "$SCENARIO" in absent|removed|missing-*|pam-wallet) echo not-found ;; *) echo loaded ;; esac ;;
     *'show --all -p ActiveState -p Job graphical-session.target')
+        if [ -e "$HOME/active-target" ]; then printf 'ActiveState=active\nJob=\n'; exit 0; fi
         if [ "$SCENARIO" = console ] && [ -f "$HOME/started" ]; then echo ActiveState=active; exit 0; fi
         if [ "$SCENARIO" = stale ]; then echo ActiveState=active; else printf 'ActiveState=inactive\nJob=\n'; fi ;;
+    *'show --all -p ActiveState -p Job vela-session.target')
+        if [ -e "$HOME/active-target" ]; then echo ActiveState=active; else echo ActiveState=inactive; fi
+        if [ "$SCENARIO" = queued ]; then echo Job=42; else echo Job=; fi ;;
     *'show --all -p ActiveState -p Job oo7-daemon.service')
         [ "$SCENARIO" != standalone ] || exit 4
         if [ "$SCENARIO" = stock ]; then echo ActiveState=activating; else printf 'ActiveState=inactive\nJob=\n'; fi ;;
     *'show -p LoadState --value oo7-daemon.service') echo not-found ;;
     *'show --all -p ActiveState -p Job vela-secrets.service')
+        [ "$SCENARIO" != absent ] || exit 4
+        case "$SCENARIO" in
+            missing-inactive|pam-wallet) printf 'ActiveState=inactive\nJob=\n'; exit 4 ;;
+            missing-queued) printf 'ActiveState=inactive\nJob=42\n'; exit 4 ;;
+            missing-failed) printf 'ActiveState=inactive\nJob=\n'; exit 1 ;;
+            missing-live|missing-mismatch)
+                if [ -e "$HOME/started" ]; then printf 'ActiveState=active\nJob=\n'; exit 0; fi ;;
+        esac
         if [ "$SCENARIO" = busy ]; then echo ActiveState=activating; else printf 'ActiveState=inactive\nJob=\n'; fi ;;
     *'show --all -p ActiveState -p Job '*) printf 'ActiveState=inactive\nJob=\n' ;;
     *'show -p ActiveState --value vela-secrets.service')
         if [ "$SCENARIO" = skipped ]; then echo inactive; else echo active; fi ;;
     *'show -p MainPID --value vela-secrets.service')
-        if [ "$SCENARIO" = race ]; then echo 999; else echo 123; fi ;;
+        case "$SCENARIO" in race|missing-mismatch) echo 999 ;; *) echo 123 ;; esac ;;
     *'start vela-secrets.service')
         [ "$SCENARIO" != failed ] || exit 1
         touch "$HOME/started" ;;
     *'stop vela-secrets.service')
         [ "$SCENARIO" != stop-refused ] || exit 1
         rm -f "$HOME/started" ;;
+    *'stop vela-session.target'*)
+        [ "$SCENARIO" != target-stop-refused ] || exit 1
+        rm -f "$HOME/active-target" ;;
     *'start vela-session.target')
         [ "$SCENARIO" != target ] || exit 1
+        if [ -e "$HOME/track-target" ]; then touch "$HOME/active-target"; fi
         test -f "$XDG_RUNTIME_DIR/vela-credential-compat.status" || touch "$HOME/early" ;;
 esac
 EOF
@@ -124,7 +143,9 @@ case "$*" in
     *NameHasOwner*)
         if [ "$SCENARIO" = unreadable ]; then exit 1; fi
         if [ "$SCENARIO" = noowner ]; then echo 'b false'; exit 0; fi
-        if [ "$SCENARIO" = existing ] || [ -f "$HOME/started" ]; then echo 'b true'; else echo 'b false'; fi ;;
+        if [ "$SCENARIO" = existing ] || [ "$SCENARIO" = pam-wallet ] || [ -f "$HOME/started" ]; then
+            echo 'b true'
+        else echo 'b false'; fi ;;
     *GetConnectionUnixProcessID*)
         if [ "$SCENARIO" = changed ] && [ -f "$HOME/read" ]; then echo 'u 456'; else echo 'u 123'; fi
         touch "$HOME/read" ;;
@@ -134,6 +155,7 @@ EOF
 cat > "$tmp/bin/readlink" <<'EOF'
 #!/bin/sh
 if [ "$1" != /proc/123/exe ]; then exec /usr/bin/readlink "$@"; fi
+if [ "$SCENARIO" = pam-wallet ]; then echo /usr/bin/ksecretd; exit 0; fi
 if [ "$SCENARIO" = wrong ]; then echo /usr/bin/gnome-keyring-daemon; else echo "$HOME/bin/oo7-daemon"; fi
 EOF
 chmod +x "$tmp/vela-cpu-check" "$tmp/bin/"*
@@ -193,6 +215,15 @@ for SCENARIO in ok standalone; do
     code=0
     VELA_SECRET_BACKEND=gnome WAYLAND_DISPLAY=wayland-late sh "$hook" start 2>"$tmp/error" || code=$?
     [ "$code" -eq 80 ]
+    # Even a failed lock redirection must not let an ordinary shell use oo7.
+    lock="$XDG_RUNTIME_DIR/vela-credential-compat.lock"
+    mv "$lock" "$lock.orig"
+    mkdir "$lock"
+    code=0
+    VELA_SECRET_BACKEND=gnome WAYLAND_DISPLAY=wayland-late sh "$hook" start 2>"$tmp/error" || code=$?
+    [ "$code" -eq 80 ]
+    rmdir "$lock"
+    mv "$lock.orig" "$lock"
     VELA_RESTARTED=1 sh "$hook" start-secrets
     [ "$(grep -c 'start vela-session.target' "$tmp/calls")" = 2 ]
     # A desktop that appeared later cannot keep the prototype provider alive.
@@ -324,3 +355,127 @@ check_calls 0 0
 if SCENARIO=target sh "$hook" start-secrets 2>"$tmp/error"; then exit 1; fi
 sh "$hook" stop
 check_calls 1 1
+
+# Track the shared target across calls. Two failed service stops after a
+# successful login must release the target and preserve the private claim.
+touch "$tmp/track-target"
+SCENARIO=ok
+sh "$hook" start-secrets
+[ -f "$tmp/active-target" ]
+for attempt in 1 2; do
+    if SCENARIO=stop-refused sh "$hook" stop 2>"$tmp/error"; then exit 1; fi
+    [ -e "$owner" ] && [ -f "$tmp/started" ] && [ ! -e "$tmp/active-target" ] || exit "$attempt"
+done
+[ "$(sh "$tmp/compat")" = 'kwallet 1 Vela:KDE 6' ]
+[ ! -e "$owner" ] && [ ! -e "$owner.active" ] && [ ! -e "$tmp/started" ] || exit 1
+
+# A missed logout can leave both the private service and Vela target.
+# Another desktop (including a console desktop) or a live supervisor on
+# this display still forbids recovery, even when logind reports only ttys.
+sh "$hook" start-secrets
+: > "$tmp/calls"
+for conflict in concurrent holder queued; do
+    if SCENARIO="$conflict" sh "$tmp/compat" > "$tmp/output"; then exit 1; fi
+done
+(
+    flock -x 7
+    if SCENARIO="tty" sh "$tmp/compat" > "$tmp/output"; then exit 1; fi
+) 7>"$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY.lock"
+cp "$state" "$tmp/old-state"
+echo replacement:login > "$state"
+if sh "$tmp/compat" > "$tmp/output"; then exit 1; fi
+mv "$tmp/old-state" "$state"
+if grep -q ' stop ' "$tmp/calls"; then exit 1; fi
+[ -e "$owner" ] && [ -e "$tmp/active-target" ] && [ -e "$tmp/started" ] || exit 1
+if SCENARIO=target-stop-refused sh "$tmp/compat" > "$tmp/output"; then exit 1; fi
+[ -e "$owner" ]
+[ "$(sh "$tmp/oo7")" = 'oo7 auto Vela:GNOME unset' ]
+[ ! -e "$owner" ] && [ ! -e "$tmp/active-target" ] && [ ! -e "$tmp/started" ] || exit 1
+
+# A downgrade removes both the optional helper and unit. Do not lose the
+# record if the manager cannot yet rule out a surviving private process.
+mv "$tmp/credential-compat/start-secrets" "$tmp/optional"
+echo stale:trial:target > "$owner"
+: > "$tmp/calls"
+touch "$tmp/started"
+if SCENARIO=absent sh "$tmp/compat" > "$tmp/output"; then exit 1; fi
+[ -e "$owner" ]
+rm -f "$tmp/started"
+[ "$(SCENARIO=absent sh "$tmp/compat")" = 'kwallet 1 Vela:KDE 6' ]
+[ ! -e "$owner" ]
+echo stale:trial:target > "$owner.active"
+[ "$(SCENARIO=removed sh "$tmp/compat")" = 'kwallet 1 Vela:KDE 6' ]
+[ ! -e "$owner.active" ]
+echo stale:trial:target > "$owner"
+for conflict in missing-queued missing-failed; do
+    if SCENARIO="$conflict" sh "$tmp/compat" > "$tmp/output"; then exit 1; fi
+    [ -e "$owner" ]
+done
+[ "$(SCENARIO=missing-inactive sh "$tmp/compat")" = 'kwallet 1 Vela:KDE 6' ]
+echo stale:trial:target > "$owner"
+[ "$(SCENARIO=pam-wallet sh "$tmp/compat")" = 'kwallet 1 Vela:KDE 6' ]
+if grep -q ' stop ' "$tmp/calls"; then exit 1; fi
+mv "$tmp/optional" "$tmp/credential-compat/start-secrets"
+
+# A removed unit file can leave an active service until the manager stops
+# it. The recorded session alone cannot prove the identity of a survivor.
+sh "$hook" start-secrets
+mv "$tmp/credential-compat/start-secrets" "$tmp/optional"
+: > "$tmp/calls"
+if SCENARIO=missing-mismatch sh "$tmp/compat" > "$tmp/output"; then exit 1; fi
+if grep -q 'stop vela-secrets.service' "$tmp/calls"; then exit 1; fi
+[ -f "$owner" ] && [ -f "$tmp/started" ] || exit 1
+[ "$(SCENARIO=missing-live sh "$tmp/compat")" = 'kwallet 1 Vela:KDE 6' ]
+[ ! -e "$owner" ] && [ ! -e "$tmp/started" ] || exit 1
+mv "$tmp/optional" "$tmp/credential-compat/start-secrets"
+
+# Suspend the regular worker after its hook returns and before it requests
+# the shared target. Only that login may proceed until logout, even if it
+# came from a tty and has no bus owner yet.
+cat >> "$tmp/credential-compat/ensure-backend" <<'EOF'
+vela_credential_kwallet_provider()
+{
+    touch "$HOME/waiting"
+    while [ -e "$HOME/pause" ]; do /bin/sleep 0.01; done
+    echo mock
+}
+vela_credential_ensure()
+{
+    vela_credential_write_status ok ''
+}
+EOF
+SCENARIO="tty"
+: > "$tmp/calls"
+touch "$tmp/pause"
+ordinary()
+{
+    VELA_SECRET_BACKEND=kwallet VELA_LOGIN_ID=fromtty XDG_SESSION_ID=other WAYLAND_DISPLAY=wayland-A "$@"
+}
+ordinary sh -c '. "$0"; touch "$HOME/returned"; wait' "$hook" start &
+worker=$!
+trap 'rm -f "$tmp/pause"; wait "$worker" || :; rm -rf "$tmp"' EXIT
+for attempt in $(seq 1 300); do
+    if [ -e "$tmp/returned" ] && [ -e "$tmp/waiting" ]; then break; fi
+    /bin/sleep 0.01
+done
+[ -e "$tmp/returned" ] && [ -e "$tmp/waiting" ] || exit 1
+reject
+if grep -Eq 'start vela-secrets.service| stop |unset-environment' "$tmp/calls"; then exit 1; fi
+rm "$tmp/pause"
+wait "$worker"
+trap 'rm -rf "$tmp"' EXIT
+[ "$(grep -c 'start vela-session.target' "$tmp/calls")" = 1 ]
+[ -f "$tmp/active-target" ]
+ordinary sh "$hook" stop
+
+# Reverse the order. The ordinary startup fails before scheduling a worker
+# and its delayed stop cannot act on the private service or the target.
+: > "$tmp/calls"
+sh "$hook" start-secrets
+code=0
+ordinary sh "$hook" start 2>"$tmp/error" || code=$?
+[ "$code" -eq 80 ]
+ordinary sh "$hook" stop
+[ "$(grep -c 'start vela-session.target' "$tmp/calls")" = 1 ]
+[ -e "$owner" ] && [ -e "$tmp/started" ] && [ -e "$tmp/active-target" ] || exit 1
+sh "$hook" stop
