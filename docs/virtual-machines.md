@@ -43,14 +43,22 @@ writable XRGB8888 or ARGB8888 buffers. Clients need a shared-memory path.
 DMA-BUF import, direct client scanout and the explicit sync protocol are
 unavailable. See [renderer requirements](renderer.md#71-minimum-requirement).
 
-The compatibility test used QEMU 11.2.0 on a Ryzen 9 9950X, two vCPUs,
+The compatibility test used QEMU 11.2.0 on a Ryzen 9 9950X, two or four vCPUs,
 6 GiB of RAM, Linux 7.4.0, virtio-gpu without VirGL or Venus and Mesa
 26.3.3 Lavapipe (LLVM 23.1.7). It ran the release build on DRM/KMS at
 1920×1080 at 60 Hz with a private session bus, Vela's shell, Files with
-300 entries and Settings. Three cold starts at 100%, 125% and 150% scale
-passed Vulkan synchronization validation. In all 15 comparisons, guest
-captures matched a screen dump from QEMU pixel for pixel. A separate boot
-exercised an XWayland window, including maximize and restore.
+300 entries and Settings. Three cold starts on two vCPUs at 100%, 125%
+and 150% scale passed Vulkan synchronization validation. All 15 guest
+captures matched a screen dump from QEMU pixel for pixel. A separate
+boot exercised an XWayland window, including maximize and restore.
+With a virtio keyboard and tablet, Firefox on Wayland received input and
+scrolled a local page at all three scales.
+
+In a two-vCPU guest with 4 GiB of RAM, Files stayed open across changes
+of orientation, scale and resolution. A switch to 3840×2160 at 200%
+and back to 1920×1080 at 100% was part of this check. All 15 captures
+matched the QEMU display after accounting for rotation and reflection.
+The performance measurements below use the 6 GiB guest at 1920×1080.
 
 With the same kernel and two vCPUs, the shell, Files, Settings, scrolling
 and Start also worked with QEMU standard VGA and `bochs-display` at
@@ -64,17 +72,25 @@ In a presentation timing test a shared-memory client animated its entire
 requested live blur through the background effect protocol. At 60 Hz
 the same workload without that blur gives a reference for the effect's cost.
 
-| Panel | Presentation intervals | Frames/s | p95 | p99 |
-|---|---:|---:|---:|---:|
-| Translucent | 2 × 180 | 59.67–60.00 | 16.67 ms | 16.67 ms |
-| Translucent with live blur | 1,200 | 30.00 | 33.33 ms | 33.33 ms |
+| vCPUs | Panel | Presentation intervals | Frames/s | p95 | p99 |
+|---:|---|---:|---:|---:|---:|
+| 2 | Translucent | 2 × 180 | 60.00 | 16.67 ms | 16.67 ms |
+| 2 | Translucent with live blur | 1,200 | 30.00 | 33.33 ms | 33.33 ms |
+| 4 | Translucent | 2 × 180 | 60.00 | 16.67 ms | 16.67 ms |
+| 4 | Translucent with live blur | 1,200 | 59.85 | 16.67 ms | 16.67 ms |
 
-There were no discarded presentations. The compositor averaged 1.04 vCPUs
-over the longer run, including 45 warm-up frames. In a separate instrumented
-run, the 95th percentile from virtual input to the first changed frame in
-the affected area was 22.7 ms for dragging a window, 42.6 ms for scrolling
-in Files (24 actions each) and 72.3 ms for opening and closing Start
-(80 actions).
+There were no discarded presentations. Over the longer runs, including
+45 warm-up frames, the compositor averaged 1.00 of two vCPUs and 2.08 of
+four. A smaller area changes the cost. With the same animation in a
+1600×900 window and the same panel proportions, two vCPUs delivered
+59.02 frames/s over 1,200 intervals with live blur.
+
+In a separate instrumented run on two vCPUs at 100% scale, the 95th
+percentile from virtual input to the first changed frame in the affected
+area was 23.3 ms for dragging a window, 40.8 ms for scrolling in Files
+(24 actions each) and 82.8 ms for opening and closing Start (80 actions).
+Opening Start took longer than closing it. In a repeat at 125% scale,
+four of 40 openings took more than 100 ms, with a p95 of 103.3 ms.
 The probe sampled the rendered pixels and matched the changed buffer to
 its KMS presentation event. These measurements on virtio-gpu exclude the
 host viewer and physical display. Login management, audio and portals

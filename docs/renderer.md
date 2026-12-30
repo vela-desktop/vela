@@ -449,8 +449,15 @@ margin grows by itself.
   read with GPU timestamps (`vkCmdWriteTimestamp2`) brought onto
   `CLOCK_MONOTONIC` with `VK_KHR_calibrated_timestamps`. Without calibrated
   timestamps, the duration of the GPU work plus the commit is used. The cost
-  used is the maximum in a ring of 64 measurements over the last second,
-  retaining at least the last eight when available.
+  used on hardware is the maximum in a ring of 64 measurements over the
+  last second, retaining at least the last eight when available.
+  On Lavapipe the commit includes the synchronous Vulkan work and the
+  copy to the output buffer. Use the maximum of the last four deliveries.
+  On headless outputs at 75 and 180 Hz, one slow restore on the first
+  output could leave its next animation starting over 20 ms in the future.
+  The faster output repeatedly sampled the initial position. A shorter
+  history lets the prediction recover while still reacting immediately
+  to a new slow frame.
 - **The margin** starts at 1 ms. A frame that shows up late
   makes it grow immediately (+max(0.25 ms, period/10)); then it comes back down
   by 0.25 ms per second. The first second after startup or a mode change doesn't
@@ -737,10 +744,15 @@ unusable on this display. The default stays private to the client. An
 explicit value, including an empty one, takes precedence.
 
 On the CPU Vela draws the interior of a rounded opaque window without
-blending. Its edges still use the rounded coverage shader. A reverse pass
+blending. Insetting each side by one third of the radius puts even the
+diagonal inside the corner arc. One extra pixel protects the antialiased
+edge, which still uses the rounded coverage shader. A reverse pass
 culls draws hidden behind an opaque part of a later texture. Every blur
 breaks this coverage calculation because it needs the scene below.
 A fully transparent black upload can skip a blended draw and its masked blur.
+The final blur upsample can also omit the outer margin, retaining one texel
+for bilinear sampling. A margin that meets the output edge stays intact.
+This keeps the earlier filter passes and the sample coordinates unchanged.
 These checks use private texture data. When the linear target supports
 transfer writes, Vela can copy a matching opaque, untransformed 1:1 XRGB8888
 draw directly into it. The private upload sets the unused alpha byte to
