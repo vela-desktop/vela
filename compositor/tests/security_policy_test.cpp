@@ -26,13 +26,14 @@ TEST(SecurityPolicy, PrivilegedGlobals)
              "zwlr_output_manager_v1", "zwlr_data_control_manager_v1", "ext_data_control_manager_v1",
              "zwlr_virtual_pointer_manager_v1", "zwp_virtual_keyboard_manager_v1", "zwlr_layer_shell_v1",
              "ext_session_lock_manager_v1", "zwlr_foreign_toplevel_manager_v1", "ext_foreign_toplevel_list_v1",
-             "vela_toplevel_icon_v1", "vela_toplevel_identifier_v1", "vela_output_preview_manager_v1",
-             "vela_surface_discovery_v1", "wp_security_context_manager_v1" }) {
+             "vela_toplevel_icon_v1", "vela_toplevel_identifier_v1", "zxdg_importer_v1", "zxdg_importer_v2",
+             "vela_output_preview_manager_v1", "vela_surface_discovery_v1", "wp_security_context_manager_v1" }) {
         EXPECT_TRUE(vela_global_privileged(name)) << name;
     }
-    for (const char *name : { "wl_compositor", "wl_shm", "wl_seat", "wl_output", "xdg_wm_base", "zwp_linux_dmabuf_v1",
-             "wp_viewporter", "xdg_activation_v1", "zxdg_output_manager_v1", "xdg_toplevel_icon_manager_v1",
-             "zwlr_screencopy_manager_v1_extra", "zwlr_screencopy" }) {
+    for (const char *name :
+        { "wl_compositor", "wl_shm", "wl_seat", "wl_output", "xdg_wm_base", "zxdg_exporter_v1", "zxdg_exporter_v2",
+            "xdg_wm_dialog_v1", "zwp_linux_dmabuf_v1", "wp_viewporter", "xdg_activation_v1", "zxdg_output_manager_v1",
+            "xdg_toplevel_icon_manager_v1", "zwlr_screencopy_manager_v1_extra", "zwlr_screencopy" }) {
         EXPECT_FALSE(vela_global_privileged(name)) << name;
     }
     EXPECT_TRUE(vela_global_privileged(nullptr));
