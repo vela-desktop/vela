@@ -4591,6 +4591,10 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Passwortmanager (vorübergehend)</translation>
     </message>
     <message>
+        <source>No supported password manager is installed. Reinstall %1 to keep your saved choice, then sign out and back in.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>No supported password manager is installed. Install KWallet, GNOME Keyring or oo7, then sign out and back in.</source>
         <translation type="unfinished"></translation>
     </message>
