@@ -168,7 +168,9 @@ strip when the islands would overlap. The Orbit taskbar provides
 open. It uses Start's existing catalog, pins, search, power menu and launch
 actions. The shell asks for one snapshot per visible window, up to six on
 the current page. Two readbacks at a time leave capacity for other clients.
-Changing pages retires queued work. Title changes reuse the images, and an
+Changing pages retires queued work. Orbit can reuse a capture in progress.
+Its own captures notify only the current page, so opening Start leaves the
+other preview layouts alone. Title changes reuse the images, and an
 unavailable preview falls back to the window icon. Below 640 × 416 usable
 units the ordinary Start list remains available.
 

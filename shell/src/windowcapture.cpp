@@ -39,6 +39,7 @@ struct WindowCapture::Job {
     vela_capture_job* capture = nullptr;
     bool full = false; // the whole image, not the thumbnail
     bool closed = false;
+    bool pageOnly = false;
 };
 
 namespace {
@@ -280,6 +281,11 @@ QString WindowCapture::appId(const QString& identifier) const
 /** Start asynchronous image captures for matching Alt-Tab window identifiers. */
 void WindowCapture::capture(const QStringList& identifiers)
 {
+    captureThumbnails(identifiers, false);
+}
+
+void WindowCapture::captureThumbnails(const QStringList& identifiers, bool pageOnly)
+{
     if (!m_shm || !m_sources || !m_copier) {
         qWarning("vela-shell: the compositor doesn't offer window capture");
         return;
@@ -291,6 +297,7 @@ void WindowCapture::capture(const QStringList& identifiers)
         auto* job = new Job;
         job->owner = this;
         job->identifier = window->identifier;
+        job->pageOnly = pageOnly;
         auto* source = ext_foreign_toplevel_image_capture_source_manager_v1_create_source(m_sources, window->handle);
         job->capture = vela_capture_begin(m_shm, m_copier, source, &CaptureCallbacks::captured, job);
         if (!job->capture) {
@@ -324,7 +331,7 @@ void WindowCapture::pumpPage()
     // The compositor has four shared readback slots. Leave room for other
     // consumers and advance on completion, including a failed capture.
     while (m_jobs.size() < 2 && !m_pendingPage.isEmpty()) {
-        capture({ m_pendingPage.takeFirst() });
+        captureThumbnails({ m_pendingPage.takeFirst() }, true);
     }
 }
 
@@ -441,11 +448,18 @@ void WindowCapture::finishJob(Job* job, bool ok)
     vela_capture_end(job->capture);
     const QString identifier = job->identifier;
     const bool wasFull = job->full;
+    const bool pageOnly = job->pageOnly;
     m_jobs.removeOne(job);
     delete job;
     if (!m_pendingPage.isEmpty()) {
         QMetaObject::invokeMethod(this, &WindowCapture::pumpPage, Qt::QueuedConnection);
     }
-    if (wasFull) emit screenCaptured(identifier, ok);
-    else if (ok) emit thumbnailReady(identifier);
+    if (wasFull) {
+        emit screenCaptured(identifier, ok);
+    } else if (ok) {
+        // Orbit can share an existing request. Its own snapshots must not
+        // invalidate the layouts of Task View and the other hidden panels.
+        if (m_page.contains(identifier)) emit pageThumbnailReady(identifier);
+        if (!pageOnly) emit thumbnailReady(identifier);
+    }
 }

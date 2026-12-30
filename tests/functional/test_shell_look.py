@@ -603,6 +603,29 @@ class OrbitShell(test_shell.RealShell):
                                what="original window chosen")
         self.assert_clean()
 
+    def test_task_view_after_an_orbit_preview(self):
+        # A cached thumbnail from Orbit must not resize a Task View card
+        # while Qt is still building it. Each surface gets its own capture.
+        self.vela.open_window(880, 620, app_id="orbit-document", title="Orbit document")
+
+        def shows_pattern(_):
+            # vela-pattern's red and green bands distinguish the rendered
+            # image from the fallback icon and the dimmed desktop behind it.
+            image = self.vela.pixels()
+            pixels = [image.at(x, y) for y in range(0, image.height, 12) for x in range(0, image.width, 12)]
+            red = sum(r > 170 and g < 58 and b < 85 for r, g, b in pixels)
+            green = sum(g > 170 and r < 58 and b < 85 for r, g, b in pixels)
+            return min(red, green) >= 10
+
+        with self.input_session() as send:
+            for key, panel in (("super", "vela-start-menu"), ("super+Tab", "vela-task-view")):
+                self.open_panel(send, key, panel)
+                self.vela.wait_for(shows_pattern, read_state=False, what=f"{panel} preview")
+                self.close_panel(send, panel)
+        warnings = [line for line in self.vela.log_text().splitlines() if "/TaskView.qml:" in line]
+        self.assertEqual(warnings, [])
+        self.assert_clean()
+
     def test_overview_on_a_second_fractional_output(self):
         for transform, scale in (("normal", 1.25), ("90", 1.5)):
             output = self.secondary_output(transform, scale, "right")

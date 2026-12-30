@@ -131,7 +131,7 @@ Item {
     }
     Connections {
         target: orbit.capture
-        function onThumbnailReady(id) {
+        function onPageThumbnailReady(id) {
             if (!orbit.shown.some(w => w.id === id)) return
             const ready = Object.assign({}, orbit.thumbnails)
             ready[id] = (ready[id] || 0) + 1

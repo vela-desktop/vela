@@ -59,6 +59,7 @@ signals:
     void windowAppIdChanged(const QString& identifier);
     void windowClosed(const QString& identifier);
     void thumbnailReady(const QString& identifier);
+    void pageThumbnailReady(const QString& identifier);
     void screenCaptured(const QString& screen, bool ok);
 
 private:
@@ -67,6 +68,7 @@ private:
     friend struct CaptureCallbacks;
 
     void finishJob(Job* job, bool ok);
+    void captureThumbnails(const QStringList& identifiers, bool pageOnly);
     void pumpPage();
 
     wl_registry* m_registry = nullptr;
