@@ -8,13 +8,15 @@ is read from the screen, a dot per character."""
 
 import contextlib
 import os
+import re
 import shlex
 import signal
 import tempfile
 import time
 import unittest
 
-from harness import BUILD, Session
+from harness import BUILD, Image, Session
+from test_system_appearance import RED, close, write_cursor_theme
 
 VELA_LOCK = os.path.join(BUILD, "lock", "vela-lock")
 
@@ -29,6 +31,41 @@ ACCENT = (91, 140, 255)
 DELAY_MS, INTERVAL_MS = 600, 40
 PASSWORD = "abcdefghijklmnopqrst"
 HOLD_MS = DELAY_MS + 8 * INTERVAL_MS
+
+
+@unittest.skipUnless(os.path.exists(VELA_LOCK), "vela-lock is not built")
+class LockPointer(unittest.TestCase):
+    def test_default_cursor_on_each_output(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        write_cursor_theme(directory, "vela-red", [RED])
+        launcher = f"env WAYLAND_DEBUG=client {shlex.quote(VELA_LOCK)}"
+        with Session(env={"VELA_LOCK": launcher, "XCURSOR_PATH": directory,
+                          "XCURSOR_THEME": "vela-red", "XCURSOR_SIZE": "24"}) as vela:
+            def check_pointer(output, offset):
+                # The compositor can leave its own arrow in place. Check that
+                # the locker requests one with this enter's serial as well.
+                def requested(_):
+                    trace = vela.log_text()[offset:]
+                    enter = re.search(r"wl_pointer[#@]\d+\.enter\((\d+),", trace)
+                    return enter and f".set_shape({enter[1]}, 1)" in trace
+
+                vela.wait_for(requested, read_state=False, what="the locker's default cursor request")
+                path = os.path.join(directory, "cursor.png")
+
+                def visible(_):
+                    vela.screenshot(path, output=output, region=(304, 304, 1, 1), cursor=True)
+                    return close(Image.read(path).at(0, 0), RED)
+
+                vela.wait_for(visible, read_state=False, what="the themed cursor on the lock screen")
+
+            vela.input("move", 300, 300)
+            vela.command("lock")
+            check_pointer(0, 0)  # Stationary when the first lock surface maps.
+            vela.command("test-output add 1920x1080")
+            vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
+            offset = len(vela.log_text())
+            vela.input("move", 1920 + 300, 300)
+            check_pointer(1, offset)
 
 
 @unittest.skipUnless(os.path.exists(VELA_LOCK), "vela-lock is not built")
@@ -195,6 +232,24 @@ class PasswordEditing(unittest.TestCase):
         self.wait_password_asked()
         self.type("ab")
 
+    def assert_caret(self, count, output=0):
+        image = self.vela.pixels(output)
+        # The caret spans the gap just before the next dot position.
+        x = DOT_X + count * DOT_STEP - 6
+        for y in (DOT_Y - 7, DOT_Y + 7):
+            self.assertEqual(image.at(x, y), WHITE, f"caret after {count} dots on output {output}")
+
+    def test_caret_follows_edits(self):
+        self.assert_caret(0)
+        self.type("abc")
+        self.assert_caret(3)
+        self.send("key", "BackSpace")
+        self.wait_dots(2)
+        self.assert_caret(2)
+        self.send("key", "ctrl+a", "key", "BackSpace")
+        self.wait_dots(0)
+        self.assert_caret(0)
+
     def test_click_moves_the_only_password_field(self):
         self.add_output()
         self.type("abc")
@@ -206,6 +261,7 @@ class PasswordEditing(unittest.TestCase):
                            read_state=False, what="password moved to the other output")
         self.assertTrue(self.clock_visible(0))
         self.assertEqual(self.vela.pixels(1).at(DOT_X + 2 * DOT_STEP, DOT_Y), WHITE)
+        self.assert_caret(3, output=1)
 
     def test_click_keyboard_and_escape(self):
         # The keyboard button, followed by two letters in the home row.
@@ -322,8 +378,8 @@ class PasswordEditing(unittest.TestCase):
                 self.wait_dots(0)
 
     def selection_color(self):
-        """The field between the first two dots."""
-        return self.vela.pixels().at(DOT_X + DOT_STEP // 2, DOT_Y)
+        """Above the first dot, clear of the caret after a single character."""
+        return self.vela.pixels().at(DOT_X, DOT_Y - 7)
 
 
 if __name__ == "__main__":
