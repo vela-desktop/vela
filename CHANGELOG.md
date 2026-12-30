@@ -14,6 +14,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
   window that requested it, even on a second monitor. If that window is
   on another desktop, Vela signals the dialog there without switching
   desktops.
+- If a monitor fails to wake or display its first frame after inactivity,
+  Vela retries automatically. A change of power source during wake now
+  keeps the correct screen timeout. A GPU failure during compositor
+  startup returns control to the supervisor.
 
 - If the taskbar and desktop repeatedly crash, Vela keeps the session open
   and retries with longer pauses. A recovery panel lets you retry sooner,
