@@ -39,6 +39,8 @@ target_link_libraries(vela-polkit-prompt PRIVATE vela-alloc
     PkgConfig::PROMPT_WAYLAND)
 
 install(TARGETS vela-polkit-prompt RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
+configure_file(vela-polkit-prompt.desktop.in vela-polkit-prompt.desktop @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/vela-polkit-prompt.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
 vela_add_translations(vela-polkit-prompt ../i18n
     SOURCE_TARGETS vela-polkit-prompt)

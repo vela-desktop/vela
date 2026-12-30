@@ -15,7 +15,10 @@ for program in vela-compositor vela-shell vela-files vela-settings vela-lock vel
 done
 for path in \
     /usr/share/wayland-sessions/vela.desktop \
+    /usr/share/applications/vela-files.desktop \
+    /usr/share/applications/vela-polkit-prompt.desktop \
     /usr/share/applications/vela-report.desktop \
+    /usr/share/applications/vela-settings.desktop \
     /usr/lib/vela/report/vela_report/cli.py \
     /usr/share/xdg-desktop-portal/vela-portals.conf \
     /usr/share/xdg-desktop-portal/portals/vela.portal \
@@ -30,6 +33,14 @@ for path in \
 done
 grep -Fq 'Exec=/usr/bin/vela-session' /usr/share/wayland-sessions/vela.desktop \
     || fail "Session entry does not launch /usr/bin/vela-session"
+prompt=/usr/share/applications/vela-polkit-prompt.desktop
+grep -Fxq 'Type=Application' "$prompt" || fail "Invalid polkit prompt desktop entry"
+grep -Fxq 'NoDisplay=true' "$prompt" || fail "The polkit prompt must stay out of app menus"
+grep -Fxq 'Exec="/usr/lib/vela/vela-polkit-prompt" --help' "$prompt" \
+    || fail "Launching the desktop entry must only print the polkit prompt's help"
+if grep -Eq '^(Hidden=true$|TryExec=)' "$prompt"; then
+    fail "Hidden or TryExec can prevent the host portal from finding the polkit prompt"
+fi
 vela-report --help >/dev/null || fail "The reporting CLI cannot load its Python modules"
 for helper in vela-bluetooth vela-brightness vela-login-watch vela-polkit-agent vela-polkit-prompt vela-report-gui \
     vela-update-daemon vela-update-state xdg-desktop-portal-vela; do

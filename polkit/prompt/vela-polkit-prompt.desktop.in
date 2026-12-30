@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The host portal looks up Qt's app ID here. Only the agent starts the prompt.
+[Desktop Entry]
+Type=Application
+Name=User Account Control
+Name[it]=Controllo dell'account utente
+NoDisplay=true
+Exec="@CMAKE_INSTALL_FULL_LIBEXECDIR@/vela-polkit-prompt" --help
