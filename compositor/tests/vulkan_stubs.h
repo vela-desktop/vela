@@ -42,9 +42,11 @@ VKAPI_ATTR VkResult VKAPI_CALL vkResetCommandPool(VkDevice device, VkCommandPool
     return VK_SUCCESS;
 }
 
+#ifndef VELA_TEST_CUSTOM_BARRIERS
 VKAPI_ATTR void VKAPI_CALL vkCmdPipelineBarrier2(VkCommandBuffer cmd, const VkDependencyInfo *dependency)
 {
 }
+#endif
 VKAPI_ATTR void VKAPI_CALL vkCmdBeginRendering(VkCommandBuffer cmd, const VkRenderingInfo *info)
 {
 }

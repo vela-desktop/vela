@@ -35,6 +35,7 @@ static struct wl_event_source *add_timer(struct wl_event_loop *loop, wl_event_lo
 #include "../src/render/pass.c"
 #undef wl_event_loop_add_timer
 #include "alloc_count.h"
+#define VELA_TEST_CUSTOM_BARRIERS
 #include "vulkan_stubs.h"
 
 #define BUDGET (VELA_UPLOAD_MAX_CHUNKS * VELA_UPLOAD_PIECE_BYTES)
@@ -61,6 +62,7 @@ struct fake_image {
     struct fake_memory *memory;
     bool destroyed;
     bool target; // a render target: never checked
+    bool clone_pending; // a full image copy must finish before the first damaged row
 };
 
 struct fake_view {
@@ -498,9 +500,22 @@ VKAPI_ATTR VkResult VKAPI_CALL vkDeviceWaitIdle(VkDevice device)
     return VK_SUCCESS;
 }
 
+VKAPI_ATTR void VKAPI_CALL vkCmdPipelineBarrier2(VkCommandBuffer cmd, const VkDependencyInfo *dependency)
+{
+    for (uint32_t i = 0; i < dependency->imageMemoryBarrierCount; ++i) {
+        const VkImageMemoryBarrier2 *b = &dependency->pImageMemoryBarriers[i];
+        if (b->oldLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+            || b->newLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) continue;
+        assert(b->srcStageMask & b->dstStageMask & VK_PIPELINE_STAGE_2_COPY_BIT);
+        assert(b->srcAccessMask & b->dstAccessMask & VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        ((struct fake_image *)b->image)->clone_pending = false;
+    }
+}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdCopyBufferToImage(VkCommandBuffer cmd, VkBuffer buffer, VkImage image,
     VkImageLayout layout, uint32_t count, const VkBufferImageCopy *regions)
 {
+    assert(!((struct fake_image *)image)->clone_pending);
     for (uint32_t i = 0; i < count; ++i) {
         const VkBufferImageCopy *r = &regions[i];
         assert(r->bufferRowLength == 0 && r->bufferImageHeight == 0); // tightly packed rows
@@ -518,6 +533,7 @@ VKAPI_ATTR void VKAPI_CALL vkCmdCopyImage(VkCommandBuffer cmd, VkImage src, VkIm
     VkImageLayout dst_layout, uint32_t count, const VkImageCopy *regions)
 {
     assert(count == 1);
+    ((struct fake_image *)dst)->clone_pending = true;
     record_op(cmd, (struct op) { OP_COPY_IMAGE, NULL, 0, (struct fake_image *)src, (struct fake_image *)dst, 0, 0,
         regions[0].extent.width, regions[0].extent.height, NULL });
 }
