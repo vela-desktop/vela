@@ -325,6 +325,86 @@ class Lock(unittest.TestCase):
             vela.wait_for(lambda s: not s["locked"], timeout=8, what="unlocked")
             self.assertTrue(vela.state().has(window))
 
+    def test_idle_wake_presents_on_both_outputs(self):
+        with Session(scale=1.25, env={"VELA_SCREEN_OFF": "0.04", "VELA_LOCK_ON_IDLE": "no"}) as vela:
+            vela.command("test-output add 1280x720")
+            vela.wait_for(lambda s: len(s["outputs"]) == 2, what="both outputs")
+            window = vela.open_window()
+            vela.wait_for(lambda s: all(not o["powered"] for o in s["outputs"]), timeout=6, what="idle blank")
+            vela.input("move", 300, 200)
+            for name in ("HEADLESS-1", "HEADLESS-2"):
+                vela.wait_for_log(f"{name}: first presentation after wake")
+                log = vela.log_text()
+                steps = ("wake attempt 1", "wake modeset committed", "wake frame acquired buffer",
+                         "wake frame Vulkan pass submitted", "wake frame committed", "first presentation after wake")
+                offsets = [log.index(f"{name}: {step}") for step in steps]
+                self.assertEqual(offsets, sorted(offsets))
+            self.assertTrue(vela.state().has(window))
+
+
+class WakeFrame(unittest.TestCase):
+    FAILURE = "HEADLESS-1: injected composed commit failure"
+
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.fault = os.path.join(directory, "fail-commit")
+        self.vela = self.enterContext(Session(env={
+            "VELA_SCREEN_OFF": "1",
+            "VELA_LOCK_ON_IDLE": "no",
+            "VELA_TEST_FAULTS": "1",
+            "VELA_TEST_FAIL_COMPOSE_COMMIT_FILE": self.fault,
+            "VELA_DEBUG_ANIMATION": "1",
+        }))
+        self.vela.open_focused()
+
+    def wake(self, key):
+        self.vela.command("test-power off")
+        self.vela.wait_for(lambda s: not s.output["powered"], what="screen off")
+        with open(self.fault, "w") as marker:
+            marker.write("fail")
+        self.vela.keys(key)
+        self.vela.wait_for_log("HEADLESS-1: wake frame not committed")
+
+    def wake_log(self):
+        # The fault can also affect the composition inside the modeset.
+        return self.vela.log_text().partition("HEADLESS-1: wake modeset committed")[2]
+
+    def recover(self, after_cooldown=False):
+        os.unlink(self.fault)
+        if after_cooldown:
+            time.sleep(1.7)  # 1600 ms after the final failed retry
+            self.assertNotIn("wake frame committed", self.wake_log())
+            self.vela.keys("Right")
+        self.vela.wait_for_log("HEADLESS-1: wake frame committed", timeout=4)
+        self.vela.wait_for_log("HEADLESS-1: first presentation after wake", timeout=4)
+        log = self.wake_log()
+        failures = log.count(self.FAILURE)
+        noun = "failure" if failures == 1 else "failures"
+        self.assertIn(f"HEADLESS-1: wake frame recovered after {failures} {noun}", log)
+        self.assertNotIn("wake modeset committed", log)
+        return log
+
+    def test_wake_retries_without_new_input(self):
+        self.wake("a")
+        # Keep the fault for a full second after the first failed frame,
+        # past the old five 100 ms retries. No client updates or input.
+        time.sleep(1)
+        self.recover()
+
+    def test_input_restarts_exhausted_wake_frame(self):
+        self.wake("a")
+        self.vela.wait_for(lambda _: self.wake_log().count(self.FAILURE) >= 6,
+                           read_state=False, timeout=8, what="initial failure and five retries")
+        self.recover(after_cooldown=True)
+
+    def test_wake_diagnostics_during_animation(self):
+        self.wake("super+Up")
+        self.vela.wait_for(lambda _: self.wake_log().partition("animation: morph #")[2].count(self.FAILURE) >= 3,
+                           read_state=False, what="repeated failed commits while maximizing")
+        log = self.recover()
+        for step in ("wake frame acquired buffer", "wake frame Vulkan pass submitted", "wake frame not committed"):
+            self.assertEqual(log.count(f"HEADLESS-1: {step}"), 1, log)
+
 
 class DamageFailure(unittest.TestCase):
     """A region operation that runs out of memory must never leave stale

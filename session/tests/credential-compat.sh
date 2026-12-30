@@ -21,21 +21,34 @@ start_hook_worker()
     worker_pid=$!
 }
 
-wait_hook_worker()
+wait_for_marker()
 {
-    waited_pid=$1
-    waited_done=$2
     waited=0
-    while [ ! -e "$waited_done" ] && [ "$waited" -lt 500 ]; do
+    while [ ! -e "$1" ] && [ "$waited" -lt 500 ]; do
         /bin/sleep 0.01
         waited=$((waited + 1))
     done
-    [ -e "$waited_done" ] || { echo "old hook worker did not finish" >&2; return 1; }
-    wait "$waited_pid"
+    [ -e "$1" ] || { echo "timed out waiting for ${1##*/}" >&2; return 1; }
+}
+
+wait_hook_worker()
+{
+    wait_for_marker "$2"
+    wait "$1"
+}
+
+cleanup()
+{
+    # A failed assertion can leave a mock blocked. Release it and let the
+    # hooks finish using the mock commands and runtime directory first.
+    rm -f "$tmp"/hold-* "$tmp"/new-*-provider
+    wait
+    rm -rf "$tmp"
 }
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 mkdir -p "$tmp/vela" "$tmp/runtime"
 export HOME="$tmp" XDG_CONFIG_HOME="$tmp" XDG_RUNTIME_DIR="$tmp/runtime"
 
@@ -1044,7 +1057,8 @@ EOF
 # Pause after token validation, inside the status commit or target action.
 cat > "$mockbin/mktemp" <<'EOF'
 #!/bin/sh
-if [ "${MOCK_ACTION_KIND:-}" = status ] && [ -f "$MOCK_ACTION_WAIT" ]; then
+if [ "${MOCK_ACTION_KIND:-}" = status ] && [ "$1" = "$XDG_RUNTIME_DIR/.vela-credential-compat.XXXXXX" ] &&
+    [ -f "$MOCK_ACTION_WAIT" ]; then
     : > "$MOCK_ACTION_SIGNAL"
     while [ -f "$MOCK_ACTION_WAIT" ]; do /bin/sleep 0.01; done
 fi
@@ -1152,21 +1166,17 @@ export MOCK_SLEEP_WAIT_MARKER="$tmp/hold-prompt" MOCK_SLEEP_SIGNAL="$tmp/prompt-
 old_done="$tmp/old-prompt-done"
 start_hook_worker "$old_done"
 old_worker=$worker_pid
-i=0
-while [ ! -e "$MOCK_SLEEP_SIGNAL" ] && [ "$i" -lt 100 ]; do
-    /bin/sleep 0.01
-    i=$((i + 1))
-done
-[ -e "$MOCK_SLEEP_SIGNAL" ]
+wait_for_marker "$MOCK_SLEEP_SIGNAL"
 pending_token=$(cat "$XDG_RUNTIME_DIR/vela-session-wayland-73")
 sh "$hook" stop
 VELA_SECRET_CONFIGURED=1
 export VELA_SECRET_CONFIGURED
-sh "$hook" start
+MOCK_SLEEP_WAIT_MARKER='' hook_start
 # Reusing the same WAYLAND_DISPLAY must not reuse the session's token.
 new_token=$(cat "$XDG_RUNTIME_DIR/vela-session-wayland-73")
 [ "$new_token" != "$initial_token" ]
 [ "$new_token" != "$pending_token" ]
+[ "$(cat "$XDG_RUNTIME_DIR/vela-credential-compat.status")" = ok ]
 rm -f "$MOCK_SLEEP_WAIT_MARKER"
 # The old helper must observe the changed session token and exit quietly.
 wait_hook_worker "$old_worker" "$old_done"
@@ -1182,23 +1192,20 @@ unset MOCK_SLEEP_WAIT_MARKER MOCK_SLEEP_SIGNAL
 # the stale prompt.
 VELA_SECRET_CONFIGURED=0
 export VELA_SECRET_CONFIGURED
-export MOCK_CAT_WAIT_MARKER="$tmp/hold-token-read" MOCK_CAT_SIGNAL="$tmp/token-read-ready"
-export MOCK_SLEEP_WAIT_MARKER="$tmp/hold-first-sleep" MOCK_SLEEP_SIGNAL="$tmp/first-sleep-ready"
+export MOCK_CAT_WAIT_MARKER="$tmp/hold-token-read" MOCK_CAT_SIGNAL="$tmp/old-token-worker-ready"
+export MOCK_SLEEP_WAIT_MARKER="$tmp/hold-first-sleep" MOCK_SLEEP_SIGNAL="$MOCK_CAT_SIGNAL"
 : > "$MOCK_CAT_WAIT_MARKER"
 : > "$MOCK_SLEEP_WAIT_MARKER"
 old_done="$tmp/old-token-worker-done"
 start_hook_worker "$old_done"
 old_worker=$worker_pid
-i=0
-while [ ! -e "$MOCK_CAT_SIGNAL" ] && [ ! -e "$MOCK_SLEEP_SIGNAL" ] && [ "$i" -lt 100 ]; do
-    /bin/sleep 0.01
-    i=$((i + 1))
-done
-[ -e "$MOCK_CAT_SIGNAL" ] || [ -e "$MOCK_SLEEP_SIGNAL" ]
+wait_for_marker "$MOCK_CAT_SIGNAL"
 sh "$hook" stop
 VELA_SECRET_CONFIGURED=1
 export VELA_SECRET_CONFIGURED
-sh "$hook" start
+# Only the old login should block on the token read or prompt delay.
+MOCK_CAT_WAIT_MARKER='' MOCK_SLEEP_WAIT_MARKER='' hook_start
+[ "$(cat "$XDG_RUNTIME_DIR/vela-credential-compat.status")" = ok ]
 rm -f "$MOCK_CAT_WAIT_MARKER" "$MOCK_SLEEP_WAIT_MARKER"
 wait_hook_worker "$old_worker" "$old_done"
 [ "$(wc -l < "$MOCK_SETTINGS_CALLS")" -eq 3 ]
@@ -1213,39 +1220,15 @@ export MOCK_PROVIDER_WAIT_MARKER="$tmp/hold-provider" MOCK_PROVIDER_SIGNAL="$tmp
 : > "$MOCK_PROVIDER_WAIT_MARKER"
 parent_done="$tmp/start-hook-returned"
 targets_before=$(grep -c 'start vela-session.target' "$MOCK_SYSTEMCTL_CALLS" || :)
-( sh "$hook" start; : > "$parent_done" ) &
+# Acknowledge the hook's return before waiting for its provider worker.
+sh -c '. "$0"; : > "$2"; wait' "$hook" start "$parent_done" &
 parent_pid=$!
-i=0
-while [ ! -e "$parent_done" ] && [ "$i" -lt 200 ]; do
-    /bin/sleep 0.01
-    i=$((i + 1))
-done
-returned_while_provider_blocked=0
-[ ! -e "$parent_done" ] || returned_while_provider_blocked=1
-i=0
-while [ ! -e "$MOCK_PROVIDER_SIGNAL" ] && [ "$i" -lt 200 ]; do
-    /bin/sleep 0.01
-    i=$((i + 1))
-done
-provider_reached_barrier=0
-[ ! -e "$MOCK_PROVIDER_SIGNAL" ] || provider_reached_barrier=1
+wait_for_marker "$parent_done"
+wait_for_marker "$MOCK_PROVIDER_SIGNAL"
 [ "$(grep -c 'start vela-session.target' "$MOCK_SYSTEMCTL_CALLS" || :)" -eq "$targets_before" ]
 rm -f "$MOCK_PROVIDER_WAIT_MARKER"
 wait "$parent_pid"
-[ "$returned_while_provider_blocked" -eq 1 ] && [ "$provider_reached_barrier" -eq 1 ] || {
-    echo "start hook waited for provider verification" >&2; exit 1;
-}
-i=0
-while [ ! -e "$XDG_RUNTIME_DIR/vela-credential-compat.status" ] && [ "$i" -lt 200 ]; do
-    /bin/sleep 0.01
-    i=$((i + 1))
-done
 [ "$(cat "$XDG_RUNTIME_DIR/vela-credential-compat.status")" = ok ]
-i=0
-while [ "$(grep -c 'start vela-session.target' "$MOCK_SYSTEMCTL_CALLS" || :)" -le "$targets_before" ] && [ "$i" -lt 200 ]; do
-    /bin/sleep 0.01
-    i=$((i + 1))
-done
 [ "$(grep -c 'start vela-session.target' "$MOCK_SYSTEMCTL_CALLS" || :)" -eq "$((targets_before + 1))" ]
 sh "$hook" stop
 unset MOCK_PROVIDER_WAIT_MARKER MOCK_PROVIDER_SIGNAL
@@ -1264,12 +1247,7 @@ for action_kind in target status notification; do
     fi
     start_hook_worker "$old_done"
     old_worker=$worker_pid
-    i=0
-    while [ ! -e "$MOCK_ACTION_SIGNAL" ] && [ "$i" -lt 200 ]; do
-        /bin/sleep 0.01
-        i=$((i + 1))
-    done
-    [ -e "$MOCK_ACTION_SIGNAL" ]
+    wait_for_marker "$MOCK_ACTION_SIGNAL"
     # The side effect owns the same real lock as login/logout.
     if /usr/bin/flock -n "$XDG_RUNTIME_DIR/vela-credential-compat.lock" true; then
         echo "$action_kind action was not serialized" >&2; exit 1
@@ -1278,16 +1256,13 @@ for action_kind in target status notification; do
     stop_done="$tmp/$action_kind-stop-done"
     ( MOCK_LOCK_BLOCKED="$stop_blocked" sh "$hook" stop; : > "$stop_done" ) &
     stop_pid=$!
-    i=0
-    while [ ! -e "$stop_blocked" ] && [ "$i" -lt 200 ]; do
-        /bin/sleep 0.01
-        i=$((i + 1))
-    done
-    [ -e "$stop_blocked" ] && [ ! -e "$stop_done" ]
+    wait_for_marker "$stop_blocked"
+    [ ! -e "$stop_done" ]
     rm -f "$MOCK_ACTION_WAIT"
     wait "$stop_pid"
     wait_hook_worker "$old_worker" "$old_done"
-    [ -e "$stop_done" ] && [ ! -e "$XDG_RUNTIME_DIR/vela-credential-compat.status" ]
+    [ -e "$stop_done" ]
+    [ ! -e "$XDG_RUNTIME_DIR/vela-credential-compat.status" ]
     unset MOCK_ACTION_KIND MOCK_ACTION_WAIT MOCK_ACTION_SIGNAL
     VELA_SECRET_BACKEND=kwallet
     export VELA_SECRET_BACKEND
@@ -1302,12 +1277,7 @@ for action_kind in target status notification; do
     new_done="$tmp/new-$action_kind-done"
     start_hook_worker "$new_done"
     new_worker=$worker_pid
-    i=0
-    while [ ! -e "$MOCK_PROVIDER_SIGNAL" ] && [ "$i" -lt 200 ]; do
-        /bin/sleep 0.01
-        i=$((i + 1))
-    done
-    [ -e "$MOCK_PROVIDER_SIGNAL" ]
+    wait_for_marker "$MOCK_PROVIDER_SIGNAL"
     [ ! -e "$XDG_RUNTIME_DIR/vela-credential-compat.status" ]
     [ "$(wc -l < "$MOCK_NOTIFICATION_CALLS")" -eq "$notifications_before" ]
     [ "$(grep -c 'start vela-session.target' "$MOCK_SYSTEMCTL_CALLS" || :)" -eq "$targets_before" ]

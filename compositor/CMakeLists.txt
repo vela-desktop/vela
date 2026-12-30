@@ -448,6 +448,20 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-device-loss-policy-test PRIVATE -Wall -Wextra -Werror)
     add_test(NAME compositor.device-loss-policy COMMAND vela-device-loss-policy-test)
 
+    # Inject a synchronous renderer failure while the production compositor
+    # starts its backend. No GPU, socket or session programs are needed.
+    add_executable(vela-startup-failure-test tests/startup_failure_test.c)
+    target_compile_definitions(vela-startup-failure-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-startup-failure-test PRIVATE -Wall -Wextra -Werror)
+    set_target_properties(vela-startup-failure-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    target_link_libraries(vela-startup-failure-test PRIVATE vela-compositor-objects)
+    target_link_options(vela-startup-failure-test PRIVATE -Wl,--wrap=main -Wl,--wrap=vela_server_create
+        -Wl,--wrap=wl_display_add_socket_auto -Wl,--wrap=wlr_backend_start -Wl,--wrap=vela_input_set_cursor_name
+        -Wl,--wrap=vela_commands_listen -Wl,--wrap=vela_polkit_agent_start -Wl,--wrap=vela_bluetooth_start
+        -Wl,--wrap=vela_updates_start -Wl,--wrap=vela_brightness_start -Wl,--wrap=vela_server_destroy)
+    add_test(NAME compositor.startup-failure COMMAND vela-startup-failure-test)
+    set_tests_properties(compositor.startup-failure PROPERTIES TIMEOUT 10)
+
     # Run the production vkCreateDevice/vela_vulkan_create error path against
     # deterministic entry-point stubs, without opening a GPU or Wayland session.
     add_executable(vela-vulkan-device-init-test tests/vulkan_device_init_test.c src/render/formats.c)
@@ -880,6 +894,17 @@ if(VELA_BUILD_TOOLS)
     target_link_options(vela-output-recovery-test PRIVATE -Wl,--wrap=vela_output_enable_fallback
         -Wl,--wrap=wl_event_source_timer_update)
     add_test(NAME compositor.output-recovery COMMAND vela-output-recovery-test)
+
+    add_executable(vela-output-wake-test tests/output_wake_test.c)
+    target_include_directories(vela-output-wake-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-output-wake-test PRIVATE WLR_USE_UNSTABLE)
+    target_link_libraries(vela-output-wake-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
+    target_link_options(vela-output-wake-test PRIVATE -Wl,--wrap=wlr_output_commit_state
+        -Wl,--wrap=wlr_output_configure_primary_swapchain -Wl,--wrap=wlr_swapchain_acquire
+        -Wl,--wrap=vela_server_animate
+        -Wl,--wrap=wl_event_source_timer_update -Wl,--wrap=vela_now_ns)
+    add_test(NAME compositor.output-wake COMMAND vela-output-wake-test)
 
     if(VELA_COMPOSITOR_SYSTEMD_FOUND)
         add_executable(vela-buswatch-test tests/buswatch_test.c src/buswatch.c)
