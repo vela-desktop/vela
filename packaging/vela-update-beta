@@ -23,22 +23,29 @@ KEEP=3
 check=0
 json=0
 force=0
+unsupported_target=""
 requested_tag=""
 for arg in "$@"; do
     case "$arg" in
         --channel=beta|--channel|beta) ;;
         --help|-h)
             echo "Usage: vela-update --channel beta [--check [--json]] [--force] [--tag=v0.x.y]"
+            echo "  --allow-unsupported=arch|fedora|ubuntu  try this package family at your own risk for one install"
             exit 0 ;;
         --check) check=1 ;;
         --json) json=1 ;;
         --force) force=1 ;;
+        --allow-unsupported=arch|--allow-unsupported=fedora|--allow-unsupported=ubuntu)
+            unsupported_target="${arg#*=}" ;;
         --tag=v0.*) requested_tag="${arg#--tag=}" ;;
         *) echo "vela-update: unsupported Beta option: $arg" >&2; exit 2 ;;
     esac
 done
 if [ "$json" = 1 ] && [ "$check" != 1 ]; then
     echo "vela-update: --json is only supported with --check" >&2; exit 2
+fi
+if [ "$check" = 1 ] && [ -n "$unsupported_target" ]; then
+    echo "vela-update: --allow-unsupported is for installation only" >&2; exit 2
 fi
 
 # With --json, stdout carries only the JSON (fd 3); the rest goes to stderr.
@@ -153,28 +160,40 @@ if ! command -v git >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1 ||
     fail missing-tool "Beta updates require Python 3, git, curl and flock"
 fi
 
-# A tool's presence is not evidence of the running distribution. Never
-# install an Arch artifact on a Debian or Fedora system with pacman in PATH.
+# A tool's presence alone never selects a Beta package. An explicit target
+# can opt in an unknown distribution, but cannot switch a known family.
+ID=""
+VERSION_ID=""
 if [ -r /etc/os-release ]; then
     . /etc/os-release
-else
-    ID=""
 fi
-case "${ID:-}" in
-    arch|cachyos|endeavouros)
-        backend=arch
+case "$ID" in
+    arch|cachyos|endeavouros) backend=arch ;;
+    fedora|ubuntu) backend=$ID ;;
+    *) backend=$unsupported_target ;;
+esac
+if [ -n "$unsupported_target" ]; then
+    [ "$backend" = "$unsupported_target" ] || fail unsupported "cannot change the native package family on $ID."
+    [ ! -e /run/ostree-booted ] || fail unsupported "cannot install on an OSTree system."
+    echo "vela-update: WARNING: trying $backend packages on ${ID:-unknown} at your own risk." >&2
+fi
+case "$backend" in
+    arch)
         command -v pacman >/dev/null 2>&1 || fail missing-tool "pacman is required on Arch" ;;
     fedora)
-        backend=fedora
-        case "${VERSION_ID:-}" in
+        command -v rpm >/dev/null 2>&1 || fail missing-tool "Fedora needs rpm"
+        command -v dnf >/dev/null 2>&1 || fail missing-tool "Fedora needs dnf"
+        fedora_release=$VERSION_ID
+        if [ "$ID" != fedora ]; then
+            # A derivative's own version need not match its Fedora base.
+            fedora_release=$(rpm --eval '%{?fedora}' 2>/dev/null) || fedora_release=""
+        fi
+        case "$fedora_release" in
             44|45) ;;
             *) fail unsupported "Fedora Beta supports Fedora 44 and 45 only" ;;
-        esac
-        command -v rpm >/dev/null 2>&1 || fail missing-tool "Fedora needs rpm"
-        command -v dnf >/dev/null 2>&1 || fail missing-tool "Fedora needs dnf" ;;
+        esac ;;
     ubuntu)
-        backend=ubuntu
-        if [ "${VERSION_ID:-}" != 26.10 ] ||
+        if { [ "$VERSION_ID" != 26.10 ] && [ -z "$unsupported_target" ]; } ||
            ! command -v dpkg-query >/dev/null 2>&1 ||
            ! command -v apt-get >/dev/null 2>&1; then
             fail unsupported "Ubuntu Beta supports Ubuntu 26.10 with dpkg and apt only"
@@ -314,7 +333,7 @@ PY
 native_rpm_mismatch=0
 if [ "$backend" = fedora ] && [ "$comparison" = same ] && [ -n "$installed" ]; then
     case "$installed" in
-        *".fc${VERSION_ID}") ;;
+        *".fc${fedora_release}") ;;
         *) native_rpm_mismatch=1 ;;
     esac
 fi
@@ -426,8 +445,8 @@ case "$backend" in
 arch) manifest=SHA256SUMS
       regex="^vela-$escaped_version-[0-9]+-x86_64[.]pkg[.]tar[.]zst$" ;;
 fedora) manifest=SHA256SUMS-fedora
-        [ "$VERSION_ID" != 45 ] || manifest=SHA256SUMS-fedora-45
-        regex="^vela-$escaped_version-[0-9]+[.]fc${VERSION_ID}[.]x86_64[.]rpm$" ;;
+        [ "$fedora_release" != 45 ] || manifest=SHA256SUMS-fedora-45
+        regex="^vela-$escaped_version-[0-9]+[.]fc${fedora_release}[.]x86_64[.]rpm$" ;;
 ubuntu) manifest=SHA256SUMS-ubuntu
         regex="^vela_${escaped_version}_amd64[.]deb$" ;;
 esac
@@ -516,7 +535,11 @@ ubuntu)
     fi ;;
 esac
 if ! installVerified "$@"; then
-    fail install-failed "installation failed. Retry with vela-update --channel beta --tag=$tag --force"
+    retry="Retry with vela-update --channel beta"
+    if [ -n "$unsupported_target" ]; then
+        retry="To retry from a current checkout, run sh packaging/vela-update --channel beta --allow-unsupported=$backend"
+    fi
+    fail install-failed "installation failed. $retry --tag=$tag --force"
 fi
 prune
 echo ":: Vela Beta $tag installed. Sign out and back in to start the new version."

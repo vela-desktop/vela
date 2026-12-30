@@ -251,6 +251,13 @@ class UbuntuUpdates(UbuntuFixture):
         self.assertIn("Ubuntu 26.10", result.stderr)
         self.assertEqual(self.calls("sudo"), [])
 
+    def test_unsupported_install_uses_apt_even_with_pacman_in_path(self):
+        self.os_release.write_text("ID=debian\nVERSION_ID=13\n")
+        (self.directory / "bin/pacman").symlink_to("makepkg")
+        self.run_update("--channel", "experimental", "--allow-unsupported=ubuntu")
+        self.assertEqual(self.installed_version(), "0.1.0+git" + self.main[:7])
+        self.assertEqual(len(self.package_install_calls()), 1)
+
     def test_rejects_other_debian_derivatives(self):
         self.skip_if_host_pacman()
         self.os_release.write_text('ID=debian\nID_LIKE=ubuntu\nVERSION_ID="26.10"\n')

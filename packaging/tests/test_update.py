@@ -114,7 +114,7 @@ elif name == "rpm":
         sys.exit(0 if os.environ.get("TEST_BETA_INSTALLED") == "1" else 1)
     if args[:2] == ["--eval", "%{?fedora}"]:
         print(os.environ.get("TEST_FEDORA_RELEASE", "44"))
-        sys.exit(0)
+        sys.exit(int(os.environ.get("TEST_RPM_EVAL_STATUS", "0")))
     if not os.environ.get("TEST_INSTALLED"):
         sys.exit(1)
     print("0.1.0-1.1.g" + os.environ["TEST_INSTALLED"] + ".fc" + os.environ.get("TEST_INSTALLED_FEDORA_RELEASE", os.environ.get("TEST_FEDORA_RELEASE", "44")))
@@ -399,6 +399,7 @@ class UpdateFixture(unittest.TestCase):
         # Use a disposable fixture identity, never a production override of
         # /etc/os-release. This also lets Arch tests run on Ubuntu CI hosts.
         self.os_release = self.directory / "os-release"
+        self.ostree = self.directory / "ostree-booted"
         self.os_release.write_text("ID=arch\n")
         script = self.update_script.read_text()
         self.assertEqual(script.count("/etc/os-release"), 2)
@@ -413,6 +414,7 @@ class UpdateFixture(unittest.TestCase):
             self.assertEqual(script.count(path), 1, path)
         self.update_script.write_text(
             script.replace("/etc/os-release", str(self.os_release))
+            .replace("/run/ostree-booted", str(self.ostree))
             .replace("/proc/meminfo", str(self.meminfo))
             .replace("/proc/self/cgroup", str(self.proc_cgroup))
             .replace("build_root=/sys/fs/cgroup", f"build_root={self.cgroup_root}"))
@@ -906,13 +908,23 @@ class UpdateRevision(UpdateFixture):
                 self.run_update(*args, status=1)
         self.assertEqual(self.calls("makepkg") + self.calls("sudo"), [])
 
+    def test_unsupported_install_cannot_switch_package_family(self):
+        self.run_update("--allow-unsupported=ubuntu", status=1)
+        self.assertFalse(self.mirror.exists())
+        self.assertEqual(self.calls("sudo"), [])
+        self.os_release.write_text("ID=manjaro\n")
+        result = self.run_update("--allow-unsupported=arch", "--build")
+        self.assertIn("WARNING", result.stderr)
+        self.assertEqual(self.calls("sudo")[-1]["args"][0], "pacman")
+
     def test_invalid_options_never_installed(self):
         for args in (("--branch",), ("--commit",), ("--branch=",), ("--commit=",),
                      ("--branch", "../main"), ("--commit", "HEAD"),
                      ("--branch", "main", "--commit", self.main),
                      ("--jobs",), ("--jobs=",), ("--jobs", "0"), ("--jobs", "08"),
                      ("--jobs", "10000"), ("--jobs=-1",), ("--jobs", "2x"),
-                     ("--source",), ("--source=",)):
+                     ("--source",), ("--source=",), ("--allow-unsupported=other",),
+                     ("--allow-unsupported=arch", "--check")):
             with self.subTest(args=args):
                 self.run_update(*args, status=2)
         self.assertEqual(self.calls("makepkg") + self.calls("sudo"), [])
@@ -1479,6 +1491,12 @@ class UpdatePublicReleases(UpdateFixture):
 
 
 class UpdateFailures(UpdateFixture):
+    def test_unsupported_retry_keeps_channel_and_target(self):
+        self.os_release.write_text("ID=unknown\n")
+        self.env["TEST_FAIL_INSTALL"] = "1"
+        result = self.run_update("--build", "--allow-unsupported=arch", status=1)
+        self.assertIn("sh packaging/vela-update --channel experimental --allow-unsupported=arch", result.stderr)
+
     def test_failed_build_reports_failure(self):
         self.env["TEST_FAIL_BUILD"] = "1"
         result = self.run_update("--build", status=1)

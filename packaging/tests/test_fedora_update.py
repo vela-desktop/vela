@@ -236,6 +236,30 @@ class FedoraUpdates(FedoraFixture):
         self.assertEqual(self.calls("rpmbuild"), [])
         self.assertEqual(self.calls("sudo"), [])
 
+    def test_unsupported_fedora_install_always_builds_for_the_host(self):
+        self.os_release.write_text("ID=fedora\nVERSION_ID=46\n")
+        self.env.update(TEST_FEDORA_RELEASE="46", TEST_RELEASE_SHA=self.main)
+        self.run_update("--allow-unsupported=fedora", "--download")
+        self.assertEqual(self.calls("curl") + self.calls("gh"), [])
+        self.assertEqual(self.calls("rpmbuild")[0]["sha"], self.main)
+        self.assertIn(".fc46.x86_64.rpm", self.calls("sudo")[-1]["args"][-1])
+
+    def test_unsupported_install_never_downloads_an_ambiguous_rpm(self):
+        for distro, status in (("fedora", "0"), ("derivative", "1")):
+            with self.subTest(distro=distro):
+                self.os_release.write_text(f"ID={distro}\nVERSION_ID=46\n")
+                self.env.update(TEST_FEDORA_RELEASE="45", TEST_RPM_EVAL_STATUS=status)
+                self.run_update("--allow-unsupported=fedora", "--download")
+                self.assertEqual(self.calls("curl") + self.calls("gh"), [])
+        self.assertEqual(len(self.calls("rpmbuild")), 2)
+
+    def test_unsupported_install_refuses_ostree(self):
+        self.ostree.touch()
+        result = self.run_update("--allow-unsupported=fedora", status=1)
+        self.assertIn("OSTree", result.stderr)
+        self.assertFalse(self.mirror.exists())
+        self.assertEqual(self.calls("sudo"), [])
+
     def test_reject_dnf_based_fedora_derivative(self):
         # DNF/RPM and a Fedora macro are not enough to allow the RPM backend.
         self.skip_if_host_pacman()

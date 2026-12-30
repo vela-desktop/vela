@@ -348,6 +348,23 @@ first installation.
 
 ## Other distributions
 
+**Trying a native package is at your own risk.** Incompatible packages can
+break your desktop or prevent future updates. Keep a working session or TTY
+available. Use a manual build if you are unsure which package fits.
+
+On `main` (0.3.0), `vela-update` accepts `--allow-unsupported=arch` (pacman),
+`--allow-unsupported=fedora` (RPM and DNF) or `--allow-unsupported=ubuntu`
+(Ubuntu 26.10 packages with dpkg and APT). Choose the package family explicitly.
+An installed tool alone cannot tell you which packages are compatible.
+The option applies to one install, leaves automatic checks unchanged and
+cannot switch the package family on a recognized distribution.
+
+Beta still requires a verified release package. Without a Fedora 44 or 45
+target, only Experimental can try a local RPM build. OSTree systems cannot
+use this option. Older updaters, including the one in Beta 0.2.1, do not
+recognize it. For subsequent updates, use the quick installer again or
+run the updater from a current trusted checkout with the same option.
+
 On NixOS, the experimental flake runs Vela in a window or installs it as a
 session ([NixOS](nixos.md)).
 

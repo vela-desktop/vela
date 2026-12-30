@@ -108,6 +108,9 @@ elif name == "pacman":
     else:
         sys.exit(1)
 elif name == "rpm":
+    if args == ["--eval", "%{?fedora}"]:
+        print(os.environ.get("TEST_FEDORA_RELEASE", ""))
+        sys.exit(0)
     if args[-1] != "vela" or not os.environ.get("TEST_INSTALLED"):
         sys.exit(1)
     print(os.environ["TEST_INSTALLED"])
@@ -161,10 +164,11 @@ class BetaUpdateTests(unittest.TestCase):
         scripts.mkdir()
         self.script = scripts / "vela-update-beta"
         self.os_release = self.root / "os-release"
-        self.os_release.write_text("ID=arch\n")
+        self.ostree = self.root / "ostree-booted"
         original = UPDATER.read_text()
         self.assertEqual(original.count("/etc/os-release"), 2)
-        self.script.write_text(original.replace("/etc/os-release", str(self.os_release)))
+        self.script.write_text(original.replace("/etc/os-release", str(self.os_release))
+                               .replace("/run/ostree-booted", str(self.ostree)))
         self.verified = self.root / "verified.json"
         self.requests = self.root / "curl-requests"
         install_test_verifier(self.script, bindir)
@@ -190,9 +194,8 @@ class BetaUpdateTests(unittest.TestCase):
                     "TEST_VERIFIED": str(self.verified),
                     "TEST_CURL_LOG": str(self.requests),
                     "TEST_SIGNED_MANIFEST": "0",
-                    "TEST_PACKAGE": "vela-0.1.11-1-x86_64.pkg.tar.zst",
-                    "TEST_MANIFEST": "SHA256SUMS",
                     "TEST_INSTALLED": ""}
+        self.configure_os("arch")
         # Keep updater state under this test's HOME even in parallel runs.
         self.env.pop("XDG_STATE_HOME", None)
 
@@ -276,15 +279,21 @@ class BetaUpdateTests(unittest.TestCase):
         self.assertFalse(self.calls.exists())
 
 
-    def configure_os(self, distro, version="", package_version="0.1.11"):
+    def configure_os(self, distro, version="", package_version="0.1.11", *, target=None):
         self.os_release.write_text("ID=" + distro + "\n" +
                                    ('VERSION_ID="' + version + '"\n' if version else ""))
-        if distro == "fedora":
+        backend = target or distro
+        if backend == "fedora":
+            if distro != "fedora":
+                version = self.env["TEST_FEDORA_RELEASE"]
             self.env["TEST_PACKAGE"] = f"vela-{package_version}-1.fc{version}.x86_64.rpm"
             self.env["TEST_MANIFEST"] = "SHA256SUMS-fedora-45" if version == "45" else "SHA256SUMS-fedora"
-        elif distro == "ubuntu":
+        elif backend == "ubuntu":
             self.env["TEST_PACKAGE"] = "vela_0.1.11_amd64.deb"
             self.env["TEST_MANIFEST"] = "SHA256SUMS-ubuntu"
+        elif backend == "arch":
+            self.env["TEST_PACKAGE"] = "vela-0.1.11-1-x86_64.pkg.tar.zst"
+            self.env["TEST_MANIFEST"] = "SHA256SUMS"
 
     def test_beta_release_after_first_page_is_discovered(self):
         releases = [
@@ -532,6 +541,71 @@ class BetaUpdateTests(unittest.TestCase):
                 result = self.run_update("--check")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(self.calls.exists())
+
+    def test_unsupported_install_uses_only_the_requested_native_package(self):
+        # All three package managers are present. The derivative's VERSION_ID
+        # need not match the Fedora release its RPMs target.
+        self.env.update(TEST_SIGNED_MANIFEST="1", TEST_FEDORA_RELEASE="45")
+        for distro, version, backend, manager in (
+                ("manjaro", "", "arch", "pacman"), ("debian", "13", "ubuntu", "apt-get"),
+                ("ubuntu", "24.04", "ubuntu", "apt-get"), ("nobara", "44", "fedora", "dnf")):
+            with self.subTest(distro=distro):
+                self.configure_os(distro, version, target=backend)
+                self.calls.unlink(missing_ok=True)
+                self.verified.unlink(missing_ok=True)
+                self.assertEqual(self.run_update("--force").returncode, 1)
+                self.assertFalse(self.calls.exists())
+                install = self.run_update("--allow-unsupported=" + backend)
+                self.assertEqual(install.returncode, 0, install.stderr)
+                self.assertIn("WARNING", install.stderr)
+                self.assertTrue(self.verified.exists())
+                self.assertEqual(json.loads(self.calls.read_text())[0], manager)
+
+    def test_unsupported_install_cannot_change_family_or_guess_a_fedora_release(self):
+        self.env["TEST_SIGNED_MANIFEST"] = "1"
+        for distro, version, backend, rpm in (
+                ("arch", "", "ubuntu", ""), ("ubuntu", "24.04", "arch", ""),
+                ("fedora", "46", "fedora", "45"), ("nobara", "45", "fedora", "46")):
+            with self.subTest(distro=distro):
+                self.configure_os(distro, version)
+                self.env["TEST_FEDORA_RELEASE"] = rpm
+                self.assertEqual(self.run_update("--allow-unsupported=" + backend).returncode, 1)
+        self.assertFalse(self.requests.exists())
+        self.assertFalse(self.calls.exists())
+
+    def test_unsupported_install_refuses_ostree(self):
+        self.ostree.touch()
+        self.configure_os("fedora", "45")
+        result = self.run_update("--allow-unsupported=fedora")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("OSTree", result.stderr)
+        self.assertFalse(self.requests.exists())
+        self.assertFalse(self.calls.exists())
+
+    def test_unsupported_retry_keeps_channel_and_target(self):
+        self.configure_os("debian", "13", target="ubuntu")
+        self.env.update(TEST_SIGNED_MANIFEST="1", TEST_FAIL_INSTALL="1")
+        result = self.run_update("--allow-unsupported=ubuntu")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("sh packaging/vela-update --channel beta --allow-unsupported=ubuntu", result.stderr)
+
+    def test_unsupported_install_keeps_cpu_and_signature_checks(self):
+        self.configure_os("manjaro")
+        self.env.update(TEST_SIGNED_MANIFEST="1", TEST_REJECT_ATTEST="1")
+        self.assertEqual(self.run_update("--allow-unsupported=arch").returncode, 1)
+        self.assertTrue(self.verified.exists())
+        self.verified.unlink()
+        set_cpu(self.cpuinfo, CPU_V2)
+        result = self.run_update("--allow-unsupported=arch")
+        self.assertIn("docs/hardware.md#older-cpus", result.stderr)
+        self.assertFalse(self.verified.exists())
+        self.assertFalse(self.calls.exists())
+
+    def test_unsupported_backend_requires_a_known_target_and_an_install(self):
+        for args in (("--allow-unsupported=other",), ("--allow-unsupported=arch", "--check")):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_update(*args).returncode, 2)
+        self.assertFalse(self.requests.exists())
 
     def test_newer_installed_beta_is_not_silently_downgraded(self):
         self.env["TEST_INSTALLED"] = "0.2.0-1"

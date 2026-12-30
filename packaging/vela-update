@@ -86,6 +86,8 @@ Updates Vela to the repository's default branch and installs it (Arch/Fedora/Ubu
   --commit SHA        install this exact commit (full or abbreviated SHA),
                       just this time; cannot be combined with --branch
   --channel NAME      beta (signed tagged packages) or experimental (source)
+  --allow-unsupported=arch|fedora|ubuntu
+                      try this package family at your own risk for one install
   --check             only tell whether there is an update and what changed
                       (exits with 0 if there is one, 1 if Vela is up to date)
   --json              with --check: print the result as JSON (schema 2,
@@ -107,6 +109,7 @@ EOF
 check=0
 json=0
 force=0
+unsupported_target=""
 prefer=""
 jobs=""
 source=""
@@ -119,6 +122,8 @@ while [ $# -gt 0 ]; do
     --check) check=1 ;;
     --json) json=1 ;;
     --force) force=1 ;;
+    --allow-unsupported=arch|--allow-unsupported=fedora|--allow-unsupported=ubuntu)
+        unsupported_target="${1#*=}" ;;
     --build) prefer=build ;;
     --download) prefer=download ;;
     --branch | --commit)
@@ -180,6 +185,9 @@ if [ -n "$jobs" ]; then
 fi
 if [ "$json" = 1 ] && [ "$check" = 0 ]; then
     echo "vela-update: --json is only supported with --check" >&2; exit 2
+fi
+if [ "$check" = 1 ] && [ -n "$unsupported_target" ]; then
+    echo "vela-update: --allow-unsupported is for installation only" >&2; exit 2
 fi
 
 # With --json, stdout carries only the JSON (fd 3); the rest goes to stderr.
@@ -282,29 +290,40 @@ if [ "$check" = 0 ]; then
     esac
 fi
 
-# Select the native package manager. RPM/DNF presence alone is insufficient:
-# Fedora's RPM must not be installed on unrelated DNF-based distributions.
+# Keep the native package family on known systems. On other distributions
+# only an explicit choice can select RPM or DEB, regardless of PATH.
+ID=""
+VERSION_ID=""
 if [ -r /etc/os-release ]; then
     . /etc/os-release
-else
-    ID=""
 fi
 backend=""
-case "${ID:-}" in
-fedora) backend=fedora ;;
-ubuntu) backend=ubuntu ;;
+case "$ID" in
+fedora|ubuntu) backend=$ID ;;
 arch|cachyos|endeavouros) backend=arch ;;
-*) if command -v pacman >/dev/null 2>&1; then
+*) if [ -n "$unsupported_target" ]; then
+       backend=$unsupported_target
+   elif command -v pacman >/dev/null 2>&1; then
        backend=arch
    else
        fail unsupported "unsupported distribution (requires Arch/pacman, Fedora 44/45, or Ubuntu 26.10)."
    fi ;;
 esac
+retry=vela-update
+retry_install="Retry with vela-update --channel experimental"
+if [ -n "$unsupported_target" ]; then
+    [ "$backend" = "$unsupported_target" ] || fail unsupported "cannot change the native package family on $ID."
+    [ ! -e /run/ostree-booted ] || fail unsupported "cannot install on an OSTree system."
+    echo "vela-update: WARNING: trying $backend packages on ${ID:-unknown} at your own risk." >&2
+    retry="from a current checkout, run sh packaging/vela-update --channel experimental --allow-unsupported=$backend"
+    retry_install="To retry $retry"
+fi
 if [ "$backend" = arch ] && ! command -v pacman >/dev/null 2>&1; then
     fail missing-tool "pacman is missing."
 fi
 if [ "$backend" = ubuntu ]; then
-    if [ "${VERSION_ID:-}" != "26.10" ] || ! command -v dpkg-query >/dev/null 2>&1 ||
+    if { [ "$VERSION_ID" != "26.10" ] && [ -z "$unsupported_target" ]; } ||
+       ! command -v dpkg-query >/dev/null 2>&1 ||
        ! command -v apt-get >/dev/null 2>&1; then
         fail unsupported "Ubuntu 26.10 with dpkg and apt is required."
     fi
@@ -314,10 +333,18 @@ if [ "$backend" = fedora ]; then
         fail missing-tool "Fedora needs rpm and dnf."
     fi
     # Having DNF installed does not imply compatible Fedora libraries.
-    fedora_release=$(rpm --eval '%{?fedora}' 2>/dev/null || true)
+    fedora_release=$(rpm --eval '%{?fedora}' 2>/dev/null) || fedora_release=""
     case "$fedora_release" in
-        44|45) ;;
-        *) fail unsupported "Fedora 44/45 are the only supported RPM targets (detected: ${fedora_release:-unknown})." ;;
+        44|45)
+            # An outdated macro cannot make a newer Fedora a binary target.
+            if [ -n "$unsupported_target" ] && [ "$ID" = fedora ] && [ "$VERSION_ID" != "$fedora_release" ]; then
+                prefer=build
+            fi ;;
+        *)
+            [ -n "$unsupported_target" ] ||
+                fail unsupported "Fedora 44/45 are the only supported RPM targets (detected: ${fedora_release:-unknown})."
+            # There is no matching prebuilt RPM, even with --download.
+            prefer=build ;;
     esac
 fi
 
@@ -828,7 +855,7 @@ if [ -n "$installed" ] && [ "${latestFull#"$installed"}" != "$latestFull" ] &&
     echo ":: Vela is up to date ($(packageVersion))."
     if [ "$old_cpu" = 1 ]; then
         # The installed package may be GitHub's, or come from another machine.
-        echo "   If it doesn't start on this CPU, compile it here: vela-update --force"
+        echo "   If it doesn't start on this CPU, compile it here: $retry --force"
     fi
     if [ "$check" = 1 ]; then
         check_done up-to-date
@@ -1466,12 +1493,12 @@ if [ "$build_ok" = 0 ]; then
     # A cached file for this revision may belong to a previous download.
     if [ "$build_jobs" -gt 1 ]; then
         echo "If the compiler crashed (\"internal compiler error\") or ran out of" >&2
-        echo "memory, try again with fewer parallel jobs: vela-update --jobs $(( (build_jobs + 1) / 2 ))" >&2
+        echo "memory, try again with fewer parallel jobs: $retry --jobs $(( (build_jobs + 1) / 2 ))" >&2
     fi
     fail build-failed "the update failed (see the messages above)."
 fi
 if ! installPackage "$built"; then
-    fail install-failed "the package is ready but wasn't installed. Retry with vela-update --channel experimental --commit $latestFull --force"
+    fail install-failed "the package is ready but wasn't installed. $retry_install --commit $latestFull --force"
 fi
 cd "$CACHE"
 rm -rf -- "$WORK"
