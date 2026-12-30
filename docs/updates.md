@@ -87,6 +87,14 @@ a "Terminal" entry in Default apps.
 
 ## 5. `vela-update`
 
+Since 0.3 the two channels share `vela-update-packages`. The updater reads
+the installed package and version under the update lock, then checks them
+again before installation. It stops if the package changes or belongs to
+another package manager. The quick installer passes the package the user
+saw in `VELA_EXPECTED_PACKAGE` (`vela`, `vela-git` or `none`) for that
+invocation only. A change during the download requires a fresh confirmation.
+Beta only asks APT to allow a downgrade for an explicitly selected older tag.
+
 ### 5.1 `--check --json`, schema 2
 
 Both channels print the same object. Schema 1 (Beta only) has no caller
@@ -345,7 +353,11 @@ when its atomic replacement changes the file identity (device, inode and
 nanosecond modification time). `checked_at` is only a user-facing timestamp:
 two checks may finish in the same second. An old report must not hide an
 outcome that never reached the file (`busy`, or no report at all). A failed check keeps the
-last completed one shown, with the failure beside it. A check never
+last completed one shown, with the failure beside it. Before the first
+completed check, the daemon can still report the default channel detected
+by its own failed check. It ignores the channel on `busy`, when the package
+may be changing, and on failed manual checks, which may use `--channel`.
+Settings leaves the selector empty until the channel is known. A check never
 starts while another check or an install runs, from anyone. A check
 taking more than 15 minutes is stopped (SIGTERM, then SIGKILL) together
 with everything it started: the check runs in a process group of its own,
@@ -431,7 +443,7 @@ bus. Properties change with `PropertiesChanged`.
 | `Activity` | s | `idle`, `checking`, `starting` (terminal opened, the script not yet running), `installing` |
 | `Phase` | s | §5.2, while installing |
 | `Status` | s | the last check's `status`, or `unknown` |
-| `Channel` | s | the last check's channel |
+| `Channel` | s | the last completed check's channel, or the default detected as in §6.2 |
 | `InstalledPackage`, `InstalledVersion` | s | |
 | `Version`, `Tag`, `Commit` | s | the update found |
 | `Changes` | a(ss) | commit, summary |

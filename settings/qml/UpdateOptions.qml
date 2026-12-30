@@ -15,10 +15,11 @@ CardGroup {
     // Where the channel's question is drawn: the window's content.
     property Item dialogParent: null
     property bool advancedOpen: false
-    // The installed package's channel: what the last check was for.
+    // Leave the selector empty until the channel or package is known.
     readonly property string channel: Updates.channel !== "" ? Updates.channel
-        : Updates.installedPackage === "vela" ? "beta" : "experimental"
-    readonly property int channelIndex: channel === "beta" ? 0 : 1
+        : Updates.installedPackage === "vela" ? "beta"
+        : Updates.installedPackage === "vela-git" ? "experimental" : ""
+    readonly property int channelIndex: channel === "beta" ? 0 : channel === "experimental" ? 1 : -1
     readonly property var checkIntervals: [6, 12, 24, 48, 168]
 
     function channelName(name) {
@@ -81,7 +82,7 @@ CardGroup {
         icon: "vcs-branch"
         title: qsTr("Update channel")
         description: options.channel === "beta" ? qsTr("Tested, signed releases")
-            : qsTr("The latest development version, as it's made")
+            : options.channel === "experimental" ? qsTr("The latest development version, as it's made") : ""
         trailing: Choice {
             id: channelChoice
             objectName: "channel"
@@ -159,9 +160,9 @@ CardGroup {
         visible: Updates.installedVersion !== "" || Updates.status === "not-installed"
         icon: "help-about"
         title: qsTr("Installed version")
-        description: Updates.installedVersion !== ""
-            ? qsTr("%1, %2 channel").arg(Updates.installedVersion).arg(options.channelName(options.channel))
-            : qsTr("Not installed from a package")
+        description: Updates.installedVersion === "" ? qsTr("Not installed from a package")
+            : options.channelIndex < 0 ? Updates.installedVersion
+            : qsTr("%1, %2 channel").arg(Updates.installedVersion).arg(options.channelName(options.channel))
     }
 
     Dialog {
