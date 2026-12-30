@@ -16,8 +16,8 @@
 
 namespace vela::lock {
 
-// The password being typed. There is no cursor: the text is edited at its
-// end, or selected as a whole.
+// The password is edited at its end or selected as a whole. The painter
+// places the caret after the last visible dot.
 class PasswordField {
 public:
     bool empty() const noexcept { return m_secret.empty(); }

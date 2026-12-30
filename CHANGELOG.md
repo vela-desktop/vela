@@ -10,8 +10,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
-- The lock screen now asks for the desktop's default mouse pointer when
-  it appears under the mouse and when you move between displays.
+- The lock screen shows a text cursor in the password field and requests
+  the default mouse pointer when it opens or you move between displays.
 
 - Repeatedly opening dialogs in GTK 4 apps using Vulkan on supported Mesa
   drivers now leaves fewer temporary objects in the compositor.

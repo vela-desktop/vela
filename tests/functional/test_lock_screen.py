@@ -232,6 +232,24 @@ class PasswordEditing(unittest.TestCase):
         self.wait_password_asked()
         self.type("ab")
 
+    def assert_caret(self, count, output=0):
+        image = self.vela.pixels(output)
+        # The caret spans the gap just before the next dot position.
+        x = DOT_X + count * DOT_STEP - 6
+        for y in (DOT_Y - 7, DOT_Y + 7):
+            self.assertEqual(image.at(x, y), WHITE, f"caret after {count} dots on output {output}")
+
+    def test_caret_follows_edits(self):
+        self.assert_caret(0)
+        self.type("abc")
+        self.assert_caret(3)
+        self.send("key", "BackSpace")
+        self.wait_dots(2)
+        self.assert_caret(2)
+        self.send("key", "ctrl+a", "key", "BackSpace")
+        self.wait_dots(0)
+        self.assert_caret(0)
+
     def test_click_moves_the_only_password_field(self):
         self.add_output()
         self.type("abc")
@@ -243,6 +261,7 @@ class PasswordEditing(unittest.TestCase):
                            read_state=False, what="password moved to the other output")
         self.assertTrue(self.clock_visible(0))
         self.assertEqual(self.vela.pixels(1).at(DOT_X + 2 * DOT_STEP, DOT_Y), WHITE)
+        self.assert_caret(3, output=1)
 
     def test_click_keyboard_and_escape(self):
         # The keyboard button, followed by two letters in the home row.
@@ -359,8 +378,8 @@ class PasswordEditing(unittest.TestCase):
                 self.wait_dots(0)
 
     def selection_color(self):
-        """The field between the first two dots."""
-        return self.vela.pixels().at(DOT_X + DOT_STEP // 2, DOT_Y)
+        """Above the first dot, clear of the caret after a single character."""
+        return self.vela.pixels().at(DOT_X, DOT_Y - 7)
 
 
 if __name__ == "__main__":
