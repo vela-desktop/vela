@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "alloc/new_handler.h"
+#include "backgroundeffects.h"
 #include "controls.h"
 #include "language.h"
 #include "renderingpolicy.h"
@@ -51,7 +52,7 @@ int main(int argc, char** argv)
     if (!window) return 1;
     vela::rendering::requireVulkan(window);
     vela::controls::recoverAfterReconnect(window);
-    EffectsForeign::instance->registerWindow(window);
+    vela::controls::effects()->registerWindow(window);
     window->show();
     vault.refresh();
     return app.exec();
