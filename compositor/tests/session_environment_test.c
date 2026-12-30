@@ -10,6 +10,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <wlr/util/log.h>
+
+// Check the missing-hook diagnostic without loading wlroots and its GL
+// dispatch libraries just to print a message in this CPU test.
+static bool logged_error;
+
+void _wlr_log(enum wlr_log_importance importance, const char *format, ...)
+{
+    if (importance == WLR_ERROR && format && *format) logged_error = true;
+}
 
 // Never run a real login hook. Exercise the fork/exec and exit status path.
 static const char *hook;
@@ -65,6 +75,7 @@ int main(int argc, char **argv)
         hook = failure == 0 ? NULL : failure == 1 ? "/bin/false" : "/nonexistent/vela-session-env";
         assert(setenv("VELA_SECRET_BACKEND", "gnome", 1) == 0);
         assert(vela_session_start(true, true, NULL));
+        if (!hook) assert(logged_error);
         assert(vela_session_start(false, true, NULL));
         assert(setenv("VELA_SECRET_BACKEND", "oo7", 1) == 0);
         assert(!vela_session_start(true, true, NULL));
