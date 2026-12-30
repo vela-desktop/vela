@@ -566,6 +566,9 @@ static void application_info(void)
 
 int main(void)
 {
+    // The test owns a fake VkInstance. Never pass it to the real loader
+    // to look up validation callbacks, even in a validation-enabled suite.
+    unsetenv("VELA_VULKAN_VALIDATION");
     external_features = VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT;
     failed_device_creation(VK_ERROR_DEVICE_LOST, true);
     application_info();
