@@ -10,6 +10,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- The clock and system icons keep their places when switching from
+  a taskbar that started on a side to a horizontal layout.
 - File Explorer and the desktop now respect drags that allow copying
   only. Replacing a file or merging folders cannot overwrite another
   selected original through a directory alias.

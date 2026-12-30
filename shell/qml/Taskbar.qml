@@ -94,6 +94,7 @@ Window {
     // tray and the clock at the bottom (§11.2) ---
     readonly property real columnStart: 12 + (floating ? style.margin : 0)
     readonly property real columnEnd: 8 + (floating ? style.margin : 0)
+    readonly property real columnWidth: Math.max(0, width - 2 * inset)
     readonly property real fixedButtonsHeight: style.buttonHeight * (Config.taskView ? 2 : 1)
         + (Config.taskView ? style.spacing : 0)
     readonly property real fixedTrayHeight: (transferIndicator.visible ? transferIndicator.height + 4 : 0)
@@ -672,9 +673,9 @@ Window {
         Grid {
             id: buttons
             objectName: "taskbarButtons"
-            // A row, or a column on a vertical bar.
-            rows: root.vertical ? -1 : 1
-            columns: root.vertical ? 1 : -1
+            // Start, Task View and the strip share a row. Change only the
+            // column count to avoid a transient 1x1 grid on edge changes.
+            columns: root.vertical ? 1 : 3
             // Centered by hand instead of with anchors: so when an app opens or
             // closes, the row slides to the new center instead of jumping. Or on
             // the left, like earlier versions of Windows (the top, on a
@@ -1152,8 +1153,7 @@ Window {
         id: tray
         objectName: "taskbarTray"
         visible: root.primary && (root.trayIcons.shown.length > 0 || root.hiddenTrayIcons.length > 0)
-        rows: root.vertical ? -1 : 1
-        columns: root.vertical ? 1 : -1
+        columns: root.vertical ? 1 : Math.max(1, children.length)
         anchors { right: screenSharing.left; top: parent.top; bottom: parent.bottom; rightMargin: 4 }
 
         // A slot as long as an icon's, as deep as the tray: the Grid places
@@ -1516,8 +1516,7 @@ Window {
         Grid {
             id: iconsRow
             anchors.centerIn: parent
-            rows: root.vertical ? -1 : 1
-            columns: root.vertical ? 1 : -1
+            columns: root.vertical ? 1 : 2
             spacing: root.vertical ? 8 : 10
             Icon {
                 id: networkIcon
@@ -1862,7 +1861,9 @@ Window {
 
     // A vertical bar (docs/taskbar.md §11.2): the tray's pieces stacked from
     // the bottom, the show-desktop strip last, each as wide as the bar (less a
-    // floating pill's margin).
+    // floating pill's margin). Change widths explicitly. Anchoring both
+    // sides on startup would restore the initial geometry instead of the
+    // row's live bindings when the user changes edges.
     Item {
         states: State {
             name: "vertical"
@@ -1874,49 +1875,49 @@ Window {
             PropertyChanges { target: showDesktop; width: root.width; anchors.bottomMargin: root.inset }
             AnchorChanges {
                 target: clock
-                anchors { top: undefined; bottom: showDesktop.top; left: parent.left; right: parent.right }
+                anchors { top: undefined; bottom: showDesktop.top }
             }
             PropertyChanges {
                 target: clock
                 anchors.bottomMargin: showDesktop.visible ? 0 : root.columnEnd
-                anchors.leftMargin: root.inset
-                anchors.rightMargin: root.inset
+                width: root.columnWidth
+                x: root.inset
             }
             AnchorChanges {
                 target: systemIcons
-                anchors { right: parent.right; top: undefined; bottom: battery.top; left: parent.left }
+                anchors { right: parent.right; top: undefined; bottom: battery.top }
             }
             PropertyChanges {
                 target: systemIcons
                 height: systemIcons.visible ? iconsRow.height + 16 : 0
                 anchors.rightMargin: root.inset
-                anchors.leftMargin: root.inset
+                width: root.columnWidth
             }
             AnchorChanges {
                 target: battery
-                anchors { right: parent.right; top: undefined; bottom: clock.top; left: parent.left }
+                anchors { right: parent.right; top: undefined; bottom: clock.top }
             }
             PropertyChanges {
                 battery.height: battery.visible ? 32 : 0
-                battery.anchors.leftMargin: root.inset
+                battery.width: root.columnWidth
                 battery.anchors.rightMargin: root.inset
                 battery.anchors.bottomMargin: 2
             }
             AnchorChanges {
                 target: caffeine
-                anchors { right: parent.right; top: undefined; bottom: systemIcons.top; left: parent.left }
+                anchors { right: parent.right; top: undefined; bottom: systemIcons.top }
             }
-            PropertyChanges { target: caffeine; height: caffeine.visible ? 32 : 0; anchors.leftMargin: root.inset; anchors.rightMargin: root.inset }
+            PropertyChanges { target: caffeine; height: caffeine.visible ? 32 : 0; width: root.columnWidth; anchors.rightMargin: root.inset }
             AnchorChanges {
                 target: microphone
-                anchors { right: parent.right; top: undefined; bottom: caffeine.top; left: parent.left }
+                anchors { right: parent.right; top: undefined; bottom: caffeine.top }
             }
-            PropertyChanges { target: microphone; height: microphone.visible ? 32 : 0; anchors.leftMargin: root.inset; anchors.rightMargin: root.inset }
+            PropertyChanges { target: microphone; height: microphone.visible ? 32 : 0; width: root.columnWidth; anchors.rightMargin: root.inset }
             AnchorChanges {
                 target: screenSharing
-                anchors { right: parent.right; top: undefined; bottom: microphone.top; left: parent.left }
+                anchors { right: parent.right; top: undefined; bottom: microphone.top }
             }
-            PropertyChanges { target: screenSharing; height: screenSharing.visible ? 32 : 0; anchors.leftMargin: root.inset; anchors.rightMargin: root.inset }
+            PropertyChanges { target: screenSharing; height: screenSharing.visible ? 32 : 0; width: root.columnWidth; anchors.rightMargin: root.inset }
             AnchorChanges {
                 target: tray
                 anchors { right: undefined; top: undefined; bottom: screenSharing.top; horizontalCenter: parent.horizontalCenter }
@@ -1924,13 +1925,13 @@ Window {
             PropertyChanges { target: tray; anchors.rightMargin: 0; anchors.bottomMargin: 4 }
             AnchorChanges {
                 target: transferIndicator
-                anchors { right: parent.right; top: undefined; bottom: tray.top; left: parent.left }
+                anchors { right: parent.right; top: undefined; bottom: tray.top }
             }
             PropertyChanges {
                 target: transferIndicator
                 height: transferIndicator.visible ? 44 : 0
                 anchors.rightMargin: root.inset
-                anchors.leftMargin: root.inset
+                width: root.columnWidth
                 anchors.bottomMargin: 4
             }
         }
