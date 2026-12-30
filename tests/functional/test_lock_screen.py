@@ -8,13 +8,15 @@ is read from the screen, a dot per character."""
 
 import contextlib
 import os
+import re
 import shlex
 import signal
 import tempfile
 import time
 import unittest
 
-from harness import BUILD, Session
+from harness import BUILD, Image, Session
+from test_system_appearance import RED, close, write_cursor_theme
 
 VELA_LOCK = os.path.join(BUILD, "lock", "vela-lock")
 
@@ -29,6 +31,41 @@ ACCENT = (91, 140, 255)
 DELAY_MS, INTERVAL_MS = 600, 40
 PASSWORD = "abcdefghijklmnopqrst"
 HOLD_MS = DELAY_MS + 8 * INTERVAL_MS
+
+
+@unittest.skipUnless(os.path.exists(VELA_LOCK), "vela-lock is not built")
+class LockPointer(unittest.TestCase):
+    def test_default_cursor_on_each_output(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        write_cursor_theme(directory, "vela-red", [RED])
+        launcher = f"env WAYLAND_DEBUG=client {shlex.quote(VELA_LOCK)}"
+        with Session(env={"VELA_LOCK": launcher, "XCURSOR_PATH": directory,
+                          "XCURSOR_THEME": "vela-red", "XCURSOR_SIZE": "24"}) as vela:
+            def check_pointer(output, offset):
+                # The compositor can leave its own arrow in place. Check that
+                # the locker requests one with this enter's serial as well.
+                def requested(_):
+                    trace = vela.log_text()[offset:]
+                    enter = re.search(r"wl_pointer[#@]\d+\.enter\((\d+),", trace)
+                    return enter and f".set_shape({enter[1]}, 1)" in trace
+
+                vela.wait_for(requested, read_state=False, what="the locker's default cursor request")
+                path = os.path.join(directory, "cursor.png")
+
+                def visible(_):
+                    vela.screenshot(path, output=output, region=(304, 304, 1, 1), cursor=True)
+                    return close(Image.read(path).at(0, 0), RED)
+
+                vela.wait_for(visible, read_state=False, what="the themed cursor on the lock screen")
+
+            vela.input("move", 300, 300)
+            vela.command("lock")
+            check_pointer(0, 0)  # Stationary when the first lock surface maps.
+            vela.command("test-output add 1920x1080")
+            vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
+            offset = len(vela.log_text())
+            vela.input("move", 1920 + 300, 300)
+            check_pointer(1, offset)
 
 
 @unittest.skipUnless(os.path.exists(VELA_LOCK), "vela-lock is not built")

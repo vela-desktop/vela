@@ -16,6 +16,13 @@ yield space to the field, messages and [keyboard](keyboard.md). Only the
 active display shows the form. It distinguishes a rejected password from
 an unavailable authentication service. Both leave the session locked.
 
+Wayland leaves the pointer image undefined when it enters a surface.
+On each `wl_pointer.enter`, including when the lock appears under a
+stationary mouse, the locker requests the default arrow with that event's
+serial through `cursor-shape-v1`. The compositor handles the theme, scale
+and [hiding the pointer during touch](touch.md). On compositors without
+the protocol the locker keeps the previous behavior.
+
 An output can accept typing while the compositor is still securing other
 displays. Enter preserves the text until `ext_session_lock_v1.locked`
 arrives. Press Enter again after that event to start authentication.
