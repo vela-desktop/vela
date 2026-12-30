@@ -201,6 +201,16 @@ case "$backend" in
     *)
         fail unsupported "unsupported Beta distribution: ${ID:-unknown}" ;;
 esac
+
+# Snapshot the installed package only once we own the shared update lock.
+# Another run can finish between channel selection and lock acquisition.
+mkdir -p "$CACHE"
+exec 9>"$CACHE/update.lock"
+if ! flock -n 9; then
+    fail busy "another update is already running"
+fi
+locked=1
+state begin --pid $$ --action "$action" --channel beta || true
 installed=$(betaVersion || true)
 # What the check reports as installed: vela, or vela-git when this run
 # switches channel.
@@ -213,13 +223,6 @@ else
     [ -z "$report_version" ] || report_package=vela-git
 fi
 
-mkdir -p "$CACHE"
-exec 9>"$CACHE/update.lock"
-if ! flock -n 9; then
-    fail busy "another update is already running"
-fi
-locked=1
-state begin --pid $$ --action "$action" --channel beta || true
 work=$(mktemp -d "$CACHE/beta.XXXXXXXX")
 
 # download URL FILE SECONDS: a GitHub download, failing with the code that
@@ -511,6 +514,10 @@ installVerified() {
     esac
     (cd "$PACKAGES" && sudo /usr/bin/python3 -I -S "$@")
 }
+# A package manager or a different user's updater can run during the download.
+if [ "$(betaVersion || true)" != "$installed" ]; then
+    fail busy "the installed Beta changed during this update. Please retry."
+fi
 phase installing
 case "$backend" in
 arch)
@@ -529,7 +536,10 @@ fedora)
         set -- dnf install -y --allowerasing
     fi ;;
 ubuntu)
-    set -- apt-get install -y --allow-downgrades
+    set -- apt-get install -y
+    if [ -n "$requested_tag" ] && [ "$comparison" = newer ]; then
+        set -- "$@" --allow-downgrades
+    fi
     if [ "$force" = 1 ] && [ "$current" = 1 ]; then
         set -- "$@" --reinstall
     fi ;;

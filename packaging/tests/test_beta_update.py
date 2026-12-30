@@ -115,12 +115,18 @@ elif name == "rpm":
         sys.exit(1)
     print(os.environ["TEST_INSTALLED"])
 elif name == "dpkg-query":
+    if pathlib.Path(os.environ["HOME"], "updated").exists():
+        os.environ["TEST_INSTALLED"] = "0.2.0"
     if args[-1] != "vela" or not os.environ.get("TEST_INSTALLED"):
         sys.exit(1)
     print("install ok installed\t" + os.environ["TEST_INSTALLED"])
 elif name == "flock":
+    if os.environ.get("TEST_UPDATED_AT_LOCK"):
+        pathlib.Path(os.environ["HOME"], "updated").touch()
     sys.exit(1 if os.environ.get("TEST_BUSY") else 0)
 elif name == "cosign":
+    if os.environ.get("TEST_UPDATED_DURING_DOWNLOAD"):
+        pathlib.Path(os.environ["HOME"], "updated").touch()
     pathlib.Path(os.environ["TEST_VERIFIED"]).write_text(json.dumps(args))
     sys.exit(1 if os.environ.get("TEST_REJECT_ATTEST") else 0)
 elif name in ("dnf", "apt-get"):
@@ -430,7 +436,7 @@ class BetaUpdateTests(unittest.TestCase):
         cases = [
             ("fedora", "44", "0.1.11-1.fc44", ["dnf", "reinstall", "-y"]),
             ("fedora", "45", "0.1.11-1.fc45", ["dnf", "reinstall", "-y"]),
-            ("ubuntu", "26.10", "0.1.11", ["apt-get", "install", "-y", "--allow-downgrades", "--reinstall"]),
+            ("ubuntu", "26.10", "0.1.11", ["apt-get", "install", "-y", "--reinstall"]),
         ]
         for distro, release, installed, command in cases:
             with self.subTest(distro=distro, release=release):
@@ -530,8 +536,27 @@ class BetaUpdateTests(unittest.TestCase):
         self.env["TEST_SIGNED_MANIFEST"] = "1"
         result = self.run_update()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(self.calls.read_text())[:4],
-                         ["apt-get", "install", "-y", "--allow-downgrades"])
+        self.assertEqual(json.loads(self.calls.read_text())[:-1], ["apt-get", "install", "-y"])
+
+    def test_beta_reads_installed_version_after_taking_lock(self):
+        self.configure_os("ubuntu", "26.10")
+        self.env.update(TEST_SIGNED_MANIFEST="1", TEST_INSTALLED="0.1.9", TEST_UPDATED_AT_LOCK="1")
+        result = self.run_update()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("refusing implicit downgrade", result.stderr)
+        self.assertFalse(self.calls.exists())
+        # A deliberately selected older release remains installable.
+        result = self.run_update("--tag=v0.1.11")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--allow-downgrades", json.loads(self.calls.read_text()))
+
+    def test_beta_refuses_install_if_package_changed_during_download(self):
+        self.configure_os("ubuntu", "26.10")
+        self.env.update(TEST_SIGNED_MANIFEST="1", TEST_INSTALLED="0.1.9", TEST_UPDATED_DURING_DOWNLOAD="1")
+        result = self.run_update()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("changed during this update", result.stderr)
+        self.assertFalse(self.calls.exists())
 
     def test_unsupported_distributions_and_versions_are_rejected(self):
         for distro, version in (("fedora", "43"), ("ubuntu", "24.04"),
