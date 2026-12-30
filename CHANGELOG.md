@@ -12,8 +12,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 - Apps installed during a session, including Firefox, now get their icons
   in Start and on the taskbar without signing out.
-- Settings > System offers only installed password managers. If the saved
-  manager is missing, Vela waits for you to choose a replacement.
+- Settings > System offers only installed password managers. If yours is
+  missing, you can reinstall it or choose a replacement. Vela keeps your
+  saved choice until you change it.
 
 - Repeatedly opening dialogs in GTK 4 apps using Vulkan on supported Mesa
   drivers now leaves fewer temporary objects in the compositor.
