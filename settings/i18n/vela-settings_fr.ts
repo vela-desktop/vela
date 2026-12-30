@@ -4349,6 +4349,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Orbit keeps its own pinned apps, hidden apps and shortcuts. The first three pins appear on the ring.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Click a letter in the list</source>
         <translation type="unfinished"></translation>
     </message>

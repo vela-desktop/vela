@@ -58,12 +58,12 @@ class Config : public QObject {
     // Goes up when the picture chosen changes in place (edited, replaced):
     // the same source, a new image to load.
     Q_PROPERTY(int startIconRevision READ startIconRevision NOTIFY startChanged)
-    // The apps pinned to Start, above all apps (start/showPinned).
+    // Whether Start shows the pins above all apps in this layout.
     Q_PROPERTY(bool startPinned READ startPinned NOTIFY startChanged)
-    // start/hidden: the apps "Hide from Start" took out of Start
+    // The apps "Hide from Start" took out of the selected layout
     // (docs/start-menu.md §5.4), by desktop id.
     Q_PROPERTY(QStringList startHidden READ startHidden NOTIFY startHiddenChanged)
-    // start/shortcuts: the buttons beside Power (§7.2), in their fixed order.
+    // The buttons beside Power (§7.2), in their fixed order.
     Q_PROPERTY(QStringList startShortcuts READ startShortcuts NOTIFY startChanged)
     // start/letterFilter: how a letter of All apps is chosen and let go
     // (startletters.h), in their fixed order.
@@ -98,6 +98,7 @@ public:
     QStringList taskbarTrayShown() const { return m_taskbarTrayShown; }
     // Saves taskbar/trayShown; taskbarChanged follows once written.
     Q_INVOKABLE bool setTaskbarTrayShown(const QStringList& keys);
+    void setOrbitStart(bool orbit);
     // Hides an app from Start, or shows it again; false if it couldn't be
     // saved.
     Q_INVOKABLE bool setStartHidden(const QString& desktopId, bool hidden);
@@ -186,6 +187,7 @@ private:
     bool m_clipboardHistory = false;
     bool m_rememberAppUsage = true;
     qint64 m_appUsageClearedAt = 0;
+    bool m_orbitStart = false;
     bool m_startPinned = true;
     QStringList m_startHidden;
     QStringList m_startShortcuts; // set by reload()

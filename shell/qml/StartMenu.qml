@@ -72,6 +72,8 @@ Window {
     // A pin dropped among the pins (§6): the drag's copy isn't a launcher
     // copied out, and Start stays open.
     property bool pinDropped: false
+    // A drag started before a style change belongs to its original pin list.
+    property bool pinDragOrbit: false
     function launcherCopied() {
         if (pinDropped) {
             pinDropped = false
@@ -285,6 +287,11 @@ Window {
             entries.push({ separator: true })
         }
         const inStart = Shell.startPins.indexOf(id) >= 0
+        // MenuStack defers the chosen action until after it closes.
+        const openedInOrbit = root.orbit
+        const editStart = action => () => {
+            if (openedInOrbit === root.orbit) action()
+        }
         const taskbar = Tasks.isPinned(id)
             ? { key: "start.taskbar", text: qsTr("Unpin from &taskbar"), icon: "window-unpin", action: () => Tasks.unpin(id) }
             : { key: "start.taskbar", text: qsTr("Pin to &taskbar"), icon: "window-pin", action: () => Tasks.pin(id) }
@@ -295,14 +302,14 @@ Window {
         // The same flat menu for a pinned tile and for all apps; a pinned
         // tile can also move to the front.
         entries.push(inStart
-            ? { key: "start.pin", text: qsTr("&Unpin from Start"), icon: "window-unpin", action: () => Shell.unpinFromStart(id) }
-            : { key: "start.pin", text: qsTr("&Pin to Start"), icon: "window-pin", action: () => Shell.pinToStart(id) })
+            ? { key: "start.pin", text: qsTr("&Unpin from Start"), icon: "window-unpin", action: editStart(() => Shell.unpinFromStart(id)) }
+            : { key: "start.pin", text: qsTr("&Pin to Start"), icon: "window-pin", action: editStart(() => Shell.pinToStart(id)) })
         if (pinnedTile) {
-            entries.push({ key: "start.front", text: qsTr("Move to &front"), icon: "go-top", enabled: Shell.startPins.indexOf(id) > 0, action: () => Shell.moveStartPinToFront(id) })
+            entries.push({ key: "start.front", text: qsTr("Move to &front"), icon: "go-top", enabled: Shell.startPins.indexOf(id) > 0, action: editStart(() => Shell.moveStartPinToFront(id)) })
         }
         // Out of Start altogether, search included (§5.4); Settings > Start
         // brings it back.
-        const hide = { key: "start.hide", text: qsTr("&Hide from Start"), icon: "view-hidden", action: () => Config.setStartHidden(id, true) }
+        const hide = { key: "start.hide", text: qsTr("&Hide from Start"), icon: "view-hidden", action: editStart(() => Config.setStartHidden(id, true)) }
         entries.push(taskbar, desktop, hide, { separator: true }, folder, uninstall)
         return entries
     }
@@ -410,8 +417,14 @@ Window {
     onHeightChanged: if (orbit) updateBlur()
     onOrbitChanged: {
         browsing = false
-        if (visible) updateBlur()
+        if (!visible) return
+        // An open Start menu still offers actions for the previous list.
+        if (Menus.isOpen) Menus.close()
+        powerButton.menuOpen = false
+        resetSelection()
+        updateBlur()
     }
+    onFooterItemsChanged: if (visible && part === "footer") resetSelection()
 
     function close() {
         if (!motion.opened) {
@@ -583,7 +596,11 @@ Window {
         const id = ids.splice(pinnedSelection, 1)[0]
         ids.splice(to, 0, id)
         Shell.moveStartPin(id, to + 1 < ids.length ? ids[to + 1] : "")
-        select("pins", to)
+        const actual = pinned.findIndex(p => p.id === id)
+        if (actual >= 0)
+            select("pins", actual)
+        else
+            resetSelection()
     }
 
     readonly property var keyNames: ({
@@ -959,6 +976,7 @@ Window {
                     styleVariant: root.expressive ? "expressive" : ""
                     current: root.selecting && root.part === "list" && index === grid.currentIndex
                     launcherUrl: Apps.desktopUrl(appRow.appId)
+                    Drag.onDragStarted: root.pinDragOrbit = root.orbit
                     // A click on its letter keeps only that letter's apps
                     // (§5.3); on the letter chosen, all again.
                     letterChosen: Apps.letter !== ""
@@ -1050,6 +1068,7 @@ Window {
                                 containerRadius: root.expressive ? Theme.shapeExtraLarge : 0
                                 expressive: root.expressive
                                 launcherUrl: Apps.desktopUrl(modelData.id)
+                                Drag.onDragStarted: root.pinDragOrbit = root.orbit
                                 onLauncherDropped: root.launcherCopied()
                                 onActivated: {
                                     if (Apps.launchId(modelData.id)) {
@@ -1068,7 +1087,8 @@ Window {
                             anchors.fill: parent
                             keys: ["application/x-vela-start-pin"]
                             function own(drag) {
-                                return drag.source !== null && drag.source.Window.window === root
+                                return root.pinDragOrbit === root.orbit
+                                    && drag.source !== null && drag.source.Window.window === root
                                     && (drag.source.pinId !== undefined || drag.source.appId !== undefined)
                             }
                             function draggedId(drag) {
@@ -1104,9 +1124,10 @@ Window {
                                     return
                                 }
                                 const others = root.pinned.map(p => p.id).filter(p => p !== id)
-                                root.pinDropped = true
-                                Shell.moveStartPin(id, slot >= 0 && slot < others.length ? others[slot] : "")
-                                drop.accept(Qt.CopyAction)
+                                if (Shell.moveStartPin(id, slot >= 0 && slot < others.length ? others[slot] : "")) {
+                                    root.pinDropped = true
+                                    drop.accept(Qt.CopyAction)
+                                }
                             }
                         }
                     }
@@ -1286,6 +1307,9 @@ Window {
             Rectangle {
                 id: footer
                 visible: !root.orbitHome
+                // Changing the bar height can uncover the ring on a short
+                // display. Never keep a hidden power action on the keyboard.
+                onVisibleChanged: if (!visible && powerButton) powerButton.menuOpen = false
                 objectName: "startFooter"
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                 height: 60

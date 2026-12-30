@@ -116,7 +116,8 @@ class Preferences : public QObject {
     Q_PROPERTY(QString startIconSource READ startIconSource NOTIFY startChanged)
     Q_PROPERTY(QString distributionName READ distributionName NOTIFY startChanged)
     Q_PROPERTY(QString distributionLogo READ distributionLogo NOTIFY startChanged)
-    // start/showPinned: the apps pinned to Start above all apps.
+    // Visible Start items belong to the current Start style.
+    Q_PROPERTY(bool orbitStart READ orbitStart NOTIFY startChanged)
     Q_PROPERTY(bool startPinned READ startPinned WRITE setStartPinned NOTIFY startChanged)
     // start/shortcuts: the buttons beside Start's Power (docs/start-menu.md
     // §7.2), in their fixed order.
@@ -365,13 +366,14 @@ public:
     // The logo and the Start icon found again: once the icon theme is set
     // (Vela.Controls) and whenever it changes, a logo may be only there.
     void refreshStartIcon();
-    bool startPinned() const { return m_startPinned; }
+    bool orbitStart() const;
+    bool startPinned() const { return startItems().showPinned; }
     void setStartPinned(bool on);
-    QStringList startShortcuts() const { return m_startShortcuts; }
+    QStringList startShortcuts() const { return startItems().shortcuts; }
     QStringList startLetterFilter() const { return m_startLetterFilter; }
     Q_INVOKABLE void setStartShortcut(const QString& id, bool on);
     Q_INVOKABLE void setStartLetterOption(const QString& id, bool on);
-    QStringList startHidden() const { return m_startHidden; }
+    QStringList startHidden() const { return startItems().hidden; }
     // "Show": the app back in Start.
     Q_INVOKABLE void showInStart(const QString& desktopId);
     bool rememberAppUsage() const { return m_rememberAppUsage; }
@@ -696,10 +698,17 @@ private:
     bool m_showDesktopCorner = true;
     bool m_desktopIcons = true;
     QStringList m_hiddenMenuEntries;
-    bool m_startPinned = true;
-    QStringList m_startShortcuts;
+    struct StartItems {
+        bool showPinned = true;
+        QStringList shortcuts;
+        QStringList hidden;
+    };
+    StartItems m_standardItems;
+    StartItems m_orbitItems;
+    mutable std::optional<bool> m_orbitStart;
+    const StartItems& startItems() const { return orbitStart() ? m_orbitItems : m_standardItems; }
+    StartItems& startItems() { return orbitStart() ? m_orbitItems : m_standardItems; }
     QStringList m_startLetterFilter;
-    QStringList m_startHidden;
     bool m_rememberAppUsage = true;
     QString m_startIcon = QStringLiteral("vela");
     QString m_startIconSource;

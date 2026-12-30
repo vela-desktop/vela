@@ -1122,6 +1122,54 @@ private slots:
         QCOMPARE(saved(QStringLiteral("appearance/appTheme")).toString(), QStringLiteral("dark"));
     }
 
+    void orbitStartFollowsTheEffectiveStyle()
+    {
+        QVERIFY(writeFile(QStringLiteral("config/vela/themes/startmenu/ring.conf"), "startmenu-variant=orbit\n"));
+        QVERIFY(writeFile(QStringLiteral("config/vela/themes/at-night.conf"), "dark.startmenu-variant=orbit\n"));
+        write("[appearance]\nappTheme=dark\n[start]\nhidden=a.desktop\norbitHidden=b.desktop\n");
+        Preferences prefs;
+        const auto restore = qScopeGuard([&prefs, theme = prefs.visualTheme()] {
+            prefs.setSurfaceStyle(QStringLiteral("startmenu"), QString());
+            prefs.setVisualTheme(theme);
+        });
+        QVERIFY(!prefs.orbitStart());
+        prefs.setStartShortcut(QStringLiteral("files"), false);
+        prefs.setStartPinned(false);
+        prefs.setSurfaceStyle(QStringLiteral("startmenu"), QStringLiteral("ring"));
+        QVERIFY(prefs.orbitStart());
+        QVERIFY(prefs.startPinned());
+        QCOMPARE(prefs.startHidden(), QStringList { QStringLiteral("b.desktop") });
+        QVERIFY(prefs.startShortcuts().contains(QStringLiteral("files")));
+        Preferences other;
+        other.setStartShortcut(QStringLiteral("music"), true);
+        prefs.setStartShortcut(QStringLiteral("home"), true);
+        QVERIFY(prefs.startShortcuts().contains(QStringLiteral("music")));
+        prefs.showInStart(QStringLiteral("b.desktop"));
+        QVERIFY(!saved(QStringLiteral("start/orbitHidden")).isValid());
+        QCOMPARE(saved(QStringLiteral("start/hidden")).toStringList(), QStringList { QStringLiteral("a.desktop") });
+        prefs.setSurfaceStyle(QStringLiteral("startmenu"), QString());
+        QVERIFY(!prefs.orbitStart());
+        QVERIFY(!prefs.startPinned());
+        QVERIFY(!prefs.startShortcuts().contains(QStringLiteral("home")));
+        prefs.showInStart(QStringLiteral("a.desktop"));
+
+        prefs.setVisualTheme(QStringLiteral("at-night"));
+        QVERIFY(prefs.orbitStart());
+        QVERIFY(prefs.startShortcuts().contains(QStringLiteral("home")));
+        prefs.setShellTheme(QStringLiteral("light"));
+        QVERIFY(!prefs.orbitStart());
+        QVERIFY(prefs.startHidden().isEmpty());
+        prefs.setShellTheme(QStringLiteral("dark"));
+        Preferences again;
+        QVERIFY(again.orbitStart());
+        QVERIFY(again.startPinned());
+        QVERIFY(again.startHidden().isEmpty());
+        again.setStartPinned(false);
+        QCOMPARE(saved(QStringLiteral("start/orbitShowPinned")), QVariant(false));
+        again.setStartPinned(true);
+        QCOMPARE(saved(QStringLiteral("start/showPinned")), QVariant(false));
+    }
+
     // Personalization > Start (docs/start-menu.md §10): the shortcuts beside
     // Power in their fixed order, the hidden apps shown again, the usage
     // history turned off and cleared.

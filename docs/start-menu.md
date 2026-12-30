@@ -64,7 +64,7 @@ GNOME, macOS and COSMIC, never the rule.
 
 From top to bottom ([StartMenu.qml](../shell/qml/StartMenu.qml)): a search
 field that always has the keyboard, "Pinned" (a grid of six columns,
-`start/pinned` in `vela-shell.conf`), "All apps" (the same grid, sorted by
+saved by layout in `vela-shell.conf`, §11), "All apps" (the same grid, sorted by
 name), and a footer with the user's initial and name and a Power button
 whose menu offers Sleep, Sign out, Restart and Shut down.
 
@@ -93,11 +93,24 @@ whose menu offers Sleep, Sign out, Restart and Shut down.
 ### Orbit overview
 
 With the [Orbit variant](theme-system.md#vela-orbit), press Super or click
-the sail. The first three visible pins follow Start's order. Empty positions
+the sail. The first three visible pins follow Orbit's order. Empty positions
 offer navigation actions. The lower half opens Media, Work and System, with
 up to six visible launchers per group from the desktop files' categories.
 Click the center to return from a group or to see All apps. Start still
 accepts typing immediately. Esc backs out one level at a time.
+
+Orbit has its own pins, hidden apps, visibility of the pinned section and
+shortcuts beside Power. It starts with the usual defaults, even if another
+layout was customized first. Vela Official, Expressive and the other layouts
+keep sharing the original lists. This lets users arrange the three ring
+positions independently of the wider grid. Removing the last pin leaves
+that list empty, including after a restart.
+
+The effective `startmenu-variant` chooses the lists, including a Start style
+override or a light or dark mode override. This applies to the ring, the
+compact view, the desktop's pin command and Settings > Start. Changing
+only the taskbar style leaves the lists alone. The Start icon, letter
+controls and app usage history remain shared.
 
 On the ring, hold Shift and press Q, W or E for the upper half, A, S or
 D for the lower half, or 1 through 6 for a visible window. The numbers
@@ -415,8 +428,8 @@ A row's menu gets **"Hide from Start"** (key `start.hide`, so it can itself
 be hidden in Settings > Personalization > Context menus). A hidden app
 **leaves Start entirely**: "All apps", the pins and the search results. It
 comes back from Settings > Start, which lists the hidden apps with "Show"
-beside each. The list is `start/hidden` in `vela-shell.conf`, by desktop
-id.
+beside each. The list is `start/orbitHidden` for Orbit and `start/hidden`
+for all other layouts, by desktop id. Orbit's groups use its hidden list too.
 
 Hidden is not uninstalled and doesn't touch the `.desktop` file: other
 desktops and Vela's taskbar (pins, running windows) still see the app, and
@@ -685,10 +698,10 @@ follows Settings' changes as it does for every other key):
 
 | Key | Values | Default |
 |---|---|---|
-| `start/pinned` | desktop ids, in order | today's |
-| `start/hidden` | desktop ids | empty |
-| `start/showPinned` | bool | `true` |
-| `start/shortcuts` | ids among `settings`, `files`, `documents`, `downloads`, `pictures`, `music`, `videos`, `home`, `trash` | `settings, files` |
+| `start/pinned`, `start/orbitPinned` | desktop ids, in order | built-in list |
+| `start/hidden`, `start/orbitHidden` | desktop ids | empty |
+| `start/showPinned`, `start/orbitShowPinned` | bool | `true` |
+| `start/shortcuts`, `start/orbitShortcuts` | ids among `settings`, `files`, `documents`, `downloads`, `pictures`, `music`, `videos`, `home`, `trash` | `settings, files` |
 | `start/letterFilter` | ids among `listLetter`, `wheel`, `swipe`, `keyboard`, `chip`, `clickAgain`, `escape`, `resetOnOpen` (§5.3); `none` for none | all but `keyboard` |
 | `start/rememberUsage` | bool | `true` |
 | `start/usageClearedAt` | seconds since the epoch | `0` |
@@ -775,6 +788,8 @@ QML tests (`shell/tests`, Qt Quick Test):
   footer overflow, the alphabet fitting, rows not cut;
 - existing `start/pinned` lists keep working, including pins that
   today's de-duplication by name hid;
+- change the Start style in both directions with different pins, hidden
+  apps, shortcut lists and pin visibility, then restart with one list empty;
 - hiding: the app leaves the list, the pins and the search,
   "Show" brings it back.
 

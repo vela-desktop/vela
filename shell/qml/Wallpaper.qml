@@ -200,9 +200,11 @@ Window {
         if (single && single.isApp) {
             const id = Apps.idForDesktopFile(single.path)
             if (id !== "") {
+                // A deferred command from an old menu cannot edit the other layout.
+                const orbit = Styles.startMenu.orbit
                 entries.push(Shell.startPins.indexOf(id) >= 0
-                    ? { key: "file.pinStart", text: qsTr("Unpin from &Start"), icon: "window-unpin", action: () => Shell.unpinFromStart(id) }
-                    : { key: "file.pinStart", text: qsTr("Pin to &Start"), icon: "window-pin", action: () => Shell.pinToStart(id) })
+                    ? { key: "file.pinStart", text: qsTr("Unpin from &Start"), icon: "window-unpin", action: () => { if (orbit === Styles.startMenu.orbit) Shell.unpinFromStart(id) } }
+                    : { key: "file.pinStart", text: qsTr("Pin to &Start"), icon: "window-pin", action: () => { if (orbit === Styles.startMenu.orbit) Shell.pinToStart(id) } })
             }
         }
         entries.push(

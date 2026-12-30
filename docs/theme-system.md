@@ -165,8 +165,9 @@ strip when the islands would overlap. The Orbit taskbar provides
 [Relay](taskbar.md#93-relay-in-vela-orbit) across outputs and desktops.
 
 [Orbit Start](start-menu.md#orbit-overview) loads its overview only while
-open. It uses Start's existing catalog, pins, search, power menu and launch
-actions. The shell asks for one snapshot per visible window, up to six on
+open. It shares the app catalog, search and launch actions with the other
+layouts. Its pins, hidden apps and shortcuts are independent, so organizing
+the ring leaves the other layouts alone. The shell asks for one snapshot per visible window, up to six on
 the current page. Two readbacks at a time leave capacity for other clients.
 Changing pages retires queued work. Orbit can reuse a capture in progress.
 Its own captures notify only the current page, so opening Start leaves the

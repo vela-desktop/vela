@@ -12,6 +12,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+
 // The point of contact between the shell and the rest of the system:
 // - receives commands from the compositor on a Unix socket (such as
 //   "toggle-start" when you press Super);
@@ -98,6 +100,7 @@ public:
 
     Q_INVOKABLE void toggleStartMenu() { emit toggleStartRequested(); }
 
+    void setOrbitStart(bool orbit);
     QStringList startPins() const { return m_startPins; }
     Q_INVOKABLE void pinToStart(const QString& id);
     Q_INVOKABLE void unpinFromStart(const QString& id);
@@ -105,7 +108,7 @@ public:
     // A pin dragged within the pinned apps, or an app dragged there from
     // All apps (docs/start-menu.md §6): before `beforeId` (at the end when
     // empty or not pinned); an app already pinned moves.
-    Q_INVOKABLE void moveStartPin(const QString& id, const QString& beforeId);
+    Q_INVOKABLE bool moveStartPin(const QString& id, const QString& beforeId);
 
     // The window menu: an action (restore, move, resize, minimize, maximize,
     // close) on the window with that identifier, or on "active".
@@ -195,9 +198,10 @@ private:
     void handleCommand(const QByteArray& command);
     void startChooser(QLocalSocket* socket);
     QPointer<QLocalSocket> m_chooser; // the portal waiting for the choice
-    void saveStartPins();
+    bool editStartPins(const std::function<void(QStringList&)>& edit);
 
     QLocalServer m_server;
     bool m_startMenuOpen = false;
+    bool m_orbitStart = false;
     QStringList m_startPins;
 };

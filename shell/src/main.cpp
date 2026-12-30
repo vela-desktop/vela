@@ -64,6 +64,7 @@
 #include "screensharing.h"
 #include "screenwindows.h"
 #include "../../common/primaryoutput.h"
+#include "../../common/startsettings.h"
 #include "workspaces.h"
 #include "windowcapture.h"
 #include "windowicons.h"
@@ -428,7 +429,7 @@ void placeStartMenu(
     QQuickWindow* window, const QString& alignment, const QString& position, const QVariantMap& theme, bool light)
 {
     LayerWindow* layer = LayerWindow::get(window);
-    if (vela::themes::themed(theme, QStringLiteral("startmenu-variant"), light) == QStringLiteral("orbit")) {
+    if (vela::start::isOrbit(theme, light)) {
         layer->setAnchors(fill);
         window->setProperty("atLeft", false);
         return;
@@ -835,6 +836,13 @@ int main(int argc, char* argv[])
     }
     QObject::connect(&apps, &AppModel::applicationIconPathsChanged, style, &Appearance::setApplicationIconPaths);
     style->watch();
+    const auto updateStart = [&config, &shell, style] {
+        const bool orbit = vela::start::isOrbit(style->theme(), style->light());
+        shell.setOrbitStart(orbit);
+        config.setOrbitStart(orbit);
+    };
+    updateStart();
+    QObject::connect(style, &Appearance::changed, &shell, updateStart);
     const auto updateTaskbar = [&config, &power, &relay, style] {
         const auto layout = vela::themes::taskbarLayout(style->theme(), style->light());
         const bool orbit = layout.variant == QLatin1String("orbit");

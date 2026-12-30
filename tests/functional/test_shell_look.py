@@ -9,6 +9,7 @@ One of the real shell's modules (RealShell in test_shell.py sets it up), so
 each stays well within its CTest timeout.
 """
 
+import configparser
 import os
 import re
 import shlex
@@ -505,7 +506,8 @@ class OrbitShell(test_shell.RealShell):
     shell_env = {"DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/nonexistent/vela-test-system-bus",
                  "PIPEWIRE_REMOTE": "vela-no-audio", "VELA_STILL": "2026-01-14T10:30:00"}
     compositor_env = {"VELA_LOCK": f"{shlex.quote(test_shell.tool('vela-testlock'))} 700"}
-    shell_settings = "[taskbar]\nposition=left\n[start]\npinned=vela-orbit-probe.desktop\n"
+    shell_settings = ("[taskbar]\nposition=left\n[start]\npinned=shared.desktop, vela-orbit-probe.desktop\n"
+                      "orbitPinned=vela-orbit-probe.desktop\n")
 
     def prepare_shell(self):
         self.use_checkout_themes()
@@ -564,6 +566,37 @@ class OrbitShell(test_shell.RealShell):
             send("move", 42, 32, "sleep", 300, "click")
             self.vela.wait_for(lambda s: self.mapped(s, "vela-start-menu"), what="Start uncovered after a side bar")
             self.close_panel(send, "vela-start-menu")
+        self.assert_clean()
+
+    def test_switching_to_orbit_clears_the_previous_footer(self):
+        self.use("theme=vela\n", (56, 1080))
+        with self.input_session() as send:
+            self.open_panel(send, "super", "vela-start-menu")
+            # Open Power with no action selected. Its hidden menu must not
+            # swallow Escape after the ring replaces the old layout.
+            send("key", "shift+Tab", "sleep", 160, "key", "Return", "sleep", 250)
+            self.use("theme=vela-orbit\n", (1920, 64))
+            self.vela.wait_for(lambda s: (menu := self.layer(s, "vela-start-menu")) and menu["w"] == 1920,
+                               what="ring on the open Start menu")
+            self.close_panel(send, "vela-start-menu")
+        self.assert_clean()
+
+    def test_unpin_on_ring_keeps_the_other_start_pins(self):
+        path = os.path.join(self.vela.env["XDG_CONFIG_HOME"], "Vela", "vela-shell.conf")
+
+        def pins():
+            settings = configparser.RawConfigParser()
+            settings.read(path)
+            return settings["start"]
+
+        with self.input_session() as send:
+            self.open_panel(send, "super", "vela-start-menu")
+            send("move", 802, 467, "sleep", 100, "click", "right")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-context-menu"), what="first pin menu")
+            send("sleep", 250, "key", "u")
+            self.vela.wait_for(lambda _: "vela-orbit-probe.desktop" not in pins()["orbitPinned"],
+                               read_state=False, what="unpinned from the ring")
+            self.assertEqual(pins()["pinned"], "shared.desktop, vela-orbit-probe.desktop")
         self.assert_clean()
 
     def test_search_and_switch_to_a_real_window(self):

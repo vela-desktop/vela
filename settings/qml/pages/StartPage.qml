@@ -17,7 +17,9 @@ Page {
         Card {
             icon: "pin"
             title: qsTr("Show pinned apps")
-            description: qsTr("Above all apps. Turned off, Start opens on all apps and keeps your pins")
+            description: Prefs.orbitStart
+                ? qsTr("Orbit keeps its own pinned apps, hidden apps and shortcuts. The first three pins appear on the ring.")
+                : qsTr("Above all apps. Turned off, Start opens on all apps and keeps your pins")
             trailing: Switch {
                 objectName: "startPinned"
                 checked: Prefs.startPinned

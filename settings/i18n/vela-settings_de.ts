@@ -4354,6 +4354,10 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Einen Buchstaben auswählen</translation>
     </message>
     <message>
+        <source>Orbit keeps its own pinned apps, hidden apps and shortcuts. The first three pins appear on the ring.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Click a letter in the list</source>
         <translation>Klicke auf einen Buchstaben in der Liste</translation>
     </message>

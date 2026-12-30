@@ -17,7 +17,9 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
+#include <QLockFile>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -357,6 +359,67 @@ private slots:
             (QStringList { QStringLiteral("kate.desktop"), QStringLiteral("firefox.desktop") }));
         QCOMPARE(
             config.startHidden(), (QStringList { QStringLiteral("kate.desktop"), QStringLiteral("firefox.desktop") }));
+    }
+
+    void orbitStartItems()
+    {
+        write("[start]\nhidden=ark.desktop\nshowPinned=false\nshortcuts=trash\n");
+        Config config;
+        QSignalSpy hidden(&config, &Config::startHiddenChanged);
+        config.setOrbitStart(true);
+        QCOMPARE(hidden.count(), 1);
+        QVERIFY(config.startHidden().isEmpty());
+        QVERIFY(config.startPinned());
+        QCOMPARE(config.startShortcuts(), (QStringList { QStringLiteral("settings"), QStringLiteral("files") }));
+        QLockFile busy(confPath() + QStringLiteral(".lock"));
+        QVERIFY(busy.tryLock());
+        QVERIFY(!config.setStartHidden(QStringLiteral("kate.desktop"), true));
+        QVERIFY(config.startHidden().isEmpty());
+        busy.unlock();
+        QVERIFY(!QSettings().contains(QStringLiteral("start/orbitHidden")));
+        QVERIFY(config.setStartHidden(QStringLiteral("kate.desktop"), true));
+        QCOMPARE(config.startHidden(), QStringList { QStringLiteral("kate.desktop") });
+        QCOMPARE(QSettings().value(QStringLiteral("start/orbitHidden")).toStringList(), config.startHidden());
+
+        config.setOrbitStart(false);
+        QCOMPARE(config.startHidden(), QStringList { QStringLiteral("ark.desktop") });
+        QVERIFY(!config.startPinned());
+        QCOMPARE(config.startShortcuts(), QStringList { QStringLiteral("trash") });
+        QVERIFY(config.setStartHidden(QStringLiteral("ark.desktop"), false));
+        config.setOrbitStart(true);
+        QCOMPARE(config.startHidden(), QStringList { QStringLiteral("kate.desktop") });
+
+        // Settings changes the active list while Start is open.
+        hidden.clear();
+        write("[start]\nshortcuts=trash\norbitShortcuts=music\norbitShowPinned=false\n");
+        QVERIFY(hidden.wait(3000));
+        QVERIFY(config.startHidden().isEmpty());
+        QVERIFY(!config.startPinned());
+        QCOMPARE(config.startShortcuts(), QStringList { QStringLiteral("music") });
+        config.setOrbitStart(false);
+        QVERIFY(config.startPinned());
+        QCOMPARE(config.startShortcuts(), QStringList { QStringLiteral("trash") });
+    }
+
+    void inheritedStartHidden()
+    {
+        write("[start]\nhidden=other.desktop\n");
+        const auto key = QStringLiteral("start/orbitHidden");
+        QSettings defaults(QSettings::UserScope, QStringLiteral("Vela"));
+        const auto restore = qScopeGuard([&] { defaults.remove(key); });
+        const auto editor = QStringLiteral("editor.desktop");
+        const auto browser = QStringLiteral("browser.desktop");
+        defaults.setValue(key, QStringList { editor, browser });
+        defaults.sync();
+        Config config;
+        config.setOrbitStart(true);
+        QVERIFY(config.setStartHidden(editor, false));
+        QCOMPARE(config.startHidden(), QStringList { browser });
+        QVERIFY(config.setStartHidden(browser, false));
+        config.setOrbitStart(false);
+        QCOMPARE(config.startHidden(), QStringList { QStringLiteral("other.desktop") });
+        config.setOrbitStart(true);
+        QVERIFY(config.startHidden().isEmpty());
     }
 
     void findsTheLogoOnceTheIconThemeIsSet()

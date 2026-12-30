@@ -277,6 +277,8 @@ The shell's own choices (wallpaper, accent, mode, taskbar, Start, desktop) are i
 | `start/icon` | `vela` | The Start button's icon: `vela` (the sail), `distribution` (os-release's `LOGO=`, from the icon theme or a loose file in `icons/` or `pixmaps/`) or `picture`; one that can't be shown (no logo, a picture gone or not a picture) is the sail |
 | `start/iconPicture` | | The picture's file for `start/icon=picture`; the shell watches it, so an edited or deleted picture shows at once |
 | `start/showPinned` | `true` | The apps pinned to Start above all apps; off, Start opens on all apps and keeps the pins (`start/pinned`) |
+| `start/orbitShowPinned` | `true` | Show Orbit’s pinned apps, including the first three on the ring |
+| `start/orbitPinned`, `start/orbitHidden`, `start/orbitShortcuts` | [Start defaults](start-menu.md#orbit-overview) | The Orbit Start layout’s ordered pins, hidden apps and shortcuts beside Power |
 | `appearance/accentSource` | `theme` | Where the accent comes from: `theme` (the theme's wish: its `color-source`), `wallpaper` (the wallpaper's color) or `chosen` (`appearance/accent`, the color chosen in Settings > Colors). A theme's own `accent` wins over all three ([Expressive look](#expressive-look)) |
 | `desktop/showIcons` | `true` | The Desktop folder's icons on the main display (Settings → Background, or the desktop's menu) |
 | `menus/hidden` | empty | The context-menu entries turned off in Settings → Personalization → Context menu, by key (`desktop.view`, `file.copy`, `service/<file>/<action>`...); the shell and Files hide them at once ([context menus](renderer.md#14-context-menus)) |

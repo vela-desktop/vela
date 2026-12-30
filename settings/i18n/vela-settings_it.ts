@@ -4354,6 +4354,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Scegliere una lettera</translation>
     </message>
     <message>
+        <source>Orbit keeps its own pinned apps, hidden apps and shortcuts. The first three pins appear on the ring.</source>
+        <translation>Orbit gestisce separatamente le app fissate, le app nascoste e le scorciatoie. Le prime tre app fissate appaiono sull’anello.</translation>
+    </message>
+    <message>
         <source>Click a letter in the list</source>
         <translation>Clic su una lettera della lista</translation>
     </message>

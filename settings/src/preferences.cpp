@@ -8,6 +8,8 @@
 #include "keyboardoptions.h"
 #include "language.h"
 
+#include "../../common/shellsnapshot.h"
+#include "../../common/startsettings.h"
 #include "../../common/taskbarsettings.h"
 #include "../../common/privatefile.h"
 #include "../../lock/background.h"
@@ -59,7 +61,6 @@ extern "C" {
 #include <QtEndian>
 
 #include <optional>
-#include <QTemporaryFile>
 #include <QUrl>
 
 #include <algorithm>
@@ -74,52 +75,11 @@ QSettings shellSettings()
     return QSettings(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
 }
 
-// QSettings caches by size and modification time. Parse a private copy
-// of the bytes under the writer lock for both ends of a delayed edit.
-// The same copy keeps a failed save out of the shared QSettings cache.
-struct ShellSnapshot {
-    explicit ShellSnapshot(const QString& path)
-        : source(path)
-        , lock(path + QStringLiteral(".lock"))
-    {
-    }
-
-    bool open()
-    {
-        // Never wait on a busy writer on the GUI thread.
-        if (!QDir().mkpath(QFileInfo(source).absolutePath()) || !lock.tryLock()) {
-            return false;
-        }
-        QByteArray original;
-        if (source.exists()) {
-            if (!source.open(QIODevice::ReadOnly)) {
-                return false;
-            }
-            original = source.readAll();
-            if (source.error() != QFileDevice::NoError) {
-                return false;
-            }
-            source.close();
-        }
-        originalSize = original.size();
-        if (!temporary.open() || temporary.write(original) != originalSize || !temporary.flush()) {
-            return false;
-        }
-        temporary.close();
-        return true;
-    }
-
-    QFile source;
-    QLockFile lock;
-    QTemporaryFile temporary { QDir::tempPath() + QStringLiteral("/vela-settings-XXXXXX.ini") };
-    qsizetype originalSize = 0;
-};
-
 // An invalid QVariant means the override is absent. An empty optional
 // means that we could not establish a safe baseline for the edit.
 std::optional<QVariant> savedLockWallpaper()
 {
-    ShellSnapshot snapshot(shellSettings().fileName());
+    vela::ShellSnapshot snapshot(shellSettings().fileName());
     if (!snapshot.open()) {
         return std::nullopt;
     }
@@ -139,14 +99,7 @@ QString effectiveLockWallpaper(const QVariant& value)
     if (value.isValid()) {
         return value.toString();
     }
-    const auto key = QStringLiteral("lock/wallpaper");
-    QSettings organization(QSettings::UserScope, QStringLiteral("Vela"));
-    organization.setFallbacksEnabled(false);
-    if (organization.contains(key)) {
-        return organization.value(key).toString();
-    }
-    QSettings system(QSettings::SystemScope, QStringLiteral("Vela"), QStringLiteral("vela-shell"));
-    return system.value(key).toString();
+    return vela::inheritedShellValue(QStringLiteral("lock/wallpaper")).toString();
 }
 
 QString compositorConfigPath()
@@ -377,6 +330,16 @@ Preferences::Preferences(QObject* parent, WatchMode watchMode)
     : QObject(parent)
 {
     reload();
+    // Resolve the effective Start layout only if the page needs it.
+    const auto invalidateStart = [this] {
+        if (m_orbitStart.has_value()) {
+            m_orbitStart.reset();
+            emit startChanged();
+        }
+    };
+    connect(this, &Preferences::visualThemeChanged, this, invalidateStart);
+    connect(this, &Preferences::themesChanged, this, invalidateStart);
+    connect(this, &Preferences::appThemeChanged, this, invalidateStart);
     // vela.conf changes outside of here too (the shell's quick settings).
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(150);
@@ -611,15 +574,22 @@ void Preferences::loadShell(const QSettings& settings)
         m_hiddenMenuEntries = hidden;
         emit menusChanged();
     }
-    m_startPinned = settings.value(QStringLiteral("start/showPinned"), true).toBool();
-    const QStringList chosen =
-        settings.value(QStringLiteral("start/shortcuts"), vela::start::defaultShortcuts()).toStringList();
-    m_startShortcuts.clear();
-    for (const QString& id : vela::start::shortcutIds()) {
-        if (chosen.contains(id)) {
-            m_startShortcuts.append(id);
+    const auto loadItems = [&settings](StartItems& items, bool orbit) {
+        items.showPinned = settings.value(vela::start::showPinnedKey(orbit), true).toBool();
+        const QStringList chosen =
+            settings.value(vela::start::shortcutsKey(orbit), vela::start::defaultShortcuts()).toStringList();
+        items.shortcuts.clear();
+        for (const QString& id : vela::start::shortcutIds()) {
+            if (chosen.contains(id)) {
+                items.shortcuts.append(id);
+            }
         }
-    }
+        items.hidden = settings.value(vela::start::hiddenKey(orbit)).toStringList();
+        items.hidden.removeAll(QString());
+        items.hidden.removeDuplicates();
+    };
+    loadItems(m_standardItems, false);
+    loadItems(m_orbitItems, true);
     const QStringList letterChosen =
         settings.value(QStringLiteral("start/letterFilter"), vela::start::defaultLetterFilter()).toStringList();
     m_startLetterFilter.clear();
@@ -628,9 +598,6 @@ void Preferences::loadShell(const QSettings& settings)
             m_startLetterFilter.append(id);
         }
     }
-    m_startHidden = settings.value(QStringLiteral("start/hidden")).toStringList();
-    m_startHidden.removeAll(QString());
-    m_startHidden.removeDuplicates();
     m_rememberAppUsage = settings.value(QStringLiteral("start/rememberUsage"), true).toBool();
     const vela::start::Icon startIcon = vela::start::icon(settings);
     m_startIcon = startIcon.kind;
@@ -933,49 +900,17 @@ bool Preferences::saveShell(
         publishSaveError();
         return false;
     };
-    (void)current.allKeys();
-    if (current.status() != QSettings::NoError) {
-        return failed();
-    }
-    ShellSnapshot snapshot(path);
-    if (!snapshot.open()) {
-        return failed();
-    }
-    {
-        QSettings staged(snapshot.temporary.fileName(), QSettings::IniFormat);
-        (void)staged.allKeys(); // reject malformed input before changing it
-        if (staged.status() != QSettings::NoError) {
-            return failed();
-        }
-        if (applies && !applies(staged)) {
-            return false;
-        }
+    const auto result = vela::ShellSnapshot::save(current, [&](QSettings& staged) {
+        if (applies && !applies(staged)) return false;
         edit(staged);
-        staged.sync();
-        if (staged.status() != QSettings::NoError) {
-            return failed();
-        }
-    }
-    QFile serialized(snapshot.temporary.fileName());
-    if (!serialized.open(QIODevice::ReadOnly)) {
+        return true;
+    });
+    if (result == vela::ShellSnapshot::Result::Failed) {
         return failed();
     }
-    QByteArray data = serialized.readAll();
-    if (serialized.error() != QFileDevice::NoError) {
-        return failed();
+    if (result == vela::ShellSnapshot::Result::Skipped) {
+        return false;
     }
-    // QSettings caches by size and timestamp. Ensure equal-size changes
-    // made within one timestamp tick are still seen by existing readers.
-    if (data.size() == snapshot.originalSize) {
-        data.append('\n');
-    }
-    QSaveFile destination(path);
-    if (!vela::openPrivateFile(destination) || destination.write(data) != data.size() || !destination.commit()) {
-        return failed();
-    }
-    // This instance never staged writes to the real file, so sync only
-    // refreshes the shared reader cache; the native writer lock stays ours.
-    current.sync();
     m_shellSaveFailed = false;
     publishSaveError();
     return true;
@@ -1868,11 +1803,20 @@ void Preferences::showAllMenuEntries()
     emit menusChanged();
 }
 
+bool Preferences::orbitStart() const
+{
+    if (!m_orbitStart.has_value()) {
+        const auto tokens = resolveTheme(m_visualTheme).value(QStringLiteral("tokens")).toMap();
+        m_orbitStart = vela::start::isOrbit(tokens, m_shellTheme == QLatin1String("light"));
+    }
+    return *m_orbitStart;
+}
+
 void Preferences::setStartPinned(bool on)
 {
-    if (on != m_startPinned) {
-        if (setShell(QStringLiteral("start/showPinned"), on)) {
-            m_startPinned = on;
+    if (on != startItems().showPinned) {
+        if (setShell(vela::start::showPinnedKey(orbitStart()), on)) {
+            startItems().showPinned = on;
         }
         emit startChanged();
     }
@@ -1880,17 +1824,21 @@ void Preferences::setStartPinned(bool on)
 
 void Preferences::setStartShortcut(const QString& id, bool on)
 {
-    if (!vela::start::shortcutIds().contains(id) || m_startShortcuts.contains(id) == on) {
+    if (!vela::start::shortcutIds().contains(id) || startItems().shortcuts.contains(id) == on) {
         return;
     }
+    const QString key = vela::start::shortcutsKey(orbitStart());
     QStringList list;
-    for (const QString& known : vela::start::shortcutIds()) {
-        if (known == id ? on : m_startShortcuts.contains(known)) {
-            list.append(known);
-        }
-    }
-    if (setShell(QStringLiteral("start/shortcuts"), list)) {
-        m_startShortcuts = list;
+    if (saveShell([&](QSettings& staged) {
+            const auto current = vela::start::stagedList(staged, key, vela::start::defaultShortcuts());
+            for (const QString& known : vela::start::shortcutIds()) {
+                if (known == id ? on : current.contains(known)) {
+                    list.append(known);
+                }
+            }
+            staged.setValue(key, list);
+        })) {
+        startItems().shortcuts = list;
     }
     emit startChanged();
 }
@@ -1917,17 +1865,20 @@ void Preferences::setStartLetterOption(const QString& id, bool on)
 
 void Preferences::showInStart(const QString& desktopId)
 {
-    QStringList list = m_startHidden;
-    if (list.removeAll(desktopId) == 0) {
+    if (!startItems().hidden.contains(desktopId)) {
         return;
     }
-    // None left: no key at all, rather than an empty list QSettings can only
-    // write as @Invalid().
-    const bool saved = list.isEmpty()
-        ? saveShell([](QSettings& staged) { staged.remove(QStringLiteral("start/hidden")); })
-        : setShell(QStringLiteral("start/hidden"), list);
-    if (saved) {
-        m_startHidden = list;
+    // Read under the writer lock so a newly hidden app stays hidden.
+    const QString key = vela::start::hiddenKey(orbitStart());
+    QStringList list;
+    if (saveShell([&](QSettings& staged) {
+            list = vela::start::stagedList(staged, key);
+            list.removeAll(QString());
+            list.removeDuplicates();
+            list.removeAll(desktopId);
+            vela::start::saveHidden(staged, key, list);
+        })) {
+        startItems().hidden = list;
     }
     emit startChanged();
 }
