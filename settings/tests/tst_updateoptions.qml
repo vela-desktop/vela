@@ -131,6 +131,29 @@ Item {
             compare(find("channel").currentIndex, 1)
         }
 
+        function test_channel_before_first_success() {
+            Updates.status = "unknown"
+            Updates.channel = ""
+            Updates.installedPackage = ""
+            compare(find("installed").description, Updates.installedVersion)
+            Updates.installedVersion = ""
+            compare(find("channel").currentIndex, -1)
+            verify(find("channel").enabled)
+            verify(!find("advanced").visible)
+
+            choose(0)
+            const dialog = find("channelDialog")
+            tryVerify(() => dialog.visible)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !dialog.visible)
+            compare(find("channel").currentIndex, -1)
+            compare(Updates.calls, [])
+
+            Updates.channel = "beta"
+            compare(find("channel").currentIndex, 0)
+            verify(!find("advanced").visible)
+        }
+
         function test_not_while_busy() {
             Updates.activity = "installing"
             verify(!find("channel").enabled)

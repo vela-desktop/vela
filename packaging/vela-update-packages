@@ -1,0 +1,65 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Vela contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Shared by both update channels. Match the package's own name. In
+# particular, pacman -Q vela also lists vela-git, which provides it.
+# The record starts with the version. Append dpkg's full status so a
+# change in version or configuration during an update invalidates it.
+packageRecord() {
+    case "$1" in
+    arch)
+        pacman -Q "$2" 2>/dev/null | awk -v name="$2" '$1 == name { print $2 }' ;;
+    fedora)
+        # An absent RPM produces a diagnostic on stdout, not a package row.
+        rpm -q --qf '%{NAME}\t%{VERSION}-%{RELEASE}\n' "$2" 2>/dev/null |
+            awk -F '\t' -v name="$2" '$1 == name { print $2 }' ;;
+    ubuntu)
+        dpkg-query -W -f='${Package}\t${Status}\t${Version}\n' "$2" 2>/dev/null |
+            awk -F '\t' -v name="$2" '
+                $1 == name && $2 !~ / (not-installed|config-files)$/ { print $3, $2 }' ;;
+    esac
+}
+
+# An incomplete DEB owns files but cannot count as a working installation.
+# Arch and RPM records consist of the version alone.
+configuredVersion() {
+    case "$1" in
+        *" ok installed") printf '%s\n' "${1%% *}" ;;
+        *" "*) ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+installedVersion() {
+    configuredVersion "$(packageRecord "$1" "$2")"
+}
+
+# Query the databases even when the corresponding installer isn't present.
+# Only a single package in the chosen family can be replaced atomically.
+# Repeat the snapshot before installation to catch changes during a build.
+readInstalledPackages() {
+    report_package=""
+    package_record=""
+    for family in arch fedora ubuntu; do
+        for package_name in vela vela-git; do
+            record=$(packageRecord "$family" "$package_name")
+            [ -n "$record" ] || continue
+            if [ "$family" != "$1" ]; then
+                fail unsupported "package conflict: $package_name already belongs to the $family package family. Use the same package manager."
+            fi
+            if [ -n "$report_package" ]; then
+                fail unsupported "both vela and vela-git are installed. Resolve the package conflict first."
+            fi
+            report_package=$package_name
+            package_record=$record
+        done
+    done
+    # Check the package seen by the installer or dispatcher under the lock.
+    if [ -n "${VELA_EXPECTED_PACKAGE:-}" ] && [ "${report_package:-none}" != "$VELA_EXPECTED_PACKAGE" ]; then
+        fail busy "the installed package changed since the last check. Please retry."
+    fi
+    if [ "$#" = 3 ] && { [ "$report_package" != "$2" ] || [ "$package_record" != "$3" ]; }; then
+        fail busy "the installed package changed during this update. Please retry."
+    fi
+}
