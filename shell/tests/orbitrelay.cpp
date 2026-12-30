@@ -29,14 +29,15 @@ private slots:
     {
         OrbitRelay relay;
         relay.setEnabled(true);
-        const QUrl a = QUrl::fromLocalFile("/tmp/one two.txt");
-        const QUrl b = QUrl::fromLocalFile("/tmp/notes#3");
+        // A fictional project. Relay transports URLs without touching the files.
+        const QUrl a = QUrl::fromLocalFile("/project/one two.txt");
+        const QUrl b = QUrl::fromLocalFile("/project/notes#3");
         QVERIFY(relay.holdFiles({ a, b }));
         QCOMPARE(relay.fileCount(), 2);
         QCOMPARE(relay.fileName(), "one two.txt");
         QCOMPARE(relay.mimeData().keys(), QStringList { "text/uri-list" });
-        QCOMPARE(
-            relay.mimeData().value("text/uri-list").toString(), "file:///tmp/one%20two.txt\r\nfile:///tmp/notes%233");
+        QCOMPARE(relay.mimeData().value("text/uri-list").toString(),
+            "file:///project/one%20two.txt\r\nfile:///project/notes%233");
         const uint drag = relay.generation();
         relay.setEnabled(false);
         QVERIFY(!relay.available());
@@ -59,10 +60,10 @@ private slots:
         QVERIFY(!relay.holdText(QString(32769, u'a')));
         QVERIFY(!relay.holdText(QStringLiteral("a\0b")));
         QVERIFY(!relay.holdFiles({}));
-        const QUrl local = QUrl::fromLocalFile("/tmp/a");
+        const QUrl local = QUrl::fromLocalFile("/project/a");
         QVERIFY(!relay.holdFiles(QList<QUrl>(17, local)));
-        for (const char* bad : { "file:relative", "https://example.org", "file://elsewhere/tmp/a",
-                 "file:///tmp/a#anchor", "file:///tmp/a?query", "file:///tmp/a%00b" }) {
+        for (const char* bad : { "file:relative", "https://example.org", "file://elsewhere/project/a",
+                 "file:///project/a#anchor", "file:///project/a?query", "file:///project/a%00b" }) {
             QVERIFY2(!relay.holdFiles({ local, QUrl(QString::fromLatin1(bad)) }), bad);
             QVERIFY(relay.available());
             QVERIFY(relay.mimeData().isEmpty());
