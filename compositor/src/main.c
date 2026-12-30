@@ -145,11 +145,14 @@ int main(int argc, char *argv[])
     if (unsupported_gpu) {
         return VELA_EXIT_UNSUPPORTED_GPU;
     }
-    if (server) {
-        server->lock_state = lock_state;
-    }
-    if (!server || !vela_server_start(server, startup)) {
+    if (!server) {
         return 1;
+    }
+    server->lock_state = lock_state;
+    if (!vela_server_start(server, startup)) {
+        // As with a failed create, leave partial startup to process exit.
+        // The session start hook has not run, so don't run its stop hook.
+        return vela_vulkan_device_lost(server->vulkan) ? VELA_EXIT_DEVICE_LOST : 1;
     }
     vela_server_run(server);
     bool device_lost = vela_vulkan_device_lost(server->vulkan);
