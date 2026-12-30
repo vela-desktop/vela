@@ -169,7 +169,7 @@ Window {
     function showCredentialSetup() {
         root.preferences.reload()
         root.navigate("system")
-        if (root.preferences.secretBackendChoiceNeeded) {
+        if (credentialSetupDialog.choiceNeeded) {
             credentialSetupDialog.open()
         }
     }
@@ -178,7 +178,7 @@ Window {
         if (glass.length) {
             Effects.setBlur(root, glass)
         }
-        if (Router.initialPage === "credential-setup" && root.preferences.secretBackendChoiceNeeded) {
+        if (Router.initialPage === "credential-setup" && credentialSetupDialog.choiceNeeded) {
             credentialSetupDialog.open()
         }
     }
@@ -401,19 +401,21 @@ Window {
     Dialog {
         id: credentialSetupDialog
         objectName: "credentialSetupDialog"
+        readonly property bool choiceNeeded: root.preferences.secretBackendChoiceNeeded
+        onChoiceNeededChanged: if (!choiceNeeded) close()
         parent: root.contentItem
         dialogWidth: 560
         title: qsTr("Choose your password manager")
         text: qsTr("Both KWallet and GNOME's password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.")
-            .arg(Prefs.activeSecretBackend === "gnome" ? qsTr("GNOME Keyring or oo7") : qsTr("KWallet"))
+            .arg(root.preferences.activeSecretBackend === "gnome" ? qsTr("GNOME Keyring or oo7") : qsTr("KWallet"))
         buttons: [
-            { text: qsTr("KWallet (KDE)"), value: "kwallet", enabled: Prefs.isSecretBackendInstalled("kwallet") },
-            { text: qsTr("GNOME (Keyring/oo7)"), value: "gnome", enabled: Prefs.isSecretBackendInstalled("gnome") },
+            { text: qsTr("KWallet (KDE)"), value: "kwallet" },
+            { text: qsTr("GNOME (Keyring/oo7)"), value: "gnome" },
             { text: qsTr("Decide later"), value: "cancel" }
         ]
         onChosen: value => {
             if (value === "kwallet" || value === "gnome") {
-                Prefs.secretBackend = value
+                root.preferences.secretBackend = value
                 // Failed writes are reported by the visible Settings page;
                 // no persisted key means the prompt returns on next login.
             }
