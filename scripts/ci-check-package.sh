@@ -16,7 +16,6 @@ done
 for path in \
     /usr/share/wayland-sessions/vela.desktop \
     /usr/share/applications/vela-files.desktop \
-    /usr/share/applications/vela-polkit-prompt.desktop \
     /usr/share/applications/vela-report.desktop \
     /usr/share/applications/vela-settings.desktop \
     /usr/lib/vela/report/vela_report/cli.py \
@@ -33,14 +32,18 @@ for path in \
 done
 grep -Fq 'Exec=/usr/bin/vela-session' /usr/share/wayland-sessions/vela.desktop \
     || fail "Session entry does not launch /usr/bin/vela-session"
-prompt=/usr/share/applications/vela-polkit-prompt.desktop
-grep -Fxq 'Type=Application' "$prompt" || fail "Invalid polkit prompt desktop entry"
-grep -Fxq 'NoDisplay=true' "$prompt" || fail "The polkit prompt must stay out of app menus"
-grep -Fxq 'Exec="/usr/lib/vela/vela-polkit-prompt" --help' "$prompt" \
-    || fail "Launching the desktop entry must only print the polkit prompt's help"
-if grep -Eq '^(Hidden=true$|TryExec=)' "$prompt"; then
-    fail "Hidden or TryExec can prevent the host portal from finding the polkit prompt"
-fi
+# Qt registers these IDs with the host portal. Neither entry should open a second UI.
+for program in /usr/bin/vela-shell /usr/lib/vela/vela-polkit-prompt; do
+    app_id=${program##*/}
+    entry=/usr/share/applications/$app_id.desktop
+    grep -Fxq 'Type=Application' "$entry" || fail "Missing or invalid desktop entry for $app_id"
+    grep -Fxq 'NoDisplay=true' "$entry" || fail "$app_id must stay out of app menus"
+    if grep -Eq '^(Hidden=true$|TryExec=)' "$entry"; then
+        fail "Hidden or TryExec can prevent the host portal from finding $app_id"
+    fi
+    grep -Fxq "Exec=\"$program\" --help" "$entry" || fail "$app_id must only print help when launched from its entry"
+    "$program" --help | grep -Fq "Usage: $app_id" || fail "$app_id --help failed"
+done
 vela-report --help >/dev/null || fail "The reporting CLI cannot load its Python modules"
 for helper in vela-bluetooth vela-brightness vela-login-watch vela-polkit-agent vela-polkit-prompt vela-report-gui \
     vela-update-daemon vela-update-state xdg-desktop-portal-vela; do

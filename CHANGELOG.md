@@ -10,8 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
-- Opening User Account Control no longer logs a missing application ID
-  for `vela-polkit-prompt` on desktops using the XDG portal.
+- The XDG desktop portal now recognizes the shell and User Account Control.
+  Opening the dialog or restarting the portal no longer logs a missing
+  application ID.
 - The lock screen shows a text cursor in the password field and requests
   the default mouse pointer when it opens or you move between displays.
 - Apps installed during a session, including Firefox, now get their icons
