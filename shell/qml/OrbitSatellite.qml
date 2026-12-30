@@ -9,6 +9,7 @@ import Vela.Controls
 Rectangle {
     id: satellite
     objectName: "orbitSatellite"
+    required property var relay
     signal resume()
     signal menuRequested()
     readonly property bool pointing: hover.hovered && !press.pressed
@@ -19,11 +20,11 @@ Rectangle {
     border.width: 2
     border.color: Theme.accent
     color: Theme.taskbar
-    visible: Relay.holding
+    visible: relay.holding
 
     Accessible.role: Accessible.Button
-    Accessible.name: Relay.fileCount > 1 ? qsTr("%n file(s)", "", Relay.fileCount)
-        : Relay.fileCount ? Relay.fileName : qsTr("Text")
+    Accessible.name: relay.fileCount > 1 ? qsTr("%n file(s)", "", relay.fileCount)
+        : relay.fileCount ? relay.fileName : qsTr("Text")
     Accessible.description: qsTr("Drag to another app or click to resume")
     Accessible.onPressAction: resume()
 
@@ -36,7 +37,7 @@ Rectangle {
     OrbitGlyph {
         anchors.centerIn: parent
         width: 22
-        name: Relay.fileCount ? "file" : "text"
+        name: satellite.relay.fileCount ? "file" : "text"
     }
     HoverHandler { id: hover }
     TapHandler {
@@ -49,5 +50,5 @@ Rectangle {
         onLongPressed: satellite.menuRequested()
     }
 
-    OrbitDrag { anchors.fill: parent }
+    OrbitDrag { anchors.fill: parent; relay: satellite.relay }
 }

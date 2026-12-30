@@ -775,6 +775,13 @@ Window {
         opacity: motion.opacity
         z: root.orbitHome ? 1 : 0
         sourceComponent: OrbitOverview {
+            appModel: Apps
+            workspaces: Desktops
+            capture: Capture
+            relay: Relay
+            onSettingsRequested: if (System.openStartShortcut("settings")) root.close()
+            onTaskViewRequested: Shell.taskViewRequested()
+            onWindowRequested: identifier => Shell.windowAction(identifier, "activate")
             pins: Config.startPinned ? root.pinned : []
             home: root.orbitHome
             away: motion.away

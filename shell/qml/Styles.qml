@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 pragma Singleton
+pragma ComponentBehavior: Bound
 
 import QtQuick
 import Vela.Controls
@@ -28,7 +29,8 @@ QtObject {
     }
 
     // --- the taskbar (themes/taskbar/) ---
-    readonly property QtObject taskbar: QtObject {
+    readonly property TaskbarStyle taskbar: TaskbarStyle {}
+    component TaskbarStyle: QtObject {
         // The layout: taskbar-variant, -margin, -radius, -fit and -edge, read
         // by themefile.h's taskbarLayout(), the one rule that Start's placement
         // and Settings (the alignment, the preview) read too.
@@ -125,7 +127,8 @@ QtObject {
     }
 
     // --- the Start menu (themes/startmenu/) ---
-    readonly property QtObject startMenu: QtObject {
+    readonly property StartStyle startMenu: StartStyle {}
+    component StartStyle: QtObject {
         // A look of its own (a style, or the theme's keys for it): its blur is
         // rounded like the panel, glass from 4%.
         readonly property bool chosen: Style.chosenStyles.indexOf("startmenu") >= 0

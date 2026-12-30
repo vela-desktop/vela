@@ -115,11 +115,15 @@ private slots:
         apps.reload();
         apps.setHidden({ QStringLiteral("hidden.desktop") });
         apps.setQuery(QStringLiteral("Movie")); // a Start search cannot filter the ring
-        QCOMPARE(apps.orbitApps("media").size(), 1);
-        QCOMPARE(apps.orbitApps("media").first().toMap().value("id").toString(), "movie.desktop");
-        QCOMPARE(apps.orbitApps("work").first().toMap().value("name").toString(), "Editor");
-        QCOMPARE(apps.orbitApps("system").size(), 6);
-        QCOMPARE(apps.orbitApps("system").last().toMap().value("id").toString(), "Utility5.desktop");
+        const auto media = apps.orbitApps("media");
+        const auto work = apps.orbitApps("work");
+        const auto system = apps.orbitApps("system");
+        QCOMPARE(media.size(), 1);
+        QCOMPARE(media.first().toMap().value("id").toString(), "movie.desktop");
+        QVERIFY(!work.isEmpty());
+        QCOMPARE(work.first().toMap().value("name").toString(), "Editor");
+        QCOMPARE(system.size(), 6);
+        QCOMPARE(system.last().toMap().value("id").toString(), "Utility5.desktop");
         QVERIFY(apps.orbitApps("unknown").isEmpty());
     }
 

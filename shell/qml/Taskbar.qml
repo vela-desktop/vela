@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
@@ -13,6 +15,7 @@ Window {
     // area and system icons, the others the clock, like Windows.
     property bool primary: false
     property var taskModel: Tasks
+    readonly property var relay: Relay
     property bool showNumberHints: false
     readonly property string screenName: screen ? screen.name : ""
 
@@ -42,7 +45,7 @@ Window {
     // A taskbar style's layout (Styles.taskbar): floating, it is a pill (or
     // two) inside the window; the window keeps the bar's height, so windows
     // and panels stay where they are.
-    readonly property QtObject style: Styles.taskbar
+    readonly property Styles.TaskbarStyle style: Styles.taskbar
     readonly property bool floating: style.floating
     // fit: apps and tray in one pill that shrinks to them; edge: the tray in
     // a pill of its own at the screen's right edge.
@@ -67,9 +70,27 @@ Window {
     // fallback when a narrow display cannot fit the three islands.
     readonly property bool orbit: style.orbit && !vertical && !showNumberHints
         && width >= Math.max(720, 2 * (indicatorsWidth + 212))
+    // The delegate, the active app label and the clock use the same task roles.
+    component AppButton: TaskbarButton {
+        required property int index
+        required property string key
+        required property string name
+        required property string iconName
+        required property var iconWindowIds
+        required property int windowCount
+        required property bool windowActive
+        required property string desktopId
+        required property var windowIds
+        required property bool attention
+        required property string activeWindowId
+        required property bool pinned
+        required property bool hasWindows
+        required property string badgeCount
+        required property real progress
+    }
     // Keep the source app's name when the overview takes keyboard focus.
-    property Item recentTask: null
-    readonly property int satelliteRoom: style.orbit && Relay.holding ? 46 : 0
+    property AppButton recentTask: null
+    readonly property int satelliteRoom: style.orbit && root.relay.holding ? 46 : 0
     readonly property real fixedTrayWidth: indicatorsWidth + (orbit ? 0 : clock.width + satelliteRoom)
         + (transferIndicator.visible ? transferIndicator.width + 4 : 0)
     readonly property real islandTraySpace: width / 2 - clock.width / 2 - satelliteRoom - indicatorsWidth - edgeGap - 52
@@ -724,7 +745,7 @@ Window {
                 objectName: "startButton"
                 readonly property bool opened: Shell.startMenuOpen && Menus.startOutput === root.screenName
                 active: !root.orbit && opened
-                dropHighlighted: root.orbit && (opened || (springLoader.item && springLoader.item.containsDrag))
+                dropHighlighted: root.orbit && (opened || springLoader.receiving)
                 width: root.orbit ? startRow.width + 12 : root.style.buttonWidth
                 Accessible.role: Accessible.Button
                 Accessible.name: qsTr("Start")
@@ -733,6 +754,7 @@ Window {
                 onRightClicked: root.openWinX(false)
                 Loader {
                     id: springLoader
+                    readonly property bool receiving: !!item && (item as OrbitDrop).containsDrag
                     active: root.orbit && Styles.startMenu.orbit && !startButton.opened
                     anchors.centerIn: parent
                     width: startButton.width
@@ -764,7 +786,7 @@ Window {
                         text: {
                             if (!root.orbit) return ""
                             for (let i = 0; i < taskRepeater.count; ++i) {
-                                const task = taskRepeater.itemAt(i)
+                                const task = taskRepeater.itemAt(i) as AppButton
                                 if (task && task.windowActive) return task.name
                             }
                             return (startButton.opened || Menus.quickSettingsOpen || Menus.notificationCenterOpen)
@@ -830,7 +852,7 @@ Window {
                     id: taskRepeater
                     model: root.taskModel
 
-                    TaskbarButton {
+                    AppButton {
                         id: task
                         objectName: "taskButton-" + index
                         draggable: true
@@ -842,17 +864,6 @@ Window {
                             if (to !== index) root.taskModel.move(index, to)
                         }
                         onDraggingChanged: if (dragging) Menus.preview = null
-                        required property int index
-                        required property string key
-                        required property string name
-                        required property string iconName
-                        required property var iconWindowIds
-                        required property int windowCount
-                        required property bool windowActive
-                        required property string desktopId
-                        required property var windowIds
-                        required property bool attention
-                        required property string activeWindowId
                         // The next Super+N can arrive over the command socket
                         // before Wayland reports the window just chosen.
                         property string pendingCycleWindow: ""
@@ -875,11 +886,7 @@ Window {
                         onWindowIdsChanged: {
                             if (pendingCycleWindow && !windowIds.includes(pendingCycleWindow)) pendingCycleWindow = ""
                         }
-                        required property bool pinned
-                        required property bool hasWindows
                         dropHighlighted: appDrop.containsDrag && appDrop.hoveredButton === task && !appDrop.pinning
-                        required property string badgeCount
-                        required property real progress
                         countBadge: badgeCount
                         progressValue: progress
                         shortcutNumber: root.showNumberHints && Config.taskbarNumberHints && index < 10
@@ -1129,7 +1136,7 @@ Window {
             let firstAppEdge = -1
             let firstAppRow = -1
             for (let i = 0; i < taskRepeater.count; ++i) {
-                const task = taskRepeater.itemAt(i)
+                const task = taskRepeater.itemAt(i) as AppButton
                 if (!task || !appStrip.fullyVisible(task)) continue
                 const left = root.along(task)
                 const right = left + root.lengthOf(task)
@@ -1733,16 +1740,16 @@ Window {
             : parent.width - width - 12 - (root.floating ? root.sideMargin : 0)
         anchors { top: parent.top; bottom: parent.bottom }
         readonly property real dateWidth: orbitDate.visible ? orbitDate.width + 8 : 0
-        readonly property Item urgent: {
+        readonly property AppButton urgent: {
             if (!root.orbit || Notifications.silenced) return null
             for (let i = 0; i < taskRepeater.count; ++i) {
-                const task = taskRepeater.itemAt(i)
+                const task = taskRepeater.itemAt(i) as AppButton
                 if (task && task.attention) return task
             }
             return null
         }
         readonly property string activity: !root.orbit ? ""
-            : dropTarget.item && dropTarget.item.containsDrag ? "relay"
+            : dropTarget.receiving ? "relay"
             : Sharing.active ? "sharing"
             : Transfers.activeCount > 0 ? "transfer"
             : urgent ? "attention" : ""
@@ -1754,7 +1761,7 @@ Window {
         property date now: Shell.now()
         Accessible.role: Accessible.Button
         Accessible.name: qsTr("Notification center")
-        Accessible.description: root.style.orbit && Relay.available ? relayHint.text : ""
+        Accessible.description: root.style.orbit && root.relay.available ? relayHint.text : ""
         Accessible.onPressAction: { root.fromHere(); Shell.notificationCenterRequested() }
 
         // Just after each second begins, so the seconds (when shown) and the
@@ -1773,8 +1780,8 @@ Window {
             anchors.bottomMargin: root.inset
             radius: height / 2
             color: Theme.taskbar
-            border.color: dropTarget.item && dropTarget.item.containsDrag ? Theme.accent : root.style.stroke
-            border.width: dropTarget.item && dropTarget.item.containsDrag ? 2 : 1
+            border.color: dropTarget.receiving ? Theme.accent : root.style.stroke
+            border.width: dropTarget.receiving ? 2 : 1
         }
         Fill {
             anchors {
@@ -1925,9 +1932,10 @@ Window {
         }
         Loader {
             id: dropTarget
+            readonly property bool receiving: !!item && (item as OrbitDrop).containsDrag
             anchors.fill: parent
             active: root.style.orbit
-            sourceComponent: OrbitDrop {}
+            sourceComponent: OrbitDrop { relay: root.relay }
         }
     }
 
@@ -1937,6 +1945,7 @@ Window {
         x: root.orbit ? clock.x + clock.width + 6 : clock.x - 46
         anchors.verticalCenter: parent.verticalCenter
         sourceComponent: OrbitSatellite {
+            relay: root.relay
             onResume: {
                 if (!Styles.startMenu.orbit) {
                     menuRequested()
@@ -1946,11 +1955,11 @@ Window {
                 }
             }
             onMenuRequested: {
-                const generation = Relay.generation
+                const generation = root.relay.generation
                 root.openAbove([
                     { header: qsTr("Relay") },
                     { text: qsTr("Drag to another app"), enabled: false },
-                    { text: qsTr("Remove from Relay"), icon: "edit-clear", action: () => Relay.remove(generation) }
+                    { text: qsTr("Remove from Relay"), icon: "edit-clear", action: () => root.relay.remove(generation) }
                 ], satellite, true)
             }
         }
@@ -1959,11 +1968,11 @@ Window {
     Timer {
         id: relayHint
         interval: 600
-        readonly property bool onItem: !!satellite.item && satellite.item.visible && satellite.item.pointing
+        readonly property bool onItem: !!satellite.item && satellite.item.visible && (satellite.item as OrbitSatellite).pointing
         readonly property string text: onItem ? satellite.item.Accessible.description
             : qsTr("Drop text or files here to keep them in Relay for five minutes.")
         readonly property Item anchor: !root.visible || !root.style.orbit || Menus.isOpen ? null
-            : onItem ? satellite : Relay.available && clockMouse.pointing && !clockMouse.pressed && !clock.activity ? clock : null
+            : onItem ? satellite : root.relay.available && clockMouse.pointing && !clockMouse.pressed && !clock.activity ? clock : null
         function hide() {
             if (Menus.tooltip && Menus.tooltip.owner === relayHint) Menus.tooltip = null
         }
@@ -2063,26 +2072,27 @@ Window {
                 target: showDesktop
                 anchors { right: undefined; top: undefined; bottom: parent.bottom; left: parent.left }
             }
-            PropertyChanges { target: showDesktop; width: root.width; anchors.bottomMargin: root.inset }
+            PropertyChanges {
+                showDesktop.width: root.width
+                showDesktop.anchors.bottomMargin: root.inset
+            }
             AnchorChanges {
                 target: clock
                 anchors { top: undefined; bottom: showDesktop.top }
             }
             PropertyChanges {
-                target: clock
-                anchors.bottomMargin: showDesktop.visible ? 0 : root.columnEnd
-                width: root.columnWidth
-                x: root.inset
+                clock.anchors.bottomMargin: showDesktop.visible ? 0 : root.columnEnd
+                clock.width: root.columnWidth
+                clock.x: root.inset
             }
             AnchorChanges {
                 target: systemIcons
                 anchors { right: parent.right; top: undefined; bottom: battery.top }
             }
             PropertyChanges {
-                target: systemIcons
-                height: systemIcons.visible ? iconsRow.height + 16 : 0
-                anchors.rightMargin: root.inset
-                width: root.columnWidth
+                systemIcons.height: systemIcons.visible ? iconsRow.height + 16 : 0
+                systemIcons.anchors.rightMargin: root.inset
+                systemIcons.width: root.columnWidth
             }
             AnchorChanges {
                 target: battery
@@ -2098,32 +2108,46 @@ Window {
                 target: caffeine
                 anchors { right: parent.right; top: undefined; bottom: systemIcons.top }
             }
-            PropertyChanges { target: caffeine; height: caffeine.visible ? 32 : 0; width: root.columnWidth; anchors.rightMargin: root.inset }
+            PropertyChanges {
+                caffeine.height: caffeine.visible ? 32 : 0
+                caffeine.width: root.columnWidth
+                caffeine.anchors.rightMargin: root.inset
+            }
             AnchorChanges {
                 target: microphone
                 anchors { right: parent.right; top: undefined; bottom: caffeine.top }
             }
-            PropertyChanges { target: microphone; height: microphone.visible ? 32 : 0; width: root.columnWidth; anchors.rightMargin: root.inset }
+            PropertyChanges {
+                microphone.height: microphone.visible ? 32 : 0
+                microphone.width: root.columnWidth
+                microphone.anchors.rightMargin: root.inset
+            }
             AnchorChanges {
                 target: screenSharing
                 anchors { right: parent.right; top: undefined; bottom: microphone.top }
             }
-            PropertyChanges { target: screenSharing; height: screenSharing.visible ? 32 : 0; width: root.columnWidth; anchors.rightMargin: root.inset }
+            PropertyChanges {
+                screenSharing.height: screenSharing.visible ? 32 : 0
+                screenSharing.width: root.columnWidth
+                screenSharing.anchors.rightMargin: root.inset
+            }
             AnchorChanges {
                 target: tray
                 anchors { right: undefined; top: undefined; bottom: screenSharing.top; horizontalCenter: parent.horizontalCenter }
             }
-            PropertyChanges { target: tray; anchors.rightMargin: 0; anchors.bottomMargin: 4 }
+            PropertyChanges {
+                tray.anchors.rightMargin: 0
+                tray.anchors.bottomMargin: 4
+            }
             AnchorChanges {
                 target: transferIndicator
                 anchors { right: parent.right; top: undefined; bottom: tray.top }
             }
             PropertyChanges {
-                target: transferIndicator
-                height: transferIndicator.visible ? 44 : 0
-                anchors.rightMargin: root.inset
-                width: root.columnWidth
-                anchors.bottomMargin: 4
+                transferIndicator.height: transferIndicator.visible ? 44 : 0
+                transferIndicator.anchors.rightMargin: root.inset
+                transferIndicator.width: root.columnWidth
+                transferIndicator.anchors.bottomMargin: 4
             }
         }
     }

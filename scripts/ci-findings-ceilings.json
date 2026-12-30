@@ -6,14 +6,13 @@
       "range-loop-detach": 131
     },
     "qmllint": {
-      "Quick.property-changes-parsed": 22,
       "comma": 1,
       "confusing-expression-statement": 32,
       "id-shadows-member": 6,
       "import": 14,
-      "missing-property": 235,
+      "missing-property": 162,
       "property-override": 1,
-      "unqualified": 1671,
+      "unqualified": 1636,
       "unresolved-type": 1
     }
   }

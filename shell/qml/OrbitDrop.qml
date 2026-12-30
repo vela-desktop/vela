@@ -11,8 +11,9 @@ DropArea {
     // The Start button and previews open on a pause during a drag. They
     // never receive the data. Release over the actual destination instead.
     property bool spring: false
+    property var relay: null
     signal openRequested()
-    enabled: spring || Relay.available
+    enabled: spring || (!!relay && relay.available)
 
     Timer {
         interval: 500
@@ -34,7 +35,7 @@ DropArea {
     onPositionChanged: drag => drag.accept(Qt.CopyAction)
     onDropped: drop => {
         if (!spring && enabled && visible && accepts(drop)
-                && (drop.formats.includes("text/uri-list") ? Relay.holdFiles(drop.urls) : Relay.holdText(drop.text))) {
+                && (drop.formats.includes("text/uri-list") ? relay.holdFiles(drop.urls) : relay.holdText(drop.text))) {
             drop.accept(Qt.CopyAction)
         } else {
             drop.accepted = false

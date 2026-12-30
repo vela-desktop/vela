@@ -12,11 +12,18 @@ import Vela.Controls
 Item {
     id: orbit
     objectName: "orbitOverview"
+    required property var appModel
+    required property var workspaces
+    required property var capture
+    required property var relay
     required property var pins
     required property string query
     required property bool home
     required property real away
     signal dismiss()
+    signal taskViewRequested()
+    signal settingsRequested()
+    signal windowRequested(string identifier)
     signal dragging(bool active)
     signal browse()
     signal announce(string message)
@@ -27,7 +34,7 @@ Item {
     readonly property int diameter: Math.round(54 * unit)
     readonly property int centerX: Math.round(width / 2)
     readonly property int centerY: Math.round((height - 28) / 2)
-    readonly property bool carrying: Relay.holding
+    readonly property bool carrying: orbit.relay.holding
     property string group: ""
     property bool shiftHeld: false
     property int selected: -1
@@ -36,15 +43,14 @@ Item {
     readonly property var shown: windows.slice(page * 6, page * 6 + 6)
     readonly property int pages: Math.ceil(windows.length / 6)
     readonly property int firstDesktop: entries.length + shown.length
-    readonly property int afterDesktops: firstDesktop + Desktops.names.length
+    readonly property int afterDesktops: firstDesktop + orbit.workspaces.names.length
 
     // The top half follows Start's pin order. With fewer than three pins
     // use navigation actions, so no missing or hidden app becomes a target.
     readonly property var entries: {
-        Apps.catalogRevision
         const all = { name: qsTr("All apps"), glyph: "apps" }
         if (group !== "") {
-            const apps = Apps.orbitApps(group)
+            const apps = groupApps(group, appModel.catalogRevision)
             return apps.length ? apps : [all]
         }
         const top = pins.slice(0, 3)
@@ -57,18 +63,21 @@ Item {
             { name: qsTr("System"), glyph: "system" }
         ])
     }
+    // An invokable has no change signal. Refresh an open group when the
+    // app catalogue or the hidden list changes.
+    function groupApps(name, _revision) { return appModel.orbitApps(name) }
     function chooseSlot(index) {
         const entry = entries[index]
         if (!entry) return
         if (entry.id) {
-            if (!Apps.isHidden(entry.id) && Apps.launchId(entry.id)) dismiss()
+            if (!appModel.isHidden(entry.id) && appModel.launchId(entry.id)) dismiss()
         } else if (entry.settings) {
-            if (System.openStartShortcut("settings")) dismiss()
+            settingsRequested()
         } else if (entry.glyph === "apps") {
             browse()
         } else if (entry.glyph === "windows") {
             dismiss()
-            Shell.taskViewRequested()
+            taskViewRequested()
         } else {
             group = entry.glyph
             selected = -1
@@ -87,18 +96,18 @@ Item {
     }
     function chooseWindow(index) {
         if (!shown[index]) return
-        Shell.windowAction(shown[index].id, "activate")
+        windowRequested(shown[index].id)
         dismiss()
     }
     function chooseDesktop(index) {
-        if (index < 0 || index >= Desktops.names.length) return
-        Desktops.switchTo(index)
+        if (index < 0 || index >= orbit.workspaces.names.length) return
+        orbit.workspaces.switchTo(index)
         dismiss()
     }
     function refresh() {
-        const next = Capture.windowList().filter(w => {
-            const workspace = Desktops.workspaceOf(w.id)
-            return workspace === Desktops.current || workspace === -1
+        const next = capture.windowList().filter(w => {
+            const workspace = orbit.workspaces.workspaceOf(w.id)
+            return workspace === orbit.workspaces.current || workspace === -1
         })
         const sameOrder = next.length === windows.length && next.every((w, i) => w.id === windows[i].id)
         if (sameOrder && next.every((w, i) => w.title === windows[i].title && w.appId === windows[i].appId)) return
@@ -111,17 +120,17 @@ Item {
     // changes and keep the other thumbnails on a title or app-id change.
     property var thumbnails: ({})
     function capturePage() {
-        Capture.capturePage(shown.map(w => w.id))
+        orbit.capture.capturePage(shown.map(w => w.id))
     }
     onShownChanged: Qt.callLater(capturePage)
     Component.onCompleted: refresh()
-    Component.onDestruction: if (Capture) Capture.capturePage([])
+    Component.onDestruction: if (orbit.capture) orbit.capture.capturePage([])
     Connections {
-        target: Desktops
+        target: orbit.workspaces
         function onChanged() { Qt.callLater(orbit.refresh) }
     }
     Connections {
-        target: Capture
+        target: orbit.capture
         function onThumbnailReady(id) {
             if (!orbit.shown.some(w => w.id === id)) return
             const ready = Object.assign({}, orbit.thumbnails)
@@ -154,7 +163,7 @@ Item {
         else if (selected < afterDesktops) {
             const index = selected - firstDesktop
             desktops.positionViewAtIndex(index, ListView.Contain)
-            announce(Desktops.names[index])
+            announce(orbit.workspaces.names[index])
         } else announce(browseLabel.text)
     }
     function handleKey(event) {
@@ -187,7 +196,7 @@ Item {
             return true
         }
         if (key === Qt.Key_Delete && carrying) {
-            Relay.clear()
+            orbit.relay.clear()
             return true
         }
         if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) {
@@ -327,14 +336,14 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: Math.round(26 * orbit.unit)
                     color: core.held || coreHover.hovered ? Theme.accent : Theme.text
-                    name: core.back ? "back" : core.held ? (Relay.fileCount ? "file" : "text") : "search"
+                    name: core.back ? "back" : core.held ? (orbit.relay.fileCount ? "file" : "text") : "search"
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: core.width - 4
                     horizontalAlignment: Text.AlignHCenter
-                    text: core.back ? qsTr("Back") : core.held ? (Relay.fileCount > 1 ? qsTr("%n file(s)", "", Relay.fileCount)
-                        : Relay.fileCount ? Relay.fileName : qsTr("Text")) : coreHover.hovered ? qsTr("All apps") : qsTr("Type to search")
+                    text: core.back ? qsTr("Back") : core.held ? (orbit.relay.fileCount > 1 ? qsTr("%n file(s)", "", orbit.relay.fileCount)
+                        : orbit.relay.fileCount ? orbit.relay.fileName : qsTr("Text")) : coreHover.hovered ? qsTr("All apps") : qsTr("Type to search")
                     textFormat: Text.PlainText
                     elide: Text.ElideMiddle
                     color: Theme.text
@@ -372,8 +381,9 @@ Item {
                 gesturePolicy: TapHandler.WithinBounds
                 onTapped: orbit.chooseCenter()
             }
-            OrbitDrop { id: drop; anchors.fill: parent }
+            OrbitDrop { id: drop; anchors.fill: parent; relay: orbit.relay }
             OrbitDrag {
+                relay: orbit.relay
                 anchors.fill: parent
                 visible: core.held
                 onDragging: active => orbit.dragging(active)
@@ -427,14 +437,14 @@ Item {
         spacing: 6
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        currentIndex: Desktops.current
-        model: Desktops.names
+        currentIndex: orbit.workspaces.current
+        model: orbit.workspaces.names
         delegate: Fill {
             id: desktop
             required property int index
             required property string modelData
             objectName: "orbitDesktop-" + index
-            readonly property bool chosen: index === Desktops.current
+            readonly property bool chosen: index === orbit.workspaces.current
             width: Math.min(title.implicitWidth + 32, 180)
             height: desktops.height
             radius: 9

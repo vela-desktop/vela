@@ -8,6 +8,7 @@ import Vela.Controls
 // cancelled drag keeps its item and cannot remove a later offer.
 Item {
     id: source
+    required property var relay
     signal dragging(bool active)
     property double generation: 0
 
@@ -15,14 +16,14 @@ Item {
     Drag.dragType: Drag.Automatic
     Drag.supportedActions: Qt.CopyAction
     Drag.proposedAction: Qt.CopyAction
-    Drag.mimeData: Relay.mimeData
-    Drag.imageSource: Theme.icons + (Relay.fileCount ? "text-x-generic" : "edit-paste")
+    Drag.mimeData: relay.mimeData
+    Drag.imageSource: Theme.icons + (relay.fileCount ? "text-x-generic" : "edit-paste")
     Drag.onDragStarted: {
-        generation = Relay.generation
+        generation = relay.generation
         dragging(true)
     }
     Drag.onDragFinished: action => {
-        if (action === Qt.CopyAction) Relay.remove(generation)
+        if (action === Qt.CopyAction) relay.remove(generation)
         dragging(false)
     }
     DragHandler {
