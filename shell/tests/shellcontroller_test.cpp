@@ -3,6 +3,12 @@
 
 #include "shellcontroller.h"
 
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusMessage>
+#include <QDBusReply>
+#include <QDBusVirtualObject>
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QLocalSocket>
 #include <QSignalSpy>
@@ -10,9 +16,55 @@
 #include <QTemporaryDir>
 #include <QScreen>
 
+// Keeps what it is asked, and describes itself to nobody.
+class FakeLogind : public QDBusVirtualObject {
+public:
+    QString introspect(const QString&) const override { return {}; }
+    bool handleMessage(const QDBusMessage& message, const QDBusConnection& bus) override
+    {
+        calls.append(message);
+        bus.send(message.createReply());
+        return true;
+    }
+    QList<QDBusMessage> calls;
+};
+
 class ShellControllerTest : public QObject {
     Q_OBJECT
 private slots:
+    // Restart and Shut down reach logind, and the shell doesn't wait for it.
+    void restartAndShutDown()
+    {
+        if (qgetenv("VELA_TEST_PRIVATE_BUS") != "1") {
+            QSKIP("needs a private bus");
+        }
+        const QString service = QStringLiteral("org.freedesktop.login1");
+        const QString address = qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS");
+        qputenv("DBUS_SYSTEM_BUS_ADDRESS", address.toUtf8());
+        FakeLogind logind;
+        QDBusConnection bus = QDBusConnection::connectToBus(address, QStringLiteral("logind"));
+        QVERIFY(bus.registerVirtualObject(QStringLiteral("/org/freedesktop/login1"), &logind));
+        QVERIFY(bus.registerService(service));
+        // Never the computer's own.
+        const QDBusReply<QString> owner = QDBusConnection::systemBus().interface()->serviceOwner(service);
+        QCOMPARE(owner.value(), bus.baseService());
+
+        ShellController shell;
+        QElapsedTimer waited;
+        waited.start();
+        shell.reboot();
+        shell.powerOff();
+        QVERIFY2(waited.elapsed() < 1000, "the shell waited for logind");
+        QTRY_COMPARE(logind.calls.size(), 2);
+        QCOMPARE(logind.calls.at(0).member(), QStringLiteral("Reboot"));
+        QCOMPARE(logind.calls.at(1).member(), QStringLiteral("PowerOff"));
+        for (const QDBusMessage& call : std::as_const(logind.calls)) {
+            QCOMPARE(call.interface(), QStringLiteral("org.freedesktop.login1.Manager"));
+            QCOMPARE(call.arguments(), QVariantList { true }); // polkit may ask
+        }
+        QDBusConnection::disconnectFromBus(QStringLiteral("logind"));
+    }
+
     void activeOutputSnapshot()
     {
         QTemporaryDir runtime;
@@ -35,6 +87,17 @@ private slots:
             }
             socket.disconnectFromServer();
         };
+
+        QSignalSpy shortcuts(&shell, &ShellController::newShortcutRequested);
+        send("new-shortcut {\"paths\":[\"/chosen\"],\"screen\":\"DP-2\",\"directoryId\":\"0:5:123\"}\n");
+        QTRY_COMPARE(shortcuts.size(), 1);
+        QCOMPARE(shortcuts.first().at(0).toString(), "/chosen");
+        QCOMPARE(shortcuts.first().at(1).toString(), "DP-2");
+        QCOMPARE(shortcuts.first().at(2).toString(), "0:5:123");
+        send("new-shortcut [\"/first\"]\n");
+        QTRY_COMPARE(shortcuts.size(), 2);
+        QCOMPARE(shortcuts.last().at(0).toString(), "/first");
+        QVERIFY(shortcuts.last().at(2).toString().isEmpty());
 
         QCOMPARE(shell.panelScreen(), shell.primaryScreen());
         send("active-output DP-2\tvolume up\n");

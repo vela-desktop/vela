@@ -343,7 +343,7 @@ For 0.3 this supersedes the [shell-owned delay](start-menu.md#71-power)
 on physical sessions. Keep interactive authorization and errors in Start.
 Move the single Vela sleep `delay` and `PrepareForSleep` subscription
 to the compositor. Use bounded asynchronous sd-bus dispatch on the
-Wayland loop as in [Bluetooth](../compositor/src/bluetooth.c). Subscribe
+Wayland loop through [`vela_bus_watch`](../compositor/src/buswatch.h). Subscribe
 before reading `PreparingForSleep`. Acquire the delay in advance, track
 its owner and deadline and reacquire it after each transition. A shell
 restart cannot interrupt this path. Without a working guard, disable
@@ -504,8 +504,9 @@ ends, whatever the reason, and logind keeps it across its own restart.
 of the computer. Never put file names or arguments in them.
 
 - [Files](../explorer/src/fileops.cpp) holds one in the worker of each
-  copy, move, trash, restore, undo, archive creation and extraction, from its
-  first access to its cleanup. Neither a queued job nor a retained progress
+  copy, move, trash, permanent deletion, restore, undo, archive creation and
+  extraction, through cleanup. Permanent deletion takes the lock when the
+  worker starts on approved items. Neither a queued job nor a retained progress
   card holds one. The gap when a restore hands a cross-device item to a
   transfer is far shorter than the interval that starts with it.
 - [Experimental](../packaging/vela-update) and [Beta](../packaging/vela-update-beta)

@@ -51,7 +51,7 @@ the dependency to this target. Use the full build when collecting coverage.
 | **Compositor / GoogleTest** | FrameClock, vblank grid, late latching, adaptive margin, learned host latency, animation curves, output scale selection, display arrangement (overlap repair, gaps closed after unplugging, saved positions kept), pixel geometry, night light, color filters, sunrise/sunset, `vela.conf` parsing and `outputs.conf` persistence. | No |
 | **App activation** (`compositor.activation`) | Real Wayland clients and wlroots token/serial validation: background tokens with missing seat or source, stale background input and invalid serials cannot raise windows; valid foreground grants survive focus changes and source destruction, remain single-use, and cannot be issued or used while locked. Legacy X11 requests preserve the focused app or panel, minimized state and workspace; foreground dialogs still work. A click on a panel without the keyboard gives a valid token, one on an ordinary window, a stale serial or the pointer merely over the panel don't; an X11 grant works once, for its process, until it ends. Final focus effects are stubbed. `shell-notification-activation` checks on a private bus that a clicked notification's app hears the token, the action and the closing in this order, and that no other app hears the token; also that the app still hears of the click when the compositor is silent or missing, or the sender has left. `functional-shell-notification-activation` clicks popups and the notification center in the real shell and expects a Wayland and an X11 app in front, also minimized, on another desktop and behind a fullscreen app. `functional-x11` also checks repeated `_NET_ACTIVE_WINDOW` requests against both Wayland and X11 fullscreen games, including unchanged pixels and explicit restoration of the background app. | Only the functional test |
 | **Files** (`files-copies`, `files-views`) | Copy/move behavior, atomic replacement across file/directory types, failed or unsupported exchanges, processes killed immediately before/after exchange, removal errors, and a simulated full disk with `RLIMIT_FSIZE`. Under Qt Quick Test, on a real `FolderModel` over 300 files: the Details and icon views' recycled delegates take their new file's state without a fade while scrolling, and the command bar's `ToolButton` (colors, `checked`, keys, focus, tooltip) ([visual coherence](visual-coherence.md#68-controls-qt-behaves-vela-looks-d12)). | No |
-| **Shell** (`shell-*`) | `.desktop` `Exec=` parsing, default-app resolution, volume steps, the asynchronous network model with slow, failed or missing services, `Style` following `animation-effects` and `animation-duration` in `vela.conf`, and the Wi-Fi switch and airplane mode moving at once and turning back when a fake NetworkManager on a private bus refuses or never does it (`shell-requested-switches`). The shell's Bluetooth is in the Bluetooth suite. | No |
+| **Shell** (`shell-*`) | `.desktop` `Exec=` parsing, default-app resolution, volume steps, the asynchronous network model with slow, failed or missing services, `Style` following `animation-effects` and `animation-duration` in `vela.conf`, and the Wi-Fi switch and airplane mode moving at once and turning back when a fake NetworkManager on a private bus refuses or never does it (`shell-requested-switches`). Which player the media keys go to, with fake players that play, pause or hang (`shell-media-keys`). The shell's Bluetooth is in the Bluetooth suite. | No |
 | **Vela.Controls** (`controls`, `controls-no-effects`) | Qt Quick Test, offscreen, at three times Vela's durations, then with animation effects off: `Button`, `Switch` and `Slider` reach the color of each state combination, fade and turn back halfway from where they are, take the focus from Tab and not from a click, activate from Space and Enter and set their accessible role and state; a binding on `checked` or `value` survives input; the switch's knob follows a drag and slides only on its own (jumps with effects off); the slider's value is never animated and it reports when the user is done; `PanelMotion` enters, leaves, turns back when reopened without `closed()`, takes no input while leaving (mouse and keys), moves only with effects on, blurs its travel only while moving (cut to its window) and closes at once when asked; `Shadow`'s reach for each depth and its cut above and below; `ListItem`'s colors, keys and ring, `Icon`'s size and source, `Chevron`'s two shapes; `Dialog`'s buttons, Esc, Enter, one choice per opening and fade-out; `WheelScroll`'s distance a notch at any speed, its ends, strips and areas (and, in `wheelscroller`, the events Qt sends on Wayland for a wheel, a touchpad and a trackpoint) ([visual coherence](visual-coherence.md#68-controls-qt-behaves-vela-looks-d12)). The programs' own pieces have runners of their own, which add fakes of what their windows find in their context (`Vela.Bluetooth`, and the shell's `Shell` and `BluetoothPrompts`): the shell's `CheckBox`, Start's tiles, quick settings' tiles and Do not disturb (their role, name and check state read from their accessible interfaces through `AccessibleProbe`, `common/tests/accessibleprobe.h`, also when a screen reader starts later), the notification toasts and the notification center's list, quick settings' Bluetooth devices and the Bluetooth question dialog (`shell-controls`, `shell-controls-no-effects`); Settings' `RadioButton`, navigation list, theme tiles and accent swatches (their check state through `AccessibleProbe` too), brightness card and Bluetooth pieces: a device's card, a question of the agent for every kind, "Add a device" and the "still visible" line (`settings-controls`, `settings-controls-no-effects`). | No |
 | **Color and the expressive look** (`color`, `lock-look`, `lock-drawing`, `controls-expressive`, `shell-controls-expressive`, `settings-controls-expressive`, `files-views-expressive`, the first three of these with a `-no-effects` twin; the single pieces `controls-expressive-controls`, `-motion`, `-color`, `shell-controls-expressive-shell`, `-controls`, `settings-controls-expressive-controls`, `files-views-expressive-controls`) | `color`: `vela-color` (`common/color/`) against values made with Material Color Utilities: ARGB to HCT and back, the Tonal Spot roles of several sources in light and dark, the quantizer and score on synthetic pictures (one color, two at 70/30, grays falling back, a picture varying in green or in blue keeping its hue), M3's 3:1 between every pair of roles for every hue in both modes. `lock-look`: the lock screen's accent and expressive look on a private configuration, a broken one included. `lock-drawing`: the lock's drawing (`lock/drawing.h`) painted offscreen and read back, clock and login, both looks, the password's dots and their selection, the message, a narrow output, 200%. The `*-expressive` entries run each suite's `tests/expressive/` folder under an expressive test theme (`VELA_TEST_THEME=expressive`, `common/tests/quicktest.h`), checking every expressive control, card, tile and panel against the live `Theme` and `Styles` values: shapes, rest, hover and pressed colors, keys, accessibility, `Spatial`'s curves and `PanelMotion`'s overshoot, the notification center's grouped corners and toasts, Settings' and Files' navigation; under the default suites those tests skip. The `*-expressive-<piece>` entries run the same folder under a theme that sets one piece alone (`VELA_TEST_THEME=controls`, `motion`, `color`, `shell`): `tst_mixed.qml` checks what that piece changes and that the rest stays the default's, and the tests that need the whole look skip. Settings' default suite also covers the accent's source (`tst_accentcard`, `tst_themeinuse`), the expressive miniature (`tst_desktoppreview`) and `appearance/accentSource` (`settings-preferences`); `shell-appearance-effects` the wallpaper's color from broken, gray, transparent or colored pictures, a broken color cache, unknown sources and a theme with `primary` but no `accent`. | No |
 | **Settings** (`settings-displays`) | Native Wayland inventory and hotplug, modes, scale, rotation, dragged monitors snapping to an edge and overlapping layouts refused, confirmation-only persistence, explicit revert, compositor deadlines with the GUI thread blocked, client disconnection and SIGKILL, competing clients, failed commits and hotplug during preview. Uses real wlroots headless outputs and Vela’s output manager/preview; rendering and window rearrangement are stubbed. | No |
@@ -103,6 +103,113 @@ Files and shell tests:
 ctest --test-dir build -R 'files-copies|shell-' --output-on-failure
 ```
 
+### Delayed file commands in 0.3
+
+The [transfer suite](../explorer/tests/transfers.cpp) uses disposable
+paths and controlled pauses around publication and cleanup. It creates
+a private home Recycle Bin on the same filesystem as the temporary
+folders. Undo needs a usable bin even when the test runner sets
+`TMPDIR` and `XDG_DATA_HOME` on different volumes. Set `TMPDIR` to a
+directory on a different filesystem from `/dev/shm` for the cross-device
+cases. Check the skipped count as well as CTest's status.
+[Conflict tests](../explorer/tests/tst_conflicts.qml) exercise real menus
+and delayed commands. The [rename tests](../explorer/tests/tst_rename.qml)
+cover retries and replacement. The [layout tests](../explorer/tests/tst_renamelayout.qml)
+check the requested child is visible after the last batch, insert one file
+above it, then interleave 70 more entries while an editor has focus.
+A slow scan can return the requested child before entries that sort
+ahead of it. Keep showing each batch, then reveal the final row unless
+the user has already chosen something else. On a same-folder refresh,
+verify that Delete and F2 cannot act on the former selection while a
+new location is pending or unavailable.
+
+Check that the draft stays on the same row through a model reset in Details and
+all three icon sizes. Verify one submission on Enter or a click elsewhere,
+none on a refresh or Escape, and the same target after a retry.
+After a [paste](../explorer/tests/tst_tabarrivals.qml), wait for the model
+to report the new entry. A conflict dialog can outlive an entire refresh.
+Check that a later sort or directory change cannot revive an earlier
+scroll request. The [view tests](../explorer/tests/tst_views.qml) drag
+the scroll bar to both ends of a long folder. After an insertion above
+the viewport, compare the drag selection with the row under the pointer,
+including an incomplete last row in a two-column grid.
+The [desktop tests](../shell/tests/desktopclipboard.cpp) cover selection
+retirement, the shortcut wizard and Undo.
+
+- `replacedSourceWhileDeciding` changes the source while a conflict
+  waits for an answer. Copy and Move must preserve both the replacement
+  and the destination. Repeat with the original source still present
+  and with a conflict two levels below a folder being merged. Check
+  that renaming through an alias to the Recycle Bin cannot separate
+  an item from its restore record.
+- `archivePublishedOnce` and `archiveStageChanged` cover jobs that
+  wait in the queue, a competing save, a renamed private directory and
+  cancellation. Compression writes through a descriptor. Extraction uses
+  a private working directory. `cancelExtractionKeepsUserFiles` checks
+  that other users cannot enter the staging directory while the child
+  waits. `compressAcrossFoldersAndExtractManagedJob` compares the result
+  with a new sibling folder under the same creation mask. Publication
+  claims a free name on the chosen mount. A failed or interrupted job
+  never authorizes deleting a public name. Source checks cover the
+  selected roots before starting the child and before publication.
+  Files does not take a consistent snapshot of a tree being edited
+  during compression.
+- `desktopCompression` checks the `--vela-transfer` handoff to Files.
+  ZIP, TAR and 7z carry source and identity pairs. The desktop receives
+  the published name and its keys only after the archive is complete.
+  Older paste and drop requests still parse. A newer shell can also
+  specify `--folder=` before the path delimiter to reject a changed
+  destination. An older client can reject a newer operation. Undo for
+  a path-only reply stays in the original Files window.
+- `queuedBinCommand` and `restorePublication` replace both the payload
+  and its record, including between worker queues. The separate record
+  read only accepts a regular file up to 64 KiB. A malformed record
+  still has an identity for permanent deletion. An unrelated record
+  must survive. If cleanup fails after a move, report the actual name.
+- `shortcutOwnership` replaces the first new link before the last link
+  is ready and before the initiating view receives its result.
+  A selected name is literal, including trailing whitespace. Only the
+  interactive wizard parses user input as a path or URL.
+
+A selection is an approval of the listed top-level entries. Permanent
+removal inventories the selected trees in a worker. It refuses to cross
+a mount, follows no symlinks and reports partial results on cancellation.
+The [menu tests](../explorer/tests/tst_tabmenus.qml) replace an item
+between selection and confirmation. The transfer suite checks for
+replacements during removal, including between items in the same job.
+Recovery lists surviving staging directories. In `recoveryAfterStageRename`,
+a competing save prevents rollback after the private folder moves.
+The immediate report uses the open directory descriptor to locate the
+survivors. A later lookup accepts the new name only with a matching,
+nonzero birth time. Without it, including old records with a zero value,
+recovery requires the original staging name as well as the device and
+inode. A replacement must not show up in recovery. A hard interruption can
+leave children in separate levels of a staged tree. There is no automatic
+purge. A process with the same user ID can still enter private storage or
+write through a previously opened descriptor. The tests cover process
+interruption and competing filesystem operations on local mounts.
+They do not establish power-loss recovery or behavior on every network
+filesystem.
+
+The [Properties tests](../shell/tests/tst_propertiesdialog.qml) retry
+refused permission edits after a rename. They check that the new name
+still identifies the renamed item and that a symlink still points to
+the same target. In `propertiesRetryUnavailableAlias`, one selected name
+is temporarily unreachable while another changes permissions on the same
+inode. A retry accepts the restored name and rejects a replaced link.
+In `propertiesRejectEditDuringModeChange`, a writer changes the file
+after `chmod` or just before the final name check. The new mode may
+already be on disk. A stale request must leave even an unrelated file
+in the selection untouched. Properties reloads the selection and waits
+for a new edit before changing permissions again. In
+`propertiesRecheckBeforeRename`, a writer edits the target just before
+or after the name check. Even if the selected symlink stays unchanged,
+the dialog must reload and skip the rename. The tests also combine
+Read-only and Execute, including a retry after a refused permission
+change and a successful rename.
+
+### Copy and move publication
+
 For replacements between different item types, Explorer stages the complete copy
 and exchanges it with the destination using Linux `renameat2(RENAME_EXCHANGE)`.
 If the exchange fails (including unsupported kernels/filesystems), the old
@@ -116,8 +223,13 @@ power loss. Directory-to-directory replacements still merge file by file.
 
 For moves that require copying, Files records each source entry before
 copying it. After syncing the destination it checks the recorded identities
-and timestamps, unlinks only copied entries and removes only empty directories.
-A fresh recursive deletion could include files added during the transfer.
+and timestamps. Files claims each source name in a private folder, verifies
+the claimed entry and checks the published destination again. It removes
+only copied entries and empty directories. A fresh recursive deletion
+could include files added during the transfer. The tests
+`copiedSourceReplacedDuringCleanup` and `destinationReplacedDuringSourceClaim`
+force a copy when hard links are unavailable. They inject saves on each
+side of the move and verify that a failed rollback preserves both writers.
 Same-filesystem renames skip the list. New names use `RENAME_NOREPLACE`
 because an existence check alone cannot reserve them.
 
@@ -183,9 +295,22 @@ If cancellation interrupts that check, Files reports the path of the
 unverified temporary and keeps the existing destination.
 When a regular file replaces a folder, Copy checks its digest again after
 the exchange and sync. These reads use the original descriptor because
-the final mode may prevent reopening the copy. A regular file replacing
-another regular file uses a single rename that immediately replaces the
-old name.
+the final mode may prevent reopening the copy. File replacements also
+exchange names. Files reads the old regular file before and after the
+exchange so an intervening edit with the same size and timestamp cannot
+silently replace the approval. Filesystems without exchange support refuse
+the replacement. A newly arriving file or cancellation before cleanup
+causes a reverse exchange when both names can still be verified.
+
+On a same-device move over another file, Files publishes a hard link to
+the pinned source. This preserves metadata, other links and unreadable
+files. The worker claims and checks the original name before unlinking it.
+If linking is unsupported or denied, the worker can still attempt a
+verified copy. Interruption can leave two names for one inode. The
+`moveReplacingFile`, `cancelFileExchange` and
+`interruptedReplacementKeepsBothItems` tests cover replacement by
+another writer, the link fallback, a FIFO without a writer and a worker
+killed at the exchange or before claiming the source name.
 
 During cleanup of a displaced folder, Copy and Move recheck the published
 item's identity and metadata after scanning the old tree and before each
@@ -212,6 +337,10 @@ verified folder from the temporary directory or the drop folder's parent
 with `RENAME_NOREPLACE`. This requires a usable location on the same
 mount. Files refuses the fallback if it cannot rule out setgid or default
 ACL inheritance that the rename could bypass.
+
+The `files-copies-inhibit` test checks the lifetime of the idle inhibitor
+during a copy, permanent deletion and archive cancellation on a private
+bus. Running that case separately keeps `files-copies` under Memcheck.
 
 The `files-copies` tests inject `EXDEV`, a competing writer and `syncfs`
 errors at the syscall boundaries. The scan hook covers both `lstat` and
@@ -1033,6 +1162,13 @@ the test writes, including a held icon whose entry is evicted (the cases
 that draw an icon need librsvg). `functional-decorations` (GPU) has a
 client cycle through 600 app ids with `vela-pattern --cycle-app-ids`.
 
+For window icons (#446), `compositor.x11-icon` checks the property parser
+and `compositor.window-icon` checks pixel conversion, limits and deferred
+commits. The `WindowIcon` cases in `functional-shell-taskbar` compare the
+title bar and taskbar pixels of real Wayland and X11 test windows before
+and after an icon change or reset. They also cover per-window grouping,
+shell restart, launcher priority and Steam artwork without a shortcut.
+
 ## Fuzzing
 
 `fuzz/` holds libFuzzer targets for parsers of bytes Vela doesn't control:
@@ -1068,9 +1204,17 @@ build-fuzz/vela-fuzz-config -max_total_time=60 fuzz/corpus/config
 `-DVELA_BUILD_FUZZERS=ON` builds the same binaries with CMake when using
 Clang and `VELA_BUILD_COMPOSITOR=ON` / `VELA_BUILD_SHELL=ON`.
 The [fuzzing workflow](../.github/workflows/fuzz.yml) runs each target for a
-minute on PRs that touch these parsers and for ten minutes every night. A
-crash's reproducer is uploaded as an artifact; it goes into the target's
-corpus with the fix.
+minute on PRs that touch these parsers and for ten minutes every night.
+Two runners each build and run four targets in parallel. Each worker builds
+its own binary once and uses a private copy of that target's corpus.
+Only the runner with the three Qt targets needs Qt. The fourth worker on
+that runner checks DDC. A build failure or crash fails the group after the
+other targets finish. The group's artifact contains per-target logs and
+reproducers. Add a crash's reproducer to the target's corpus with the fix.
+
+Use `sh fuzz/build.sh build-fuzz config` for one parser or
+`bash fuzz/ci.sh build-fuzz-native 60 config ini command icons` to exercise
+the native group with a fresh output directory.
 
 ## Frame-path allocations
 

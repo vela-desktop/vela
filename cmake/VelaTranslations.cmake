@@ -1,13 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Let Qt normalize TS markup and discard empty and obsolete messages.
-# Unfinished drafts retain their type attribute in the filtered output.
-function(vela_read_translations path result)
-    get_target_property(lconvert Qt6::lconvert LOCATION)
-    execute_process(COMMAND "${lconvert}" -no-obsolete -no-untranslated -of ts -i "${path}"
-        OUTPUT_VARIABLE filtered COMMAND_ERROR_IS_FATAL ANY)
-    set(${result} "${filtered}" PARENT_SCOPE)
-endfunction()
+include("${CMAKE_CURRENT_LIST_DIR}/VelaGeneratedHeader.cmake")
 
 # Each app owns its catalogs. A new locale can arrive in one Weblate
 # component before the others. Never manufacture empty TS files for them.
@@ -29,16 +22,8 @@ function(vela_add_translations target directory)
         # Empty catalogs still need lupdate. A first or last translation
         # can change the picker without adding or removing a file.
         list(APPEND translations "${path}")
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
-        get_property(enabled GLOBAL PROPERTY VELA_TRANSLATION_CODES)
-        if(NOT code IN_LIST enabled)
-            vela_read_translations("${path}" filtered)
-            # Empty plural or length-variant tags alone aren't translated text.
-            string(REGEX REPLACE "</?(lengthvariant|numerusform)( variants=\"yes\")?>" "" filtered "${filtered}")
-            if(filtered MATCHES "<translation( variants=\"yes\")?>[ \t\r\n]*([^ \t\r\n<]|<[a-z])")
-                set_property(GLOBAL APPEND PROPERTY VELA_TRANSLATION_CODES "${code}")
-            endif()
-        endif()
+        set_property(GLOBAL APPEND PROPERTY VELA_TRANSLATION_CATALOGS "${path}")
+        set_property(GLOBAL APPEND_STRING PROPERTY VELA_TRANSLATION_MANIFEST "${code} ${path}\n")
     endforeach()
 
     # Without any inputs Qt synthesizes a project-wide source-language TS
@@ -57,10 +42,13 @@ endfunction()
 
 # Write one allowlist for the language picker and all consumers of vela.conf.
 function(vela_write_languages)
-    get_property(codes GLOBAL PROPERTY VELA_TRANSLATION_CODES)
-    list(SORT codes)
-    list(PREPEND codes en)
-    list(JOIN codes "," languages)
-    file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/i18n/vela_languages.h"
-        CONTENT "#pragma once\n#define VELA_LANGUAGE_CODES \"@languages@\"\n" @ONLY)
+    get_property(catalogs GLOBAL PROPERTY VELA_TRANSLATION_CATALOGS)
+    get_property(entries GLOBAL PROPERTY VELA_TRANSLATION_MANIFEST)
+    set(directory "${PROJECT_BINARY_DIR}/i18n")
+    # The manifest also invalidates the header when a catalog disappears.
+    file(CONFIGURE OUTPUT "${directory}/catalogs.txt" CONTENT "@entries@" @ONLY)
+    vela_generated_header(vela-languages "${directory}/vela_languages.h"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/GenerateLanguages.cmake"
+        ARGS "-DLCONVERT=$<TARGET_FILE:Qt6::lconvert>" "-DMANIFEST=${directory}/catalogs.txt"
+        DEPENDS Qt6::lconvert "${directory}/catalogs.txt" ${catalogs})
 endfunction()

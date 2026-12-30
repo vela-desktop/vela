@@ -10,6 +10,7 @@ Without the wait (VELA_READY_WAIT=0) every frame would wait for the app's
 GPU and the output would miss almost every vblank: the third test checks
 that the test really notices."""
 
+import subprocess
 import unittest
 
 from harness import Session, tool
@@ -35,6 +36,26 @@ class ReadyCommits(unittest.TestCase):
             return (after.output["missed"] - before.output["missed"],
                     after.output["frames"] - before.output["frames"],
                     after["held"] - before["held"])
+
+    def test_reopen_during_rendering(self):
+        for args in ([], ["--implicit"]):
+            with self.subTest(args=args), Session(env={"VELA_SYNC_FILE": "1"}) as vela:
+                path = vela.next_client_log()
+                with open(path, "w") as log:
+                    client = subprocess.Popen([tool("vela-slowgpu"), "150", "--remap", *args],
+                                              env=vela.client_env, stdout=log, stderr=subprocess.STDOUT)
+                vela.clients.append(client)
+
+                def reopened(state):
+                    if client.poll() is not None:
+                        with open(path, errors="replace") as log:
+                            self.fail(log.read())
+                    return len(state.windows) == 1 and state.windows[0]["title"] == "vela-slowgpu reopened"
+
+                first = vela.wait_for(reopened, timeout=15, what="the second role on the same surface")
+                self.assertGreaterEqual(first["held"], 2)
+                vela.wait_for(lambda s: reopened(s) and s["held"] > first["held"],
+                              what="another frame on the new role")
 
     def test_explicit_sync(self):
         missed, frames, held = self.measure()

@@ -29,6 +29,8 @@ jobs:
       security-events: write
     strategy:
       fail-fast: false
+      # Leave a runner free for builds during the initial PR fan-out.
+      max-parallel: ${{ github.event_name == 'pull_request' && 2 || 3 }}
       matrix:
         include:
           # Keep the C/C++ job name and SARIF category stable for existing checks
@@ -54,13 +56,13 @@ jobs:
       # regular Arch/Fedora builds, static analyzers and sanitizers remain the
       # separate required checks.
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build_mode }}
           queries: security-extended
 
       - name: Analyze
-        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}

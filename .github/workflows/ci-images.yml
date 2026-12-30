@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: CI toolchain images
+
+on:
+  pull_request:
+    paths:
+      - '.github/images/analysis/**'
+      - '.github/images/fuzz/**'
+      - '.github/workflows/ci-images.yml'
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish tested images from main to GHCR
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-images-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    if: github.event_name != 'workflow_dispatch' || !inputs.publish || github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy: &images
+      fail-fast: false
+      matrix:
+        kind: [analysis, fuzz]
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &build
+        name: Build and exercise the toolchain offline
+        env:
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          docker build --pull --no-cache -t "vela-ci-$KIND" ".github/images/$KIND"
+          docker run --rm --init --network none -v "$PWD:/src:ro" -w /src \
+            "vela-ci-$KIND" bash ".github/images/$KIND/check.sh"
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy: *images
+    steps:
+      - *checkout
+      - *build
+      - name: Push the tested image and record its digest for review
+        env:
+          TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/vela-ci-${{ matrix.kind }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          tag="$IMAGE:run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker tag "vela-ci-$KIND" "$tag"
+          trap 'docker logout ghcr.io' EXIT
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$tag"
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$tag")
+          test "${digest%@*}" = "$IMAGE"
+          echo "$digest" >> "$GITHUB_STEP_SUMMARY"

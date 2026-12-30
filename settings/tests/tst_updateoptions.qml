@@ -6,6 +6,7 @@ import QtTest
 import Vela.Controls
 import Vela.Updates
 import "../qml"
+import "../../common/tests/dialogs.js" as Dialogs
 
 // System > Updates' options (docs/updates.md §9.1): the automatic checks
 // switch, the channel asked first and back when not confirmed,
@@ -50,7 +51,7 @@ Item {
         function cleanup() {
             const dialog = find("channelDialog")
             if (dialog.visible) {
-                dialog.close()
+                Dialogs.reset(dialog, () => dialog.close())
                 tryVerify(() => !dialog.visible)
             }
             find("source").text = ""

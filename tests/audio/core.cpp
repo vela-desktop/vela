@@ -57,6 +57,20 @@ private slots:
         core.reset();
     }
 
+    void destructionBeforeFirstTimer()
+    {
+        auto transient = std::make_unique<Core>();
+        QSignalSpy disconnects(transient.get(), &Core::aboutToDisconnect);
+        // Flushing posted events is not a turn of the GLib main loop.
+        QCoreApplication::sendPostedEvents();
+        transient.reset();
+        QCOMPARE(disconnects.count(), 0);
+
+        Core replacement;
+        QCoreApplication::sendPostedEvents();
+        QTRY_VERIFY(replacement.connected());
+    }
+
     void builtInPipewireRatesDoNotMaskUserConfiguration()
     {
         using vela::audio::Snapshot;

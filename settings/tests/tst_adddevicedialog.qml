@@ -6,6 +6,7 @@ import QtTest
 import Vela.Bluetooth
 import Vela.Controls
 import "../qml"
+import "../../common/tests/dialogs.js" as Dialogs
 
 // "Add a device" (docs/bluetooth.md §9.1): the search while it is open, a
 // click to add, the others waiting, the question in place of the list,
@@ -40,7 +41,7 @@ Item {
             waitForRendering(dialog)
         }
         function cleanup() {
-            dialog.close()
+            Dialogs.reset(dialog, () => dialog.close())
             tryVerify(() => !dialog.visible)
         }
 

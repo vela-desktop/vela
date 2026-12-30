@@ -27,6 +27,7 @@ Item {
     property int dialogWidth: 460
     default property alias content: extra.data
     readonly property bool closing: motion.closing
+    property int opening: 0
     signal chosen(string value)
 
     anchors.fill: parent
@@ -34,6 +35,8 @@ Item {
     z: 1000
 
     function open() {
+        ++opening
+        scroller.contentY = 0
         visible = true
         motion.open()
         panel.forceActiveFocus()
@@ -86,9 +89,9 @@ Item {
             color: Theme.dialog
             border.width: dialog.expressive ? 0 : 1
             border.color: Theme.dialogStroke
-            Keys.onEscapePressed: dialog.close("cancel")
-            Keys.onReturnPressed: dialog.accept()
-            Keys.onEnterPressed: dialog.accept()
+            Keys.onEscapePressed: event => { if (!event.isAutoRepeat) dialog.close("cancel") }
+            Keys.onReturnPressed: event => { if (!event.isAutoRepeat) dialog.accept() }
+            Keys.onEnterPressed: event => { if (!event.isAutoRepeat) dialog.accept() }
 
             Flickable {
                 id: scroller
@@ -117,6 +120,7 @@ Item {
                         objectName: "title"
                         width: parent.width
                         text: dialog.title
+                        textFormat: Text.PlainText
                         visible: text !== ""
                         color: Theme.text
                         // M3's headline small: 24 (Regular) where the body is
@@ -129,6 +133,7 @@ Item {
                         objectName: "text"
                         width: parent.width
                         text: dialog.text
+                        textFormat: Text.PlainText
                         visible: text !== ""
                         // M3: the supporting text in on surface variant.
                         color: dialog.expressive ? Theme.textSecondary : Theme.text
@@ -162,7 +167,8 @@ Item {
                     layoutDirection: dialog.expressive ? Qt.RightToLeft : Qt.LeftToRight
                     Repeater {
                         model: dialog.buttons
-                        delegate: Button {
+                        delegate: AnswerButton {
+                            request: dialog.opening + ":" + modelData.value
                             required property var modelData
                             objectName: "button:" + modelData.value
                             styleVariant: dialog.styleVariant
@@ -173,7 +179,7 @@ Item {
                             // text buttons (M3's dialog actions).
                             subtle: dialog.expressive && modelData.accent !== true
                             usable: dialog.usable(modelData)
-                            onClicked: dialog.close(modelData.value)
+                            onAnswered: dialog.close(modelData.value)
                         }
                     }
                 }

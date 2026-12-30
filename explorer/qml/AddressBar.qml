@@ -105,7 +105,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: crumbContent.width + 12
                             radius: Theme.nested(address.radius, 3, Theme.radius) // 3 inside the bar
-                            color: crumbMouse.containsMouse || crumbDrop.containsDrag ? Theme.hoverLayer : Theme.restLayer
+                            color: crumbMouse.containsMouse || crumbDrop.receiving ? Theme.hoverLayer : Theme.restLayer
                             Accessible.role: Accessible.Button
                             Accessible.name: crumb.modelData.label
                             Row {
@@ -133,12 +133,11 @@ Item {
                                 onClicked: mouse => mouse.button === Qt.MiddleButton ? bar.tab.openInNewTab(crumb.modelData.location)
                                                                                      : bar.tab.navigate(crumb.modelData.location)
                             }
-                            DropArea {
+                            FileDropArea {
                                 id: crumbDrop
                                 anchors.fill: parent
                                 enabled: crumb.modelData.location.startsWith("/")
-                                onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
-                                onDropped: drop => {
+                                onFilesDropped: drop => {
                                     const act = Ops.dropActionFromModifiers()
                                     Ops.drop(drop.urls.map(u => u.toString()), crumb.modelData.location, act)
                                     drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)

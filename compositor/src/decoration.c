@@ -12,6 +12,7 @@
 #include "server.h"
 #include "text.h"
 #include "util.h"
+#include "window_icon.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -102,6 +103,8 @@ struct vela_decoration {
     double title_x, title_y; // where the title's image is, in the bar
     char *app_id;
     bool has_icon;
+    bool app_icon;
+    uint64_t icon_revision;
     uint32_t look_version; // the theme and Mica it's drawn with
     uint32_t text_color; // the title's and the glyphs'
     bool active;
@@ -273,26 +276,36 @@ static void clear_image(struct image *image)
     image->node = NULL;
 }
 
-// Takes over the pixels of `pixels`.
-static void set_image(struct vela_decoration *decoration, struct image *image, struct vela_image *pixels, double x,
-    double y, double logical_width, double logical_height)
+struct vela_buffer_node *vela_decoration_image_create(struct vela_server *server, struct vela_tree *parent,
+    struct vela_image *pixels, double logical_width, double logical_height)
 {
-    clear_image(image);
+    struct vela_buffer_node *node = NULL;
     int width = pixels->width;
     int height = pixels->height;
     struct wlr_buffer *buffer = vela_pixel_buffer_create(pixels);
-    struct wlr_texture *texture = wlr_texture_from_buffer(decoration->server->wlr_renderer, buffer);
+    struct wlr_texture *texture = wlr_texture_from_buffer(server->wlr_renderer, buffer);
     if (texture) {
         struct texture_owner *owner = VELA_NEW(struct texture_owner);
         owner->texture = texture;
         wlr_addon_init(&owner->addon, &buffer->addons, owner, &texture_owner_impl);
         const struct wlr_fbox src = { 0, 0, width, height };
-        image->node = vela_buffer_node_create(decoration->tree, buffer, texture, &src,
-            WL_OUTPUT_TRANSFORM_NORMAL, logical_width, logical_height);
+        node = vela_buffer_node_create(
+            parent, buffer, texture, &src, WL_OUTPUT_TRANSFORM_NORMAL, logical_width, logical_height);
+    }
+    wlr_buffer_drop(buffer);
+    return node;
+}
+
+static void set_image(struct vela_decoration *decoration, struct image *image, struct vela_image *pixels, double x,
+    double y, double logical_width, double logical_height)
+{
+    clear_image(image);
+    image->node =
+        vela_decoration_image_create(decoration->server, decoration->tree, pixels, logical_width, logical_height);
+    if (image->node) {
         vela_node_set_position(&image->node->node, x, y);
         image->node->node.hittable = true;
     }
-    wlr_buffer_drop(buffer);
 }
 
 // Keeps only the line box and a column, uncropped, as titles were before their ink was
@@ -318,7 +331,7 @@ static void keep_line_box(struct vela_image *image, struct vela_text_layout *lay
 }
 
 // The bars' text, loaded on first use (NULL: no font).
-static struct vela_text *text_engine(struct vela_server *server)
+struct vela_text *vela_decoration_text(struct vela_server *server)
 {
     if (!server->text_loaded) {
         server->text_loaded = true;
@@ -340,7 +353,18 @@ static void update_icon(struct vela_decoration *decoration, const struct vela_de
     int pixels = vela_max(1, (int)lround(VELA_DECORATION_ICON_SIZE * state->scale));
     // Keep a copy: the loader's cache may evict its entry while this bar uses it.
     struct vela_image icon = { 0 };
-    decoration->has_icon = vela_icons_app(icon_loader(decoration->server), state->app_id, pixels, &icon);
+    struct vela_icons *icons = icon_loader(decoration->server);
+    const struct vela_window_icon *window = state->window_icon;
+    // xdg-toplevel-icon overrides the default until reset. Keep installed
+    // icons ahead of the often low-resolution _NET_WM_ICON fallback.
+    if (window && window->preferred && !vela_icons_named(icons, window->name, pixels, &icon)) {
+        icon = vela_window_icon_draw(window, pixels);
+    }
+    decoration->app_icon = !icon.pixels && vela_icons_app(icons, state->app_id, pixels, &icon);
+    if (!icon.pixels && window && !window->preferred) {
+        icon = vela_window_icon_draw(window, pixels);
+    }
+    decoration->has_icon = icon.pixels != NULL;
     if (decoration->has_icon) {
         set_image(decoration, &decoration->icon, &icon, VELA_DECORATION_ICON_X,
             (HEIGHT - VELA_DECORATION_ICON_SIZE) / 2.0, VELA_DECORATION_ICON_SIZE, VELA_DECORATION_ICON_SIZE);
@@ -399,6 +423,8 @@ void vela_decoration_update(struct vela_decoration *decoration, const struct vel
     bool relooked = first || decoration->look_version != server->look_version;
     bool remaximized = first || maximized != decoration->maximized;
     bool new_app = !same_text(state->app_id, decoration->app_id);
+    bool new_icon = decoration->icon_revision != state->icon_revision;
+    bool had_icon = decoration->has_icon;
     bool new_title = !same_text(state->title, decoration->title_text);
     const struct palette *colors = palette(server);
     uint32_t text_color = active ? colors->active_text : colors->inactive_text;
@@ -413,9 +439,11 @@ void vela_decoration_update(struct vela_decoration *decoration, const struct vel
     }
 
     // The app icon, drawn at the exact physical size (§9.6).
-    if (rescaled || new_app) {
+    if (rescaled || new_app
+        || (new_icon && (!decoration->app_icon || (state->window_icon && state->window_icon->preferred)))) {
         update_icon(decoration, state);
     }
+    decoration->icon_revision = state->icon_revision;
     if (decoration->icon.node) {
         vela_node_set_opacity(&decoration->icon.node->node, active ? 1.0f : 0.6f);
     }
@@ -424,11 +452,11 @@ void vela_decoration_update(struct vela_decoration *decoration, const struct vel
     // The title, rasterized at the output's physical pixels. A new width
     // alone draws it again only when it would change, cut at another glyph:
     // an interactive resize changes the width on every frame.
-    struct vela_text *text = text_engine(server);
+    struct vela_text *text = vela_decoration_text(server);
     int max_width = (int)((width - title_x - 3 * BUTTON_WIDTH - 8) * scale);
     bool refit =
         resized && !(decoration->title.node && max_width > 0 && vela_text_fits(&decoration->title_layout, max_width));
-    if (text && (recolored || rescaled || refit || new_title || new_app)) {
+    if (text && (recolored || rescaled || refit || new_title || new_app || had_icon != decoration->has_icon)) {
         if (max_width > 0 && state->title[0]) {
             // Ink outside the line box (a "j"'s tail, an italic's slant, marks
             // stacked above a letter) widens the image to the left and above

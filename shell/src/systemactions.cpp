@@ -74,42 +74,6 @@ QString velaFilesExecutable()
     return velaTool(QStringLiteral("vela-files"), QStringLiteral("explorer"));
 }
 
-namespace vela::trash {
-
-QStringList empty(const QString& trashDirectory)
-{
-    const QDir trash(trashDirectory);
-    const QDir files(trash.filePath(QStringLiteral("files")));
-    const QDir info(trash.filePath(QStringLiteral("info")));
-    constexpr QDir::Filters entries = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System;
-    QStringList failed;
-
-    for (const QFileInfo& entry : files.entryInfoList(entries)) {
-        const bool removed = entry.isDir() && !entry.isSymLink()
-            ? QDir(entry.absoluteFilePath()).removeRecursively()
-            : QFile::remove(entry.absoluteFilePath());
-        if (!removed) failed.append(entry.fileName());
-    }
-    // Retain metadata for entries that survived deletion. Also clean orphans
-    // from operations interrupted before their .trashinfo could be removed.
-    for (const QFileInfo& record : info.entryInfoList(entries)) {
-        if (!record.fileName().endsWith(QLatin1String(".trashinfo"))) continue;
-        const QString name = record.fileName().chopped(10);
-        const QFileInfo entry(files.filePath(name));
-        if (entry.exists() || entry.isSymLink()) continue;
-        if (!QFile::remove(record.absoluteFilePath())) failed.append(record.fileName());
-    }
-    return failed;
-}
-
-QStringList emptyHome()
-{
-    // Vela Files currently presents the home trash at $XDG_DATA_HOME/Trash/files.
-    return empty(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/Trash"));
-}
-
-} // namespace vela::trash
-
 QString terminalProgram()
 {
     const QString chosen = qEnvironmentVariable("VELA_TERMINAL");

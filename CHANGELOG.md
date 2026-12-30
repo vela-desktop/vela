@@ -13,6 +13,56 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - Test builds can offer a separate **Vela Secrets (prototype)** login for
   managing app credentials with oo7 and importing copies from KWallet
   and GNOME Keyring. It is off by default and intended for disposable VMs.
+
+- If the taskbar and desktop repeatedly crash, Vela keeps the session open
+  and retries with longer pauses. A recovery panel lets you retry sooner,
+  open a terminal or sign out. You can minimize it to keep working and
+  press Super to retry.
+
+- File Explorer no longer crashes when you type a name with no matching
+  first letter before selecting a file.
+
+- File Explorer finishes loading a slow folder even when other apps keep
+  adding files. It groups changes into a follow-up refresh.
+
+- File Explorer keeps an unfinished name in the editor when more files
+  arrive and the list is rebuilt. F2 brings the Name column back into
+  view, and a delayed menu command cannot move the edit to another file.
+  A file that appears earlier in the list no longer shifts the editor or
+  adds a neighboring file to a new drag selection. The scroll bar reaches
+  the last row in large folders. A pasted file stays in view after a refresh.
+
+- Shift-click and Shift-arrow selection in File Explorer now follow the
+  original file when the folder is sorted or new files appear. An active
+  selection rectangle stops when the rows move. Going up a folder
+  reveals the child at its final position even when entries arrive in
+  batches. A late folder listing no longer replaces a newer choice.
+
+- When moving files, File Explorer preserves a new save that arrives
+  while it removes the copied source. Properties reports permission
+  errors and stays open so you can correct a name or retry.
+
+- File Explorer checks the source again after you confirm a replacement,
+  including when you merge folders. Properties also checks which file
+  you opened before renaming it or changing its permissions.
+
+- Compressing files on the desktop now opens a Files progress window.
+  Canceling leaves an unrelated save alone. Undo uses the completed
+  archive's actual name. A restore that keeps its Recycle Bin record
+  tells you where the file went.
+
+- File Explorer checks the selected items again before permanently deleting
+  them. It reports each outcome and offers to review files left behind by
+  interrupted deletions. Emptying the Recycle Bin from Files or the desktop
+  leaves later arrivals alone.
+
+- Deleting a file inside a folder in the Recycle Bin now preserves the
+  restore information of a separate item with the same name.
+
+- Properties saves Read-only and Execute together. If another app edits
+  the file while permissions change, even through a symbolic link, you
+  can review the current permissions before trying again.
+
 - Touchscreens now work in Wayland and X11 apps. You can drag windows by
   their title bars, press and hold for a menu, and scroll with two fingers
   in apps that expect a mouse. A pen works as a pointer, including its
@@ -22,6 +72,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
   Center or from the bottom for Start. Tap a group on the taskbar to see
   its windows, or swipe a notification to the right to dismiss it. You can
   adjust gestures, tap timing and the touch indicator in Settings.
+
+- An app that hangs no longer freezes the taskbar and panels for a moment
+  when you press a media key or open its icon's menu.
 
 - On displays that consistently finish frames on time, Vela can pick up
   input up to a quarter of a millisecond later for the same refresh.
@@ -55,6 +108,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
   Vela waits for the dialog to come back, what you type is discarded. If it
   doesn't come back within about two seconds of having a monitor for it, the
   windows get the keyboard again.
+
+- Quickly hiding and reopening a dialog while its last frame is still
+  rendering no longer disconnects the app or closes the desktop session
+  when Vela is waiting for that frame.
+
 - Vela can be compiled on x86-64 CPUs older than x86-64-v3. They are still not
   supported, Vela may not run at full performance on them, and the packages do
   not change. `vela-update` warns, asks whether to continue and builds for the
@@ -122,8 +180,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 - A Windows game started from Steam shows its icon and name in the taskbar,
   Alt+Tab and the title bar when it has a shortcut in Start, and shares the
-  button of its pinned shortcut. Games without a shortcut still show the
-  generic icon (#446).
+  button of its pinned shortcut. Without a shortcut Vela also looks for
+  the icon Steam installed. Games and other apps can supply their own
+  window icons on Wayland and XWayland, including apps run with Wine (#446).
 
 - Dates follow the interface language and its region everywhere in Vela, so
   American English shows the month first. Settings > Date & time has a new
@@ -157,21 +216,13 @@ under "Unreleased" in the pull request that makes a user-visible change.
   export. Release comparisons list what changed and explain which results
   can be compared.
 
-- The Ubuntu package now requires `libarchive-tools` so Compress and
-  Extract All work even when APT skips recommended packages.
-
 - Icons no longer turn into a generic gear when Vela uses GNOME's password
   manager: Vela uses Breeze unless you choose another icon theme, and takes
-  from Breeze the icons that theme lacks. The Fedora package now requires
-  Breeze's icons (#431).
+  from Breeze the icons that theme lacks (#431).
 
 - On Fedora, `vela-update` now installs every package that a local build
   needs, so the build no longer stops while CMake generates its files
   (#426).
-
-- Signing out with Settings or Files open no longer crashes Qt when it
-  tries to reconnect. Both apps can still reconnect after a compositor
-  crash (#397).
 
 - Windows keep their normal size and position when you switch snapped sides
   quickly or cancel a keyboard resize, including X11 windows and apps
@@ -212,15 +263,6 @@ under "Unreleased" in the pull request that makes a user-visible change.
   monitor disconnects and returns. Restoring a window after a scale change
   keeps its title bar within reach.
 
-- When a move requires copying, Files leaves newly added files behind
-  if the copy did not include them. If copying or syncing an item fails,
-  Files keeps that item's source. Files checks that an item approved
-  for replacement still matches. For a previously free name, Files
-  refuses to overwrite an item another program creates. An approved
-  replacement can still race a change between the last check and the
-  rename. Files no longer offers to undo a merged move by moving the
-  entire destination folder.
-
 - Icons in the system tray and across Vela stay sharp at 100% and fractional
   scales. Open Wayland windows now redraw at the new scale when you change
   it, even if the windows stay in place. Thanks to @juan-giovanolli (#370).
@@ -249,25 +291,6 @@ under "Unreleased" in the pull request that makes a user-visible change.
   the other session had replaced them, so apps started there afterwards could
   not find their display. Vela now removes only what is still its own.
 
-- The updater now verifies the signed provenance of the exact package it
-  installs after authorization, on both Beta and Experimental downloads.
-  Experimental no longer suggests installing cached files directly after
-  a failed build. On Fedora and Ubuntu, Beta `--force` now reinstalls an
-  already installed version.
-
-- **Copy as path** in Files and on the desktop now quotes each path for a
-  POSIX shell. Pasting several paths passes them as separate arguments.
-
-- X11 games under Wine, such as STRAFE, regain focus and resume after
-  switching away and back: Vela now tells X11 windows when they are
-  minimized or restored. A fullscreen game restored from the taskbar or
-  with Alt+Tab no longer minimizes itself again at once, and one Alt+Tab
-  brings back a fullscreen game that minimized itself when left. A game that
-  locked the mouse lets it go as soon as it is minimized, so the cursor is
-  back on the desktop right away. An X11 game still playing music while it
-  is minimized, covered or on another desktop no longer stutters. Thanks to
-  @20plays.
-
 - A `vela-compositor` that can't find its session hook or a helper program,
   such as one built for another install layout and copied over an installed
   Vela, now logs an error that names the compositor's directory and the
@@ -279,25 +302,6 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - German: the shell, Files, Settings, the lock screen and the authorization
   prompt, chosen in Settings > Time and language or from the system's
   language.
-
-- The authorization dialog's own code no longer leaves copies of the password
-  in freed memory: the answer it sends, the line the agent reads and the
-  answer the agent parses are wiped before they are freed. Qt's text field
-  and the libraries that take the password to PAM keep their own copies.
-
-- Ubuntu packages match Arch and Fedora: File Explorer's quick preview plays
-  videos and sounds (`qml6-module-qtmultimedia` is recommended), the Beta
-  package installs Cosign itself, and NumPy and Pillow, used only by tests,
-  are no longer installed. Fedora packages require `sudo`, which the
-  updater uses.
-
-- `VELA_CPU_TARGET` (such as `znver5` or `native`) now applies to local
-  Experimental builds on Fedora and Ubuntu too, not only on Arch.
-
-- The shell no longer restarts at random when a panel opens again while the
-  GPU is busy, such as when starting a browser: the compositor used to send
-  the panel a configure that it then forgot, and closed the shell for
-  acknowledging it. Thanks to @cyberdarius for the report.
 
 - The benchmark CLI adds campaign planning, resumable instrument checks and
   offline reports with verified evidence and preserved export checkpoints.
@@ -327,6 +331,91 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 - Screen readers announce what each switch, drop-down and slider in Settings
   is for.
+
+## 0.2.1 — 22 December 2026
+
+- Files now compresses the selected files from different folders, even
+  when they share a name. It reports success and offers Undo only after
+  the archive is complete.
+
+- The Ubuntu package now requires `libarchive-tools` for Compress and
+  Extract All. The Fedora package requires the default Breeze icons
+  even when optional dependencies are disabled.
+
+- The updater now verifies the signed provenance of the exact package it
+  installs after authorization, on both Beta and Experimental downloads.
+  Experimental no longer suggests installing cached files directly after
+  a failed build. On Fedora and Ubuntu, Beta `--force` now reinstalls an
+  already installed version.
+
+- **Copy as path** in Files and on the desktop now quotes each path for a
+  POSIX shell. Pasting several paths passes them as separate arguments.
+
+- When a move requires copying, Files leaves newly added files behind
+  if the copy did not include them. If copying or syncing an item fails,
+  Files keeps that item's source. Files checks that an item approved
+  for replacement still matches and that a new name is still free.
+  Another program can still change an approved item between the last
+  check and the rename. On NFS and some FUSE filesystems, it can also
+  take a new name in that interval. Files no longer offers to undo a
+  merged move by moving the entire destination folder. During a merge,
+  Files reports an error if it would need to follow a folder link in
+  the destination (#407).
+
+- Copying a named pipe or another special file in Files now reports an
+  error instead of blocking the transfer (#407).
+
+- Signing out with Settings or Files open no longer crashes Qt when it
+  tries to reconnect. Both apps can still reconnect after a compositor
+  crash (#397).
+
+- X11 games under Wine, such as STRAFE, regain focus and resume after
+  switching away and back: Vela now tells X11 windows when they are
+  minimized or restored. A fullscreen game restored from the taskbar or
+  with Alt+Tab no longer minimizes itself again at once, and one Alt+Tab
+  brings back a fullscreen game that minimized itself when left. A game that
+  locked the mouse lets it go as soon as it is minimized, so the cursor is
+  back on the desktop right away. An X11 game still playing music while it
+  is minimized, covered or on another desktop no longer stutters. Thanks to
+  @20plays.
+
+- The authorization dialog's own code no longer leaves copies of the password
+  in freed memory: the answer it sends, the line the agent reads and the
+  answer the agent parses are wiped before they are freed. Qt's text field
+  and the libraries that take the password to PAM keep their own copies.
+
+- The shell no longer restarts at random when a panel opens again while the
+  GPU is busy, such as when starting a browser: the compositor used to send
+  the panel a configure that it then forgot, and closed the shell for
+  acknowledging it. Thanks to @cyberdarius for the report.
+
+- The lock screen keeps the typed password in one fixed buffer, wipes it
+  after use and never writes it to a core dump. It gives the password only to
+  a hidden password prompt, and reuses its images instead of allocating a
+  full-screen one for every key.
+
+- Bluetooth and the updater recognize sandboxed apps by the same rules as the
+  compositor: they no longer refuse classic Snap apps, and a strict Snap app
+  can no longer hide its sandbox by covering the files that reveal it.
+
+- In Files, the column borders in the Details view can be dragged to any
+  width again.
+
+- On Fedora, the package now installs `bsdtar`, which Files needs for
+  Compress and Extract All.
+
+- `vela-update` chooses how many files to compile at once from the CPUs and
+  the free memory on Arch, Fedora and Ubuntu, and `--jobs` now works where
+  `makepkg.conf` sets its own value (#401).
+
+- Ubuntu packages match Arch and Fedora: File Explorer's quick preview plays
+  videos and sounds (`qml6-module-qtmultimedia` is recommended), the Beta
+  package installs Cosign itself, and NumPy and Pillow, used only by tests,
+  are no longer installed. Fedora packages require `sudo`, which the
+  updater uses.
+
+- `VELA_CPU_TARGET` (such as `znver5` or `native`) now applies to local
+  Experimental builds on Fedora and Ubuntu too, not only on Arch.
 
 ## 0.2.0 — 1 December 2026
 

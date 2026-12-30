@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "fileidentity.h"
+
 #include <QAbstractItemModel>
 #include <QHash>
 #include <QObject>
@@ -16,6 +18,10 @@
 #include <functional>
 #include <memory>
 
+namespace vela::files::removal {
+class BinBatch;
+}
+
 class AppModel;
 class TransferJobsModel;
 
@@ -28,7 +34,10 @@ class FileOps : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.vela.Files.Transfers")
     Q_PROPERTY(bool canPaste READ canPaste NOTIFY clipboardChanged)
+    Q_PROPERTY(QObject* trashSelection MEMBER m_trashSelection CONSTANT)
+    Q_PROPERTY(QString clipboardToken READ clipboardToken NOTIFY clipboardChanged)
     Q_PROPERTY(QString undoText READ undoText NOTIFY undoChanged)
+    Q_PROPERTY(QString undoToken READ undoToken NOTIFY undoChanged)
     // [{id, title, done, total, current, finished, error}]
     Q_PROPERTY(QVariantList jobs READ jobs NOTIFY jobsChanged)
     Q_PROPERTY(QAbstractItemModel* jobModel READ jobModel CONSTANT)
@@ -41,6 +50,7 @@ public:
     bool canPaste() const;
     QSet<QString> cutPaths() const;
     QString undoText() const;
+    QString clipboardToken() const { return QString::number(m_clipboardRevision); }
     QVariantList jobs() const;
     QAbstractItemModel* jobModel() const;
     int activeJobCount() const;
@@ -58,35 +68,46 @@ public:
 
     Q_INVOKABLE void copy(const QStringList& paths);
     Q_INVOKABLE void cut(const QStringList& paths);
-    Q_INVOKABLE void paste(const QString& directory);
+    Q_INVOKABLE void paste(const QString& directory, const QString& request = {}, const QString& directoryId = {});
     Q_INVOKABLE void copyAsPath(const QStringList& paths);
     // Files dropped here (dragged): `action` 1 copy, 2 move, 0 automatic
     // (moved if on the same disk, otherwise copied).
-    Q_INVOKABLE void drop(const QStringList& urls, const QString& directory, int action);
+    Q_INVOKABLE void drop(const QStringList& urls, const QString& directory, int action, const QString& request = {},
+        const QString& directoryId = {});
     // The `action` for drop() from the keys held now: Ctrl copies, Shift
     // moves, otherwise automatic. QML's DragEvent carries no modifiers.
     Q_INVOKABLE int dropActionFromModifiers() const;
     // Only shell-initiated transfers report their committed Undo step to DesktopModel.
-    void dropFromDesktop(const QStringList& urls, const QString& directory, int action);
+    void dropFromDesktop(
+        const QStringList& urls, const QString& directory, int action, const QString& directoryId = {});
 
-    // New: they return the path, to rename it right away.
-    Q_INVOKABLE QString createFolder(const QString& directory);
-    Q_INVOKABLE QString createFile(const QString& directory, const QString& templatePath);
+    // New emits created with an editor key. Empty files and folders
+    // also return their path. A template finishes on a worker.
+    Q_INVOKABLE QString createFolder(
+        const QString& directory, const QString& request = {}, const QString& directoryId = {});
+    Q_INVOKABLE QString createFile(const QString& directory, const QString& templatePath, const QString& request = {},
+        const QString& directoryId = {}, const QString& templateKey = {});
     Q_INVOKABLE QVariantList templates() const; // [{name, icon, path}]
-    // The new name, or an error message starting with "!".
-    Q_INVOKABLE QString rename(const QString& path, const QString& newName);
+    // Distinguish real names beginning with ! from localized errors.
+    Q_INVOKABLE QVariantMap rename(const QString& path, const QString& newName, const QString& key);
 
-    Q_INVOKABLE void trash(const QStringList& paths);
-    Q_INVOKABLE void deletePermanently(const QStringList& paths);
-    Q_INVOKABLE void emptyTrash();
-    Q_INVOKABLE void restoreFromTrash(const QStringList& paths); // files in …/Trash/files
+    Q_INVOKABLE void trash(const QStringList& paths, const QVariant& snapshot = {});
+    Q_INVOKABLE void deletePermanently(const QVariant& plan);
+    Q_INVOKABLE QVariantList deletionResults(int id) const;
+    void checkInterruptedDeletions();
+    Q_INVOKABLE void restoreFromTrash(
+        const QStringList& paths, const QVariant& snapshot = {}); // files in …/Trash/files
     Q_INVOKABLE QString originalLocation(const QString& trashedPath) const;
 
-    Q_INVOKABLE void compress(const QStringList& paths, const QString& format);
+    Q_INVOKABLE void compress(
+        const QStringList& paths, const QString& format, const QString& request = {}, const QVariant& snapshot = {});
+    void compressFromDesktop(const QStringList& paths, const QString& format, const QStringList& keys);
     Q_INVOKABLE bool isArchive(const QString& path) const;
-    Q_INVOKABLE void extractAll(const QString& path);
+    Q_INVOKABLE void extractAll(const QString& path, const QString& request = {}, const QVariant& snapshot = {});
 
     Q_INVOKABLE void undo();
+    QString undoToken() const { return QString::number(m_undoRevision); }
+    Q_INVOKABLE bool undoOffered(const QString& token);
     Q_INVOKABLE void cancelJob(int id);
     Q_INVOKABLE void dismissJob(int id);
 
@@ -97,19 +118,19 @@ public:
     Q_INVOKABLE QStringList subfolders(const QString& path, bool hidden) const;
     // "~/Documents" and the like: the real path, "" if it isn't a folder.
     Q_INVOKABLE QString resolve(const QString& text, const QString& base) const;
-    Q_INVOKABLE void newWindow(const QString& location) const;
+    Q_INVOKABLE bool newWindow(const QString& location) const;
     // The Properties window is the shell's (the same as the desktop's).
     Q_INVOKABLE void showProperties(const QStringList& paths);
     // Also Share, "Choose another app" and New > Shortcut.
     Q_INVOKABLE void share(const QStringList& paths);
     Q_INVOKABLE void chooseApp(const QString& path);
-    Q_INVOKABLE void newShortcut(const QString& directory);
+    Q_INVOKABLE void newShortcut(const QString& directory, const QString& directoryId);
 
     // Shortcuts (links.h): "Create shortcut" puts them next to the originals
     // (or on the desktop, when that isn't writable); "Paste shortcut" creates
     // here those of the files on the clipboard.
-    Q_INVOKABLE void createLinks(const QStringList& paths);
-    Q_INVOKABLE void pasteLinks(const QString& directory);
+    Q_INVOKABLE void createLinks(const QStringList& paths, const QString& request = {}, const QVariant& snapshot = {});
+    Q_INVOKABLE void pasteLinks(const QString& directory, const QString& request = {}, const QString& directoryId = {});
     Q_INVOKABLE bool isLink(const QString& path) const;
     Q_INVOKABLE QString linkTarget(const QString& path) const;
 
@@ -141,10 +162,11 @@ signals:
     void jobsChanged();
     // The destination already has something with the same name: the view asks.
     void conflict(int count, const QString& firstName, const QString& directory);
-    // A file just created or arrived: the view selects it (and has it
-    // renamed).
-    void created(const QString& path, bool rename);
+    // Every matching folder refreshes. Only the initiating view may
+    // select or rename the result of its most recent request.
+    void created(const QString& path, bool rename, const QString& request, const QString& entryKey);
     void failed(const QString& message);
+    void interruptedDeletions(const QStringList& folders);
 
 private:
     friend class Transfers;
@@ -154,6 +176,9 @@ private:
         QStringList created;
         QStringList trashed; // where they are in the Recycle Bin
         QStringList originals; // and where they came from
+        QHash<QString, QString> entries;
+        QHash<QString, vela::files::removal::Identity> records;
+        vela::files::removal::Identity newFolder;
     };
     struct Job;
     struct ReplacementTree;
@@ -179,40 +204,60 @@ private:
             const QString& path, const Conflict& exchanged, const Exchange& checks, const std::atomic_bool& stop) const;
         bool operator==(const Conflict&) const = default;
     };
+    struct Destination;
+    struct Returning {
+        vela::files::removal::Target target;
+        // The metadata worker hands the batch off to one serial restore
+        // queue. Siblings can share a new ctime after a successful unlink.
+        std::shared_ptr<vela::files::removal::BinBatch> batch;
+        bool current() const;
+    };
     struct Transfer {
         QStringList sources;
         QString directory;
+        std::shared_ptr<const Destination> destination;
         bool move = false;
         bool fromDesktop = false;
         std::optional<quint64> cutRevision;
         bool recordUndo = true;
-        QStringList trashInfoToRemove;
+        std::optional<Returning> returning;
         // With a single source: its name at the destination (Restore and
         // Undo bring an item back under its original name).
         QString targetName;
         QHash<QString, Conflict> conflicts;
+        QHash<QString, vela::files::removal::Identity> promptedSources;
+        QString request;
     };
 
     void publishJob(int id, bool snapshot = false) const;
     void publishRemoved(int id) const;
-    void pushUndo(UndoStep step);
-    void startTransfer(const Transfer& transfer, const QString& policy);
-    void requestTransfer(const Transfer& transfer);
+    void makeLinks(const QList<vela::files::removal::Target>& sources, const std::shared_ptr<const Destination>& chosen,
+        const QString& request);
+    void pushUndo(UndoStep step, bool fromDesktop = false, const QString& selectKey = {});
+    QString documentCreated(const QString& path, const QString& request, const vela::files::removal::Publication& item);
+    void startTransfer(Transfer transfer, const QString& policy);
+    void requestTransfer(Transfer transfer);
     void promptNextConflict();
     void applyUndo(std::shared_ptr<const UndoStep> result);
-    void dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop);
-    void sendShellFileDialog(const QByteArray& action, const QStringList& paths);
-    // Compression claims its file up front. Extraction publishes a staged folder on success.
-    void runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments, const QString& workingDirectory,
-        const QString& output, const QString& current, const QString& undoLabel, const QString& failure,
-        bool extracting);
+    void dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop,
+        const QString& request, const QString& directoryId = {});
+    void sendShellFileDialog(const QByteArray& action, const QStringList& paths, const QString& directoryId = {});
+    void startCompression(const QStringList& paths, const QString& format, const QString& request,
+        const QStringList& keys, bool fromDesktop);
+    // Both archive operations publish a staged result on success.
+    void runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments,
+        const std::shared_ptr<const Destination>& destination, const QString& output, const QString& current,
+        const QString& undoLabel, const QString& failure, bool extracting, const QString& request,
+        const QStringList& keys, bool fromDesktop = false);
     std::shared_ptr<Job> createJob(const QString& title, const QString& doneTitle, const QStringList& sources = {},
         const QString& destination = {});
     void updateJob(int id, qint64 done, qint64 total, const QString& current, bool finished, const QString& error);
     QVariantMap jobAsMap(const Job& job) const;
 
     AppModel* m_apps;
+    QObject* m_trashSelection;
     QList<UndoStep> m_undo;
+    quint64 m_undoRevision = 0;
     QList<std::shared_ptr<Job>> m_jobs;
     TransferJobsModel* m_jobModel = nullptr;
     int m_nextJob = 1;
@@ -226,6 +271,7 @@ private:
     QList<std::shared_ptr<UndoStep>> m_pendingTrash;
     int m_pendingCommands = 0;
     quint64 m_clipboardRevision = 0;
+    QSet<quint64> m_pendingCuts;
     QThreadPool m_restorePool;
     QThreadPool m_quickPool;
     std::shared_ptr<std::atomic<quint64>> m_previewGeneration;
@@ -242,4 +288,4 @@ qint64 transferWorkUnits(const QString& source);
 int dropActionForModifiers(Qt::KeyboardModifiers modifiers);
 
 // Original path recorded in a FreeDesktop .trashinfo entry, or empty if unavailable.
-QString trashOriginalLocation(const QString& trashedPath);
+QString trashOriginalLocation(const QString& trashedPath, vela::files::removal::Identity* observed = nullptr);

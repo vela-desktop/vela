@@ -115,6 +115,49 @@
     </message>
 </context>
 <context>
+    <name>DeletionReport</name>
+    <message>
+        <source>Cancelled</source>
+        <translation>Annullato</translation>
+    </message>
+    <message>
+        <source>Changed or could not be verified</source>
+        <translation>Modificato o impossibile da verificare</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Chiudi</translation>
+    </message>
+    <message>
+        <source>Could not delete</source>
+        <translation>Impossibile eliminare</translation>
+    </message>
+    <message>
+        <source>Deleted</source>
+        <translation>Eliminato</translation>
+    </message>
+    <message>
+        <source>Deletion results</source>
+        <translation>Risultati dell’eliminazione</translation>
+    </message>
+    <message>
+        <source>Partly deleted</source>
+        <translation>Eliminato in parte</translation>
+    </message>
+    <message>
+        <source>Remaining items kept in %1</source>
+        <translation>Elementi rimanenti conservati in %1</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>Controlla</translation>
+    </message>
+    <message>
+        <source>Deleted. Recycle Bin record kept in %1</source>
+        <translation>Eliminato. Informazioni sul cestino conservate in %1</translation>
+    </message>
+</context>
+<context>
     <name>Desktop</name>
     <message>
         <source> - Shortcut.</source>
@@ -394,18 +437,6 @@
         <translation>Eliminazione completata: %1</translation>
     </message>
     <message>
-        <source>Couldn&apos;t delete &quot;%1&quot;.</source>
-        <translation>Impossibile eliminare &quot;%1&quot;.</translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t delete %1 items.</source>
-        <translation>Impossibile eliminare %1 elementi.</translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t empty the Recycle Bin (%1 items could not be deleted).</source>
-        <translation>Impossibile svuotare il Cestino (%1 elementi non possono essere eliminati).</translation>
-    </message>
-    <message>
         <source>Couldn&apos;t restore &quot;%1&quot;.</source>
         <translation>Impossibile ripristinare &quot;%1&quot;.</translation>
     </message>
@@ -500,6 +531,38 @@
     <message>
         <source>File transfer did not start</source>
         <translation>Impossibile avviare il trasferimento</translation>
+    </message>
+    <message>
+        <source>Deleted %1 of %2. Check the results.</source>
+        <translation>Eliminati %1 elementi su %2. Controlla i risultati.</translation>
+    </message>
+    <message>
+        <source>Deletion cancelled. Deleted %1 of %2.</source>
+        <translation>Eliminazione annullata. Eliminati %1 elementi su %2.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t verify the move from %1 to %2. Check both locations.</source>
+        <translation>Impossibile verificare lo spostamento da %1 a %2. Controlla entrambe le posizioni.</translation>
+    </message>
+    <message>
+        <source>Kept an unverified copy at %1.</source>
+        <translation>Una copia non verificata è stata conservata in %1.</translation>
+    </message>
+    <message>
+        <source>Check the recovery folder at %1.</source>
+        <translation>Controlla la cartella di recupero in %1.</translation>
+    </message>
+    <message>
+        <source>“%1” changed. Select it again to transfer it.</source>
+        <translation>“%1” è cambiato. Selezionalo di nuovo per trasferirlo.</translation>
+    </message>
+    <message>
+        <source>“%1” changed. Select it again to rename it.</source>
+        <translation>«%1» è cambiato. Selezionalo di nuovo per rinominarlo.</translation>
+    </message>
+    <message>
+        <source>The item changed during the rename. Check both “%1” and “%2”.</source>
+        <translation>L’elemento è cambiato durante la rinomina. Controlla sia «%1» sia «%2».</translation>
     </message>
 </context>
 <context>
@@ -653,6 +716,22 @@
     <message>
         <source>Keep both</source>
         <translation>Mantieni entrambi</translation>
+    </message>
+    <message>
+        <source>An earlier deletion was interrupted</source>
+        <translation>Una precedente eliminazione è stata interrotta</translation>
+    </message>
+    <message>
+        <source>Later</source>
+        <translation>Più tardi</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>Controlla</translation>
+    </message>
+    <message>
+        <source>Review the remaining items before moving or deleting them.</source>
+        <translation>Controlla gli elementi rimasti prima di spostarli o eliminarli.</translation>
     </message>
 </context>
 <context>
@@ -820,6 +899,10 @@
     <message>
         <source>%1% complete</source>
         <translation>%1% completato</translation>
+    </message>
+    <message>
+        <source>Deletion results</source>
+        <translation>Risultati dell’eliminazione</translation>
     </message>
 </context>
 <context>

@@ -20,8 +20,8 @@
 #include <QSettings>
 
 #include <QDBusConnection>
-#include <QDBusInterface>
-#include <QDBusReply>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
 #include <QLocalSocket>
 #include <QTimer>
 #include <QStandardPaths>
@@ -36,6 +36,7 @@ namespace {
 struct FileDialogRequest {
     QJsonArray paths;
     QString screen;
+    QString directoryId;
 };
 
 FileDialogRequest parseFileDialogRequest(const QByteArray& payload)
@@ -43,10 +44,11 @@ FileDialogRequest parseFileDialogRequest(const QByteArray& payload)
     const QJsonDocument json = QJsonDocument::fromJson(payload);
     if (json.isObject()) {
         const QJsonObject request = json.object();
-        return { request.value(QStringLiteral("paths")).toArray(), request.value(QStringLiteral("screen")).toString() };
+        return { request.value(QStringLiteral("paths")).toArray(), request.value(QStringLiteral("screen")).toString(),
+            request.value(QStringLiteral("directoryId")).toString() };
     }
     // Compatibility with older vela-files versions that sent bare arrays.
-    return { json.array(), {} };
+    return { json.array(), {}, {} };
 }
 
 const QStringList defaultStartPins {
@@ -198,17 +200,14 @@ void ShellController::lock()
 
 namespace {
 
-QDBusInterface login1()
-{
-    return QDBusInterface(QStringLiteral("org.freedesktop.login1"), QStringLiteral("/org/freedesktop/login1"),
-        QStringLiteral("org.freedesktop.login1.Manager"), QDBusConnection::systemBus());
-}
-
+// Not through QDBusInterface: creating one waits for logind.
 void callLogin1(const char* method)
 {
-    // interactive = true: if authorization is needed, polkit asks for it.
-    QDBusInterface manager = login1();
-    manager.asyncCall(QLatin1String(method), true);
+    QDBusMessage message = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.login1"),
+        QStringLiteral("/org/freedesktop/login1"), QStringLiteral("org.freedesktop.login1.Manager"),
+        QLatin1String(method));
+    message << true; // interactive: if authorization is needed, polkit asks for it
+    QDBusConnection::systemBus().asyncCall(message);
 }
 
 } // namespace
@@ -340,8 +339,7 @@ void ShellController::handleCommand(const QByteArray& line)
     } else if (parts.first() == "new-shortcut") {
         const FileDialogRequest request = parseFileDialogRequest(command.mid(13));
         if (!request.paths.isEmpty()) {
-            if (!request.screen.isEmpty()) emit newShortcutOnScreenRequested(request.paths.first().toString(), request.screen);
-            else emit newShortcutRequested(request.paths.first().toString());
+            emit newShortcutRequested(request.paths.first().toString(), request.screen, request.directoryId);
         }
     } else if (parts.first() == "desktop-transfer-ready" && parts.size() == 2) {
         bool ok = false;

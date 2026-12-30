@@ -12,12 +12,12 @@ import Vela.Controls
 // the center of the gesture, but must never scroll the folder.
 Item {
     id: scroll
-    required property Flickable view
+    required property Flickable viewport
     required property list<Item> bars
     property alias touch: finger
     property bool stopping: false
     signal sideways(real distance)
-    anchors.fill: view
+    anchors.fill: viewport
 
     // Let each bar handle its own contacts, even if a different
     // finger is already resting on a file.
@@ -37,9 +37,9 @@ Item {
         id: finger
         onActiveChanged: {
             if (active) {
-                scroll.stopping = scroll.view.flicking
+                scroll.stopping = scroll.viewport.flicking
                 if (scroll.stopping)
-                    scroll.view.cancelFlick()
+                    scroll.viewport.cancelFlick()
             }
         }
     }
@@ -72,7 +72,7 @@ Item {
             finger.previousTap = null
             last = position
             const count = other.active ? 2 : 1
-            const v = scroll.view
+            const v = scroll.viewport
             const top = v.originY - v.topMargin
             const bottom = v.originY + v.contentHeight + v.bottomMargin - v.height
             v.contentY = Math.max(top, Math.min(bottom, v.contentY + dy / count))
@@ -94,7 +94,7 @@ Item {
                     && scroll.scrolling && !scroll.multiple) {
                 moveTo(contact.scenePosition)
                 if (Math.abs(contact.velocity.y) > 100)
-                    scroll.view.flick(0, contact.velocity.y)
+                    scroll.viewport.flick(0, contact.velocity.y)
             }
         }
     }

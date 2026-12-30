@@ -14,6 +14,7 @@
 #include "output_config.h"
 #include "output_key.h"
 #include "output_manager.h"
+#include "recovery_panel.h"
 #include "render/renderer.h"
 #include "cursor_plane.h"
 #include "scene/frame.h"
@@ -515,11 +516,37 @@ static void handle_request_state(struct wl_listener *listener, void *data)
     wlr_output_state_finish(&state);
 }
 
-bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state *state)
+static void arm_virtual_vblank(struct vela_output *output);
+
+static bool render_frame(struct vela_output *output, struct wlr_output_state *state)
 {
     struct wlr_box area = vela_output_box(output);
-    bool ok = !(output->server->locked && output->drm_connector)
-        && vela_output_frame_render(output->frame, area.x, area.y, state);
+    struct vela_output_frame *frame = output->frame;
+    struct vela_recovery_frame *recovery = vela_recovery_panel_begin_frame(output);
+    bool rendered = vela_output_frame_render(frame, area.x, area.y, state);
+    // The element list also changes on a failed commit. Only a safe
+    // composed buffer can carry the warning to the display.
+    if (!rendered || !recovery || !output->wlr->enabled || frame->scanout || !vela_output_frame_safe(frame)) {
+        return rendered;
+    }
+    bool awaiting = vela_recovery_panel_submitted(output, recovery);
+    if (awaiting && output->vblank_fd >= 0 && !output->drawing) {
+        // A modeset bypasses on_frame's normal virtual presentation.
+        output->awaiting = (struct vela_delivery) {
+            .seq = output->wlr->commit_seq,
+            .committed_at = vela_now_ns(),
+            .point = frame->delivered.point,
+            .timing_slot = frame->delivered.timing_slot,
+        };
+        output->awaiting_present = true;
+        arm_virtual_vblank(output);
+    }
+    return rendered;
+}
+
+bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state *state)
+{
+    bool ok = !(output->server->locked && output->drm_connector) && render_frame(output, state);
     if (!ok) {
         // A failed render commit may have included a newly rejected gamma LUT.
         // The mode fallback must not re-submit that transform by accident.
@@ -715,7 +742,6 @@ void vela_output_set_powered(struct vela_output *output, bool on)
 
 static void on_frame_event(struct vela_output *output);
 static void on_frame(struct vela_output *output);
-static void arm_virtual_vblank(struct vela_output *output);
 struct presentation {
     uint32_t seq;
     int64_t when;
@@ -767,6 +793,7 @@ static void handle_present(struct wl_listener *listener, void *data)
     struct vela_output *output = wl_container_of(listener, output, present);
     const struct wlr_output_event_present *event = data;
     vela_sleep_presented(output, event->commit_seq, event->presented);
+    vela_recovery_panel_presented(output, event->commit_seq, event->presented);
     if (event->presented) {
         const struct presentation present = { event->commit_seq, vela_timespec_ns(&event->when), event->refresh };
         collect_costs(output, &present);
@@ -914,12 +941,11 @@ static void on_frame(struct vela_output *output)
     output->drawing = true;
     vela_server_animate(output->server, plan.present);
 
-    struct wlr_box area = vela_output_box(output);
     // VRR to turn on or off goes into this frame's commit.
     struct wlr_output_state vrr;
     wlr_output_state_init(&vrr);
     bool vrr_change = vrr_state(output, &vrr);
-    bool rendered = vela_output_frame_render(output->frame, area.x, area.y, vrr_change ? &vrr : NULL);
+    bool rendered = render_frame(output, vrr_change ? &vrr : NULL);
     wlr_output_state_finish(&vrr);
     output->drawing = false;
     if (!rendered && output->frame->commit_failed) {
@@ -1110,6 +1136,25 @@ static void arm_virtual_vblank(struct vela_output *output)
     output->vblank_armed = true;
 }
 
+// Let a headless test deliver input between the warning commit and its
+// presentation. Keep dispatching events while the private marker exists.
+static bool hold_recovery_for_test(struct vela_output *output, uint32_t seq)
+{
+    struct vela_recovery_frame *frame = &output->recovery[seq % VELA_FRAME_PENDING_SLOTS];
+    if (frame->seq != seq || !frame->labels.warning || !frame->labels.caption || !vela_env_one("VELA_TEST_FAULTS")) {
+        return false;
+    }
+    const char *path = getenv("VELA_TEST_HOLD_RECOVERY_PRESENT_FILE");
+    if (!path || !*path || access(path, F_OK) != 0) {
+        return false;
+    }
+    if (!frame->held_for_test) {
+        frame->held_for_test = true;
+        wlr_log(WLR_INFO, "%s: holding recovery warning before presentation", output->wlr->name);
+    }
+    return true;
+}
+
 static int handle_virtual_vblank(int fd, uint32_t mask, void *data)
 {
     struct vela_output *output = data;
@@ -1145,6 +1190,13 @@ static int handle_virtual_vblank(int fd, uint32_t mask, void *data)
             return 0;
         }
         const struct presentation present = { output->awaiting.seq, shown_at, period };
+        // A modeset or power change may have replaced the waiting buffer.
+        bool shown = output->powered && output->wlr->enabled && output->wlr->commit_seq == present.seq;
+        if (shown && hold_recovery_for_test(output, present.seq)) {
+            arm_virtual_vblank(output);
+            return 0;
+        }
+        vela_recovery_panel_presented(output, present.seq, shown);
         collect_costs(output, &present);
         output->awaiting_present = false;
     }

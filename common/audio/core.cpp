@@ -10,13 +10,11 @@
 
 #include "core.h"
 
-#include <QAbstractEventDispatcher>
 #include <QCoreApplication>
 #include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLoggingCategory>
-#include <QThread>
 
 #include <algorithm>
 #include <mutex>
@@ -435,14 +433,9 @@ Core::Core(QObject* parent)
     m_reconnect.setSingleShot(true);
     connect(&m_reconnect, &QTimer::timeout, this, &Core::connectNow);
 
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { wp_init(WpInitFlags(WP_INIT_PIPEWIRE | WP_INIT_SPA_TYPES)); });
-
-    if (!eventLoopSupported()) {
-        qCWarning(lcAudio) << "Qt isn't running on GLib's main loop (QT_NO_GLIB?): audio is not available";
-        return;
-    }
-    connectNow();
+    // Use a real timer even for the first attempt. Posted calls can run
+    // before the event dispatcher starts servicing the GLib main context.
+    m_reconnect.start(0);
 }
 
 Core::~Core()
@@ -456,14 +449,20 @@ Core::~Core()
     teardown();
 }
 
-bool Core::eventLoopSupported()
-{
-    const QAbstractEventDispatcher* dispatcher = QAbstractEventDispatcher::instance(QThread::currentThread());
-    return dispatcher && dispatcher->inherits("QEventDispatcherGlib");
-}
-
 void Core::connectNow()
 {
+    // WirePlumber needs this thread to dispatch the default GLib context.
+    // Check the source delivering our Qt timer. Ownership alone can also
+    // mean the thread merely acquired the context without dispatching it.
+    GSource* source = g_main_current_source();
+    if (!source || g_source_get_context(source) != g_main_context_default()) {
+        qCWarning(lcAudio) << "Qt isn't running on GLib's main loop (QT_NO_GLIB?): audio is not available";
+        return;
+    }
+
+    static std::once_flag initialized;
+    std::call_once(initialized, [] { wp_init(WpInitFlags(WP_INIT_PIPEWIRE | WP_INIT_SPA_TYPES)); });
+
     teardown();
     static quintptr tokens = 0;
     d->token = ++tokens;

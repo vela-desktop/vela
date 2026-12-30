@@ -458,10 +458,6 @@
         <translation>Nuovo documento di testo.txt</translation>
     </message>
     <message>
-        <source>Compress</source>
-        <translation>Comprimi</translation>
-    </message>
-    <message>
         <source> - Shortcut.</source>
         <translation> - Collegamento.</translation>
     </message>
@@ -767,6 +763,26 @@
 </context>
 <context>
     <name>PropertiesDialog</name>
+    <message>
+        <source>Choose a valid name.</source>
+        <translation>Scegli un nome valido.</translation>
+    </message>
+    <message>
+        <source>Could not rename this item.</source>
+        <translation>Impossibile rinominare questo elemento.</translation>
+    </message>
+    <message>
+        <source>Could not change permissions or rename this item.</source>
+        <translation>Impossibile modificare le autorizzazioni o rinominare questo elemento.</translation>
+    </message>
+    <message>
+        <source>Could not change all permissions.</source>
+        <translation>Impossibile modificare tutte le autorizzazioni.</translation>
+    </message>
+    <message>
+        <source>The selection changed. Review the current permissions.</source>
+        <translation>La selezione è cambiata. Controlla le autorizzazioni attuali.</translation>
+    </message>
     <message>
         <source>Calculating…</source>
         <translation>Calcolo in corso…</translation>
@@ -2890,6 +2906,18 @@
     <message>
         <source>Yes</source>
         <translation>Sì</translation>
+    </message>
+    <message>
+        <source>Could not empty the Recycle Bin</source>
+        <translation>Impossibile svuotare il cestino</translation>
+    </message>
+    <message>
+        <source>Review the remaining items in File Explorer.</source>
+        <translation>Controlla gli elementi rimasti in Esplora file.</translation>
+    </message>
+    <message>
+        <source>Review</source>
+        <translation>Controlla</translation>
     </message>
 </context>
 <context>

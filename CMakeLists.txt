@@ -23,6 +23,24 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
 endif()
 
+# Files workers can execute the same instrumented line concurrently.
+# Lost gcov updates make the reconstructed branch counts negative.
+foreach(language IN ITEMS C CXX)
+    if(NOT CMAKE_${language}_COMPILER_ID STREQUAL "GNU")
+        continue()
+    endif()
+    if(CMAKE_${language}_FLAGS MATCHES "(^|[ \t])--coverage([ \t]|$)")
+        add_compile_options("$<$<COMPILE_LANGUAGE:${language}>:-fprofile-update=atomic>")
+        continue()
+    endif()
+    foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES CMAKE_BUILD_TYPE)
+        string(TOUPPER "${config}" config_upper)
+        if(CMAKE_${language}_FLAGS_${config_upper} MATCHES "(^|[ \t])--coverage([ \t]|$)")
+            add_compile_options("$<$<AND:$<COMPILE_LANGUAGE:${language}>,$<CONFIG:${config}>>:-fprofile-update=atomic>")
+        endif()
+    endforeach()
+endforeach()
+
 # When generating a Debian package without explicit install paths, match
 # CPack's /usr prefix and the libexec/vela helper directory that vela-update
 # and vela-update-beta search. Placed before GNUInstallDirs so
@@ -59,6 +77,8 @@ check_linker_flag(C "LINKER:--as-needed" VELA_LINKER_AS_NEEDED)
 if(VELA_LINKER_AS_NEEDED)
     add_link_options("LINKER:--as-needed")
 endif()
+
+include(cmake/VelaDevelopment.cmake)
 
 option(VELA_BUILD_CAPTURE_TOOLS "Build the lightweight screen-dump CLI separately from the GPU test tools" OFF)
 option(VELA_BUILD_GPU_TEST_TOOLS "Build GPU-intensive test clients (only relevant when VELA_BUILD_TOOLS=ON)" ON)
@@ -155,7 +175,6 @@ if(VELA_BUILD_SHELL)
     endif()
     find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
     include(cmake/VelaTranslations.cmake)
-    include_directories("${PROJECT_BINARY_DIR}/i18n")
 
     # A model and its meta-object have the same dependencies in the app
     # and in its tests. Keep test-only definitions on the executables.
@@ -216,7 +235,7 @@ if(VELA_BUILD_SHELL)
         set(index 0)
         foreach(source IN LISTS sources)
             if(source MATCHES "/qmlcache/.*_(qml|js|mjs)[.]cpp$")
-                math(EXPR group "${index} / 8")
+                math(EXPR group "${index} / 32")
                 set_source_files_properties("${source}" TARGET_DIRECTORY ${target}
                     PROPERTIES UNITY_GROUP "qml_cache_${group}")
                 math(EXPR index "${index} + 1")
@@ -234,7 +253,7 @@ if(VELA_BUILD_SHELL)
         endif()
     endforeach()
     if(VELA_BUILD_TOOLS)
-        foreach(app IN LISTS vela_qml_apps ITEMS vela-lock vela-report-gui)
+        foreach(app IN LISTS vela_qml_apps ITEMS vela-lock vela-report-gui xdg-desktop-portal-vela)
             if(TARGET ${app})
                 vela_add_qt_import_test(${app}-qt-imports ${app})
             endif()
@@ -315,6 +334,9 @@ if(VELA_BUILD_TOOLS)
         add_subdirectory(tests/updates)
     endif()
 
+    if(VELA_FAST_TESTS)
+        vela_fast_test_sources("${PROJECT_SOURCE_DIR}")
+    endif()
     include(cmake/VelaMemcheck.cmake)
 
     # Memcheck runs a test tens of times slower: its workflow multiplies every
@@ -328,11 +350,11 @@ if(VELA_BUILD_TOOLS)
             get_property(tests DIRECTORY ${directory} PROPERTY TESTS)
             foreach(test IN LISTS tests)
                 # Start the longest Memcheck cases before the short tests.
-                if(test MATCHES "^(fuzz-replay[.]notifications|compositor[.]text)$")
+                if(test MATCHES "^(fuzz-replay[.]notifications|compositor[.]text|files-views-(tabdestinations|tabs|tabarrivals))$")
                     set_tests_properties(${test} DIRECTORY ${directory} PROPERTIES COST 3)
-                elseif(test MATCHES "^settings-(controls(-no-effects)?|customshortcuts)$")
+                elseif(test MATCHES "^(settings-(controls(-no-effects)?|customshortcuts)|files-(views(-conflicts|-renamelayout)?|(conflicts|renamelayout)-expressive))$")
                     set_tests_properties(${test} DIRECTORY ${directory} PROPERTIES COST 2)
-                elseif(test MATCHES "^shell-(controls|taskbar)(-no-effects)?$")
+                elseif(test MATCHES "^(shell-(controls|taskbar)(-no-effects)?|files-(views-rename|rename-expressive))$")
                     set_tests_properties(${test} DIRECTORY ${directory} PROPERTIES COST 1)
                 endif()
                 get_test_property(${test} TIMEOUT DIRECTORY ${directory} timeout)

@@ -8,13 +8,6 @@
 #include <QString>
 #include <QStringList>
 
-namespace vela::trash {
-// Empty Vela Files' FreeDesktop home trash without external gio/ktrash tools.
-// Returns entries that could not be deleted; never follows symlinks.
-QStringList empty(const QString& trashDirectory); // also used by the isolated test
-QStringList emptyHome();
-}
-
 // Locate Vela Files both when installed and when running from a build tree.
 QString velaFilesExecutable();
 
