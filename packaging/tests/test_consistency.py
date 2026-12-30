@@ -72,6 +72,13 @@ class InstallDestinations(unittest.TestCase):
                                 ("session/CMakeLists.txt", "xdg/xdg-desktop-portal-wlr")):
             self.assertIn("DESTINATION ${VELA_INSTALL_SYSCONFDIR}/" + directory, read(path), path)
 
+    def test_updater_package_queries_ship_with_both_channels(self):
+        helper = "packaging/vela-update-packages"
+        for recipe in ("packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.beta",
+                       "packaging/fedora/vela.spec", "CMakeLists.txt"):
+            with self.subTest(recipe=recipe):
+                self.assertIn(helper, read(recipe))
+
 
 def parse_versions_conf():
     values = {}

@@ -356,8 +356,12 @@ On `main` (0.3.0), `vela-update` accepts `--allow-unsupported=arch` (pacman),
 `--allow-unsupported=fedora` (RPM and DNF) or `--allow-unsupported=ubuntu`
 (Ubuntu 26.10 packages with dpkg and APT). Choose the package family explicitly.
 An installed tool alone cannot tell you which packages are compatible.
-The option applies to one install, leaves automatic checks unchanged and
-cannot switch the package family on a recognized distribution.
+The option applies to one install and cannot change the package family on a
+recognized distribution. Automatic checks never reuse it. If more than one
+package manager is available, use the one that already owns Vela. The
+installer and updater stop if another package manager owns `vela` or
+`vela-git`, or if both channels are installed. Resolve the conflict with
+the original package manager before retrying.
 
 Beta still requires a verified release package. Without a Fedora 44 or 45
 target, only Experimental can try a local RPM build. OSTree systems cannot

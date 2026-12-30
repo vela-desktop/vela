@@ -27,11 +27,22 @@ export GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME
 # Release channels: installed package selects the default. Explicit --channel
 # is used by Settings for transitions; Experimental keeps the original CLI.
 
-# An installed Arch package's version, by its own name only: pacman -Q also
-# answers for a package that provides the name, and vela-git provides vela.
-pacmanVersion() {
-    pacman -Q "$1" 2>/dev/null | awk -v name="$1" '$1 == name { print $2 }'
-}
+# Keep the helpers reachable after changing to the build and cache directories.
+# Use the same set of scripts for dispatch, package queries and state reporting.
+for helpers in "$(dirname "$0")" /usr/libexec/vela /usr/lib/vela; do
+    if [ -f "$helpers/vela-update-packages" ]; then
+        helpers=$(CDPATH='' cd -P -- "$helpers" && pwd)
+        break
+    fi
+done
+if [ ! -f "$helpers/vela-update-packages" ]; then
+    echo "vela-update: package helper is missing" >&2
+    exit 1
+fi
+# shellcheck source=packaging/vela-update-packages
+. "$helpers/vela-update-packages"
+
+dispatch_target=""
 requested_channel=""
 expect_channel=0
 for opt in "$@"; do
@@ -41,29 +52,33 @@ for opt in "$@"; do
         continue
     fi
     case "$opt" in
+      --allow-unsupported=arch|--allow-unsupported=fedora|--allow-unsupported=ubuntu)
+          dispatch_target="${opt#*=}" ;;
       --channel) expect_channel=1 ;;
       --channel=*) requested_channel="${opt#--channel=}" ;;
     esac
 done
 [ "$expect_channel" = 0 ] || { echo "vela-update: --channel needs a value" >&2; exit 2; }
+explicit_channel=1
 if [ -z "$requested_channel" ]; then
-    if (command -v pacman >/dev/null 2>&1 && [ -n "$(pacmanVersion vela)" ]) ||
-       (command -v rpm >/dev/null 2>&1 && rpm -q vela >/dev/null 2>&1) ||
-       (command -v dpkg-query >/dev/null 2>&1 &&
-         dpkg-query -W -f='${Status}' vela 2>/dev/null | grep -qx 'install ok installed'); then
-        requested_channel=beta
-    else
-        requested_channel=experimental
-    fi
+    explicit_channel=0
+    requested_channel=experimental
+    for family in arch fedora ubuntu; do
+        [ -z "$dispatch_target" ] || [ "$dispatch_target" = "$family" ] || continue
+        if [ -n "$(packageRecord "$family" vela)" ]; then
+            requested_channel=beta
+            # Never turn an implicit update into a fresh Beta install if
+            # the package disappears before the helper acquires the lock.
+            export VELA_EXPECTED_PACKAGE="${VELA_EXPECTED_PACKAGE:-vela}"
+            break
+        fi
+    done
 fi
 case "$requested_channel" in
  beta)
     # Through sh: in a checkout the helper isn't executable
     # (sh packaging/vela-update --channel beta).
-    for helper in "$(dirname "$0")/vela-update-beta" \
-        /usr/lib/vela/vela-update-beta /usr/libexec/vela/vela-update-beta; do
-        if [ -f "$helper" ]; then exec sh "$helper" "$@"; fi
-    done
+    if [ -f "$helpers/vela-update-beta" ]; then exec sh "$helpers/vela-update-beta" "$@"; fi
     echo "vela-update: Beta channel helper is not installed" >&2; exit 1 ;;
  experimental) ;;
  *) echo "vela-update: unknown channel: $requested_channel" >&2; exit 2 ;;
@@ -198,15 +213,8 @@ fi
 
 # What this run reports (docs/updates.md §5): the state files the desktop
 # follows and the --check --json object, both written by vela-update-state.
-STATE_HELPER=""
-for candidate in "$(dirname "$0")/vela-update-state" \
-    /usr/libexec/vela/vela-update-state /usr/lib/vela/vela-update-state; do
-    if [ -f "$candidate" ]; then
-        STATE_HELPER="$candidate"
-        break
-    fi
-done
-if [ -z "$STATE_HELPER" ] || ! command -v python3 >/dev/null 2>&1; then
+STATE_HELPER="$helpers/vela-update-state"
+if [ ! -f "$STATE_HELPER" ] || ! command -v python3 >/dev/null 2>&1; then
     echo "vela-update: vela-update-state or Python 3 is missing" >&2
     exit 1
 fi
@@ -292,6 +300,13 @@ fi
 
 # Keep the native package family on known systems. On other distributions
 # only an explicit choice can select RPM or DEB, regardless of PATH.
+archFallback() {
+    command -v pacman >/dev/null 2>&1 || return 1
+    # With several databases, the presence of pacman alone is ambiguous.
+    if command -v rpm >/dev/null 2>&1 || command -v dpkg-query >/dev/null 2>&1; then
+        [ -n "$(installedVersion arch vela-git)" ] || [ -n "$(installedVersion arch vela)" ]
+    fi
+}
 ID=""
 VERSION_ID=""
 if [ -r /etc/os-release ]; then
@@ -303,10 +318,10 @@ fedora|ubuntu) backend=$ID ;;
 arch|cachyos|endeavouros) backend=arch ;;
 *) if [ -n "$unsupported_target" ]; then
        backend=$unsupported_target
-   elif command -v pacman >/dev/null 2>&1; then
+   elif archFallback; then
        backend=arch
    else
-       fail unsupported "unsupported distribution (requires Arch/pacman, Fedora 44/45, or Ubuntu 26.10)."
+       fail unsupported "unsupported distribution. Run the quick installer to choose a package family."
    fi ;;
 esac
 retry=vela-update
@@ -334,50 +349,32 @@ if [ "$backend" = fedora ]; then
     fi
     # Having DNF installed does not imply compatible Fedora libraries.
     fedora_release=$(rpm --eval '%{?fedora}' 2>/dev/null) || fedora_release=""
+    # A stale Fedora macro must neither select a binary nor make an RPM
+    # from before a distribution upgrade look current.
+    if [ "$ID" = fedora ] && [ "$VERSION_ID" != "$fedora_release" ] &&
+       { [ -n "$VERSION_ID" ] || [ -n "$unsupported_target" ]; }; then
+        fedora_release=""
+    fi
     case "$fedora_release" in
-        44|45)
-            # An outdated macro cannot make a newer Fedora a binary target.
-            if [ -n "$unsupported_target" ] && [ "$ID" = fedora ] && [ "$VERSION_ID" != "$fedora_release" ]; then
-                prefer=build
-            fi ;;
+        44|45) ;;
         *)
             [ -n "$unsupported_target" ] ||
-                fail unsupported "Fedora 44/45 are the only supported RPM targets (detected: ${fedora_release:-unknown})."
+                fail unsupported "Fedora 44/45 are the only supported RPM targets (detected: ${VERSION_ID:-${fedora_release:-unknown}})."
             # There is no matching prebuilt RPM, even with --download.
             prefer=build ;;
     esac
 fi
 
 packageVersion() {
-    [ -n "$backend" ] || return 0
-    if [ "$backend" = arch ]; then
-        pacmanVersion vela-git
-    elif [ "$backend" = fedora ]; then
-        # rpm -q prints "package ... is not installed" on stdout.
-        rpm -q vela-git >/dev/null 2>&1 && rpm -q --qf '%{VERSION}-%{RELEASE}\n' vela-git 2>/dev/null
-    else
-        # Only fully configured packages count as installed revisions.
-        dpkg-query -W -f='${Status}\t${Version}\n' vela-git 2>/dev/null |
-            awk -F '\t' '$1 == "install ok installed" { print $2 }'
-    fi
-}
-# The Beta package's version, if that one is installed (a channel switch).
-betaVersion() {
-    if [ "$backend" = arch ]; then
-        pacmanVersion vela
-    elif [ "$backend" = fedora ]; then
-        rpm -q vela >/dev/null 2>&1 && rpm -q --qf '%{VERSION}-%{RELEASE}\n' vela 2>/dev/null
-    else
-        dpkg-query -W -f='${Status}\t${Version}\n' vela 2>/dev/null |
-            awk -F '\t' '$1 == "install ok installed" { print $2 }'
-    fi
+    installedVersion "$backend" vela-git
 }
 installPackage() {
     cached=$1
     install_kind=${2:-}
+    readInstalledPackages "$backend" "$report_package" "$report_version"
     phase installing
     if [ "$backend" = arch ]; then
-        if [ -n "$(pacmanVersion vela)" ]; then
+        if [ "$report_package" = vela ]; then
             # Replace the Beta package in one transaction rather than
             # uninstalling Vela before the new package is ready.
             set -- pacman --noconfirm --ask=4 -U
@@ -390,12 +387,12 @@ installPackage() {
     elif [ "$backend" = ubuntu ]; then
         # apt supports both upgrades and downgrades to an explicit local file.
         set -- apt-get install -y --allow-downgrades --reinstall
-    elif rpm -q vela >/dev/null 2>&1; then
+    elif [ "$report_package" = vela ]; then
         # Switching from the mutually-exclusive Beta RPM to vela-git.
         set -- dnf install -y --allowerasing
-    elif [ "$force" = 1 ] && [ "$native_rpm_mismatch" = 0 ] && [ -n "$installed" ] &&
-         [ "${latestFull#"$installed"}" != "$latestFull" ]; then
-        # DNF 'install' deliberately skips an already installed identical NEVRA.
+    elif [ "${cached##*/}" = "vela-git-$installed_version.x86_64.rpm" ]; then
+        # A forced build or a rebuild with stale macros can have the same
+        # NEVRA. DNF 'install' would silently skip this exact package.
         set -- dnf reinstall -y
     else
         # An explicit local file can upgrade or downgrade an existing RPM.
@@ -446,6 +443,10 @@ if ! flock -n 9; then
 fi
 locked=1
 state begin --pid $$ --action "$action" --channel experimental || true
+readInstalledPackages "$backend"
+if [ "$explicit_channel" = 0 ] && [ "$report_package" = vela ]; then
+    fail busy "the installed channel changed while starting this update. Please retry."
+fi
 
 STAGED_MIRROR=""
 BACKUP_MIRROR=""
@@ -777,21 +778,12 @@ fi
 
 latest=$(git -C "$MIRROR" rev-parse --short=7 "$latestFull")
 echo ":: Selected revision: ${branch:-${commit:-default branch}} ($latestFull)"
-installed_version=$(packageVersion || true)
-# What the check reports as installed: vela-git, or Beta's vela when this
-# run switches channel.
-report_package=""
-report_version="$installed_version"
-if [ -n "$installed_version" ]; then
-    report_package=vela-git
-else
-    report_version=$(betaVersion || true)
-    [ -z "$report_version" ] || report_package=vela
-fi
+installed_version=""
+[ "$report_package" != vela-git ] || installed_version=$report_version
 if [ "$backend" = arch ]; then
     installed=$(printf '%s\n' "$installed_version" | sed -n 's/.*\.g\([0-9a-f]*\)-[0-9]*$/\1/p')
 elif [ "$backend" = fedora ]; then
-    installed=$(printf '%s\n' "$installed_version" | sed -n 's/.*\.g\([0-9a-f]*\)\(\.fc[0-9]*\)\?$/\1/p')
+    installed=$(printf '%s\n' "$installed_version" | sed -n -E 's/^[0-9.-]+\.g([0-9a-f]{4,40})(\..*)?$/\1/p')
 else
     installed=$(printf '%s\n' "$installed_version" | sed -n 's/.*+git\([0-9a-f]*\).*$/\1/p')
 fi
@@ -801,10 +793,21 @@ fi
 # up-to-date on Fedora 45 (and vice versa).
 native_rpm_mismatch=0
 if [ "$backend" = fedora ] && [ -n "$installed_version" ]; then
-    case "$installed_version" in
-        *".fc${fedora_release}") ;;
-        *) native_rpm_mismatch=1 ;;
-    esac
+    # Derivatives may use Fedora binaries but emit a different (or empty)
+    # %{?dist} when building locally. On Fedora the OS version takes priority.
+    rpm_target=$fedora_release
+    if [ "$ID" = fedora ] && [ -n "$VERSION_ID" ]; then
+        rpm_target=$VERSION_ID
+    fi
+    rpm_suffix=${installed_version##*".g$installed"}
+    if [ -n "$rpm_target" ] && [ "$rpm_suffix" = ".fc$rpm_target" ]; then
+        native_rpm_mismatch=0
+    elif [ "$ID" != fedora ] && rpm_dist=$(rpm --eval '%{?dist}' 2>/dev/null) &&
+         [ "$rpm_suffix" = "$rpm_dist" ]; then
+        native_rpm_mismatch=0
+    else
+        native_rpm_mismatch=1
+    fi
 fi
 
 # The project version at the selected commit, as its package will have it:
@@ -1480,7 +1483,14 @@ if [ "$backend" = ubuntu ] && [ "$build_ok" = 1 ]; then
     fi
 fi
 if [ "$backend" = fedora ] && [ "$build_ok" = 1 ]; then
-    built=$(ls "$WORK"/RPMS/x86_64/vela-git-[0-9]*."g$latest".*.x86_64.rpm 2>/dev/null | head -n 1)
+    # %{?dist} is optional. Keep the revision boundary exact in either case.
+    built=""
+    for candidate in "$WORK"/RPMS/x86_64/vela-git-[0-9]*".g$latest.x86_64.rpm" \
+                     "$WORK"/RPMS/x86_64/vela-git-[0-9]*".g$latest".*.x86_64.rpm; do
+        [ -f "$candidate" ] || continue
+        built=$candidate
+        break
+    done
     if [ -z "$built" ]; then
         echo "vela-update: rpmbuild did not produce the selected revision." >&2
         build_ok=0

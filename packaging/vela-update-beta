@@ -24,10 +24,11 @@ check=0
 json=0
 force=0
 unsupported_target=""
+explicit_channel=0
 requested_tag=""
 for arg in "$@"; do
     case "$arg" in
-        --channel=beta|--channel|beta) ;;
+        --channel=beta|--channel|beta) explicit_channel=1 ;;
         --help|-h)
             echo "Usage: vela-update --channel beta [--check [--json]] [--force] [--tag=v0.x.y]"
             echo "  --allow-unsupported=arch|fedora|ubuntu  try this package family at your own risk for one install"
@@ -56,15 +57,11 @@ fi
 
 # What this run reports (docs/updates.md §5), written by vela-update-state
 # as the Experimental script does.
-STATE_HELPER=""
-for candidate in "$(dirname "$0")/vela-update-state" \
-    /usr/lib/vela/vela-update-state /usr/libexec/vela/vela-update-state; do
-    if [ -f "$candidate" ]; then
-        STATE_HELPER="$candidate"
-        break
-    fi
-done
-if [ -z "$STATE_HELPER" ] || ! command -v python3 >/dev/null 2>&1; then
+helpers=$(CDPATH='' cd -P -- "$(dirname "$0")" && pwd)
+# shellcheck source=packaging/vela-update-packages
+. "$helpers/vela-update-packages"
+STATE_HELPER="$helpers/vela-update-state"
+if [ ! -f "$STATE_HELPER" ] || ! command -v python3 >/dev/null 2>&1; then
     echo "vela-update: vela-update-state or Python 3 is missing" >&2
     exit 1
 fi
@@ -101,26 +98,6 @@ report_check() {
         state check --channel beta --source "$BASE" "$@" > /dev/null
     fi
 }
-# The installed Beta package's version: by name only, since pacman -Q also
-# answers for vela-git, which provides vela.
-betaVersion() {
-    case "$backend" in
-    arch) pacman -Q vela 2>/dev/null | awk '$1 == "vela" {print $2}' ;;
-    # rpm -q prints "package ... is not installed" on stdout.
-    fedora) rpm -q vela >/dev/null 2>&1 && rpm -q --qf '%{VERSION}-%{RELEASE}\n' vela 2>/dev/null ;;
-    ubuntu) dpkg-query -W -f='${Status}\t${Version}\n' vela 2>/dev/null |
-            awk -F '\t' '$1 == "install ok installed" {print $2}' ;;
-    esac
-}
-# vela-git's version, when this run switches channel.
-experimentalVersion() {
-    case "$backend" in
-    arch) pacman -Q vela-git 2>/dev/null | awk '$1 == "vela-git" {print $2}' ;;
-    fedora) rpm -q vela-git >/dev/null 2>&1 && rpm -q --qf '%{VERSION}-%{RELEASE}\n' vela-git 2>/dev/null ;;
-    ubuntu) dpkg-query -W -f='${Status}\t${Version}\n' vela-git 2>/dev/null |
-            awk -F '\t' '$1 == "install ok installed" {print $2}' ;;
-    esac
-}
 report_end() {
     if [ "$1" != 0 ] && [ -z "$error_code" ]; then
         case "$1" in
@@ -147,7 +124,7 @@ report_end() {
         fi
         state end --pid $$ --action install --channel beta --result "$result" \
             --error-code "$error_code" --error-message "$error_message" \
-            --installed-version "$(betaVersion || true)" || true
+            --installed-version "$(installedVersion "$backend" vela)" || true
     fi
 }
 trap 'status=$?; [ -z "$work" ] || rm -rf -- "$work"; report_end "$status"; exit "$status"' 0
@@ -211,17 +188,12 @@ if ! flock -n 9; then
 fi
 locked=1
 state begin --pid $$ --action "$action" --channel beta || true
-installed=$(betaVersion || true)
-# What the check reports as installed: vela, or vela-git when this run
-# switches channel.
-report_package=""
-report_version="$installed"
-if [ -n "$installed" ]; then
-    report_package=vela
-else
-    report_version=$(experimentalVersion || true)
-    [ -z "$report_version" ] || report_package=vela-git
+readInstalledPackages "$backend"
+if [ "$explicit_channel" = 0 ] && [ "$report_package" = vela-git ]; then
+    fail busy "the installed channel changed while starting this update. Please retry."
 fi
+installed=""
+[ "$report_package" != vela ] || installed=$report_version
 
 work=$(mktemp -d "$CACHE/beta.XXXXXXXX")
 
@@ -515,13 +487,11 @@ installVerified() {
     (cd "$PACKAGES" && sudo /usr/bin/python3 -I -S "$@")
 }
 # A package manager or a different user's updater can run during the download.
-if [ "$(betaVersion || true)" != "$installed" ]; then
-    fail busy "the installed Beta changed during this update. Please retry."
-fi
+readInstalledPackages "$backend" "$report_package" "$report_version"
 phase installing
 case "$backend" in
 arch)
-    if pacman -Q vela-git >/dev/null 2>&1; then
+    if [ "$report_package" = vela-git ]; then
         # Accept the conflict removal in the same transaction.
         set -- pacman --noconfirm --ask=4 -U
     else

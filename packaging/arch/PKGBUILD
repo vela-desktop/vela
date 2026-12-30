@@ -115,6 +115,7 @@ package() {
     install -Dm755 "$_name/packaging/vela-update-beta" "$pkgdir/usr/lib/vela/vela-update-beta"
     install -Dm644 "$_name/packaging/verify-attestation.py" "$pkgdir/usr/lib/vela/verify-attestation.py"
     install -Dm755 "$_name/packaging/vela-update-state" "$pkgdir/usr/lib/vela/vela-update-state"
+    install -Dm644 "$_name/packaging/vela-update-packages" "$pkgdir/usr/lib/vela/vela-update-packages"
     install -Dm644 "$_name/packaging/arch/vela-qt-private-rebuild.hook" \
         "$pkgdir/usr/share/libalpm/hooks/vela-qt-private-rebuild.hook"
     install -Dm755 "$_name/packaging/arch/vela-qt-rebuild-notice" \

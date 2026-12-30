@@ -12,7 +12,8 @@ class FedoraFixture(UpdateFixture):
     def setUp(self):
         super().setUp()
         tools = self.directory / "bin"
-        (tools / "pacman").unlink()  # Detect rpm/dnf on the non-Fedora CI host.
+        # Mask any host pacman without reporting the simulated RPM as Arch.
+        (tools / "pacman").write_text("#!/bin/sh\nexit 1\n")
         for name in ("rpm", "dnf", "rpmbuild"):
             stub = tools / name
             stub.write_text(STUB)
@@ -253,6 +254,64 @@ class FedoraUpdates(FedoraFixture):
                 self.assertEqual(self.calls("curl") + self.calls("gh"), [])
         self.assertEqual(len(self.calls("rpmbuild")), 2)
 
+    def test_stale_fedora_macro_does_not_make_an_old_rpm_native(self):
+        self.os_release.write_text("ID=fedora\nVERSION_ID=46\n")
+        self.env.update(TEST_FEDORA_RELEASE="45", TEST_INSTALLED=self.main[:7],
+                        TEST_RELEASE_SHA=self.main)
+        refused = self.run_update("--download", status=1)
+        self.assertIn("Fedora 44/45", refused.stderr)
+        self.assertEqual(self.calls("sudo"), [])
+        self.run_update("--allow-unsupported=fedora", "--download")
+        self.assertEqual(self.calls("curl") + self.calls("gh"), [])
+        self.assertEqual([build["sha"] for build in self.calls("rpmbuild")], [self.main])
+        # A stale dist macro can give the rebuilt package the same NEVRA.
+        self.assertEqual(self.calls("sudo")[-1]["args"][:3], ["dnf", "reinstall", "-y"])
+
+    def test_unsupported_local_rpm_accepts_optional_dist(self):
+        self.os_release.write_text("ID=derivative\n")
+        for dist in ("", ".el10"):
+            with self.subTest(dist=dist):
+                self.env.update(TEST_FEDORA_RELEASE="", TEST_RPM_DIST=dist)
+                self.env.pop("TEST_INSTALLED", None)
+                self.run_update("--allow-unsupported=fedora", "--download")
+                install = self.calls("sudo")[-1]["args"]
+                self.assertEqual(install[:3], ["dnf", "install", "-y"])
+                self.assertTrue(install[-1].endswith(f".g{self.main[:7]}{dist}.x86_64.rpm"))
+                self.env["TEST_INSTALLED"] = self.main[:7]
+                builds = len(self.calls("rpmbuild"))
+                self.run_update("--allow-unsupported=fedora")
+                self.assertEqual(len(self.calls("rpmbuild")), builds)
+                self.run_update("--allow-unsupported=fedora", "--force")
+                self.assertEqual(len(self.calls("rpmbuild")), builds + 1)
+                self.assertEqual(self.calls("sudo")[-1]["args"][:3], ["dnf", "reinstall", "-y"])
+                self.assertEqual(self.calls("curl") + self.calls("gh"), [])
+
+    def test_derivative_accepts_fedora_and_local_release_suffixes(self):
+        self.os_release.write_text("ID=derivative\n")
+        self.env.update(TEST_FEDORA_RELEASE="45", TEST_INSTALLED=self.main[:7], TEST_RPM_DIST=".custom45")
+        self.run_update("--allow-unsupported=fedora", "--build")
+        self.env["TEST_INSTALLED_FEDORA_RELEASE"] = "45"
+        self.run_update("--allow-unsupported=fedora", "--build")
+        self.assertEqual(self.calls("rpmbuild") + self.calls("sudo"), [])
+
+    def test_local_rpm_requires_exact_revision_before_optional_dist(self):
+        self.os_release.write_text("ID=derivative\n")
+        self.env.update(TEST_FEDORA_RELEASE="", TEST_RPM_DIST="",
+                        TEST_RPM_BUILD_SHA=self.main[:7] + "a")
+        result = self.run_update("--allow-unsupported=fedora", "--build", status=1)
+        self.assertIn("rpmbuild did not produce the selected revision", result.stderr)
+        self.assertEqual([call["args"][:2] for call in self.calls("sudo")], [["dnf", "builddep"]])
+
+    def test_unsupported_local_rpm_replaces_a_different_dist(self):
+        self.os_release.write_text("ID=derivative\n")
+        self.env.update(TEST_FEDORA_RELEASE="", TEST_RPM_DIST=".el10",
+                        TEST_INSTALLED=self.main[:7], TEST_INSTALLED_FEDORA_RELEASE="45")
+        self.run_update("--allow-unsupported=fedora")
+        self.assertEqual(len(self.calls("rpmbuild")), 1)
+        install = self.calls("sudo")[-1]["args"]
+        self.assertEqual(install[:3], ["dnf", "install", "-y"])
+        self.assertTrue(install[-1].endswith(f".g{self.main[:7]}.el10.x86_64.rpm"))
+
     def test_unsupported_install_refuses_ostree(self):
         self.ostree.touch()
         result = self.run_update("--allow-unsupported=fedora", status=1)
@@ -262,7 +321,6 @@ class FedoraUpdates(FedoraFixture):
 
     def test_reject_dnf_based_fedora_derivative(self):
         # DNF/RPM and a Fedora macro are not enough to allow the RPM backend.
-        self.skip_if_host_pacman()
         self.os_release.write_text("ID=nobara\nID_LIKE=fedora\n")
         self.env["TEST_FEDORA_RELEASE"] = "44"
         result = self.run_update("--check", status=1)

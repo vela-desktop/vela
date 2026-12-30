@@ -28,6 +28,9 @@ MOCK = r'''#!/usr/bin/env python3
 import hashlib, json, os, pathlib, sys
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
+if name in ("pacman", "rpm", "dpkg-query") and args[0] != "--eval":
+    if name != os.environ["TEST_OWNER"]:
+        sys.exit(1)
 if name == "curl":
     url = args[-1]
     with open(os.environ["TEST_CURL_LOG"], "a") as log:
@@ -92,6 +95,8 @@ elif name == "git":
     else:
         sys.exit(2)
 elif name == "pacman":
+    if pathlib.Path(os.environ["HOME"], "removed").exists():
+        sys.exit(1)
     experimental = "vela-git 0.1.0.r1.gabcdef0-1"
     if args == ["-Q", "vela-git"]:
         if not os.environ.get("TEST_EXP_INSTALLED"):
@@ -113,14 +118,16 @@ elif name == "rpm":
         sys.exit(0)
     if args[-1] != "vela" or not os.environ.get("TEST_INSTALLED"):
         sys.exit(1)
-    print(os.environ["TEST_INSTALLED"])
+    print("vela\t" + os.environ["TEST_INSTALLED"])
 elif name == "dpkg-query":
     if pathlib.Path(os.environ["HOME"], "updated").exists():
         os.environ["TEST_INSTALLED"] = "0.2.0"
     if args[-1] != "vela" or not os.environ.get("TEST_INSTALLED"):
         sys.exit(1)
-    print("install ok installed\t" + os.environ["TEST_INSTALLED"])
+    print("vela\tinstall ok installed\t" + os.environ["TEST_INSTALLED"])
 elif name == "flock":
+    if os.environ.get("TEST_REMOVED_AT_LOCK"):
+        pathlib.Path(os.environ["HOME"], "removed").touch()
     if os.environ.get("TEST_UPDATED_AT_LOCK"):
         pathlib.Path(os.environ["HOME"], "updated").touch()
     sys.exit(1 if os.environ.get("TEST_BUSY") else 0)
@@ -181,6 +188,7 @@ class BetaUpdateTests(unittest.TestCase):
         self.cpuinfo = install_test_cpu_check(self.root)
         self.awake = install_test_inhibitor(bindir)
         shutil.copyfile(ROOT / "packaging/vela-update-state", scripts / "vela-update-state")
+        shutil.copyfile(ROOT / "packaging/vela-update-packages", scripts / "vela-update-packages")
         self.state = self.root / ".local/state/vela-update"
         self.calls = self.root / "sudo-called"
         releases = [
@@ -289,6 +297,7 @@ class BetaUpdateTests(unittest.TestCase):
         self.os_release.write_text("ID=" + distro + "\n" +
                                    ('VERSION_ID="' + version + '"\n' if version else ""))
         backend = target or distro
+        self.env["TEST_OWNER"] = {"ubuntu": "dpkg-query", "fedora": "rpm"}.get(backend, "pacman")
         if backend == "fedora":
             if distro != "fedora":
                 version = self.env["TEST_FEDORA_RELEASE"]
@@ -550,6 +559,17 @@ class BetaUpdateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--allow-downgrades", json.loads(self.calls.read_text()))
 
+    def test_implicit_beta_update_cannot_reinstall_a_removed_package(self):
+        dispatcher = self.script.with_name("vela-update")
+        shutil.copyfile(UPDATER.with_name("vela-update"), dispatcher)
+        self.env.update(TEST_INSTALLED="0.1.9", TEST_REMOVED_AT_LOCK="1", TEST_SIGNED_MANIFEST="1")
+        result = subprocess.run(["sh", str(dispatcher)], env=self.env, input="",
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("changed", result.stderr)
+        self.assertFalse(self.calls.exists())
+        self.assertFalse(self.requests.exists())
+
     def test_beta_refuses_install_if_package_changed_during_download(self):
         self.configure_os("ubuntu", "26.10")
         self.env.update(TEST_SIGNED_MANIFEST="1", TEST_INSTALLED="0.1.9", TEST_UPDATED_DURING_DOWNLOAD="1")
@@ -597,6 +617,27 @@ class BetaUpdateTests(unittest.TestCase):
                 self.assertEqual(self.run_update("--allow-unsupported=" + backend).returncode, 1)
         self.assertFalse(self.requests.exists())
         self.assertFalse(self.calls.exists())
+
+    def test_beta_refuses_to_replace_another_managers_experimental(self):
+        self.configure_os("debian", "13", target="ubuntu")
+        self.env.update(TEST_OWNER="pacman", TEST_EXP_INSTALLED="1", TEST_SIGNED_MANIFEST="1")
+        result = self.run_update("--channel", "beta", "--allow-unsupported=ubuntu")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("package conflict", result.stderr)
+        self.assertFalse(self.requests.exists())
+        self.assertFalse(self.calls.exists())
+
+    def test_beta_rechecks_the_channel_seen_by_the_installer(self):
+        self.env.update(TEST_EXP_INSTALLED="1", TEST_SIGNED_MANIFEST="1", VELA_EXPECTED_PACKAGE="none")
+        result = self.run_update("--channel", "beta", "--allow-unsupported=arch")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("changed", result.stderr)
+        self.assertFalse(self.requests.exists())
+        self.assertFalse(self.calls.exists())
+        self.env["VELA_EXPECTED_PACKAGE"] = "vela-git"
+        result = self.run_update("--channel", "beta", "--allow-unsupported=arch")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.calls.exists())
 
     def test_unsupported_install_refuses_ostree(self):
         self.ostree.touch()
@@ -753,6 +794,10 @@ class BetaUpdateTests(unittest.TestCase):
     def test_vela_git_providing_vela_is_not_taken_for_beta(self):
         self.env["TEST_EXP_INSTALLED"] = "1"
         result = self.run_update("--check", "--json")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["error"]["code"], "busy")
+        self.assertFalse(self.requests.exists())
+        result = self.run_update("--channel", "beta", "--check", "--json")
         self.assertEqual(result.returncode, 0, result.stderr)
         payload = json.loads(result.stdout)
         self.assertEqual(payload["status"], "update-available")
