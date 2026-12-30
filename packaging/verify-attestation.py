@@ -249,6 +249,8 @@ INSTALLERS = {
     ("dnf", "install", "-y"): ".rpm",
     ("dnf", "install", "-y", "--allowerasing"): ".rpm",
     ("dnf", "reinstall", "-y"): ".rpm",
+    ("apt-get", "install", "-y"): ".deb",
+    ("apt-get", "install", "-y", "--reinstall"): ".deb",
     ("apt-get", "install", "-y", "--allow-downgrades"): ".deb",
     ("apt-get", "install", "-y", "--allow-downgrades", "--reinstall"): ".deb",
 }

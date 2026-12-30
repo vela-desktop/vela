@@ -416,7 +416,7 @@ installPackage() {
         *)
             code=$(cat "$verifier") || return 1
             checksum=$(printf '%s\n' "$code" | /usr/bin/sha256sum) || return 1
-            if [ "${checksum%% *}" != "87b49f129155724eaa9b8b26bffd30552d34258290fa132b8cc56edeb40733fa" ]; then
+            if [ "${checksum%% *}" != "d94199928e53615019c4ed2f36b3383ea7f3bf6665fffc8524b534cdae285e00" ]; then
                 echo "vela-update: bootstrap verifier does not match this updater" >&2
                 return 1
             fi
