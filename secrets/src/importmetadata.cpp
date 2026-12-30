@@ -180,6 +180,7 @@ bool prepareImport(QList<ImportEntry>& entries, const QJsonObject* sidecar, cons
             if (found == index.cend()) return false;
             if (candidates == index.cend() || found->size() < candidates->size()) candidates = found;
         }
+        if (candidates == index.cend()) return false;
         for (const auto other : *candidates) {
             if (cancelled()) return false;
             if (other == it.value() || !matchesLookup(entries.at(other).metadata.attributes, lookup)) continue;
