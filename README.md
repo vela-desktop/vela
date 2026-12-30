@@ -1,12 +1,12 @@
 # Vela distribution metrics
 
-Updated 2026-12-29T10:56:30+00:00 · 168 stars · 14 forks · 0 watchers
+Updated 2026-12-30T10:43:55+00:00 · 169 stars · 14 forks · 0 watchers
 
 ## Package downloads
 
 | Release | Arch | Fedora | Ubuntu | Total | 24h | 7d | 14d | 30d |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| v0.2.1 | 11 | 8 | 3 | 22 | 14 (33.75h) | — | — | — |
+| v0.2.1 | 11 | 8 | 3 | 22 | 14 (33.75h) | 22 (178.15h) | — | — |
 | v0.2.0 | 79 | 39 | 23 | 141 | — | 62 (181.1h) | 83 (357.75h) | — |
 | v0.1.2 | 41 | 18 | 16 | 75 | 17 (37.89h) | 44 (183.87h) | 71 (359.2h) | 75 (731.98h) |
 | v0.1.1 | 44 | 12 | 18 | 74 | 15 (40.26h) | 40 (184.28h) | 67 (353.06h) | 74 (729.6h) |
@@ -20,19 +20,19 @@ Counts exclude checksums and include repeat downloads and automation.
 
 | Metric | Last 30 full UTC days | Previous 30 |
 | --- | ---: | ---: |
-| Page views | 1356 | 2237 |
-| Median daily visitors | 15.5 | 15.5 |
-| Clones | 43875 | 35200 |
-| External issues opened | 25 | 9 |
-| External issues closed | 25 | 7 |
-| Median hours to close an issue | 35.09 | 36.32 |
-| External PRs opened | 0 | 0 |
-| External PRs merged | 0 | 0 |
-| New authors | 7 | 5 |
-| Returning authors | 1 | 0 |
+| Page views | 1338 | 2258 |
+| Median daily visitors | 16.5 | 15.5 |
+| Clones | 47653 | 33766 |
+| External issues opened | 22 | 12 |
+| External issues closed | 25 | 8 |
+| Median hours to close an issue | 38.61 | 31.5 |
+| External PRs opened | 10 | 5 |
+| External PRs merged | 3 | 2 |
+| New authors | 9 | 8 |
+| Returning authors | 2 | 0 |
 
 Authors opened issues or PRs. Counts exclude BrandoDev and bot accounts.
-GitHub recorded 4573 workflow runs in the last seven full UTC days.
+GitHub recorded 5189 workflow runs in the last seven full UTC days.
 Clones can include CI. No Vela runtime telemetry is collected.
 
 ## Archive
