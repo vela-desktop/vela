@@ -1021,6 +1021,7 @@ static bool runForeignCommand(struct wl_display *display, const char *line)
         deferBuffer = false;
         draw();
     } else if (!foreign_command(surface, line)) {
+        fprintf(stderr, "vela-pattern: rejected xdg-foreign command\n");
         return false;
     }
     if (wl_display_roundtrip(display) < 0) {
@@ -1396,7 +1397,11 @@ int main(int argc, char** argv)
     }
     wl_surface_commit(surface);
 
-    while (running && (commands >= 0 ? dispatchOrResize(display) : wl_display_dispatch(display)) != -1) {
+    while (running) {
+        const int dispatched = commands >= 0 ? dispatchOrResize(display) : wl_display_dispatch(display);
+        if (dispatched < 0) {
+            return 1;
+        }
         if (cycleAppIds > 0 && configured) {
             for (int i = 0; i < cycleAppIds; ++i) {
                 char cycled[64];

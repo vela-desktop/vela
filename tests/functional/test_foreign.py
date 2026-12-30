@@ -26,11 +26,14 @@ class Window:
         self.id = vela.open_window(command=command + list(map(str, size)))
         self.process = vela.clients[-1]
 
+    def send(self, line):
+        with os.fdopen(os.open(self.fifo, os.O_WRONLY | os.O_NONBLOCK), "w") as pipe:
+            print(line, file=pipe)
+
     def command(self, line):
         done = "done " + line[:6]
         count = self.log.read_text().count(done)
-        with os.fdopen(os.open(self.fifo, os.O_WRONLY | os.O_NONBLOCK), "w") as pipe:
-            print(line, file=pipe)
+        self.send(line)
         self.vela.wait_for_client_log(self.log, lambda text: text.count(done) > count, line)
 
     def export(self, version=2):
@@ -103,6 +106,23 @@ class Foreign(unittest.TestCase):
 
     def test_fractional_v2(self):
         self.two_outputs(1.5, 2)
+
+    def test_duplicate_export_fails(self):
+        with Session() as vela:
+            window = Window(vela, "org.vela.parent")
+            window.export()
+            window.send("export2")
+            self.assertEqual(window.process.wait(timeout=5), 1)
+            log = window.log.read_text()
+            self.assertIn("rejected xdg-foreign command", log)
+            self.assertEqual(log.count("done export"), 1)
+
+    def test_close_after_export_succeeds(self):
+        with Session() as vela:
+            window = Window(vela, "org.vela.parent")
+            window.export()
+            vela.close_window(window.id)
+            self.assertEqual(window.process.wait(timeout=5), 0)
 
     def test_child_bigger_than_parent_clamps_to_usable_area(self):
         with Session(size="1280x720@60") as vela:
