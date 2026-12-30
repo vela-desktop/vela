@@ -463,6 +463,10 @@ of launched apps.
 An icon can arrive after its launcher in an existing `hicolor/<size>/apps`
 directory. Starting in 0.3, the catalogue watches these directories and
 their parents in native XDG data locations as well as Flatpak exports.
+An installer can replace the whole `icons` tree while its old directories
+remain alive. On parent notifications the catalogue checks the identity
+of `icons` and `hicolor` so unrelated writes to the data directory neither
+trigger a scan nor delay one already scheduled.
 Qt can remember a failed lookup across a package installation, and Flatpak
 can replace a PNG while preserving its name, size and timestamp. Changes
 refresh Qt's icon index, invalidate the pixmap cache and update QML icon

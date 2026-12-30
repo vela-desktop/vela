@@ -20,6 +20,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
 #include <cstdio>
 #include <sys/stat.h>
@@ -449,6 +450,67 @@ private slots:
         QTest::qWait(500);
         QVERIFY(writeDesktop(flatpakApplications() + QStringLiteral("/later.desktop"), entry("Later")));
         QTRY_COMPARE(apps.count(), 2);
+    }
+
+    void replacedNativeIconTreeKeepsWatches_data()
+    {
+        QTest::addColumn<bool>("linked");
+        QTest::newRow("directory") << false;
+        QTest::newRow("symlink") << true;
+    }
+
+    void replacedNativeIconTreeKeepsWatches()
+    {
+        QFETCH(bool, linked);
+        QTemporaryDir data;
+        QVERIFY(data.isValid());
+        const QByteArray original = qgetenv("XDG_DATA_DIRS");
+        const auto restore = qScopeGuard([&] { qputenv("XDG_DATA_DIRS", original); });
+        qputenv("XDG_DATA_DIRS", QFile::encodeName(data.path()));
+        const QString icons = data.filePath(QStringLiteral("icons"));
+        const QString old = data.filePath(QStringLiteral("icons.old"));
+        const QString folder = QStringLiteral("/hicolor/16x16/apps");
+        if (linked) {
+            // The data directory is also watching for a missing applications/.
+            QVERIFY(QDir().mkpath(old + folder));
+            QVERIFY(QFile::link(old, icons));
+        } else {
+            QVERIFY(QDir().mkpath(data.filePath(QStringLiteral("applications"))));
+            QVERIFY(QDir().mkpath(icons + folder));
+        }
+        AppModel apps;
+        apps.reload();
+        const int initial = apps.catalogRevision();
+        QSignalSpy changes(&apps, &AppModel::applicationIconPathsChanged);
+
+        // Keep all the old inodes alive. Replacing a symlink sends no
+        // notifications to its target, only to the data directory.
+        if (linked) {
+            QVERIFY(QFile::remove(icons));
+        } else {
+            QVERIFY(QDir().rename(icons, old));
+        }
+        QVERIFY(QDir().mkpath(icons + folder));
+        // Unrelated writes must not keep postponing the pending reload.
+        const QString unrelated = data.filePath(QStringLiteral("unrelated"));
+        QTimer traffic;
+        connect(&traffic, &QTimer::timeout, &apps, [&] {
+            QVERIFY(writeDesktop(unrelated, "data"));
+            QVERIFY(QFile::remove(unrelated));
+        });
+        traffic.start(75);
+        QTRY_VERIFY(!changes.isEmpty());
+        QTRY_VERIFY(apps.catalogRevision() >= initial + 2);
+        traffic.stop();
+
+        const int recovered = apps.catalogRevision();
+        QVERIFY(writeDesktop(old + folder + QStringLiteral("/ignored.png"), "data"));
+        QVERIFY(writeDesktop(unrelated, "data"));
+        QTest::qWait(500);
+        QCOMPARE(apps.catalogRevision(), recovered);
+        changes.clear();
+        QVERIFY(writeDesktop(icons + folder + QStringLiteral("/new.png"), "data"));
+        QTRY_VERIFY(!changes.isEmpty());
     }
 
     void replacedExportTreeKeepsWatches()
