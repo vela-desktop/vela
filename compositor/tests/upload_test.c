@@ -337,6 +337,13 @@ VKAPI_ATTR void VKAPI_CALL vkGetImageMemoryRequirements(VkDevice device, VkImage
     *requirements = (VkMemoryRequirements) {
         .size = (VkDeviceSize)fake->width * fake->height * BPP, .alignment = 16, .memoryTypeBits = 1 };
 }
+VKAPI_ATTR void VKAPI_CALL vkGetImageSubresourceLayout(
+    VkDevice device, VkImage image, const VkImageSubresource *subresource, VkSubresourceLayout *layout)
+{
+    const struct fake_image *fake = (const struct fake_image *)image;
+    *layout = (VkSubresourceLayout) { .rowPitch = (VkDeviceSize)fake->width * BPP,
+        .size = (VkDeviceSize)fake->width * fake->height * BPP };
+}
 VKAPI_ATTR VkResult VKAPI_CALL vkBindImageMemory(VkDevice device, VkImage image, VkDeviceMemory memory,
     VkDeviceSize offset)
 {
@@ -505,7 +512,8 @@ VKAPI_ATTR void VKAPI_CALL vkCmdPipelineBarrier2(VkCommandBuffer cmd, const VkDe
     for (uint32_t i = 0; i < dependency->imageMemoryBarrierCount; ++i) {
         const VkImageMemoryBarrier2 *b = &dependency->pImageMemoryBarriers[i];
         if (b->oldLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
-            || b->newLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) continue;
+            || b->newLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+            continue;
         assert(b->srcStageMask & b->dstStageMask & VK_PIPELINE_STAGE_2_COPY_BIT);
         assert(b->srcAccessMask & b->dstAccessMask & VK_ACCESS_2_TRANSFER_WRITE_BIT);
         ((struct fake_image *)b->image)->clone_pending = false;
@@ -694,6 +702,7 @@ static VkResult VKAPI_PTR export_fd(VkDevice device, const VkSemaphoreGetFdInfoK
 struct shm_buffer {
     struct wlr_buffer base;
     uint32_t *pixels;
+    bool xrgb;
     int accessing;
 };
 
@@ -710,7 +719,7 @@ static bool shm_begin(struct wlr_buffer *buffer, uint32_t flags, void **data, ui
     struct shm_buffer *shm = wl_container_of(buffer, shm, base);
     ++shm->accessing;
     *data = shm->pixels;
-    *format = DRM_FORMAT_ARGB8888;
+    *format = shm->xrgb ? DRM_FORMAT_XRGB8888 : DRM_FORMAT_ARGB8888;
     *stride = (size_t)buffer->width * BPP;
     return true;
 }
@@ -1632,6 +1641,92 @@ static void dmabuf_failed_view_drops_import(void)
     fixture_finish_dmabuf(&f);
 }
 
+// An image copy bypasses the swizzle that forces XRGB opaque on sampling.
+// Normalize the private snapshot even for multi-frame and partial uploads.
+static void opaque_upload(void)
+{
+    for (int deferred = 0; deferred <= 1; ++deferred) {
+        struct fixture f;
+        fixture_init(&f);
+        f.vk.lavapipe = true;
+        f.vk.shm_formats[0] = DRM_FORMAT_XRGB8888;
+        const int width = 256, height = deferred ? 600 : 96;
+        struct shm_buffer *buffer = new_shm(width, height, 1);
+        buffer->xrgb = true;
+        struct surface *s = attach(&f, buffer);
+        assert(!!own(s)->upload.source == deferred);
+        for (int i = 0; i < 4 && own(s)->upload.source; ++i) {
+            vela_renderer_continue_uploads(f.renderer);
+            assert(vela_renderer_flush_uploads(f.renderer));
+        }
+        assert(vela_renderer_flush_uploads(f.renderer) && own(s)->uploaded && released(buffer));
+        struct fake_image *image = (struct fake_image *)own(s)->image;
+        const uint32_t *stored = (const uint32_t *)image->memory->data;
+        for (int i = 0; i < width * height; ++i) {
+            assert(buffer->pixels[i] == pixel(1, i % width, i / width));
+            assert(stored[i] == (buffer->pixels[i] | 0xff000000u));
+        }
+        buffer->pixels[width + 1] = 0x00123456;
+        commit(s, buffer, &(struct vela_rect) { 1, 1, 2, 2 });
+        assert(vela_renderer_flush_uploads(f.renderer));
+        assert(stored[width + 1] == 0xff123456 && buffer->pixels[width + 1] == 0x00123456);
+        if (deferred) {
+            // The replacement starts as a full copy. The first changed row
+            // overlaps it and must win, even across a staging budget boundary.
+            buffer->pixels[width] = 0x00778899;
+            commit(s, buffer, &(struct vela_rect) { 0, 1, width, height });
+            assert(own(s)->upload.copy_shown);
+            while (vela_renderer_continue_uploads(f.renderer).pending) { }
+            assert(vela_renderer_flush_uploads(f.renderer));
+            image = (struct fake_image *)own(s)->image;
+            stored = (const uint32_t *)image->memory->data;
+            assert(stored[0] == (buffer->pixels[0] | 0xff000000u) && stored[width] == 0xff778899);
+        }
+        drop_shm(buffer);
+        fixture_finish(&f);
+    }
+}
+
+static void transparent_panel_upload(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    f.vk.lavapipe = true;
+    struct shm_buffer *buffer = new_shm(256, 96, 1); // crosses a staging chunk boundary
+    memset(buffer->pixels, 0, 256 * 96 * BPP);
+    struct surface *s = attach(&f, buffer);
+    assert(own(s)->transparent_black);
+    struct vela_target target = { .width = 256, .height = 96 };
+    struct vela_pass pass = { .renderer = f.renderer, .target = &target };
+    struct vela_texture_draw panel = {
+        .texture = s->texture,
+        .dst = { 0, 0, 256, 96 },
+        .alpha = 1.0f,
+        .blend = true,
+    };
+    struct draw piece;
+    assert(!prepare_texture(&pass, &panel, &piece));
+    panel.blend = false;
+    assert(prepare_texture(&pass, &panel, &piece)); // replacement still clears
+    panel.blend = true;
+
+    // Even a single additive pixel with zero alpha must be drawn.
+    buffer->pixels[256 * 96 - 1] = 1;
+    commit(s, buffer, NULL);
+    assert(!own(s)->transparent_black && prepare_texture(&pass, &panel, &piece));
+    struct vela_rect first = { 0, 0, 1, 1 };
+    commit(s, buffer, &first); // unchanged transparent patch, additive pixel elsewhere
+    assert(!own(s)->transparent_black);
+    buffer->pixels[256 * 96 - 1] = 0;
+    commit(s, buffer, NULL);
+    assert(own(s)->transparent_black);
+    buffer->pixels[0] = 0xff000000;
+    commit(s, buffer, &first);
+    assert(!own(s)->transparent_black);
+    drop_shm(buffer);
+    fixture_finish(&f);
+}
+
 // A small buffer is copied when it comes (in place), in one frame's budget.
 static void small_upload_is_in_place(void)
 {
@@ -2154,6 +2249,8 @@ int main(void)
     dmabuf_release_with_pending_upload(true);
     dmabuf_release_with_pending_upload(false);
     dmabuf_failed_view_drops_import();
+    opaque_upload();
+    transparent_panel_upload();
     small_upload_is_in_place();
     fragmented_damage_preserves_pixels();
     oversized_buffer_stays_within_budget();

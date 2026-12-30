@@ -70,7 +70,10 @@ struct vela_vulkan {
     uint32_t queue_family;
     char name[256];
 
-    int render_fd; // the render node of the same GPU, ours
+    int render_fd; // the render node of the same GPU, ours, or -1 on Lavapipe
+    bool lavapipe;
+    struct vela_extent linear_max; // mapped sRGB output images on Lavapipe
+    VkImageUsageFlags linear_usage; // include direct copies only when supported
     // (format, modifier) importable as dmabuf and usable as a render target.
     struct wlr_drm_format_set render_formats;
     // (format, modifier) of the dmabufs we can read as textures: those we
@@ -211,7 +214,10 @@ struct vela_target {
     VkDeviceMemory memory;
     VkImageView view;
     VkFormat format; // of the view: _SRGB, the GPU encodes on write
-    int dmabuf_fd; // plane 0, for implicit sync (not ours)
+    int dmabuf_fd; // plane 0, for implicit sync (not ours), or -1
+    uint32_t drm_format; // mapped destination format, zero until the copy succeeds
+    uint8_t *pixels; // mapped Lavapipe image, including the subresource offset
+    size_t stride;
     uint32_t width;
     uint32_t height;
     bool initialized; // the content must be kept from one drawing to the next
@@ -263,6 +269,7 @@ struct vela_texture {
     bool foreign; // on every use: acquired from the "foreign" queue
 
     bool uploaded; // our own image: a complete content is there, it can be drawn
+    bool transparent_black; // all staged bytes known zero on an image with alpha
     int refs; // wlroots' references (texture_from_buffer / destroy)
 
     // A copy that didn't fit in the upload budget when it came: its pieces go
@@ -293,6 +300,9 @@ struct vela_texture {
 
 struct vela_texture *vela_texture_from_wlr_texture(struct wlr_texture *texture);
 struct wlr_texture *vela_texture_create(struct vela_renderer *renderer, struct wlr_buffer *buffer);
+// An uploaded texture into a transfer destination. Restore the sampled layout afterwards.
+void vela_texture_copy(
+    VkCommandBuffer cmd, const struct vela_texture *texture, VkImage dst, const VkImageCopy *regions, uint32_t count);
 // The caller has detached the texture from the renderer's list. Release
 // may synchronously destroy it. Unknown GPU completion leaves the Vulkan
 // resources to process exit.
@@ -473,6 +483,9 @@ struct vela_renderer {
     struct vela_blur_image blur[VELA_BLUR_LEVELS];
 };
 
+bool vela_linear_target_create(struct vela_target *target);
+bool vela_linear_target_copy(struct vela_target *target, struct wlr_buffer *buffer, const struct vela_region *damage);
+struct vela_target *vela_renderer_find_target(struct vela_renderer *renderer, struct wlr_buffer *buffer);
 struct vela_target *vela_renderer_target(struct vela_renderer *renderer, struct wlr_buffer *buffer);
 // Frees every pass of the renderer, open or kept (pass.c), each once.
 void vela_renderer_destroy_passes(struct vela_renderer *renderer);

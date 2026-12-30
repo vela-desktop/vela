@@ -133,10 +133,11 @@ class Lanes(unittest.TestCase):
         self.programs["sh"] = False
         self.assertEqual(self.lanes.test_lane(test("t", ["/bin/sh", "-c", "true"])), "scripts")
 
-    def test_gpu_and_rhi_labels_win(self):
+    def test_graphics_labels_win(self):
         program = self.program("functional", True)
         self.assertEqual(self.lanes.test_lane(test("t", [program], ["functional", "gpu"])), "gpu")
         self.assertEqual(self.lanes.test_lane(test("t", [program], ["rhi"])), "gpu")
+        self.assertEqual(self.lanes.test_lane(test("t", ["/usr/bin/python3"], ["lavapipe"])), "gpu")
 
     def test_sources_only_checks_coverage_without_test_binaries(self):
         (self.build / "compile_commands.json").write_text(json.dumps([

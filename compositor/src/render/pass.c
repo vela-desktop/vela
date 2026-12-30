@@ -14,6 +14,7 @@
 #include "region_wlr.h"
 #include "util.h"
 
+#include <drm_fourcc.h>
 #include <inttypes.h>
 #include <linux/dma-buf.h>
 #include <math.h>
@@ -30,6 +31,7 @@ struct draw {
     enum vela_pipeline_kind kind;
     bool blend;
     bool linear;
+    bool exact_xrgb; // a private, untransformed XRGB8888 texture at 1:1
     struct vela_texture *texture; // NULL: rectangle or shadow
     struct vela_quad_push push;
     VkRect2D scissor;
@@ -61,9 +63,12 @@ struct vela_pass {
     struct vela_renderer *renderer;
     struct vela_target *target;
     struct wlr_buffer *buffer; // locked while the pass is open
+    const struct vela_region *damage; // borrowed through submission
 
     struct draw *draws;
     int draw_count, draw_capacity;
+    struct wlr_box *covered; // Lavapipe only, one guaranteed opaque interior per draw
+    int covered_capacity;
     bool clip_failed;
     struct blur_op *blur_ops;
     int blur_count, blur_capacity;
@@ -183,6 +188,7 @@ static void pass_empty(struct vela_pass *pass)
     }
     pass->target = NULL;
     pass->buffer = NULL;
+    pass->damage = NULL;
     pass->draw_count = 0;
     pass->clip_failed = false;
     pass->blur_count = 0;
@@ -198,6 +204,7 @@ static void pass_destroy(struct vela_pass *pass)
 {
     wl_list_remove(&pass->link);
     free(pass->draws);
+    free(pass->covered);
     free(pass->blur_ops);
     free(pass->waits);
     free(pass->foreign);
@@ -218,6 +225,7 @@ static void pass_release(struct vela_pass *pass)
         return;
     }
     trim((void **)&pass->draws, &pass->draw_capacity, sizeof(*pass->draws));
+    trim((void **)&pass->covered, &pass->covered_capacity, sizeof(*pass->covered));
     trim((void **)&pass->blur_ops, &pass->blur_capacity, sizeof(*pass->blur_ops));
     trim((void **)&pass->waits, &pass->wait_capacity, sizeof(*pass->waits));
     trim((void **)&pass->foreign, &pass->foreign_capacity, sizeof(*pass->foreign));
@@ -360,6 +368,9 @@ static bool prepare_texture(struct vela_pass *pass, const struct vela_texture_dr
         || in->dst.height <= 0 || in->alpha <= 0.0f) {
         return false;
     }
+    // Transparent black contributes neither color nor blur coverage. A
+    // replacement draw (e.g. clearing a cursor) must still write its zeros.
+    if (in->blend && texture->transparent_black) return false;
     if (in->wait_timeline) {
         bool known = false;
         for (int i = 0; i < pass->wait_count && !known; ++i) {
@@ -383,6 +394,11 @@ static bool prepare_texture(struct vela_pass *pass, const struct vela_texture_dr
     draw->kind = VELA_PIPELINE_TEXTURE;
     draw->texture = texture;
     draw->linear = in->linear;
+    // Test the original source rectangle before reducing it to float UVs.
+    draw->exact_xrgb = pass->target->pixels && !texture->foreign && texture->format->drm == DRM_FORMAT_XRGB8888
+        && !in->linear && in->alpha == 1.0f && in->transform == WL_OUTPUT_TRANSFORM_NORMAL && src.x == 0 && src.y == 0
+        && src.width == tex_width && src.height == tex_height && in->dst.width == tex_width
+        && in->dst.height == tex_height;
     draw->blur_op = -1;
     struct vela_quad_push *p = &draw->push;
     // A real magnification (neither a 1:1 copy nor a reduction): bicubic
@@ -432,12 +448,85 @@ static bool prepare_texture(struct vela_pass *pass, const struct vela_texture_dr
     return true;
 }
 
+// Keep the quad and texture coordinates unchanged. Only its disjoint
+// scissors change. A translucent edge must never be blended twice.
+static int uncovered_scissors(const VkRect2D *s, const struct wlr_box *cover, VkRect2D pieces[4])
+{
+    int left = s->offset.x, top = s->offset.y;
+    int right = left + (int)s->extent.width, bottom = top + (int)s->extent.height;
+    int x1 = vela_max(left, cover->x), y1 = vela_max(top, cover->y);
+    int x2 = vela_min(right, cover->x + cover->width), y2 = vela_min(bottom, cover->y + cover->height);
+    if (x1 >= x2 || y1 >= y2) {
+        pieces[0] = *s;
+        return 1;
+    }
+    int n = 0;
+    uint32_t height = (uint32_t)(y2 - y1);
+    if (top < y1) pieces[n++] = (VkRect2D) { { left, top }, { s->extent.width, (uint32_t)(y1 - top) } };
+    if (left < x1) pieces[n++] = (VkRect2D) { { left, y1 }, { (uint32_t)(x1 - left), height } };
+    if (x2 < right) pieces[n++] = (VkRect2D) { { x2, y1 }, { (uint32_t)(right - x2), height } };
+    if (y2 < bottom) pieces[n++] = (VkRect2D) { { left, y2 }, { s->extent.width, (uint32_t)(bottom - y2) } };
+    return n;
+}
+
+static struct wlr_box scissor_box(const VkRect2D *s)
+{
+    return (struct wlr_box) { s->offset.x, s->offset.y, (int)s->extent.width, (int)s->extent.height };
+}
+
+// Keep the optimization within the range of exact subpixel arithmetic in
+// the vertex and rounded coverage shaders, even for off-screen clients.
+static bool precise_box(const float box[4])
+{
+    const float limit = 1048576.0f;
+    return fabsf(box[0]) <= limit && fabsf(box[1]) <= limit && box[2] <= limit && box[3] <= limit;
+}
+
+// Only nearest XRGB textures. The view forces alpha to one. Never trust a
+// client's opaque region for this optimization.
+static bool opaque_quad(const struct draw *draw)
+{
+    return draw->kind == VELA_PIPELINE_TEXTURE && !draw->linear && !draw->texture->format->alpha
+        && draw->push.alpha == 1.0f && precise_box(draw->push.dst);
+}
+
+// On a CPU, avoid a rounded distance calculation and a read/modify/write
+// of the sRGB target for every pixel of a large opaque window. Its border
+// still blends normally. All five pieces use the original quad and UVs.
+static bool add_opaque_interior(struct vela_pass *pass, const struct vela_texture_draw *in, struct draw *draw)
+{
+    if (!(draw->push.flags & 2u) || !opaque_quad(draw) || !precise_box(draw->push.shape_rect)
+        || !(in->shape_radius < 1048576.0f))
+        return false;
+    int inset = (int)ceilf(in->shape_radius) + 1;
+    struct wlr_box inner = in->shape_rect;
+    if (inner.width <= 2 * inset || inner.height <= 2 * inset) return false;
+    inner.x += inset;
+    inner.y += inset;
+    inner.width -= 2 * inset;
+    inner.height -= 2 * inset;
+    struct wlr_box center;
+    if (!wlr_box_intersection(&center, &inner, &in->dst)) return false;
+
+    const VkRect2D whole = { { in->dst.x, in->dst.y }, { (uint32_t)in->dst.width, (uint32_t)in->dst.height } };
+    VkRect2D border[4];
+    int count = uncovered_scissors(&whole, &center, border);
+    for (int i = 0; i < count; ++i) {
+        struct wlr_box piece = scissor_box(&border[i]);
+        add_draw(pass, draw, &piece, in->clip);
+    }
+    draw->push.flags &= ~2u;
+    draw->blend = false;
+    add_draw(pass, draw, &center, in->clip);
+    return true;
+}
+
 void vela_pass_add_texture(struct vela_pass *pass, const struct vela_texture_draw *in)
 {
     struct draw draw;
-    if (prepare_texture(pass, in, &draw)) {
-        add_draw(pass, &draw, &in->dst, in->clip);
-    }
+    if (!prepare_texture(pass, in, &draw)) return;
+    if (pass->target->pixels && add_opaque_interior(pass, in, &draw)) return;
+    add_draw(pass, &draw, &in->dst, in->clip);
 }
 
 void vela_pass_add_rect(struct vela_pass *pass, const struct wlr_box *box, const struct wlr_render_color *color,
@@ -760,6 +849,51 @@ static VkImageMemoryBarrier2 ownership(VkImage image, uint32_t queue_family, boo
     };
 }
 
+// On a CPU, shading two obscured windows underneath a menu can cost a
+// refresh. Walking backwards, remember just the largest opaque rectangle
+// above each piece. This bounds the work even with fragmented client damage.
+// A blur samples earlier layers, so never carry coverage across one.
+static void find_coverage(struct vela_pass *pass)
+{
+    if (!pass->draw_count) return;
+    pass->covered = vela_grow(pass->covered, &pass->covered_capacity, pass->draw_count, sizeof(*pass->covered));
+    struct wlr_box cover = { 0 };
+    for (int i = pass->draw_count - 1; i >= 0; --i) {
+        const struct draw *draw = &pass->draws[i];
+        if (draw->blur_op >= 0) cover = (struct wlr_box) { 0 };
+        pass->covered[i] = cover;
+        if (!opaque_quad(draw) || (draw->push.flags & 2u)) continue;
+        struct wlr_box opaque = scissor_box(&draw->scissor);
+        if ((int64_t)opaque.width * opaque.height > (int64_t)cover.width * cover.height) cover = opaque;
+    }
+}
+
+// App RGB is already sRGB-encoded. A clipped, opaque 1:1 transfer
+// preserves those bytes and avoids decoding and encoding every channel.
+// Corners, blending, color filters and all sampling still use the shaders.
+static void copy_opaque(VkCommandBuffer cmd, VkImage target, const struct draw *draw, const VkRect2D *pieces, int count)
+{
+    VkImageCopy regions[4] = { 0 };
+    for (int i = 0; i < count; ++i) {
+        VkOffset2D at = pieces[i].offset;
+        regions[i] = (VkImageCopy) {
+            .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+            .srcOffset = { at.x - (int)draw->push.dst[0], at.y - (int)draw->push.dst[1], 0 },
+            .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+            .dstOffset = { at.x, at.y, 0 },
+            .extent = { pieces[i].extent.width, pieces[i].extent.height, 1 },
+        };
+    }
+    const VkAccessFlags2 color = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    barrier(cmd, target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, color, VK_PIPELINE_STAGE_2_COPY_BIT,
+        VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vela_texture_copy(cmd, draw->texture, target, regions, (uint32_t)count);
+    barrier(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        color);
+}
+
 // The drawing's commands, from the first barrier to the last.
 static bool record(struct vela_pass *pass, VkCommandBuffer cmd)
 {
@@ -784,6 +918,18 @@ static bool record(struct vela_pass *pass, VkCommandBuffer cmd)
     release[0] = ownership(target->image, family, false, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
         VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
         VK_IMAGE_LAYOUT_GENERAL);
+    if (target->pixels) {
+        // A private image never crosses queue families. Make its writes
+        // visible to the host before the timeline wait and mapped copy.
+        acquire[0].srcQueueFamilyIndex = acquire[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        acquire[0].srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        acquire[0].srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+        release[0].srcQueueFamilyIndex = release[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        release[0].srcStageMask |= VK_PIPELINE_STAGE_2_COPY_BIT;
+        release[0].srcAccessMask |= VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        release[0].dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+        release[0].dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    }
     for (int i = 0; i < foreign_count; ++i) {
         acquire[i + 1] = ownership(foreign[i]->image, family, true, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_GENERAL);
@@ -797,11 +943,11 @@ static bool record(struct vela_pass *pass, VkCommandBuffer cmd)
     };
     vkCmdPipelineBarrier2(cmd, &acquire_dependency);
 
-    const VkRenderingAttachmentInfo attachment = {
+    VkRenderingAttachmentInfo attachment = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
         .imageView = target->view,
         .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-        .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
+        .loadOp = target->pixels && !target->initialized ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
         .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
     };
     const VkRenderingInfo rendering = {
@@ -815,6 +961,7 @@ static bool record(struct vela_pass *pass, VkCommandBuffer cmd)
     const VkViewport viewport = { 0.0f, 0.0f, (float)target->width, (float)target->height, 0.0f, 1.0f };
     vkCmdSetViewport(cmd, 0, 1, &viewport);
 
+    if (target->pixels) find_coverage(pass);
     VkPipeline bound = VK_NULL_HANDLE;
     int blur_done = -1;
     for (int i = 0; i < pass->draw_count; ++i) {
@@ -825,13 +972,31 @@ static bool record(struct vela_pass *pass, VkCommandBuffer cmd)
                 return false;
             }
             blur_done = draw->blur_op;
+            attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
             vkCmdBeginRendering(cmd, &rendering);
             vkCmdSetViewport(cmd, 0, 1, &viewport);
             bound = VK_NULL_HANDLE;
         }
+        VkRect2D pieces[4];
+        const VkRect2D *scissors = &draw->scissor;
+        int piece_count = 1;
+        if (target->pixels) {
+            piece_count = uncovered_scissors(&draw->scissor, &pass->covered[i], pieces);
+            if (!piece_count) continue;
+            if (draw->exact_xrgb && !draw->blend && !draw->push.flags && !pass->filtered
+                && (renderer->vk->linear_usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+                vkCmdEndRendering(cmd);
+                copy_opaque(cmd, target->image, draw, pieces, piece_count);
+                attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+                vkCmdBeginRendering(cmd, &rendering);
+                continue;
+            }
+            scissors = pieces;
+        }
         VkPipeline pipeline = vela_renderer_pipeline(renderer, target->format, draw->kind, draw->blend);
         if (!pipeline) {
-            if (vela_vulkan_unusable(renderer->vk)) {
+            // A missing opaque draw could leave its covered pixels stale.
+            if (target->pixels || vela_vulkan_unusable(renderer->vk)) {
                 return false;
             }
             continue;
@@ -884,8 +1049,10 @@ static bool record(struct vela_pass *pass, VkCommandBuffer cmd)
         }
         vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push),
             &push);
-        vkCmdSetScissor(cmd, 0, 1, &draw->scissor);
-        vkCmdDraw(cmd, 4, 1, 0, 0);
+        for (int j = 0; j < piece_count; ++j) {
+            vkCmdSetScissor(cmd, 0, 1, &scissors[j]);
+            vkCmdDraw(cmd, 4, 1, 0, 0);
+        }
     }
     vkCmdEndRendering(cmd);
 
@@ -911,6 +1078,11 @@ static bool import_fence(int dmabuf_fd, uint32_t flags, int sync_file)
 {
     struct dma_buf_import_sync_file request = { .flags = flags, .fd = sync_file };
     return ioctl(dmabuf_fd, DMA_BUF_IOCTL_IMPORT_SYNC_FILE, &request) == 0;
+}
+
+void vela_pass_set_damage(struct vela_pass *pass, const struct vela_region *damage)
+{
+    pass->damage = damage;
 }
 
 bool vela_pass_submit(struct vela_pass *pass, struct vela_pass_result *result)
@@ -972,7 +1144,7 @@ bool vela_pass_submit(struct vela_pass *pass, struct vela_pass_result *result)
     // end our fence goes into the same dmabufs.
     // CPU synchronization still needs the producers' fences. Only the Vulkan
     // import/export is disabled; ignoring implicit fences would race clients.
-    export_fence(target->dmabuf_fd, DMA_BUF_SYNC_WRITE, waits, &wait_count);
+    if (!target->pixels) export_fence(target->dmabuf_fd, DMA_BUF_SYNC_WRITE, waits, &wait_count);
     for (int i = 0; i < foreign_count; ++i) {
         if (!explicit_sync(pass, foreign[i])) {
             export_fence(foreign[i]->dmabuf_fd, DMA_BUF_SYNC_READ, waits, &wait_count);
@@ -986,6 +1158,15 @@ bool vela_pass_submit(struct vela_pass *pass, struct vela_pass_result *result)
         if (pass->signal_timeline && !vela_vulkan_unusable(renderer->vk)) {
             wlr_drm_syncobj_timeline_signal(pass->signal_timeline, pass->signal_point);
         }
+        pass_release(pass);
+        return false;
+    }
+    // Submission advances the image layout even if writing the separate
+    // output buffer fails. A retry must load the image's previous pixels.
+    target->initialized = true;
+    // Lavapipe never exports a sync_file. submit has waited for this point.
+    if (target->pixels && !vela_linear_target_copy(target, pass->buffer, pass->damage)) {
+        wlr_log(WLR_ERROR, "Renderer: cannot write the Lavapipe target to the output buffer");
         pass_release(pass);
         return false;
     }
@@ -1027,7 +1208,6 @@ bool vela_pass_submit(struct vela_pass *pass, struct vela_pass_result *result)
         pass_release(pass);
         return false;
     }
-    target->initialized = true;
     if (result) {
         *result = (struct vela_pass_result) { point, pass->timing_slot, sync_point };
     }

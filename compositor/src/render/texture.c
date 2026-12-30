@@ -13,6 +13,7 @@
 #include "util.h"
 
 #include <assert.h>
+#include <drm_fourcc.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <linux/dma-buf.h>
@@ -254,12 +255,22 @@ static void to_shown(VkCommandBuffer cmd, VkImage image)
         VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, SHOWN_STAGES, SHOWN_ACCESS);
 }
 
+enum readback_alpha { READBACK_ALPHA_NONE, READBACK_ALPHA_8, READBACK_ALPHA_2, READBACK_ALPHA_HALF };
+
+static void copy_row(uint8_t *restrict dst, const uint8_t *restrict src, size_t bytes, enum readback_alpha alpha);
+
 // Copies the rows of `rect` from `row` on into `image`, in pieces staged by
 // the renderer (vela_renderer_stage_rows), until the rectangle is done or the
 // upload budget is used up. Returns the next row to copy.
-static int32_t copy_pieces(struct vela_renderer *renderer, VkCommandBuffer cmd, VkImage image, const uint8_t *data,
-    size_t stride, uint32_t bpp, const struct vela_rect *rect, int32_t row)
+static int32_t copy_pieces(struct vela_texture *texture, VkCommandBuffer cmd, VkImage image, const uint8_t *data,
+    size_t stride, const struct vela_rect *rect, int32_t row, bool *zero)
 {
+    struct vela_renderer *renderer = texture->renderer;
+    uint32_t bpp = texture->format->bytes_per_pixel;
+    // A Vulkan image copy bypasses the view's XRGB alpha swizzle. Set it
+    // while staging the private copy, including for deferred updates.
+    bool opaque = renderer->vk->lavapipe && texture->format->drm == DRM_FORMAT_XRGB8888;
+    enum readback_alpha alpha = opaque ? READBACK_ALPHA_8 : READBACK_ALPHA_NONE;
     uint32_t width = (uint32_t)(rect->x2 - rect->x1);
     size_t row_bytes = (size_t)width * bpp;
     while (width > 0 && row < rect->y2) {
@@ -270,11 +281,16 @@ static int32_t copy_pieces(struct vela_renderer *renderer, VkCommandBuffer cmd, 
         }
         const uint8_t *src = data + (size_t)row * stride + (size_t)rect->x1 * bpp;
         if (stride == row_bytes) {
-            memcpy(staging.data, src, row_bytes * rows);
+            copy_row(staging.data, src, row_bytes * rows, alpha);
         } else {
             for (uint32_t y = 0; y < rows; ++y) {
-                memcpy(staging.data + y * row_bytes, src + y * stride, row_bytes);
+                copy_row(staging.data + y * row_bytes, src + y * stride, row_bytes, alpha);
             }
+        }
+        // An opening panel can start with transparent black. Inspect only
+        // our own snapshot, never re-read a mutable client's SHM mapping.
+        if (zero && *zero) {
+            *zero = staging.data[0] == 0 && memcmp(staging.data, staging.data + 1, row_bytes * rows - 1) == 0;
         }
         const VkBufferImageCopy copy = {
             .bufferOffset = staging.offset,
@@ -288,24 +304,31 @@ static int32_t copy_pieces(struct vela_renderer *renderer, VkCommandBuffer cmd, 
     return row;
 }
 
+static bool covers(const struct vela_rect *rects, int count, int width, int height)
+{
+    return count == 1 && rects[0].x1 <= 0 && rects[0].y1 <= 0 && rects[0].x2 >= width && rects[0].y2 >= height;
+}
+
 // Copies the `rects` zones of the `data` pixels into the image, now: the
 // caller has reserved the staging (vela_renderer_reserve_upload).
 static bool upload(
     struct vela_texture *texture, const uint8_t *data, size_t stride, const struct vela_rect *rects, int count)
 {
     struct vela_renderer *renderer = texture->renderer;
-    uint32_t bpp = texture->format->bytes_per_pixel;
     VkCommandBuffer cmd = vela_renderer_upload_commands(renderer);
     if (!cmd) return false;
 
     to_copy_destination(cmd, texture->image, texture->uploaded);
+    bool zero = renderer->vk->lavapipe && texture->format->alpha
+        && (texture->transparent_black || covers(rects, count, (int)texture->base.width, (int)texture->base.height));
     bool ok = true;
     for (int i = 0; i < count && ok; ++i) {
-        ok = copy_pieces(renderer, cmd, texture->image, data, stride, bpp, &rects[i], rects[i].y1) >= rects[i].y2;
+        ok = copy_pieces(texture, cmd, texture->image, data, stride, &rects[i], rects[i].y1, &zero) >= rects[i].y2;
     }
     if (vela_vulkan_unusable(renderer->vk)) return false;
     to_shown(cmd, texture->image);
     texture->uploaded = true;
+    texture->transparent_black = ok && zero;
     ++renderer->upload_stats.in_place;
     return ok;
 }
@@ -403,11 +426,6 @@ static void abandon_upload(struct vela_texture *texture, const char *why)
     finish_upload(texture);
 }
 
-static bool covers(const struct vela_rect *rects, int count, int width, int height)
-{
-    return count == 1 && rects[0].x1 <= 0 && rects[0].y1 <= 0 && rects[0].x2 >= width && rects[0].y2 >= height;
-}
-
 // The rectangles of `region`, at most VELA_UPLOAD_MAX_RECTS of them.
 static int upload_rects(const struct vela_region *region, struct vela_rect *out)
 {
@@ -490,6 +508,17 @@ static bool defer_upload(
     return true;
 }
 
+void vela_texture_copy(
+    VkCommandBuffer cmd, const struct vela_texture *texture, VkImage dst, const VkImageCopy *regions, uint32_t count)
+{
+    image_barrier(cmd, texture->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        SHOWN_STAGES, SHOWN_ACCESS, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    vkCmdCopyImage(cmd, texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        count, regions);
+    image_barrier(cmd, texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, SHOWN_STAGES, SHOWN_ACCESS);
+}
+
 // The first commands of an upload, or of its next frame: the image it fills
 // becomes a copy destination.
 static void start_pieces(struct vela_texture *texture, VkCommandBuffer cmd)
@@ -506,13 +535,7 @@ static void start_pieces(struct vela_texture *texture, VkCommandBuffer cmd)
             .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
             .extent = { texture->base.width, texture->base.height, 1 },
         };
-        image_barrier(cmd, texture->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, SHOWN_STAGES, SHOWN_ACCESS, VK_PIPELINE_STAGE_2_COPY_BIT,
-            VK_ACCESS_2_TRANSFER_READ_BIT);
-        vkCmdCopyImage(cmd, texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst,
-            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-        image_barrier(cmd, texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, SHOWN_STAGES, SHOWN_ACCESS);
+        vela_texture_copy(cmd, texture, dst, &copy, 1);
     }
     // Both the initial full copy and pieces from a previous submission
     // can overlap the damaged rows that follow. Order writes on the destination.
@@ -540,6 +563,7 @@ static void switch_image(struct vela_texture *texture, VkCommandBuffer cmd)
         to_shown(cmd, texture->image);
     }
     texture->uploaded = true;
+    texture->transparent_black = false; // no assumption about a deferred image
     texture->content = ++renderer->upload_content;
     ++renderer->upload_stats.completed;
     wlr_log(WLR_DEBUG, "Texture: %ux%u upload done over %u frame(s)", texture->base.width, texture->base.height,
@@ -587,7 +611,7 @@ struct vela_upload_progress vela_renderer_continue_uploads(struct vela_renderer 
         VkImage image = upload->image ? upload->image : texture->image;
         while (upload->rect < upload->rect_count) {
             const struct vela_rect *rect = &upload->rects[upload->rect];
-            upload->row = copy_pieces(renderer, cmd, image, data, stride, bpp, rect, upload->row);
+            upload->row = copy_pieces(texture, cmd, image, data, stride, rect, upload->row, NULL);
             if (upload->row < rect->y2) break; // the budget is used up
             if (++upload->rect < upload->rect_count) upload->row = upload->rects[upload->rect].y1;
         }
@@ -809,8 +833,6 @@ static VkCommandBuffer record_readback(struct vela_texture *texture, const struc
     return cmd;
 }
 
-enum readback_alpha { READBACK_ALPHA_NONE, READBACK_ALPHA_8, READBACK_ALPHA_2, READBACK_ALPHA_HALF };
-
 static enum readback_alpha opaque_alpha_for(const struct vela_pixel_format *src, const struct vela_pixel_format *dst)
 {
     if (src->alpha || !dst->alpha) return READBACK_ALPHA_NONE;
@@ -884,23 +906,57 @@ static void discard_readback_staging(struct vela_renderer *renderer, const struc
     abort();
 }
 
+// Both the upload queue and a pending readback hold a lock on the source
+// buffer. A target with a failed copy has no readable destination format.
+static const struct vela_target *readable_target(struct vela_renderer *renderer, struct wlr_buffer *src)
+{
+    const struct vela_target *target = vela_renderer_find_target(renderer, src);
+    if (!target || !target->initialized || !target->pixels || target->drm_format == DRM_FORMAT_INVALID
+        || target->width != (uint32_t)src->width || target->height != (uint32_t)src->height)
+        return NULL;
+    return target;
+}
+
+// wlroots can read a cursor or legacy capture immediately while uploads
+// are queued. Only a completed internal target has pixels to offer.
+static bool read_pending_target(struct vela_texture *texture, const struct wlr_texture_read_pixels_options *options,
+    const struct vela_pixel_format *wanted, const struct wlr_box *box)
+{
+    if (!texture->renderer->vk->lavapipe || !texture->upload.source) return false;
+    const struct vela_target *target = readable_target(texture->renderer, texture->upload.source);
+    size_t bpp = texture->format->bytes_per_pixel;
+    if (!target || target->drm_format != texture->format->drm || box->x < 0 || box->y < 0
+        || (int64_t)box->x + box->width > target->width || (int64_t)box->y + box->height > target->height
+        || !options->data || !options->stride || (uint64_t)options->dst_x + box->width > options->stride / bpp
+        || (uint64_t)options->dst_y + box->height > SIZE_MAX / options->stride)
+        return false;
+    uint8_t *dst = wlr_texture_read_pixel_options_get_data(options);
+    const uint8_t *src = target->pixels + (size_t)box->y * target->stride + (size_t)box->x * bpp;
+    for (int y = 0; y < box->height; ++y) {
+        copy_row(dst + (size_t)y * options->stride, src + (size_t)y * target->stride, (size_t)box->width * bpp,
+            opaque_alpha_for(texture->format, wanted));
+    }
+    return true;
+}
+
 // wlroots' texture API remains synchronous for legacy screencopy and other
 // consumers. Never return from it while the caller's pixels are unfinished.
 static bool read_pixels(struct wlr_texture *wlr, const struct wlr_texture_read_pixels_options *options)
 {
     struct vela_texture *texture = (struct vela_texture *)wlr;
     struct vela_renderer *renderer = texture->renderer;
-    if (!renderer || vela_vulkan_unusable(renderer->vk) || !vela_texture_shown(wlr)) return false;
+    if (!renderer || vela_vulkan_unusable(renderer->vk)) return false;
     const struct vela_pixel_format *wanted = vela_pixel_format_from_drm(options->format);
     if (!wanted || wanted->unorm != texture->format->unorm) {
         return false;
     }
     struct wlr_box box;
     wlr_texture_read_pixels_options_get_src_box(options, wlr, &box);
+    if (box.width <= 0 || box.height <= 0) return false;
+    if (!vela_texture_shown(wlr)) return read_pending_target(texture, options, wanted, &box);
     size_t row_bytes = (size_t)box.width * texture->format->bytes_per_pixel;
     struct vela_staging staging;
-    if (box.width <= 0 || box.height <= 0
-        || !vela_renderer_stage_readback(renderer, row_bytes * (size_t)box.height, &staging)) {
+    if (!vela_renderer_stage_readback(renderer, row_bytes * (size_t)box.height, &staging)) {
         return false;
     }
     VkCommandBuffer cmd = record_readback(texture, &box, &staging, row_bytes);
@@ -954,7 +1010,8 @@ struct vela_readback {
     struct wlr_buffer *dst;
     struct vela_staging staging;
     uint64_t point;
-    size_t row_bytes, bytes, stride;
+    const uint8_t *src_pixels;
+    size_t row_bytes, bytes, stride, src_stride;
     uint32_t format;
     int row;
     enum readback_alpha alpha;
@@ -1018,7 +1075,7 @@ void vela_readback_cancel(struct vela_readback *readback)
     if (renderer->readback_next >= renderer->readback_count) renderer->readback_next = 0;
     if (readback->done) ++renderer->readback_cancelled;
     renderer->readback_bytes -= readback->bytes;
-    pin_staging(renderer, readback->staging.buffer, false);
+    if (readback->staging.buffer) pin_staging(renderer, readback->staging.buffer, false);
     // GPU lifetime still follows the submission point, even on cancellation.
     wlr_texture_destroy(readback->texture);
     wlr_buffer_unlock(readback->src);
@@ -1092,9 +1149,11 @@ static int dispatch_readback(int fd, uint32_t mask, void *data)
         return 0;
     }
     uint64_t completed = 0;
-    if (vela_vulkan_unusable(renderer->vk) || !vela_vulkan_result(renderer->vk,
-            vkGetSemaphoreCounterValue(renderer->vk->device, renderer->timeline, &completed),
-            "vkGetSemaphoreCounterValue(readback)")) {
+    if (vela_vulkan_unusable(renderer->vk)
+        || (!renderer->vk->lavapipe
+            && !vela_vulkan_result(renderer->vk,
+                vkGetSemaphoreCounterValue(renderer->vk->device, renderer->timeline, &completed),
+                "vkGetSemaphoreCounterValue(readback)"))) {
         fail_readbacks(renderer, WLR_ERROR, "GPU timeline unavailable");
         return 0;
     }
@@ -1121,13 +1180,13 @@ static int dispatch_readback(int fd, uint32_t mask, void *data)
                 &pixels, &format, &stride)) {
             failure = "destination buffer not accessible";
         } else {
-            if (format != readback->format || stride != readback->stride) {
+            if (!pixels || format != readback->format || stride != readback->stride) {
                 failure = "destination format or stride changed";
             } else {
                 do {
                     copy_row((uint8_t *)pixels + (size_t)readback->row * stride,
-                        readback->staging.data + (size_t)readback->row * readback->row_bytes,
-                        readback->row_bytes, readback->alpha);
+                        readback->src_pixels + (size_t)readback->row * readback->src_stride, readback->row_bytes,
+                        readback->alpha);
                     ++readback->row;
                 } while (readback->row < readback->dst->height && vela_now_ns() - start < READBACK_SLICE_NS);
             }
@@ -1146,6 +1205,67 @@ static int dispatch_readback(int fd, uint32_t mask, void *data)
         fail_readbacks(renderer, WLR_ERROR, "timer error");
     }
     return 0;
+}
+
+// A locked swapchain buffer keeps both the image and its contents alive.
+// On Lavapipe the host already waited for rendering at submission. Read the
+// mapped rows directly in the normal bounded slices, without another upload.
+static bool prepare_readback(struct vela_readback *readback, const struct vela_pixel_format *wanted)
+{
+    struct vela_renderer *renderer = readback->renderer;
+    struct wlr_buffer *src = readback->src;
+    if (renderer->vk->lavapipe) {
+        const struct vela_target *target = readable_target(renderer, src);
+        if (!target) return false;
+        const struct vela_pixel_format *source = vela_pixel_format_from_drm(target->drm_format);
+        if (!source || wanted->unorm != source->unorm) return false;
+        readback->src_pixels = target->pixels;
+        readback->src_stride = target->stride;
+        readback->alpha = opaque_alpha_for(source, wanted);
+        return true;
+    }
+
+    struct wlr_texture *wlr = wlr_texture_from_buffer(&renderer->base, src);
+    struct vela_texture *texture = vela_texture_from_wlr_texture(wlr);
+    if (!texture || wanted->unorm != texture->format->unorm) {
+        if (wlr) wlr_texture_destroy(wlr);
+        return false;
+    }
+    size_t row_bytes = readback->row_bytes;
+    struct vela_readback *shared = shared_readback(renderer, src, row_bytes);
+    if (shared) {
+        readback->staging = shared->staging;
+    } else if (!vela_renderer_stage_readback(renderer, readback->bytes, &readback->staging)) {
+        wlr_texture_destroy(wlr);
+        return false;
+    }
+    // Unlike the synchronous pool's GPU reservation, this CPU reservation
+    // survives GPU completion, collection, and further renderer submissions.
+    pin_staging(renderer, readback->staging.buffer, true);
+    // Contract: src was drawn by THIS renderer (output/cursor/window swapchain),
+    // never a directly scanned-out client buffer. Its producer and this copy
+    // have explicit GPU timeline dependencies in both directions. Keeping the
+    // texture locked prevents normal reuse; the dependency on this copy also
+    // protects reuse after cancellation. No CPU or external fence wait is used.
+    uint64_t point = shared ? shared->point : 0;
+    if (!shared) {
+        const struct wlr_box box = { 0, 0, src->width, src->height };
+        VkCommandBuffer cmd = record_readback(texture, &box, &readback->staging, row_bytes);
+        if (!cmd) discard_readback_staging(renderer, &readback->staging);
+        point = cmd ? vela_renderer_submit_readback(renderer, cmd) : 0;
+        if (point) ++renderer->readback_submitted;
+    }
+    if (!point) {
+        pin_staging(renderer, readback->staging.buffer, false);
+        wlr_texture_destroy(wlr);
+        return false;
+    }
+    readback->texture = wlr;
+    readback->point = point;
+    readback->src_pixels = readback->staging.data;
+    readback->src_stride = row_bytes;
+    readback->alpha = opaque_alpha_for(texture->format, wanted);
+    return true;
 }
 
 struct vela_readback *vela_renderer_readback(struct vela_renderer *renderer, struct wl_event_loop *loop,
@@ -1167,22 +1287,16 @@ struct vela_readback *vela_renderer_readback(struct vela_renderer *renderer, str
     }
     wlr_buffer_end_data_ptr_access(dst);
     const struct vela_pixel_format *wanted = vela_pixel_format_from_drm(format);
-    if (!wanted || (size_t)src->width > SIZE_MAX / wanted->bytes_per_pixel) {
+    if (!wanted || !vela_shm_layout_valid(src->width, src->height, stride, wanted->bytes_per_pixel)) {
         return NULL;
     }
     size_t row_bytes = (size_t)src->width * wanted->bytes_per_pixel;
-    if (stride < row_bytes || (size_t)src->height > VELA_READBACK_MAX_BYTES / row_bytes) {
+    if ((size_t)src->height > VELA_READBACK_MAX_BYTES / row_bytes) {
         return NULL;
     }
     size_t bytes = row_bytes * (size_t)src->height;
     if (bytes > VELA_READBACK_MAX_BYTES - renderer->readback_bytes) {
         ++renderer->readback_rejected;
-        return NULL;
-    }
-    struct wlr_texture *wlr = wlr_texture_from_buffer(&renderer->base, src);
-    struct vela_texture *texture = vela_texture_from_wlr_texture(wlr);
-    if (!texture || wanted->unorm != texture->format->unorm) {
-        if (wlr) wlr_texture_destroy(wlr);
         return NULL;
     }
     struct vela_readback *readback = VELA_NEW(struct vela_readback);
@@ -1197,55 +1311,20 @@ struct vela_readback *vela_renderer_readback(struct vela_renderer *renderer, str
             }
         }
     }
-    // These compositor-owned swapchain buffers cannot be redrawn while
-    // locked. Several consumers of the same immutable image can share its
-    // GPU copy, while retaining independent destination/CPU progress and pins.
-    // This is not a cache for externally produced, mutable client buffers.
-    struct vela_readback *shared = shared_readback(renderer, src, row_bytes);
-    if (shared) readback->staging = shared->staging;
-    if (!renderer->readback_timer || (!shared && !vela_renderer_stage_readback(renderer, bytes, &readback->staging))) {
-        if (renderer->readback_timer && !renderer->readback_count) {
-            remove_readback_timer(renderer);
-        }
-        free(readback);
-        wlr_texture_destroy(wlr);
-        return NULL;
-    }
-    // Unlike the synchronous pool's GPU reservation, this CPU reservation
-    // survives GPU completion, collection, and further renderer submissions.
-    pin_staging(renderer, readback->staging.buffer, true);
-    // Contract: src was drawn by THIS renderer (output/cursor/window swapchain),
-    // never a directly scanned-out client buffer. Its producer and this copy
-    // have explicit GPU timeline dependencies in both directions. Keeping the
-    // texture locked prevents normal reuse; the dependency on this copy also
-    // protects reuse after cancellation. No CPU or external fence wait is used.
-    uint64_t point = shared ? shared->point : 0;
-    if (!shared) {
-        const struct wlr_box box = { 0, 0, src->width, src->height };
-        VkCommandBuffer cmd = record_readback(texture, &box, &readback->staging, row_bytes);
-        if (!cmd) discard_readback_staging(renderer, &readback->staging);
-        point = cmd ? vela_renderer_submit_readback(renderer, cmd) : 0;
-        if (point) ++renderer->readback_submitted;
-    }
-    if (!point) {
-        pin_staging(renderer, readback->staging.buffer, false);
-        if (!renderer->readback_count) {
-            remove_readback_timer(renderer);
-        }
-        free(readback);
-        wlr_texture_destroy(wlr);
-        return NULL;
-    }
     readback->renderer = renderer;
-    readback->texture = wlr;
     readback->src = wlr_buffer_lock(src);
     readback->dst = wlr_buffer_lock(dst);
-    readback->point = point;
     readback->row_bytes = row_bytes;
     readback->bytes = bytes;
     readback->stride = stride;
     readback->format = format;
-    readback->alpha = opaque_alpha_for(texture->format, wanted);
+    if (!renderer->readback_timer || !prepare_readback(readback, wanted)) {
+        if (renderer->readback_timer && !renderer->readback_count) remove_readback_timer(renderer);
+        wlr_buffer_unlock(readback->src);
+        wlr_buffer_unlock(readback->dst);
+        free(readback);
+        return NULL;
+    }
     readback->started = vela_now_ns();
     readback->done = done;
     readback->data = data;
@@ -1276,7 +1355,7 @@ struct wlr_texture *vela_texture_create(struct vela_renderer *renderer, struct w
 {
     if (vela_vulkan_unusable(renderer->vk)) return NULL;
     struct wlr_dmabuf_attributes dmabuf;
-    if (wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
+    if (!renderer->vk->lavapipe && wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
         return import_dmabuf(renderer, buffer, &dmabuf);
     }
     return upload_buffer(renderer, buffer);

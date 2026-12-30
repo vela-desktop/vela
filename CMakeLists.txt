@@ -282,6 +282,11 @@ if(VELA_BUILD_TOOLS)
         endforeach()
 
         if(Python3_FOUND)
+            # Exercise the CPU ICD separately so it never satisfies a GPU lane.
+            add_test(NAME compositor.lavapipe
+                COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/functional/lavapipe.py)
+            set_tests_properties(compositor.lavapipe PROPERTIES ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}"
+                SKIP_RETURN_CODE 77 TIMEOUT 90 LABELS lavapipe)
             # One entry per module (test_shell.py becomes functional-shell),
             # so each stays well within its timeout however the suite grows.
             file(GLOB VELA_FUNCTIONAL_MODULES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/tests/functional/test_*.py)
@@ -374,6 +379,7 @@ if(VELA_PACKAGE_DEB)
         set(CPACK_PACKAGE_NAME "vela-git")
         set(CPACK_DEBIAN_PACKAGE_CONFLICTS "vela")
         set(CPACK_DEBIAN_PACKAGE_REPLACES "vela")
+        set(CPACK_DEBIAN_PACKAGE_SUGGESTS "mesa-vulkan-drivers")
     else()
         message(FATAL_ERROR "Unknown VELA_PACKAGE_CHANNEL: ${VELA_PACKAGE_CHANNEL}")
     endif()

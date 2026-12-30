@@ -40,7 +40,11 @@ argument that is an ELF file inside the build tree, wrappers included
 (`dbus-run-session -- <test>`, `tests/audio/fixture.py -- <test>`). It
 follows `DT_NEEDED` through the build tree's shared libraries.
 
-- **GPU**: the test has the `gpu` or `rhi` label.
+- **GPU** groups tests with the `gpu`, `rhi` or `lavapipe` label. They
+  depend on a working graphics driver. The full Arch build installs
+  `vulkan-swrast` and runs `compositor.lavapipe` with the real CPU driver.
+  Only the `gpu` label counts toward hardware coverage. Driver-independent
+  renderer tests stay in the native sanitizer and Memcheck lanes.
 - **Qt**: one of those programs needs a `libQt6*` library.
 - **Native**: there is such a program, and none needs Qt.
 - **Scripts**: the test runs no program of the build tree.
@@ -58,7 +62,7 @@ source tree, outside the build directory and not under `*_autogen`. It is
 
 `ci-lanes.py check BUILD` fails when a test is in no lane or in two, when a
 lane is empty, or when the CPU lanes together do not hold exactly what
-`ctest -LE "gpu|rhi"` selects. With `--sources` it also fails when a tracked
+`ctest -LE "gpu|rhi|lavapipe"` selects. With `--sources` it also fails when a tracked
 `.c` or `.cpp` file is missing from the compilation database, because an
 analyser would then never see it.
 

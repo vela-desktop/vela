@@ -47,14 +47,18 @@ work too. It does not check the additional features of locally specialized
 `native`, `x86-64-v4` or `znver5` builds. Starting the compositor directly
 bypasses the installed session preflight.
 
-The CPU requirement is independent of the **Vulkan 1.4** GPU/driver requirement.
-Adding a Vulkan-capable graphics card to an older computer does not guarantee
-that its CPU supports x86-64-v3; conversely, a modern CPU alone does not make
-the graphics stack compatible.
+The CPU instruction set and **Vulkan 1.4** requirements are independent.
+A graphics upgrade cannot supply missing CPU instructions. A machine using
+CPU rendering still needs a Vulkan 1.4 driver.
 
 ## GPU baseline
 
-Vela needs a GPU and driver exposing **Vulkan 1.4** with the dmabuf/DRM capabilities described in [renderer.md](renderer.md#71-minimum-requirement). A successful build does not guarantee that a particular GPU, driver, compositor nesting setup or display configuration works.
+Hardware acceleration needs a **Vulkan 1.4** GPU with the DMA-BUF and DRM
+capabilities listed in [the renderer guide](renderer.md#71-minimum-requirement).
+This remains the minimum for Beta 0.2. On `main` (0.3), Vela can also run
+on [Mesa Lavapipe](virtual-machines.md#without-3d-acceleration) using writable
+output buffers and shared-memory clients. This costs CPU time and one extra
+image per output buffer. Verify the intended display backend and workload.
 
 ## Evidence, not a compatibility guarantee
 
@@ -75,6 +79,7 @@ candidate revision checks and release rules.
 | Intel Alder Lake-UP3 UHD Graphics (8086:46b3) + Mesa/ANV 26.2.5, CachyOS | Hardware Vulkan 1.4 and required DRM/dma-buf extensions confirmed; the experimental manual Intel GPU CI passes the full GPU suites (first on 15 November 2026) | Not a mandatory check, so a release may ship without an Intel run; timing-sensitive synchronization on a shared GPU engine and physical KMS need further testing |
 | NVK | Listed as an intended Vulkan driver option | Compatibility is not demonstrated by the AMD test runs |
 | VMs and virtio/Venus | One Fedora 44 KDE guest verified with [Vulkan output allocation and Zink clients](virtual-machines.md), without GPU passthrough: nested and DRM/KMS login, Vulkan/X11 windows, capture and 125% scale | Other stacks, full GPU suites, lock/unlock and logout remain unverified; a client stall and KDE autostart observation are recorded in the VM guide |
+| QEMU/KVM, virtio-gpu with 3D disabled | [Mesa Lavapipe on two vCPUs](virtual-machines.md#without-3d-acceleration) with DRM/KMS, shell, Files, Settings, XWayland and capture | Other virtual display drivers, slower CPUs and complete login sessions need testing |
 | Hybrid and multi-GPU systems | Supported configurations are an architectural goal | Correct operation across GPU boundaries needs dedicated tests |
 
 These are **coverage descriptions**, not a ranking of hardware or a statement that every item was individually tested in this documentation change.
@@ -82,7 +87,7 @@ These are **coverage descriptions**, not a ranking of hardware or a statement th
 ## Before trying Vela
 
 - Retain a working desktop session or TTY as a fallback. Vela is beta software.
-- Confirm Vulkan 1.4, a usable render node and compatible drivers.
+- Confirm Vulkan 1.4 and compatible drivers. Hardware rendering also needs a usable render node.
 - Prefer [running nested](development.md#run-vela-nested) before using Vela as your login session. Nested mode does not prove physical DRM/scanout works.
 - For reporting, note distro, kernel, GPU, Vulkan driver, GPU driver version, display mode/refresh/scale, nested or DRM session and the Vela commit.
 - The headless functional and sharpness tests check important invariants but do not replace observing the real monitor and driver.

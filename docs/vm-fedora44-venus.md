@@ -58,7 +58,7 @@ Intel VT-x), a working GPU driver, and enough resources for its own desktop
 as well as the VM. For this procedure, allocate 8 GiB of RAM, 4–8 vCPUs, and
 at least 40 GiB of disk space to the VM, especially when building Vela.
 
-Vela requires **Vulkan 1.4 on the guest device**, the renderer's required
+Accelerated Vela requires **Vulkan 1.4 on the guest device**, the renderer's required
 [DMA-BUF/DRM extensions](renderer.md#71-minimum-requirement), and an
 x86-64-v3 CPU for standard packages. The “Vulkan Instance Version” alone
 does not establish that the GPU meets these requirements.
@@ -599,7 +599,7 @@ for installation and configuration, keeping SELinux enabled.
 | QEMU does not recognize `virtio-vga-gl` or offer `egl-headless` | Install the QEMU GL backend/desktop modules on the host. |
 | QEMU does not recognize `venus`, `blob`, or `hostmem` | Update QEMU; check `-device virtio-vga-gl,help`. |
 | The guest has VirGL OpenGL but no Venus | Check the generated QEMU command, `venus=true`, `blob=true`, `hostmem`, shared memfd RAM, and Venus support in the virglrenderer build. The 3D checkbox alone is insufficient. |
-| The guest shows only llvmpipe/lavapipe | Install Mesa Vulkan in the guest, check the `virtio_gpu` kernel driver, and review the host configuration. Resolve the missing Venus device before proceeding with Vela. |
+| The guest shows only llvmpipe/lavapipe | Install Mesa Vulkan in the guest, check the `virtio_gpu` kernel driver, and review the host configuration. For a CPU-only session on `main`, see [Lavapipe](virtual-machines.md#without-3d-acceleration). |
 | Venus appears but its device API is below 1.4 or extensions are missing | Update the host/guest stack. A higher Vulkan loader version does not compensate for missing device capabilities. |
 | SPICE rejects GL with a TCP listener | Use SPICE without GL plus EGL-headless as above, or a libvirt-supported SPICE GL configuration with a UNIX socket. |
 | libvirt rejects `device` in the video model | Update the schema, or omit that attribute and check that the resulting QEMU device still uses GL. |
