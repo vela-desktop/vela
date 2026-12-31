@@ -330,8 +330,7 @@ static void match_process(struct vela_app_menus *menus, pid_t pid)
         }
     }
 
-    // As many windows as menus. One left of each: if there is nothing else it could
-    // be.
+    // One left of each, if nothing says that they are of two others.
     if (numbered && windows_left == 1 && menus_left == 1) {
         if ((unsure == 0 || !late(menu_left, window_left)) && can_follow(menu_left, window_left)) {
             menu_left->view = window_left;
@@ -344,7 +343,7 @@ static void match_process(struct vela_app_menus *menus, pid_t pid)
         {
             if (in_play(registration, pid) && !registration->view) {
                 const struct vela_view *place = in_order(menus, registration, true);
-                in_time = in_time && place && !late(registration, place);
+                in_time = in_time && place && !very_late(registration, place);
             }
         }
         // One at a time: the order of those left stays the same without the first.

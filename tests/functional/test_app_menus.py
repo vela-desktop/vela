@@ -278,6 +278,16 @@ class MenuBar(unittest.TestCase):
         self.assertEqual(self.paths(), {self.titled("vela-pattern"): "/MenuBar/1",
                                         self.titled("vela-pattern-transient"): "/MenuBar/2"})
 
+    def test_two_menus_a_moment_after_their_windows(self):
+        # The process takes a while to come from a busy bus.
+        client = self.open_registered(0, "--transient-delay", 0, "--transient-independent", 500, 300)
+        self.vela.wait_for(lambda s: len(s.windows) == 2, what="two windows")
+        for i in (2, 1):
+            self.vela.command(f"app-menu-register {i} {client.pid} {SERVICE} /MenuBar/{i}")
+        self.vela.wait_for(lambda _: len(self.menus()) == 2, what="both menus")
+        self.assertEqual(self.paths(), {self.titled("vela-pattern"): "/MenuBar/1",
+                                        self.titled("vela-pattern-transient"): "/MenuBar/2"})
+
     def test_a_window_that_closes_settles_the_doubt(self):
         client = self.open_registered(0, "--transient-delay", 100, "--transient-independent", 500, 300)
         self.vela.wait_for(lambda s: len(s.windows) == 2, what="two windows")
