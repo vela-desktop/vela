@@ -309,14 +309,14 @@
     ]
   },
   {
-    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "classification": "coverage", "issue": "#496", "date": "2026-12-31",
     "scope": "compositor.damage-fallback allocator injection",
     "reason": "The test interposes malloc, which conflicts with ASan and Valgrind. Exercise the injected failures in the ordinary build.",
     "evidence": "compositor/tests/damage_fallback_test.c",
     "sites": [
       "compositor/CMakeLists.txt VELA_TEST_ASAN 5c82e1d4167eecd6",
       "compositor/CMakeLists.txt VELA_TEST_ASAN 1d6910eb2fd66407",
-      "compositor/CMakeLists.txt if(NOT VELA_TEST_ASAN) d8097f7230ffbefd",
+      "compositor/CMakeLists.txt if(NOT VELA_TEST_ASAN) e0653143d9105202",
       "compositor/tests/damage_fallback_test.c VELA_UNDER_VALGRIND a81cf5c7b715d325"
     ]
   },
