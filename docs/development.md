@@ -269,6 +269,25 @@ compositor's own directory and the libexec directory it was configured with;
 the build directory, searched only when running from the build tree, isn't
 listed.
 
+### Desktop IDs for the host portal
+
+Since 0.3, the shell and the [polkit prompt](polkit-agent.md#6-vela-polkit-prompt)
+each install a `NoDisplay=true` entry in `share/applications`. Keep its basename
+in sync with Qt's `desktopFileName`. The session entry in `wayland-sessions`
+cannot supply this information. A missing ID can also show up when the portal
+starts after the shell, as Qt can then try to register an empty string.
+The entries run the matching executable with `--help` so explicit activation
+exits before creating a GUI.
+
+To check a staged install, start the portal on a private session bus with
+the staged applications in its XDG data directories. With
+`QT_LOGGING_RULES=qt.qpa.services=true`, check that Qt registers `vela-shell`
+and `vela-polkit-prompt`. Repeat with the portal starting after the shell.
+On Qt 6.12.1, D-Bus activation can trigger two registration calls from the
+same connection. A successful first call followed by `Connection already
+associated with an application ID` is a duplicate, distinct from `App info
+not found`.
+
 ## Run Vela nested
 
 The fastest way to work on Vela without ending the current Wayland session is:
