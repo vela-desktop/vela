@@ -22,7 +22,9 @@ import Vela.Controls
 // Options: screen (output name), above (the menu rises from y), centered
 // (x is the center), before (the menu ends at x: beside a taskbar on the
 // right), keyboard (opened from the keyboard), minWidth, rebuild
-// (a function rebuilding the entries, such as after pinning a file), onClosed.
+// (a function rebuilding the entries, such as after pinning a file), onClosed,
+// flipY (where the menu ends without room below y, instead of y), bar (the menu
+// bar it belongs to: { id (its entry's), y, height, entries: [{ id, x, width }] }).
 QtObject {
     id: menus
 

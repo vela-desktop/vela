@@ -70,6 +70,7 @@ vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-surface-discovery-v1.xml 
 vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-output-preview-v1.xml vela-output-preview-v1)
 vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-toplevel-identifier-v1.xml vela-toplevel-identifier-v1)
 vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-toplevel-icon-v1.xml vela-toplevel-icon-v1)
+vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/kde-appmenu.xml kde-appmenu)
 vela_own_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/ext-image-capture-source/ext-image-capture-source-v1.xml
     ext-image-capture-source-v1)
 vela_own_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml
@@ -177,6 +178,7 @@ add_library(vela-compositor-objects OBJECT
     src/activation.c
     src/capture_watch.c
     src/error_screen.c
+    src/appmenu.c
     src/bindings.c
     src/bluetooth.c
     src/brightness.c

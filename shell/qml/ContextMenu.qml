@@ -15,6 +15,9 @@ Window {
     Connections {
         target: Menus
         function onOpenRequested(entries, x, y, options) {
+            if (!options || !options.bar) {
+                AppMenus.closed() // this one takes the place of an app's menu
+            }
             stack.open(entries, x, y, options)
         }
         function onCloseRequested() {
@@ -32,6 +35,34 @@ Window {
         }
     }
 
+    // A menu of the app's menu bar, in the title bar (docs/renderer.md §9.7):
+    // under its entry, or over the bar without room below.
+    Connections {
+        target: AppMenus
+        function onMenuReady(menu, entries) {
+            const convert = list => list.map(e => e.separator ? { separator: true } : {
+                text: e.text,
+                icon: e.icon,
+                shortcut: e.shortcut,
+                enabled: e.enabled && (!e.submenu || e.children.length > 0),
+                checked: e.checkable ? e.checked : undefined,
+                radio: e.radio,
+                children: e.submenu ? convert(e.children) : undefined,
+                action: () => AppMenus.choose(menu, e.id)
+            })
+            // An empty one opens all the same, to go on along the bar from it.
+            const list = entries.length > 0 ? convert(entries) : [{ text: qsTr("Empty"), enabled: false }]
+            Menus.open(list, menu.x, menu.bottom, {
+                screen: menu.screen, keyboard: menu.keyboard, flipY: menu.top,
+                bar: { id: menu.id, y: menu.top, height: menu.bottom - menu.top, entries: menu.bar },
+                onClosed: () => AppMenus.closed()
+            })
+        }
+        function onDismissed() {
+            stack.closeAll(false)
+        }
+    }
+
     MenuStack {
         id: stack
         anchors.fill: parent
@@ -40,13 +71,16 @@ Window {
             // one until changed).
             const name = options.screen || Shell.primaryScreen
             const screen = Qt.application.screens.find(s => s.name === name)
-            if (screen && screen !== root.screen) {
+            // By name: every look at the list gives other objects.
+            if (screen && screen.name !== root.screen.name) {
                 root.visible = false // on another output: a new surface
                 Shell.placeOnScreen(root, screen.name)
             }
             Menus.isOpen = true
             root.visible = true
         }
+        onBarEntryRequested: id => AppMenus.select(id)
+        onBarStepRequested: direction => AppMenus.step(direction)
         onClosed: {
             root.visible = false
             Menus.isOpen = false

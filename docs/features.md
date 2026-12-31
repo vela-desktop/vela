@@ -70,6 +70,9 @@ changes as the desktop evolves. For the complete key reference see
 - **Vela's own title bar** for apps that accept server-side decorations (Qt, KDE, X11),
   with the app icon and a wallpaper-tinted translucent surface. Apps that draw their own
   title bar, such as Chromium with tabs on top, keep theirs.
+- **[App menus in the title bar](renderer.md#97-the-apps-menu-bar)**: File, Edit and the
+  other menus of Qt and KDE apps sit beside the title instead of in a row of their own.
+  Turn it off in Settings → Apps.
 - Invisible resize borders, Super+drag to move, Super+right-drag to resize, and a window
   menu (Alt+Space) with keyboard move and resize, and entries to move the window to
   another desktop or show it on all of them.

@@ -200,6 +200,8 @@ constexpr std::array entryList {
         QT_TRANSLATE_NOOP("SettingsCatalog", "right click right-click menu entries items hide show service menus") },
     Entry { "apps", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Apps"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "programs applications") },
+    Entry { "apps", "", QT_TRANSLATE_NOOP("SettingsCatalog", "App menus in the title bar"),
+        QT_TRANSLATE_NOOP("SettingsCatalog", "menu bar menubar global menu file edit window titlebar") },
     Entry { "installed-apps", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Installed apps"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "uninstall remove programs") },
     Entry { "default-apps", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Default apps"),

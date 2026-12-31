@@ -21,6 +21,7 @@ struct vela_tree;
 struct vela_image;
 struct vela_buffer_node;
 struct vela_text;
+struct vela_app_menu;
 
 // Also used for the compositor's shell recovery panel. The font belongs to the
 // server (NULL if unavailable). The node takes the pixels even on upload failure
@@ -38,6 +39,7 @@ enum vela_decoration_part {
     VELA_DECORATION_NONE,
     VELA_DECORATION_ICON,
     VELA_DECORATION_TITLE,
+    VELA_DECORATION_MENU, // an entry of the app's menu bar
     VELA_DECORATION_MINIMIZE,
     VELA_DECORATION_MAXIMIZE,
     VELA_DECORATION_CLOSE,
@@ -51,6 +53,7 @@ struct vela_decoration_state {
     const char *app_id;
     const struct vela_window_icon *window_icon;
     uint64_t icon_revision;
+    const struct vela_app_menu *menu; // the app's menu bar (appmenu.h), or NULL
     bool active;
     bool maximized;
     bool fullscreen; // fullscreen hides the bar
@@ -77,6 +80,23 @@ void vela_decoration_set_hover(struct vela_decoration *decoration, enum vela_dec
 // §6.2); whether any is still running.
 bool vela_decoration_tick(struct vela_decoration *decoration, double now_ms, double wall_ms);
 // The Maximize button in global coordinates (snap layouts open below it).
+// The app's menu bar as the bar shows it: the entries that fit, then the "…"
+// with the others (VELA_APP_MENU_MORE).
+struct vela_decoration_menu_entry {
+    int id;
+    int x, width; // logical, in the bar
+};
+// The `index`-th entry shown; false past the last.
+bool vela_decoration_menu_entry(
+    const struct vela_decoration *decoration, int index, struct vela_decoration_menu_entry *out);
+// The entry at a point where vela_decoration_part_at() says MENU, or
+// VELA_APP_MENU_NONE.
+int vela_decoration_menu_at(const struct vela_decoration *decoration, double lx, double ly);
+// Where the entries end and the free part of the bar starts; 0 without a menu.
+int vela_decoration_menu_end(const struct vela_decoration *decoration);
+// Lights up an entry, as set_hover does a button. Any other part turns it off.
+void vela_decoration_set_menu_hover(struct vela_decoration *decoration, int id);
+
 struct wlr_box vela_decoration_maximize_box(const struct vela_decoration *decoration);
 
 #endif

@@ -1299,6 +1299,7 @@ message with FreeType directly).
 - **A single shape**: the bar and the app's content are clipped together as one
   rounded rectangle, with the shadow around the whole. When maximized or snapped,
   no corners on the sides touching the edges.
+- **The app's menu bar** (§9.7), between the icon and the title.
 - **Interactions**: drag to move (with snap), double click to maximize, right
   click for the window menu (§14.8); later, with the mouse on the "maximize"
   button, Windows 11's snap layouts.
@@ -1380,6 +1381,64 @@ directly at that size.
   the compositor uses librsvg, optional at build time. Without it the bar can
   still draw client-supplied pixels. resvg stays postponed (S6).
 - Drawn icons are cached per (icon, physical size).
+
+### 9.7 The app's menu bar
+
+As of 0.3 (#198), an app's menu bar (File, Edit...) sits in the title bar, after
+the icon and before the title, and the app doesn't draw its own: one row less in
+every window. It is on by default, with a switch in Settings → Apps
+(`windows/titleBarMenus`, [configuration](configuration.md)).
+
+**Who can.** Apps that export their menu bar over D-Bus (`com.canonical.dbusmenu`),
+as Qt and KDE apps do on Wayland and on X11. GTK, Electron and Java apps keep
+their menus in the window.
+
+**Who does what.** The compositor never talks to D-Bus and the shell never draws in
+a window:
+
+| | Compositor (`appmenu.c`, `decoration.c`) | Shell (`appmenus.cpp`, `dbusmenu.cpp`) |
+|---|---|---|
+| Which window has which menu | `org_kde_kwin_appmenu_manager` v2 from the app, or the shell's registrations; published on the `app-menus` topic | owns `com.canonical.AppMenu.Registrar` and passes on what apps register (`app-menu-register`) |
+| The entries | draws them, answers hover and presses | reads them from the app and sends them (`app-menu`) |
+| The menus | asks for one (`app-menu-open`) with the bar's place | opens it with the shell's menus (§14) and tells the app what was chosen |
+
+The compositor holds the associations, so a restarted shell gets them back.
+
+**Whose menu it is.** In this order: the surface the app names through the
+protocol; the X11 window number it registers; for Qt 5 and older Qt 6 on Wayland,
+which hide their menu bar but only register a number of their own, the process. The
+process counts only when there is no doubt: as many main windows without a menu as
+menus without a window. Otherwise nothing is shown: a command in the wrong
+document would be worse. A client that binds the protocol is never guessed.
+
+**Room.** Entries that don't fit go behind "…", which opens them as submenus. At
+least 64 logical units of bar without entries always remain, to drag the window.
+The title takes what is left.
+
+**Interaction.** A press opens a menu, then the pointer or the Left and Right arrows
+go along the bar. Right click on an entry is the window menu, as on the rest of the
+bar. Alt and an underlined letter opens its menu, unless Vela or the user has a
+shortcut on it, and also fullscreen, where there is no bar to click. The window
+looks active while its menu is open. A chosen command reaches the app once its
+window has the keyboard again, or after a second: Copy and Paste act on what has
+the focus.
+
+**Turning it off** counts from the next sign-in. Running apps have already given up
+their menu bar, and a window they open without a registrar would have none at all;
+turning it on, apps opened from then on.
+
+**Limits.** An app that hides its own menu bar (Dolphin) shows it here. Icons sent
+as pixels rather than by name aren't shown. A sandboxed app with an old Qt may
+register through a proxy of another process: no menu. The registrar doesn't
+implement `GetMenus`. If another program owns the registrar's name, Vela takes it
+when it is free.
+
+Not done: an own menu for GTK (`org.gtk.Menus`, a second protocol for a few apps),
+and entries shown only on hover, which would hide the title under them and make the
+place to drag change.
+
+Tested by `test_app_menus.py`, `shell-app-menus` and the `CommandParse.AppMenu*`
+tests.
 
 ## 10. Measurements and tests
 

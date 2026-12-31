@@ -52,7 +52,9 @@ vela_add_model(vela-shell-controller shellcontroller vela-color Qt6::Gui Qt6::DB
 vela_add_model(vela-transfer-monitor transfermonitor Qt6::DBus)
 vela_add_model(vela-launcher-entry launcherentry Qt6::DBus)
 vela_add_model(vela-taskbar-model taskbarmodel vela-launcher-entry vela-apps vela-shell-config vela-toplevels Qt6::Network)
-vela_add_model(vela-tray tray Qt6::DBus Qt6::Quick)
+vela_add_model(vela-dbusmenu dbusmenu Qt6::DBus Qt6::Gui)
+vela_add_model(vela-tray tray vela-dbusmenu Qt6::DBus Qt6::Quick)
+vela_add_model(vela-app-menus appmenus vela-dbusmenu vela-compositor-connection Qt6::DBus)
 vela_add_model(vela-media-keys mediakeys Qt6::DBus)
 vela_add_model(vela-sleep-guard sleepguard Qt6::DBus vela-compositor-connection)
 vela_add_model(vela-power-policy powerpolicy Qt6::Core)
@@ -74,7 +76,7 @@ target_sources(vela-notifications PRIVATE src/notificationstack.cpp src/notifica
 
 set(vela_shell_models
     vela-shell-controller vela-transfer-monitor vela-launcher-entry vela-taskbar-model
-    vela-tray vela-media-keys vela-sleep-guard vela-battery-notices vela-search-results
+    vela-tray vela-app-menus vela-media-keys vela-sleep-guard vela-battery-notices vela-search-results
     vela-power-controller vela-portal-probe vela-file-properties
     vela-desktop-model vela-crash-notices vela-screen-sharing vela-accessibility
     vela-sound-keys vela-bluetooth-prompts vela-update-notices)
@@ -295,6 +297,13 @@ if(VELA_BUILD_TOOLS)
         target_compile_options(vela-tray-test PRIVATE -Wall -Wextra)
         target_link_libraries(vela-tray-test PRIVATE vela-tray Qt6::Test)
         vela_add_qt_test(NAME shell-tray COMMAND vela-tray-test REQUIRE_PRIVATE_DBUS ISOLATE_XDG TIMEOUT 30)
+
+        # The apps' menu bars: a fake app's dbusmenu and a fake compositor.
+        qt_add_executable(vela-app-menus-test tests/appmenus_test.cpp)
+        target_include_directories(vela-app-menus-test PRIVATE src)
+        target_compile_options(vela-app-menus-test PRIVATE -Wall -Wextra)
+        target_link_libraries(vela-app-menus-test PRIVATE vela-app-menus Qt6::Test)
+        vela_add_qt_test(NAME shell-app-menus COMMAND vela-app-menus-test REQUIRE_PRIVATE_DBUS ISOLATE_XDG TIMEOUT 30)
 
         # The media keys and fake players.
         qt_add_executable(vela-media-keys-test tests/mediakeys_test.cpp)

@@ -510,6 +510,18 @@ Specifiche sistema
         <source>The apps that open web pages, mail, music, photos and other files</source>
         <translation>Le app che aprono pagine web, posta, musica, foto e altri file</translation>
     </message>
+    <message>
+        <source>App menus in the title bar</source>
+        <translation>Menu delle app nella barra del titolo</translation>
+    </message>
+    <message>
+        <source>File, Edit and the other menus sit beside the window&apos;s title, in apps that allow it. Apps already open need to be reopened.</source>
+        <translation>File, Modifica e gli altri menu stanno accanto al titolo della finestra, nelle app che lo permettono. Le app già aperte vanno riaperte.</translation>
+    </message>
+    <message>
+        <source>Apps keep their menus in the window from your next sign-in</source>
+        <translation>Le app tengono i menu nella finestra dal prossimo accesso</translation>
+    </message>
 </context>
 <context>
     <name>BackgroundPage</name>
@@ -3564,6 +3576,14 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>programs applications</source>
         <translation>programmi applicazioni</translation>
+    </message>
+    <message>
+        <source>App menus in the title bar</source>
+        <translation>Menu delle app nella barra del titolo</translation>
+    </message>
+    <message>
+        <source>menu bar menubar global menu file edit window titlebar</source>
+        <translation>barra dei menu menu globale file modifica finestra barra del titolo menu bar</translation>
     </message>
     <message>
         <source>uninstall remove programs</source>

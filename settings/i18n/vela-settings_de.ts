@@ -510,6 +510,18 @@ Systemspezifikationen
         <source>The apps that open web pages, mail, music, photos and other files</source>
         <translation>Die Apps, die Webseiten, E-Mails, Musik, Fotos und andere Dateien öffnen</translation>
     </message>
+    <message>
+        <source>App menus in the title bar</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File, Edit and the other menus sit beside the window&apos;s title, in apps that allow it. Apps already open need to be reopened.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apps keep their menus in the window from your next sign-in</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>BackgroundPage</name>
@@ -3564,6 +3576,14 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>programs applications</source>
         <translation>programme anwendungen</translation>
+    </message>
+    <message>
+        <source>App menus in the title bar</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>menu bar menubar global menu file edit window titlebar</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>uninstall remove programs</source>

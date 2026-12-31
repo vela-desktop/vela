@@ -262,6 +262,8 @@ add_executable(vela-pattern vela-pattern.c pattern-foreign.c)
 target_link_libraries(vela-pattern PRIVATE proto-xdg-foreign-v1 proto-xdg-foreign-v2)
 target_link_libraries(vela-pattern PRIVATE proto-xdg-shell proto-viewporter proto-fractional-scale
     proto-xdg-decoration proto-pointer-constraints proto-background-effect)
+vela_client_protocol(proto-kde-appmenu ${PROTOCOLS}/kde-appmenu.xml kde-appmenu)
+target_link_libraries(vela-pattern PRIVATE proto-kde-appmenu)
 set(TOPLEVEL_ICON_XML ${TOOLS_WAYLAND_PROTOCOLS_DIR}/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml)
 if(EXISTS "${TOPLEVEL_ICON_XML}")
     vela_client_protocol(proto-xdg-toplevel-icon ${TOPLEVEL_ICON_XML} xdg-toplevel-icon-v1)

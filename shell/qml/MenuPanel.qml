@@ -50,6 +50,8 @@ Item {
     property real anchorX: 0
     property real anchorY: 0
     property real altX: NaN
+    property real flipY: NaN // where it ends without room below (anchorY)
+    property bool inBar: false // a menu bar's: the arrows also leave it sideways
     property bool above: false // the menu rises from anchorY (such as from the taskbar)
     property bool centered: false // anchorX is the center
     property bool before: false // the menu ends at anchorX (beside a taskbar on the right)
@@ -71,6 +73,7 @@ Item {
     signal contextRequested(var entry, real x, real y)
     signal backRequested() // left arrow or Esc
     signal closeAllRequested()
+    signal barStepRequested(int direction) // to the menu beside, in the bar
     signal pinToggled() // the entries must be rebuilt (a file was pinned or unpinned)
 
     // --- sizes ---
@@ -163,7 +166,7 @@ Item {
         const margin = 8
         let top = above ? anchorY - height : anchorY
         if (!above && top + height > areaHeight - margin) {
-            top = level > 0 ? areaHeight - height - margin : anchorY - height
+            top = level > 0 ? areaHeight - height - margin : (isNaN(flipY) ? anchorY : flipY) - height
         }
         return Math.round(Math.max(margin, Math.min(areaHeight - height - margin, top)))
     }
@@ -229,9 +232,17 @@ Item {
         case Qt.Key_Right:
             if (currentIndex >= 0 && visibleEntries[currentIndex] && visibleEntries[currentIndex].children) {
                 trigger(currentIndex, true)
+            } else if (inBar) {
+                barStepRequested(1)
             }
             break
-        case Qt.Key_Left: backRequested(); break
+        case Qt.Key_Left:
+            if (inBar && level === 0) {
+                barStepRequested(-1)
+            } else {
+                backRequested()
+            }
+            break
         case Qt.Key_Escape: backRequested(); break
         case Qt.Key_Return:
         case Qt.Key_Enter:

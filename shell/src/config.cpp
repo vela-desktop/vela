@@ -305,6 +305,12 @@ void Config::reload()
         emit appUsageChanged();
     }
 
+    const bool titleBarMenus = settings.value(QStringLiteral("windows/titleBarMenus"), true).toBool();
+    if (titleBarMenus != m_titleBarMenus) {
+        m_titleBarMenus = titleBarMenus;
+        emit titleBarMenusChanged(titleBarMenus);
+    }
+
     const bool desktopIcons = settings.value(QStringLiteral("desktop/showIcons"), true).toBool();
     if (desktopIcons != m_showDesktopIcons) {
         m_showDesktopIcons = desktopIcons;

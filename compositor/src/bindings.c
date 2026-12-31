@@ -3,6 +3,8 @@
 
 #include "bindings.h"
 
+#include "appmenu.h"
+
 #include "a11y.h"
 #include "brightness.h"
 #include "keyboard.h"
@@ -167,6 +169,11 @@ bool vela_bindings_handle(struct vela_keyboard *keyboard, const struct vela_pres
                     }
                     return true;
                 }
+            }
+            // Last, what the app itself would do with Alt and a letter if its
+            // menu bar were in its window.
+            if (!row && vela_app_menu_key(server, press)) {
+                return true;
             }
         }
     }

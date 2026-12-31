@@ -10,6 +10,7 @@
 #include "alloc/new_handler.h"
 #include "renderingpolicy.h"
 #include "accessibility.h"
+#include "appmenus.h"
 #include "appmodel.h"
 #include "appusage.h"
 #include "knownapps.h"
@@ -709,6 +710,11 @@ int main(int argc, char* argv[])
     power.start();
     TrayModel tray;
     tray.start();
+    // Before any app starts: they look for the registrar once.
+    AppMenus appMenus;
+    appMenus.setEnabled(config.titleBarMenus());
+    QObject::connect(&config, &Config::titleBarMenusChanged, &appMenus, &AppMenus::setEnabled);
+    QObject::connect(&shell, &ShellController::appMenuRequested, &appMenus, &AppMenus::open);
     SystemActions system;
     if (system.hasVelaSettings()) {
         results.setSettingsOpener([&system](const QString& page) { return system.openSettingsPage(page); });
@@ -919,6 +925,7 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("Notifications"), &notifications);
     engine.rootContext()->setContextProperty(QStringLiteral("Popups"), &popups);
     engine.rootContext()->setContextProperty(QStringLiteral("Tray"), &tray);
+    engine.rootContext()->setContextProperty(QStringLiteral("AppMenus"), &appMenus);
     engine.rootContext()->setContextProperty(QStringLiteral("System"), &system);
     engine.rootContext()->setContextProperty(QStringLiteral("Jumps"), &jumps);
     engine.rootContext()->setContextProperty(QStringLiteral("Desktop"), &desktop);

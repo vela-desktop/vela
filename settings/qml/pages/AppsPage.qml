@@ -19,4 +19,18 @@ Page {
             onClicked: root.navigate("default-apps")
         }
     }
+
+    CardGroup {
+        Card {
+            icon: "application-menu"
+            title: qsTr("App menus in the title bar")
+            description: Prefs.titleBarMenus
+                ? qsTr("File, Edit and the other menus sit beside the window's title, in apps that allow it. Apps already open need to be reopened.")
+                : qsTr("Apps keep their menus in the window from your next sign-in")
+            trailing: Switch {
+                checked: Prefs.titleBarMenus
+                onToggled: Prefs.titleBarMenus = checked
+            }
+        }
+    }
 }

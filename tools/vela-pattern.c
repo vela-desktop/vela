@@ -29,6 +29,8 @@
 // 8 units around the window geometry only while floating.
 // --title TITLE: the window's title instead of "vela-pattern" (title text
 // whose ink leaves the line box, for the title bar's tests).
+// --app-menu SERVICE PATH: says where on D-Bus its menu bar is
+// (org_kde_kwin_appmenu), for the title bar.
 // --glass: instead of the pattern, a 50% black fill (ARGB) with the blur
 // behind all of it (ext-background-effect-v1), like Vela's apps with a theme's
 // see-through background: for the blur tests of windows.
@@ -124,6 +126,7 @@
 #include "pattern-foreign.h"
 #include "ext-background-effect-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
+#include "kde-appmenu-client-protocol.h"
 #include "pointer-constraints-unstable-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
@@ -199,6 +202,9 @@ static int commands = -1; // --transient-sizes or --foreign
 static int foreign;
 static bool deferBuffer;
 static const char *appId = "vela.pattern";
+static const char *appMenuService; // --app-menu
+static const char *appMenuPath;
+static struct org_kde_kwin_appmenu_manager *appMenuManager;
 static const char *parentHandle;
 static int transientSiblings;
 static int transientNested; // how many, each a dialog of the one before
@@ -757,6 +763,8 @@ static void onGlobal(void* data, struct wl_registry* registry, uint32_t name, co
         pointerConstraints = wl_registry_bind(registry, name, &zwp_pointer_constraints_v1_interface, 1);
     } else if (!strcmp(interface, wl_compositor_interface.name)) {
         compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 4);
+    } else if (appMenuService && !strcmp(interface, org_kde_kwin_appmenu_manager_interface.name)) {
+        appMenuManager = wl_registry_bind(registry, name, &org_kde_kwin_appmenu_manager_interface, 1);
     } else if (moveChildOnTouch && !strcmp(interface, wl_subcompositor_interface.name)) {
         subcompositor = wl_registry_bind(registry, name, &wl_subcompositor_interface, 1);
     } else if (glass && !strcmp(interface, ext_background_effect_manager_v1_interface.name)) {
@@ -1237,6 +1245,9 @@ int main(int argc, char** argv)
             && sscanf(argv[arg + 1], "%d,%d", &popupX, &popupY) == 2) {
             popupWanted = 1;
             ++arg;
+        } else if (!strcmp(argv[arg], "--app-menu") && arg + 2 < argc) {
+            appMenuService = argv[++arg];
+            appMenuPath = argv[++arg];
         } else if (!strcmp(argv[arg], "--popup-on-hover")) {
             logPointer = popupOnHover = 1;
         } else if (!strcmp(argv[arg], "--popup-grab")) {
@@ -1370,6 +1381,10 @@ int main(int argc, char** argv)
     }
     xdg_toplevel_set_title(toplevel, title);
     xdg_toplevel_set_app_id(toplevel, appId);
+    if (appMenuManager) {
+        struct org_kde_kwin_appmenu *menu = org_kde_kwin_appmenu_manager_create(appMenuManager, surface);
+        org_kde_kwin_appmenu_set_address(menu, appMenuService, appMenuPath);
+    }
 #ifdef HAVE_XDG_TOPLEVEL_ICON
     if (iconManager) {
         setWindowIcon(0xffff00ffu, windowIconName);

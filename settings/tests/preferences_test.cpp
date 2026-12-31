@@ -1407,6 +1407,7 @@ private slots:
             { "shellTheme", "appearance/shellTheme", QStringLiteral("light") },
             { "taskbarAlignment", "taskbar/alignment", QStringLiteral("left") },
             { "endTask", "taskbar/endTask", false },
+            { "titleBarMenus", "windows/titleBarMenus", false },
             { "taskView", "taskbar/taskView", false },
             { "taskbarAllScreens", "taskbar/allScreens", false },
             { "showDesktopCorner", "taskbar/showDesktopCorner", false },

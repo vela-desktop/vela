@@ -366,6 +366,13 @@
     </message>
 </context>
 <context>
+    <name>ContextMenu</name>
+    <message>
+        <source>Empty</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>CrashNotices</name>
     <message>
         <source>The display server stopped and was restarted. Apps that couldn&apos;t reconnect were closed.</source>
@@ -1616,6 +1623,14 @@
     <message>
         <source>programs applications</source>
         <translation>programme anwendungen</translation>
+    </message>
+    <message>
+        <source>App menus in the title bar</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>menu bar menubar global menu file edit window titlebar</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>uninstall remove programs</source>
