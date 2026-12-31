@@ -168,7 +168,7 @@ Item {
             }
             RotationAnimator on rotation {
                 running: progressRing.visible && Theme.motion > 0 && (symbol.kind === "launch" || island.progress < 0)
-                duration: 1100
+                duration: Math.round(1100 * Theme.duration)
                 loops: Animation.Infinite
                 from: 0
                 to: 360
@@ -182,6 +182,7 @@ Item {
         height: width
         radius: width / 2
         border.color: pointer.hovered ? Theme.accent : Theme.stroke
+        Behavior on border.color { ColorFade {} }
         color: Theme.taskbar
         Accessible.role: Accessible.Button
         Accessible.name: kind === "music" ? island.media.title : kind === "attention" ? island.urgent
@@ -250,8 +251,8 @@ Item {
                         SequentialAnimation on scale {
                             running: meter.visible && island.media.playing && Theme.motion > 0
                             loops: Animation.Infinite
-                            NumberAnimation { to: 0.46; duration: 220 + bar.index * 65 }
-                            NumberAnimation { to: 1; duration: 280 - bar.index * 40 }
+                            NumberAnimation { to: 0.46; duration: Math.round((220 + bar.index * 65) * Theme.duration) }
+                            NumberAnimation { to: 1; duration: Math.round((280 - bar.index * 40) * Theme.duration) }
                             onStopped: bar.scale = 1
                         }
                     }
