@@ -51,8 +51,11 @@
 // --parent HANDLE: import an xdg-foreign parent before the initial commit.
 // --transient-sizes PATH: for each line "WIDTH HEIGHT" in this FIFO, that child
 // takes the size on its own, as when an app unfolds a dialog. "fullscreen": it
-// asks for that.
+// asks for that. "hide" and "show": without a buffer, the same window. "dialog":
+// it becomes the first window's.
 // --transient-siblings: create two overlapping siblings to test Z-order.
+// --transient-independent: the child has no parent: another window of the app,
+// which ends with the last of the two.
 // --transient-nested: the second is a dialog of the first instead. Twice: a
 // third one, blue, is a dialog of the second.
 // --fullscreen-parent: request fullscreen for the parent before mapping.
@@ -155,6 +158,7 @@ static struct wl_surface* surface;
 static struct wp_viewport* viewport;
 static struct xdg_surface* xdgSurface;
 static struct xdg_toplevel* toplevel;
+static struct zxdg_toplevel_decoration_v1 *toplevelDecoration;
 
 static int logicalWidth = 401;
 static int logicalHeight = 301;
@@ -207,6 +211,7 @@ static const char *appMenuPath;
 static struct org_kde_kwin_appmenu_manager *appMenuManager;
 static const char *parentHandle;
 static int transientSiblings;
+static int transientIndependent;
 static int transientNested; // how many, each a dialog of the one before
 static int fullscreenParent;
 static int maximizedParent;
@@ -1005,7 +1010,23 @@ static void onTransientConfigure(void* data, struct xdg_toplevel* t, int32_t wid
         window->height = height;
     }
 }
-static void onTransientClose(void* data, struct xdg_toplevel* t) { running = 0; }
+static void onTransientClose(void *data, struct xdg_toplevel *t)
+{
+    struct transient_window *window = data;
+    if (!transientIndependent || !toplevel) {
+        running = 0;
+        return;
+    }
+    // Another window of the app: the app goes on without it, and the next
+    // configure of the first one does not open it again.
+    transientDelayMs = -1;
+    xdg_toplevel_destroy(window->toplevel);
+    xdg_surface_destroy(window->xdg);
+    wl_surface_destroy(window->surface);
+    window->toplevel = NULL;
+    window->xdg = NULL;
+    window->surface = NULL;
+}
 static const struct xdg_toplevel_listener transientToplevelListener = {
     .configure = onTransientConfigure,
     .close = onTransientClose,
@@ -1071,6 +1092,16 @@ static int dispatchOrResize(struct wl_display *display)
                 }
             } else if (window->toplevel && !strcmp(line, "fullscreen")) {
                 xdg_toplevel_set_fullscreen(window->toplevel, NULL);
+            } else if (window->toplevel && !strcmp(line, "dialog")) {
+                xdg_toplevel_set_parent(window->toplevel, toplevel);
+            } else if (window->surface && !strcmp(line, "hide")) {
+                wl_surface_attach(window->surface, NULL, 0, 0);
+                wl_surface_commit(window->surface);
+            } else if (window->surface && !strcmp(line, "show")) {
+                // Unmapping cleared them. The configure draws it.
+                xdg_toplevel_set_title(window->toplevel, "vela-pattern-transient");
+                xdg_toplevel_set_app_id(window->toplevel, "vela.pattern.transient");
+                wl_surface_commit(window->surface);
             } else if (window->surface && sscanf(line, "%d %d", &window->width, &window->height) == 2) {
                 drawTransient(window);
             }
@@ -1089,7 +1120,9 @@ static void openTransient(int index)
     struct xdg_toplevel* child = xdg_surface_get_toplevel(xdg);
     xdg_toplevel_add_listener(child, &transientToplevelListener, window);
     window->toplevel = child;
-    xdg_toplevel_set_parent(child, index && transientNested ? transientWindows[index - 1].toplevel : toplevel);
+    if (!transientIndependent) {
+        xdg_toplevel_set_parent(child, index && transientNested ? transientWindows[index - 1].toplevel : toplevel);
+    }
     static const char *const titles[] = { "vela-pattern-transient", "vela-pattern-transient-2",
         "vela-pattern-transient-3" };
     xdg_toplevel_set_title(child, titles[index]);
@@ -1192,7 +1225,18 @@ static void onToplevelConfigure(void* data, struct xdg_toplevel* t, int32_t widt
 
 static void onToplevelClose(void* data, struct xdg_toplevel* t)
 {
-    running = 0;
+    // Another window of the app is still there (--transient-independent).
+    if (!transientIndependent || !transientWindows[0].toplevel) {
+        running = 0;
+        return;
+    }
+    if (toplevelDecoration) {
+        zxdg_toplevel_decoration_v1_destroy(toplevelDecoration);
+    }
+    xdg_toplevel_destroy(toplevel);
+    xdg_surface_destroy(xdgSurface);
+    wl_surface_destroy(surface);
+    toplevel = NULL;
 }
 
 static void onConfigureBounds(void* data, struct xdg_toplevel* t, int32_t width, int32_t height) { }
@@ -1272,6 +1316,8 @@ int main(int argc, char** argv)
             }
         } else if (!strcmp(argv[arg], "--transient-siblings")) {
             transientSiblings = 1;
+        } else if (!strcmp(argv[arg], "--transient-independent")) {
+            transientIndependent = 1;
         } else if (!strcmp(argv[arg], "--transient-nested")) {
             transientNested += transientNested < 2;
         } else if (!strcmp(argv[arg], "--cursor")) {
@@ -1406,9 +1452,8 @@ int main(int argc, char** argv)
             fprintf(stderr, "vela-pattern: no xdg-decoration\n");
             return 1;
         }
-        struct zxdg_toplevel_decoration_v1* decoration
-            = zxdg_decoration_manager_v1_get_toplevel_decoration(decorationManager, toplevel);
-        zxdg_toplevel_decoration_v1_set_mode(decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        toplevelDecoration = zxdg_decoration_manager_v1_get_toplevel_decoration(decorationManager, toplevel);
+        zxdg_toplevel_decoration_v1_set_mode(toplevelDecoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
     }
     wl_surface_commit(surface);
 

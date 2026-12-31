@@ -40,6 +40,10 @@ Window {
     Connections {
         target: AppMenus
         function onMenuReady(menu, entries) {
+            if (!Qt.application.screens.some(s => s.name === menu.screen)) {
+                AppMenus.closed() // unplugged while the app was answering
+                return
+            }
             const convert = list => list.map(e => e.separator ? { separator: true } : {
                 text: e.text,
                 icon: e.icon,
@@ -72,7 +76,7 @@ Window {
             const name = options.screen || Shell.primaryScreen
             const screen = Qt.application.screens.find(s => s.name === name)
             // By name: every look at the list gives other objects.
-            if (screen && screen.name !== root.screen.name) {
+            if (screen && (!root.screen || screen.name !== root.screen.name)) {
                 root.visible = false // on another output: a new surface
                 Shell.placeOnScreen(root, screen.name)
             }

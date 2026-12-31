@@ -12,8 +12,6 @@
 
 namespace dbusmenu {
 
-const QString interface = QStringLiteral("com.canonical.dbusmenu");
-
 // An icon by name, looked up first in the directory the app gives
 // (IconThemePath), then in the theme.
 QString iconSource(const QString& name, const QString& themePath)
@@ -114,18 +112,30 @@ static QString shortcut(const QVariant& value)
     return text.replace(QLatin1String("Meta"), QLatin1String("Super"));
 }
 
-QVariantMap parseEntry(const QDBusArgument& argument)
+static QVariantMap parse(const QDBusArgument& argument, int levels, int& left)
 {
+    if (argument.currentSignature() != QLatin1String("(ia{sv}av)")) {
+        return {};
+    }
     int id = 0;
     QVariantMap properties;
     QVariantList children;
+    bool cut = false;
     argument.beginStructure();
     argument >> id >> properties;
     argument.beginArray();
     while (!argument.atEnd()) {
         QDBusVariant child;
         argument >> child;
-        const QVariantMap entry = parseEntry(child.variant().value<QDBusArgument>());
+        if (levels == 0 || left == 0) {
+            cut = true;
+            continue;
+        }
+        if (!child.variant().canConvert<QDBusArgument>()) {
+            continue;
+        }
+        --left;
+        const QVariantMap entry = parse(child.variant().value<QDBusArgument>(), levels - 1, left);
         if (!entry.isEmpty()) {
             children.append(entry);
         }
@@ -136,25 +146,34 @@ QVariantMap parseEntry(const QDBusArgument& argument)
     if (!properties.value(QStringLiteral("visible"), true).toBool()) {
         return {};
     }
-    const QString label = properties.value(QStringLiteral("label")).toString();
+    const QString label = properties.value(QStringLiteral("label")).toString().left(512);
+    // A submenu whose entries were too many is no command.
+    cut = cut && children.isEmpty();
     const QString toggle = properties.value(QStringLiteral("toggle-type")).toString();
     return {
         { QStringLiteral("id"), id },
         { QStringLiteral("label"), plainLabel(label) },
         { QStringLiteral("text"), accessLabel(label) },
         { QStringLiteral("accessKey"), accessKey(label) },
-        { QStringLiteral("enabled"), properties.value(QStringLiteral("enabled"), true).toBool() },
-        { QStringLiteral("separator"), properties.value(QStringLiteral("type")).toString() == QLatin1String("separator") },
+        { QStringLiteral("enabled"), !cut && properties.value(QStringLiteral("enabled"), true).toBool() },
+        { QStringLiteral("separator"),
+            properties.value(QStringLiteral("type")).toString() == QLatin1String("separator") },
         { QStringLiteral("checkable"), !toggle.isEmpty() },
         { QStringLiteral("radio"), toggle == QLatin1String("radio") },
         { QStringLiteral("checked"), properties.value(QStringLiteral("toggle-state")).toInt() == 1 },
         { QStringLiteral("icon"), iconSource(properties.value(QStringLiteral("icon-name")).toString(), {}) },
         { QStringLiteral("shortcut"), shortcut(properties.value(QStringLiteral("shortcut"))) },
         { QStringLiteral("submenu"),
-            !children.isEmpty()
+            cut || !children.isEmpty()
                 || properties.value(QStringLiteral("children-display")).toString() == QLatin1String("submenu") },
         { QStringLiteral("children"), children },
     };
+}
+
+QVariantMap parseEntry(const QDBusArgument& argument)
+{
+    int left = 4096;
+    return parse(argument, 16, left);
 }
 
 } // namespace dbusmenu

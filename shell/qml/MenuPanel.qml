@@ -261,8 +261,15 @@ Item {
             if (letter.length !== 1) {
                 return
             }
-            const matches = []
+            let matches = []
             visibleEntries.forEach((e, i) => { if (selectable(e) && accessKey(e) === letter) matches.push(i) })
+            if (inBar) {
+                // In an app's menu the letters it underlines come before the
+                // first ones of the entries without: "C" is Copy, not a choice
+                // between Copy and Copy File Location.
+                const underlined = matches.filter(i => /(?:^|[^&])(?:&&)*&[^&]/.test(visibleEntries[i].text))
+                matches = underlined.length > 0 ? underlined : matches
+            }
             if (matches.length === 0) {
                 return
             }

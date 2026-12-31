@@ -338,10 +338,11 @@ TEST(CommandParse, WindowActions)
 
 TEST(CommandParse, AppMenu)
 {
-    vela_command_parsed parsed = parse("app-menu 1a2b 1:e:66:File 7:d:0:Save%20As%e2%80%a6 9:e:e8:\xc3\xa8%25");
+    vela_command_parsed parsed = parse("app-menu 1a2b 7 1:e:66:File 7:d:0:Save%20As%e2%80%a6 9:e:e8:\xc3\xa8%25");
     ASSERT_TRUE(parsed.valid);
     EXPECT_EQ(parsed.kind, VELA_CMD_APP_MENU);
     EXPECT_EQ(parsed.data.app_menu.id_length, 4u);
+    EXPECT_EQ(parsed.data.app_menu.serial, 7u);
     const char *items = parsed.data.app_menu.items;
     vela_app_menu_item item;
     ASSERT_TRUE(vela_command_next_app_menu_item(&items, &item));
@@ -358,12 +359,14 @@ TEST(CommandParse, AppMenu)
     EXPECT_STREQ(item.label, "è%");
     EXPECT_FALSE(vela_command_next_app_menu_item(&items, &item));
 
-    EXPECT_TRUE(parse("app-menu 1a2b").valid); // nothing to show
+    EXPECT_TRUE(parse("app-menu 1a2b 7").valid); // nothing to show
     // A bad entry refuses the line: half a menu bar would be a wrong one.
-    for (const char *line : { "app-menu ", "app-menu 1a2b ", "app-menu 1a2b 0:e:0:File", "app-menu 1a2b -1:e:0:File",
-             "app-menu 1a2b 1:x:0:File", "app-menu 1a2b 1:e:110000:File", "app-menu 1a2b 1:e::File",
-             "app-menu 1a2b 1:e:0:%4", "app-menu 1a2b 1:e:0:%zz", "app-menu 1a2b 1:e:0:%ff",
-             "app-menu 1a2b 1:e:0:%c3", "app-menu 1a2b 1:e:0:File 2", "app-menu 1a2b 2147483648:e:0:File" }) {
+    for (const char *line :
+        { "app-menu ", "app-menu 1a2b", "app-menu 1a2b ", "app-menu 1a2b 7 ", "app-menu 1a2b x 1:e:0:File",
+            "app-menu 1a2b 4294967296", "app-menu 1a2b 7 0:e:0:File", "app-menu 1a2b 7 -1:e:0:File",
+            "app-menu 1a2b 7 1:x:0:File", "app-menu 1a2b 7 1:e:110000:File", "app-menu 1a2b 7 1:e::File",
+            "app-menu 1a2b 7 1:e:0:%4", "app-menu 1a2b 7 1:e:0:%zz", "app-menu 1a2b 7 1:e:0:%ff",
+            "app-menu 1a2b 7 1:e:0:%c3", "app-menu 1a2b 7 1:e:0:File 2", "app-menu 1a2b 7 2147483648:e:0:File" }) {
         EXPECT_FALSE(parse(line).valid) << line;
     }
 }
@@ -371,12 +374,12 @@ TEST(CommandParse, AppMenu)
 TEST(CommandParse, AppMenuLabels)
 {
     // Control characters go; a long label is cut between characters.
-    std::string line = "app-menu w 1:e:0:a%0ab%c2%85c%7f";
+    std::string line = "app-menu w 7 1:e:0:a%0ab%c2%85c%7f";
     const char *items = parse(line.c_str()).data.app_menu.items;
     vela_app_menu_item item;
     ASSERT_TRUE(vela_command_next_app_menu_item(&items, &item));
     EXPECT_STREQ(item.label, "abc");
-    line = "app-menu w 1:e:0:a";
+    line = "app-menu w 7 1:e:0:a";
     for (int i = 0; i < 60; ++i) {
         line += "è";
     }
@@ -388,12 +391,14 @@ TEST(CommandParse, AppMenuLabels)
 
 TEST(CommandParse, AppMenuActive)
 {
-    EXPECT_EQ(parse("app-menu-active 1a2b 0").data.app_menu_active.item, 0);
-    EXPECT_EQ(parse("app-menu-active 1a2b 12").data.app_menu_active.item, 12);
-    EXPECT_EQ(parse("app-menu-active 1a2b none").data.app_menu_active.item, -1);
-    EXPECT_TRUE(parse("app-menu-active 1a2b none").valid);
-    for (const char *line : { "app-menu-active 1a2b", "app-menu-active 1a2b x", "app-menu-active 1a2b -1",
-             "app-menu-active 1a2b 1 2", "app-menu-active  1" }) {
+    EXPECT_EQ(parse("app-menu-active 1a2b 7 0").data.app_menu_active.item, 0);
+    EXPECT_EQ(parse("app-menu-active 1a2b 7 0").data.app_menu_active.serial, 7u);
+    EXPECT_EQ(parse("app-menu-active 1a2b 7 12").data.app_menu_active.item, 12);
+    EXPECT_EQ(parse("app-menu-active 1a2b 7 none").data.app_menu_active.item, -1);
+    EXPECT_TRUE(parse("app-menu-active 1a2b 7 none").valid);
+    for (const char *line :
+        { "app-menu-active 1a2b", "app-menu-active 1a2b 7", "app-menu-active 1a2b none", "app-menu-active 1a2b 7 x",
+            "app-menu-active 1a2b 7 -1", "app-menu-active 1a2b 7 1 2", "app-menu-active  7 1" }) {
         EXPECT_FALSE(parse(line).valid) << line;
     }
 }
@@ -407,6 +412,7 @@ TEST(CommandParse, AppMenuRegistrations)
     EXPECT_STREQ(parsed.data.app_menu_registration.service, ":1.7");
     EXPECT_STREQ(parsed.data.app_menu_registration.path, "/MenuBar/1");
     EXPECT_TRUE(parse("app-menu-unregister 1 :1.7").valid);
+    EXPECT_EQ(parse("app-menu-registrar").kind, VELA_CMD_APP_MENU_REGISTRAR);
     for (const char *line : { "app-menu-register 1 42 :1.7", "app-menu-register 1 42 :1.7 MenuBar",
              "app-menu-register 1 42 nodots /MenuBar", "app-menu-register 1 -1 :1.7 /MenuBar",
              "app-menu-register 4294967296 42 :1.7 /MenuBar", "app-menu-register 1 42 :1.7 /MenuBar extra",

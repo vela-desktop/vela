@@ -6,12 +6,17 @@
 the session bus, and vela-pattern as its window, which says where the menu is.
 
     fake_menu_app.py <vela-pattern> [<its arguments>...]
+    fake_menu_app.py --register <vela-x11> [<its arguments>...]
 
-It prints what the app hears ("opened 1", "clicked 21"...), and runs until its
+With --register it is an X11 window, and the menu is registered with
+com.canonical.AppMenu.Registrar, until SIGUSR1. It prints what the app hears ("opened 1", "clicked 21"...), and runs until its
 window closes."""
 
+import os
+import signal
 import subprocess
 import sys
+import tempfile
 
 import dbus
 import dbus.mainloop.glib
@@ -20,6 +25,7 @@ from gi.repository import GLib
 
 MENU = "com.canonical.dbusmenu"
 PATH = "/MenuBar/1"
+REGISTRAR = "com.canonical.AppMenu.Registrar"
 
 # id: (label, properties, children)
 ENTRIES = {
@@ -60,12 +66,37 @@ class Menu(dbus.service.Object):
         print(event, int(identifier), flush=True)
 
 
+def register(bus, number):
+    """Once the window has written its number."""
+    try:
+        with open(number, encoding="ascii") as file:
+            window = dbus.UInt32(int(file.read(), 16))
+    except (FileNotFoundError, ValueError):
+        return True
+    registrar = dbus.Interface(bus.get_object(REGISTRAR, "/com/canonical/AppMenu/Registrar"), REGISTRAR)
+    registrar.RegisterWindow(window, dbus.ObjectPath(PATH))
+
+    def unregister():
+        again = bus.get_object(REGISTRAR, "/com/canonical/AppMenu/Registrar")
+        dbus.Interface(again, REGISTRAR).UnregisterWindow(window)
+
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, unregister)
+    return False
+
+
 def main():
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
     menu = Menu(bus, PATH)
-    window = subprocess.Popen([sys.argv[1], "--decorated", "--app-menu", bus.get_unique_name(), PATH, *sys.argv[2:]])
     loop = GLib.MainLoop()
+    if sys.argv[1] == "--register":
+        directory = tempfile.TemporaryDirectory()
+        number = os.path.join(directory.name, "window")
+        window = subprocess.Popen([sys.argv[2], "--id-file", number, *sys.argv[3:]])
+        GLib.timeout_add(50, register, bus, number)
+    else:
+        window = subprocess.Popen(
+            [sys.argv[1], "--decorated", "--app-menu", bus.get_unique_name(), PATH, *sys.argv[2:]])
     GLib.child_watch_add(GLib.PRIORITY_DEFAULT, window.pid, lambda *_: loop.quit())
     try:
         loop.run()

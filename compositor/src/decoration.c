@@ -118,6 +118,7 @@ struct vela_decoration {
     struct image icon;
     struct menu_entry *menu; // NULL without a menu
     int menu_count;
+    bool menu_more; // the app has entries that aren't here
     struct vela_rect_node *menu_divider; // between the entries and the title
     int menu_end;
     int menu_hover; // an entry's id, or VELA_APP_MENU_NONE
@@ -491,11 +492,12 @@ static void clear_menu(struct vela_decoration *decoration)
     }
 }
 
-static void build_menu(struct vela_decoration *decoration, const struct vela_app_menu *menu, float scale,
-    uint32_t color)
+static void build_menu(
+    struct vela_decoration *decoration, const struct vela_app_menu *menu, float scale, uint32_t color)
 {
     const struct wlr_render_color none = { 0 };
     decoration->menu_count = menu->count + 1;
+    decoration->menu_more = menu->more;
     decoration->menu = VELA_NEW_N(struct menu_entry, (size_t)decoration->menu_count);
     for (int i = 0; i < decoration->menu_count; ++i) {
         struct menu_entry *entry = &decoration->menu[i];
@@ -518,10 +520,10 @@ static void build_menu(struct vela_decoration *decoration, const struct vela_app
                 vela_node_set_opacity(&entry->label.node->node, item->enabled ? 1.0f : MENU_DISABLED_OPACITY);
             }
         } else {
-            struct vela_image dots
-                = draw_segments(vela_max(1, (int)lround(GLYPH_SIZE * scale)), 1.8 * scale, color, more_glyph, 3);
-            set_image(decoration, &entry->label, &dots, MENU_PADDING, (HEIGHT - GLYPH_SIZE) / 2.0, GLYPH_SIZE,
-                GLYPH_SIZE);
+            struct vela_image dots =
+                draw_segments(vela_max(1, (int)lround(GLYPH_SIZE * scale)), 1.8 * scale, color, more_glyph, 3);
+            set_image(
+                decoration, &entry->label, &dots, MENU_PADDING, (HEIGHT - GLYPH_SIZE) / 2.0, GLYPH_SIZE, GLYPH_SIZE);
             entry->width = GLYPH_SIZE + 2 * MENU_PADDING;
         }
         vela_rect_node_set_size(entry->hover, entry->width, HEIGHT);
@@ -550,8 +552,7 @@ static void place_entry(struct menu_entry *entry, int x, bool visible)
 }
 
 // The entries that fit, in order, then the "…" if any doesn't: the end of the
-// bar stays free. A menu as long as the shell can send may have more entries,
-// which only the "…" shows.
+// bar stays free. Entries past VELA_APP_MENU_ITEMS are only in the "…".
 static void layout_menu(struct vela_decoration *decoration)
 {
     const int limit = decoration->width - 3 * BUTTON_WIDTH - MENU_FREE;
@@ -568,7 +569,7 @@ static void layout_menu(struct vela_decoration *decoration)
             fit_end = end;
         }
     }
-    const bool all = end <= limit && items < VELA_APP_MENU_ITEMS;
+    const bool all = end <= limit && !decoration->menu_more;
     const bool overflow = !all && fit_end + more->width <= limit;
     int x = start;
     for (int i = 0; i < items; ++i) {
@@ -599,8 +600,8 @@ static void retarget_menu(struct vela_decoration *decoration)
     vela_server_schedule_frames(decoration->server);
 }
 
-static void update_menu(struct vela_decoration *decoration, const struct vela_decoration_state *state,
-    uint32_t color, bool redraw)
+static void update_menu(
+    struct vela_decoration *decoration, const struct vela_decoration_state *state, uint32_t color, bool redraw)
 {
     const struct vela_app_menu *menu = state->menu;
     const uint32_t revision = menu ? menu->revision : 0; // 0: no entries

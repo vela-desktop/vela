@@ -168,12 +168,14 @@ struct vela_window_args {
 
 bool vela_command_parse_window(const char *arguments, struct vela_window_args *out);
 
-// app-menu <window> [<item>...]: the entries of the app's menu bar, for the
-// window's title bar (docs/renderer.md §9.7); none: nothing to show. An item is
+// app-menu <window> <serial> [<item>...]: the entries of the app's menu bar, for
+// the window's title bar (docs/renderer.md §9.7); none: nothing to show. The
+// serial is the menu's in the "app-menus" topic: a line about the menu the window
+// had before doesn't count. An item is
 // <id>:<e|d>:<access key>:<label>: its dbusmenu id, enabled or disabled, the
 // code point of its access key in lowercase hexadecimal (0: none), and the
 // label, with spaces, control characters and "%" percent-encoded.
-#define VELA_APP_MENU_ITEMS 32 // the rest is ignored
+#define VELA_APP_MENU_ITEMS 32 // with more, the title bar has a "…"
 #define VELA_APP_MENU_LABEL 96 // bytes; a longer label is cut
 
 struct vela_app_menu_item {
@@ -186,6 +188,7 @@ struct vela_app_menu_item {
 struct vela_app_menu_args {
     const char *id; // the window, points into the input line
     size_t id_length;
+    uint32_t serial;
     const char *items; // points into the input line
 };
 
@@ -194,10 +197,11 @@ bool vela_command_parse_app_menu(const char *arguments, struct vela_app_menu_arg
 // is malformed.
 bool vela_command_next_app_menu_item(const char **items, struct vela_app_menu_item *out);
 
-// app-menu-active <window> <id|none>: the entry whose menu is open.
+// app-menu-active <window> <serial> <id|none>: the entry whose menu is open.
 struct vela_app_menu_active_args {
     const char *id; // points into the input line
     size_t id_length;
+    uint32_t serial;
     int item; // -1: none
 };
 
@@ -315,6 +319,7 @@ enum vela_command_kind {
     VELA_CMD_WINDOW,
     VELA_CMD_APP_MENU,
     VELA_CMD_APP_MENU_ACTIVE,
+    VELA_CMD_APP_MENU_REGISTRAR,
     VELA_CMD_APP_MENU_REGISTER,
     VELA_CMD_APP_MENU_UNREGISTER,
     VELA_CMD_END_TASK,

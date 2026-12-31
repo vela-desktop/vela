@@ -1406,10 +1406,28 @@ The compositor holds the associations, so a restarted shell gets them back.
 
 **Whose menu it is.** In this order: the surface the app names through the
 protocol; the X11 window number it registers; for Qt 5 and older Qt 6 on Wayland,
-which hide their menu bar but only register a number of their own, the process. The
-process counts only when there is no doubt: as many main windows without a menu as
-menus without a window. Otherwise nothing is shown: a command in the wrong
-document would be worse. A client that binds the protocol is never guessed.
+which hide their menu bar but only register a number of their own, the process. A
+client that binds the protocol is never guessed. The process counts only when there is
+no doubt, as a command in the wrong document would be worse than no menu.
+`match_process()` looks at all the main windows and menus of a process again at every
+change:
+
+- One window and one menu left: they go together. If the menu already had a window,
+  which Qt destroys to hide it, only with a newer one, or with one created within ten
+  seconds of the registration: an app's first window can be a splash screen.
+- As many windows as menus, several at once: in order. Qt numbers a window and creates
+  its surface together (checked in the sources of 5.15 and 6.5), so the lowest number
+  goes to the oldest surface.
+- A match lasts as long as its window, also while that is hidden, and no other window
+  takes the menu. It isn't shown while in doubt: if the menu came when its window was
+  already on screen and there is another window without one, or if the numbers and the
+  windows are in opposite orders.
+
+So an app of this kind can have windows without a menu bar, if it opens and hides
+several, and one it opens at the same moment as it shows a hidden one can get the
+other's. A dialog has none. Every association has a serial, and what the shell and
+the compositor say about a menu carries it: a press on the entries of the menu a
+window had before does nothing.
 
 **Room.** Entries that don't fit go behind "…", which opens them as submenus. At
 least 64 logical units of bar without entries always remain, to drag the window.
@@ -1421,17 +1439,23 @@ bar. Alt and an underlined letter opens its menu, unless Vela or the user has a
 shortcut on it, and also fullscreen, where there is no bar to click. The window
 looks active while its menu is open. A chosen command reaches the app once its
 window has the keyboard again, or after a second: Copy and Paste act on what has
-the focus.
+the focus. It is dropped if the window has gone meanwhile, or if the menu it was
+chosen from is no longer that window's. Locking the screen closes an open menu.
 
 **Turning it off** counts from the next sign-in. Running apps have already given up
-their menu bar, and a window they open without a registrar would have none at all;
-turning it on, apps opened from then on.
+their menu bar, and a window they open without a registrar would have none at all, so
+a restarted shell takes the registrar's name again if this session has had it
+(`app-menu-registrar`). A session that starts with the switch off has no registrar,
+and nothing an app does brings one. Turning it on counts for apps opened from then on.
 
 **Limits.** An app that hides its own menu bar (Dolphin) shows it here. Icons sent
 as pixels rather than by name aren't shown. A sandboxed app with an old Qt may
 register through a proxy of another process: no menu. The registrar doesn't
 implement `GetMenus`. If another program owns the registrar's name, Vela takes it
-when it is free.
+when it is free. A window without Vela's title bar (one that draws its own, or
+fullscreen) has its menus from the keyboard alone. A menu opens on the press and a
+command needs its own click: pressing, dragging to a command and releasing there
+doesn't choose it.
 
 Not done: an own menu for GTK (`org.gtk.Menus`, a second protocol for a few apps),
 and entries shown only on hover, which would hide the title under them and make the

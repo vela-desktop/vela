@@ -758,7 +758,8 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
     // A long touch also reaches the icon menu and the snap layouts.
     if (view && !hit.surface && view->decoration && event->button == BTN_RIGHT) {
         enum vela_decoration_part part = vela_decoration_part_at(view->decoration, cursor->x, cursor->y);
-        if (part == VELA_DECORATION_TITLE || part == VELA_DECORATION_MENU || (interaction->touch && part == VELA_DECORATION_ICON)) {
+        if (part == VELA_DECORATION_TITLE || part == VELA_DECORATION_MENU
+            || (interaction->touch && part == VELA_DECORATION_ICON)) {
             vela_focus_view(server, view);
             vela_window_menu_show(server, view, cursor->x, cursor->y, false);
             return;

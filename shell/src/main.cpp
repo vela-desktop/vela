@@ -779,6 +779,7 @@ int main(int argc, char* argv[])
     QObject::connect(&system, &SystemActions::reportFailed, &crashNotices, &CrashNotices::reportFailed);
     QObject::connect(&power, &SleepGuard::unlockedChanged, &crashNotices,
         [&power, &crashNotices] { crashNotices.setUnlocked(power.unlocked()); });
+    QObject::connect(&power, &SleepGuard::unlockedChanged, &appMenus, &AppMenus::cancel);
     crashNotices.setUnlocked(power.unlocked());
     SystemStatus status(&bluetooth, batteries.monitor());
     Brightness brightness; // every output's, the compositor's (docs/brightness.md §9)

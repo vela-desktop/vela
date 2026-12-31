@@ -245,6 +245,17 @@ Item {
             compare(stepped.count, 3)
         }
 
+        function test_an_underlined_letter_comes_first() {
+            const entries = [{ text: "Copy file location", action: () => run("location") },
+                { text: "&Copy", action: () => run("copy") }]
+            open(entries, { keyboard: true })
+            keyClick(Qt.Key_C)
+            verify(stack.isOpen, "a choice between the two")
+            openBar(entries, { keyboard: true })
+            keyClick(Qt.Key_C)
+            tryCompare(this, "ran", ["copy"])
+        }
+
         function test_other_menus_have_no_bar() {
             open([entry("Open")], { keyboard: true })
             keyClick(Qt.Key_Right)

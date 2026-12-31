@@ -12,7 +12,7 @@
 
 namespace dbusmenu {
 
-extern const QString interface;
+inline const QString interface = QStringLiteral("com.canonical.dbusmenu");
 
 // An icon by name, looked up first in the directory the app gives, if any, then
 // in the theme: a source for Image.
@@ -26,7 +26,8 @@ uint accessKey(const QString& label);
 
 // An entry and what is under it, (ia{sv}av): { id, label (plain), text (with
 // "&"), accessKey, enabled, separator, checkable, radio, checked, icon, shortcut, submenu,
-// children }. Empty for one that isn't visible.
+// children }. Empty for one that isn't visible, or isn't an entry. What an app
+// sends has limits: 4096 entries, 16 levels, and labels of 512 characters.
 QVariantMap parseEntry(const QDBusArgument& argument);
 
 } // namespace dbusmenu

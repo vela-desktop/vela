@@ -29,7 +29,6 @@ namespace {
 const QString watcherService = QStringLiteral("org.kde.StatusNotifierWatcher");
 const QString watcherPath = QStringLiteral("/StatusNotifierWatcher");
 const QString itemInterface = QStringLiteral("org.kde.StatusNotifierItem");
-const QString menuInterface = dbusmenu::interface;
 
 // IconPixmap and the like: a(iiay), ARGB32 in network order. The largest up to
 // 64 pixels is taken (the tray draws 16-24, even at scale 2).
@@ -451,11 +450,11 @@ void TrayModel::requestMenu(int row, int anchorX, bool always)
     }
     QDBusConnection bus = QDBusConnection::sessionBus();
     // Some apps fill the menu only when it's about to open.
-    QDBusMessage about = QDBusMessage::createMethodCall(item->service, item->menuPath, menuInterface,
-        QStringLiteral("AboutToShow"));
+    QDBusMessage about = QDBusMessage::createMethodCall(
+        item->service, item->menuPath, dbusmenu::interface, QStringLiteral("AboutToShow"));
     about << 0;
-    QDBusMessage layout = QDBusMessage::createMethodCall(item->service, item->menuPath, menuInterface,
-        QStringLiteral("GetLayout"));
+    QDBusMessage layout =
+        QDBusMessage::createMethodCall(item->service, item->menuPath, dbusmenu::interface, QStringLiteral("GetLayout"));
     layout << 0 << -1 << QStringList();
     const int id = item->id;
     const auto show = [this, id, req, anchorX, always](const QDBusPendingCall& call) {
@@ -484,8 +483,8 @@ void TrayModel::activateMenuEntry(int id, int entryId)
     if (!item || item->menuPath.isEmpty()) {
         return;
     }
-    QDBusMessage event = QDBusMessage::createMethodCall(item->service, item->menuPath, menuInterface,
-        QStringLiteral("Event"));
+    QDBusMessage event =
+        QDBusMessage::createMethodCall(item->service, item->menuPath, dbusmenu::interface, QStringLiteral("Event"));
     event << entryId << QStringLiteral("clicked") << QVariant::fromValue(QDBusVariant(QVariant(0)))
           << uint(QDateTime::currentSecsSinceEpoch());
     QDBusConnection::sessionBus().asyncCall(event);

@@ -716,6 +716,7 @@ static void run_command(struct vela_server *server, const char *line, const stru
             vela_app_menu_set_active(server, &command->data.app_menu_active);
         }
         break;
+    case VELA_CMD_APP_MENU_REGISTRAR: vela_app_menu_registrar(server); break;
     case VELA_CMD_APP_MENU_REGISTER:
         if (valid) {
             vela_app_menu_register(server, &command->data.app_menu_registration);

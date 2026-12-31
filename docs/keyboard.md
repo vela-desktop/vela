@@ -555,6 +555,12 @@ too, so Settings knows they are taken: Win+number (`keyboard.c`, for its
 releases) and Win+Space (XKB's `grp:win_space_toggle`). Print is Print
 alone now, as the other rows.
 
+**App menus last.** As of 0.3, Alt with the underlined letter of a menu
+in the focused window's title bar opens that menu
+([renderer §9.7](renderer.md#97-the-apps-menu-bar)). The compositor
+checks it after the table and the custom shortcuts, so either wins over
+an app's letter. Any other letter reaches the app.
+
 The test found one row that never ran: the nested Alt+Ctrl+F4 (close the
 desktop) is the fourth console's combination, matched first; the table
 leaves it out.

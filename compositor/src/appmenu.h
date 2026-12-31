@@ -35,6 +35,8 @@ struct vela_app_menu {
     char *path;
     struct vela_app_menu_item *items; // as the shell sent them
     int count;
+    bool more; // the app has more than VELA_APP_MENU_ITEMS
+    uint32_t serial; // of this association: the same address again is another one
     uint32_t revision; // of the items, unique among all windows'; 0: none
     int open; // the entry whose menu is open, or VELA_APP_MENU_NONE
 };
@@ -42,22 +44,28 @@ struct vela_app_menu {
 void vela_app_menus_init(struct vela_server *server);
 void vela_app_menus_finish(struct vela_server *server);
 
-// The window appears, disappears, is destroyed.
+// The window appears (or gets another parent), disappears, is out of the list of
+// windows, where it can come back, and is destroyed.
 void vela_app_menu_mapped(struct vela_view *view);
 void vela_app_menu_unmapped(struct vela_view *view);
+void vela_app_menu_withdrawn(struct vela_view *view);
 void vela_app_menu_forget(struct vela_view *view);
 
 // It got or lost the keyboard: the shell runs a chosen entry once the window has
 // it back, or Copy would find nothing focused.
 void vela_app_menu_activated(struct vela_view *view);
 
-// The "app-menus" topic: [{"window", "service", "path", "active"}...], mapped
-// windows only.
+// The "app-menus" topic: "registrar" and "registrations", for a shell that
+// restarts, and "menus", [{"window", "serial", "service", "path", "active"}...] of
+// the mapped windows. Registrations alone don't send it again.
 void vela_app_menus_json(struct vela_server *server, struct vela_buffer *json);
 
 // From the shell.
 void vela_app_menu_set(struct vela_server *server, const struct vela_app_menu_args *args);
 void vela_app_menu_set_active(struct vela_server *server, const struct vela_app_menu_active_args *args);
+// The shell has the registrar's name: from now on this session's apps may have no
+// menu bar of their own.
+void vela_app_menu_registrar(struct vela_server *server);
 void vela_app_menu_register(struct vela_server *server, const struct vela_app_menu_registration_args *args);
 void vela_app_menu_unregister(struct vela_server *server, const struct vela_app_menu_registration_args *args);
 

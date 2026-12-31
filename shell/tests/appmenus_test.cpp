@@ -20,6 +20,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
 struct MenuNode {
     int id = 0;
@@ -115,7 +116,8 @@ public:
                     child.children.clear();
                 }
             }
-            m_connection.send(message.createReply(QVariantList { 1u, QVariant::fromValue(node) }));
+            const QDBusMessage reply = message.createReply(QVariantList { 1u, QVariant::fromValue(node) });
+            QTimer::singleShot(delay, this, [this, reply] { m_connection.send(reply); });
         } else if (message.member() == QLatin1String("AboutToShow")) {
             events.append(QStringLiteral("show %1").arg(id));
             if (fill.contains(id)) {
@@ -154,6 +156,7 @@ public:
     QHash<int, QList<MenuNode>> fill; // what a menu has once it's about to show
     QStringList events;
     int layouts = 0;
+    int delay = 0; // of a layout, in ms
     bool mute = false;
 };
 
@@ -178,11 +181,25 @@ public:
         m_socket->write(line + '\n');
         m_socket->flush();
     }
-    void window(const FakeApp& app, bool active = true)
+    // The "app-menus" topic: `registrations` as the compositor writes them.
+    void topic(const QByteArray& menus, const QByteArray& registrations = {})
     {
-        send(QStringLiteral("[{\"window\":\"w1\",\"service\":\"%1\",\"path\":\"%2\",\"active\":%3}]")
-                .arg(app.unique(), menuPath, active ? QStringLiteral("true") : QStringLiteral("false"))
-                .toUtf8());
+        send("{\"registrar\":" + QByteArray(registrar ? "true" : "false") + ",\"registrations\":[" + registrations
+            + "],\"menus\":[" + menus + "]}");
+    }
+    void window(const FakeApp& app, bool active = true, int serial = 1)
+    {
+        topic(QStringLiteral("{\"window\":\"w1\",\"serial\":%4,\"service\":\"%1\",\"path\":\"%2\",\"active\":%3}")
+                  .arg(app.unique(), menuPath, active ? QStringLiteral("true") : QStringLiteral("false"))
+                  .arg(serial)
+                  .toUtf8());
+    }
+    static QByteArray registration(uint window, const QString& service)
+    {
+        return QStringLiteral("{\"window\":%1,\"pid\":42,\"service\":\"%2\",\"path\":\"%3\"}")
+            .arg(window)
+            .arg(service, menuPath)
+            .toUtf8();
     }
     void hangUp() { m_socket->disconnectFromServer(); }
     QByteArray last(const QByteArray& verb) const
@@ -195,6 +212,7 @@ public:
         return {};
     }
     QList<QByteArray> lines;
+    bool registrar = false;
 
 private:
     QLocalServer m_server;
@@ -218,7 +236,7 @@ QList<MenuNode> menuBar()
     };
 }
 
-const QByteArray opened = "w1 DP-1 %1 %2 100 132 1:50:40 2:90:40 4:130:50 0:180:26";
+const QByteArray opened = "w1 1 DP-1 %1 %2 100 132 1:50:40 2:90:40 4:130:50 0:180:26";
 
 QByteArray opening(int id, bool keyboard = false)
 {
@@ -250,10 +268,7 @@ class AppMenusTest : public QObject {
     std::unique_ptr<QSignalSpy> m_dismissed;
 
     QString socket() const { return m_directory.filePath(QStringLiteral("commands.sock")); }
-    static bool owned()
-    {
-        return QDBusConnection::sessionBus().interface()->isServiceRegistered(registrar).value();
-    }
+    static bool owned() { return QDBusConnection::sessionBus().interface()->isServiceRegistered(registrar).value(); }
     void openWindow()
     {
         QTRY_VERIFY(m_compositor->lines.contains("watch app-menus"));
@@ -285,9 +300,9 @@ private slots:
     {
         openWindow();
         // A leftover highlight goes first; hidden entries and separators don't.
-        QVERIFY(m_compositor->lines.contains("app-menu-active w1 none"));
+        QVERIFY(m_compositor->lines.contains("app-menu-active w1 1 none"));
         QCOMPARE(m_compositor->last("app-menu"),
-            QByteArray("app-menu w1 1:e:66:File 2:e:65:Edit 3:d:0:Off 4:e:0:Run%20100%25 6:e:68:Help"));
+            QByteArray("app-menu w1 1 1:e:66:File 2:e:65:Edit 3:d:0:Off 4:e:0:Run%20100%25 6:e:68:Help"));
 
         // It follows the app; an answer that says the same isn't sent again.
         const qsizetype lines = m_compositor->lines.size();
@@ -303,7 +318,7 @@ private slots:
             m_app->changed();
         }
         QTRY_COMPARE(m_compositor->last("app-menu"),
-            QByteArray("app-menu w1 1:e:66:File 2:e:65:Edit 3:d:0:Off 4:e:0:Run%20100%25"));
+            QByteArray("app-menu w1 1 1:e:66:File 2:e:65:Edit 3:d:0:Off 4:e:0:Run%20100%25"));
         QTest::qWait(150);
         QCOMPARE(m_app->layouts, before + 1);
     }
@@ -316,7 +331,7 @@ private slots:
         QTRY_COMPARE(m_app->layouts, 1);
         QVERIFY(m_compositor->last("app-menu").isEmpty());
         m_app->mute = false;
-        QTRY_VERIFY(m_compositor->last("app-menu").startsWith("app-menu w1 1:e:66:File"));
+        QTRY_VERIFY(m_compositor->last("app-menu").startsWith("app-menu w1 1 1:e:66:File"));
     }
 
     void aLongBarFitsTheLine()
@@ -328,7 +343,7 @@ private slots:
         openWindow();
         const QByteArray line = m_compositor->last("app-menu");
         QVERIFY2(line.size() < 4096, QByteArray::number(line.size()).constData());
-        QCOMPARE(line.count(' '), 33); // the verb's, and one per entry
+        QCOMPARE(line.count(' '), 35); // the verb's, the serial's, and one per entry: one more than fits, for the "…"
         QVERIFY(line.endsWith("…"));
     }
 
@@ -342,7 +357,7 @@ private slots:
         QTRY_COMPARE(m_ready->count(), 1);
         const QVariantMap menu = m_ready->at(0).at(0).toMap();
         const QVariantList entries = m_ready->at(0).at(1).toList();
-        QCOMPARE(m_compositor->last("app-menu-active"), QByteArray("app-menu-active w1 1"));
+        QCOMPARE(m_compositor->last("app-menu-active"), QByteArray("app-menu-active w1 1 1"));
         // What it has now, not before the app heard it was about to show.
         QCOMPARE(texts(entries), (QStringList { QStringLiteral("New"), QStringLiteral("Recent") }));
         QCOMPARE(m_app->events,
@@ -360,8 +375,8 @@ private slots:
         m_app->events.clear();
         m_menus->closed();
         m_menus->choose(menu, 14);
-        QCOMPARE(m_compositor->last("app-menu-active"), QByteArray("app-menu-active w1 1"));
-        QTRY_COMPARE(m_compositor->last("app-menu-active"), QByteArray("app-menu-active w1 none"));
+        QCOMPARE(m_compositor->last("app-menu-active"), QByteArray("app-menu-active w1 1 1"));
+        QTRY_COMPARE(m_compositor->last("app-menu-active"), QByteArray("app-menu-active w1 1 none"));
         QTest::qWait(100);
         QVERIFY(!m_app->events.contains(QStringLiteral("clicked 14")));
         m_compositor->window(*m_app, true);
@@ -433,7 +448,7 @@ private slots:
         QTRY_COMPARE(m_ready->count(), 2);
         QCOMPARE(texts(m_ready->at(1).at(1)), QStringList { QStringLiteral("About") });
         QCOMPARE(m_ready->at(1).at(0).toMap().value(QStringLiteral("x")).toInt(), 180);
-        QCOMPARE(m_compositor->last("app-menu-active"), QByteArray("app-menu-active w1 0"));
+        QCOMPARE(m_compositor->last("app-menu-active"), QByteArray("app-menu-active w1 1 0"));
     }
 
     void entriesWithoutAMenu()
@@ -443,11 +458,11 @@ private slots:
         m_menus->open(opening(4));
         QTRY_VERIFY(m_app->events.contains(QStringLiteral("clicked 4")));
         QVERIFY(!m_app->events.contains(QStringLiteral("clicked 3")));
-        m_menus->open("gone DP-1 1 0 0 32 1:0:40");
-        m_menus->open("w1 DP-1");
+        m_menus->open("gone 1 DP-1 1 0 0 32 1:0:40");
+        m_menus->open("w1 1 DP-1");
         QTest::qWait(100);
         QCOMPARE(m_ready->count(), 0);
-        QVERIFY(!m_compositor->lines.contains("app-menu-active w1 3"));
+        QVERIFY(!m_compositor->lines.contains("app-menu-active w1 1 3"));
     }
 
     void anEmptyMenuStillOpens()
@@ -464,7 +479,7 @@ private slots:
         openWindow();
         m_menus->open(opening(1));
         QTRY_COMPARE(m_ready->count(), 1);
-        m_compositor->send("[]");
+        m_compositor->topic({});
         QTRY_COMPARE(m_dismissed->count(), 1);
         m_menus->closed(); // late, from the popup
         QCOMPARE(m_dismissed->count(), 1);
@@ -473,10 +488,129 @@ private slots:
     void anAppThatDoesNotAnswerLeavesNothingOpen()
     {
         openWindow();
+        m_compositor->lines.clear();
         m_app->mute = true;
         m_menus->open(opening(1));
-        QTRY_COMPARE(m_compositor->last("app-menu-active"), QByteArray("app-menu-active w1 none"));
+        QTRY_VERIFY(m_compositor->lines.contains("app-menu-active w1 1 1"));
+        QTRY_COMPARE(m_compositor->last("app-menu-active"), QByteArray("app-menu-active w1 1 none"));
         QCOMPARE(m_ready->count(), 0);
+    }
+
+    // The same address again, all within one line of the topic: the compositor
+    // has a new, empty menu.
+    void aNewAssociationGetsItsEntriesAgain()
+    {
+        openWindow();
+        const QByteArray line = m_compositor->last("app-menu");
+        QVERIFY(line.startsWith("app-menu w1 1 "));
+        m_compositor->lines.clear();
+        m_compositor->window(*m_app, true, 2);
+        QTRY_COMPARE(m_compositor->last("app-menu"), QByteArray(line).replace("w1 1 ", "w1 2 "));
+        // Pressed on the menu the window had before: that entry was another.
+        m_menus->open(opening(4));
+        QTest::qWait(100);
+        QVERIFY(!m_app->events.contains(QStringLiteral("clicked 4")));
+        m_menus->open(opening(4).replace("w1 1 ", "w1 2 "));
+        QTRY_VERIFY(m_app->events.contains(QStringLiteral("clicked 4")));
+    }
+
+    void anAppSlowerThanItsChanges()
+    {
+        m_app->delay = 120;
+        QTimer changes;
+        connect(&changes, &QTimer::timeout, this, [this] { m_app->changed(); });
+        changes.start(20);
+        openWindow();
+        m_app->root.children.removeLast();
+        QTRY_VERIFY(!m_compositor->last("app-menu").contains("Help"));
+    }
+
+    void repeatedNumbers()
+    {
+        // The second File would be a command: hovering the first must not run it.
+        m_app->root.children.append(item(1, QStringLiteral("Delete everything")));
+        openWindow();
+        QVERIFY(!m_compositor->last("app-menu").contains("Delete"));
+        m_menus->open(opening(2));
+        QTRY_COMPARE(m_ready->count(), 1);
+        m_menus->select(1);
+        QTRY_COMPARE(m_ready->count(), 2);
+        QVERIFY(!m_app->events.contains(QStringLiteral("clicked 1")));
+    }
+
+    // The arrows went on to Edit, which hasn't come: Return is not for File's
+    // entry, still on screen.
+    void nothingRunsFromTheMenuBeingReplaced()
+    {
+        openWindow();
+        m_menus->open(opening(1));
+        QTRY_COMPARE(m_ready->count(), 1);
+        m_app->delay = 200;
+        m_menus->step(1);
+        m_menus->closed();
+        m_menus->choose(m_ready->at(0).at(0).toMap(), 11);
+        QTest::qWait(400);
+        QVERIFY(!m_app->events.contains(QStringLiteral("clicked 11")));
+        QCOMPARE(m_ready->count(), 1);
+    }
+
+    void aMenuThatComesTooLate()
+    {
+        openWindow();
+        m_app->delay = 200;
+        m_menus->open(opening(1));
+        QTRY_COMPARE(m_compositor->last("app-menu-active"), QByteArray("app-menu-active w1 1 1"));
+        m_compositor->window(*m_app, false); // the user went elsewhere
+        QTRY_COMPARE(m_compositor->last("app-menu-active"), QByteArray("app-menu-active w1 1 none"));
+        m_compositor->window(*m_app, true);
+        m_menus->open(opening(1));
+        m_menus->cancel(); // the screen locked
+        QTest::qWait(400);
+        QCOMPARE(m_ready->count(), 0);
+    }
+
+    void aClickWhoseWindowClosed()
+    {
+        openWindow();
+        m_menus->open(opening(2));
+        QTRY_COMPARE(m_ready->count(), 1);
+        m_compositor->window(*m_app, false);
+        QTest::qWait(50);
+        m_menus->closed();
+        m_menus->choose(m_ready->at(0).at(0).toMap(), 21);
+        m_compositor->topic({});
+        QTest::qWait(1200);
+        QVERIFY(!m_app->events.contains(QStringLiteral("clicked 21")));
+    }
+
+    void anEndlessMenu()
+    {
+        MenuNode deep = item(5000, QStringLiteral("bottom"));
+        for (int i = 0; i < 17; ++i) { // Qt takes twice as long to send each more
+            deep = item(4000 + i, QStringLiteral("level"), { deep });
+        }
+        QList<MenuNode> many { deep };
+        for (int i = 0; i < 5000; ++i) {
+            many.append(item(10000 + i, QStringLiteral("x")));
+        }
+        m_app->root.children[0].children = many;
+        openWindow();
+        m_menus->open(opening(1));
+        QTRY_COMPARE_WITH_TIMEOUT(m_ready->count(), 1, 5000);
+        const QVariantList entries = m_ready->at(0).at(1).toList();
+        QVERIFY(entries.size() < 4096);
+        int levels = 0;
+        for (QVariantList at = entries; !at.isEmpty(); ++levels) {
+            at = at.first().toMap().value(QStringLiteral("children")).toList();
+        }
+        QCOMPARE(levels, 16);
+        // The last one has entries that aren't here: nothing to choose.
+        QVariantMap last;
+        for (QVariantList at = entries; !at.isEmpty(); at = last.value(QStringLiteral("children")).toList()) {
+            last = at.first().toMap();
+        }
+        QVERIFY(last.value(QStringLiteral("submenu")).toBool());
+        QVERIFY(!last.value(QStringLiteral("enabled")).toBool());
     }
 
     void registering()
@@ -487,9 +621,10 @@ private slots:
         m_menus->setEnabled(true);
         QVERIFY(owned());
         QTRY_VERIFY(m_compositor->lines.contains("watch app-menus"));
-        QVERIFY(m_app->registrarCall(
-                    QStringLiteral("RegisterWindow"), { 7u, QVariant::fromValue(QDBusObjectPath(menuPath)) })
-                .type()
+        QVERIFY(m_app
+                    ->registrarCall(
+                        QStringLiteral("RegisterWindow"), { 7u, QVariant::fromValue(QDBusObjectPath(menuPath)) })
+                    .type()
             == QDBusMessage::ReplyMessage);
         const QByteArray line = "app-menu-register 7 " + QByteArray::number(QCoreApplication::applicationPid()) + ' '
             + m_app->unique().toLatin1() + " /MenuBar/1";
@@ -503,11 +638,24 @@ private slots:
         m_menus->setEnabled(false);
         QVERIFY(owned());
 
-        // The compositor restarts, the apps don't.
+        // The compositor restarts, the apps don't: it gets what it misses, and
+        // loses what the registrar no longer has.
+        m_compositor->registrar = true;
+        m_compositor->topic({}, FakeCompositor::registration(7, m_app->unique()));
+        QTest::qWait(50);
         m_compositor->lines.clear();
         m_compositor->hangUp();
         QTRY_VERIFY_WITH_TIMEOUT(m_compositor->lines.contains("watch app-menus"), 5000);
-        QCOMPARE(m_compositor->last("app-menu-register"), line);
+        QVERIFY(m_compositor->lines.contains("app-menu-registrar"));
+        m_compositor->topic({}, FakeCompositor::registration(9, m_app->unique()));
+        QTRY_COMPARE(m_compositor->last("app-menu-register"), line);
+        QTRY_COMPARE(m_compositor->last("app-menu-unregister"), "app-menu-unregister 9 " + m_app->unique().toLatin1());
+        m_compositor->lines.clear();
+
+        // What the compositor could not take is refused here.
+        const QDBusObjectPath tooLong(u'/' + QString(200, u'a'));
+        QCOMPARE(m_app->registrarCall(QStringLiteral("RegisterWindow"), { 8u, QVariant::fromValue(tooLong) }).type(),
+            QDBusMessage::ErrorMessage);
 
         // One app can't take another's away; its own go with it.
         {
@@ -526,8 +674,99 @@ private slots:
     void aRunningSessionKeepsItsRegistrar()
     {
         m_menus->setEnabled(false);
+        QTRY_VERIFY(m_compositor->lines.contains("watch app-menus"));
+        m_compositor->registrar = true;
+        m_compositor->topic({});
+        QTRY_VERIFY(owned());
+    }
+
+    // A session that began with it off, and an app that exports its menu anyway.
+    void anAppCannotTurnItOn()
+    {
+        m_menus->setEnabled(false);
         openWindow();
-        QVERIFY(owned());
+        QTest::qWait(100);
+        QVERIFY(!owned());
+    }
+
+    void aNewShellTakesOverTheRegistrations()
+    {
+        m_menus->setEnabled(true);
+        QTRY_VERIFY(m_compositor->lines.contains("watch app-menus"));
+        FakeApp other(QStringLiteral("other"), {});
+        m_compositor->registrar = true;
+        m_compositor->topic({},
+            FakeCompositor::registration(7, m_app->unique()) + ',' + FakeCompositor::registration(8, other.unique())
+                + ',' + FakeCompositor::registration(9, QStringLiteral(":1.9999")));
+        // One left while there was no shell; one unregisters; one leaves now.
+        QTRY_VERIFY(m_compositor->lines.contains("app-menu-unregister 9 :1.9999"));
+        QVERIFY(m_compositor->last("app-menu-register").isEmpty());
+        other.registrarCall(QStringLiteral("UnregisterWindow"), { 8u });
+        QTRY_VERIFY(m_compositor->lines.contains("app-menu-unregister 8 " + other.unique().toLatin1()));
+        const QByteArray gone = "app-menu-unregister 7 " + m_app->unique().toLatin1();
+        QVERIFY(!m_compositor->lines.contains(gone));
+        m_app.reset();
+        QTRY_VERIFY(m_compositor->lines.contains(gone));
+    }
+
+    // It unregisters before the new shell has heard what the last one took.
+    void aMenuUnregisteredBeforeTheFirstLine()
+    {
+        m_menus->setEnabled(true);
+        QTRY_VERIFY(m_compositor->lines.contains("watch app-menus"));
+        m_app->registrarCall(QStringLiteral("UnregisterWindow"), { 7u });
+        m_compositor->registrar = true;
+        m_compositor->topic({}, FakeCompositor::registration(7, m_app->unique()));
+        QTRY_VERIFY(m_compositor->lines.contains("app-menu-unregister 7 " + m_app->unique().toLatin1()));
+        QCOMPARE(m_app->registrarCall(QStringLiteral("GetMenuForWindow"), { 7u }).arguments().value(0).toString(),
+            QString());
+    }
+
+    // The compositor has it without a process, as when the connection fell before
+    // the bus had said which.
+    void aProcessThatDidNotArrive()
+    {
+        m_menus->setEnabled(true);
+        QTRY_VERIFY(m_compositor->lines.contains("watch app-menus"));
+        m_app->registrarCall(QStringLiteral("RegisterWindow"), { 7u, QVariant::fromValue(QDBusObjectPath(menuPath)) });
+        QTRY_VERIFY(!m_compositor->last("app-menu-register").isEmpty());
+        const QByteArray line = m_compositor->last("app-menu-register");
+        m_compositor->lines.clear();
+        m_compositor->topic({}, FakeCompositor::registration(7, m_app->unique()).replace(":42,", ":0,"));
+        QTRY_COMPARE(m_compositor->last("app-menu-register"), line);
+    }
+
+    // The previous shell went before the bus had told it the process.
+    void aProcessThePreviousShellNeverKnew()
+    {
+        m_menus->setEnabled(true);
+        QTRY_VERIFY(m_compositor->lines.contains("watch app-menus"));
+        m_compositor->registrar = true;
+        m_compositor->topic({}, FakeCompositor::registration(7, m_app->unique()).replace(":42,", ":0,"));
+        QTRY_COMPARE(m_compositor->last("app-menu-register"),
+            "app-menu-register 7 " + QByteArray::number(QCoreApplication::applicationPid()) + ' '
+                + m_app->unique().toLatin1() + " /MenuBar/1");
+    }
+
+    // Another program's registrar goes after the first line: what the previous
+    // shell took is asked for again.
+    void theRegistrarComesLate()
+    {
+        QDBusConnection other = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("desktop"));
+        QVERIFY(other.registerService(registrar));
+        m_menus->setEnabled(true);
+        QTRY_VERIFY(m_compositor->lines.contains("watch app-menus"));
+        m_compositor->registrar = true;
+        const QByteArray left = FakeCompositor::registration(9, QStringLiteral(":1.9999"));
+        m_compositor->topic({}, left);
+        QTest::qWait(50);
+        m_compositor->lines.clear();
+        QVERIFY(other.unregisterService(registrar));
+        QTRY_VERIFY(m_compositor->lines.contains("watch app-menus"));
+        m_compositor->topic({}, left);
+        QTRY_VERIFY(m_compositor->lines.contains("app-menu-unregister 9 :1.9999"));
+        other = QDBusConnection(QString());
+        QDBusConnection::disconnectFromBus(QStringLiteral("desktop"));
     }
 
     void anotherRegistrar()

@@ -643,8 +643,8 @@ static struct wlr_fbox reachable_frame(struct vela_view *view, struct wlr_fbox f
         double title_start = VELA_DECORATION_ICON_X + VELA_DECORATION_ICON_SIZE + 6;
         double title_end = frame.width - 3 * VELA_DECORATION_BUTTON_WIDTH;
         // In a frame narrower than the one drawn, the menu gives up entries.
-        title_start = fmax(title_start,
-            fmin(vela_decoration_menu_end(view->decoration), title_end - VELA_DECORATION_HEIGHT));
+        title_start =
+            fmax(title_start, fmin(vela_decoration_menu_end(view->decoration), title_end - VELA_DECORATION_HEIGHT));
         if (title_end > title_start) {
             left = title_start;
             right = title_end;
@@ -1196,6 +1196,9 @@ void vela_views_raise_transients(struct vela_view *view)
 void vela_view_parent_changed(struct vela_view *view)
 {
     update_handle_parent(view);
+    if (view->mapped) {
+        vela_app_menu_mapped(view); // a dialog has no menu bar to be matched to
+    }
     // Descendants of this view can also need to leave/enter fullscreen layer.
     vela_views_sync_transient_layers(view->server);
 }
@@ -2020,6 +2023,7 @@ void vela_view_unmapped(struct vela_view *view)
         }
     }
     forget(view);
+    vela_app_menu_withdrawn(view);
     vela_views_sync_transient_layers(view->server);
     vela_workspaces_announce(view->server);
     vela_capture_watch_refresh(view->server->capture_watch); // its client loses the name it gave
@@ -2044,7 +2048,6 @@ void vela_view_destroy(struct vela_view *view)
     vela_decoration_destroy(view->decoration);
     view->decoration = NULL;
     destroy_handles(view);
-    vela_app_menu_forget(view);
     vela_window_capture_destroy(view->capture);
     view->capture = NULL;
     view->mapped = false;
@@ -2059,6 +2062,7 @@ void vela_view_destroy(struct vela_view *view)
         }
     }
     forget(view);
+    vela_app_menu_forget(view);
     vela_views_sync_transient_layers(view->server);
     struct wl_listener *all[VIEW_LISTENERS];
     listeners(view, all);
