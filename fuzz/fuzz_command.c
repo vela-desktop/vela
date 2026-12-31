@@ -78,6 +78,20 @@ static void check_line(const char *line)
             __builtin_trap();
         }
         break;
+    case VELA_CMD_APP_MENU: {
+        // A valid line is items to its end, with labels that fit.
+        const char *items = parsed.data.app_menu.items;
+        struct vela_app_menu_item item;
+        while (vela_command_next_app_menu_item(&items, &item)) {
+            if (item.id <= 0 || strnlen(item.label, sizeof(item.label)) > VELA_APP_MENU_LABEL) {
+                __builtin_trap();
+            }
+        }
+        if (*items) {
+            __builtin_trap();
+        }
+        break;
+    }
     case VELA_CMD_WINDOW: {
         const struct vela_window_args *w = &parsed.data.window;
         if (w->id < line || w->id + w->id_length > line + len || w->action < line || w->action > line + len) {

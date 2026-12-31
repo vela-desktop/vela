@@ -356,6 +356,9 @@ static void match_process(struct vela_app_menus *menus, pid_t pid)
                     first = registration;
                 }
             }
+            if (!first) {
+                break;
+            }
             first->view = in_order(menus, first, true);
         }
         windows_left = in_time ? 0 : windows_left;
@@ -401,13 +404,19 @@ static void match_processes(struct vela_app_menus *menus)
     }
 }
 
-static void registration_free(struct vela_app_menus *menus, struct registration *registration)
+static void registration_remove(struct vela_app_menus *menus, struct registration *registration)
 {
     wl_list_remove(&registration->link);
     --menus->registration_count;
-    free(registration->service);
-    free(registration->path);
-    free(registration);
+}
+
+static void registration_free(struct registration *registration)
+{
+    if (registration) {
+        free(registration->service);
+        free(registration->path);
+        free(registration);
+    }
 }
 
 // An X11 window's: the newest with its number, which can be used again.
@@ -544,7 +553,9 @@ void vela_app_menu_forget(struct vela_view *view)
     {
 #if WLR_HAS_XWAYLAND
         if (view->x11 && registration->window == view->x11->window_id) {
-            registration_free(menus, registration); // X11 can give the number to another window
+            // X11 can give the number to another window.
+            registration_remove(menus, registration);
+            registration_free(registration);
             continue;
         }
 #endif
@@ -768,7 +779,8 @@ void vela_app_menu_register(struct vela_server *server, const struct vela_app_me
                     break;
                 }
             }
-            registration_free(menus, oldest);
+            registration_remove(menus, oldest);
+            registration_free(oldest);
         }
         registration = VELA_NEW(struct registration);
         registration->window = args->window;
@@ -791,8 +803,9 @@ void vela_app_menu_unregister(struct vela_server *server, const struct vela_app_
     struct vela_app_menus *menus = server->app_menus;
     struct registration *registration = find_registration(menus, args->window, args->service);
     if (registration) {
-        registration_free(menus, registration);
+        registration_remove(menus, registration);
         update_all(server);
+        registration_free(registration);
     }
 }
 
@@ -965,7 +978,8 @@ void vela_app_menus_finish(struct vela_server *server)
     struct registration *next;
     wl_list_for_each_safe(registration, next, &menus->registrations, link)
     {
-        registration_free(menus, registration);
+        registration_remove(menus, registration);
+        registration_free(registration);
     }
     vela_unlisten(&menus->new_surface);
     wl_global_destroy(menus->global);

@@ -5,6 +5,9 @@ import QtQuick
 import Vela.Controls
 
 Page {
+    id: page
+    readonly property var prefs: Prefs
+
     CardGroup {
         LinkCard {
             icon: "view-list-details"
@@ -24,12 +27,12 @@ Page {
         Card {
             icon: "application-menu"
             title: qsTr("App menus in the title bar")
-            description: Prefs.titleBarMenus
+            description: page.prefs.titleBarMenus
                 ? qsTr("File, Edit and the other menus sit beside the window's title, in apps that allow it. Apps already open need to be reopened.")
                 : qsTr("Apps keep their menus in the window from your next sign-in")
             trailing: Switch {
-                checked: Prefs.titleBarMenus
-                onToggled: Prefs.titleBarMenus = checked
+                checked: page.prefs.titleBarMenus
+                onToggled: page.prefs.titleBarMenus = checked
             }
         }
     }

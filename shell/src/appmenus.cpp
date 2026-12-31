@@ -23,8 +23,8 @@
 
 namespace {
 
-const QString registrarService = QStringLiteral("com.canonical.AppMenu.Registrar");
-const QString registrarPath = QStringLiteral("/com/canonical/AppMenu/Registrar");
+constexpr QLatin1StringView registrarService("com.canonical.AppMenu.Registrar");
+constexpr QLatin1StringView registrarPath("/com/canonical/AppMenu/Registrar");
 
 // Any app can register, as many times as it likes. What fits is also what the
 // compositor takes, and all of it in the connection's queue.
@@ -549,7 +549,8 @@ void AppMenus::publish(const QString& id, Window& window)
     // A long line would end the connection: shorter labels then.
     for (const qsizetype length : { 60, 20, 8 }) {
         line = "app-menu " + id.toLatin1() + ' ' + QByteArray::number(window.serial);
-        for (const QVariant& value : std::as_const(window.entries).first(qMin(window.entries.size(), maxEntries))) {
+        const QVariantList entries = window.entries.first(qMin(window.entries.size(), maxEntries));
+        for (const QVariant& value : entries) {
             const QVariantMap entry = value.toMap();
             line += ' ' + QByteArray::number(entry.value(QStringLiteral("id")).toInt())
                 + (entry.value(QStringLiteral("enabled")).toBool() ? ":e:" : ":d:")
@@ -589,7 +590,8 @@ void AppMenus::open(const QByteArray& arguments)
     m_popup->screen = QString::fromUtf8(parts.at(2));
     m_popup->top = parts.at(5).toInt();
     m_popup->bottom = parts.at(6).toInt();
-    for (const QByteArray& part : parts.sliced(7)) {
+    const QList<QByteArray> bar = parts.sliced(7);
+    for (const QByteArray& part : bar) {
         const QList<QByteArray> entry = part.split(':');
         if (entry.size() == 3) {
             m_popup->bar.append(QVariantMap { { QStringLiteral("id"), entry.at(0).toInt() },

@@ -48,9 +48,9 @@ const QDBusArgument& operator>>(const QDBusArgument& argument, MenuNode&)
 
 namespace {
 
-const QString registrar = QStringLiteral("com.canonical.AppMenu.Registrar");
-const QString registrarPath = QStringLiteral("/com/canonical/AppMenu/Registrar");
-const QString menuPath = QStringLiteral("/MenuBar/1");
+constexpr QLatin1StringView registrar("com.canonical.AppMenu.Registrar");
+constexpr QLatin1StringView registrarPath("/com/canonical/AppMenu/Registrar");
+constexpr QLatin1StringView menuPath("/MenuBar/1");
 
 MenuNode item(int id, const QString& label, const QList<MenuNode>& children = {}, const QVariantMap& more = {})
 {
@@ -236,7 +236,7 @@ QList<MenuNode> menuBar()
     };
 }
 
-const QByteArray opened = "w1 1 DP-1 %1 %2 100 132 1:50:40 2:90:40 4:130:50 0:180:26";
+constexpr char opened[] = "w1 1 DP-1 %1 %2 100 132 1:50:40 2:90:40 4:130:50 0:180:26";
 
 QByteArray opening(int id, bool keyboard = false)
 {

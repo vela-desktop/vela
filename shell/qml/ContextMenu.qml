@@ -11,12 +11,18 @@ Window {
     id: root
     visible: false
     color: "transparent"
+    readonly property var appMenus: AppMenus
+    readonly property var shell: Shell
+
+    function screenNamed(name) {
+        return Qt.application.screens.find(s => s.name === name)
+    }
 
     Connections {
         target: Menus
         function onOpenRequested(entries, x, y, options) {
             if (!options || !options.bar) {
-                AppMenus.closed() // this one takes the place of an app's menu
+                root.appMenus.closed() // this one takes the place of an app's menu
             }
             stack.open(entries, x, y, options)
         }
@@ -28,9 +34,9 @@ Window {
     // The window menu asked for by the compositor: right click on the title
     // bar, Alt+Space, apps that ask for it (show_window_menu).
     Connections {
-        target: Shell
+        target: root.shell
         function onWindowMenuRequested(window, output, x, y, maximized, resizable, keyboard) {
-            Menus.open(Menus.windowEntries(maximized, false, resizable, action => Shell.windowAction(window, action), window),
+            Menus.open(Menus.windowEntries(maximized, false, resizable, action => root.shell.windowAction(window, action), window),
                 x, y, { screen: output, keyboard: keyboard })
         }
     }
@@ -38,10 +44,10 @@ Window {
     // A menu of the app's menu bar, in the title bar (docs/renderer.md §9.7):
     // under its entry, or over the bar without room below.
     Connections {
-        target: AppMenus
+        target: root.appMenus
         function onMenuReady(menu, entries) {
-            if (!Qt.application.screens.some(s => s.name === menu.screen)) {
-                AppMenus.closed() // unplugged while the app was answering
+            if (!root.screenNamed(menu.screen)) {
+                root.appMenus.closed() // unplugged while the app was answering
                 return
             }
             const convert = list => list.map(e => e.separator ? { separator: true } : {
@@ -52,14 +58,14 @@ Window {
                 checked: e.checkable ? e.checked : undefined,
                 radio: e.radio,
                 children: e.submenu ? convert(e.children) : undefined,
-                action: () => AppMenus.choose(menu, e.id)
+                action: () => root.appMenus.choose(menu, e.id)
             })
             // An empty one opens all the same, to go on along the bar from it.
             const list = entries.length > 0 ? convert(entries) : [{ text: qsTr("Empty"), enabled: false }]
             Menus.open(list, menu.x, menu.bottom, {
                 screen: menu.screen, keyboard: menu.keyboard, flipY: menu.top,
                 bar: { id: menu.id, y: menu.top, height: menu.bottom - menu.top, entries: menu.bar },
-                onClosed: () => AppMenus.closed()
+                onClosed: () => root.appMenus.closed()
             })
         }
         function onDismissed() {
@@ -73,18 +79,17 @@ Window {
         onOpening: options => {
             // The requested output, or the main one (the output stays the last
             // one until changed).
-            const name = options.screen || Shell.primaryScreen
-            const screen = Qt.application.screens.find(s => s.name === name)
+            const screen = root.screenNamed(options.screen || root.shell.primaryScreen)
             // By name: every look at the list gives other objects.
             if (screen && (!root.screen || screen.name !== root.screen.name)) {
                 root.visible = false // on another output: a new surface
-                Shell.placeOnScreen(root, screen.name)
+                root.shell.placeOnScreen(root, screen.name)
             }
             Menus.isOpen = true
             root.visible = true
         }
-        onBarEntryRequested: id => AppMenus.select(id)
-        onBarStepRequested: direction => AppMenus.step(direction)
+        onBarEntryRequested: id => root.appMenus.select(id)
+        onBarStepRequested: direction => root.appMenus.step(direction)
         onClosed: {
             root.visible = false
             Menus.isOpen = false
