@@ -14,7 +14,10 @@ vela_client_sources(CAPTURE_GENERATED_FILES ${CAPTURE_WAYLAND_SCANNER} ${CAPTURE
     ${CAPTURE_PROTOCOLS_DIR}/staging/ext-image-capture-source/ext-image-capture-source-v1.xml
     ${CAPTURE_PROTOCOLS_DIR}/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml)
 
+# Qt analysis needs the client headers without building or linking the library.
+add_custom_target(vela-capture-protocols DEPENDS ${CAPTURE_GENERATED_FILES})
 add_library(vela-capture STATIC src/capture.c ${CAPTURE_GENERATED_FILES})
+add_dependencies(vela-capture vela-capture-protocols)
 target_include_directories(vela-capture PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CAPTURE_GENERATED_DIR}")

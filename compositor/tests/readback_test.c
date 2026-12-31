@@ -627,9 +627,11 @@ static void packed_pixels(uint32_t source, uint32_t destination, uint32_t expect
     const struct vela_pixel_format *src = vela_pixel_format_from_drm(source);
     const struct vela_pixel_format *dst = vela_pixel_format_from_drm(destination);
     const uint32_t colors[] = { 0x12345678, 0x3fffffff, 0x80c1d2e3 };
+    uint8_t raw[sizeof(colors)];
+    memcpy(raw, colors, sizeof(raw));
     uint8_t pixels[sizeof(colors) + 3];
     memset(pixels, 0x5a, sizeof(pixels));
-    copy_row(pixels + 1, (const uint8_t *)colors, sizeof(colors), opaque_alpha_for(src, dst));
+    copy_row(pixels + 1, raw, sizeof(raw), opaque_alpha_for(src, dst));
     assert(pixels[0] == 0x5a && pixels[sizeof(pixels) - 2] == 0x5a && pixels[sizeof(pixels) - 1] == 0x5a);
     for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); ++i) {
         uint32_t pixel;

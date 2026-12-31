@@ -3,6 +3,7 @@
 
 #include "powercontroller.h"
 
+#include "../../common/dbuscall.h"
 #include "compositorsocket.h"
 #include "sleepguard.h"
 #include "upowerbatteries.h"
@@ -13,8 +14,6 @@ extern "C" {
 
 #include <QDBusArgument>
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QDir>
 #include <QFileInfo>
@@ -299,22 +298,17 @@ void PowerController::check()
 {
     m_retry.stop();
     const auto query = ++m_query;
-    auto* w = new QDBusPendingCallWatcher(m_bus.asyncCall(request(QStringLiteral("ListInhibitors")), 2000), this);
-    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w, query] {
-        w->deleteLater();
+    const auto listed = [this, query](const QDBusPendingCall& call) {
         if (query != m_query) return;
-        const auto reply = w->reply();
+        const auto reply = call.reply();
         if (reply.type() != QDBusMessage::ReplyMessage || reply.signature() != QLatin1String("a(ssssuu)")) {
             checkFailed();
             return;
         }
         const auto list = reply.arguments().constFirst().value<QDBusArgument>();
         const bool blocked = systemBlocked(list);
-        auto* can = new QDBusPendingCallWatcher(m_bus.asyncCall(request(QStringLiteral("CanSuspend")), 2000), this);
-        connect(can, &QDBusPendingCallWatcher::finished, this, [this, can, query, blocked] {
-            can->deleteLater();
+        const auto answered = [this, query, blocked](const QDBusPendingReply<QString>& reply) {
             if (query != m_query) return;
-            QDBusPendingReply<QString> reply = *can;
             if (reply.isError()) {
                 checkFailed();
                 return;
@@ -324,8 +318,10 @@ void PowerController::check()
             m_attempt = 0;
             sync();
             authorize();
-        });
-    });
+        };
+        vela::dbus::call(m_bus, request(QStringLiteral("CanSuspend")), this, answered, 2000);
+    };
+    vela::dbus::call(m_bus, request(QStringLiteral("ListInhibitors")), this, listed, 2000);
 }
 
 void PowerController::authorize()
@@ -402,3 +398,5 @@ void PowerController::publish()
         if (socket->bytesToWrite() > 32768 || socket->write(line) != line.size()) socket->abort();
     }
 }
+
+#include "moc_powercontroller.cpp"

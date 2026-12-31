@@ -110,14 +110,25 @@ if name == "pacman":
         sys.exit(1)
     print("vela-git 0.1.0.r1.g" + os.environ["TEST_INSTALLED"] + "-1")
 elif name == "rpm":
-    if args == ["-q", "vela"]:
-        sys.exit(0 if os.environ.get("TEST_BETA_INSTALLED") == "1" else 1)
-    if args[:2] == ["--eval", "%{?fedora}"]:
-        print(os.environ.get("TEST_FEDORA_RELEASE", "44"))
+    release = os.environ.get("TEST_FEDORA_RELEASE", "44")
+    dist = os.environ.get("TEST_RPM_DIST", ".fc" + release)
+    if args == ["--eval", "%{?fedora}"]:
+        print(release)
+        sys.exit(int(os.environ.get("TEST_RPM_EVAL_STATUS", "0")))
+    if args == ["--eval", "%{?dist}"]:
+        print(dist)
         sys.exit(0)
-    if not os.environ.get("TEST_INSTALLED"):
-        sys.exit(1)
-    print("0.1.0-1.1.g" + os.environ["TEST_INSTALLED"] + ".fc" + os.environ.get("TEST_INSTALLED_FEDORA_RELEASE", os.environ.get("TEST_FEDORA_RELEASE", "44")))
+    if "TEST_INSTALLED_FEDORA_RELEASE" in os.environ:
+        dist = ".fc" + os.environ["TEST_INSTALLED_FEDORA_RELEASE"]
+    if args[:3] == ["-q", "--qf", "%{NAME}\\t%{VERSION}-%{RELEASE}\\n"]:
+        if args[3] == "vela" and os.environ.get("TEST_BETA_INSTALLED") == "1":
+            print("vela\t0.1.0-1" + dist)
+        elif args[3] == "vela-git" and os.environ.get("TEST_INSTALLED"):
+            print("vela-git\t0.1.0-1.1.g" + os.environ["TEST_INSTALLED"] + dist)
+        else:
+            sys.exit(1)
+        sys.exit(0)
+    sys.exit("Unexpected RPM query: " + repr(args))
 elif name == "rpmbuild":
     values = {}
     for idx, value in enumerate(args[:-1]):
@@ -135,10 +146,11 @@ elif name == "rpmbuild":
         sys.exit(1)
     rpm_dir = topdir / "RPMS/x86_64"
     rpm_dir.mkdir(parents=True, exist_ok=True)
-    (rpm_dir / ("vela-git-" + version + "-1.1.g" + sha[:7] + ".fc" + os.environ.get("TEST_FEDORA_RELEASE", "44") + ".x86_64.rpm")).touch()
+    dist = os.environ.get("TEST_RPM_DIST", ".fc" + os.environ.get("TEST_FEDORA_RELEASE", "44"))
+    short = os.environ.get("TEST_RPM_BUILD_SHA", values["vela_short"])
     # Fedora also emits these debug subpackages by default: ignore both.
-    for suffix in ("-debuginfo", "-debugsource"):
-        (rpm_dir / ("vela-git" + suffix + "-" + version + "-1.1.g" + sha[:7] + ".fc" + os.environ.get("TEST_FEDORA_RELEASE", "44") + ".x86_64.rpm")).touch()
+    for suffix in ("", "-debuginfo", "-debugsource"):
+        (rpm_dir / f"vela-git{suffix}-{version}-1.1.g{short}{dist}.x86_64.rpm").touch()
 elif name == "makepkg":
     if os.environ.get("TEST_REQUIRE_TTY"):
         # sudo authenticates through /dev/tty, not necessarily stdin.
@@ -383,6 +395,11 @@ class UpdateFixture(unittest.TestCase):
             stub = bin_dir / name
             stub.write_text(GIT_STUB if name == "git" else MV_STUB if name == "mv" else STUB)
             stub.chmod(0o755)
+        # Never query the host package databases in a multi-manager test.
+        for name in ("rpm", "dpkg-query"):
+            stub = bin_dir / name
+            stub.write_text("#!/bin/sh\nexit 1\n")
+            stub.chmod(0o755)
         # The automatic job count reads only these two inputs.
         nproc = bin_dir / "nproc"
         # Like coreutils, honor OMP_NUM_THREADS: the updater must unset it.
@@ -399,6 +416,7 @@ class UpdateFixture(unittest.TestCase):
         # Use a disposable fixture identity, never a production override of
         # /etc/os-release. This also lets Arch tests run on Ubuntu CI hosts.
         self.os_release = self.directory / "os-release"
+        self.ostree = self.directory / "ostree-booted"
         self.os_release.write_text("ID=arch\n")
         script = self.update_script.read_text()
         self.assertEqual(script.count("/etc/os-release"), 2)
@@ -413,6 +431,7 @@ class UpdateFixture(unittest.TestCase):
             self.assertEqual(script.count(path), 1, path)
         self.update_script.write_text(
             script.replace("/etc/os-release", str(self.os_release))
+            .replace("/run/ostree-booted", str(self.ostree))
             .replace("/proc/meminfo", str(self.meminfo))
             .replace("/proc/self/cgroup", str(self.proc_cgroup))
             .replace("build_root=/sys/fs/cgroup", f"build_root={self.cgroup_root}"))
@@ -420,6 +439,7 @@ class UpdateFixture(unittest.TestCase):
         self.cpuinfo = install_test_cpu_check(self.directory)
         self.awake = install_test_inhibitor(bin_dir)
         shutil.copyfile(ROOT / "packaging/vela-update-state", bin_dir / "vela-update-state")
+        shutil.copyfile(ROOT / "packaging/vela-update-packages", bin_dir / "vela-update-packages")
         self.state = self.directory / "home/.local/state/vela-update"
         self.calls_file = self.directory / "calls.jsonl"
         # Ignore the developer's Git rewrites, SSH keys, credentials and test
@@ -453,6 +473,7 @@ class UpdateFixture(unittest.TestCase):
         shutil.copyfile(self.update_script, self.source / "packaging/vela-update")
         shutil.copyfile(bin_dir / "verify-attestation.py", self.source / "packaging/verify-attestation.py")
         shutil.copyfile(ROOT / "packaging/vela-update-state", self.source / "packaging/vela-update-state")
+        shutil.copyfile(ROOT / "packaging/vela-update-packages", self.source / "packaging/vela-update-packages")
         # The session's launcher tells which CPUs the revision starts on.
         (self.source / "session").mkdir()
         for name in ("vela-cpu-check", "vela-session.in"):
@@ -508,12 +529,6 @@ class UpdateFixture(unittest.TestCase):
         return [call for call in self.calls("sudo")
                 if call["args"][:1] == ["pacman"] and "-U" in call["args"] and not call["built"]]
 
-    def skip_if_host_pacman(self):
-        # With the stub removed, an Arch host's own pacman still selects the
-        # Arch backend for an unknown distribution, as it should there.
-        if shutil.which("pacman", path=self.env["PATH"]):
-            self.skipTest("this host's pacman selects the Arch backend")
-
     def calls(self, tool):
         if not self.calls_file.exists():
             return []
@@ -538,10 +553,12 @@ class UpdateFixture(unittest.TestCase):
 
             preexec_fn = attach_terminal
         try:
+            # Linux shrinks new pipes for a user who has many open. With one
+            # page everywhere, a wait that stops reading fails on any host.
             proc = subprocess.Popen(
                 ["sh", str(self.update_script), "--source", str(self.source), "--build"],
                 env=self.env, stdin=stdin, preexec_fn=preexec_fn,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, pipesize=4096)
         finally:
             if interactive:
                 os.close(slave)
@@ -550,7 +567,13 @@ class UpdateFixture(unittest.TestCase):
         self.addCleanup(lambda: proc.kill() if proc.poll() is None else None)
         limit = time.monotonic() + 12
         while not marker.exists() and proc.poll() is None and time.monotonic() < limit:
-            time.sleep(0.025)
+            # Read while waiting: the updater prints the whole recipe before it
+            # builds and blocks on a full pipe. A later communicate() still
+            # returns this output.
+            try:
+                proc.communicate(timeout=0.025)
+            except subprocess.TimeoutExpired:
+                pass
         self.assertTrue(marker.exists(), "Updater did not reach makepkg")
         return proc, release
 
@@ -898,13 +921,23 @@ class UpdateRevision(UpdateFixture):
                 self.run_update(*args, status=1)
         self.assertEqual(self.calls("makepkg") + self.calls("sudo"), [])
 
+    def test_unsupported_install_cannot_switch_package_family(self):
+        self.run_update("--allow-unsupported=ubuntu", status=1)
+        self.assertFalse(self.mirror.exists())
+        self.assertEqual(self.calls("sudo"), [])
+        self.os_release.write_text("ID=manjaro\n")
+        result = self.run_update("--allow-unsupported=arch", "--build")
+        self.assertIn("WARNING", result.stderr)
+        self.assertEqual(self.calls("sudo")[-1]["args"][0], "pacman")
+
     def test_invalid_options_never_installed(self):
         for args in (("--branch",), ("--commit",), ("--branch=",), ("--commit=",),
                      ("--branch", "../main"), ("--commit", "HEAD"),
                      ("--branch", "main", "--commit", self.main),
                      ("--jobs",), ("--jobs=",), ("--jobs", "0"), ("--jobs", "08"),
                      ("--jobs", "10000"), ("--jobs=-1",), ("--jobs", "2x"),
-                     ("--source",), ("--source=",)):
+                     ("--source",), ("--source=",), ("--allow-unsupported=other",),
+                     ("--allow-unsupported=arch", "--check")):
             with self.subTest(args=args):
                 self.run_update(*args, status=2)
         self.assertEqual(self.calls("makepkg") + self.calls("sudo"), [])
@@ -1471,6 +1504,26 @@ class UpdatePublicReleases(UpdateFixture):
 
 
 class UpdateFailures(UpdateFixture):
+    def test_unsupported_retry_keeps_channel_and_target(self):
+        self.os_release.write_text("ID=unknown\n")
+        self.env["TEST_FAIL_INSTALL"] = "1"
+        result = self.run_update("--build", "--allow-unsupported=arch", status=1)
+        retry = ["sh", "packaging/vela-update", "--channel", "experimental",
+                 "--allow-unsupported=arch", "--commit", self.main, "--force"]
+        self.assertIn(" ".join(retry), result.stderr)
+        # Run the suggested command from the checkout. The build changes
+        # directory, but must still finish the desktop's state transaction.
+        for code, outcome in ((1, "failed"), (0, "success")):
+            with self.subTest(outcome=outcome):
+                if code == 0:
+                    self.env.pop("TEST_FAIL_INSTALL")
+                result = subprocess.run(retry, cwd=self.source, env=self.env, input="",
+                                        text=True, capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertNotIn("can't open file", result.stderr)
+                self.assertFalse((self.state / "run.json").exists())
+                self.assertEqual(json.loads((self.state / "install.json").read_text())["result"], outcome)
+
     def test_failed_build_reports_failure(self):
         self.env["TEST_FAIL_BUILD"] = "1"
         result = self.run_update("--build", status=1)
@@ -1507,6 +1560,25 @@ class UpdateFailures(UpdateFixture):
 
 
 class UpdateConcurrency(UpdateFixture):
+    def test_package_appears_in_another_database_during_build(self):
+        proc, release = self.start_paused_build()
+        try:
+            (self.directory / "bin/dpkg-query").write_text(
+                '#!/bin/sh\n[ "$3" = vela ] || exit 1\nprintf "vela\\thold ok installed\\t0.2.0\\n"\n')
+        finally:
+            release.touch()
+        stdout, stderr = proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 1, stdout + stderr)
+        self.assertIn("package conflict", stderr)
+        self.assertEqual(self.calls("sudo"), [])
+        self.assertFalse((self.state / "run.json").exists())
+
+    def test_ambiguous_installed_channels_stop_before_build(self):
+        self.env["TEST_BETA_INSTALLED"] = "1"
+        result = self.run_update("--channel", "experimental", "--build", status=1)
+        self.assertIn("both vela and vela-git", result.stderr)
+        self.assertEqual(self.calls("makepkg") + self.calls("sudo"), [])
+
     def test_second_invocation_is_rejected_without_touching_build(self):
         proc, release = self.start_paused_build()
         try:

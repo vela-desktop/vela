@@ -8,8 +8,9 @@
 // the apps and what they capture. The compositor may start after us, or
 // restart: the connection is tried again every second.
 
+#include "compositorconnection.h"
+
 #include <QJsonObject>
-#include <QLocalSocket>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -39,9 +40,8 @@ public:
     using Resolver = std::function<App(const QStringList& candidates)>;
 
     // `socketPath`: the compositor's command socket; empty for the session's.
-    explicit ScreenSharing(Resolver resolver, QObject* parent = nullptr, const QString& socketPath = {},
-        int graceMs = 1000);
-    ~ScreenSharing() override;
+    explicit ScreenSharing(
+        Resolver resolver, QObject* parent = nullptr, const QString& socketPath = {}, int graceMs = 1000);
 
     bool active() const { return !m_users.isEmpty(); }
     QVariantList users() const { return m_users; }
@@ -67,16 +67,11 @@ signals:
     void changed();
 
 private:
-    void connectToCompositor();
-    void read();
     void update();
 
     Resolver m_resolver;
-    QString m_path;
-    QLocalSocket m_socket;
-    QTimer m_retry;
+    CompositorConnection m_connection { CompositorConnection::Lines::Newest };
     QTimer m_grace;
-    QByteArray m_buffer;
     QJsonObject m_state;
     QVariantList m_portalApps;
     QVariantList m_users;

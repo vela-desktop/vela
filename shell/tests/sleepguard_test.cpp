@@ -14,6 +14,7 @@
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
+#include <QDBusServiceWatcher>
 #include <QDBusUnixFileDescriptor>
 #include <QDBusVariant>
 #include <QLocalServer>
@@ -185,6 +186,19 @@ private slots:
         logind.canHibernate = QStringLiteral("no");
     }
 
+    void serviceWatcherFollowsTheGuard()
+    {
+        FakeCompositor compositor(socketPath);
+        QPointer<QDBusServiceWatcher> watcher;
+        {
+            SleepGuard guard(QDBusConnection::sessionBus(), {}, socketPath);
+            guard.start();
+            watcher = guard.findChild<QDBusServiceWatcher*>();
+            QVERIFY(watcher);
+        }
+        QVERIFY(!watcher);
+    }
+
     void abilitiesAreAskedWithoutBlocking()
     {
         FakeCompositor compositor(socketPath);
@@ -296,6 +310,28 @@ private slots:
         compositor.send(true); // the new lock, hidden
         QTRY_COMPARE(released.count(), 1);
         QCOMPARE(released.at(0).at(0).toBool(), true);
+        emit logind.PrepareForSleep(false);
+    }
+
+    // Hidden, and an unlock right behind it: read together, the unlock wins.
+    void hiddenThenUnlockedDoesNotLetGo()
+    {
+        FakeCompositor compositor(socketPath);
+        compositor.answering = false;
+        SleepGuard guard(QDBusConnection::sessionBus(), [] {}, socketPath);
+        QSignalSpy released(&guard, &SleepGuard::delayReleased);
+        guard.start();
+        QTRY_VERIFY(guard.holdingDelay());
+        QTRY_VERIFY(compositor.watcher);
+        emit logind.PrepareForSleep(true);
+        QTRY_COMPARE(compositor.asked, 1);
+        compositor.write("{\"answer\":\"lock\",\"state\":" + FakeCompositor::line(true) + "}\n"
+            + FakeCompositor::line(false) + '\n');
+        QTest::qWait(100);
+        QCOMPARE(released.count(), 0);
+        QVERIFY(guard.holdingDelay());
+        compositor.send(true);
+        QTRY_COMPARE(released.count(), 1);
         emit logind.PrepareForSleep(false);
     }
 

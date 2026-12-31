@@ -27,6 +27,47 @@
   launches** have no supervisor, so their compositor always runs the stop hook
   when a real session was established.
 
+## Screen wake and restart in 0.3
+
+After idle blanking, each output gets up to five retries for a failed
+modeset and a fresh series for the first scene frame. Both use delays of
+100, 200, 400, 800 and 1600 ms. Input cannot shift a pending timer.
+Damage can bring the scene back sooner without consuming the retries.
+After exhaustion or a timer error, fresh input can start another series
+after 1600 ms. If the modeset succeeded, only the scene needs a retry.
+A successful blank or output configuration, or unplugging the monitor,
+cancels recovery. A refused blank preserves it. A timer uses the current
+lock state. On locked DRM outputs the first modeset must still carry an
+opaque black buffer.
+
+While a monitor is waking, a power source change recomputes the screen
+deadline from the existing inactivity origin, even when the previous
+timeout was Never. The delayed wake itself does not count as activity.
+
+The session log identifies the connector and wake attempt. Follow the
+protected buffer acquisition and Vulkan submission when locked, the
+modeset commit sequence, the first scene buffer and submit or direct
+scanout, and the first successful presentation at or after the modeset.
+Each distinct scene step or failure is logged once per wake. A successful
+retry reports the total number of failed frames, including redraws
+triggered by animations.
+The black buffer itself can present before the scene is ready. These
+messages do not certify lock coverage or identify the driver cause of
+[#410](https://github.com/vela-desktop/vela/issues/410).
+
+A terminal renderer error stops recovery on that device. The backend can
+announce an output and render during startup. Entering `wl_display_run`
+would reset an earlier termination request and strand the supervisor
+waiting for the child. Check the renderer before dispatch and preserve
+exit status 79 for device loss even if backend startup also fails.
+The existing restart limit and lock state still apply.
+
+`compositor.output-wake`, `compositor.output-recovery` and
+`compositor.startup-failure` inject failures without a GPU.
+`functional-session` checks the wake log and virtual presentation on two
+headless outputs. Physical DisplayPort wake and the original driver
+rejection still need [dedicated hardware](https://github.com/vela-desktop/vela/issues/494).
+
 ## Wayland connections at logout
 
 On the 0.3 branch the supervisor and compositor share a listening socket.

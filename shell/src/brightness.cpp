@@ -24,63 +24,28 @@ qint64 now()
 
 Brightness::Brightness(QObject* parent, const QString& socketPath, int timeoutMs)
     : QObject(parent)
-    , m_path(socketPath.isEmpty() ? compositor::socketPath() : socketPath)
     , m_timeout(timeoutMs)
 {
-    // The compositor may start after us, or restart: try again every second.
-    m_retry.setSingleShot(true);
-    m_retry.setInterval(1000);
-    connect(&m_retry, &QTimer::timeout, this, &Brightness::connectToCompositor);
     m_expiry.setSingleShot(true);
     connect(&m_expiry, &QTimer::timeout, this, &Brightness::expire);
-    connect(&m_socket, &QLocalSocket::connected, this, [this] {
-        m_connected = true;
-        send("watch brightness");
+    connect(&m_connection, &CompositorConnection::connected, this, [this] {
+        m_connection.send("watch brightness");
         if (m_live) {
-            send("brightness-live on");
+            m_connection.send("brightness-live on");
         }
         emit changed();
     });
-    connect(&m_socket, &QLocalSocket::readyRead, this, &Brightness::read);
-    connect(&m_socket, &QLocalSocket::disconnected, this, [this] {
-        m_connected = false;
+    connect(&m_connection, &CompositorConnection::line, this, &Brightness::apply);
+    connect(&m_connection, &CompositorConnection::disconnected, this, [this] {
         m_initial = true;
         m_osdSerial = 0;
         m_osdActive = false;
         emit osdRequested({}, -1, false, false);
-        m_buffer.clear();
         m_outputs.clear();
         m_wanted.clear();
         emit changed();
-        m_retry.start();
     });
-    connect(&m_socket, &QLocalSocket::errorOccurred, this, [this] {
-        if (m_socket.state() == QLocalSocket::UnconnectedState) {
-            m_retry.start();
-        }
-    });
-    connectToCompositor();
-}
-
-Brightness::~Brightness()
-{
-    // The socket closes after the rest of the object is gone: its
-    // `disconnected` must not reach it.
-    disconnect(&m_socket, nullptr, this, nullptr);
-}
-
-void Brightness::connectToCompositor()
-{
-    if (m_socket.state() == QLocalSocket::UnconnectedState) {
-        m_socket.connectToServer(m_path);
-    }
-}
-
-void Brightness::send(const QByteArray& line)
-{
-    if (m_socket.state() == QLocalSocket::ConnectedState) {
-        m_socket.write(line + '\n');
-    }
+    m_connection.open(socketPath.isEmpty() ? compositor::socketPath() : socketPath);
 }
 
 void Brightness::setLive(bool on)
@@ -89,22 +54,8 @@ void Brightness::setLive(bool on)
         return;
     }
     m_live = on;
-    send(on ? "brightness-live on" : "brightness-live off");
+    m_connection.send(on ? "brightness-live on" : "brightness-live off");
     emit liveChanged();
-}
-
-void Brightness::read()
-{
-    m_buffer += m_socket.readAll();
-    // Every line is the whole state: only the newest matters.
-    const qsizetype end = m_buffer.lastIndexOf('\n');
-    if (end < 0) {
-        return;
-    }
-    const qsizetype start = m_buffer.lastIndexOf('\n', end - 1) + 1;
-    const QByteArray line = m_buffer.mid(start, end - start);
-    m_buffer.remove(0, end + 1);
-    apply(line);
 }
 
 void Brightness::apply(const QByteArray& line)
@@ -224,7 +175,7 @@ void Brightness::setValue(const QString& name, double value)
         }
     }
     // Sent even when it shows already: it clears a refusal's note.
-    send("brightness " + name.toUtf8() + ' ' + QByteArray::number(value, 'g', 9));
+    m_connection.send("brightness " + name.toUtf8() + ' ' + QByteArray::number(value, 'g', 9));
     emit changed();
 }
 
@@ -238,7 +189,7 @@ void Brightness::step(const QString& name, int direction)
 
 void Brightness::probe(const QString& name)
 {
-    send("brightness-probe " + name.toUtf8());
+    m_connection.send("brightness-probe " + name.toUtf8());
 }
 
 // A request the compositor never took (it wasn't ready after all): the slider

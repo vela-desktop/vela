@@ -101,8 +101,9 @@ configuration can turn them off, for example with
 - **NixOS.** On other distributions Nix's Vulkan loader doesn't find the
   graphics driver, which NixOS puts in `/run/opengl-driver`. Use
   [`vela-update`](installation.md) or build from source there.
-- **A Vulkan 1.4 GPU**, as everywhere else ([hardware](hardware.md)). A virtual
-  machine needs [Venus](virtual-machines.md); software rendering isn't enough.
+- **Vulkan 1.4** and a [compatible driver](hardware.md). For virtual machines
+  see [Venus and Mesa Lavapipe](virtual-machines.md). The Lavapipe session
+  path on `main` (0.3) has yet to be verified on NixOS.
 - **The package alone isn't a session.** Adding it to `environment.systemPackages`
   doesn't set up login, PAM for the lock screen, portals or password managers.
   Use the module.
@@ -184,3 +185,18 @@ at pinned revisions so that a change in nixpkgs doesn't fail an unrelated pull
 request. Every week it uses the newest revisions instead. CI has no GPU: it
 doesn't show that Vela starts. To update the pins, run `nix flake update` and
 change the 26.11 revision in the workflow, then try the session on a real GPU.
+
+On 0.3.0, a successful push to `main` can seed a separate [CI dependency
+cache](../scripts/ci/nix-cache.sh) for each pinned channel. The lockfile,
+workflow and export script select the archive. Nix selects small roots
+signed by `cache.nixos.org` and includes their dependencies up to 240 MiB
+of NAR data, with a final directory limit of 256 MiB. Imports use Nix's
+signature and content checks. A failed import falls back to the usual
+substituters. Runs against moving revisions bypass the cache.
+
+Up to four independent derivations can build concurrently. The package,
+install checks and VM tests still run in a fresh container. Caching the
+entire store would compete with compiler caches and could reuse test results.
+In two local unstable runs with the Nix 2.36.1 image, the 90 MiB archive
+reduced downloads from 1,424 to 1,019. The same 389 derivations built and
+both VMs passed. Check transfer times separately on GitHub Actions.

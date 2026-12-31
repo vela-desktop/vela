@@ -15,18 +15,19 @@ ctest --test-dir build --output-on-failure
 CTest includes both CPU-only and GPU-dependent suites.
 The `gpu` label groups `functional`, `sharpness` and `sharpness-cpu`; the latter
 uses CPU fence synchronization while rendering still requires a GPU.
-The separate `rhi` label covers Qt Quick's Vulkan glyph shaders. Hosted CI
+The `lavapipe` label runs a separate CPU Vulkan session when the driver is
+available. The `rhi` label covers Qt Quick's Vulkan glyph shaders. Hosted CI
 uses Mesa's lavapipe CPU driver. Run the GPU suites separately to verify
 Vulkan presentation and integration with Vela on hardware.
 
 ```sh
-ctest --test-dir build -LE 'gpu|rhi' --output-on-failure # GPU/RHI-independent suites
+ctest --test-dir build -LE 'gpu|rhi|lavapipe' --output-on-failure # Driver-independent suites
 ctest --test-dir build -L '^gpu$' --output-on-failure  # Real-GPU suites
 xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build -L '^rhi$' --output-on-failure # Qt RHI via Mesa
 ```
 
 With test tools enabled, build `vela-cpu-tests` before running only the
-CPU suites with `-LE 'gpu|rhi'`. Use the default build for RHI or for
+CPU suites with `-LE 'gpu|rhi|lavapipe'`. Use the default build for RHI, Lavapipe or for
 an unfiltered CTest run.
 
 For a development tree configured with the compositor and test tools, use
@@ -36,6 +37,13 @@ jobs. When a Python test starts a new binary or loads a module by path, add
 the dependency to this target. Use the full build when collecting coverage.
 
 ## Test suites
+
+Run `ctest --test-dir build -R '^(functional-foreign|functional-outputs|compositor\.SecurityPolicy\..*)$' --output-on-failure`
+to check cross-client Wayland dialogs. Independent `vela-pattern` clients
+export a parent through xdg-foreign v1 or v2 and import it through v2.
+The tests cover two outputs at 100%, 125% and 150%, placement during
+the opening animation, focus on remap, late imports and lost handles.
+Same-client dialogs retain their output-centered placement.
 
 | Suite | What it covers | GPU required |
 |---|---|---:|
@@ -51,7 +59,7 @@ the dependency to this target. Use the full build when collecting coverage.
 | **Compositor / GoogleTest** | FrameClock, vblank grid, late latching, adaptive margin, learned host latency, animation curves, output scale selection, display arrangement (overlap repair, gaps closed after unplugging, saved positions kept), pixel geometry, night light, color filters, sunrise/sunset, `vela.conf` parsing and `outputs.conf` persistence. | No |
 | **App activation** (`compositor.activation`) | Real Wayland clients and wlroots token/serial validation: background tokens with missing seat or source, stale background input and invalid serials cannot raise windows; valid foreground grants survive focus changes and source destruction, remain single-use, and cannot be issued or used while locked. Legacy X11 requests preserve the focused app or panel, minimized state and workspace; foreground dialogs still work. A click on a panel without the keyboard gives a valid token, one on an ordinary window, a stale serial or the pointer merely over the panel don't; an X11 grant works once, for its process, until it ends. Final focus effects are stubbed. `shell-notification-activation` checks on a private bus that a clicked notification's app hears the token, the action and the closing in this order, and that no other app hears the token; also that the app still hears of the click when the compositor is silent or missing, or the sender has left. `functional-shell-notification-activation` clicks popups and the notification center in the real shell and expects a Wayland and an X11 app in front, also minimized, on another desktop and behind a fullscreen app. `functional-x11` also checks repeated `_NET_ACTIVE_WINDOW` requests against both Wayland and X11 fullscreen games, including unchanged pixels and explicit restoration of the background app. | Only the functional test |
 | **Files** (`files-copies`, `files-views`) | Copy/move behavior, atomic replacement across file/directory types, failed or unsupported exchanges, processes killed immediately before/after exchange, removal errors, and a simulated full disk with `RLIMIT_FSIZE`. Under Qt Quick Test, on a real `FolderModel` over 300 files: the Details and icon views' recycled delegates take their new file's state without a fade while scrolling, and the command bar's `ToolButton` (colors, `checked`, keys, focus, tooltip) ([visual coherence](visual-coherence.md#68-controls-qt-behaves-vela-looks-d12)). | No |
-| **Shell** (`shell-*`) | `.desktop` `Exec=` parsing, default-app resolution, volume steps, the asynchronous network model with slow, failed or missing services, `Style` following `animation-effects` and `animation-duration` in `vela.conf`, and the Wi-Fi switch and airplane mode moving at once and turning back when a fake NetworkManager on a private bus refuses or never does it (`shell-requested-switches`). The shell's Bluetooth is in the Bluetooth suite. | No |
+| **Shell** (`shell-*`) | `.desktop` `Exec=` parsing, default-app resolution, volume steps, the asynchronous network model with slow, failed or missing services, `Style` following `animation-effects` and `animation-duration` in `vela.conf`, and the Wi-Fi switch and airplane mode moving at once and turning back when a fake NetworkManager on a private bus refuses or never does it (`shell-requested-switches`). Which player the media keys go to, with fake players that play, pause or hang (`shell-media-keys`). The shell's Bluetooth is in the Bluetooth suite. | No |
 | **Vela.Controls** (`controls`, `controls-no-effects`) | Qt Quick Test, offscreen, at three times Vela's durations, then with animation effects off: `Button`, `Switch` and `Slider` reach the color of each state combination, fade and turn back halfway from where they are, take the focus from Tab and not from a click, activate from Space and Enter and set their accessible role and state; a binding on `checked` or `value` survives input; the switch's knob follows a drag and slides only on its own (jumps with effects off); the slider's value is never animated and it reports when the user is done; `PanelMotion` enters, leaves, turns back when reopened without `closed()`, takes no input while leaving (mouse and keys), moves only with effects on, blurs its travel only while moving (cut to its window) and closes at once when asked; `Shadow`'s reach for each depth and its cut above and below; `ListItem`'s colors, keys and ring, `Icon`'s size and source, `Chevron`'s two shapes; `Dialog`'s buttons, Esc, Enter, one choice per opening and fade-out; `WheelScroll`'s distance a notch at any speed, its ends, strips and areas (and, in `wheelscroller`, the events Qt sends on Wayland for a wheel, a touchpad and a trackpoint) ([visual coherence](visual-coherence.md#68-controls-qt-behaves-vela-looks-d12)). The programs' own pieces have runners of their own, which add fakes of what their windows find in their context (`Vela.Bluetooth`, and the shell's `Shell` and `BluetoothPrompts`): the shell's `CheckBox`, Start's tiles, quick settings' tiles and Do not disturb (their role, name and check state read from their accessible interfaces through `AccessibleProbe`, `common/tests/accessibleprobe.h`, also when a screen reader starts later), the notification toasts and the notification center's list, quick settings' Bluetooth devices and the Bluetooth question dialog (`shell-controls`, `shell-controls-no-effects`); Settings' `RadioButton`, navigation list, theme tiles and accent swatches (their check state through `AccessibleProbe` too), brightness card and Bluetooth pieces: a device's card, a question of the agent for every kind, "Add a device" and the "still visible" line (`settings-controls`, `settings-controls-no-effects`). | No |
 | **Color and the expressive look** (`color`, `lock-look`, `lock-drawing`, `controls-expressive`, `shell-controls-expressive`, `settings-controls-expressive`, `files-views-expressive`, the first three of these with a `-no-effects` twin; the single pieces `controls-expressive-controls`, `-motion`, `-color`, `shell-controls-expressive-shell`, `-controls`, `settings-controls-expressive-controls`, `files-views-expressive-controls`) | `color`: `vela-color` (`common/color/`) against values made with Material Color Utilities: ARGB to HCT and back, the Tonal Spot roles of several sources in light and dark, the quantizer and score on synthetic pictures (one color, two at 70/30, grays falling back, a picture varying in green or in blue keeping its hue), M3's 3:1 between every pair of roles for every hue in both modes. `lock-look`: the lock screen's accent and expressive look on a private configuration, a broken one included. `lock-drawing`: the lock's drawing (`lock/drawing.h`) painted offscreen and read back, clock and login, both looks, the password's dots and their selection, the message, a narrow output, 200%. The `*-expressive` entries run each suite's `tests/expressive/` folder under an expressive test theme (`VELA_TEST_THEME=expressive`, `common/tests/quicktest.h`), checking every expressive control, card, tile and panel against the live `Theme` and `Styles` values: shapes, rest, hover and pressed colors, keys, accessibility, `Spatial`'s curves and `PanelMotion`'s overshoot, the notification center's grouped corners and toasts, Settings' and Files' navigation; under the default suites those tests skip. The `*-expressive-<piece>` entries run the same folder under a theme that sets one piece alone (`VELA_TEST_THEME=controls`, `motion`, `color`, `shell`): `tst_mixed.qml` checks what that piece changes and that the rest stays the default's, and the tests that need the whole look skip. Settings' default suite also covers the accent's source (`tst_accentcard`, `tst_themeinuse`), the expressive miniature (`tst_desktoppreview`) and `appearance/accentSource` (`settings-preferences`); `shell-appearance-effects` the wallpaper's color from broken, gray, transparent or colored pictures, a broken color cache, unknown sources and a theme with `primary` but no `accent`. | No |
 | **Settings** (`settings-displays`) | Native Wayland inventory and hotplug, modes, scale, rotation, dragged monitors snapping to an edge and overlapping layouts refused, confirmation-only persistence, explicit revert, compositor deadlines with the GUI thread blocked, client disconnection and SIGKILL, competing clients, failed commits and hotplug during preview. Uses real wlroots headless outputs and Vela’s output manager/preview; rendering and window rearrangement are stubbed. | No |
@@ -760,7 +768,30 @@ invalid-transform rejection. These GPU tests use real hardware with headless
 outputs; physical-monitor rotation and driver coverage still need separate
 validation.
 
-The functional and sharpness suites use the real Vulkan renderer. They intentionally do not fall back to software rendering.
+`compositor.lavapipe` restricts the Vulkan loader to Mesa's CPU driver in
+a private headless session. It checks selection, shared-memory uploads,
+parallel captures with padded rows, ARGB and XRGB window capture, legacy screencopy and
+pixels under a translucent window before and after close. A second check
+compares bands on a wallpaper with and without live blur under the taskbar.
+Shell builds also check the Qt Quick device preference on the real Wayland
+registry, explicit overrides and the environment inherited by child processes.
+The functional Vulkan test checks that GPU sessions retain their Qt defaults.
+
+`compositor.window-capture` exercises the wlroots swapchain and capture
+source with a simulated allocator. It checks format order, allocation
+failure, retry at the same size, a resize with a listener attached and
+the transition to a DMA-BUF-only offer.
+
+`compositor.lavapipe` skips if no Vulkan 1.4 Lavapipe manifest is installed in a standard
+location. To test a private driver, specify the
+path to its ICD JSON file in `VELA_TEST_LAVAPIPE_ICD`.
+
+```sh
+ctest --test-dir build -L '^lavapipe$' --output-on-failure
+```
+
+The functional and sharpness suites set `VELA_REQUIRE_GPU=1` so a CPU
+driver cannot provide a passing hardware result.
 
 They require:
 
@@ -768,7 +799,8 @@ They require:
 - a GPU/driver exposing Vulkan 1.4 as required by Vela;
 - NumPy and Pillow for the pixel sharpness suite.
 
-If the harness cannot find a usable GPU, it exits with status 77. CTest marks that as **skipped**, not failed.
+The harness skips with status 77 if no render node is available. If a node
+is available but Vela cannot start a hardware Vulkan session, the test fails.
 
 ### GPU CI hardware
 
@@ -1152,6 +1184,13 @@ the test writes, including a held icon whose entry is evicted (the cases
 that draw an icon need librsvg). `functional-decorations` (GPU) has a
 client cycle through 600 app ids with `vela-pattern --cycle-app-ids`.
 
+For window icons (#446), `compositor.x11-icon` checks the property parser
+and `compositor.window-icon` checks pixel conversion, limits and deferred
+commits. The `WindowIcon` cases in `functional-shell-taskbar` compare the
+title bar and taskbar pixels of real Wayland and X11 test windows before
+and after an icon change or reset. They also cover per-window grouping,
+shell restart, launcher priority and Steam artwork without a shortcut.
+
 ## Fuzzing
 
 `fuzz/` holds libFuzzer targets for parsers of bytes Vela doesn't control:
@@ -1187,9 +1226,17 @@ build-fuzz/vela-fuzz-config -max_total_time=60 fuzz/corpus/config
 `-DVELA_BUILD_FUZZERS=ON` builds the same binaries with CMake when using
 Clang and `VELA_BUILD_COMPOSITOR=ON` / `VELA_BUILD_SHELL=ON`.
 The [fuzzing workflow](../.github/workflows/fuzz.yml) runs each target for a
-minute on PRs that touch these parsers and for ten minutes every night. A
-crash's reproducer is uploaded as an artifact; it goes into the target's
-corpus with the fix.
+minute on PRs that touch these parsers and for ten minutes every night.
+Two runners each build and run four targets in parallel. Each worker builds
+its own binary once and uses a private copy of that target's corpus.
+Only the runner with the three Qt targets needs Qt. The fourth worker on
+that runner checks DDC. A build failure or crash fails the group after the
+other targets finish. The group's artifact contains per-target logs and
+reproducers. Add a crash's reproducer to the target's corpus with the fix.
+
+Use `sh fuzz/build.sh build-fuzz config` for one parser or
+`bash fuzz/ci.sh build-fuzz-native 60 config ini command icons` to exercise
+the native group with a fresh output directory.
 
 ## Frame-path allocations
 

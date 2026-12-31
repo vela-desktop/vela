@@ -6,13 +6,16 @@ import Vela.Controls
 
 Row {
     id: heading
-    property alias icon: image.name
+    required property string identifier
+    property alias forWindow: image.forWindow
+    property alias nonWindowName: image.nonWindowName
     property alias title: caption.text
     property bool centered: false
     spacing: 8
 
-    Icon {
+    WindowIcon {
         id: image
+        identifier: heading.identifier
         anchors.verticalCenter: heading.centered ? heading.verticalCenter : undefined
     }
     CaptionText {

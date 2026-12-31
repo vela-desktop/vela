@@ -13,6 +13,7 @@
 
 #include "cursor_plane.h"
 #include "frame_clock.h"
+#include "recovery_panel.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -86,11 +87,18 @@ struct vela_output {
     // Scoped to this connector instance and invalidated on layout or lock changes.
     bool sleep_submitted, sleep_presented;
     uint32_t sleep_seq;
+    // The modeset and first scene each get a fresh, bounded series.
+    // Only one phase can own the timer at a time.
     struct wl_event_source *wake_retry;
     int wake_attempts;
+    int64_t wake_after_ns;
+    bool wake_present_pending, wake_frame_pending;
+    uint32_t wake_seq;
+    unsigned wake_failures, wake_reported;
     // From the scene to this output's pixels (scene/frame.h).
     struct vela_output_frame *frame;
     struct vela_frame_clock clock;
+    struct vela_recovery_frame recovery[VELA_FRAME_PENDING_SLOTS];
 
     // The rest is the frame cycle, private to output.c.
     struct wlr_output_mode *mode_before_off;
@@ -185,6 +193,10 @@ bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state
 // Turns the output off and on (inactivity) while it stays in the layout: the
 // shell doesn't lose its panels.
 void vela_output_set_powered(struct vela_output *output, bool on);
+// A successful output configuration supersedes idle power management.
+void vela_output_clear_blanking(struct vela_output *output);
+// A scene commit or direct scanout supersedes a pending first-frame retry.
+void vela_output_wake_frame_committed(struct vela_output *output, bool scanout);
 // On return to a locked VT, replace any pre-switch primary plane before
 // the normal frame loop starts accepting work again.
 void vela_output_reactivate_locked(struct vela_output *output);

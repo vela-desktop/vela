@@ -126,8 +126,8 @@ cmake --build build-desktop
 ```
 
 For the CPU test suite, use `cmake --build build --target vela-cpu-tests`
-with test tools enabled. Run `ctest --test-dir build -LE 'gpu|rhi' --output-on-failure`.
-Use the default build for RHI or for an unfiltered [CTest run](testing.md).
+with test tools enabled. Run `ctest --test-dir build -LE 'gpu|rhi|lavapipe' --output-on-failure`.
+Use the default build for RHI, Lavapipe or for an unfiltered [CTest run](testing.md).
 For smaller Debug builds with GCC and binutils supporting Zstandard, add
 `-DCMAKE_BUILD_TYPE=Debug "-DCMAKE_C_FLAGS_DEBUG=-g -gz=zstd"
 "-DCMAKE_CXX_FLAGS_DEBUG=-g -gz=zstd"` at configure time. These options
@@ -148,6 +148,9 @@ To set an option when configuring a build, use `-DNAME=VALUE` (for example,
 | `VELA_BUILD_UPDATER` | `ON` | Build `vela-update-daemon`. `OFF` is for distributions where only the system updates Vela, such as NixOS: the session doesn't look for the daemon and Settings says that the system manages updates. |
 | `VELA_INSTALL_SYSCONFDIR` | `/etc` | Where to install the PAM service and the screen sharing configuration. Vela and the portal still read them from `/etc`: a package that installs them below its own prefix must have the system link them there. |
 | `VELA_BUILD_TOOLS` | `ON` | Build development tools and enable the CTest suites. |
+| `VELA_DEV_TOOLS` | `OFF` | Use ccache and LLD where available for local builds. |
+| `VELA_FAST_TESTS` | `OFF` | Build the C++ test sources of Qt Test and GoogleTest with `-Og -g1` in GCC or Clang RelWithDebInfo builds. |
+| `VELA_TEST_PCH` | `OFF` | Precompile the GoogleTest header for `vela-compositor-tests`. |
 | `VELA_BUILD_REPORT` | `ON` | Install the standalone diagnostic reporter; requires Python 3.13 or newer. |
 | `VELA_REPORT_GUI` | Same as `VELA_BUILD_SHELL` | Build the ordinary Qt Widgets reporting window, also usable in other desktops. |
 | `VELA_WLROOTS` | `wlroots-0.20` | pkg-config name used for wlroots. Only wlroots 0.20 is supported. |
@@ -159,6 +162,48 @@ For example:
 cmake -B build -G Ninja -DVELA_BUILD_TOOLS=ON
 cmake --build build
 ```
+
+### Local development presets
+
+On main (0.3.0), use a separate Ninja directory for each preset. Keep the
+same directory across edits so Ninja retains both objects and job timings.
+
+```sh
+cmake --preset dev
+cmake --build --preset dev-desktop
+cmake --build --preset dev
+ctest --test-dir build-dev -LE 'gpu|rhi|lavapipe' --output-on-failure
+```
+
+The desktop step is optional. The last build adds the tests and tools.
+For a single component use, for example,
+`cmake --build --preset dev --target vela-shell`. Set `--parallel N` to
+limit concurrency when memory is tight.
+
+`dev` keeps the compiler's RelWithDebInfo settings for application code.
+It reduces debug information and optimization for the test sources and
+their shared fixtures. `-Og` retains optimization for glibc fortification.
+Use the normal build to reproduce timing, allocation or concurrency failures
+and for final validation. To try Clang with fully optimized tests in its
+own directory, use `cmake --preset dev-clang` and
+`cmake --build --preset dev-clang`.
+
+Both presets use available local tools independently. CMake probes LLD
+with two threads per link and respects explicit linker and compiler launcher
+choices. When GCC uses link-time optimization, the presets keep the
+toolchain linker because LLD cannot read GCC's LTO objects. This applies to
+the whole build tree if any configuration enables GCC LTO. Set
+`-DVELA_DEV_TOOLS=OFF` at configure time to disable detection.
+The optional GoogleTest PCH is most useful without a compiler cache.
+Keep it off for include diagnostics and analysis. Packages and automated
+performance comparisons use the normal configuration.
+
+For repeated clean builds of the same revision, Qt embeds timestamps in
+translation resources. To make those resources reusable, set
+`export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"`
+before both builds. Respect an existing release timestamp. Leave ccache's
+path handling intact. Tests use source locations for fixtures and allocation
+diagnostics.
 
 ### Keeping builds incremental
 
@@ -174,11 +219,31 @@ still generates the file. The compiler then parses the Qt headers once for
 the implementation and meta-object together. Keep the fixture's definitions
 and Qt Test dependency on the test executable.
 
-CMake groups up to eight generated QML bytecode files per compilation within
+CMake groups up to 32 generated QML bytecode files per compilation within
 each module. This saves repeated parsing of Qt headers while keeping hand-written
 sources individually visible to the analysers. Changing a QML file rebuilds
 its group. Configure with `-DCMAKE_UNITY_BUILD=OFF` to compare individual
 compilations or diagnose a Qt generator change.
+
+The theme token list and language picker are generated at build time.
+An edit to an existing catalog or theme value leaves the corresponding
+header untouched when its contents would be identical. Adding or removing
+a catalog still reconfigures CMake. With Unix Makefiles, a separate
+timestamp records the last successful run so a value-only edit does not
+repeat the check on subsequent builds. After changing Controls, rebuild
+all its consumers before running them.
+
+The compositor lists shader includes in `cmake/VelaShaders.cmake` because
+`glslc` writes unescaped spaces in dependency files. When changing a shader's
+includes, update those dependencies and run
+`python3 -m unittest discover -s scripts/tests -p test_shader_build.py`.
+
+To check the scope of a change, compare `ninja -C build -d explain` before
+and after it and repeat without edits. On a full Linux build with Qt 6.12,
+changing the Start search interface while keeping `AppSearch::Fields`
+unchanged rebuilt four C++ objects, down from 24. A FrameClock change
+required 12 link or archive steps, down from 47. The next invocation
+did no work in both cases.
 
 ### Testing a build over an installed package
 
@@ -203,6 +268,25 @@ the session log, `~/.local/state/vela/vela.log` by default
 compositor's own directory and the libexec directory it was configured with;
 the build directory, searched only when running from the build tree, isn't
 listed.
+
+### Desktop IDs for the host portal
+
+Since 0.3, the shell and the [polkit prompt](polkit-agent.md#6-vela-polkit-prompt)
+each install a `NoDisplay=true` entry in `share/applications`. Keep its basename
+in sync with Qt's `desktopFileName`. The session entry in `wayland-sessions`
+cannot supply this information. A missing ID can also show up when the portal
+starts after the shell, as Qt can then try to register an empty string.
+The entries run the matching executable with `--help` so explicit activation
+exits before creating a GUI.
+
+To check a staged install, start the portal on a private session bus with
+the staged applications in its XDG data directories. With
+`QT_LOGGING_RULES=qt.qpa.services=true`, check that Qt registers `vela-shell`
+and `vela-polkit-prompt`. Repeat with the portal starting after the shell.
+On Qt 6.12.1, D-Bus activation can trigger two registration calls from the
+same connection. A successful first call followed by `Connection already
+associated with an application ID` is a duplicate, distinct from `App info
+not found`.
 
 ## Run Vela nested
 
@@ -693,6 +777,7 @@ compositor/src/     compositor core, in C (see c-core.md)
   lock_keys.c       Caps Lock and Num Lock shared by every keyboard
   shell.c           the supervised Qt shell and messages to it
   lock.c            session lock and idle handling
+  buswatch.c        an sd-bus connection driven by the event loop
   lock_state.c      the lock state shared with the supervisor across crashes
   security_policy.c, client_policy.c  which clients may use privileged protocols
                     (docs/security-model.md)
@@ -817,6 +902,22 @@ The compositor owns its scene graph, Vulkan renderer, frame clock, damage handli
 
 The renderer design is documented in detail in [renderer.md](renderer.md).
 
+### Talking to the compositor and to services
+
+Use these instead of another socket or watcher by hand. Each header says how
+to call it.
+
+| For | Use |
+|---|---|
+| a lasting connection to the compositor's [command socket](security-model.md#command-socket), or to another one that talks in lines | [`CompositorConnection`](../shell/src/compositorconnection.h): it connects again every second and limits what either side can pile up |
+| one command to the compositor and its reply | [`compositor::ask()`](../shell/src/compositorsocket.h) |
+| a D-Bus call or an object's properties, in Qt | [`vela::dbus::call()`, `get()` and `getAll()`](../common/dbuscall.h): they never block and always answer |
+| an sd-bus connection inside the compositor | [`vela_bus_watch`](../compositor/src/buswatch.h): a few messages per turn of the event loop, no polling |
+| work the computer shouldn't suspend by itself during | [`KeepAwake`](../common/src/keepawake.h) in Qt, `systemd-inhibit --what=idle` in scripts |
+
+They carry bytes and timing, not meaning: what a lost connection or a refused
+property implies stays with each caller, and so do timeouts on a reply.
+
 ## Controls
 
 Vela's Qt Quick interfaces share one module, `Vela.Controls` (`common/controls`): `Theme` (colors, radii, shadows, durations) and the pieces more than one program uses. Their behavior is Qt's (Qt Quick Templates: input, keyboard, focus, accessibility); their look and their timing are Vela's ([visual coherence](visual-coherence.md#68-controls-qt-behaves-vela-looks-d12)).
@@ -850,7 +951,8 @@ constructing a window. On scene graph initialization `requireVulkan()` checks
 the actual renderer on the render thread. Look for
 `vela-files: Qt Quick renders with Vulkan` in the client log. The choice is
 local to the process. A desktop style, a Qt environment override or a different
-default on another desktop must never silently select software rendering. The
+default on another desktop must never silently switch Qt Quick away from
+Vulkan. The Vulkan device can be a GPU or [Mesa Lavapipe](virtual-machines.md#without-3d-acceleration).
 Qt Quick unit tests run in separate offscreen processes. The lock screen and
 the problem reporter draw on the CPU.
 

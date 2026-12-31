@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import Vela.Controls
 
-// Show the application icon until this revision of the capture arrives.
+// Show the window or display icon until this revision of the capture arrives.
 Image {
     id: preview
     required property string identifier
     required property int revision
-    property alias icon: fallback.name
+    property alias forWindow: fallback.forWindow
+    property alias nonWindowName: fallback.nonWindowName
     property alias iconSize: fallback.size
     anchors.fill: parent
     fillMode: Image.PreserveAspectFit
@@ -17,8 +17,9 @@ Image {
     cache: false
     smooth: true
 
-    Icon {
+    WindowIcon {
         id: fallback
+        identifier: preview.identifier
         anchors.centerIn: parent
         visible: preview.status !== Image.Ready
         size: 48

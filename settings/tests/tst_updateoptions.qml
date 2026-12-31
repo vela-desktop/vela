@@ -6,6 +6,7 @@ import QtTest
 import Vela.Controls
 import Vela.Updates
 import "../qml"
+import "../../common/tests/dialogs.js" as Dialogs
 
 // System > Updates' options (docs/updates.md §9.1): the automatic checks
 // switch, the channel asked first and back when not confirmed,
@@ -50,7 +51,7 @@ Item {
         function cleanup() {
             const dialog = find("channelDialog")
             if (dialog.visible) {
-                dialog.close()
+                Dialogs.reset(dialog, () => dialog.close())
                 tryVerify(() => !dialog.visible)
             }
             find("source").text = ""
@@ -128,6 +129,29 @@ Item {
             compare(find("channel").currentIndex, 0)
             Updates.installedPackage = "vela-git"
             compare(find("channel").currentIndex, 1)
+        }
+
+        function test_channel_before_first_success() {
+            Updates.status = "unknown"
+            Updates.channel = ""
+            Updates.installedPackage = ""
+            compare(find("installed").description, Updates.installedVersion)
+            Updates.installedVersion = ""
+            compare(find("channel").currentIndex, -1)
+            verify(find("channel").enabled)
+            verify(!find("advanced").visible)
+
+            choose(0)
+            const dialog = find("channelDialog")
+            tryVerify(() => dialog.visible)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !dialog.visible)
+            compare(find("channel").currentIndex, -1)
+            compare(Updates.calls, [])
+
+            Updates.channel = "beta"
+            compare(find("channel").currentIndex, 0)
+            verify(!find("advanced").visible)
         }
 
         function test_not_while_busy() {

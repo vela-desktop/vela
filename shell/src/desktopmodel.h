@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "permanentremoval.h"
+#include "fileidentity.h"
 
 #include <QAbstractListModel>
 #include <QByteArray>

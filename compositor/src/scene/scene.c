@@ -80,6 +80,7 @@ struct vela_buffer_node *vela_buffer_node_create(struct vela_tree *parent, struc
     double height)
 {
     struct vela_buffer_node *node = VELA_NEW(struct vela_buffer_node);
+    node->serial = ++parent->node.scene->buffer_serial;
     node->buffer = wlr_buffer_lock(buffer);
     node->texture = texture;
     node->src = *src;

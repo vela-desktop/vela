@@ -303,8 +303,11 @@ Rules:
 The changes apply at once through `reload-config`, to every keyboard, and
 the drawing and try field of §5.4 use them too.
 
-**On the lock screen** the password field is `vela-lock`'s own
-(`lock/password_field.h`), not a Qt control. It has no cursor.
+**On the lock screen** `vela-lock` edits the password at the end or
+selects it as a whole (`lock/password_field.h`). In 0.3 a steady caret
+appears before the prompt or after the last visible dot. It stays hidden
+during selection and while signing in. Keeping it steady lets an idle
+lock screen sleep between updates.
 
 - A held Backspace repeats at Settings' delay and rate, which `vela-lock`
   takes from `wl_keyboard.repeat_info`. It stops when the key is released,

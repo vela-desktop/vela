@@ -3,8 +3,8 @@
 
 #include "portalprobe.h"
 
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
+#include "../../common/dbuscall.h"
+
 #include <QDBusConnection>
 #include <QUuid>
 
@@ -52,10 +52,7 @@ void PortalProbe::probe()
         QStringLiteral("org.freedesktop.portal.Inhibit"), QStringLiteral("Inhibit"));
     const QString token = QStringLiteral("vela_") + QUuid::createUuid().toString(QUuid::Id128);
     call << QString() << uint(4) << QVariantMap { { QStringLiteral("handle_token"), token } };
-    auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(call), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, bus, watcher, token] {
-        watcher->deleteLater();
-        const QDBusPendingReply<QDBusObjectPath> reply = *watcher;
+    vela::dbus::call(bus, call, this, [this, bus, token](const QDBusPendingReply<QDBusObjectPath>& reply) {
         // A timeout can follow acquisition. Close the unique, predictable
         // request path even when its reply was lost.
         const auto expected = QStringLiteral("/org/freedesktop/portal/desktop/request/")
@@ -63,17 +60,16 @@ void PortalProbe::probe()
         auto close = QDBusMessage::createMethodCall(frontend, reply.isError() ? expected : reply.value().path(),
             QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Close"));
         close.setAutoStartService(false);
-        auto* closing = new QDBusPendingCallWatcher(bus.asyncCall(close, 3000), this);
-        connect(closing, &QDBusPendingCallWatcher::finished, this, [this, closing, acquired = !reply.isError()] {
-            closing->deleteLater();
+        const auto closed = [this, acquired = !reply.isError()](const QDBusPendingCall& closing) {
             // A successful round trip proves recovery. Permit a later
             // independent crash to trigger a new probe, without looping
             // if activation or Close itself repeatedly kills the backend.
-            if (acquired && !closing->isError() && !m_again) m_restarted = false;
+            if (acquired && !closing.isError() && !m_again) m_restarted = false;
             m_probing = false;
             const bool repeat = m_again && m_active;
             m_again = false;
             if (repeat) probe();
-        });
+        };
+        vela::dbus::call(bus, close, this, closed, 3000);
     });
 }

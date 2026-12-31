@@ -23,6 +23,8 @@
 // magnify): one-pixel lines and a checkerboard, to judge the filter.
 // --decorated: asks for Vela's title bar (xdg-decoration), like Qt and KDE
 // apps.
+// --window-icon: magenta before mapping, cyan on left click, cleared on right click.
+// --window-icon-name NAME: start with this theme name alone instead of magenta.
 // --shadow-margins: like a client-side decoration, extend the surface by
 // 8 units around the window geometry only while floating.
 // --title TITLE: the window's title instead of "vela-pattern" (title text
@@ -43,6 +45,8 @@
 // --transient-delay MS: after the parent maps, opens another xdg_toplevel
 // with xdg_toplevel.set_parent; used by multi-output functional tests.
 // --transient-maximized: initially maximizes that child.
+// --foreign PATH: read xdg-foreign commands from this FIFO, one per line.
+// --parent HANDLE: import an xdg-foreign parent before the initial commit.
 // --transient-sizes PATH: for each line "WIDTH HEIGHT" in this FIFO, that child
 // takes the size on its own, as when an app unfolds a dialog. "fullscreen": it
 // asks for that.
@@ -117,12 +121,18 @@
 #include <time.h>
 #include <wayland-client.h>
 
+#include "pattern-foreign.h"
 #include "ext-background-effect-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "pointer-constraints-unstable-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
+#ifdef HAVE_XDG_TOPLEVEL_ICON
+#include "xdg-toplevel-icon-v1-client-protocol.h"
+static struct xdg_toplevel_icon_manager_v1 *iconManager;
+static int windowIcon;
+#endif
 
 static struct wl_compositor* compositor;
 static struct wl_shm* shm;
@@ -185,7 +195,11 @@ static struct transient_window transientWindows[3] = {
 };
 static int transientDelayMs = -1;
 static int transientMaximized;
-static int transientSizes = -1; // the FIFO of --transient-sizes
+static int commands = -1; // --transient-sizes or --foreign
+static int foreign;
+static bool deferBuffer;
+static const char *appId = "vela.pattern";
+static const char *parentHandle;
 static int transientSiblings;
 static int transientNested; // how many, each a dialog of the one before
 static int fullscreenParent;
@@ -222,12 +236,13 @@ static struct wl_surface* pointerSurface; // the one the pointer entered
 static int cursorMode; // --cursor: 1 its own surface, 2 hidden
 static struct wl_surface *cursorSurface;
 
-// A 16x16 surface of one color (ARGB), committed.
-static void drawSquare(struct wl_surface *target, uint32_t color)
+// A 16x16 buffer of one color (ARGB).
+enum { SQUARE_SIDE = 16 };
+
+static struct wl_buffer *squareBuffer(uint32_t color)
 {
-    enum { SIDE = 16 };
-    const size_t size = (size_t)SIDE * SIDE * 4;
-    const int fd = memfd_create("vela-pattern-cursor", MFD_CLOEXEC);
+    const size_t size = (size_t)SQUARE_SIDE * SQUARE_SIDE * 4;
+    const int fd = memfd_create("vela-pattern-square", MFD_CLOEXEC);
     if (fd < 0 || ftruncate(fd, (off_t)size) < 0) {
         perror("vela-pattern: memfd");
         exit(1);
@@ -237,18 +252,48 @@ static void drawSquare(struct wl_surface *target, uint32_t color)
         perror("vela-pattern: mmap");
         exit(1);
     }
-    for (int i = 0; i < SIDE * SIDE; ++i) {
+    for (int i = 0; i < SQUARE_SIDE * SQUARE_SIDE; ++i) {
         pixels[i] = color;
     }
     munmap(pixels, size);
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
-    struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, SIDE, SIDE, SIDE * 4, WL_SHM_FORMAT_ARGB8888);
+    struct wl_buffer *buffer =
+        wl_shm_pool_create_buffer(pool, 0, SQUARE_SIDE, SQUARE_SIDE, SQUARE_SIDE * 4, WL_SHM_FORMAT_ARGB8888);
     wl_shm_pool_destroy(pool);
     close(fd);
-    wl_surface_attach(target, buffer, 0, 0);
-    wl_surface_damage_buffer(target, 0, 0, SIDE, SIDE);
+    return buffer;
+}
+
+static void drawSquare(struct wl_surface *target, uint32_t color)
+{
+    wl_surface_attach(target, squareBuffer(color), 0, 0);
+    wl_surface_damage_buffer(target, 0, 0, SQUARE_SIDE, SQUARE_SIDE);
     wl_surface_commit(target);
 }
+
+#ifdef HAVE_XDG_TOPLEVEL_ICON
+static void setWindowIcon(uint32_t color, const char *name)
+{
+    if (!color && !name) {
+        xdg_toplevel_icon_manager_v1_set_icon(iconManager, toplevel, NULL);
+        return;
+    }
+    struct xdg_toplevel_icon_v1 *icon = xdg_toplevel_icon_manager_v1_create_icon(iconManager);
+    struct wl_buffer *buffer = NULL;
+    if (name) {
+        xdg_toplevel_icon_v1_set_name(icon, name);
+    } else {
+        buffer = squareBuffer(color);
+        xdg_toplevel_icon_v1_add_buffer(icon, buffer, 1);
+    }
+    xdg_toplevel_icon_manager_v1_set_icon(iconManager, toplevel, icon);
+    // Both may go away before the surface commit that applies the new icon.
+    xdg_toplevel_icon_v1_destroy(icon);
+    if (buffer) {
+        wl_buffer_destroy(buffer);
+    }
+}
+#endif
 
 static void drawCursor(void)
 {
@@ -469,6 +514,12 @@ static const struct wl_data_device_listener dataDeviceListener = {
 static void onPointerButton(void* data, struct wl_pointer* pointer, uint32_t serial, uint32_t time, uint32_t button,
     uint32_t state)
 {
+#ifdef HAVE_XDG_TOPLEVEL_ICON
+    if (iconManager && state == WL_POINTER_BUTTON_STATE_PRESSED && (button == BTN_LEFT || button == BTN_RIGHT)) {
+        setWindowIcon(button == BTN_LEFT ? 0xff00ffffu : 0, NULL);
+        wl_surface_commit(surface);
+    }
+#endif
     if (button == 0x110 && state == WL_POINTER_BUTTON_STATE_PRESSED) { // BTN_LEFT
         startDrag(pointerSurface, serial);
     }
@@ -690,6 +741,9 @@ static const struct wl_seat_listener seatListener = { .capabilities = onSeatCapa
 
 static void onGlobal(void* data, struct wl_registry* registry, uint32_t name, const char* interface, uint32_t version)
 {
+    if (foreign || parentHandle) {
+        foreign_bind(registry, name, interface);
+    }
     if ((logPointer || logKeys || logTouch || dropTarget) && !seat && !strcmp(interface, wl_seat_interface.name)) {
         // Version 5: pointer frames (to tell a press and a release apart in
         // time) and axis stops; key repeat info to answer.
@@ -711,6 +765,10 @@ static void onGlobal(void* data, struct wl_registry* registry, uint32_t name, co
         decorationManager = wl_registry_bind(registry, name, &zxdg_decoration_manager_v1_interface, 1);
     } else if (!strcmp(interface, wl_shm_interface.name)) {
         shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
+#ifdef HAVE_XDG_TOPLEVEL_ICON
+    } else if (windowIcon && !strcmp(interface, xdg_toplevel_icon_manager_v1_interface.name)) {
+        iconManager = wl_registry_bind(registry, name, &xdg_toplevel_icon_manager_v1_interface, 1);
+#endif
     } else if (!strcmp(interface, xdg_wm_base_interface.name)) {
         // The tiled states needed to hide client shadows arrived in version 2.
         uint32_t required = shadowMargins ? 2 : 1;
@@ -744,6 +802,9 @@ static int physical(int logical)
 
 static void draw(void)
 {
+    if (deferBuffer) {
+        return;
+    }
     const int surfaceWidth = logicalWidth + 2 * margin;
     const int surfaceHeight = logicalHeight + 2 * margin;
     const int width = physical(surfaceWidth);
@@ -942,7 +1003,35 @@ static const struct xdg_toplevel_listener transientToplevelListener = {
     .close = onTransientClose,
 };
 
-// Waits for the compositor or a line of --transient-sizes, whichever is first.
+// Exercise configure changes before the first buffer, without using a
+// sleep to guess when the parent has moved to its new output.
+static bool runForeignCommand(struct wl_display *display, const char *line)
+{
+    if (!strcmp(line, "remap") || !strcmp(line, "prepare-maximized")) {
+        // Unmapping clears the app ID, even when reusing the same toplevel.
+        xdg_toplevel_set_app_id(toplevel, appId);
+        deferBuffer = !strcmp(line, "prepare-maximized");
+        if (deferBuffer) {
+            xdg_toplevel_set_maximized(toplevel);
+        }
+        wl_surface_commit(surface);
+    } else if (!strcmp(line, "restore")) {
+        xdg_toplevel_unset_maximized(toplevel);
+    } else if (!strcmp(line, "present")) {
+        deferBuffer = false;
+        draw();
+    } else if (!foreign_command(surface, line)) {
+        fprintf(stderr, "vela-pattern: rejected xdg-foreign command\n");
+        return false;
+    }
+    if (wl_display_roundtrip(display) < 0) {
+        return false;
+    }
+    fprintf(stderr, "done %.6s\n", line);
+    return true;
+}
+
+// Wait for the compositor or a command from the test driver.
 static int dispatchOrResize(struct wl_display *display)
 {
     while (wl_display_prepare_read(display) != 0) {
@@ -951,24 +1040,28 @@ static int dispatchOrResize(struct wl_display *display)
         }
     }
     wl_display_flush(display);
-    struct pollfd ready[] = { { wl_display_get_fd(display), POLLIN, 0 }, { transientSizes, POLLIN, 0 } };
+    struct pollfd ready[] = { { wl_display_get_fd(display), POLLIN, 0 }, { commands, POLLIN, 0 } };
     if (poll(ready, 2, -1) < 0 || !ready[0].revents) {
         wl_display_cancel_read(display);
     } else if (wl_display_read_events(display) == -1) {
         return -1;
     }
-    static char line[32];
+    static char line[512];
     static size_t length;
     struct transient_window *window = &transientWindows[0];
     char c;
-    if (ready[1].revents && read(transientSizes, &c, 1) == 1) {
+    if (ready[1].revents && read(commands, &c, 1) == 1) {
         if (c != '\n') {
             line[length] = c;
             length += length < sizeof(line) - 1;
         } else {
             line[length] = '\0';
             length = 0;
-            if (window->toplevel && !strcmp(line, "fullscreen")) {
+            if (foreign) {
+                if (!runForeignCommand(display, line)) {
+                    return -1;
+                }
+            } else if (window->toplevel && !strcmp(line, "fullscreen")) {
                 xdg_toplevel_set_fullscreen(window->toplevel, NULL);
             } else if (window->surface && sscanf(line, "%d %d", &window->width, &window->height) == 2) {
                 drawTransient(window);
@@ -1022,6 +1115,9 @@ static const struct xdg_wm_base_listener wmBaseListener = { onPing };
 static void onSurfaceConfigure(void* data, struct xdg_surface* xdg, uint32_t serial)
 {
     xdg_surface_ack_configure(xdg, serial);
+    if (deferBuffer) {
+        fprintf(stderr, "deferred %s configure\n", maximized ? "maximized" : "restored");
+    }
     if (pendingWidth > 0 && pendingHeight > 0 && !fixedSize && !keepSize) {
         if (lateSizeMs > 0 && configured && (pendingWidth != logicalWidth || pendingHeight != logicalHeight)) {
             wl_surface_commit(surface);
@@ -1105,10 +1201,12 @@ int main(int argc, char** argv)
         return 0;
     }
     int arg = 1;
-    const char* appId = "vela.pattern";
     const char *title = "vela-pattern";
     int decorated = 0;
     int cycleAppIds = 0;
+#ifdef HAVE_XDG_TOPLEVEL_ICON
+    const char *windowIconName = NULL;
+#endif
     for (; arg < argc && !strncmp(argv[arg], "--", 2); ++arg) {
         if (!strcmp(argv[arg], "--scale1")) {
             legacy = 1;
@@ -1116,6 +1214,13 @@ int main(int argc, char** argv)
             benchmark = 1;
         } else if (!strcmp(argv[arg], "--decorated")) {
             decorated = 1;
+#ifdef HAVE_XDG_TOPLEVEL_ICON
+        } else if (!strcmp(argv[arg], "--window-icon")) {
+            windowIcon = logPointer = 1;
+        } else if (!strcmp(argv[arg], "--window-icon-name") && arg + 1 < argc) {
+            windowIcon = logPointer = 1;
+            windowIconName = argv[++arg];
+#endif
         } else if (!strcmp(argv[arg], "--shadow-margins")) {
             shadowMargins = 1;
         } else if (!strcmp(argv[arg], "--glass")) {
@@ -1144,11 +1249,14 @@ int main(int argc, char** argv)
             }
         } else if (!strcmp(argv[arg], "--transient-maximized")) {
             transientMaximized = 1;
-        } else if (!strcmp(argv[arg], "--transient-sizes") && arg + 1 < argc) {
+        } else if (!strcmp(argv[arg], "--parent") && arg + 1 < argc) {
+            parentHandle = argv[++arg];
+        } else if ((!strcmp(argv[arg], "--transient-sizes") || !strcmp(argv[arg], "--foreign")) && arg + 1 < argc) {
+            foreign = !strcmp(argv[arg], "--foreign");
             // For writing too: no end of file when a writer closes it.
-            transientSizes = open(argv[++arg], O_RDWR | O_CLOEXEC);
-            if (transientSizes < 0) {
-                perror("vela-pattern: transient sizes");
+            commands = open(argv[++arg], O_RDWR | O_CLOEXEC);
+            if (commands < 0) {
+                perror("vela-pattern: command FIFO");
                 return 1;
             }
         } else if (!strcmp(argv[arg], "--transient-siblings")) {
@@ -1256,8 +1364,19 @@ int main(int argc, char** argv)
     }
     toplevel = xdg_surface_get_toplevel(xdgSurface);
     xdg_toplevel_add_listener(toplevel, &toplevelListener, NULL);
+    if (parentHandle && !foreign_parent(surface, parentHandle)) {
+        fprintf(stderr, "vela-pattern: missing xdg-foreign importer\n");
+        return 1;
+    }
     xdg_toplevel_set_title(toplevel, title);
     xdg_toplevel_set_app_id(toplevel, appId);
+#ifdef HAVE_XDG_TOPLEVEL_ICON
+    if (iconManager) {
+        setWindowIcon(0xffff00ffu, windowIconName);
+    } else if (windowIcon) {
+        fprintf(stderr, "vela-pattern: no xdg-toplevel-icon-v1\n");
+    }
+#endif
     if (fixedSize) {
         xdg_toplevel_set_min_size(toplevel, logicalWidth, logicalHeight);
         xdg_toplevel_set_max_size(toplevel, logicalWidth, logicalHeight);
@@ -1278,7 +1397,11 @@ int main(int argc, char** argv)
     }
     wl_surface_commit(surface);
 
-    while (running && (transientSizes >= 0 ? dispatchOrResize(display) : wl_display_dispatch(display)) != -1) {
+    while (running) {
+        const int dispatched = commands >= 0 ? dispatchOrResize(display) : wl_display_dispatch(display);
+        if (dispatched < 0) {
+            return 1;
+        }
         if (cycleAppIds > 0 && configured) {
             for (int i = 0; i < cycleAppIds; ++i) {
                 char cycled[64];

@@ -2,14 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "datetime.h"
-#include "../../common/src/dbusreply.h"
+
+#include "../../common/dbuscall.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDateTime>
 #include <QTimeZone>
 #include <QVariantMap>
+
+#include <optional>
 
 namespace {
 
@@ -45,12 +49,12 @@ void DateTime::refresh()
         emit changed();
         return;
     }
-    vela::dbus::getAll(this, m_bus, timedated, timedatedPath, timedated, [this, generation](const auto& reply) {
+    const auto update = [this, generation](const std::optional<QVariantMap>& answer) {
         if (generation != m_generation) {
             return;
         }
-        const QVariantMap props = reply.isError() ? QVariantMap() : reply.value();
-        m_available = !reply.isError();
+        const QVariantMap props = answer.value_or(QVariantMap());
+        m_available = answer.has_value();
         // Reopening the page or finishing one write can refresh both fields
         // while the other is still waiting for authorization.
         if (!m_timezoneWrite) {
@@ -64,7 +68,8 @@ void DateTime::refresh()
         }
         m_canNtp = props.value(QStringLiteral("CanNTP")).toBool();
         emit changed();
-    });
+    };
+    vela::dbus::getAll(m_bus, timedated, timedatedPath, timedated, this, update);
 }
 
 QStringList DateTime::timezones() const

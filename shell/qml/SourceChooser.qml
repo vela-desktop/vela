@@ -35,7 +35,6 @@ ShellDialog {
                         // (at fractional scales devicePixelRatio is the
                         // integer one).
                         title: screen.model !== "" ? screen.name + " (" + screen.model + ")" : screen.name,
-                        icon: "video-display",
                         revision: 0
                     })
                 }
@@ -47,7 +46,6 @@ ShellDialog {
                     identifier: w.id,
                     answer: "Window: " + w.id,
                     title: w.title !== "" ? w.title : w.appId,
-                    icon: Apps.iconForAppId(w.appId),
                     revision: 0
                 })
                 ids.push(w.id)
@@ -166,7 +164,6 @@ ShellDialog {
                 required property string identifier
                 required property string answer
                 required property string title
-                required property string icon
                 required property int revision
                 readonly property bool chosen: root.selected === answer
                 width: grid.cellWidth
@@ -192,25 +189,20 @@ ShellDialog {
                     PreviewImage {
                         identifier: card.identifier
                         revision: card.revision
-                        icon: card.icon
+                        forWindow: root.tab === 1
+                        nonWindowName: "video-display"
                         cache: true
                         mipmap: true
                     }
                 }
-                Row {
+                PreviewHeading {
                     x: 16
                     anchors { top: frame.bottom; topMargin: 10 }
                     width: parent.width - 32
-                    spacing: 8
-                    Icon {
-                        name: card.icon
-                    }
-                    CaptionText {
-                        width: parent.width - 24
-                        text: card.title
-                        color: Theme.text
-                        elide: Text.ElideRight
-                    }
+                    identifier: card.identifier
+                    forWindow: root.tab === 1
+                    nonWindowName: "video-display"
+                    title: card.title
                 }
 
                 MouseArea {

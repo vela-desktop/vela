@@ -13,7 +13,7 @@ run_lane() {
     shift 3
     ctest --test-dir "$root" --output-on-failure --parallel "$jobs" --timeout 180 \
         --no-tests=error --tests-from-file "$PWD/lane-$lane.txt" \
-        --output-junit "$PWD/sanitizer-$lane.xml" "$@"
+        --test-output-size-passed 65536 --output-junit "$PWD/sanitizer-$lane.xml" "$@"
 }
 
 # Build owns packaging-update except during standalone manual checks.

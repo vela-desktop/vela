@@ -9,11 +9,13 @@
 #include "geometry.h"
 #include "layer.h"
 #include "listen.h"
+#include "lock.h"
 #include "motion.h"
 #include "nested.h"
 #include "output_config.h"
 #include "output_key.h"
 #include "output_manager.h"
+#include "recovery_panel.h"
 #include "render/renderer.h"
 #include "cursor_plane.h"
 #include "scene/frame.h"
@@ -120,17 +122,23 @@ void vela_output_unique_key(struct vela_server *server, const struct wlr_output 
 static bool commit_mode(struct vela_output *output, struct wlr_output_state *state)
 {
     struct wlr_output *wlr = output->wlr;
+    if (vela_vulkan_terminal_failure(output->server->vulkan)) return false;
     if (!output->server->locked || !output->drm_connector
         || ((state->committed & WLR_OUTPUT_STATE_ENABLED) && !state->enabled)) {
-        return wlr_output_commit_state(wlr, state);
+        bool ok = wlr_output_commit_state(wlr, state);
+        if (!ok && !output->powered) wlr_log(WLR_ERROR, "%s: wake modeset rejected by wlroots", wlr->name);
+        return ok;
     }
     if (!wlr_output_configure_primary_swapchain(wlr, state, &wlr->swapchain)) {
+        wlr_log(WLR_ERROR, "%s: protected modeset failed to configure swapchain", wlr->name);
         return false;
     }
     struct wlr_buffer *buffer = wlr_swapchain_acquire(wlr->swapchain);
     if (!buffer) {
+        wlr_log(WLR_ERROR, "%s: protected modeset failed to acquire buffer", wlr->name);
         return false;
     }
+    if (!output->powered) wlr_log(WLR_INFO, "%s: wake acquired protected buffer", wlr->name);
     struct vela_pass *pass = vela_renderer_begin_pass(output->server->renderer, buffer);
     bool ok = false;
     if (pass) {
@@ -139,10 +147,16 @@ static bool commit_mode(struct vela_output *output, struct wlr_output_state *sta
         vela_pass_add_rect(pass, &whole, &black, NULL, false, NULL, 0.0f);
         struct vela_pass_result result;
         if (vela_pass_submit(pass, &result)) {
+            if (!output->powered) wlr_log(WLR_INFO, "%s: wake submitted protected Vulkan pass", wlr->name);
             wlr_output_state_set_buffer(state, buffer);
             state->committed &= ~WLR_OUTPUT_STATE_DAMAGE;
             ok = wlr_output_commit_state(wlr, state);
+            if (!ok) wlr_log(WLR_ERROR, "%s: protected DRM commit failed", wlr->name);
+        } else {
+            wlr_log(WLR_ERROR, "%s: protected modeset failed to submit Vulkan pass", wlr->name);
         }
+    } else {
+        wlr_log(WLR_ERROR, "%s: protected modeset failed to begin Vulkan pass", wlr->name);
     }
     wlr_buffer_unlock(buffer);
     return ok;
@@ -150,6 +164,7 @@ static bool commit_mode(struct vela_output *output, struct wlr_output_state *sta
 
 static bool commit_fallback_mode(struct vela_output *output, struct wlr_output_mode *skip)
 {
+    if (vela_vulkan_terminal_failure(output->server->vulkan)) return false;
     struct wlr_output *wlr = output->wlr;
     struct wlr_output_mode *preferred = wlr_output_preferred_mode(wlr);
     if (preferred && preferred != skip) {
@@ -167,6 +182,7 @@ static bool commit_fallback_mode(struct vela_output *output, struct wlr_output_m
     struct wlr_output_mode *mode;
     wl_list_for_each(mode, &wlr->modes, link)
     {
+        if (vela_vulkan_terminal_failure(output->server->vulkan)) return false;
         if ((skip && mode == skip) || (preferred && mode == preferred)) {
             continue;
         }
@@ -286,6 +302,7 @@ static bool start_virtual_vblank(struct vela_output *output);
 
 void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
 {
+    if (vela_vulkan_terminal_failure(server->vulkan)) return;
     struct vela_output *output = VELA_NEW(struct vela_output);
     output->server = server;
     output->wlr = wlr;
@@ -329,7 +346,7 @@ void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
             wlr->name, initial_ok, wlr->width, wlr->height);
     }
     wlr_output_state_finish(&state);
-    if (enabled && !initial_ok) {
+    if (enabled && !initial_ok && !vela_vulkan_terminal_failure(server->vulkan)) {
         wlr_log(WLR_ERROR, "Output %s: initial modeset failed, trying fallback modes", wlr->name);
         initial_ok = commit_fallback_mode(output, tried_mode);
         if (!initial_ok) {
@@ -355,6 +372,11 @@ void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
             wlr_log(WLR_ERROR, "Output %s: no fallback mode succeeded", wlr->name);
         }
     }
+    if (vela_vulkan_terminal_failure(server->vulkan)) {
+        wlr->data = NULL;
+        free(output);
+        return;
+    }
     // The commit listener isn't there yet for this first commit.
     if (output->drm_connector) {
         vela_cursor_plane_committed(
@@ -369,6 +391,7 @@ void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
 
     output->frame = vela_output_frame_create(server->scene, server->renderer, wlr, output);
     vela_frame_clock_init(&output->clock);
+    output->clock.software = vela_vulkan_is_lavapipe(server->vulkan);
     vela_frame_clock_set_mode_refresh(&output->clock, wlr->refresh);
     // Late latching (§4.3): VELA_LATCH=0 turns it off (drawing starts as soon
     // as the backend says "frame"); VELA_LATCH_MARGIN: minimum margin in ms.
@@ -454,6 +477,55 @@ static void handle_output_commit(struct wl_listener *listener, void *data)
     }
 }
 
+static void update_blanking(struct vela_server *server)
+{
+    if (!server->lock) return;
+    struct vela_output *output;
+    wl_list_for_each(output, &server->outputs, link)
+    {
+        if (!output->powered) {
+            server->lock->screens_off = true;
+            return;
+        }
+    }
+    server->lock->screens_off = false;
+}
+
+static void reset_wake_retries(struct vela_output *output)
+{
+    vela_remove_source(&output->wake_retry);
+    output->wake_attempts = 0;
+    output->wake_after_ns = 0;
+}
+
+void vela_output_wake_frame_committed(struct vela_output *output, bool scanout)
+{
+    reset_wake_retries(output);
+    output->wake_frame_pending = false;
+    wlr_log(WLR_INFO, "%s: wake %s committed (seq=%u)", output->wlr->name, scanout ? "scanout" : "frame",
+        output->wlr->commit_seq);
+    if (output->wake_failures) {
+        wlr_log(WLR_INFO, "%s: wake frame recovered after %u failure%s", output->wlr->name, output->wake_failures,
+            output->wake_failures == 1 ? "" : "s");
+    }
+}
+
+static void cancel_wake(struct vela_output *output)
+{
+    reset_wake_retries(output);
+    output->wake_present_pending = false;
+    output->wake_frame_pending = false;
+    output->wake_failures = 0;
+    output->wake_reported = 0;
+}
+
+void vela_output_clear_blanking(struct vela_output *output)
+{
+    cancel_wake(output);
+    output->powered = true;
+    update_blanking(output->server);
+}
+
 static void handle_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_output *output = wl_container_of(listener, output, destroy);
@@ -462,6 +534,8 @@ static void handle_destroy(struct wl_listener *listener, void *data)
     // for black on this output.
     vela_server_output_destroyed(server, output);
     wl_list_remove(&output->link);
+    cancel_wake(output);
+    if (!output->powered) update_blanking(server);
     vela_sleep_layout_changed(server);
     vela_output_manager_hotplug(server);
     vela_output_manager_update(server);
@@ -477,7 +551,6 @@ static void handle_destroy(struct wl_listener *listener, void *data)
     }
     vela_remove_source(&output->idle_frame);
     vela_remove_source(&output->retry_timer);
-    vela_remove_source(&output->wake_retry);
     vela_remove_source(&output->latch_source);
     if (output->latch_fd >= 0) {
         close(output->latch_fd);
@@ -505,12 +578,39 @@ static void handle_request_state(struct wl_listener *listener, void *data)
     wlr_output_state_finish(&state);
 }
 
-bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state *state)
+static void arm_virtual_vblank(struct vela_output *output);
+
+static bool render_frame(struct vela_output *output, struct wlr_output_state *state)
 {
     struct wlr_box area = vela_output_box(output);
-    bool ok = !(output->server->locked && output->drm_connector)
-        && vela_output_frame_render(output->frame, area.x, area.y, state);
-    if (!ok) {
+    struct vela_output_frame *frame = output->frame;
+    struct vela_recovery_frame *recovery = vela_recovery_panel_begin_frame(output);
+    bool rendered = vela_output_frame_render(frame, area.x, area.y, state);
+    // The element list also changes on a failed commit. Only a safe
+    // composed buffer can carry the warning to the display.
+    if (!rendered || !recovery || !output->wlr->enabled || frame->scanout || !vela_output_frame_safe(frame)) {
+        return rendered;
+    }
+    bool awaiting = vela_recovery_panel_submitted(output, recovery);
+    if (awaiting && output->vblank_fd >= 0 && !output->drawing) {
+        // A modeset bypasses on_frame's normal virtual presentation.
+        output->awaiting = (struct vela_delivery) {
+            .seq = output->wlr->commit_seq,
+            .committed_at = vela_now_ns(),
+            .point = frame->delivered.point,
+            .timing_slot = frame->delivered.timing_slot,
+        };
+        output->awaiting_present = true;
+        arm_virtual_vblank(output);
+    }
+    return rendered;
+}
+
+bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state *state)
+{
+    if (vela_vulkan_terminal_failure(output->server->vulkan)) return false;
+    bool ok = !(output->server->locked && output->drm_connector) && render_frame(output, state);
+    if (!ok && !vela_vulkan_terminal_failure(output->server->vulkan)) {
         // A failed render commit may have included a newly rejected gamma LUT.
         // The mode fallback must not re-submit that transform by accident.
         bool reset_gamma = output->frame->gamma_refused
@@ -521,6 +621,7 @@ bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state
         // Fallback (also to turn the output on or off): wlroots puts an empty
         // buffer, which our damage tracking doesn't know about.
         ok = commit_mode(output, state);
+        if (vela_vulkan_terminal_failure(output->server->vulkan)) return false;
         if (!ok && reset_gamma) {
             // If clearing the LUT is also refused, still try the mode change.
             // Keep the old LUT marked as applied for a later clear retry.
@@ -545,6 +646,7 @@ bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state
             vela_output_frame_damage_whole(output->frame);
         }
     }
+    if (vela_vulkan_terminal_failure(output->server->vulkan)) return false;
     vela_frame_clock_set_mode_refresh(&output->clock, output->wlr->refresh);
     vela_output_arrange_layers(output);
     if (ok && (state->committed & (WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_ENABLED))) {
@@ -558,6 +660,7 @@ bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state
 
 bool vela_output_enable_fallback(struct vela_output *output)
 {
+    if (vela_vulkan_terminal_failure(output->server->vulkan)) return false;
     struct wlr_output *wlr = output->wlr;
     struct wlr_output_state state;
     wlr_output_state_init(&state);
@@ -584,7 +687,7 @@ bool vela_output_enable_fallback(struct vela_output *output)
         wlr_output_layout_remove(output->server->output_layout, wlr);
         return false;
     }
-    output->powered = true;
+    vela_output_clear_blanking(output);
     output->initial_failed = false;
     output->lid_saved.enabled = false;
     output->usable = vela_output_box(output);
@@ -598,21 +701,32 @@ bool vela_output_enable_fallback(struct vela_output *output)
 static int retry_wake(void *data)
 {
     struct vela_output *output = data;
-    vela_output_set_powered(output, true);
+    vela_remove_source(&output->wake_retry);
+    if (!output->powered) {
+        vela_output_set_powered(output, true);
+    } else if (output->wake_frame_pending && output->wlr->enabled
+        && !vela_vulkan_terminal_failure(output->server->vulkan)) {
+        vela_output_schedule_frame(output);
+    }
     return 0;
 }
 
 static void schedule_wake_retry(struct vela_output *output)
 {
-    if (output->wake_attempts >= 5) {
-        return;
-    }
-    if (!output->wake_retry) {
+    if (vela_vulkan_terminal_failure(output->server->vulkan) || output->wake_retry || output->wake_after_ns) return;
+    if (output->wake_attempts < 5) {
+        const int delay = 100 << output->wake_attempts;
         output->wake_retry = wl_event_loop_add_timer(output->server->loop, retry_wake, output);
+        if (output->wake_retry && wl_event_source_timer_update(output->wake_retry, delay) == 0) {
+            ++output->wake_attempts;
+            return;
+        }
+        wlr_log_errno(WLR_ERROR, "%s: cannot schedule wake retry", output->wlr->name);
+        reset_wake_retries(output);
     }
-    if (output->wake_retry) {
-        wl_event_source_timer_update(output->wake_retry, 100 << output->wake_attempts++);
-    }
+    // Leave recovery possible on new input, without reverting to one
+    // modeset per pointer event once the last retry has failed.
+    output->wake_after_ns = vela_now_ns() + 1600 * VELA_NS_PER_MS;
 }
 
 void vela_output_reactivate_locked(struct vela_output *output)
@@ -626,7 +740,7 @@ void vela_output_reactivate_locked(struct vela_output *output)
     wlr_output_state_finish(&state);
     if (ok) {
         vela_output_frame_external_commit(output->frame);
-    } else {
+    } else if (!vela_vulkan_terminal_failure(output->server->vulkan)) {
         // Never allow an unprotected fallback modeset to repair a failed
         // wake. Retry using the protected DPMS path even without new input.
         vela_output_set_powered(output, false);
@@ -638,12 +752,21 @@ void vela_output_reactivate_locked(struct vela_output *output)
 
 void vela_output_set_powered(struct vela_output *output, bool on)
 {
-    if (!on && output->wake_retry) {
-        wl_event_source_timer_update(output->wake_retry, 0);
-    }
-    if (on == output->powered || !wlr_output_layout_get(output->server->output_layout, output->wlr)) {
+    if (!on && !output->powered) {
+        cancel_wake(output);
         return;
     }
+    if ((on && output->wake_retry) || vela_vulkan_terminal_failure(output->server->vulkan)) return;
+    if (!wlr_output_layout_get(output->server->output_layout, output->wlr)) return;
+    if (on && output->wake_after_ns) {
+        if (vela_now_ns() < output->wake_after_ns) return;
+        reset_wake_retries(output);
+        // The modeset succeeded. Fresh input needs only a scene redraw.
+        if (output->powered && output->wake_frame_pending && output->wlr->enabled) {
+            vela_output_schedule_frame(output);
+        }
+    }
+    if (on == output->powered) return;
     struct wlr_output *wlr = output->wlr;
     struct wlr_output_state state;
     wlr_output_state_init(&state);
@@ -659,11 +782,16 @@ void vela_output_set_powered(struct vela_output *output, bool on)
         wlr_output_state_set_enabled(&state, false);
         ok = wlr_output_commit_state(wlr, &state);
         if (ok) {
+            // A refused blank still needs the outstanding first scene.
+            cancel_wake(output);
             vela_output_frame_external_commit(output->frame);
         } else {
             output->powered = true;
         }
+        update_blanking(output->server);
     } else {
+        wlr_log(
+            WLR_INFO, "%s: wake attempt %d (locked=%d)", wlr->name, output->wake_attempts + 1, output->server->locked);
         wlr_output_state_set_enabled(&state, true);
         if (output->mode_before_off) {
             wlr_output_state_set_mode(&state, output->mode_before_off);
@@ -672,10 +800,12 @@ void vela_output_set_powered(struct vela_output *output, bool on)
                 output->custom_before_off[2]);
         }
         ok = vela_output_commit_mode(output, &state);
-        if (!ok) {
+        if (!ok && !vela_vulkan_terminal_failure(output->server->vulkan)) {
             // Fall back to pick_mode / preferred mode if mode_before_off fails.
             struct wlr_output_mode *fallback = pick_mode(wlr);
             if (fallback && fallback != output->mode_before_off) {
+                wlr_log(WLR_INFO, "%s: wake trying fallback mode %dx%d at %d mHz", wlr->name, fallback->width,
+                    fallback->height, fallback->refresh);
                 struct wlr_output_state retry;
                 wlr_output_state_init(&retry);
                 wlr_output_state_set_enabled(&retry, true);
@@ -688,13 +818,18 @@ void vela_output_set_powered(struct vela_output *output, bool on)
     wlr_output_state_finish(&state);
     if (!ok) {
         wlr_log(WLR_ERROR, "%s: failed to %s screen", wlr->name, on ? "power on" : "power off");
-        if (on && output->server->locked) {
-            schedule_wake_retry(output);
-        }
+        if (on) schedule_wake_retry(output);
         return;
     }
-    output->wake_attempts = 0;
-    output->powered = on;
+    if (on) {
+        vela_output_clear_blanking(output);
+        output->commit_retries = 0;
+        if (output->retry_timer) wl_event_source_timer_update(output->retry_timer, 0);
+        output->wake_seq = wlr->commit_seq;
+        output->wake_present_pending = true;
+        output->wake_frame_pending = true;
+        wlr_log(WLR_INFO, "%s: wake modeset committed (seq=%u)", wlr->name, output->wake_seq);
+    }
     wlr_log(WLR_INFO, "%s: screen %s", wlr->name, on ? "back on" : "off because idle");
 }
 
@@ -705,7 +840,6 @@ void vela_output_set_powered(struct vela_output *output, bool on)
 
 static void on_frame_event(struct vela_output *output);
 static void on_frame(struct vela_output *output);
-static void arm_virtual_vblank(struct vela_output *output);
 struct presentation {
     uint32_t seq;
     int64_t when;
@@ -752,11 +886,27 @@ static void handle_frame_event(struct wl_listener *listener, void *data)
     on_frame_event(output);
 }
 
+// A late flip from before the blank must not count. The modeset itself
+// may be superseded, so allow a later commit, including across wrap.
+static void note_wake_present(struct vela_output *output, uint32_t seq, bool presented)
+{
+    if (!output->wake_present_pending || seq - output->wake_seq > INT32_MAX) return;
+    if (presented) {
+        output->wake_present_pending = false;
+        wlr_log(WLR_INFO, "%s: first presentation after wake (seq=%u, modeset=%u)", output->wlr->name, seq,
+            output->wake_seq);
+    } else if (seq == output->wake_seq) {
+        wlr_log(WLR_INFO, "%s: wake modeset not presented (seq=%u)", output->wlr->name, seq);
+    }
+}
+
 static void handle_present(struct wl_listener *listener, void *data)
 {
     struct vela_output *output = wl_container_of(listener, output, present);
     const struct wlr_output_event_present *event = data;
+    note_wake_present(output, event->commit_seq, event->presented);
     vela_sleep_presented(output, event->commit_seq, event->presented);
+    vela_recovery_panel_presented(output, event->commit_seq, event->presented);
     if (event->presented) {
         const struct presentation present = { event->commit_seq, vela_timespec_ns(&event->when), event->refresh };
         collect_costs(output, &present);
@@ -883,6 +1033,7 @@ static int handle_commit_retry(void *data)
 
 static void on_frame(struct vela_output *output)
 {
+    if (vela_vulkan_terminal_failure(output->server->vulkan)) return;
     // A page flip still in progress (such as after a mode change): its "frame"
     // event will call us back.
     if (output->vblank_fd < 0 && output->wlr->frame_pending) {
@@ -904,22 +1055,25 @@ static void on_frame(struct vela_output *output)
     output->drawing = true;
     vela_server_animate(output->server, plan.present);
 
-    struct wlr_box area = vela_output_box(output);
     // VRR to turn on or off goes into this frame's commit.
     struct wlr_output_state vrr;
     wlr_output_state_init(&vrr);
     bool vrr_change = vrr_state(output, &vrr);
-    bool rendered = vela_output_frame_render(output->frame, area.x, area.y, vrr_change ? &vrr : NULL);
+    bool rendered = render_frame(output, vrr_change ? &vrr : NULL);
     wlr_output_state_finish(&vrr);
     output->drawing = false;
+    if (vela_vulkan_terminal_failure(output->server->vulkan)) return;
     if (!rendered && output->frame->commit_failed) {
         vela_frame_clock_reset_reduction(&output->clock);
     }
     output->empty_until = rendered ? 0 : plan.deadline;
+    // A redraw driven by damage can recover early, but a failed redraw
+    // must not use up or postpone the first frame's retry budget.
+    bool failed = !rendered && output->frame->commit_failed && output->wlr->enabled && output->powered;
+    if (failed && output->wake_frame_pending) schedule_wake_retry(output);
     if (!rendered && (output->frame_requested || output->animation_requested)) {
         request_frame(output); // nothing delivered: no vblank will ask
-    } else if (!rendered && output->frame->commit_failed && output->wlr->enabled && output->powered
-        && output->commit_retries < 5) {
+    } else if (failed && !output->wake_frame_pending && output->commit_retries < 5) {
         if (!output->retry_timer) {
             output->retry_timer = wl_event_loop_add_timer(output->server->loop, handle_commit_retry, output);
         }
@@ -1100,6 +1254,25 @@ static void arm_virtual_vblank(struct vela_output *output)
     output->vblank_armed = true;
 }
 
+// Let a headless test deliver input between the warning commit and its
+// presentation. Keep dispatching events while the private marker exists.
+static bool hold_recovery_for_test(struct vela_output *output, uint32_t seq)
+{
+    struct vela_recovery_frame *frame = &output->recovery[seq % VELA_FRAME_PENDING_SLOTS];
+    if (frame->seq != seq || !frame->labels.warning || !frame->labels.caption || !vela_env_one("VELA_TEST_FAULTS")) {
+        return false;
+    }
+    const char *path = getenv("VELA_TEST_HOLD_RECOVERY_PRESENT_FILE");
+    if (!path || !*path || access(path, F_OK) != 0) {
+        return false;
+    }
+    if (!frame->held_for_test) {
+        frame->held_for_test = true;
+        wlr_log(WLR_INFO, "%s: holding recovery warning before presentation", output->wlr->name);
+    }
+    return true;
+}
+
 static int handle_virtual_vblank(int fd, uint32_t mask, void *data)
 {
     struct vela_output *output = data;
@@ -1135,6 +1308,14 @@ static int handle_virtual_vblank(int fd, uint32_t mask, void *data)
             return 0;
         }
         const struct presentation present = { output->awaiting.seq, shown_at, period };
+        // A modeset or power change may have replaced the waiting buffer.
+        bool shown = output->powered && output->wlr->enabled && output->wlr->commit_seq == present.seq;
+        if (shown && hold_recovery_for_test(output, present.seq)) {
+            arm_virtual_vblank(output);
+            return 0;
+        }
+        note_wake_present(output, present.seq, shown);
+        vela_recovery_panel_presented(output, present.seq, shown);
         collect_costs(output, &present);
         output->awaiting_present = false;
     }

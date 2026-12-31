@@ -80,6 +80,7 @@ enum vela_view_listener {
     VELA_VIEW_MAP_REQUEST,
     VELA_VIEW_REQUEST_ACTIVATE,
     VELA_VIEW_SET_HINTS,
+    VELA_VIEW_X11_SET_ICON,
     VELA_VIEW_SET_DECORATIONS,
     VELA_VIEW_SET_OVERRIDE_REDIRECT,
     VELA_VIEW_REQUEST_BELOW,
@@ -165,6 +166,9 @@ struct vela_view {
     // unique identifier and is used to capture its image (Alt+Tab). It exists
     // while the window is mapped.
     struct wlr_ext_foreign_toplevel_handle_v1 *ext_handle;
+    struct vela_window_icon *window_icon;
+    struct vela_icon_sync *icon_sync; // allocated on the first xdg icon request
+    uint64_t icon_revision;
     // To capture its image (Alt+Tab previews): our renderer draws it alone.
     struct vela_window_capture *capture;
     // Vela's title bar (decoration.h), if the window uses it, and the app's
@@ -214,6 +218,7 @@ struct vela_view {
     unsigned int x11_client_pid_cookie;
     bool x11_client_pid_pending;
     bool x11_pending_activate;
+    struct wl_list x11_icon_link; // queued for an initial or updated _NET_WM_ICON
 
     struct wl_listener listeners[VELA_VIEW_LISTENER_COUNT];
 };

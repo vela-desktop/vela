@@ -71,7 +71,7 @@ const struct wlr_drm_format_set *vela_renderer_render_formats(const struct vela_
 
 const struct wlr_drm_format_set *vela_renderer_texture_formats(const struct vela_renderer *renderer)
 {
-    return &renderer->vk->texture_formats;
+    return renderer->vk->lavapipe ? &renderer->shm_formats : &renderer->vk->texture_formats;
 }
 
 struct wlr_drm_syncobj_timeline *vela_renderer_sync_timeline(const struct vela_renderer *renderer)
@@ -217,7 +217,7 @@ static void destroy(struct vela_renderer *r);
 struct vela_renderer *vela_renderer_create(struct vela_vulkan *vk)
 {
     struct vela_renderer *r = VELA_NEW(struct vela_renderer);
-    wlr_renderer_init(&r->base, &renderer_impl, WLR_BUFFER_CAP_DMABUF);
+    wlr_renderer_init(&r->base, &renderer_impl, vk->lavapipe ? WLR_BUFFER_CAP_DATA_PTR : WLR_BUFFER_CAP_DMABUF);
     r->vk = vk;
     wl_list_init(&r->passes_open);
     wl_list_init(&r->passes_free);
@@ -571,7 +571,7 @@ static const struct wlr_addon_interface target_addon_impl = {
     .destroy = handle_target_buffer_destroy,
 };
 
-struct vela_target *vela_renderer_target(struct vela_renderer *r, struct wlr_buffer *buffer)
+struct vela_target *vela_renderer_find_target(struct vela_renderer *r, struct wlr_buffer *buffer)
 {
     if (vela_vulkan_unusable(r->vk)) return NULL;
     struct wlr_addon *addon = wlr_addon_find(&buffer->addons, r, &target_addon_impl);
@@ -580,21 +580,25 @@ struct vela_target *vela_renderer_target(struct vela_renderer *r, struct wlr_buf
         return target;
     }
 
+    return NULL;
+}
+
+static bool import_target(struct vela_target *target, struct wlr_buffer *buffer)
+{
+    struct vela_renderer *r = target->renderer;
     struct wlr_dmabuf_attributes dmabuf;
     if (!wlr_buffer_get_dmabuf(buffer, &dmabuf)) {
         wlr_log(WLR_ERROR, "Renderer: can only render to dmabuf buffers");
-        return NULL;
+        return false;
     }
     const struct vela_pixel_format *format = vela_pixel_format_from_drm(dmabuf.format);
     if (!format || format->srgb == VK_FORMAT_UNDEFINED
         || !wlr_drm_format_set_has(&r->vk->render_formats, dmabuf.format, dmabuf.modifier)) {
         wlr_log(WLR_ERROR, "Renderer: format 0x%08x (modifier 0x%" PRIx64 ") not renderable", dmabuf.format,
             dmabuf.modifier);
-        return NULL;
+        return false;
     }
 
-    struct vela_target *target = VELA_NEW(struct vela_target);
-    target->renderer = r;
     target->format = format->srgb;
     target->dmabuf_fd = dmabuf.fd[0];
     target->width = (uint32_t)dmabuf.width;
@@ -608,6 +612,22 @@ struct vela_target *vela_renderer_target(struct vela_renderer *r, struct wlr_buf
     }
     if (!vela_vulkan_import_dmabuf(r->vk, &dmabuf, format->srgb, usage, &target->image, &target->memory)) {
         wlr_log(WLR_ERROR, "Renderer: can't import the target buffer");
+        return false;
+    }
+    return true;
+}
+
+struct vela_target *vela_renderer_target(struct vela_renderer *r, struct wlr_buffer *buffer)
+{
+    if (vela_vulkan_unusable(r->vk)) return NULL;
+    struct vela_target *target = vela_renderer_find_target(r, buffer);
+    if (target) return target;
+
+    target = VELA_NEW(struct vela_target);
+    target->renderer = r;
+    target->width = (uint32_t)buffer->width;
+    target->height = (uint32_t)buffer->height;
+    if (!(r->vk->lavapipe ? vela_linear_target_create(target) : import_target(target, buffer))) {
         free(target);
         return NULL;
     }
@@ -615,7 +635,7 @@ struct vela_target *vela_renderer_target(struct vela_renderer *r, struct wlr_buf
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = target->image,
         .viewType = VK_IMAGE_VIEW_TYPE_2D,
-        .format = format->srgb,
+        .format = target->format,
         .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 },
     };
     if (vela_env_one("VELA_DEBUG_DMABUF")) wlr_log(WLR_INFO, "DMABUF trace: before vkCreateImageView (render target)");
@@ -918,31 +938,29 @@ static struct staging_chunk *fresh_upload_chunk(struct vela_renderer *r)
     return chunk;
 }
 
-bool vela_renderer_stage_rows(struct vela_renderer *r, size_t row_bytes, uint32_t rows, uint32_t *staged,
-    struct vela_staging *out)
+uint32_t vela_renderer_stage_rows(struct vela_renderer *r, size_t row_bytes, uint32_t rows, struct vela_staging *out)
 {
-    *staged = 0;
     if (vela_vulkan_unusable(r->vk) || rows == 0 || row_bytes == 0 || row_bytes > VELA_UPLOAD_PIECE_BYTES) {
-        return false;
+        return 0;
     }
     struct staging_chunk *chunk = current_upload_chunk(r);
     if (!chunk || chunk->size - chunk->used < row_bytes) {
         chunk = fresh_upload_chunk(r);
-        if (!chunk) return false;
+        if (!chunk) return 0;
         chunk->used = 0;
         chunk->point = UINT64_MAX; // in use by commands not submitted yet
         r->upload_chunk = chunk->buffer;
     }
     chunk->staged_at = vela_now_ns();
     VkDeviceSize fit = (chunk->size - chunk->used) / row_bytes;
-    *staged = fit < rows ? (uint32_t)fit : rows;
+    uint32_t staged = fit < rows ? (uint32_t)fit : rows;
     out->buffer = chunk->buffer;
     out->offset = chunk->used;
     out->data = chunk->data + chunk->used;
-    VkDeviceSize end = align_piece(chunk->used + (VkDeviceSize)*staged * row_bytes);
+    VkDeviceSize end = align_piece(chunk->used + (VkDeviceSize)staged * row_bytes);
     chunk->used = end < chunk->size ? end : chunk->size;
     ++r->upload_stats.pieces;
-    return true;
+    return staged;
 }
 
 bool vela_renderer_reserve_upload(
@@ -1964,7 +1982,7 @@ static const struct wlr_drm_format_set *get_texture_formats(struct wlr_renderer 
 {
     struct vela_renderer *r = (struct vela_renderer *)wlr;
     if (caps == WLR_BUFFER_CAP_DMABUF) {
-        return &r->vk->texture_formats;
+        return r->vk->lavapipe ? NULL : &r->vk->texture_formats;
     }
     if (caps == WLR_BUFFER_CAP_DATA_PTR) {
         return &r->shm_formats;

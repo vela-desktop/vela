@@ -28,6 +28,11 @@ static const char *const privileged[] = {
     "ext_foreign_toplevel_list_v1",
     "zwlr_foreign_toplevel_manager_v1",
     "vela_toplevel_identifier_v1",
+    "vela_toplevel_icon_v1",
+    // Sandboxed callers can export their own window to a picker. The
+    // session service imports the handle to parent its own dialog.
+    "zxdg_importer_v1",
+    "zxdg_importer_v2",
     // Vela clients discovering their own surfaces.
     "vela_surface_discovery_v1",
     // The clipboard without focus.

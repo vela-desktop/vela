@@ -173,6 +173,33 @@ void testPasswordDots()
     check(vela::lock::passwordCharacters("p\xc3\xa0ss") == 4, "a multibyte character is one dot");
 }
 
+void testPasswordCaret()
+{
+    for (const Look& look : { defaultLook(), expressiveLook() }) {
+        const QColor ink = look.expressive ? look.onSurface : QColor(Qt::white);
+        const double left = look.expressive ? 274 : 264;
+        const double y = look.expressive ? 434 : 430;
+        for (const uint32_t scale120 : { 120u, 150u, 180u, 240u }) {
+            const double scale = scale120 / 120.0;
+            const auto caret = [&](const Scene& scene, int visible) {
+                const QImage image = paint(look, scene, { 800, 600 }, scale120);
+                const double x = left + visible * 12 - 2.5;
+                // Sample above and below the dots so a dot can't pass for a caret.
+                return near(at(image, x, y - 7, scale), ink) && near(at(image, x, y + 7, scale), ink);
+            };
+            check(caret(loginScene(), 0), "caret before the password prompt");
+            Scene scene = loginScene(3);
+            check(caret(scene, 3) && !caret(scene, 0), "caret follows the last dot");
+            scene.passwordSelected = true;
+            check(!caret(scene, 3), "selection replaces the caret");
+            scene = loginScene();
+            scene.mode = Mode::Checking;
+            check(!caret(scene, 0), "no caret while signing in");
+            check(caret(loginScene(200), look.expressive ? 19 : 20), "caret follows the last visible dot");
+        }
+    }
+}
+
 // Ctrl+A: the text fields' selection behind the dots, and nowhere else.
 void testSelection()
 {
@@ -665,6 +692,7 @@ void testBrightLogin()
     check(
         vela::lock::contrast(at(image, 5, 5), Qt::black) >= 4.5, "login ink contrasts against white dimmed for login");
     check(near(at(paint(look, loginScene(1), { 800, 600 }, 120, Qt::white), 267, 430), Qt::black), "dark dot on white");
+    check(near(at(image, 261, 430), Qt::black), "dark caret on white");
 }
 
 } // namespace
@@ -676,6 +704,7 @@ int main(int argc, char** argv)
     testDefaultLogin();
     testExpressiveLogin();
     testPasswordDots();
+    testPasswordCaret();
     testSelection();
     testMessage();
     testCapsLock();

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "pixelaligneditem.h"
+#include "quickitems.h"
 
 #include <QQuickWindow>
 
@@ -83,7 +84,7 @@ void PixelAlignedItem::updatePolish()
         origin += item->position();
         // Keep the offset fixed while a Flickable moves. Use its QML API
         // without linking to Qt Quick's private C++ implementation.
-        if (!m_rect.isEmpty() && item->inherits("QQuickFlickable") && item->property("moving").toBool()) {
+        if (!m_rect.isEmpty() && vela::quick::isFlickable(item) && item->property("moving").toBool()) {
             m_scroll = connect(item, SIGNAL(movingChanged()), this, SLOT(resumeAlignment()));
             return;
         }

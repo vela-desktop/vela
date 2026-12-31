@@ -25,6 +25,9 @@ bool vela_bindings_handle(struct vela_keyboard *keyboard, const struct vela_pres
 // even during keyboard Move/Size.
 bool vela_bindings_handle_priority(struct vela_keyboard *keyboard, const struct vela_press *press, bool *repeats);
 
+// Also available from the compositor's shell recovery panel.
+void vela_bindings_terminal(void);
+
 // The window menu (docs/renderer.md §14.8), drawn by the shell at (lx, ly) in
 // the layout. keyboard: opened from the keyboard (Alt+Space).
 void vela_window_menu_show(struct vela_server *server, struct vela_view *view, double lx, double ly, bool keyboard);

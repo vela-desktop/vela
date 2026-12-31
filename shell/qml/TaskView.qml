@@ -17,7 +17,7 @@ Window {
 
     // The current desktop or the one previewed with a hover or a hold.
     property int shown: Desktops.current
-    property var windows: [] // [{id, title, icon, workspace}]
+    property var windows: [] // [{id, title, appId, workspace}]
     property int revision: 0 // grows at every preview ready
     property var aspects: ({}) // id -> preview width/height
     property string dragging: "" // the window being dragged
@@ -57,7 +57,7 @@ Window {
     Timer { id: releaseFlag; interval: 600; onTriggered: if (!root.visible) Menus.taskViewOpen = false }
     function refresh() {
         windows = Capture.windowList().map(w => ({
-            id: w.id, title: w.title, icon: Apps.iconForAppId(w.appId), appId: w.appId,
+            id: w.id, title: w.title, appId: w.appId,
             workspace: Desktops.workspaceOf(w.id)
         })).filter(w => w.workspace !== -2)
     }
@@ -265,7 +265,7 @@ Window {
                                 x: 12
                                 y: 10
                                 width: parent.width - 52
-                                icon: card.modelData.icon
+                                identifier: card.modelData.id
                                 title: card.modelData.title
                             }
                             // The window's picture, 8 inside the card: where it

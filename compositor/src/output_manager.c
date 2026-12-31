@@ -11,6 +11,7 @@
 #include "output_arrangement.h"
 #include "output_config.h"
 #include "output_preview.h"
+#include "render/renderer.h"
 #include "scene/frame.h"
 #include "scene/scene.h"
 #include "server.h"
@@ -386,6 +387,7 @@ static void arrange_after_hotplug(void *data)
                         break;
                     }
                 }
+                if (vela_vulkan_terminal_failure(server->vulkan)) goto done;
             }
         }
         if (n == 0) {
@@ -496,7 +498,7 @@ static bool commit_head(struct vela_server *server, const struct wlr_output_head
         wlr_output_layout_add(server->output_layout, wanted->output, wanted->x - origin_x, wanted->y - origin_y);
         ok = vela_output_commit_mode(output, &state);
         if (ok) {
-            output->powered = true;
+            vela_output_clear_blanking(output);
             output->mode_before_off = NULL;
             memset(output->custom_before_off, 0, sizeof(output->custom_before_off));
             output->initial_failed = false;
@@ -512,7 +514,7 @@ static bool commit_head(struct vela_server *server, const struct wlr_output_head
         wlr_output_state_set_enabled(&state, false);
         ok = wlr_output_commit_state(wanted->output, &state);
         if (ok) {
-            output->powered = true;
+            vela_output_clear_blanking(output);
             output->mode_before_off = NULL;
             memset(output->custom_before_off, 0, sizeof(output->custom_before_off));
             if (restoring || !wlr_box_empty(&previous)) {

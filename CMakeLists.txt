@@ -79,6 +79,8 @@ if(VELA_LINKER_AS_NEEDED)
     add_link_options("LINKER:--as-needed")
 endif()
 
+include(cmake/VelaDevelopment.cmake)
+
 option(VELA_BUILD_CAPTURE_TOOLS "Build the lightweight screen-dump CLI separately from the GPU test tools" OFF)
 option(VELA_BUILD_GPU_TEST_TOOLS "Build GPU-intensive test clients (only relevant when VELA_BUILD_TOOLS=ON)" ON)
 
@@ -164,7 +166,6 @@ if(VELA_BUILD_SHELL)
     endif()
     find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
     include(cmake/VelaTranslations.cmake)
-    include_directories("${PROJECT_BINARY_DIR}/i18n")
 
     # A model and its meta-object have the same dependencies in the app
     # and in its tests. Keep test-only definitions on the executables.
@@ -219,7 +220,7 @@ if(VELA_BUILD_SHELL)
         set(index 0)
         foreach(source IN LISTS sources)
             if(source MATCHES "/qmlcache/.*_(qml|js|mjs)[.]cpp$")
-                math(EXPR group "${index} / 8")
+                math(EXPR group "${index} / 32")
                 set_source_files_properties("${source}" TARGET_DIRECTORY ${target}
                     PROPERTIES UNITY_GROUP "qml_cache_${group}")
                 math(EXPR index "${index} + 1")
@@ -237,7 +238,7 @@ if(VELA_BUILD_SHELL)
         endif()
     endforeach()
     if(VELA_BUILD_TOOLS)
-        foreach(app IN LISTS vela_qml_apps ITEMS vela-lock vela-report-gui)
+        foreach(app IN LISTS vela_qml_apps ITEMS vela-lock vela-report-gui xdg-desktop-portal-vela)
             if(TARGET ${app})
                 vela_add_qt_import_test(${app}-qt-imports ${app})
             endif()
@@ -282,6 +283,11 @@ if(VELA_BUILD_TOOLS)
         endforeach()
 
         if(Python3_FOUND)
+            # Exercise the CPU ICD separately so it never satisfies a GPU lane.
+            add_test(NAME compositor.lavapipe
+                COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/functional/lavapipe.py)
+            set_tests_properties(compositor.lavapipe PROPERTIES ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}"
+                SKIP_RETURN_CODE 77 TIMEOUT 90 LABELS lavapipe)
             # One entry per module (test_shell.py becomes functional-shell),
             # so each stays well within its timeout however the suite grows.
             file(GLOB VELA_FUNCTIONAL_MODULES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/tests/functional/test_*.py)
@@ -318,6 +324,9 @@ if(VELA_BUILD_TOOLS)
         add_subdirectory(tests/updates)
     endif()
 
+    if(VELA_FAST_TESTS)
+        vela_fast_test_sources("${PROJECT_SOURCE_DIR}")
+    endif()
     include(cmake/VelaMemcheck.cmake)
 
     # Memcheck runs a test tens of times slower: its workflow multiplies every
@@ -331,11 +340,11 @@ if(VELA_BUILD_TOOLS)
             get_property(tests DIRECTORY ${directory} PROPERTY TESTS)
             foreach(test IN LISTS tests)
                 # Start the longest Memcheck cases before the short tests.
-                if(test MATCHES "^(fuzz-replay[.]notifications|compositor[.]text)$")
+                if(test MATCHES "^(fuzz-replay[.]notifications|compositor[.]text|files-views-(tabdestinations|tabs|tabarrivals))$")
                     set_tests_properties(${test} DIRECTORY ${directory} PROPERTIES COST 3)
-                elseif(test MATCHES "^settings-(controls(-no-effects)?|customshortcuts)$")
+                elseif(test MATCHES "^(settings-(controls(-no-effects)?|customshortcuts)|files-(views(-conflicts|-renamelayout)?|(conflicts|renamelayout)-expressive))$")
                     set_tests_properties(${test} DIRECTORY ${directory} PROPERTIES COST 2)
-                elseif(test MATCHES "^shell-(controls|taskbar)(-no-effects)?$")
+                elseif(test MATCHES "^(shell-(controls|taskbar)(-no-effects)?|files-(views-rename|rename-expressive))$")
                     set_tests_properties(${test} DIRECTORY ${directory} PROPERTIES COST 1)
                 endif()
                 get_test_property(${test} TIMEOUT DIRECTORY ${directory} timeout)
@@ -371,6 +380,7 @@ if(VELA_PACKAGE_DEB)
         set(CPACK_PACKAGE_NAME "vela-git")
         set(CPACK_DEBIAN_PACKAGE_CONFLICTS "vela")
         set(CPACK_DEBIAN_PACKAGE_REPLACES "vela")
+        set(CPACK_DEBIAN_PACKAGE_SUGGESTS "mesa-vulkan-drivers")
     else()
         message(FATAL_ERROR "Unknown VELA_PACKAGE_CHANNEL: ${VELA_PACKAGE_CHANNEL}")
     endif()
@@ -424,6 +434,7 @@ if(VELA_PACKAGE_DEB)
         install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-beta"
             DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
         install(FILES "${PROJECT_SOURCE_DIR}/packaging/verify-attestation.py"
+            "${PROJECT_SOURCE_DIR}/packaging/vela-update-packages"
             DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
         install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-state"
             DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")

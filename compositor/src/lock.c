@@ -777,6 +777,20 @@ static bool idle_is_inhibited(const struct vela_lock *lock)
     return idle_is_inhibited_except(lock, NULL);
 }
 
+// screens_off also protects a single dark monitor from being woken by
+// background activity. Keep timing inactivity on the other monitors and
+// during recovery, including a change from Never to a finite deadline.
+static bool screen_timer_paused(const struct vela_lock *lock)
+{
+    if (!lock->screens_off) return false;
+    struct vela_output *output;
+    wl_list_for_each(output, &lock->server->outputs, link)
+    {
+        if ((output->powered && output->wlr->enabled) || output->wake_retry || output->wake_after_ns) return false;
+    }
+    return true;
+}
+
 static void sync_idle_inhibit(struct vela_lock *lock, const struct wlr_idle_inhibitor_v1 *ignore, bool rearm_timer)
 {
     const bool inhibited = idle_is_inhibited_except(lock, ignore);
@@ -786,7 +800,8 @@ static void sync_idle_inhibit(struct vela_lock *lock, const struct wlr_idle_inhi
     // Rearm the idle timer only on an active -> inactive transition (e.g. a
     // video player closing or unmapping its window). A manually locked
     // screen still needs a deadline when the last inhibitor ends.
-    if (rearm_timer && lock->was_inhibited && !inhibited && !lock->locking && !lock->screens_off && lock->idle_timer) {
+    if (rearm_timer && lock->was_inhibited && !inhibited && !lock->locking && lock->idle_timer
+        && !screen_timer_paused(lock)) {
         // Even with Never on this source, a later source change counts
         // the idle interval from the last release.
         lock->screen_origin_ns = vela_now_ns();
@@ -870,7 +885,7 @@ void vela_lock_screen_timeout(struct vela_lock *lock, int ms, bool restart)
         wl_event_source_timer_update(lock->idle_timer, 0);
         return;
     }
-    if (lock->screens_off) return;
+    if (screen_timer_paused(lock)) return;
     const int64_t previous = (now - lock->screen_origin_ns) / VELA_NS_PER_MS;
     const int elapsed = previous < INT_MAX ? (int)previous : INT_MAX;
     // Keep an overdue screen's existing grace period. A later deadline
@@ -934,7 +949,7 @@ static void reset_idle(struct vela_lock *lock, bool physical)
     struct vela_output *output;
     wl_list_for_each(output, &server->outputs, link)
     {
-        if (!output->powered) {
+        if (!output->powered || (physical && output->wake_after_ns)) {
             vela_output_set_powered(output, true);
             if (!output->powered) {
                 any_off = true;

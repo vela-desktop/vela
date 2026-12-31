@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "places.h"
-#include "../../common/src/dbusreply.h"
 
+#include "../../common/dbuscall.h"
 #include "foldermodel.h"
 #include "links.h"
 #include "transferlocks.h"
@@ -14,8 +14,6 @@
 #include <QDBusMessage>
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -359,7 +357,7 @@ void Places::readVolumes()
     Q_UNUSED(registered);
     QDBusMessage call = QDBusMessage::createMethodCall(udisks, QStringLiteral("/org/freedesktop/UDisks2"),
         QStringLiteral("org.freedesktop.DBus.ObjectManager"), QStringLiteral("GetManagedObjects"));
-    vela::dbus::watch<ManagedObjects>(this, QDBusConnection::systemBus().asyncCall(call), [this](const auto& reply) {
+    const auto read = [this](const QDBusPendingReply<ManagedObjects>& reply) {
         m_readingVolumes = false;
         if (reply.isError()) {
             return; // no udisks: only mounted drives
@@ -435,7 +433,8 @@ void Places::readVolumes()
             system.connect(udisks, QString(), QStringLiteral("org.freedesktop.DBus.Properties"),
                 QStringLiteral("PropertiesChanged"), this, SLOT(onVolumesChanged()));
         }
-    });
+    };
+    vela::dbus::call(QDBusConnection::systemBus(), call, this, read);
 }
 
 void Places::onVolumesChanged()
@@ -449,11 +448,7 @@ void Places::mount(const QString& volume)
     QDBusMessage call = QDBusMessage::createMethodCall(udisks, volume, QStringLiteral("org.freedesktop.UDisks2.Filesystem"),
         QStringLiteral("Mount"));
     call << QVariantMap { { QStringLiteral("auth.no_user_interaction"), false } };
-    // The password (polkit) can take a while.
-    auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(call, 5 * 60 * 1000), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, volume] {
-        watcher->deleteLater();
-        const QDBusPendingReply<QString> reply = *watcher;
+    const auto done = [this, volume](const QDBusPendingReply<QString>& reply) {
         if (reply.isError()) {
             const QString name = reply.error().name();
             emit mounted(volume, {},
@@ -464,7 +459,9 @@ void Places::mount(const QString& volume)
             emit mounted(volume, reply.value(), {});
         }
         refreshDrives();
-    });
+    };
+    // The password (polkit) can take a while.
+    vela::dbus::call(QDBusConnection::systemBus(), call, this, done, 5 * 60 * 1000);
 }
 
 void Places::setTransferGuard(std::function<bool(const QString&)> guard)
@@ -552,10 +549,7 @@ void Places::eject(const QString& device)
             QDBusMessage call =
                 QDBusMessage::createMethodCall(udisks, drive, QStringLiteral("org.freedesktop.UDisks2.Drive"), method);
             call << QVariantMap {};
-            auto* driveWatcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(call), this);
-            connect(driveWatcher, &QDBusPendingCallWatcher::finished, this, [driveWatcher, finish] {
-                driveWatcher->deleteLater();
-                const QDBusPendingReply<> reply = *driveWatcher;
+            vela::dbus::call(QDBusConnection::systemBus(), call, this, [finish](const QDBusPendingReply<>& reply) {
                 // An unsupported power-off/eject does not undo a successful unmount.
                 if (reply.isError() && !reply.error().name().endsWith(QLatin1String("NotSupported"))) {
                     finish(QCoreApplication::translate("Files", "Couldn't eject the drive: %1")
@@ -570,11 +564,7 @@ void Places::eject(const QString& device)
         QDBusMessage unmount = QDBusMessage::createMethodCall(
             udisks, block, QStringLiteral("org.freedesktop.UDisks2.Filesystem"), QStringLiteral("Unmount"));
         unmount << QVariantMap {};
-        auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(unmount), this);
-        auto keepAlive = weakNext.lock();
-        connect(watcher, &QDBusPendingCallWatcher::finished, this, [watcher, finish, keepAlive] {
-            watcher->deleteLater();
-            const QDBusPendingReply<> reply = *watcher;
+        const auto unmounted = [finish, keepAlive = weakNext.lock()](const QDBusPendingReply<>& reply) {
             if (reply.isError() && !reply.error().name().endsWith(QLatin1String("NotMounted"))) {
                 finish(reply.error().name().endsWith(QLatin1String("DeviceBusy"))
                         ? QCoreApplication::translate(
@@ -586,7 +576,8 @@ void Places::eject(const QString& device)
             if (keepAlive) {
                 (*keepAlive)();
             }
-        });
+        };
+        vela::dbus::call(QDBusConnection::systemBus(), unmount, this, unmounted);
     };
     (*unmountNext)();
 }

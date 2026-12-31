@@ -47,7 +47,7 @@ renderer this means, in order of importance:
 | Decision | Choice | Consequence |
 |---|---|---|
 | Scene | **entirely our own**, not `wlr_scene` | what `wlr_scene` did (damage, feedback, scanout...) we do ourselves, and do better (§5) |
-| Graphics API | **Vulkan only**, version **1.4** | no GLES/pixman fallback; explicit minimum requirement (§7.1) |
+| Graphics API | **Vulkan only**, version **1.4** | prefer a GPU, allow Mesa Lavapipe on the CPU (§7.1) |
 | Towards wlroots | our renderer also presents itself as a **`wlr_renderer`** | what wlroots draws by itself (hardware cursor, screencopy, output captures, uploading app buffers) uses our device and our shaders; no second renderer (§7.2) |
 | Blur | **always live** | whatever is behind gets blurred on every frame in which it changes; it must be cheap by construction (§8) |
 | Default scale | **chosen by Vela from the monitor's DPI**, in 25% steps | like Windows; the user can change it (§3.8) |
@@ -57,7 +57,7 @@ renderer this means, in order of importance:
 | Vela's title bar | **designed here**, drawn by the compositor | §9 |
 | Title bar tint | **derived from the wallpaper**, like Mica | §9.4 |
 | Title bar font | **KDE's**, for now | §9.5 |
-| Icons | **always SVG**, drawn at the exact physical size | §9.6 |
+| Icons | Prefer SVG for theme icons, drawn at the exact physical size | §9.6 |
 
 wlroots remains the "plumbing": backends (DRM/KMS, session, libinput, nested,
 headless), `wlr_output` (modes, atomic commits, VRR), the protocols (xdg-shell,
@@ -449,8 +449,15 @@ margin grows by itself.
   read with GPU timestamps (`vkCmdWriteTimestamp2`) brought onto
   `CLOCK_MONOTONIC` with `VK_KHR_calibrated_timestamps`. Without calibrated
   timestamps, the duration of the GPU work plus the commit is used. The cost
-  used is the maximum in a ring of 64 measurements over the last second,
-  retaining at least the last eight when available.
+  used on hardware is the maximum in a ring of 64 measurements over the
+  last second, retaining at least the last eight when available.
+  On Lavapipe the commit includes the synchronous Vulkan work and the
+  copy to the output buffer. Use the maximum of the last four deliveries.
+  On headless outputs at 75 and 180 Hz, one slow restore on the first
+  output could leave its next animation starting over 20 ms in the future.
+  The faster output repeatedly sampled the initial position. A shorter
+  history lets the prediction recover while still reacting immediately
+  to a new slow frame.
 - **The margin** starts at 1 ms. A frame that shows up late
   makes it grow immediately (+max(0.25 ms, period/10)); then it comes back down
   by 0.25 ms per second. The first second after startup or a mode change doesn't
@@ -690,9 +697,10 @@ GPU and frame presentation.
 ### 7.1 Minimum requirement
 
 **Vulkan 1.4** (dynamic rendering and synchronization2 from 1.3, timeline
-semaphores from 1.2, push descriptors from 1.4: textures are bound on every draw
-without descriptor pools) plus the extensions needed to exchange buffers with
-the kernel and with clients:
+semaphores from 1.2 and push descriptors from 1.4) is required on every
+device. Vela checks these features and a graphics queue. Hardware rendering
+also needs the following extensions to exchange buffers with the kernel and
+clients.
 
 - `VK_EXT_image_drm_format_modifier`, `VK_EXT_external_memory_dma_buf`,
   `VK_KHR_external_memory_fd`, `VK_EXT_queue_family_foreign`
@@ -701,14 +709,70 @@ the kernel and with clients:
 - optional: `VK_KHR_calibrated_timestamps` (when the GPU finishes a frame, for
   late latching §4.3; without it, only the duration is measured)
 
-In practice: AMD GCN and later (RADV) and Intel Gen9/Skylake and later (ANV)
-with Mesa ≥ 25.0, NVIDIA with the proprietary driver ≥ 570 or NVK. Without
-Vulkan 1.4 Vela can't be used: this is written in the README and reported at
-startup with an understandable message, not a crash.
+Examples include AMD GCN and later (RADV) and Intel Gen9/Skylake and later
+(ANV) with Mesa ≥ 25.0, and NVIDIA with the proprietary driver ≥ 570 or NVK.
+
+**CPU compatibility on main (0.3).** This supersedes the GPU-only requirement
+for the experimental branch. Beta 0.2 still requires a GPU. A compatible GPU
+always wins, even when the loader lists Mesa Lavapipe first. Hardware
+selection requires a render node and at least one importable sRGB output
+format and modifier that supports blending. Only if no GPU qualifies can
+Vela select a CPU device with driver ID
+`VK_DRIVER_ID_MESA_LLVMPIPE`. This lets a [VM without 3D acceleration](virtual-machines.md#without-3d-acceleration)
+use the same Vulkan renderer, color conversions, live blur and shaders.
+Explicit hardware allocator requests and `VELA_REQUIRE_GPU=1` disable the
+fallback. Errors opening a selected device, checking the chosen allocator's
+export requirements or creating its buffers retain their usual failure paths.
+Vela never switches devices to recover from memory exhaustion or device loss.
+
+Lavapipe accepts `wl_shm` clients. Vela omits DMA-BUF and explicit sync
+globals and uses a writable wlroots allocator, such as DRM dumb buffers on
+virtio-gpu. Each output or capture buffer has its own persistent, host-coherent
+linear sRGB image. The queue writes to this private image. A host barrier and
+a completed timeline point precede copying the damaged rows to the destination.
+The first copy and the retry after a failed copy cover the whole buffer.
+For asynchronous captures a source lock keeps the completed image alive while
+the event loop copies bounded slices. Synchronous cursor and legacy capture
+reads can also use this image while a texture upload is pending. Direct
+client scanout is unavailable.
+
+For window capture on Lavapipe, Vela advertises ARGB8888 first so
+previews keep their alpha channel. It also offers XRGB8888 from the
+same image. A PipeWire client may negotiate BGRx and the portal needs
+the corresponding buffer format before it can start the stream.
+
+On a GPU, Vela checks the first window buffer and uses wlroots to
+negotiate capture formats on a temporary source. On resize, existing
+sessions receive a single update once the new constraints are usable.
+A failed request gets a stopped source and the next request can retry
+at the same size.
+
+At startup Vela's Qt Quick clients check Qt's existing Wayland registry.
+When the private Vela surface discovery global is visible and Linux DMA-BUF
+is absent, they default to `QSG_RHI_PREFER_SOFTWARE_RENDERER=1`. This lets
+Qt choose a Vulkan device that can present even if it also sees a GPU
+unusable on this display. The default stays private to the client. An
+explicit value, including an empty one, takes precedence.
+
+On the CPU Vela draws the interior of a rounded opaque window without
+blending. Insetting each side by one third of the radius puts even the
+diagonal inside the corner arc. One extra pixel protects the antialiased
+edge, which still uses the rounded coverage shader. A reverse pass
+culls draws hidden behind an opaque part of a later texture. Every blur
+breaks this coverage calculation because it needs the scene below.
+A fully transparent black upload can skip a blended draw and its masked blur.
+The final blur upsample can also omit the outer margin, retaining one texel
+for bilinear sampling. A margin that meets the output edge stays intact.
+This keeps the earlier filter passes and the sample coordinates unchanged.
+These checks use private texture data. When the linear target supports
+transfer writes, Vela can copy a matching opaque, untransformed 1:1 XRGB8888
+draw directly into it. The private upload sets the unused alpha byte to
+opaque because an image copy bypasses texture swizzling. Other draws keep
+using the normal graphics pipeline.
 
 ### 7.2 A device of our own
 
-Vela creates its own `VkInstance`/`VkDevice` on the output's GPU
+On hardware Vela creates its own `VkInstance`/`VkDevice` on the output's GPU
 (`VK_EXT_physical_device_drm` compared with the backend's DRM device). We don't
 use the wlroots renderer for drawing. To allocate output buffers we write our
 own `wlr_allocator` (`wlr_allocator_init` is public): GBM buffers with an
@@ -736,6 +800,7 @@ the same synchronization. The code is in `compositor/src/render/`:
 |---|---|
 | `renderer.h` | the public API the rest of the compositor uses; `render.h` holds the structs the render files share |
 | `vulkan.c` | device, importable formats (textures, render targets, wl_shm), dmabuf import |
+| `linear.c` | private linear images and damage copies for writable output and capture buffers on Lavapipe |
 | `renderer.c` | GPU submission with a timeline semaphore, deferred destruction (typed lists of retired images and used semaphores, freed when the timeline reaches their point), staging memory for uploads (uncached, in 8 MiB pieces within a 128 MiB budget) and for readbacks (cached: captures read it with the CPU), dmabuf render targets, pipelines; syncobj timeline for app releases and GPU timestamps (S3); the `wlr_renderer` |
 | `texture.c` | textures from dmabuf (one import per buffer) and from memory (upload of changed areas only, deferred over frames when above the staging budget), the image-size limits of client buffers, pixel reads |
 | `pass.c` | drawing: textured or solid-color quads, rectangle clipping, barriers, implicit and explicit sync, timing; the `wlr_render_pass`. Passes belong to the renderer: a finished one goes back on its free list (at most four) with its arrays, so a frame allocates nothing once they are large enough ([allocation policy](memory-allocation-policy.md#7-the-frame-path)) |
@@ -799,6 +864,8 @@ margin, the plan of each frame, §4) is `compositor/src/frame_clock.c`.
 The scene and the frame are in `compositor/src/scene/` (§5, §6).
 
 ### 7.3 Client buffers and synchronization
+
+The hardware path supports the following mechanisms.
 
 - dmabuf: imported with the client's modifier, cached per buffer; ownership
   transfer from the "foreign" queue on every use.
@@ -1156,11 +1223,8 @@ shadows, animations.
 **Second version (October 2026)**: for Wayland apps too, with `xdg-decoration`
 (Vela offers the server-side bar to apps that don't ask for their own; Qt and KDE
 accept it, GTK4 doesn't). The bar is part of the geometry for them too, and apps
-get the part below. On the left, the app icon (from the `.desktop` file via
-`app_id`, `StartupWMClass` or, for a Steam game, the id in its shortcut's `Exec`
-(`common/steamgame.h`, the rule the shell uses too), from KDE's icon theme, an SVG drawn with librsvg at
-the physical size; without librsvg, which is optional, no icon): a click opens
-the window menu, a double click closes the window. The background is the Mica
+get the part below. On the left, clicking the window icon (§9.6) opens
+the window menu and double-clicking it closes the window. The background is the Mica
 tint: the shell computes the bar's two colors (`mica <active> <inactive>`, §9.4)
 from the desktop wallpaper's average color, made safe for text and mixed with
 Windows 11's gray (more so when inactive), with the same formula Vela's apps use
@@ -1231,7 +1295,7 @@ message with FreeType directly).
   width cuts it at another glyph
   ([font rendering](font-rendering-improvements.md)).
   The font is **KDE's** (§9.5).
-- **App icon**: **always SVG** when the theme offers it (§9.6).
+- **Window icon**: prefer SVG when drawing a theme icon (§9.6).
 - **A single shape**: the bar and the app's content are clipped together as one
   rounded rectangle, with the shadow around the whole. When maximized or snapped,
   no corners on the sides touching the edges.
@@ -1273,9 +1337,36 @@ Sizes in points become logical pixels at 96 DPI (10 pt = 13.33 px) and then
 physical pixels with the output's scale. The font is read once, when the first
 title bar is drawn: a font changed in KDE applies from the next session.
 
-### 9.6 Icons, always SVG
+### 9.6 Window icons
 
-For sharpness at every scale, icons are drawn **from the vector**, at the exact
+As of 0.3 (#446), the title bar and shell use the same order.
+
+1. An explicit `xdg-toplevel-icon-v1` request overrides the default icon
+   until reset. Try its exact theme name first, then its pixels. The last
+   request before a surface commit takes effect with that commit.
+2. Try the installed app icon, then the theme name matching the app ID.
+   The desktop entry can match by ID, `StartupWMClass` or the Steam game ID
+   in `Exec` (`common/steamgame.h`). Even without a shortcut, a window named
+   `steam_app_<id>` can use the installed `steam_icon_<id>`.
+3. On XWayland use `_NET_WM_ICON` if those lookups failed. This preserves
+   high-resolution launcher artwork when a client supplies a small bitmap.
+   Without a usable icon the shell shows its generic icon and the bar leaves
+   the space to the title.
+
+Vela converts the advertised Wayland shared-memory formats to premultiplied
+ARGB8888, including RGB565, 10-bit channels and half floats. On XWayland,
+each completed read updates the icon even if another change is already
+queued. Unmapping the window cancels any outstanding result.
+
+Window icons follow the foreign toplevel identifier. The shell can reconnect
+and receive the current icons. A grouped button considers its visible windows
+in order of most recent activation within each priority. The icons do not
+change which windows belong together or which shortcut launches the app.
+A replacement at the same size must still damage the icon. A serial on each
+frozen buffer node distinguishes replacements even when both node and
+texture addresses are reused between frames.
+
+For sharpness at every scale, theme SVGs are drawn **from the vector**, at the exact
 physical size: a 16-logical-unit icon is 20 pixels at 125% and 24 at 150%, drawn
 directly at that size.
 
@@ -1286,8 +1377,8 @@ directly at that size.
   specification, has a C API, doesn't drag cairo and glib into the compositor and
   is in Arch's official repositories. The alternative, should it be missing in
   some distribution: lunasvg (C++, small) included in the source tree. **Today**
-  the compositor uses librsvg, optional at build time (without it the bar has no
-  icon); resvg stays postponed (S6).
+  the compositor uses librsvg, optional at build time. Without it the bar can
+  still draw client-supplied pixels. resvg stays postponed (S6).
 - Drawn icons are cached per (icon, physical size).
 
 ## 10. Measurements and tests
@@ -1390,7 +1481,7 @@ matched it; then `wlr_scene` went away. Each stage closes only with its tests.
 - Title bar in this document → §9
 - Tint derived from the wallpaper → §9.4
 - KDE's font, for now → §9.5
-- Icons always SVG → §9.6
+- Window icons → §9.6
 - Context menus copied from Windows 11, drawn by the shell → §14
 
 New questions will come up while writing the code: they are added here.

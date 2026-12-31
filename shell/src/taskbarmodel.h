@@ -35,6 +35,7 @@ public:
         KeyRole = Qt::UserRole + 1,
         NameRole,
         IconRole,
+        IconWindowIdsRole,
         PinnedRole,
         WindowCountRole,
         WindowActiveRole,

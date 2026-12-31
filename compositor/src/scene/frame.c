@@ -577,6 +577,7 @@ static void visit(struct vela_scene *scene, struct vela_node *node, double lx, d
         e->key = node;
         e->texture = buffer->texture;
         e->content = vela_texture_content(buffer->texture);
+        e->buffer_serial = buffer->serial;
         e->src = src;
         e->transform = buffer->transform;
         e->box = box;
@@ -748,7 +749,9 @@ static void expand_damage_for_blur(const struct vela_elements *elements, struct 
 // that switch has no damage of its own, so a new content counts as a change.
 static bool same_look(const struct vela_element *a, const struct vela_element *b)
 {
-    bool same_texture = a->surface ? true : a->texture == b->texture;
+    // Replacing a title bar icon with one of the same size can reuse both
+    // addresses before the next frame. The replacement still needs damage.
+    bool same_texture = a->surface || (a->buffer_serial == b->buffer_serial && a->texture == b->texture);
     return a->surface == b->surface && same_texture && a->content == b->content && same_box(&a->box, &b->box)
         && same_fbox(&a->src, &b->src) && a->transform == b->transform && a->opacity == b->opacity
         && a->linear == b->linear && vela_same_color(&a->color, &b->color) && same_box(&a->shape_rect, &b->shape_rect)
@@ -1511,6 +1514,38 @@ static const struct vela_element *scanout_candidate(struct vela_output_frame *fr
 static bool try_scanout(struct vela_output_frame *frame, const struct vela_element *e, struct wlr_output_state *state);
 static void update_feedback(struct vela_output_frame *frame, const struct vela_element *candidate);
 
+// Damage and animations can keep producing frames during an outage.
+// Count every failed frame, but report each distinct step once per wake.
+enum wake_step {
+    WAKE_SWAPCHAIN_FAILED,
+    WAKE_ACQUIRE_FAILED,
+    WAKE_ACQUIRED,
+    WAKE_BEGIN_FAILED,
+    WAKE_SUBMIT_FAILED,
+    WAKE_SUBMITTED,
+    WAKE_COMMIT_FAILED,
+};
+
+static void note_wake_step(struct vela_output *output, enum wake_step step)
+{
+    static const char *const messages[] = {
+        [WAKE_SWAPCHAIN_FAILED] = "failed to configure swapchain",
+        [WAKE_ACQUIRE_FAILED] = "failed to acquire buffer",
+        [WAKE_ACQUIRED] = "acquired buffer",
+        [WAKE_BEGIN_FAILED] = "failed to begin Vulkan pass",
+        [WAKE_SUBMIT_FAILED] = "Vulkan pass submit failed",
+        [WAKE_SUBMITTED] = "Vulkan pass submitted",
+        [WAKE_COMMIT_FAILED] = "not committed",
+    };
+    bool failed = step != WAKE_ACQUIRED && step != WAKE_SUBMITTED;
+    if (failed && output->wake_failures < UINT_MAX) ++output->wake_failures;
+    unsigned bit = 1u << step;
+    if (output->wake_reported & bit) return;
+    output->wake_reported |= bit;
+    wlr_log(failed ? WLR_ERROR : WLR_INFO, "%s: wake frame %s (last seq=%u)", output->wlr->name, messages[step],
+        output->wlr->commit_seq);
+}
+
 bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double ly, struct wlr_output_state *pending)
 {
     struct wlr_output *output = frame->output;
@@ -1652,8 +1687,12 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
     // and meanwhile the other outputs would miss theirs (with a 75 Hz next to
     // it, the 180 Hz dropped below 60 fps).
 
+    // The protected modeset may still be showing black. Keep a failed
+    // acquisition eligible for retry until a scene commit succeeds.
+    const bool wake = frame->owner->wake_frame_pending;
     // Direct scanout: no drawing, the app's buffer goes on screen.
     if (candidate && try_scanout(frame, candidate, state)) {
+        if (wake) vela_output_wake_frame_committed(frame->owner, true);
         // The client's own complete buffer is on screen; no region of ours
         // shaped it.
         frame->damage_unknown = false;
@@ -1683,17 +1722,22 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
     }
 
     if (!wlr_output_configure_primary_swapchain(output, state, &output->swapchain)) {
+        frame->commit_failed = wake;
+        if (wake) note_wake_step(frame->owner, WAKE_SWAPCHAIN_FAILED);
         frame->delivered = previous_delivery;
         wlr_output_state_finish(&own);
         return false;
     }
     struct wlr_buffer *buffer = wlr_swapchain_acquire(output->swapchain);
     if (!buffer) {
+        frame->commit_failed = wake;
+        if (wake) note_wake_step(frame->owner, WAKE_ACQUIRE_FAILED);
         frame->delivered = previous_delivery;
         wlr_output_state_finish(&own);
         return false;
     }
 
+    if (wake) note_wake_step(frame->owner, WAKE_ACQUIRED);
     // This frame's damage (for the backend) and that of the buffer we're about
     // to reuse (for the buffer age: what it lacks compared with now).
     struct vela_region frame_damage, buffer_damage;
@@ -1752,16 +1796,20 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
         vela_pass_add_rect(pass, &all, &black, &buffer_damage, false, NULL, 0.0f);
         vela_draw_elements(scene, pass, elements, &buffer_damage, transform, width, height);
         wlr_output_add_software_cursors_to_render_pass(output, vela_pass_wlr(pass), &cursors.region);
+        vela_pass_set_damage(pass, &buffer_damage);
         vela_pass_measure(pass);
         struct vela_pass_result result;
         ok = vela_pass_submit(pass, &result);
+        if (wake) note_wake_step(frame->owner, ok ? WAKE_SUBMITTED : WAKE_SUBMIT_FAILED);
         if (ok) {
             frame->delivered.point = result.point;
             frame->delivered.timing_slot = result.timing_slot;
             vela_add_release_points(scene, elements, frame->renderer, result.sync_point);
         }
+    } else if (wake) {
+        note_wake_step(frame->owner, WAKE_BEGIN_FAILED);
     }
-
+    const bool submitted_pass = ok;
     // A failed clip can leave parts of a reused buffer showing the old
     // desktop. A future full redraw cannot undo an exposed DRM frame.
     if (ok && vela_region_failures != drawing_failures && frame->owner->drm_connector && frame->owner->server->locked) {
@@ -1834,6 +1882,13 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
             wlr_output_state_finish(&no_color);
         }
     }
+    if (wake) {
+        if (ok) {
+            vela_output_wake_frame_committed(frame->owner, false);
+        } else if (submitted_pass) {
+            note_wake_step(frame->owner, WAKE_COMMIT_FAILED);
+        }
+    }
     if (ok && frame->night_commit_pending && !color_commit_failed) {
         frame->night_gamma_committed = frame->night_transform != NULL;
         frame->night_clear_needed = false;
@@ -1855,7 +1910,10 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
         // The frame didn't reach the output: its damage must be redrawn.
         frame->delivered = previous_delivery;
         frame->commit_failed = true;
-        wlr_damage_ring_add(&frame->ring, &submitted.region);
+        // The ring has already rotated. If drawing failed, also restore
+        // the accumulated damage of this buffer, including a new buffer's
+        // implicit full redraw. A failed commit alone kept those pixels.
+        wlr_damage_ring_add(&frame->ring, submitted_pass ? &submitted.region : &cursors.region);
     }
     if (color_commit_failed) {
         // Also needed when the buffer-only retry succeeded: that success

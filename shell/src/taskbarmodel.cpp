@@ -8,6 +8,7 @@
 #include "launcherentry.h"
 #include "workspaces.h"
 #include "foreigntoplevels.h"
+#include "windowiconname.h"
 #include "shellcontroller.h"
 
 #include <QSettings>
@@ -193,7 +194,7 @@ QList<TaskbarModel::Item> TaskbarModel::buildItems()
             }
         }
         if (!item) {
-            Item fresh { key, desktopId, window->title, window->appId, false, {} };
+            Item fresh { key, desktopId, window->title, windowThemeName(window->appId), false, {} };
             if (!desktopId.isEmpty()) {
                 const QVariantMap entry = m_apps->entry(desktopId);
                 fresh.name = entry.value(QStringLiteral("name")).toString();
@@ -421,9 +422,17 @@ QVariant TaskbarModel::data(const QModelIndex& index, int role) const
             }
         }
         return QString();
-    case WindowIdsRole: {
+    case WindowIdsRole:
+    case IconWindowIdsRole: {
+        // Only this display's visible group, most recent first for icons.
+        // Leave the opening order used by previews and cycling untouched.
+        auto windows = item.windows;
+        if (role == IconWindowIdsRole && windows.size() > 1) {
+            std::stable_sort(windows.begin(), windows.end(),
+                [](const auto* a, const auto* b) { return a->lastActivated > b->lastActivated; });
+        }
         QStringList ids;
-        for (const ForeignToplevel* window : item.windows) {
+        for (const ForeignToplevel* window : std::as_const(windows)) {
             if (!window->identifier.isEmpty()) {
                 ids << window->identifier;
             }
@@ -443,6 +452,7 @@ QHash<int, QByteArray> TaskbarModel::roleNames() const
         { KeyRole, "key" },
         { NameRole, "name" },
         { IconRole, "iconName" },
+        { IconWindowIdsRole, "iconWindowIds" },
         { PinnedRole, "pinned" },
         { WindowCountRole, "windowCount" },
         { WindowActiveRole, "windowActive" },

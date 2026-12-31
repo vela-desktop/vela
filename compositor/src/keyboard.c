@@ -600,7 +600,8 @@ static void handle_key(struct wl_listener *listener, void *data)
             // The shell may need a full Qt/Wayland map round-trip. Show the
             // taskbar in the current compositor tick after a successful send,
             // without altering the game's fullscreen protocol state.
-            if (input->super_opens_start && vela_shell_send(server, "toggle-start")) {
+            if (input->super_opens_start && !inhibited && !vela_shell_retry(server)
+                && vela_shell_send(server, "toggle-start")) {
                 vela_fullscreen_preview_start(server);
             }
         }

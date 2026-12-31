@@ -281,14 +281,10 @@ static void load_desktop_entries(struct vela_icons *icons)
 //
 // The app_id comes from the client, which chooses it freely: it is only ever
 // an icon name, one file name component, never a path. An absolute path is
-// accepted only from a .desktop file's Icon= (docs/security-model.md). NULL
-// when the app_id is not one component: then it matches nothing, not even a
-// .desktop file's StartupWMClass.
+// accepted only from a .desktop file's Icon= (docs/security-model.md).
+// lookup() checks the component before any desktop entry can match it.
 static const char *icon_name(struct vela_icons *icons, const char *app_id)
 {
-    if (!vela_path_component_safe(app_id)) {
-        return NULL;
-    }
     if (!icons->desktop_loaded) {
         load_desktop_entries(icons);
     }
@@ -595,27 +591,47 @@ static void render(const char *path, int size, struct vela_image *image)
 #endif
 }
 
-bool vela_icons_app(struct vela_icons *icons, const char *app_id, int size, struct vela_image *out)
+static void draw_name(struct vela_icons *icons, const char *name, int size, struct vela_image *image)
+{
+    char path[PATH_MAX];
+    if (find_file(icons, name, size, path, sizeof(path))) {
+        render(path, size, image);
+    }
+}
+
+static bool lookup(struct vela_icons *icons, const char *id, bool theme_only, int size, struct vela_image *out)
 {
     *out = (struct vela_image) { 0 };
     // Neither a .desktop id nor an icon file's name is this long (NAME_MAX),
     // so there is nothing to find, and nothing to remember: the cache's keys
     // stay short whatever a client sends.
-    if (strlen(app_id) > VELA_ICON_APP_ID_MAX) {
+    if (!vela_path_component_safe(id) || strlen(id) > VELA_ICON_APP_ID_MAX) {
         return false;
     }
-    const struct vela_image *cached = vela_icon_cache_find(icons->cache, app_id, size);
+    // A slash cannot occur in an app_id key. Keep theme names separate:
+    // xdg_toplevel_icon.set_name never names a desktop entry.
+    char theme_key[VELA_ICON_APP_ID_MAX + 2];
+    if (theme_only) {
+        snprintf(theme_key, sizeof(theme_key), "/%s", id);
+    }
+    const char *key = theme_only ? theme_key : id;
+    const struct vela_image *cached = vela_icon_cache_find(icons->cache, key, size);
     if (!cached) {
         struct vela_image drawn = { 0 };
-        char path[PATH_MAX];
-        if (find_file(icons, icon_name(icons, app_id), size, path, sizeof(path))) {
-            render(path, size, &drawn);
+        const char *name = theme_only ? id : icon_name(icons, id);
+        draw_name(icons, name, size, &drawn);
+        if (!drawn.pixels && strcmp(name, id) != 0) {
+            draw_name(icons, id, size, &drawn);
+        }
+        char steam[VELA_STEAM_APP_ID_SIZE];
+        if (!drawn.pixels && !theme_only && vela_steam_icon_name(id, steam) && strcmp(name, steam) != 0) {
+            draw_name(icons, steam, size, &drawn);
         }
         if (!drawn.pixels) {
-            wlr_log(WLR_DEBUG, "Icons: no icon for %s", app_id);
+            wlr_log(WLR_DEBUG, "Icons: no icon for %s", id);
         }
         // A miss is remembered too: it is the lookup that searched the most.
-        cached = vela_icon_cache_insert(icons->cache, app_id, size, &drawn);
+        cached = vela_icon_cache_insert(icons->cache, key, size, &drawn);
     }
     if (!cached->pixels) {
         return false;
@@ -628,6 +644,16 @@ bool vela_icons_app(struct vela_icons *icons, const char *app_id, int size, stru
     out->pixels = VELA_NEW_N(uint32_t, count);
     memcpy(out->pixels, cached->pixels, vela_size_mul(count, sizeof(uint32_t)));
     return true;
+}
+
+bool vela_icons_app(struct vela_icons *icons, const char *app_id, int size, struct vela_image *out)
+{
+    return lookup(icons, app_id, false, size, out);
+}
+
+bool vela_icons_named(struct vela_icons *icons, const char *name, int size, struct vela_image *out)
+{
+    return lookup(icons, name, true, size, out);
 }
 
 int vela_icons_cached(const struct vela_icons *icons)

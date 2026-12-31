@@ -13,7 +13,7 @@ import tempfile
 import time
 import unittest
 
-from harness import BUILD, TIME_SCALE, PrivateBus, Session
+from harness import BUILD, TIME_SCALE, PrivateBus, Session, tool
 from test_session import child_compositor
 from test_touch import TouchSession
 
@@ -47,6 +47,7 @@ class Vulkan(unittest.TestCase):
         with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
             env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_FORCE_STDERR_LOGGING="1",
                        QSG_RHI_BACKEND="opengl", QT_QUICK_BACKEND="software", PIPEWIRE_REMOTE="vela-nonexistent")
+            subprocess.run([tool("vela-rendering-probe"), "gpu"], env=env, check=True, timeout=10 * TIME_SCALE)
             for command in ([FILES, env["HOME"]], [SETTINGS, "--page", "personalization"]):
                 with self.subTest(program=os.path.basename(command[0])):
                     path = vela.next_client_log()

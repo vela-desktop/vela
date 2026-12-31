@@ -38,6 +38,7 @@ depends=(
 )
 makedepends=('cmake' 'shaderc' 'vulkan-headers' 'wayland-protocols>=1.37' 'qt6-tools' 'qt6-multimedia')
 optdepends=(
+    'vulkan-swrast: Vulkan 1.4 CPU rendering with Mesa Lavapipe when no suitable GPU is available'
     'cosign: verify downloaded prebuilt package attestations without gh'
     'networkmanager: network and Wi-Fi (quick settings and Settings)'
     'bluez: Bluetooth, all it needs (docs/bluetooth.md)'
@@ -114,6 +115,7 @@ package() {
     install -Dm755 "$_name/packaging/vela-update-beta" "$pkgdir/usr/lib/vela/vela-update-beta"
     install -Dm644 "$_name/packaging/verify-attestation.py" "$pkgdir/usr/lib/vela/verify-attestation.py"
     install -Dm755 "$_name/packaging/vela-update-state" "$pkgdir/usr/lib/vela/vela-update-state"
+    install -Dm644 "$_name/packaging/vela-update-packages" "$pkgdir/usr/lib/vela/vela-update-packages"
     install -Dm644 "$_name/packaging/arch/vela-qt-private-rebuild.hook" \
         "$pkgdir/usr/share/libalpm/hooks/vela-qt-private-rebuild.hook"
     install -Dm755 "$_name/packaging/arch/vela-qt-rebuild-notice" \

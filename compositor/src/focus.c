@@ -60,6 +60,8 @@ static void give_up_modal_hold(struct vela_server *server)
     if (!server->focused_layer) {
         vela_focus_refocus(server);
     }
+    // With no windows to refocus there may be no scene change.
+    vela_shell_recovery_refresh(server, false);
 }
 
 static void handle_modal_client_gone(struct wl_listener *listener, void *data)

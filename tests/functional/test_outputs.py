@@ -91,9 +91,10 @@ class Outputs(unittest.TestCase):
         self.vela.input("move", 100, 100)
         state, child = self.child_of(parent)
         self.assertEqual(state.window(child)["output"], "HEADLESS-2")
-        dialog = state.window(child)
-        self.assertGreaterEqual(dialog["x"], second["x"])
-        self.assertLessEqual(dialog["x"] + dialog["w"], second["x"] + second["w"])
+        # A same-client transient still opens in the middle of the output,
+        # even though its parent is off center.
+        x, y, w, h = self.vela.wait_still(child)
+        self.assertEqual((x, y), (second["x"] + (second["w"] - w) // 2, second["y"] + (second["h"] - h) // 2))
 
     def test_initially_maximized_transient_uses_parent_output_dimensions(self):
         state = self.add_second()

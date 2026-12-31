@@ -1275,6 +1275,11 @@ bool FileOps::Conflict::removeExchanged(
     return checks.replacementUnchanged() && !stop.load() && QFile::remove(path);
 }
 
+bool FileOps::Returning::current() const
+{
+    return batch->current(target);
+}
+
 // Hold the destination across questions and the worker queue. Path checks
 // alone leave a gap between the last check and rename. Publish relative to
 // this descriptor so a replacement at the original path cannot receive data.

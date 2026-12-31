@@ -3,10 +3,10 @@
 
 #pragma once
 
+#include "../common/dbuscall.h"
+
 #include <QDBusConnection>
 #include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include <QLocale>
 #include <QVariantMap>
@@ -106,23 +106,20 @@ Q_SIGNALS:
 private Q_SLOTS:
     void refresh()
     {
-        QDBusMessage get = QDBusMessage::createMethodCall(m_service, m_path, m_properties, QStringLiteral("GetAll"));
+        QDBusMessage get = vela::dbus::propertiesCall(
+            m_service, m_path, QStringLiteral("GetAll"), { QStringLiteral("org.freedesktop.UPower.Device") });
         get.setAutoStartService(false);
-        get << QStringLiteral("org.freedesktop.UPower.Device");
-        auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(get, 2000), this);
-        connect(watcher, &QDBusPendingCallWatcher::finished, this,
-            [this, generation = ++m_generation](QDBusPendingCallWatcher* call) {
-                call->deleteLater();
-                if (generation != m_generation) {
-                    return;
-                }
-                const QDBusPendingReply<QVariantMap> reply = *call;
-                const Battery next = reply.isError() ? Battery {} : Battery::fromProperties(reply.value());
-                if (next != reading) {
-                    reading = next;
-                    Q_EMIT changed();
-                }
-            });
+        const auto update = [this, generation = ++m_generation](const QDBusPendingReply<QVariantMap>& reply) {
+            if (generation != m_generation) {
+                return;
+            }
+            const Battery next = reply.isError() ? Battery {} : Battery::fromProperties(reply.value());
+            if (next != reading) {
+                reading = next;
+                Q_EMIT changed();
+            }
+        };
+        vela::dbus::call(m_bus, get, this, update, 2000);
     }
 
 private:

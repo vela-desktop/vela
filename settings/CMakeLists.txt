@@ -37,6 +37,10 @@ target_compile_options(vela-displays PRIVATE -Wall -Wextra)
 set(SHELL_SRC ${PROJECT_SOURCE_DIR}/shell/src)
 
 # Compile the models and their Qt meta-objects once for the applications and tests.
+vela_add_model(vela-power-panel powerpanel vela-power-policy vela-compositor-connection)
+target_include_directories(vela-power-panel PRIVATE ${SHELL_SRC})
+vela_add_model(vela-default-apps defaultapps vela-apps vela-terminal-lookup)
+target_include_directories(vela-default-apps PRIVATE ${SHELL_SRC})
 vela_add_model(vela-keyboard-options keyboardoptions Qt6::Core)
 vela_add_model(vela-tray-icons trayicons Qt6::DBus)
 vela_add_model(vela-preferences preferences vela-keyboard-options vela-controls Qt6::Network)
@@ -57,13 +61,10 @@ target_compile_definitions(vela-startup-backends PRIVATE VELA_VERSION="${PROJECT
 
 set(vela_settings_models
     vela-preferences vela-custom-shortcuts vela-keyboard-layouts vela-keyboard-preview
-    vela-startup-backends)
+    vela-startup-backends vela-power-panel vela-default-apps)
 
 qt_add_executable(vela-settings
     src/main.cpp
-    src/powerpanel.cpp src/powerpanel.h
-    src/defaultapps.cpp
-    src/defaultapps.h
     src/settingspages.h
     ${SHELL_SRC}/audioapps.h
     ${SHELL_SRC}/desktopexec.h)
@@ -178,7 +179,7 @@ qt_add_resources(vela-settings "images"
 target_link_libraries(vela-settings PRIVATE
     ${vela_settings_models}
     vela-apps vela-system-actions vela-service-menus vela-network
-    vela-system-status vela-brightness-model vela-keyboard-options vela-tray-icons
+    vela-system-status vela-brightness-model vela-compositor-connection vela-keyboard-options vela-tray-icons
     vela-alloc
     vela-settings-catalog # Settings' pages (common/src/settingscatalog.h)
     vela-touchscreen
@@ -213,14 +214,14 @@ vela_add_translations(vela-settings i18n
 # Vela.Bluetooth and Vela.Updates, with animation effects on and off.
 if(VELA_BUILD_TOOLS)
     find_package(Qt6 6.5 REQUIRED COMPONENTS QuickTest)
-    qt_add_executable(vela-settings-test tests/settings_test.cpp ${PROJECT_SOURCE_DIR}/common/tests/accessibleprobe.h)
+    qt_add_executable(vela-settings-test tests/settings_test.cpp)
     target_compile_definitions(vela-settings-test PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests"
         FAKE_BLUETOOTH="${PROJECT_SOURCE_DIR}/common/bluetooth/tests/FakeBluetooth.qml"
         FAKE_UPDATES="${PROJECT_SOURCE_DIR}/common/updates/tests/FakeUpdates.qml"
         FAKE_PREFS="${CMAKE_CURRENT_SOURCE_DIR}/tests/FakePrefs.qml")
     target_compile_options(vela-settings-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-settings-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)
-    target_link_libraries(vela-settings-test PRIVATE vela-controls vela-controlsplugin vela-bluetooth-uiplugin Qt6::QuickTest)
+    target_link_libraries(vela-settings-test PRIVATE vela-accessible-probe vela-controls vela-controlsplugin vela-bluetooth-uiplugin Qt6::QuickTest)
     vela_add_qt_test(NAME settings-controls COMMAND vela-settings-test TIMEOUT 60)
     vela_add_qt_test(NAME settings-controls-no-effects COMMAND vela-settings-test TIMEOUT 60
         ENVIRONMENT "VELA_TEST_ANIMATION_EFFECTS=no")
@@ -263,8 +264,8 @@ if(VELA_BUILD_TOOLS)
 
     # Default apps' candidates, on file types and apps of the test's own.
     vela_qt_unit(vela-defaultapps-test settings-defaultapps
-        SOURCES tests/defaultapps_test.cpp src/defaultapps.cpp src/defaultapps.h
-        INCLUDES src ${SHELL_SRC} ${SHELL_SRC}/../tests LIBRARIES vela-apps vela-terminal-lookup)
+        SOURCES tests/defaultapps_test.cpp
+        INCLUDES src ${SHELL_SRC} ${SHELL_SRC}/../tests LIBRARIES vela-default-apps)
 
     # The keyboard layouts and where the layout in use comes from.
     qt_add_executable(vela-keyboardlayouts-test tests/keyboardlayouts_test.cpp)

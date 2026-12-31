@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "trayicons.h"
-#include "../../common/src/dbusreply.h"
 
+#include "../../common/dbuscall.h"
 #include "../../common/trayitem.h"
 
 #include <QDBusConnection>
 #include <QDBusServiceWatcher>
 
 #include <memory>
+#include <optional>
 
 namespace {
 
@@ -55,61 +56,60 @@ void TrayIcons::refresh()
 {
     // Each refresh starts over; the answers of an older one are dropped.
     const int generation = ++m_generation;
-    QDBusConnection bus = QDBusConnection::sessionBus();
-    vela::dbus::get(this, bus, watcherService, watcherPath, watcherService,
-        QStringLiteral("RegisteredStatusNotifierItems"), [this, generation](const auto& reply) {
+    const auto read = [this, generation](const std::optional<QVariant>& registered) {
+        if (generation != m_generation) {
+            return;
+        }
+        const QStringList addresses = registered.value_or(QVariant()).toStringList();
+        auto found = std::make_shared<QList<QVariantMap>>();
+        found->resize(addresses.size());
+        auto pending = std::make_shared<qsizetype>(addresses.size());
+        const auto finish = [this, generation, found] {
             if (generation != m_generation) {
                 return;
             }
-            const QStringList addresses = reply.isError() ? QStringList() : reply.value().variant().toStringList();
-            auto found = std::make_shared<QList<QVariantMap>>();
-            found->resize(addresses.size());
-            auto pending = std::make_shared<qsizetype>(addresses.size());
-            const auto finish = [this, generation, found] {
-                if (generation != m_generation) {
-                    return;
+            QVariantList items;
+            QStringList keys;
+            for (const QVariantMap& item : std::as_const(*found)) {
+                const QString key = item.value(QStringLiteral("key")).toString();
+                if (!key.isEmpty() && !keys.contains(key)) {
+                    keys.append(key);
+                    items.append(item);
                 }
-                QVariantList items;
-                QStringList keys;
-                for (const QVariantMap& item : std::as_const(*found)) {
-                    const QString key = item.value(QStringLiteral("key")).toString();
-                    if (!key.isEmpty() && !keys.contains(key)) {
-                        keys.append(key);
-                        items.append(item);
+            }
+            if (items != m_items) {
+                m_items = items;
+                emit itemsChanged();
+            }
+        };
+        if (addresses.isEmpty()) {
+            finish();
+            return;
+        }
+        for (qsizetype i = 0; i < addresses.size(); ++i) {
+            const QString& address = addresses.at(i);
+            const qsizetype slash = address.indexOf(QLatin1Char('/'));
+            const QString service = slash < 0 ? address : address.left(slash);
+            const QString path = slash < 0 ? QStringLiteral("/StatusNotifierItem") : address.mid(slash);
+            vela::dbus::getAll(QDBusConnection::sessionBus(), service, path, itemInterface, this,
+                [i, found, pending, finish](const std::optional<QVariantMap>& properties) {
+                    if (properties) {
+                        const QString icon = properties->value(QStringLiteral("IconName")).toString();
+                        (*found)[i] = QVariantMap {
+                            { QStringLiteral("key"), vela::tray::key(*properties) },
+                            { QStringLiteral("title"), vela::tray::title(*properties) },
+                            { QStringLiteral("icon"),
+                                icon.isEmpty() ? QStringLiteral("application-x-executable") : icon },
+                        };
                     }
-                }
-                if (items != m_items) {
-                    m_items = items;
-                    emit itemsChanged();
-                }
-            };
-            if (addresses.isEmpty()) {
-                finish();
-                return;
-            }
-            for (qsizetype i = 0; i < addresses.size(); ++i) {
-                const QString& address = addresses.at(i);
-                const qsizetype slash = address.indexOf(QLatin1Char('/'));
-                const QString service = slash < 0 ? address : address.left(slash);
-                const QString path = slash < 0 ? QStringLiteral("/StatusNotifierItem") : address.mid(slash);
-                vela::dbus::getAll(this, QDBusConnection::sessionBus(), service, path, itemInterface,
-                    [i, found, pending, finish](const auto& itemReply) {
-                        if (!itemReply.isError()) {
-                            const QVariantMap properties = itemReply.value();
-                            const QString icon = properties.value(QStringLiteral("IconName")).toString();
-                            (*found)[i] = QVariantMap {
-                                { QStringLiteral("key"), vela::tray::key(properties) },
-                                { QStringLiteral("title"), vela::tray::title(properties) },
-                                { QStringLiteral("icon"),
-                                    icon.isEmpty() ? QStringLiteral("application-x-executable") : icon },
-                            };
-                        }
-                        if (--*pending == 0) {
-                            finish();
-                        }
-                    });
-            }
-        });
+                    if (--*pending == 0) {
+                        finish();
+                    }
+                });
+        }
+    };
+    vela::dbus::get(QDBusConnection::sessionBus(), watcherService, watcherPath, watcherService,
+        QStringLiteral("RegisteredStatusNotifierItems"), this, read);
 }
 
 #include "moc_trayicons.cpp"

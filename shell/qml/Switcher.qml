@@ -50,7 +50,6 @@ Window {
                 windows.append({
                     identifier: id,
                     title: Capture.title(id),
-                    icon: Apps.iconForAppId(Capture.appId(id)),
                     revision: 0
                 })
             }
@@ -119,7 +118,6 @@ Window {
                         required property int index
                         required property string identifier
                         required property string title
-                        required property string icon
                         required property int revision
                         readonly property bool current: index === root.selected
 
@@ -143,7 +141,7 @@ Window {
                             id: header
                             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
                             centered: true
-                            icon: card.icon
+                            identifier: card.identifier
                             title: card.title
                         }
 
@@ -153,7 +151,6 @@ Window {
                             PreviewImage {
                                 identifier: card.identifier
                                 revision: card.revision
-                                icon: card.icon
                             }
                         }
                     }

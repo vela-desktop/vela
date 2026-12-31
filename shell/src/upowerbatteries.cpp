@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "upowerbatteries.h"
-#include "../../common/src/dbusreply.h"
+
+#include "../../common/dbuscall.h"
 
 #include <QDBusMessage>
 #include <QDBusServiceWatcher>
 #include <QTimer>
 
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -16,6 +18,7 @@ namespace {
 const QString service = QStringLiteral("org.freedesktop.UPower");
 const QString root = QStringLiteral("/org/freedesktop/UPower");
 const QString deviceInterface = QStringLiteral("org.freedesktop.UPower.Device");
+const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
 
 // A read that fails (UPower busy, a timeout) is asked again, a little later
 // each time, a few times at most.
@@ -100,7 +103,7 @@ void UPowerBatteries::start()
     m_bus.connect(service, root, service, QStringLiteral("DeviceRemoved"), this, SLOT(deviceRemoved(QDBusObjectPath)));
     // Install the match before enumeration. It also covers a device that
     // appears while EnumerateDevices is in flight.
-    m_bus.connect(service, QString(), vela::dbus::propertiesInterface, QStringLiteral("PropertiesChanged"), this,
+    m_bus.connect(service, QString(), propertiesInterface, QStringLiteral("PropertiesChanged"), this,
         SLOT(propertiesChanged(QString, QVariantMap, QStringList)));
     m_bus.connect(QStringLiteral("org.freedesktop.login1"), QStringLiteral("/org/freedesktop/login1"),
         QStringLiteral("org.freedesktop.login1.Manager"), QStringLiteral("PrepareForSleep"), this,
@@ -230,7 +233,7 @@ void UPowerBatteries::enumerate()
     const quint64 generation = m_generation;
     m_inventoryChanges.clear();
     const QDBusMessage call = QDBusMessage::createMethodCall(service, root, service, QStringLiteral("EnumerateDevices"));
-    vela::dbus::watch<QList<QDBusObjectPath>>(this, m_bus.asyncCall(call), [this, generation](const auto& reply) {
+    const auto listed = [this, generation](const QDBusPendingReply<QList<QDBusObjectPath>>& reply) {
         if (generation != m_generation) {
             return;
         }
@@ -264,7 +267,8 @@ void UPowerBatteries::enumerate()
         m_inventoryChanges.clear();
         m_enumerated = true;
         updatePower();
-    });
+    };
+    vela::dbus::call(m_bus, call, this, listed);
 }
 
 void UPowerBatteries::deviceAdded(const QDBusObjectPath& path)
@@ -462,50 +466,50 @@ void UPowerBatteries::refresh(const QString& path)
     // path doesn't take a number its previous self is still waiting on.
     const quint64 request = it->request = ++m_requests;
     const quint64 generation = m_generation;
-    vela::dbus::getAll(this, m_bus, service, path, path == root ? service : deviceInterface,
-        [this, path, request, generation](const auto& reply) {
-            auto it = m_devices.find(path);
-            if (generation != m_generation || it == m_devices.end() || it->request != request) {
-                return;
-            }
-            if (reply.isError() || !usable(path, reply.value())) {
-                if (it->id.isEmpty() || !it->current) {
-                    it->current = false;
-                    updatePower();
-                }
-                if (++it->failures <= retries) {
-                    QTimer::singleShot(retryDelayMs * it->failures, this, [this, path, request, generation] {
-                        // Unless it went, or was read again meanwhile.
-                        if (auto it = m_devices.find(path);
-                            generation == m_generation && it != m_devices.end() && it->request == request) {
-                            refresh(path);
-                        }
-                    });
-                }
-                return;
-            }
-            it->failures = 0;
-            const bool knownPeripheral = it->current && !it->id.isEmpty();
-            it->properties = reply.value();
-            it->current = true;
-            if (path == root || path == displayDevice || ignored(path, it->properties)) {
-                if (!it->id.isEmpty()) {
-                    const QString previous = std::exchange(it->id, {});
-                    Q_EMIT removed(previous);
-                }
-                updatePower();
-                return;
-            }
-            BatteryReading reading = read(path, it->properties);
-            if (it->id.isEmpty()) {
-                it->id = reading.id;
-            }
-            reading.id = it->id; // a serial seen later doesn't change who it is
-            Q_EMIT changed(reading);
-            if (!knownPeripheral) {
+    const auto update = [this, path, request, generation](const std::optional<QVariantMap>& properties) {
+        auto it = m_devices.find(path);
+        if (generation != m_generation || it == m_devices.end() || it->request != request) {
+            return;
+        }
+        if (!properties || !usable(path, *properties)) {
+            if (it->id.isEmpty() || !it->current) {
+                it->current = false;
                 updatePower();
             }
-        });
+            if (++it->failures <= retries) {
+                QTimer::singleShot(retryDelayMs * it->failures, this, [this, path, request, generation] {
+                    // Unless it went, or was read again meanwhile.
+                    if (auto it = m_devices.find(path);
+                        generation == m_generation && it != m_devices.end() && it->request == request) {
+                        refresh(path);
+                    }
+                });
+            }
+            return;
+        }
+        it->failures = 0;
+        const bool knownPeripheral = it->current && !it->id.isEmpty();
+        it->properties = *properties;
+        it->current = true;
+        if (path == root || path == displayDevice || ignored(path, it->properties)) {
+            if (!it->id.isEmpty()) {
+                const QString previous = std::exchange(it->id, {});
+                Q_EMIT removed(previous);
+            }
+            updatePower();
+            return;
+        }
+        BatteryReading reading = read(path, it->properties);
+        if (it->id.isEmpty()) {
+            it->id = reading.id;
+        }
+        reading.id = it->id; // a serial seen later doesn't change who it is
+        Q_EMIT changed(reading);
+        if (!knownPeripheral) {
+            updatePower();
+        }
+    };
+    vela::dbus::getAll(m_bus, service, path, path == root ? service : deviceInterface, this, update);
 }
 
 #include "moc_upowerbatteries.cpp"

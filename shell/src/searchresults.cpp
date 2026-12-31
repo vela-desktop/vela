@@ -4,6 +4,7 @@
 #include "searchresults.h"
 
 #include "appmodel.h"
+#include "appsearch.h"
 #include "calculator.h"
 #include "listdiff.h"
 #include "settingscatalog.h"
