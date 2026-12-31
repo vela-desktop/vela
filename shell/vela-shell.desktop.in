@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[Desktop Entry]
+Type=Application
+Name=Vela Shell
+Name[it]=Shell di Vela
+NoDisplay=true
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/vela-shell" --help
