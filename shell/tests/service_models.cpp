@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Real QProcess clients talking to an isolated, controllably slow service:
-// the network (nmcli). No running NetworkManager is touched. (Sound has
-// its own tests on a private PipeWire, tests/audio.)
+// Real QProcess clients with isolated, controllably slow stand-ins for
+// nmcli and kdeconnect-cli. No running service is touched.
 #include "asyncprocess.h"
+#include "fileactions.h"
 #include "network.h"
 
 #include <QCoreApplication>
@@ -61,6 +61,9 @@ void logRequest(const QString& operation, const QStringList& arguments = {})
 
 QString operation(const QStringList& args)
 {
+    if (args.contains("--id-name-only")) {
+        return "recipients";
+    }
     if (args.contains("show")) {
         return "details";
     }
@@ -224,6 +227,8 @@ private slots:
         refresh();
         QTRY_VERIFY(populated());
         const QVariantMap before = cache();
+        QSignalSpy devices(m_model.get(), &Network::devicesChanged);
+        QSignalSpy wifi(m_model.get(), &Network::wifiNetworksChanged);
         saveFile(m_dir->filePath("requests.jsonl"), {});
         gateReads();
         QElapsedTimer elapsed;
@@ -244,8 +249,11 @@ private slots:
         QCOMPARE(count("devices"), 1);
         saveFile(m_dir->filePath("release"), {});
         QTRY_COMPARE(count("devices"), 2);
-        QTRY_VERIFY(populated());
+        QTRY_COMPARE(count("details"), 4);
+        QTRY_VERIFY(clientsStopped());
         QCOMPARE(cache(), before);
+        QCOMPARE(devices.count(), 0);
+        QCOMPARE(wifi.count(), 0);
         QCOMPARE(m_model->devices().size(), 2);
         QCOMPARE(m_model->devices().first().toMap().value("mac").toString(), QString("AA:BB"));
         QCOMPARE(m_model->wifiNetworks().first().toMap().value("ssid").toString(), QString("Home:Lab"));
@@ -267,6 +275,8 @@ private slots:
         QTRY_VERIFY(populated());
         const QVariantMap before = cache();
         const QStringList keys { "devices", "wifi" };
+        QSignalSpy devices(m_model.get(), &Network::devicesChanged);
+        QSignalSpy wifi(m_model.get(), &Network::wifiNetworksChanged);
         for (const QString& key : keys) {
             if (failure == "exit") {
                 option(key, "code", 3);
@@ -282,17 +292,27 @@ private slots:
         connect(&heartbeat, &QTimer::timeout, this, [&] { ++beats; });
         heartbeat.start(10);
         refresh();
-        QTest::qWait(failure == "timeout" ? 3300 : 150);
-        QVERIFY(beats >= 5);
+        // Wait for this batch to consume its configured failure before
+        // replacing the responses. A fixed delay races process startup.
+        QTRY_COMPARE(count("devices"), 2);
+        QTRY_COMPARE(count("wifi"), 2);
+        QTRY_COMPARE(count("known"), 2);
+        QTRY_VERIFY(clientsStopped());
+        QTRY_VERIFY(beats >= 5);
         QCOMPARE(cache(), before);
+        QCOMPARE(devices.count(), 0);
+        QCOMPARE(wifi.count(), 0);
         // Failed/time-limited requests release their busy state and can retry.
-        saveFile(m_dir->filePath("never-release"), {});
         for (const QString& key : keys) {
-            option(key, "code", 0);
-            option(key, "output", "");
+            response(key, "");
         }
         refresh();
-        QTRY_VERIFY(!populated());
+        QTRY_COMPARE(count("devices"), 3);
+        QTRY_COMPARE(count("wifi"), 3);
+        QTRY_COMPARE(devices.count(), 1);
+        QTRY_COMPARE(wifi.count(), 1);
+        QVERIFY(m_model->devices().isEmpty());
+        QVERIFY(m_model->wifiNetworks().isEmpty());
     }
 
     void savedWifiUsesExistingProfileAndFriendlyErrors()
@@ -352,6 +372,8 @@ private slots:
     {
         makeModel();
         auto* network = m_model.get();
+        QSignalSpy wifi(network, &Network::wifiNetworksChanged);
+        QSignalSpy scanning(network, &Network::scanningChanged);
         option("scan", "gate", "finish-scan");
         network->scan();
         QVERIFY(network->scanning());
@@ -361,7 +383,107 @@ private slots:
         QTRY_COMPARE(count("scan"), 1);
         saveFile(m_dir->filePath("finish-scan"), {});
         QTRY_VERIFY(!network->scanning());
-        QTRY_VERIFY(!network->wifiNetworks().isEmpty());
+        QTRY_COMPARE(count("wifi"), 2);
+        QTRY_COMPARE(count("known"), 2);
+        QTRY_VERIFY(clientsStopped());
+        QCOMPARE(scanning.count(), 2);
+        QCOMPARE(wifi.count(), 1);
+        // A saved-profile change alone must still reach the rows.
+        response("known", "");
+        network->refreshWifi();
+        QTRY_COMPARE(wifi.count(), 2);
+        QVERIFY(!network->wifiNetworks().constFirst().toMap().value("known").toBool());
+    }
+
+    void lateCacheCannotReplaceFasterScan()
+    {
+        makeModel();
+        option("wifi", "gate", "release-cache");
+        response("scan", ":Fresh:90:WPA2\n");
+        response("known", "Fresh:802-11-wireless\n");
+        m_model->scan();
+        QTRY_COMPARE(count("wifi"), 1);
+        QTRY_VERIFY(!m_model->scanning());
+        QTRY_COMPARE(m_model->wifiNetworks().size(), 1);
+        QCOMPARE(m_model->wifiNetworks().constFirst().toMap().value("ssid").toString(), QString("Fresh"));
+
+        // The post-scan refresh fails. Keep the hardware result, enriched
+        // with the saved profile from the delayed first batch.
+        option("wifi", "code", 3);
+        saveFile(m_dir->filePath("release-cache"), {});
+        QTRY_COMPARE(count("wifi"), 2);
+        QTRY_VERIFY(clientsStopped());
+        QCOMPARE(m_model->wifiNetworks().size(), 1);
+        const auto network = m_model->wifiNetworks().constFirst().toMap();
+        QCOMPARE(network.value("ssid").toString(), QString("Fresh"));
+        QVERIFY(network.value("known").toBool());
+    }
+
+    void scanRequestsWhileBusyShareOneRetry()
+    {
+        makeModel();
+        option("scan", "gate", "release-scan");
+        response("wifi", "");
+        m_model->scan();
+        QTRY_COMPARE(count("scan"), 1);
+        for (int i = 0; i < 10; ++i) {
+            m_model->scan();
+        }
+        response("scan", ":New:50:--\n");
+        response("wifi", ":New:50:--\n");
+        saveFile(m_dir->filePath("release-scan"), {});
+        QTRY_VERIFY(!m_model->scanning());
+        QCOMPARE(count("scan"), 2);
+        QCOMPARE(m_model->wifiNetworks().size(), 1);
+        QCOMPARE(m_model->wifiNetworks().constFirst().toMap().value("ssid").toString(), QString("New"));
+    }
+
+    void recipientDiscoveryRecovers_data()
+    {
+        QTest::addColumn<QString>("failure");
+        for (const char* failure : { "start", "exit", "timeout" }) {
+            QTest::newRow(failure) << QString::fromLatin1(failure);
+        }
+    }
+    void recipientDiscoveryRecovers()
+    {
+        QFETCH(QString, failure);
+        FileActions actions;
+        const QString cli = m_dir->filePath("kdeconnect-cli");
+        if (failure == "start") {
+            // Executable discovery succeeds, but exec cannot find its interpreter.
+            saveFile(cli, "#!/missing/vela-test-interpreter\n");
+            QVERIFY(QFile::setPermissions(cli, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+        } else {
+            QVERIFY(QFile::link(QCoreApplication::applicationFilePath(), cli));
+            response("recipients", "partial Ignore this row\n");
+            if (failure == "timeout") {
+                option("recipients", "gate", "never");
+            } else {
+                option("recipients", "code", 1);
+            }
+        }
+        QVERIFY(actions.canKdeConnect());
+        actions.findDevices();
+        actions.findDevices();
+        QVERIFY(actions.searching());
+        QTRY_VERIFY_WITH_TIMEOUT(!actions.searching(), 8000);
+        QVERIFY(actions.devices().isEmpty());
+        QCOMPARE(count("recipients"), failure == "start" ? 0 : 1);
+
+        if (failure == "start") {
+            QVERIFY(QFile::remove(cli));
+            QVERIFY(QFile::link(QCoreApplication::applicationFilePath(), cli));
+        }
+        response("recipients", "device1 My Phone\n");
+        actions.findDevices();
+        QTRY_VERIFY(!actions.searching());
+        QCOMPARE(actions.devices().size(), 1);
+        QCOMPARE(actions.devices().constFirst().toMap().value("name").toString(), QString("My Phone"));
+        QVERIFY(QFile::remove(cli));
+        actions.findDevices();
+        QVERIFY(!actions.searching());
+        QVERIFY(actions.devices().isEmpty());
     }
 
     void missingProgramCompletesAndRecovers()
@@ -425,7 +547,7 @@ int main(int argc, char* argv[])
 {
     const QString program = QFileInfo(QString::fromLocal8Bit(argv[0])).fileName();
     QCoreApplication app(argc, argv);
-    if (program == "nmcli") {
+    if (program == "nmcli" || program == "kdeconnect-cli") {
         return fakeService(app.arguments().mid(1));
     }
     ServiceModels tests;

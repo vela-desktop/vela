@@ -58,6 +58,7 @@ vela_add_model(vela-sleep-guard sleepguard Qt6::DBus vela-compositor-connection)
 vela_add_model(vela-power-policy powerpolicy Qt6::Core)
 vela_add_model(vela-power-controller powercontroller vela-power-policy vela-sleep-guard
     vela-battery vela-sandbox vela-portal-probe)
+vela_add_model(vela-file-actions fileactions vela-removal vela-process Qt6::Gui)
 vela_add_model(vela-file-properties fileproperties vela-removal vela-dates Qt6::Gui)
 vela_add_model(vela-battery-notices batterynotices vela-notifications vela-battery)
 vela_add_model(vela-search-results searchresults vela-apps vela-calculator vela-settings-catalog)
@@ -75,7 +76,7 @@ target_sources(vela-notifications PRIVATE src/notificationstack.cpp src/notifica
 set(vela_shell_models
     vela-shell-controller vela-transfer-monitor vela-launcher-entry vela-taskbar-model
     vela-tray vela-media-keys vela-sleep-guard vela-battery-notices vela-search-results
-    vela-power-controller vela-portal-probe vela-file-properties
+    vela-power-controller vela-portal-probe vela-file-actions vela-file-properties
     vela-desktop-model vela-crash-notices vela-screen-sharing vela-accessibility
     vela-sound-keys vela-bluetooth-prompts vela-update-notices)
 
@@ -90,8 +91,6 @@ qt_add_executable(vela-shell
     src/snip.h
     src/shortcutrunner.cpp
     src/shortcutrunner.h
-    src/fileactions.cpp
-    src/fileactions.h
     src/jumplists.cpp
     src/jumplists.h
     src/links.h
@@ -587,7 +586,7 @@ if(VELA_BUILD_TOOLS)
         src/asyncprocess.h)
     target_include_directories(vela-service-models-test PRIVATE src)
     target_compile_options(vela-service-models-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-service-models-test PRIVATE vela-network Qt6::Test)
+    target_link_libraries(vela-service-models-test PRIVATE vela-network vela-file-actions Qt6::Test)
     vela_add_qt_test(NAME shell-service-models COMMAND vela-service-models-test TIMEOUT 90)
 
     # Switches backed by NetworkManager move at once and come back if the
