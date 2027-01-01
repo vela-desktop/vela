@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from vela_bench import BenchError
+from vela_bench import BenchError, conditions
 from vela_bench.conditions import (brightness_snapshot, compare_outputs, desired_profile, display_command,
                                    greeter_environment, greeter_outputs, normalized_outputs, output_identities, restore_conditions, set_brightness, set_power, OutputsUnavailable)
 from vela_bench.host import HostOperationError, Layout
@@ -319,6 +319,59 @@ class ControlledConditions(unittest.TestCase):
             (panel / "actual_brightness").write_text("37")
             with self.assertRaisesRegex(BenchError, "Actual panel brightness"):
                 check_actual_brightness(brightness_snapshot(None, "eDP-1", sysfs))
+
+    def panel_readback(self, levels, *, initial):
+        from unittest.mock import Mock
+
+        outputs = plasma()
+        outputs[0]["name"] = "eDP-1"
+        profile = desired_profile(outputs)
+        identities = {row["name"]: {"connector": "card0-" + row["name"], "edid_sha256": "a" * 64}
+                      for row in outputs}
+        panel = dict(identities["eDP-1"], backend="sysfs-backlight", device="panel", maximum=400, value=230)
+        snapshot = dict(profile=profile, output_identities=identities, brightness=panel, power_sources={})
+        host = Mock()
+        host.run.return_value.stdout = encoded(profile["outputs"])
+        readings = [dict(panel, value=400) | level for level in levels]
+        with (patch.object(conditions, "user_command"), patch.object(conditions, "set_power"),
+              patch.object(conditions, "output_identities", return_value=identities),
+              patch.object(conditions, "power_snapshot", return_value="performance"),
+              patch.object(conditions, "power_sources", return_value={}),
+              patch.object(conditions, "set_brightness") as self.write_panel,
+              patch.object(conditions, "brightness_snapshot", side_effect=readings) as self.read_panel,
+              patch.object(conditions.time, "sleep") as self.wait_panel):
+            operation = conditions.apply_conditions if initial else conditions.verify_conditions
+            return operation(host, {}, Layout(), "plasma", snapshot)
+
+    def test_initial_panel_ramp_requires_exact_maximum_without_rewriting(self):
+        from unittest.mock import call
+
+        for levels in ([{}], [{"actual": 400}], [{"actual": 230}, {"actual": 399}, {"actual": 400}]):
+            with self.subTest(levels=levels):
+                result = self.panel_readback(levels, initial=True)
+                self.assertEqual(result["brightness"].get("actual"), levels[-1].get("actual"))
+                self.write_panel.assert_called_once()
+                self.assertEqual(self.wait_panel.call_args_list, [call(.1)] * (len(levels) - 1))
+        with self.assertRaisesRegex(BenchError, "Actual panel brightness"):
+            self.panel_readback([{"actual": 399}] * 11 + [{"actual": 400}], initial=True)
+        self.assertEqual(self.wait_panel.call_count, 10)
+        self.assertEqual(self.read_panel.call_count, 11)
+        self.write_panel.assert_called_once()
+
+    def test_initial_panel_ramp_does_not_hide_identity_changes_or_missing_readback(self):
+        for change in ({"device": "other"}, {"edid_sha256": "b" * 64}, {"value": 399},
+                       {"value": 401, "maximum": 401, "actual": 401}):
+            with self.subTest(change=change), self.assertRaisesRegex(BenchError, "brightness/identity"):
+                self.panel_readback([{"actual": 399}, {"actual": 400} | change], initial=True)
+        with self.assertRaisesRegex(BenchError, "became unavailable"):
+            self.panel_readback([{"actual": 399}, {}, {"actual": 400}], initial=True)
+
+    def test_in_session_readback_rejects_even_transient_dimming(self):
+        with self.assertRaisesRegex(BenchError, "Actual panel brightness"):
+            self.panel_readback([{"actual": 399}, {"actual": 400}], initial=False)
+        self.read_panel.assert_called_once()
+        self.wait_panel.assert_not_called()
+        self.write_panel.assert_not_called()
 
     def test_power_profile_readback_is_mandatory_and_governor_is_not_a_substitute(self):
         class Host:

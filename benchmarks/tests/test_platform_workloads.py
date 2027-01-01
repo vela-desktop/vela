@@ -747,6 +747,27 @@ class ResourceCampaign(unittest.TestCase):
                 audit_measurements(source,target,block['profile'],'overhead')
         atomic_json(path,original)
 
+    def test_overhead_replay_rejects_unscoped_battery_transition_between_windows(self):
+        import test_measurements
+        from vela_bench.archive import read_json
+        from vela_bench.campaign import latest
+        self.assertEqual(test_measurements.MeasurementCampaign.run_campaign(self, phases=['overhead']), 0)
+        block = latest(self.layout)['blocks'][0]
+        source = self.layout.base / 'pilots' / block['pilot_run_id']
+        target = block['target']
+        state = read_json(source/'state.json')
+        state['conditions_snapshot']['power_sources'] = {}
+        atomic_json(source/'state.json', state)
+        # A missing first inventory already rules out joules in each window.
+        # Later valid readings must still protect the resource comparison.
+        for label, status in (('idle', 'Charging'), ('active-animation', 'Discharging')):
+            path = source/f'{target}-resources-{label}.json'
+            raw = read_json(path)
+            raw['energy_samples'][9]['power_supply'] = {'devices': {'BAT0': {'type': 'Battery', 'status': status}}}
+            atomic_json(path, raw)
+        with self.assertRaisesRegex(BenchError, 'changed discharge state'):
+            audit_measurements(source, target, block['profile'], 'overhead')
+
     def test_overhead_replay_checks_profile_against_interior_samples_and_animation_feedback(self):
         import json
         import test_measurements

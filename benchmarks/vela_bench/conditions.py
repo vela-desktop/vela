@@ -579,7 +579,7 @@ def apply_conditions(host, record, layout, target, snapshot):
     host.run(user_command(record, layout, "display", display_command(layout, target, profile["outputs"])), timeout=32)
     set_power(host, "performance")
     set_brightness(host, snapshot["brightness"], snapshot["brightness"]["maximum"])
-    return verify_conditions(host, record, layout, target, snapshot)
+    return verify_conditions(host, record, layout, target, snapshot, settle_panel=True)
 
 
 def check_actual_brightness(brightness):
@@ -589,7 +589,7 @@ def check_actual_brightness(brightness):
             raise BenchError("Actual panel brightness differs from the controlled maximum")
 
 
-def verify_conditions(host, record, layout, target, snapshot):
+def verify_conditions(host, record, layout, target, snapshot, *, settle_panel=False):
     began = time.monotonic_ns()
     actual = normalized_outputs(host.run(user_command(record, layout, "display", display_command(layout, target)), timeout=32).stdout, target)
     identities = output_identities(actual)
@@ -597,10 +597,26 @@ def verify_conditions(host, record, layout, target, snapshot):
         raise BenchError("Connected monitor identities changed during the block")
     profile = desired_profile(actual, snapshot["profile"]["primary"], snapshot["profile"]["mode"])
     compare_outputs(actual, profile["outputs"], priorities=measured(target).display == KSCREEN)
-    brightness = brightness_snapshot(host, profile["primary"])
-    if any(brightness.get(key) != snapshot["brightness"].get(key) for key in
-           ("backend", "connector", "edid_sha256", "maximum", "bus", "device")) or brightness["value"] != brightness["maximum"]:
-        raise BenchError("Hardware brightness/identity changed during the block")
+
+    def read_panel():
+        level = brightness_snapshot(host, profile["primary"])
+        if any(level.get(key) != snapshot["brightness"].get(key) for key in
+               ("backend", "connector", "edid_sha256", "maximum", "bus", "device")) or level["value"] != level["maximum"]:
+            raise BenchError("Hardware brightness/identity changed during the block")
+        return level
+
+    brightness = read_panel()
+    if settle_panel and brightness["backend"] == "sysfs-backlight" and "actual" in brightness:
+        # A panel can ramp after the driver accepts the request. Only the
+        # initial setup may wait. Never rewrite a drifting level or endpoint.
+        for _ in range(10):
+            level = brightness["actual"]
+            if type(level) is not int or not 0 <= level < brightness["maximum"]:
+                break
+            time.sleep(.1)
+            brightness = read_panel()
+            if "actual" not in brightness:
+                raise BenchError("Actual panel brightness became unavailable while settling")
     check_actual_brightness(brightness)
     if power_snapshot(host) != "performance" or power_sources() != snapshot["power_sources"]:
         raise BenchError("Power profile or power source changed during the block")

@@ -105,13 +105,18 @@ class PhysicalSession(unittest.TestCase):
         with self.assertRaisesRegex(BenchError, "executable differs"):
             self.live(final=True)
 
-    def receipts(self, target="vela"):
+    def receipts(self, target="vela", *, panel=False):
         self.bind(target)
         initial = plasma()
+        if panel:
+            initial[0]["name"] = "eDP-1"
         profile = desired_profile(initial)
         identities = {row["name"]: {"connector": "card0-" + row["name"], "edid_sha256": "a" * 64}
                       for row in initial}
-        brightness = dict(identities["DP-1"], backend="ddcutil-vcp10", bus=3, value=45, maximum=100)
+        if panel:
+            brightness = dict(identities["eDP-1"], backend="sysfs-backlight", device="panel", value=45, maximum=100)
+        else:
+            brightness = dict(identities["DP-1"], backend="ddcutil-vcp10", bus=3, value=45, maximum=100)
         self.state["conditions_snapshot"] = {
             "source": "declared-wayland-greeter", "outputs": initial, "profile": profile, "brightness": brightness,
             "output_identities": identities, "power_sources": {"AC": "1"}, "power_profile": "balanced"}
@@ -122,6 +127,8 @@ class PhysicalSession(unittest.TestCase):
             observed[0]["priority"] = 0
         conditions = {"status": "passed", "outputs": observed, "brightness": dict(brightness, value=100),
                       "power_profile": "performance", "power_sources": {"AC": "1"}, "output_identities": identities}
+        if panel:
+            conditions["brightness"]["actual"] = 100
         session = {"identity": self.live(final=True), "session": self.session, "user_manager_pid": 21,
                    "runtime": "/run/user/1001", "vela_runtime_environment": {},
                    "fixture_hidden_from_both_trees": True, "graphical_session_target": "active"}
@@ -199,6 +206,11 @@ class PhysicalSession(unittest.TestCase):
         self.state["conditions_snapshot"]["profile"]["mode"]["width"] = 800
         with self.assertRaisesRegex(BenchError, "profile"):
             self.audit()
+
+    def test_replay_rejects_applied_panel_dimming_even_when_request_remains_at_maximum(self):
+        self.receipts("plasma", panel=True)
+        for name in ("plasma-conditions", "plasma-conditions-before", "plasma-conditions-after"):
+            self.reject(name, ["brightness", "actual"], 99)
 
     def test_workload_records_must_fit_the_guarded_physical_window(self):
         import json

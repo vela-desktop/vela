@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Replay temporary sysfs trees. These tests never sample the host."""
 import copy
+import errno
 from pathlib import Path
 import tempfile
 import unittest
@@ -38,6 +39,17 @@ class Energy(unittest.TestCase):
     def result(self, samples=None):
         values = self.samples if samples is None else samples
         return energy.metrics(values, self.rows[:len(values)])
+
+    def capture_with_read_error(self, field):
+        read = energy._read
+
+        def partial(path, key, *, numeric=False):
+            if key == field:
+                raise OSError(errno.EIO, "simulated read error")
+            return read(path, key, numeric=numeric)
+
+        with patch.object(energy, "_read", side_effect=partial):
+            self.capture()
 
     def unsupported(self, reading):
         self.assertEqual(reading["status"], "unsupported")
@@ -147,6 +159,64 @@ class Energy(unittest.TestCase):
         self.assertAlmostEqual(result["energy_j"], 195)
         self.samples[0]["power_supply"]["devices"]["BAT0"]["power_now_uw"] = 0
         self.unsupported(self.result()["system-energy"])
+
+    def test_unscoped_battery_detects_drift_without_attributing_joules(self):
+        self.device("backlight/panel", actual_brightness=400, max_brightness=400)
+        snapshot = {"brightness": {"backend": "sysfs-backlight", "device": "panel", "maximum": 400},
+                    "power_sources": {}}
+        for i in range(31):
+            self.device("power_supply/BAT0", type="Battery", present=1, status="Discharging",
+                        capacity=60, energy_now=60_000_000 - 1000 * i)
+            self.capture()
+        guard = energy.SampledConditions(snapshot)
+        for reading in self.samples:
+            self.assertIsNone(reading["power_supply"]["devices"]["BAT0"]["scope"])
+            guard.check(reading)
+        result = self.result()["system-energy"]
+        self.unsupported(result)
+        self.assertIn("system battery", result["reason"])
+        for scope in (None, "Unknown", "Device"):
+            for start, end in (("Charging", "Discharging"), ("Discharging", "Not charging")):
+                guard = energy.SampledConditions(snapshot)
+                with self.subTest(scope=scope, start=start, end=end):
+                    for reading, status in zip(self.samples[:3], (start, "Unknown", end), strict=True):
+                        reading["power_supply"]["devices"]["BAT0"].update(scope=scope, status=status)
+                    guard.check(self.samples[0])
+                    guard.check(self.samples[1])
+                    if scope == "Device":
+                        guard.check(self.samples[2])
+                    else:
+                        with self.assertRaisesRegex(BenchError, "changed discharge state"):
+                            guard.check(self.samples[2])
+
+    def test_unreadable_battery_counter_cannot_hide_a_discharge_transition(self):
+        guard = energy.SampledConditions({"brightness": {"backend": "ddcutil-vcp10"}, "power_sources": {}})
+        for status in ("Charging", "Discharging"):
+            self.device("power_supply/BAT0", type="Battery", status=status)
+            self.capture_with_read_error("power_now")
+        guard.check(self.samples[0])
+        with self.assertRaisesRegex(BenchError, "changed discharge state"):
+            guard.check(self.samples[1])
+
+    def test_unreadable_backlight_maximum_cannot_hide_applied_dimming(self):
+        guard = energy.SampledConditions({"brightness": {"backend": "sysfs-backlight", "device": "panel",
+                                                        "maximum": 400}, "power_sources": {}})
+        self.device("backlight/panel", actual_brightness=399)
+        self.capture_with_read_error("max_brightness")
+        with self.assertRaisesRegex(BenchError, "brightness"):
+            guard.check(self.samples[0])
+
+    def test_partial_readings_never_enable_system_energy_through_a_fallback(self):
+        self.battery()
+        self.device("power_supply/BAT0", power_now=5_000_000)
+        self.device("backlight/panel", brightness=400)
+        for field in ("energy_now", "actual_brightness"):
+            self.samples.clear()
+            self.rows.clear()
+            for _ in range(31):
+                self.capture_with_read_error(field)
+            with self.subTest(field=field):
+                self.unsupported(self.result()["system-energy"])
 
     def test_physical_conditions_distinguish_sensor_gaps_from_known_drift(self):
         self.battery()
