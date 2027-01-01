@@ -17,6 +17,7 @@
 #include <wlr/interfaces/wlr_ext_image_capture_source_v1.h>
 #include <wlr/render/drm_format_set.h>
 #include <wlr/render/swapchain.h>
+#include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_ext_image_capture_source_v1.h>
 #include <wlr/types/wlr_ext_image_copy_capture_v1.h>
@@ -149,6 +150,63 @@ static void copy_frame(struct wlr_ext_image_capture_source_v1 *source, struct wl
         WL_OUTPUT_TRANSFORM_NORMAL, &event->when);
 }
 
+static bool set_gpu_constraints(struct vela_window_capture *capture, struct wlr_renderer *renderer)
+{
+    // wlroots can announce DMA-BUF modifiers even if acquiring the first
+    // buffer failed. Make sure a buffer exists before publishing this size.
+    struct wlr_buffer *first = wlr_swapchain_acquire(capture->swapchain);
+    if (!first) {
+        return false;
+    }
+    wlr_buffer_unlock(first);
+
+    // The wlroots helper emits constraints_update itself. Negotiate on an
+    // empty source so current sessions see one complete update on success
+    // and keep their old constraints on failure.
+    struct wlr_ext_image_capture_source_v1 *base = &capture->base;
+    struct wlr_ext_image_capture_source_v1 next = { 0 };
+    wlr_ext_image_capture_source_v1_init(&next, base->impl);
+    bool ok = wlr_ext_image_capture_source_v1_set_constraints_from_swapchain(&next, capture->swapchain, renderer)
+        && (next.shm_formats_len || next.dmabuf_formats.len);
+    if (ok) {
+        base->width = next.width;
+        base->height = next.height;
+        free(base->shm_formats);
+        base->shm_formats = next.shm_formats;
+        base->shm_formats_len = next.shm_formats_len;
+        next.shm_formats = NULL;
+        next.shm_formats_len = 0;
+        wlr_drm_format_set_finish(&base->dmabuf_formats);
+        base->dmabuf_device = next.dmabuf_device;
+        base->dmabuf_formats = next.dmabuf_formats;
+        next.dmabuf_formats = (struct wlr_drm_format_set) { 0 };
+    }
+    wlr_ext_image_capture_source_v1_finish(&next);
+    return ok;
+}
+
+static bool set_constraints(struct vela_window_capture *capture)
+{
+    struct wlr_ext_image_capture_source_v1 *base = &capture->base;
+    struct wlr_renderer *renderer = vela_renderer_wlr(capture->renderer);
+    if (renderer->render_buffer_caps != WLR_BUFFER_CAP_DATA_PTR) {
+        return set_gpu_constraints(capture, renderer);
+    }
+
+    // The ARGB target can also be copied into XRGB without conversion.
+    // Keep alpha first for previews. A portal negotiating BGRx needs
+    // XRGB in the source constraints before it can allocate a buffer.
+    if (!base->shm_formats) {
+        base->shm_formats = VELA_NEW_N(uint32_t, 2);
+        base->shm_formats[0] = DRM_FORMAT_ARGB8888;
+        base->shm_formats[1] = DRM_FORMAT_XRGB8888;
+        base->shm_formats_len = 2;
+    }
+    base->width = capture->swapchain->width;
+    base->height = capture->swapchain->height;
+    return true;
+}
+
 // A buffer as large as the window, in a format we can both draw and read back
 // (for shared-memory captures).
 static bool update_constraints(struct vela_window_capture *capture)
@@ -184,8 +242,12 @@ static bool update_constraints(struct vela_window_capture *capture)
     if (!capture->swapchain) {
         return false;
     }
-    wlr_ext_image_capture_source_v1_set_constraints_from_swapchain(&capture->base, capture->swapchain,
-        vela_renderer_wlr(capture->renderer));
+    if (!set_constraints(capture)) {
+        // Retry even if the next request has the same dimensions.
+        wlr_swapchain_destroy(capture->swapchain);
+        capture->swapchain = NULL;
+        return false;
+    }
     wl_signal_emit_mutable(&capture->base.events.constraints_update, NULL);
     return true;
 }
@@ -376,8 +438,7 @@ void vela_window_capture_destroy(struct vela_window_capture *capture)
 
 struct wlr_ext_image_capture_source_v1 *vela_window_capture_source(struct vela_window_capture *capture)
 {
-    update_constraints(capture);
-    return &capture->base;
+    return update_constraints(capture) ? &capture->base : NULL;
 }
 
 bool vela_window_capture_has_source(const struct vela_window_capture *capture,

@@ -47,7 +47,7 @@ renderer this means, in order of importance:
 | Decision | Choice | Consequence |
 |---|---|---|
 | Scene | **entirely our own**, not `wlr_scene` | what `wlr_scene` did (damage, feedback, scanout...) we do ourselves, and do better (§5) |
-| Graphics API | **Vulkan only**, version **1.4** | no GLES/pixman fallback; explicit minimum requirement (§7.1) |
+| Graphics API | **Vulkan only**, version **1.4** | prefer a GPU, allow Mesa Lavapipe on the CPU (§7.1) |
 | Towards wlroots | our renderer also presents itself as a **`wlr_renderer`** | what wlroots draws by itself (hardware cursor, screencopy, output captures, uploading app buffers) uses our device and our shaders; no second renderer (§7.2) |
 | Blur | **always live** | whatever is behind gets blurred on every frame in which it changes; it must be cheap by construction (§8) |
 | Default scale | **chosen by Vela from the monitor's DPI**, in 25% steps | like Windows; the user can change it (§3.8) |
@@ -449,8 +449,15 @@ margin grows by itself.
   read with GPU timestamps (`vkCmdWriteTimestamp2`) brought onto
   `CLOCK_MONOTONIC` with `VK_KHR_calibrated_timestamps`. Without calibrated
   timestamps, the duration of the GPU work plus the commit is used. The cost
-  used is the maximum in a ring of 64 measurements over the last second,
-  retaining at least the last eight when available.
+  used on hardware is the maximum in a ring of 64 measurements over the
+  last second, retaining at least the last eight when available.
+  On Lavapipe the commit includes the synchronous Vulkan work and the
+  copy to the output buffer. Use the maximum of the last four deliveries.
+  On headless outputs at 75 and 180 Hz, one slow restore on the first
+  output could leave its next animation starting over 20 ms in the future.
+  The faster output repeatedly sampled the initial position. A shorter
+  history lets the prediction recover while still reacting immediately
+  to a new slow frame.
 - **The margin** starts at 1 ms. A frame that shows up late
   makes it grow immediately (+max(0.25 ms, period/10)); then it comes back down
   by 0.25 ms per second. The first second after startup or a mode change doesn't
@@ -690,9 +697,10 @@ GPU and frame presentation.
 ### 7.1 Minimum requirement
 
 **Vulkan 1.4** (dynamic rendering and synchronization2 from 1.3, timeline
-semaphores from 1.2, push descriptors from 1.4: textures are bound on every draw
-without descriptor pools) plus the extensions needed to exchange buffers with
-the kernel and with clients:
+semaphores from 1.2 and push descriptors from 1.4) is required on every
+device. Vela checks these features and a graphics queue. Hardware rendering
+also needs the following extensions to exchange buffers with the kernel and
+clients.
 
 - `VK_EXT_image_drm_format_modifier`, `VK_EXT_external_memory_dma_buf`,
   `VK_KHR_external_memory_fd`, `VK_EXT_queue_family_foreign`
@@ -701,14 +709,70 @@ the kernel and with clients:
 - optional: `VK_KHR_calibrated_timestamps` (when the GPU finishes a frame, for
   late latching §4.3; without it, only the duration is measured)
 
-In practice: AMD GCN and later (RADV) and Intel Gen9/Skylake and later (ANV)
-with Mesa ≥ 25.0, NVIDIA with the proprietary driver ≥ 570 or NVK. Without
-Vulkan 1.4 Vela can't be used: this is written in the README and reported at
-startup with an understandable message, not a crash.
+Examples include AMD GCN and later (RADV) and Intel Gen9/Skylake and later
+(ANV) with Mesa ≥ 25.0, and NVIDIA with the proprietary driver ≥ 570 or NVK.
+
+**CPU compatibility on main (0.3).** This supersedes the GPU-only requirement
+for the experimental branch. Beta 0.2 still requires a GPU. A compatible GPU
+always wins, even when the loader lists Mesa Lavapipe first. Hardware
+selection requires a render node and at least one importable sRGB output
+format and modifier that supports blending. Only if no GPU qualifies can
+Vela select a CPU device with driver ID
+`VK_DRIVER_ID_MESA_LLVMPIPE`. This lets a [VM without 3D acceleration](virtual-machines.md#without-3d-acceleration)
+use the same Vulkan renderer, color conversions, live blur and shaders.
+Explicit hardware allocator requests and `VELA_REQUIRE_GPU=1` disable the
+fallback. Errors opening a selected device, checking the chosen allocator's
+export requirements or creating its buffers retain their usual failure paths.
+Vela never switches devices to recover from memory exhaustion or device loss.
+
+Lavapipe accepts `wl_shm` clients. Vela omits DMA-BUF and explicit sync
+globals and uses a writable wlroots allocator, such as DRM dumb buffers on
+virtio-gpu. Each output or capture buffer has its own persistent, host-coherent
+linear sRGB image. The queue writes to this private image. A host barrier and
+a completed timeline point precede copying the damaged rows to the destination.
+The first copy and the retry after a failed copy cover the whole buffer.
+For asynchronous captures a source lock keeps the completed image alive while
+the event loop copies bounded slices. Synchronous cursor and legacy capture
+reads can also use this image while a texture upload is pending. Direct
+client scanout is unavailable.
+
+For window capture on Lavapipe, Vela advertises ARGB8888 first so
+previews keep their alpha channel. It also offers XRGB8888 from the
+same image. A PipeWire client may negotiate BGRx and the portal needs
+the corresponding buffer format before it can start the stream.
+
+On a GPU, Vela checks the first window buffer and uses wlroots to
+negotiate capture formats on a temporary source. On resize, existing
+sessions receive a single update once the new constraints are usable.
+A failed request gets a stopped source and the next request can retry
+at the same size.
+
+At startup Vela's Qt Quick clients check Qt's existing Wayland registry.
+When the private Vela surface discovery global is visible and Linux DMA-BUF
+is absent, they default to `QSG_RHI_PREFER_SOFTWARE_RENDERER=1`. This lets
+Qt choose a Vulkan device that can present even if it also sees a GPU
+unusable on this display. The default stays private to the client. An
+explicit value, including an empty one, takes precedence.
+
+On the CPU Vela draws the interior of a rounded opaque window without
+blending. Insetting each side by one third of the radius puts even the
+diagonal inside the corner arc. One extra pixel protects the antialiased
+edge, which still uses the rounded coverage shader. A reverse pass
+culls draws hidden behind an opaque part of a later texture. Every blur
+breaks this coverage calculation because it needs the scene below.
+A fully transparent black upload can skip a blended draw and its masked blur.
+The final blur upsample can also omit the outer margin, retaining one texel
+for bilinear sampling. A margin that meets the output edge stays intact.
+This keeps the earlier filter passes and the sample coordinates unchanged.
+These checks use private texture data. When the linear target supports
+transfer writes, Vela can copy a matching opaque, untransformed 1:1 XRGB8888
+draw directly into it. The private upload sets the unused alpha byte to
+opaque because an image copy bypasses texture swizzling. Other draws keep
+using the normal graphics pipeline.
 
 ### 7.2 A device of our own
 
-Vela creates its own `VkInstance`/`VkDevice` on the output's GPU
+On hardware Vela creates its own `VkInstance`/`VkDevice` on the output's GPU
 (`VK_EXT_physical_device_drm` compared with the backend's DRM device). We don't
 use the wlroots renderer for drawing. To allocate output buffers we write our
 own `wlr_allocator` (`wlr_allocator_init` is public): GBM buffers with an
@@ -736,6 +800,7 @@ the same synchronization. The code is in `compositor/src/render/`:
 |---|---|
 | `renderer.h` | the public API the rest of the compositor uses; `render.h` holds the structs the render files share |
 | `vulkan.c` | device, importable formats (textures, render targets, wl_shm), dmabuf import |
+| `linear.c` | private linear images and damage copies for writable output and capture buffers on Lavapipe |
 | `renderer.c` | GPU submission with a timeline semaphore, deferred destruction (typed lists of retired images and used semaphores, freed when the timeline reaches their point), staging memory for uploads (uncached, in 8 MiB pieces within a 128 MiB budget) and for readbacks (cached: captures read it with the CPU), dmabuf render targets, pipelines; syncobj timeline for app releases and GPU timestamps (S3); the `wlr_renderer` |
 | `texture.c` | textures from dmabuf (one import per buffer) and from memory (upload of changed areas only, deferred over frames when above the staging budget), the image-size limits of client buffers, pixel reads |
 | `pass.c` | drawing: textured or solid-color quads, rectangle clipping, barriers, implicit and explicit sync, timing; the `wlr_render_pass`. Passes belong to the renderer: a finished one goes back on its free list (at most four) with its arrays, so a frame allocates nothing once they are large enough ([allocation policy](memory-allocation-policy.md#7-the-frame-path)) |
@@ -799,6 +864,8 @@ margin, the plan of each frame, §4) is `compositor/src/frame_clock.c`.
 The scene and the frame are in `compositor/src/scene/` (§5, §6).
 
 ### 7.3 Client buffers and synchronization
+
+The hardware path supports the following mechanisms.
 
 - dmabuf: imported with the client's modifier, cached per buffer; ownership
   transfer from the "foreign" queue on every use.

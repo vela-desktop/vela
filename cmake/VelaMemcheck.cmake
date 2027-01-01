@@ -20,6 +20,15 @@ function(vela_memcheck_targets)
             add_dependencies(vela-cpu-tests ${helper})
         endif()
     endforeach()
+    # The partial Fedora and Ubuntu builds run compositor.lavapipe if
+    # Mesa is installed. CMake cannot see the tools the Python test starts.
+    if(TEST compositor.lavapipe)
+        add_dependencies(vela-cpu-tests vela-compositor vela-screen-dump vela-capture-probe
+            vela-input vela-panel vela-pattern vela-windows vela-share)
+        if(TARGET vela-rendering-probe)
+            add_dependencies(vela-cpu-tests vela-rendering-probe)
+        endif()
+    endif()
     set(programs "")
     set(directories "${PROJECT_SOURCE_DIR}")
     while(directories)

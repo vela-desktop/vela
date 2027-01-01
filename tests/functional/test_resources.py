@@ -14,11 +14,60 @@ import re
 import resource
 import signal
 import socket
+import struct
 import tempfile
 import time
 import unittest
 
 from harness import BUILD, TIME_SCALE, Session, tool
+
+
+class WaylandResources(unittest.TestCase):
+    def test_temporary_registry_released_before_disconnect(self):
+        # libwayland-client consumes delete_id internally. Read the core
+        # protocol directly to check the acknowledgement for this exact ID.
+        display, registry, fixes = 1, 2, 4
+        with Session() as vela, socket.socket(socket.AF_UNIX) as client, client.makefile("rb") as events:
+            client.settimeout(5 * TIME_SCALE)
+            client.connect(os.path.join(vela.client_env["XDG_RUNTIME_DIR"], vela.display))
+
+            def request(sender, opcode, payload):
+                client.sendall(struct.pack("=II", sender, (8 + len(payload)) << 16 | opcode) + payload)
+
+            def roundtrip(callback):
+                request(display, 0, struct.pack("=I", callback))  # wl_display.sync
+                while True:
+                    header = events.read(8)
+                    self.assertEqual(len(header), 8, "Wayland connection closed")
+                    sender, word = struct.unpack("=II", header)
+                    size, opcode = word >> 16, word & 0xffff
+                    payload = events.read(size - 8)
+                    self.assertEqual(len(payload), size - 8)
+                    if sender == callback and opcode == 0:  # wl_callback.done
+                        return
+                    yield sender, opcode, payload
+
+            def release_registry(callback):
+                request(fixes, 1, struct.pack("=I", registry))  # wl_fixes.destroy_registry
+                deleted = [struct.unpack("=I", payload)[0] for sender, opcode, payload in roundtrip(callback)
+                           if sender == display and opcode == 1]  # wl_display.delete_id
+                self.assertIn(registry, deleted, "missing wl_display.delete_id for the registry")
+
+            request(display, 1, struct.pack("=I", registry))  # wl_display.get_registry
+            binding = None
+            for sender, opcode, payload in roundtrip(3):
+                if sender == registry and opcode == 0:  # wl_registry.global
+                    _, length = struct.unpack_from("=II", payload)
+                    if payload[8:8 + length] == b"wl_fixes\0":
+                        # Reuse the advertised name and interface, then bind v1.
+                        binding = payload[:-4] + struct.pack("=II", 1, fixes)
+            self.assertIsNotNone(binding, "wl_fixes was not advertised")
+            request(registry, 0, binding)  # wl_registry.bind
+            release_registry(5)
+
+            # The ID is reusable and the wl_fixes binding still works.
+            request(display, 1, struct.pack("=I", registry))
+            release_registry(6)
 
 
 def descriptor_counts(pid):

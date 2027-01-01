@@ -126,8 +126,8 @@ cmake --build build-desktop
 ```
 
 For the CPU test suite, use `cmake --build build --target vela-cpu-tests`
-with test tools enabled. Run `ctest --test-dir build -LE 'gpu|rhi' --output-on-failure`.
-Use the default build for RHI or for an unfiltered [CTest run](testing.md).
+with test tools enabled. Run `ctest --test-dir build -LE 'gpu|rhi|lavapipe' --output-on-failure`.
+Use the default build for RHI, Lavapipe or for an unfiltered [CTest run](testing.md).
 For smaller Debug builds with GCC and binutils supporting Zstandard, add
 `-DCMAKE_BUILD_TYPE=Debug "-DCMAKE_C_FLAGS_DEBUG=-g -gz=zstd"
 "-DCMAKE_CXX_FLAGS_DEBUG=-g -gz=zstd"` at configure time. These options
@@ -173,7 +173,7 @@ same directory across edits so Ninja retains both objects and job timings.
 cmake --preset dev
 cmake --build --preset dev-desktop
 cmake --build --preset dev
-ctest --test-dir build-dev -LE 'gpu|rhi' --output-on-failure
+ctest --test-dir build-dev -LE 'gpu|rhi|lavapipe' --output-on-failure
 ```
 
 The desktop step is optional. The last build adds the tests and tools.
@@ -269,6 +269,25 @@ the session log, `~/.local/state/vela/vela.log` by default
 compositor's own directory and the libexec directory it was configured with;
 the build directory, searched only when running from the build tree, isn't
 listed.
+
+### Desktop IDs for the host portal
+
+Since 0.3, the shell and the [polkit prompt](polkit-agent.md#6-vela-polkit-prompt)
+each install a `NoDisplay=true` entry in `share/applications`. Keep its basename
+in sync with Qt's `desktopFileName`. The session entry in `wayland-sessions`
+cannot supply this information. A missing ID can also show up when the portal
+starts after the shell, as Qt can then try to register an empty string.
+The entries run the matching executable with `--help` so explicit activation
+exits before creating a GUI.
+
+To check a staged install, start the portal on a private session bus with
+the staged applications in its XDG data directories. With
+`QT_LOGGING_RULES=qt.qpa.services=true`, check that Qt registers `vela-shell`
+and `vela-polkit-prompt`. Repeat with the portal starting after the shell.
+On Qt 6.12.1, D-Bus activation can trigger two registration calls from the
+same connection. A successful first call followed by `Connection already
+associated with an application ID` is a duplicate, distinct from `App info
+not found`.
 
 ## Run Vela nested
 
@@ -933,7 +952,8 @@ constructing a window. On scene graph initialization `requireVulkan()` checks
 the actual renderer on the render thread. Look for
 `vela-files: Qt Quick renders with Vulkan` in the client log. The choice is
 local to the process. A desktop style, a Qt environment override or a different
-default on another desktop must never silently select software rendering. The
+default on another desktop must never silently switch Qt Quick away from
+Vulkan. The Vulkan device can be a GPU or [Mesa Lavapipe](virtual-machines.md#without-3d-acceleration).
 Qt Quick unit tests run in separate offscreen processes. The lock screen and
 the problem reporter draw on the CPU.
 

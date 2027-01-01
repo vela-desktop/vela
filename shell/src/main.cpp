@@ -455,6 +455,11 @@ void placeForPosition(QQuickWindow* window, const char* qml, const QString& posi
 int main(int argc, char* argv[])
 {
     vela::install_new_handler("vela-shell");
+    // Explicit activation of the portal's desktop entry must not start another shell.
+    if (argc > 1 && QByteArray(argv[1]) == "--help") {
+        std::puts("Usage: vela-shell [--choose-source | --check-icons]");
+        return 0;
+    }
     // "vela-shell --choose-source": the chooser xdg-desktop-portal-wlr
     // launches when an app wants to share the screen. It asks the already open
     // shell, which shows the choice, and prints the answer for the portal.
@@ -480,6 +485,7 @@ int main(int argc, char* argv[])
     // Select the shell renderer locally so launched applications keep their own Qt settings.
     vela::rendering::selectVulkan();
     QGuiApplication::setApplicationName(QStringLiteral("vela-shell"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("vela-shell"));
     QGuiApplication::setOrganizationName(QStringLiteral("Vela"));
     QGuiApplication::setQuitOnLastWindowClosed(false);
     // Source builds and GPU runners need a populated icon theme, not only

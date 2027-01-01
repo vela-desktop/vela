@@ -51,7 +51,7 @@ static int get_string(sd_bus *bus, const char *path, const char *interface, cons
     } else if (strcmp(property, "Status") == 0) {
         value = c->valid ? c->status : "unknown";
     } else if (strcmp(property, "Channel") == 0) {
-        value = c->valid ? c->channel : "";
+        value = c->channel;
     } else if (strcmp(property, "InstalledPackage") == 0) {
         value = c->valid ? c->installed_package : "";
     } else if (strcmp(property, "InstalledVersion") == 0) {

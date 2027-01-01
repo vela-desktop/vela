@@ -44,7 +44,12 @@ void _wlr_log(enum wlr_log_importance importance, const char *format, ...) {}
 static uint64_t completed_point; // what the "GPU" has finished
 static uintptr_t next_handle = 0x1000;
 static int open_handles; // created minus destroyed images, views and memory
-static bool fail_create_image;
+static bool fail_create_image, fail_import;
+static bool fail_allocation, fail_binding;
+static uint32_t image_memory_types = 1;
+static VkResult map_result = VK_SUCCESS, wait_result = VK_SUCCESS;
+static uint8_t linear_memory[4096];
+static VkSubresourceLayout linear_layout = { .offset = 32, .rowPitch = 128, .size = 4064 };
 static struct vela_quad_push last_blur_mix_pushes[8];
 static int blur_mix_push_count;
 static uint32_t last_descriptor_count;
@@ -55,6 +60,7 @@ static VkResult calibrated_timestamps_result = VK_SUCCESS;
 bool vela_vulkan_import_dmabuf(struct vela_vulkan *vk, const struct wlr_dmabuf_attributes *dmabuf,
     VkFormat format, VkImageUsageFlags usage, VkImage *image, VkDeviceMemory *memory)
 {
+    if (fail_import) return false;
     *image = HANDLE(VkImage);
     *memory = HANDLE(VkDeviceMemory);
     open_handles += 2;
@@ -96,6 +102,7 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyImageView(VkDevice device, VkImageView view,
 VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(VkDevice device, const VkMemoryAllocateInfo *info,
     const VkAllocationCallbacks *allocator, VkDeviceMemory *memory)
 {
+    if (fail_allocation) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     *memory = HANDLE(VkDeviceMemory);
     ++open_handles;
     return VK_SUCCESS;
@@ -107,12 +114,18 @@ VKAPI_ATTR void VKAPI_CALL vkFreeMemory(VkDevice device, VkDeviceMemory memory, 
 VKAPI_ATTR void VKAPI_CALL vkGetImageMemoryRequirements(VkDevice device, VkImage image,
     VkMemoryRequirements *requirements)
 {
-    *requirements = (VkMemoryRequirements) { .size = 4096, .alignment = 16, .memoryTypeBits = 1 };
+    *requirements = (VkMemoryRequirements) { .size = 4096, .alignment = 16, .memoryTypeBits = image_memory_types };
+}
+VKAPI_ATTR void VKAPI_CALL vkGetImageSubresourceLayout(
+    VkDevice device, VkImage image, const VkImageSubresource *subresource, VkSubresourceLayout *layout)
+{
+    assert(subresource->aspectMask == VK_IMAGE_ASPECT_COLOR_BIT);
+    *layout = linear_layout;
 }
 VKAPI_ATTR VkResult VKAPI_CALL vkBindImageMemory(VkDevice device, VkImage image, VkDeviceMemory memory,
     VkDeviceSize offset)
 {
-    return VK_SUCCESS;
+    return fail_binding ? VK_ERROR_OUT_OF_DEVICE_MEMORY : VK_SUCCESS;
 }
 VKAPI_ATTR void VKAPI_CALL vkDestroyBuffer(VkDevice device, VkBuffer buffer, const VkAllocationCallbacks *allocator) {}
 
@@ -156,7 +169,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetSemaphoreCounterValue(VkDevice device, VkSem
 }
 VKAPI_ATTR VkResult VKAPI_CALL vkWaitSemaphores(VkDevice device, const VkSemaphoreWaitInfo *info, uint64_t timeout)
 {
-    return VK_SUCCESS;
+    return wait_result;
 }
 VKAPI_ATTR VkResult VKAPI_CALL vkDeviceWaitIdle(VkDevice device)
 {
@@ -188,8 +201,24 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBindBufferMemory(VkDevice device, VkBuffer buff
     VkDeviceSize offset) { abort(); }
 VKAPI_ATTR void VKAPI_CALL vkCmdCopyBufferToImage(VkCommandBuffer cmd, VkBuffer buffer, VkImage image,
     VkImageLayout layout, uint32_t count, const VkBufferImageCopy *regions) { abort(); }
+static int direct_copies;
 VKAPI_ATTR void VKAPI_CALL vkCmdCopyImage(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout, VkImage dst,
-    VkImageLayout dst_layout, uint32_t count, const VkImageCopy *regions) { abort(); }
+    VkImageLayout dst_layout, uint32_t count, const VkImageCopy *regions)
+{
+    assert(src && dst && src != dst && src_layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+        && dst_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    assert(count == (direct_copies ? 1 : 4));
+    uint32_t area = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const VkImageCopy *r = &regions[i];
+        assert(r->srcOffset.x == r->dstOffset.x + 30 && r->srcOffset.y == r->dstOffset.y + 40);
+        assert(r->dstOffset.x >= 0 && r->dstOffset.y >= 0 && r->extent.depth == 1);
+        assert((uint32_t)r->dstOffset.x + r->extent.width <= 7 && (uint32_t)r->dstOffset.y + r->extent.height <= 5);
+        area += r->extent.width * r->extent.height;
+    }
+    assert(area == (direct_copies ? 6 : 29));
+    ++direct_copies;
+}
 VKAPI_ATTR void VKAPI_CALL vkCmdCopyImageToBuffer(VkCommandBuffer cmd, VkImage image, VkImageLayout layout,
     VkBuffer buffer, uint32_t count, const VkBufferImageCopy *regions)
 {
@@ -207,8 +236,13 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties(
 {
     abort();
 }
-VKAPI_ATTR VkResult VKAPI_CALL vkMapMemory(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset,
-    VkDeviceSize size, VkMemoryMapFlags flags, void **data) { abort(); }
+VKAPI_ATTR VkResult VKAPI_CALL vkMapMemory(
+    VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size, VkMemoryMapFlags flags, void **data)
+{
+    assert(offset == 0 && size == VK_WHOLE_SIZE);
+    *data = linear_memory;
+    return map_result;
+}
 
 VKAPI_ATTR void VKAPI_CALL vkCmdPushDescriptorSet(VkCommandBuffer cmd, VkPipelineBindPoint point,
     VkPipelineLayout layout, uint32_t set, uint32_t count, const VkWriteDescriptorSet *writes)
@@ -347,6 +381,7 @@ static void fixture_init(struct fixture *f)
     wl_list_init(&r->passes_free);
     wl_list_init(&r->targets);
     wl_list_init(&r->textures);
+    wl_list_init(&r->uploads);
     f->renderer = r;
     f->output = new_buffer(1920, 1080);
     f->capture = new_buffer(640, 480);
@@ -744,8 +779,484 @@ static void uncalibrated_timestamps_report_relative_duration(void)
     fixture_finish(&f);
 }
 
+// A writable swapchain buffer with different row padding from the Vulkan
+// image. Check the end of every access, including rejected layouts.
+struct mapped_buffer {
+    struct wlr_buffer base;
+    uint8_t data[5 * 36];
+    uint32_t format;
+    size_t stride;
+    int writes;
+    bool busy, refuse;
+};
+
+static void mapped_destroy(struct wlr_buffer *buffer)
+{
+    struct mapped_buffer *mapped = wl_container_of(buffer, mapped, base);
+    assert(!mapped->busy);
+}
+
+static bool mapped_begin(struct wlr_buffer *buffer, uint32_t flags, void **data, uint32_t *format, size_t *stride)
+{
+    struct mapped_buffer *mapped = wl_container_of(buffer, mapped, base);
+    assert(!mapped->busy && (flags == WLR_BUFFER_DATA_PTR_ACCESS_WRITE || flags == WLR_BUFFER_DATA_PTR_ACCESS_READ));
+    if (mapped->refuse) return false;
+    mapped->busy = true;
+    *data = mapped->data;
+    *format = mapped->format;
+    *stride = mapped->stride;
+    return true;
+}
+
+static void mapped_end(struct wlr_buffer *buffer)
+{
+    struct mapped_buffer *mapped = wl_container_of(buffer, mapped, base);
+    assert(mapped->busy);
+    mapped->busy = false;
+    ++mapped->writes;
+}
+
+static const struct wlr_buffer_impl mapped_impl = {
+    .destroy = mapped_destroy,
+    .begin_data_ptr_access = mapped_begin,
+    .end_data_ptr_access = mapped_end,
+};
+
+static bool mapped_pass(struct fixture *f, struct mapped_buffer *buffer, const struct vela_region *damage)
+{
+    struct vela_pass *pass = vela_renderer_begin_pass(f->renderer, &buffer->base);
+    assert(pass && pass->target->pixels == linear_memory + 32 && pass->target->stride == 128);
+    assert(pass->target->sampleable && pass->target->dmabuf_fd == -1);
+    if (damage) vela_pass_set_damage(pass, damage);
+    struct vela_pass_result result;
+    bool ok = vela_pass_submit(pass, &result);
+    assert(ok == (result.point > 0) && !buffer->busy && !buffer->base.n_locks);
+    return ok;
+}
+
+// wlroots reads a cursor or legacy screencopy texture immediately, even
+// when another client's upload has exhausted this frame's staging budget.
+static void mapped_screencopy(struct fixture *f, struct mapped_buffer *buffer)
+{
+    f->vk.shm_formats[0] = DRM_FORMAT_XRGB8888;
+    f->vk.shm_max_extent[0] = (struct vela_extent) { 7, 5 };
+    f->vk.shm_format_count = 1;
+    struct wl_list pending;
+    wl_list_insert(&f->renderer->uploads, &pending);
+    struct wlr_texture *wlr = vela_texture_create(f->renderer, &buffer->base);
+    wl_list_remove(&pending);
+    assert(wlr && !vela_texture_shown(wlr) && buffer->base.n_locks == 1);
+    uint8_t bytes[3 * 20];
+    memset(bytes, 0x55, sizeof(bytes));
+    const struct wlr_texture_read_pixels_options options = {
+        .format = DRM_FORMAT_ARGB8888,
+        .src_box = { 2, 1, 3, 2 },
+        .dst_x = 1,
+        .dst_y = 1,
+        .stride = 20,
+        .data = bytes,
+    };
+    const struct wlr_texture_read_pixels_options short_row = {
+        .format = DRM_FORMAT_ARGB8888,
+        .stride = 11,
+        .data = bytes,
+        .src_box = { 2, 1, 3, 2 },
+    };
+    assert(!read_pixels(wlr, &short_row));
+    const struct wlr_texture_read_pixels_options outside = {
+        .format = DRM_FORMAT_ARGB8888,
+        .stride = 20,
+        .data = bytes,
+        .src_box = { 6, 1, 3, 2 },
+    };
+    assert(!read_pixels(wlr, &outside));
+    assert(wlr_texture_read_pixels(wlr, &options));
+    for (int i = 0; i < 60; ++i) {
+        int row = i / 20, x = i % 20;
+        bool pixel = row > 0 && x >= 4 && x < 16;
+        assert(bytes[i] == (!pixel ? 0x55 : x % 4 == 3 ? 0xff : 10 + row));
+    }
+    wlr_texture_destroy(wlr);
+    assert(!buffer->base.n_locks && wl_list_empty(&f->renderer->uploads));
+}
+
+// Clip a partially off-screen 1:1 image around a second opaque draw.
+// A crop, transform, filter or alpha operation always needs the shader.
+static void mapped_copies(struct fixture *f, struct mapped_buffer *buffer, const struct vela_region *clip)
+{
+    const struct vela_pixel_format *argb = f->shm->format;
+    const struct vela_pixel_format *xrgb = vela_pixel_format_from_drm(DRM_FORMAT_XRGB8888);
+    VkImageUsageFlags usage = f->vk.linear_usage;
+    for (int i = 0; i < 10; ++i) {
+        struct vela_pass *pass = vela_renderer_begin_pass(f->renderer, &buffer->base);
+        assert(pass);
+        struct vela_texture_draw input = {
+            .texture = &f->shm->base,
+            .dst = { -30, -40, 400, 300 },
+            .alpha = 1.0f,
+            .blend = true,
+        };
+        f->shm->format = i == 1 ? argb : xrgb;
+        if (i == 2) input.linear = true;
+        if (i == 3) input.alpha = 0.9f;
+        if (i == 4) input.dst.height++;
+        if (i == 5) input.src = (struct wlr_fbox) { 0.25, 0, 400, 300 };
+        if (i == 6) input.transform = WL_OUTPUT_TRANSFORM_FLIPPED;
+        if (i == 7) {
+            input.shape_rect = (struct wlr_box) { 0, 0, 7, 5 };
+            input.shape_radius = 4;
+        }
+        if (i == 8) f->vk.linear_usage &= ~VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        vela_pass_add_texture(pass, &input);
+        if (!i) {
+            input.clip = clip;
+            vela_pass_add_texture(pass, &input);
+        }
+        if (i == 9) vela_pass_set_color_filter(pass, (const float[9]) { 1, 0, 0, 0, 1, 0, 0, 0, 1 });
+        direct_copies = 0;
+        assert(vela_pass_submit(pass, NULL));
+        assert(direct_copies == (i ? 0 : 2));
+        f->vk.linear_usage = usage;
+    }
+    f->shm->format = argb;
+}
+
+static void capture_result(void *data, bool ok)
+{
+    int *result = data;
+    assert(!*result);
+    *result = ok ? 1 : -1;
+}
+
+// Two readers hold the same completed output. Cancelling one must leave
+// the other's source and timer intact. The padded destination needs opaque
+// alpha even when a direct image copy can bypass the texture view.
+static void mapped_readback(struct vela_renderer *renderer, struct mapped_buffer *buffer)
+{
+    struct wl_event_loop *loop = wl_event_loop_create();
+    assert(loop);
+    struct mapped_buffer dst = { .format = DRM_FORMAT_ABGR8888, .stride = 36 };
+    wlr_buffer_init(&dst.base, &mapped_impl, 7, 5);
+    memset(dst.data, 0x55, sizeof(dst.data));
+    int result = 0;
+    assert(!vela_renderer_readback(renderer, loop, &buffer->base, &dst.base, capture_result, &result));
+    assert(!buffer->base.n_locks && !dst.base.n_locks && !renderer->readback_timer);
+    dst.format = DRM_FORMAT_ARGB8888;
+    struct vela_readback *first =
+        vela_renderer_readback(renderer, loop, &buffer->base, &dst.base, capture_result, &result);
+    assert(first && vela_renderer_readback(renderer, loop, &buffer->base, &dst.base, capture_result, &result));
+    assert(buffer->base.n_locks == 2 && dst.base.n_locks == 2);
+    vela_readback_cancel(first);
+    assert(!result && buffer->base.n_locks == 1 && dst.base.n_locks == 1);
+    for (int i = 0; i < 10 && !result; ++i) wl_event_loop_dispatch(loop, 100);
+    assert(result == 1 && !buffer->base.n_locks && !dst.base.n_locks);
+    for (int y = 0; y < 5; ++y) {
+        for (int x = 0; x < 36; ++x) {
+            assert(dst.data[36 * y + x] == (x >= 28 ? 0x55 : x % 4 == 3 ? 0xff : 10 + y));
+        }
+    }
+
+    // A client changing the row layout after the request must fail cleanly.
+    result = 0;
+    assert(vela_renderer_readback(renderer, loop, &buffer->base, &dst.base, capture_result, &result));
+    dst.stride = 28;
+    for (int i = 0; i < 10 && !result; ++i) wl_event_loop_dispatch(loop, 100);
+    assert(result == -1 && !buffer->base.n_locks && !dst.base.n_locks);
+    struct vela_readback_stats stats = vela_renderer_readback_stats(renderer);
+    assert(stats.completed == 1 && stats.cancelled == 1 && stats.failed == 1);
+    assert(!stats.pending && !stats.submitted && !stats.bytes && !renderer->readback_timer);
+    wlr_buffer_drop(&dst.base);
+    wl_event_loop_destroy(loop);
+}
+
+// A failed hardware import must not register an addon or switch a live
+// renderer to the CPU path. The next valid DMA-BUF still imports normally.
+static void hardware_targets(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    struct mapped_buffer shm = { .format = DRM_FORMAT_XRGB8888, .stride = 36 };
+    wlr_buffer_init(&shm.base, &mapped_impl, 7, 5);
+    int baseline = open_handles;
+    assert(get_texture_formats(&f.renderer->base, WLR_BUFFER_CAP_DMABUF) == &f.vk.texture_formats);
+    assert(!vela_renderer_validate_target(f.renderer, &shm.base));
+    wlr_drm_format_set_finish(&f.vk.render_formats);
+    assert(!vela_renderer_validate_target(f.renderer, f.output));
+    assert(wlr_drm_format_set_add(&f.vk.render_formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR));
+    fail_import = true;
+    assert(!vela_renderer_validate_target(f.renderer, f.output));
+    fail_import = false;
+    assert(open_handles == baseline && wl_list_empty(&f.renderer->targets));
+    assert(vela_renderer_validate_target(f.renderer, f.output));
+    const struct vela_target *target = vela_renderer_find_target(f.renderer, f.output);
+    assert(target && !target->pixels && target->dmabuf_fd >= 0);
+    wlr_buffer_drop(&shm.base);
+    fixture_finish(&f);
+}
+
+static void mapped_targets(void)
+{
+    completed_point = 0;
+    struct fixture f;
+    fixture_init(&f);
+    f.vk.lavapipe = true;
+    assert(!get_texture_formats(&f.renderer->base, WLR_BUFFER_CAP_DMABUF));
+    assert(get_texture_formats(&f.renderer->base, WLR_BUFFER_CAP_DATA_PTR) == &f.renderer->shm_formats);
+    f.vk.linear_max = (struct vela_extent) { 7, 5 };
+    f.vk.linear_usage =
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    struct mapped_buffer buffer = { .format = DRM_FORMAT_XRGB8888, .stride = 36 };
+    wlr_buffer_init(&buffer.base, &mapped_impl, 7, 5);
+    int baseline = open_handles;
+    assert(!vela_renderer_target(f.renderer, f.output)); // exceeds linear capabilities
+    fail_create_image = true;
+    assert(!vela_renderer_target(f.renderer, &buffer.base));
+    fail_create_image = false;
+    image_memory_types = 0;
+    assert(!vela_renderer_target(f.renderer, &buffer.base));
+    image_memory_types = 1;
+    fail_allocation = true;
+    assert(!vela_renderer_target(f.renderer, &buffer.base));
+    fail_allocation = false;
+    fail_binding = true;
+    assert(!vela_renderer_target(f.renderer, &buffer.base));
+    fail_binding = false;
+    linear_layout.offset = 4096;
+    assert(!vela_renderer_target(f.renderer, &buffer.base));
+    linear_layout.offset = 32;
+    linear_layout.rowPitch = UINT64_MAX;
+    assert(!vela_renderer_target(f.renderer, &buffer.base));
+    linear_layout.rowPitch = 128;
+    map_result = VK_ERROR_MEMORY_MAP_FAILED;
+    assert(!vela_renderer_target(f.renderer, &buffer.base));
+    assert(open_handles == baseline && wl_list_empty(&f.renderer->targets));
+    map_result = VK_SUCCESS;
+
+    struct vela_region damage;
+    vela_region_init_rect(&damage, 2, 1, 3, 2);
+    memset(buffer.data, 0x55, sizeof(buffer.data));
+    memset(linear_memory, 0, sizeof(linear_memory));
+    for (int y = 0; y < 5; ++y) memset(linear_memory + 32 + y * 128, 10 + y, 28);
+    // A refused first copy leaves the completed image intact. Its layout
+    // is GENERAL and the retry must load it, even for a small update.
+    buffer.refuse = true;
+    assert(!mapped_pass(&f, &buffer, &damage));
+    const struct vela_target *target = vela_renderer_find_target(f.renderer, &buffer.base);
+    assert(target && target->initialized && target->drm_format == DRM_FORMAT_INVALID);
+    assert(!readable_target(f.renderer, &buffer.base));
+    assert(!buffer.writes && buffer.data[0] == 0x55);
+    buffer.refuse = false;
+    // The first successful copy writes the whole image. Then only three
+    // pixels of two rows change, though our stub writes every mapped byte.
+    assert(mapped_pass(&f, &buffer, &damage));
+    struct vela_region empty;
+    vela_region_init(&empty);
+    assert(mapped_pass(&f, &buffer, &empty));
+    assert(buffer.writes == 1 && readable_target(f.renderer, &buffer.base) == target);
+    vela_region_fini(&empty);
+    mapped_screencopy(&f, &buffer);
+    mapped_readback(f.renderer, &buffer);
+    mapped_copies(&f, &buffer, &damage);
+    memset(linear_memory, 0x99, sizeof(linear_memory));
+    assert(mapped_pass(&f, &buffer, &damage));
+    for (int y = 0; y < 5; ++y) {
+        for (int x = 0; x < 36; ++x) {
+            bool changed = y >= 1 && y < 3 && x >= 8 && x < 20;
+            assert(buffer.data[y * 36 + x] == (x >= 28 ? 0x55 : changed ? 0x99 : 10 + y));
+        }
+    }
+    // A reused pass must not retain an earlier caller's borrowed damage.
+    assert(mapped_pass(&f, &buffer, NULL));
+    assert(buffer.data[0] == 0x99 && buffer.data[171] == 0x99);
+    struct vela_alloc_count before = vela_alloc_count_get();
+    for (int i = 0; i < FRAMES; ++i) assert(mapped_pass(&f, &buffer, &damage));
+    assert(vela_alloc_count_get().allocations == before.allocations);
+    vela_region_fini(&damage);
+    vela_region_init_rect(&damage, 6, 4, 2, 1);
+    assert(!mapped_pass(&f, &buffer, &damage)); // out of bounds
+    vela_region_fini(&damage);
+    buffer.format = DRM_FORMAT_RGB565;
+    assert(!mapped_pass(&f, &buffer, NULL));
+    buffer.format = DRM_FORMAT_ARGB8888;
+    buffer.stride = 27;
+    assert(!mapped_pass(&f, &buffer, NULL));
+    buffer.stride = 36;
+    buffer.refuse = true;
+    assert(!mapped_pass(&f, &buffer, NULL));
+    buffer.refuse = false;
+    // The failed passes have advanced the image but not the destination.
+    // The next small update must also repair the missed pixels.
+    memset(linear_memory, 0x66, sizeof(linear_memory));
+    vela_region_init_rect(&damage, 2, 1, 1, 1);
+    assert(mapped_pass(&f, &buffer, &damage));
+    assert(buffer.data[0] == 0x66 && buffer.data[171] == 0x66);
+    vela_region_fini(&damage);
+
+    // No destination access when completion cannot be proved.
+    int writes = buffer.writes;
+    wait_result = VK_ERROR_DEVICE_LOST;
+    assert(!mapped_pass(&f, &buffer, NULL));
+    assert(f.vk.loss.lost && buffer.writes == writes);
+    wait_result = VK_SUCCESS;
+    wlr_buffer_drop(&buffer.base);
+    fixture_finish(&f);
+}
+
+// At an output pixel center the blur shader reads two adjacent texels
+// per axis, clamped to the image. Both must be in the final upsample.
+static void blur_texels(int first, int end, int origin, int size, int offset, int count)
+{
+    assert(offset >= 0 && count > 0 && offset + count <= size);
+    for (int p = first; p < end; ++p) {
+        double texel = (p + 0.5 - origin) / 2.0 - 0.5;
+        int left = (int)floor(texel);
+        assert(vela_max(0, left) >= offset && vela_min(size - 1, left + 1) < offset + count);
+    }
+}
+
+static void blur_clips(void)
+{
+    const struct wlr_box output = { 0, 0, 537, 504 };
+    struct vela_target target = { .width = 537, .height = 504 };
+    const struct wlr_box panels[] = {
+        { 0, 0, 1, 2 },
+        { 0, 455, 537, 49 },
+        { 14, 158, 480, 200 },
+        { 201, 202, 97, 88 },
+        { 505, 5, 32, 499 },
+    };
+    for (unsigned i = 0; i < sizeof(panels) / sizeof(*panels); ++i) {
+        const struct wlr_box p = panels[i];
+        // Exercise both odd and even filter margins, including fractional strengths.
+        for (int step = 5; step <= 80; ++step) {
+            struct blur_op op = { .strength = (float)step / 20.0f };
+            int pad = vela_blur_reach(op.strength);
+            struct wlr_box zone = { p.x - pad, p.y - pad, p.width + 2 * pad, p.height + 2 * pad };
+            assert(wlr_box_intersection(&op.source, &zone, &output));
+            for (int extra = 0; extra <= 1; ++extra) {
+                int w = (op.source.width + 1) / 2 + extra;
+                int h = (op.source.height + 1) / 2 + extra;
+                VkExtent2D extent = { (uint32_t)w, (uint32_t)h };
+                target.pixels = NULL;
+                VkRect2D full = final_blur_clip(&target, &op, extent);
+                assert(!full.offset.x && !full.offset.y && full.extent.width == extent.width
+                    && full.extent.height == extent.height);
+                target.pixels = linear_memory;
+                VkRect2D clip = final_blur_clip(&target, &op, extent);
+                blur_texels(p.x, p.x + p.width, op.source.x, w, clip.offset.x, (int)clip.extent.width);
+                blur_texels(p.y, p.y + p.height, op.source.y, h, clip.offset.y, (int)clip.extent.height);
+                if (op.source.x > 0) assert(clip.offset.x > 0);
+                if (op.source.y > 0) assert(clip.offset.y > 0);
+            }
+        }
+    }
+}
+
+static void covered_draws(void)
+{
+    // Every visible pixel must be shaded exactly once for all combinations
+    // of partial overlap, full cover, touching edges and disjoint boxes.
+    const VkRect2D whole = { { 1, 2 }, { 7, 5 } };
+    for (int x = 0; x <= 8; ++x) {
+        for (int y = 0; y <= 7; ++y) {
+            for (int size = 0; size <= 9; ++size) {
+                struct wlr_box cover = { x, y, size, size };
+                VkRect2D parts[4];
+                int count = uncovered_scissors(&whole, &cover, parts);
+                assert(count >= 0 && count <= 4);
+                unsigned visits[7][8] = { 0 };
+                for (int i = 0; i < count; ++i) {
+                    VkRect2D p = parts[i];
+                    int x2 = p.offset.x + (int)p.extent.width, y2 = p.offset.y + (int)p.extent.height;
+                    assert(p.offset.x >= 1 && x2 <= 8 && p.offset.y >= 2 && y2 <= 7);
+                    assert(p.extent.width > 0 && p.extent.height > 0);
+                    for (int row = p.offset.y; row < y2; ++row) {
+                        for (int col = p.offset.x; col < x2; ++col) ++visits[row][col];
+                    }
+                }
+                for (int row = 2; row < 7; ++row) {
+                    for (int col = 1; col < 8; ++col) {
+                        bool visible = row < y || row >= y + size || col < x || col >= x + size;
+                        assert(visits[row][col] == (unsigned)visible);
+                    }
+                }
+            }
+        }
+    }
+
+    struct vela_target target = { .width = 80, .height = 60, .pixels = linear_memory };
+    struct vela_texture texture = {
+        .base = { .impl = &texture_impl, .width = 50, .height = 40 },
+        .format = vela_pixel_format_from_drm(DRM_FORMAT_XRGB8888),
+        .view = HANDLE(VkImageView),
+        .uploaded = true,
+    };
+    struct vela_texture_draw input = {
+        .texture = &texture.base,
+        .dst = { 10, 5, 50, 40 },
+        .shape_rect = { 10, 5, 50, 40 },
+        .shape_radius = 4.5f,
+        .alpha = 1.0f,
+        .blend = true,
+    };
+    struct vela_pass pass = { .target = &target };
+    const struct draw rect = { .kind = VELA_PIPELINE_RECT, .blur_op = -1 };
+    const struct draw blur = { .kind = VELA_PIPELINE_BLUR_MIX, .blur_op = 0 };
+    add_draw(&pass, &rect, &input.dst, NULL);
+    add_draw(&pass, &blur, &input.dst, NULL);
+    add_draw(&pass, &rect, &input.dst, NULL);
+    vela_pass_add_texture(&pass, &input);
+    assert(pass.draw_count == 8);
+    for (int i = 3; i < 8; ++i) {
+        const struct draw *draw = &pass.draws[i];
+        assert(draw->blend == (i != 7) && !!(draw->push.flags & 2u) == draw->blend);
+        assert(draw->push.dst[0] == 10 && draw->push.dst[1] == 5);
+        assert(draw->push.dst[2] == 50 && draw->push.dst[3] == 40);
+        assert(draw->push.uv_x[0] == 1.0f && draw->push.uv_y[1] == 1.0f);
+    }
+    find_coverage(&pass);
+    assert(wlr_box_empty(&pass.covered[0]) && wlr_box_empty(&pass.covered[1]));
+    assert(pass.covered[2].x == 13 && pass.covered[2].y == 8);
+    assert(pass.covered[2].width == 44 && pass.covered[2].height == 34);
+    assert(wlr_box_empty(&pass.covered[7]));
+
+    // Check the nearest pixel center to a rounded corner against the
+    // antialiasing edge in shape.glsl. Larger radii clamp to half the height.
+    for (int step = 1; step <= 256; ++step) {
+        pass.draw_count = 3;
+        input.shape_radius = (float)step / 8.0f;
+        vela_pass_add_texture(&pass, &input);
+        assert(pass.draw_count == 8 && !pass.draws[7].blend);
+        struct wlr_box inner = scissor_box(&pass.draws[7].scissor);
+        double r = fmin(input.shape_radius, 0.5 * input.shape_rect.height);
+        double x = inner.x - input.shape_rect.x + 0.5;
+        double y = inner.y - input.shape_rect.y + 0.5;
+        if (x < r || y < r) assert(hypot(fmax(0, r - x), fmax(0, r - y)) <= r - 0.5);
+    }
+
+    // No split on the hardware path or if opacity is uncertain.
+    for (int i = 0; i < 5; ++i) {
+        pass.draw_count = 3;
+        target.pixels = i == 0 ? NULL : linear_memory;
+        input.alpha = i == 1 ? 0.9f : 1.0f;
+        input.linear = i == 2;
+        input.shape_radius = i == 3 ? 100.0f : 4.5f;
+        if (i == 4) texture.format = vela_pixel_format_from_drm(DRM_FORMAT_ARGB8888);
+        vela_pass_add_texture(&pass, &input);
+        assert(pass.draw_count == 4 && pass.draws[3].blend);
+        find_coverage(&pass);
+        assert(wlr_box_empty(&pass.covered[2]));
+    }
+    free(pass.draws);
+    free(pass.covered);
+}
+
 int main(void)
 {
+    blur_clips();
+    covered_draws();
+    hardware_targets();
+    mapped_targets();
     steady_frames_allocate_nothing();
     clips_respect_target_and_quad();
     lost_clip_releases_the_pass();

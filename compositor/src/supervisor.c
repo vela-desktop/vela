@@ -510,7 +510,7 @@ int vela_supervise(int argc, char **argv)
         // Every abnormal exit writes the ring's unlogged trail before its own line.
         flush_unemitted_samples(pid, &monitor);
         if (WIFEXITED(status) && WEXITSTATUS(status) == VELA_EXIT_UNSUPPORTED_GPU) {
-            say("Vulkan 1.4 or required dmabuf support is unavailable; returning to login");
+            say("No usable Vulkan 1.4 renderer (GPU with DMA-BUF or Mesa Lavapipe), returning to login");
             exit_code = VELA_EXIT_UNSUPPORTED_GPU;
             break; // restarting cannot make the GPU support Vulkan
         }

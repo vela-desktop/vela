@@ -223,6 +223,7 @@ add_library(vela-compositor-objects OBJECT
     src/xwayland.c
     src/render/allocator.c
     src/render/formats.c
+    src/render/linear.c
     src/render/pass.c
     src/render/pixel_buffer.c
     src/render/renderer.c
@@ -644,7 +645,8 @@ if(VELA_BUILD_TOOLS)
     # (docs/memory-allocation-policy.md, "Frame path"). libvulkan is not
     # linked, so an entry point without its stub fails at link time instead
     # of reaching the real loader with fake handles.
-    add_library(vela-render-test-objects OBJECT tests/alloc_count.c src/render/formats.c src/render/wait_arrays.c)
+    add_library(vela-render-test-objects OBJECT tests/alloc_count.c src/render/formats.c src/render/linear.c
+        src/render/wait_arrays.c)
     target_include_directories(vela-render-test-objects PUBLIC src tests ${VELA_SHADER_DIR} ${VELA_GENERATED_DIR}
         ${VULKAN_INCLUDE_DIRS})
     target_compile_definitions(vela-render-test-objects PUBLIC WLR_USE_UNSTABLE _GNU_SOURCE)
@@ -836,6 +838,14 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-swipe-test PRIVATE vela-compositor-test-core vela-pure
         PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
     add_test(NAME compositor.swipe COMMAND vela-swipe-test)
+
+    add_executable(vela-window-capture-test tests/window_capture_test.c)
+    target_include_directories(vela-window-capture-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-window-capture-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-window-capture-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(vela-window-capture-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM PkgConfig::VULKAN)
+    add_test(NAME compositor.window-capture COMMAND vela-window-capture-test)
 
     # The dedicated cursor allocator on the real GPU: Vulkan-drawable cursor
     # buffers on the render node, or the fallback where Vulkan can't draw into

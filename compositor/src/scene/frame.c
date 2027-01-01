@@ -1801,6 +1801,7 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
         vela_pass_add_rect(pass, &all, &black, &buffer_damage, false, NULL, 0.0f);
         vela_draw_elements(scene, pass, elements, &buffer_damage, transform, width, height);
         wlr_output_add_software_cursors_to_render_pass(output, vela_pass_wlr(pass), &cursors.region);
+        vela_pass_set_damage(pass, &buffer_damage);
         vela_pass_measure(pass);
         struct vela_pass_result result;
         ok = vela_pass_submit(pass, &result);
@@ -1914,7 +1915,10 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
         // The frame didn't reach the output: its damage must be redrawn.
         frame->delivered = previous_delivery;
         frame->commit_failed = true;
-        wlr_damage_ring_add(&frame->ring, &submitted.region);
+        // The ring has already rotated. If drawing failed, also restore
+        // the accumulated damage of this buffer, including a new buffer's
+        // implicit full redraw. A failed commit alone kept those pixels.
+        wlr_damage_ring_add(&frame->ring, submitted_pass ? &submitted.region : &cursors.region);
     }
     if (color_commit_failed) {
         // Also needed when the buffer-only retry succeeded: that success

@@ -573,7 +573,7 @@ def main(argv=None):
         parser.error("ffmpeg is required to regenerate the requested reel")
     if not completed == set(names):
         if not capture.harness.gpu_available():
-            parser.error("no GPU (/dev/dri/renderD*): Vela requires a Vulkan 1.4 GPU")
+            parser.error("no GPU (/dev/dri/renderD*): promo recording requires a Vulkan 1.4 GPU")
         for program in ("ffmpeg", "dbus-daemon", "pipewire", "wireplumber", "pw-cat", "pw-dump", "unshare"):
             if not shutil.which(program):
                 parser.error(f"required program not found: {program}")

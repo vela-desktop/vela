@@ -13,7 +13,10 @@ find_library(PAM_LIBRARY pam REQUIRED)
 set(LOCK_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/protocols)
 file(MAKE_DIRECTORY ${LOCK_GENERATED_DIR})
 set(LOCK_PROTOCOL_SOURCES)
+# The cursor-shape protocol references zwp_tablet_tool_v2 even for mouse-only clients.
 foreach(xml
+        staging/cursor-shape/cursor-shape-v1.xml
+        unstable/tablet/tablet-unstable-v2.xml
         staging/ext-session-lock/ext-session-lock-v1.xml
         staging/fractional-scale/fractional-scale-v1.xml
         stable/viewporter/viewporter.xml)

@@ -35,6 +35,7 @@ static struct wl_event_source *add_timer(struct wl_event_loop *loop, wl_event_lo
 #include "../src/render/pass.c"
 #undef wl_event_loop_add_timer
 #include "alloc_count.h"
+#define VELA_TEST_CUSTOM_BARRIERS
 #include "vulkan_stubs.h"
 
 #define BUDGET (VELA_UPLOAD_MAX_CHUNKS * VELA_UPLOAD_PIECE_BYTES)
@@ -61,6 +62,7 @@ struct fake_image {
     struct fake_memory *memory;
     bool destroyed;
     bool target; // a render target: never checked
+    bool clone_pending; // a full image copy must finish before the first damaged row
 };
 
 struct fake_view {
@@ -106,7 +108,7 @@ static VkResult next_submit_result = VK_SUCCESS;
 static VkResult next_export_result = VK_SUCCESS;
 static VkResult next_wait_idle_result = VK_SUCCESS;
 static bool fail_watch, fail_update;
-static bool fail_view;
+static bool fail_view, fail_readback_buffer;
 static bool fail_timers; // wl_event_loop_add_timer returns NULL
 static uint64_t queued_end; // the latest point any batch queued so far ends at
 // Semaphores destroyed, in order: a handle must appear at most once.
@@ -335,6 +337,13 @@ VKAPI_ATTR void VKAPI_CALL vkGetImageMemoryRequirements(VkDevice device, VkImage
     *requirements = (VkMemoryRequirements) {
         .size = (VkDeviceSize)fake->width * fake->height * BPP, .alignment = 16, .memoryTypeBits = 1 };
 }
+VKAPI_ATTR void VKAPI_CALL vkGetImageSubresourceLayout(
+    VkDevice device, VkImage image, const VkImageSubresource *subresource, VkSubresourceLayout *layout)
+{
+    const struct fake_image *fake = (const struct fake_image *)image;
+    *layout = (VkSubresourceLayout) { .rowPitch = (VkDeviceSize)fake->width * BPP,
+        .size = (VkDeviceSize)fake->width * fake->height * BPP };
+}
 VKAPI_ATTR VkResult VKAPI_CALL vkBindImageMemory(VkDevice device, VkImage image, VkDeviceMemory memory,
     VkDeviceSize offset)
 {
@@ -344,6 +353,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBindImageMemory(VkDevice device, VkImage image,
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateBuffer(VkDevice device, const VkBufferCreateInfo *info,
     const VkAllocationCallbacks *allocator, VkBuffer *buffer)
 {
+    if (fail_readback_buffer && (info->usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT)) return VK_ERROR_OUT_OF_HOST_MEMORY;
     struct fake_buffer *fake = make(sizeof(*fake));
     fake->size = info->size;
     *buffer = (VkBuffer)fake;
@@ -498,9 +508,23 @@ VKAPI_ATTR VkResult VKAPI_CALL vkDeviceWaitIdle(VkDevice device)
     return VK_SUCCESS;
 }
 
+VKAPI_ATTR void VKAPI_CALL vkCmdPipelineBarrier2(VkCommandBuffer cmd, const VkDependencyInfo *dependency)
+{
+    for (uint32_t i = 0; i < dependency->imageMemoryBarrierCount; ++i) {
+        const VkImageMemoryBarrier2 *b = &dependency->pImageMemoryBarriers[i];
+        if (b->oldLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+            || b->newLayout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+            continue;
+        assert(b->srcStageMask & b->dstStageMask & VK_PIPELINE_STAGE_2_COPY_BIT);
+        assert(b->srcAccessMask & b->dstAccessMask & VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        ((struct fake_image *)b->image)->clone_pending = false;
+    }
+}
+
 VKAPI_ATTR void VKAPI_CALL vkCmdCopyBufferToImage(VkCommandBuffer cmd, VkBuffer buffer, VkImage image,
     VkImageLayout layout, uint32_t count, const VkBufferImageCopy *regions)
 {
+    assert(!((struct fake_image *)image)->clone_pending);
     for (uint32_t i = 0; i < count; ++i) {
         const VkBufferImageCopy *r = &regions[i];
         assert(r->bufferRowLength == 0 && r->bufferImageHeight == 0); // tightly packed rows
@@ -518,6 +542,7 @@ VKAPI_ATTR void VKAPI_CALL vkCmdCopyImage(VkCommandBuffer cmd, VkImage src, VkIm
     VkImageLayout dst_layout, uint32_t count, const VkImageCopy *regions)
 {
     assert(count == 1);
+    ((struct fake_image *)dst)->clone_pending = true;
     record_op(cmd, (struct op) { OP_COPY_IMAGE, NULL, 0, (struct fake_image *)src, (struct fake_image *)dst, 0, 0,
         regions[0].extent.width, regions[0].extent.height, NULL });
 }
@@ -678,6 +703,7 @@ static VkResult VKAPI_PTR export_fd(VkDevice device, const VkSemaphoreGetFdInfoK
 struct shm_buffer {
     struct wlr_buffer base;
     uint32_t *pixels;
+    bool xrgb;
     int accessing;
 };
 
@@ -694,7 +720,7 @@ static bool shm_begin(struct wlr_buffer *buffer, uint32_t flags, void **data, ui
     struct shm_buffer *shm = wl_container_of(buffer, shm, base);
     ++shm->accessing;
     *data = shm->pixels;
-    *format = DRM_FORMAT_ARGB8888;
+    *format = shm->xrgb ? DRM_FORMAT_XRGB8888 : DRM_FORMAT_ARGB8888;
     *stride = (size_t)buffer->width * BPP;
     return true;
 }
@@ -1616,6 +1642,111 @@ static void dmabuf_failed_view_drops_import(void)
     fixture_finish_dmabuf(&f);
 }
 
+// An image copy bypasses the swizzle that forces XRGB opaque on sampling.
+// Normalize the private snapshot even for multi-frame and partial uploads.
+static void opaque_upload(void)
+{
+    for (int deferred = 0; deferred <= 1; ++deferred) {
+        struct fixture f;
+        fixture_init(&f);
+        f.vk.lavapipe = true;
+        f.vk.shm_formats[0] = DRM_FORMAT_XRGB8888;
+        const int width = 256, height = deferred ? 600 : 96;
+        struct shm_buffer *buffer = new_shm(width, height, 1);
+        buffer->xrgb = true;
+        struct surface *s = attach(&f, buffer);
+        assert(!!own(s)->upload.source == deferred);
+        for (int i = 0; i < 4 && own(s)->upload.source; ++i) {
+            vela_renderer_continue_uploads(f.renderer);
+            assert(vela_renderer_flush_uploads(f.renderer));
+        }
+        assert(vela_renderer_flush_uploads(f.renderer) && own(s)->uploaded && released(buffer));
+        struct fake_image *image = (struct fake_image *)own(s)->image;
+        const uint32_t *stored = (const uint32_t *)image->memory->data;
+        for (int i = 0; i < width * height; ++i) {
+            assert(buffer->pixels[i] == pixel(1, i % width, i / width));
+            assert(stored[i] == (buffer->pixels[i] | 0xff000000u));
+        }
+        buffer->pixels[width + 1] = 0x00123456;
+        commit(s, buffer, &(struct vela_rect) { 1, 1, 2, 2 });
+        assert(vela_renderer_flush_uploads(f.renderer));
+        assert(stored[width + 1] == 0xff123456 && buffer->pixels[width + 1] == 0x00123456);
+        if (deferred) {
+            // The replacement starts as a full copy. The first changed row
+            // overlaps it and must win, even across a staging budget boundary.
+            buffer->pixels[width] = 0x00778899;
+            commit(s, buffer, &(struct vela_rect) { 0, 1, width, height });
+            assert(own(s)->upload.copy_shown);
+            while (vela_renderer_continue_uploads(f.renderer).pending) { }
+            assert(vela_renderer_flush_uploads(f.renderer));
+            image = (struct fake_image *)own(s)->image;
+            stored = (const uint32_t *)image->memory->data;
+            assert(stored[0] == (buffer->pixels[0] | 0xff000000u) && stored[width] == 0xff778899);
+        }
+        drop_shm(buffer);
+        fixture_finish(&f);
+    }
+}
+
+// A caller must be able to stop before inspecting any bytes when the
+// staging budget runs out, even with a transparent panel to check.
+static void whole_rows_or_none(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    struct vela_staging stage;
+    assert(!vela_renderer_stage_rows(f.renderer, 0, 1, &stage));
+    assert(!vela_renderer_stage_rows(f.renderer, BPP, 0, &stage));
+    assert(!vela_renderer_stage_rows(f.renderer, VELA_UPLOAD_PIECE_BYTES + 1, 1, &stage));
+    assert(!f.renderer->staging_count);
+    for (int i = 0; i < VELA_UPLOAD_MAX_CHUNKS; ++i) {
+        assert(vela_renderer_stage_rows(f.renderer, VELA_UPLOAD_PIECE_BYTES, 2, &stage) == 1);
+        assert(stage.data && stage.offset == 0);
+    }
+    assert(!vela_renderer_stage_rows(f.renderer, BPP, 1, &stage));
+    fixture_finish(&f);
+}
+
+static void transparent_panel_upload(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    f.vk.lavapipe = true;
+    struct shm_buffer *buffer = new_shm(256, 96, 1); // crosses a staging chunk boundary
+    memset(buffer->pixels, 0, 256 * 96 * BPP);
+    struct surface *s = attach(&f, buffer);
+    assert(own(s)->transparent_black);
+    struct vela_target target = { .width = 256, .height = 96 };
+    struct vela_pass pass = { .renderer = f.renderer, .target = &target };
+    struct vela_texture_draw panel = {
+        .texture = s->texture,
+        .dst = { 0, 0, 256, 96 },
+        .alpha = 1.0f,
+        .blend = true,
+    };
+    struct draw piece;
+    assert(!prepare_texture(&pass, &panel, &piece));
+    panel.blend = false;
+    assert(prepare_texture(&pass, &panel, &piece)); // replacement still clears
+    panel.blend = true;
+
+    // Even a single additive pixel with zero alpha must be drawn.
+    buffer->pixels[256 * 96 - 1] = 1;
+    commit(s, buffer, NULL);
+    assert(!own(s)->transparent_black && prepare_texture(&pass, &panel, &piece));
+    struct vela_rect first = { 0, 0, 1, 1 };
+    commit(s, buffer, &first); // unchanged transparent patch, additive pixel elsewhere
+    assert(!own(s)->transparent_black);
+    buffer->pixels[256 * 96 - 1] = 0;
+    commit(s, buffer, NULL);
+    assert(own(s)->transparent_black);
+    buffer->pixels[0] = 0xff000000;
+    commit(s, buffer, &first);
+    assert(!own(s)->transparent_black);
+    drop_shm(buffer);
+    fixture_finish(&f);
+}
+
 // A small buffer is copied when it comes (in place), in one frame's budget.
 static void small_upload_is_in_place(void)
 {
@@ -2075,6 +2206,34 @@ static void capture_done(void *data, bool ok)
     captures_failed += !ok;
 }
 
+// Exercise the GPU path alongside the mapped readback in frame_path_test.
+// A failed request never takes ownership of a callback or pins its staging.
+static void failed_readbacks_release_buffers(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    struct wl_event_loop *loop = wl_event_loop_create();
+    assert(loop);
+    struct shm_buffer *src = new_shm(64, 32, 3);
+    struct shm_buffer *dst = new_shm(64, 32, 0);
+    captures_done = captures_failed = 0;
+    for (int i = 0; i < 3; ++i) {
+        fail_view = i == 0;
+        fail_readback_buffer = i == 1;
+        if (i == 2) next_submit_result = VK_ERROR_DEVICE_LOST;
+        assert(!vela_renderer_readback(f.renderer, loop, &src->base, &dst->base, capture_done, NULL));
+        assert(f.vk.loss.lost == (i == 2));
+        assert(released(src) && released(dst) && !captures_done);
+        assert(!f.renderer->readback_timer && !f.renderer->readback_count && !f.renderer->readback_bytes);
+        for (int j = 0; j < f.renderer->staging_count; ++j) assert(!f.renderer->staging[j].readers);
+    }
+    assert(next_submit_result == VK_SUCCESS);
+    wl_event_loop_destroy(loop);
+    drop_shm(dst);
+    drop_shm(src);
+    fixture_finish(&f);
+}
+
 static void readbacks_return_the_committed_pixels(void)
 {
     struct fixture f;
@@ -2100,7 +2259,16 @@ static void readbacks_return_the_committed_pixels(void)
     assert(loop);
     struct shm_buffer *copy = new_shm(64, 32, 0);
     captures_done = captures_failed = 0;
-    assert(vela_renderer_readback(f.renderer, loop, &shm->base, &copy->base, capture_done, NULL));
+    // Two simultaneous requests share one submission. Cancelling the
+    // original must leave the other reader's staging and timer alive.
+    struct shm_buffer *first = new_shm(64, 32, 1);
+    struct vela_readback *request =
+        vela_renderer_readback(f.renderer, loop, &shm->base, &first->base, capture_done, NULL);
+    assert(request && vela_renderer_readback(f.renderer, loop, &shm->base, &copy->base, capture_done, NULL));
+    assert(f.renderer->readback_submitted == 1 && f.renderer->readback_count == 2);
+    vela_readback_cancel(request);
+    assert(released(first) && !released(copy) && !captures_done);
+    drop_shm(first);
     for (int i = 0; i < 100 && !captures_done; ++i) wl_event_loop_dispatch(loop, 100);
     assert(captures_done == 1 && captures_failed == 0);
     assert(memcmp(copy->pixels, shm->pixels, (size_t)64 * 32 * BPP) == 0);
@@ -2110,6 +2278,7 @@ static void readbacks_return_the_committed_pixels(void)
     assert(captures_done == 2 && captures_failed == 1);
     const struct vela_readback_stats stats = vela_renderer_readback_stats(f.renderer);
     assert(stats.completed == 1 && stats.failed == 1 && stats.pending == 0);
+    assert(stats.submitted == 2 && stats.cancelled == 1 && !stats.bytes && released(copy));
 
     wl_event_loop_destroy(loop);
     drop_shm(copy);
@@ -2138,6 +2307,9 @@ int main(void)
     dmabuf_release_with_pending_upload(true);
     dmabuf_release_with_pending_upload(false);
     dmabuf_failed_view_drops_import();
+    opaque_upload();
+    whole_rows_or_none();
+    transparent_panel_upload();
     small_upload_is_in_place();
     fragmented_damage_preserves_pixels();
     oversized_buffer_stays_within_budget();
@@ -2150,6 +2322,7 @@ int main(void)
     shutdown_allows_reentrant_shm_release();
     device_loss_releases_pending_uploads();
     uploads_allocate_nothing_once_warm();
+    failed_readbacks_release_buffers();
     readbacks_return_the_committed_pixels();
     printf("upload: all passed\n");
     return 0;

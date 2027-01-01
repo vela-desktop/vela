@@ -261,6 +261,8 @@ target_link_libraries(vela-shell PRIVATE
     vela-updates-client) # update notifications (common/updates, docs/updates.md)
 
 install(TARGETS vela-shell RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+configure_file(vela-shell.desktop.in vela-shell.desktop @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/vela-shell.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
 # The tests (ctest): the Exec key of .desktop files, default apps, the
 # volume's steps and the animation effects switch Style reads.
