@@ -47,6 +47,13 @@ class PanelGraphics(test_shell.RealShell):
     KEPT = 10 # panelGraphicsKept in shell/src/main.cpp
     NC = "vela-notification-center"
 
+    def test_shell_windows_default_to_no_depth_buffer(self):
+        self.check_desktop()
+        log = self.vela.log_text()
+        for window in ("vela-taskbar", "vela-start-menu", self.NC, "vela-quick-settings",
+                       "vela-clipboard", "vela-task-view"):
+            self.assertIn(f"{window} 2D depth buffer off", log)
+
     def released(self, offset):
         return self.vela.log_text()[offset:].count(f"{self.NC} released its graphics")
 
@@ -155,6 +162,15 @@ class PanelGraphics(test_shell.RealShell):
         difference = max(abs(a - b) for new, old in zip(cold.rows, warm.rows) for a, b in zip(new, old))
         self.assertLessEqual(difference, 3, "reopened after the release, Start's symbols are missing")
         self.check_desktop()
+
+
+class ExplicitPanelDepth(test_shell.RealShell):
+    # Qt reads the setting once per process. An empty value restores depth.
+    shell_env = {**PanelGraphics.shell_env, "QSG_NO_DEPTH_BUFFER": ""}
+
+    def test_shell_honors_an_inherited_empty_value(self):
+        self.check_desktop()
+        self.assertIn("vela-task-view 2D depth buffer on", self.vela.log_text())
 
 
 # Black and white stripes 4 pixels wide: blurred they become one gray, seen

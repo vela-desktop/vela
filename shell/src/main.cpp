@@ -8,6 +8,7 @@
 // reserves space for it on the output.
 
 #include "alloc/new_handler.h"
+#include "processenvironment.h"
 #include "renderingpolicy.h"
 #include "accessibility.h"
 #include "appmodel.h"
@@ -80,6 +81,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickGraphicsConfiguration>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QPointer>
@@ -255,6 +257,8 @@ LayerWindow::Anchors trayCorner(const QString& position)
 // a panel explicitly retargeted since its last showing.
 void trackPanel(QQuickWindow* window, LayerWindow* layer)
 {
+    qCDebug(lcPanels, "%s 2D depth buffer %s", qPrintable(layer->scope()),
+        window->graphicsConfiguration().isDepthBufferEnabledFor2D() ? "on" : "off");
     vela::controls::effects()->registerWindow(window, layer->scope(), [window, layer] {
         QScreen* screen = layer->screen() ? layer->screen() : window->screen();
         return screen ? screen->name() : QString();
@@ -480,6 +484,10 @@ int main(int argc, char* argv[])
         mallopt(M_ARENA_MAX, 2);
     }
 #endif
+    // Shell scenes use 2D drawing and axis-aligned clips. Let Qt omit the
+    // depth/stencil attachment on each swapchain. Set this before Qt caches
+    // the default, and keep it out of applications launched by the shell.
+    vela::process::setPrivateEnvironmentDefault("QSG_NO_DEPTH_BUFFER", "1");
     vela::rendering::configureApplication();
     QGuiApplication app(argc, argv);
     // Select the shell renderer locally so launched applications keep their own Qt settings.
