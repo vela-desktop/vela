@@ -585,12 +585,23 @@ private slots:
             entry("Copyable", "Actions=private;\n\n[Desktop Action private]\nName=Private\nExec=true --private\n"));
         QVERIFY(AppModel::isImportedLauncher(withAction));
 
+        QCOMPARE(apps.findDesktopId(QStringLiteral("customEDITOR")), QStringLiteral("org.other.CustomEditor.desktop"));
         // An imported launcher's StartupWMClass beats an installed app whose
         // id only ends the same way.
         const QString custom =
             drop(QStringLiteral("custom.desktop"), entry("Custom Editor", "StartupWMClass=CustomEditor\n"));
         QVERIFY(AppModel::isImportedLauncher(custom));
         QCOMPARE(apps.findDesktopId(QStringLiteral("CustomEditor")), custom);
+        const auto* app = apps.resolveApplication(QStringLiteral("customeditor"));
+        QVERIFY(app);
+        QCOMPARE(app->name, QStringLiteral("Custom Editor"));
+        const QString path = userApplications() + QStringLiteral("/CustomEditor.desktop");
+        QVERIFY(writeDesktop(path, entry("Exact")));
+        apps.reload();
+        QCOMPARE(apps.findDesktopId(QStringLiteral("customeditor")), QStringLiteral("CustomEditor.desktop"));
+        QVERIFY(QFile::remove(path));
+        apps.reload();
+        QCOMPARE(apps.findDesktopId(QStringLiteral("customeditor")), custom);
     }
 
     // A Steam game's window has the app_id "steam_app_<id>", which only its

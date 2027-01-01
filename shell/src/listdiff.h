@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QAbstractListModel>
 #include <QList>
 #include <QSet>
 
@@ -27,11 +28,14 @@ struct Step {
 
 // Gives up (returns false, `steps` partial) past `limit` steps: then a reset
 // costs less than the signals.
-inline bool plan(const QList<int>& from, const QList<int>& to, QList<Step>& steps, int limit)
+template <typename Key = int> bool plan(const QList<Key>& from, const QList<Key>& to, QList<Step>& steps, int limit)
 {
     steps.clear();
-    const QSet<int> wanted(to.cbegin(), to.cend());
-    QList<int> current = from;
+    const QSet<Key> wanted(to.cbegin(), to.cend());
+    if (wanted.size() != to.size()) {
+        return false;
+    }
+    QList<Key> current = from;
     // Removals, from the end so that the rows before stay where they are.
     for (int row = int(current.size()) - 1; row >= 0;) {
         if (wanted.contains(current.at(row))) {
@@ -50,9 +54,12 @@ inline bool plan(const QList<int>& from, const QList<int>& to, QList<Step>& step
         row = first - 1;
     }
 
-    const QSet<int> present(current.cbegin(), current.cend());
+    const QSet<Key> present(current.cbegin(), current.cend());
+    if (present.size() != current.size()) {
+        return false;
+    }
     for (int row = 0; row < to.size(); ++row) {
-        const int key = to.at(row);
+        const Key& key = to.at(row);
         if (row < current.size() && current.at(row) == key) {
             continue;
         }
@@ -67,7 +74,7 @@ inline bool plan(const QList<int>& from, const QList<int>& to, QList<Step>& step
                 ++last;
             }
             steps.append({ Step::Insert, row, last });
-            current.insert(row, last - row + 1, 0);
+            current.insert(row, last - row + 1, Key {});
             // The keys are distinct: those inserted come back nowhere else.
             std::copy(to.cbegin() + row, to.cbegin() + last + 1, current.begin() + row);
             row = last;
@@ -79,19 +86,58 @@ inline bool plan(const QList<int>& from, const QList<int>& to, QList<Step>& step
     return true;
 }
 
-// The steps applied to a plain list, as the model applies them to its rows.
-inline void apply(QList<int>& list, const QList<Step>& steps, const QList<int>& to)
+template <typename Item> void applyStep(QList<Item>& list, const Step& step, const QList<Item>& to)
 {
-    for (const Step& step : steps) {
-        switch (step.kind) {
-        case Step::Remove: list.remove(step.first, step.last - step.first + 1); break;
-        case Step::Insert:
-            list.insert(step.first, step.last - step.first + 1, 0);
-            std::copy(to.cbegin() + step.first, to.cbegin() + step.last + 1, list.begin() + step.first);
-            break;
-        case Step::Move: list.move(step.first, step.last); break;
-        }
+    switch (step.kind) {
+    case Step::Remove: list.remove(step.first, step.last - step.first + 1); break;
+    case Step::Insert:
+        list.insert(step.first, step.last - step.first + 1, to.at(step.first));
+        std::copy(to.cbegin() + step.first + 1, to.cbegin() + step.last + 1, list.begin() + step.first + 1);
+        break;
+    case Step::Move: list.move(step.first, step.last); break;
     }
 }
+
+template <typename Key = int> void apply(QList<Key>& list, const QList<Step>& steps, const QList<Key>& to)
+{
+    for (const Step& step : steps) {
+        applyStep(list, step, to);
+    }
+}
+
+// Apply structural changes with the Qt notifications that preserve persistent
+// indexes and delegates. The caller owns role comparisons for surviving rows.
+class Model : public QAbstractListModel {
+protected:
+    using QAbstractListModel::QAbstractListModel;
+
+    template <typename Item> void applySteps(QList<Item>& rows, const QList<Step>& steps, const QList<Item>& to)
+    {
+        applyChanges(steps, [&](const Step& step) { applyStep(rows, step, to); });
+    }
+
+    template <typename Change> void applyChanges(const QList<Step>& steps, Change change)
+    {
+        for (const Step& step : steps) {
+            switch (step.kind) {
+            case Step::Remove:
+                beginRemoveRows({}, step.first, step.last);
+                change(step);
+                endRemoveRows();
+                break;
+            case Step::Insert:
+                beginInsertRows({}, step.first, step.last);
+                change(step);
+                endInsertRows();
+                break;
+            case Step::Move:
+                beginMoveRows({}, step.first, step.first, {}, step.last);
+                change(step);
+                endMoveRows();
+                break;
+            }
+        }
+    }
+};
 
 } // namespace ListDiff

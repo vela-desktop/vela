@@ -313,12 +313,19 @@ private slots:
             { "w3", "Éclair recipe.odt", "LibreOffice Writer", "writer", "" },
         };
         QStringList activated;
-        results.setWindowSource([&open] { return open; },
+        int reads = 0;
+        results.setWindowSource(
+            [&] {
+                ++reads;
+                return open;
+            },
             [&activated](const QString& id) {
                 activated.append(id);
                 return true;
             });
 
+        results.windowsChanged();
+        QCOMPARE(reads, 0);
         // The app launches, its window comes right after it.
         results.setQuery(QStringLiteral("firefox"));
         QCOMPARE(titles(results), (QStringList { "Firefox", "Release notes — Mozilla Firefox" }));
@@ -333,9 +340,11 @@ private slots:
         QCOMPARE(results.index(0).data(SearchResults::SubtitleRole).toString(), QStringLiteral("Konsole — Desktop 2"));
         results.setQuery(QStringLiteral("low"));
         QCOMPARE(titles(results), (QStringList { "Éclair recipe.odt" }));
+        QCOMPARE(reads, 1);
         // A title that is the app's name isn't said twice.
         open.append({ "w4", "Settings", "Settings", "settings", "" });
         results.windowsChanged();
+        QCOMPARE(reads, 2);
         results.setQuery(QStringLiteral("settings"));
         QCOMPARE(titles(results), (QStringList { "Settings" }));
         QCOMPARE(results.index(0).data(SearchResults::SubtitleRole).toString(), QString());

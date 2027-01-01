@@ -632,10 +632,10 @@ int main(int argc, char* argv[])
                 if (window->parentWindow) {
                     continue; // a dialog: its window is the one to find
                 }
-                const QString desktopId = apps.findDesktopId(window->appId);
+                const auto* app = apps.resolveApplication(window->appId);
                 const int desktop = workspaces.workspaceOf(window->identifier);
-                out.append({ windowKey(window), window->title,
-                    desktopId.isEmpty() ? window->appId : apps.name(desktopId), apps.iconForAppId(window->appId),
+                out.append({ windowKey(window), window->title, app ? app->name : window->appId,
+                    AppModel::windowIcon(app, window->appId),
                     desktop >= 0 && desktop != workspaces.current() ? workspaces.names().value(desktop) : QString() });
             }
             return out;
@@ -649,13 +649,8 @@ int main(int argc, char* argv[])
             }
             return false;
         });
-    QObject::connect(&windows, &ForeignToplevelManager::windowsChanged, &results, [&windows, &results] {
-        for (ForeignToplevel* window : windows.windows()) {
-            QObject::connect(
-                window, &ForeignToplevel::changed, &results, &SearchResults::windowsChanged, Qt::UniqueConnection);
-        }
-        results.windowsChanged();
-    });
+    // The manager already forwards each handle's done, identify and close events.
+    QObject::connect(&windows, &ForeignToplevelManager::windowsChanged, &results, &SearchResults::windowsChanged);
     QObject::connect(&workspaces, &Workspaces::changed, &results, &SearchResults::windowsChanged);
     // A window's app name and icon come from the catalogue.
     QObject::connect(&apps, &AppModel::catalogRevisionChanged, &results, &SearchResults::windowsChanged);
@@ -779,11 +774,8 @@ int main(int argc, char* argv[])
     // Who shares the screen (docs/screen-sharing.md §5): apps named as in Start.
     ScreenSharing sharing([&apps](const QStringList& candidates) {
         for (const QString& candidate : candidates) {
-            const QString desktopId = apps.findDesktopId(candidate);
-            if (!desktopId.isEmpty()) {
-                const QVariantMap entry = apps.entry(desktopId);
-                return ScreenSharing::App { desktopId, entry.value(QStringLiteral("name")).toString(),
-                    entry.value(QStringLiteral("iconName")).toString() };
+            if (const auto* app = apps.resolveApplication(candidate)) {
+                return ScreenSharing::App { app->id, app->name, app->icon };
             }
         }
         return ScreenSharing::App {};
