@@ -15,6 +15,7 @@ import re
 import statistics
 import sys
 import time
+import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "functional"))
 import test_shell  # noqa: E402
@@ -30,8 +31,12 @@ STAMP = re.compile(r"^\[[ \t]*(?:(\d{2}):(\d{2}):)?(\d{1,7}\.\d+)\]")
 class Desktop(test_shell.RealShell):
     shell_settings = "[clipboard]\nhistory=true\n"
 
+    def __init__(self, windows):
+        super().__init__()
+        self.windows = windows
+
     def runTest(self):
-        pass
+        self.measurement = sample(self, self.windows)
 
 
 def memory_mib(pid):
@@ -92,7 +97,7 @@ def start_frames(desktop):
 
 def start_pacing(text):
     """Keep the memory sample even when the trace cannot provide frame times."""
-    start = re.search(r'get_layer_surface\(.*?wl_surface[@#](\d+).*?"vela-start-menu"', text)
+    start = re.search(r'get_layer_surface\([^,\n]*, wl_surface[@#](\d+), [^"\n]*"vela-start-menu"', text)
     if not start:
         print("Start's layer surface is missing from the Wayland trace.", file=sys.stderr)
         return None
@@ -154,15 +159,14 @@ def sample(desktop, windows):
 
 def run_sample(windows):
     """Include the harness's shutdown and Vulkan validation checks."""
-    desktop = Desktop()
-    try:
-        desktop.setUp()
-        result = sample(desktop, windows)
-    finally:
-        clean = desktop.doCleanups()
-    if not clean:
-        raise RuntimeError("The headless session failed its shutdown checks")
-    return result
+    desktop = Desktop(windows)
+    result = unittest.TestResult()
+    desktop.run(result)
+    if result.skipped:
+        raise RuntimeError(result.skipped[0][1])
+    if not result.wasSuccessful():
+        raise RuntimeError("\n".join(message for _, message in result.errors + result.failures))
+    return desktop.measurement
 
 
 if __name__ == "__main__":

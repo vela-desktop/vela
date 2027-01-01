@@ -60,10 +60,11 @@ class StartFrames(unittest.TestCase):
         self.assertIn("Start", errors.getvalue())
 
     def test_failed_shutdown_rejects_the_sample(self):
-        desktop = Mock()
-        desktop.doCleanups.return_value = False
-        with (patch.object(self.benchmark, "Desktop", return_value=desktop),
-              patch.object(self.benchmark, "sample", return_value={}),
+        class BadSession(unittest.TestCase):
+            def runTest(self):
+                self.measurement = {}
+                self.addCleanup(self.fail, "shutdown failed")
+
+        with (patch.object(self.benchmark, "Desktop", return_value=BadSession()),
               self.assertRaisesRegex(RuntimeError, "shutdown")):
             self.benchmark.run_sample(0)
-        desktop.doCleanups.assert_called_once()
