@@ -484,14 +484,13 @@ class Controller:
             raise BenchError('; '.join(errors))
     def input(self):
         self.keyboard=self.host.spawn([str(self.layout.helper.parent/'vela-bench-input'),'--desktop'],self.errors)
-        self.input_lines=Lines(self.keyboard)
+        self.input_lines = desktop_base.DesktopInput(self.keyboard)
         self.sysfs=desktop_base.input_device(self.input_lines.next(time.monotonic()+5))
         if self.on_instrument is not None:
             self.on_instrument(self.sysfs)
         time.sleep(.5)
     def pulse(self, command, *, cancelled=None):
-        return desktop_base.input_pulse(command, self.record, self.health, self.keyboard, self.input_lines,
-                                        self.active_injections, cancelled=cancelled)
+        return self.input_lines.pulse(command, self.record, self.health, self.active_injections, cancelled=cancelled)
     def workspace(self, operation='state', owned_id=None):
         if operation != 'state' and not measured(self.target).owns_workspace:
             raise BenchError(DESKTOPS[self.target].title + ' workspace access is read-only')

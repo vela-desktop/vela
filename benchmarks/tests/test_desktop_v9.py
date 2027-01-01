@@ -100,6 +100,45 @@ class PointerTiming(unittest.TestCase):
             self.assertEqual(sent[-1], 'up')
             self.assertEqual(sent.count('up'), 1)
 
+    def test_missing_press_receipt_still_releases_and_keeps_the_original_failure(self):
+        path = [event['command'] for event in actions('drag') if event['command'].startswith('point ')]
+        for fault in ('down', 'capture', 'up'):
+            sent = []
+
+            def pulse(command, *, cancelled=None):
+                sent.append(command)
+                if command == 'up':
+                    raise BenchError('up')
+                if command == 'down' and fault == 'down':
+                    raise BenchError('down')
+                return {'after_monotonic_ns': time.monotonic_ns()}
+
+            with self.subTest(fault=fault), patch.object(desktop_base, 'move_deadlines', return_value=()):
+                with self.assertRaisesRegex(BenchError, '^' + fault + '$') as raised:
+                    with desktop_base.pointer_motion(pulse, path[:1]):
+                        if fault == 'capture':
+                            raise BenchError('capture')
+                self.assertEqual(sent, [path[0], 'down', 'up'])
+                if fault != 'up':
+                    self.assertEqual(raised.exception.__notes__, ['Pointer release failed: up'])
+
+    def test_delayed_move_receipt_cannot_be_recorded_as_a_release(self):
+        keyboard, receipts = Mock(), []
+        stream = desktop_base.DesktopInput(keyboard)
+        stream.next = Mock(side_effect=[{'action_id': 1}, BenchError('deadline'), {'action_id': 2}])
+        def pulse(command):
+            return stream.pulse(command, {}, lambda: None, receipts)
+        pulse('down')
+        with self.assertRaisesRegex(BenchError, 'deadline'):
+            pulse('point 1 2')
+        self.assertIsNone(pulse('up'))
+        with self.assertRaisesRegex(BenchError, 'no confirmed receipt'):
+            pulse('down')
+        self.assertEqual(receipts, [{'action_id': 1, 'command': 'down'}])
+        self.assertEqual(stream.next.call_count, 2)
+        self.assertEqual([call.args[0] for call in keyboard.stdin.write.call_args_list],
+                         [b'down\n', b'point 1 2\n', b'up\n'])
+
     def test_capture_failure_during_seat_check_suppresses_pending_move_before_release(self):
         path = [event['command'] for event in actions('drag') if event['command'].startswith('point ')]
         entered, stop, cancelled = Event(), Event(), Event()
@@ -113,8 +152,8 @@ class PointerTiming(unittest.TestCase):
                                         self.fail, None, {})
         controller.active_injections = []
         controller.keyboard = Mock()
-        controller.input_lines = Mock()
-        controller.input_lines.next.side_effect = lambda _: {'after_monotonic_ns': time.monotonic_ns()}
+        controller.input_lines = desktop_base.DesktopInput(controller.keyboard)
+        controller.input_lines.next = Mock(side_effect=lambda _: {'after_monotonic_ns': time.monotonic_ns()})
         with patch.object(desktop_base, 'Event', return_value=stop), self.assertRaisesRegex(BenchError, 'capture'):
             with desktop_base.pointer_motion(controller.pulse, path):
                 self.assertTrue(entered.wait(3))

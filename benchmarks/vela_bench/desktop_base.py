@@ -244,54 +244,74 @@ def move_deadlines(press):
         yield start + step * POINTER['step_ms'] * 1_000_000
 
 
-def input_pulse(command, record, health, keyboard, input_lines, injections, *, cancelled=None):
-    if command.startswith('point ') or command in ('down', 'up'):
-        record.get('before_input', health)()
-    else:
-        health()
-    # Capture may have failed while checking the seat. Only scheduled moves
-    # carry this event. The button release still runs after the worker joins.
-    if cancelled is not None and cancelled.is_set():
-        return None
-    keyboard.stdin.write((command+'\n').encode())
-    keyboard.stdin.flush()
-    receipt = input_lines.next(time.monotonic()+5)
-    receipt['command'] = command
-    if injections is not None:
-        injections.append(receipt)
-    return receipt
+class DesktopInput(Lines):
+    """Keep receipts associated with one ordered stream of commands."""
+    def __init__(self, process):
+        super().__init__(process)
+        self.unconfirmed = False
+
+    def pulse(self, command, record, health, injections, *, cancelled=None):
+        if command.startswith('point ') or command in ('down', 'up'):
+            record.get('before_input', health)()
+        else:
+            health()
+        # Capture may have failed while checking the seat. The release runs
+        # after the movement worker joins, without a cancellation event.
+        if cancelled is not None and cancelled.is_set():
+            return None
+        release_only = self.unconfirmed
+        if release_only and command != 'up':
+            raise BenchError('Previous input command has no confirmed receipt')
+        self.unconfirmed = True
+        self.process.stdin.write((command+'\n').encode())
+        self.process.stdin.flush()
+        if release_only:
+            # The next reply could belong to the interrupted press or move.
+            # Attempt release without claiming an acknowledgement for it.
+            return None
+        receipt = self.next(time.monotonic()+5)
+        self.unconfirmed = False
+        receipt['command'] = command
+        if injections is not None:
+            injections.append(receipt)
+        return receipt
 
 
 @contextmanager
 def pointer_motion(pulse, path, *, accepted=None):
     """Keep the input clock independent of capture/encoding and join before release."""
     pulse(path[0])
-    press = pulse('down')
     stop = Event()
 
-    def move():
+    def move(press):
         for deadline, command in zip(move_deadlines(press), path[1:], strict=True):
             if stop.wait(max(0, deadline - time.monotonic_ns()) / 1e9):
                 return
             pulse(command, cancelled=stop)
 
+    failure = None
     try:
+        # The press may already have reached the device when its receipt fails.
+        press = pulse('down')
         if accepted:
             accepted()
         with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(move)
+            future = pool.submit(move, press)
             try:
                 yield future
                 future.result()
             finally:
                 stop.set()
     except BaseException as exc:
+        failure = exc
+        raise
+    finally:
         try:
             pulse('up')
         except STOP_ERRORS as release:
-            exc.add_note(f'Pointer release failed: {release}')
-        raise
-    pulse('up')
+            if failure is None:
+                raise
+            failure.add_note(f'Pointer release failed: {release}')
 
 
 def capture_samples(receive, rows, action, pointer):
@@ -504,7 +524,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
     scene_log = directory / f'{target}-desktop-scene.stderr'
     active_injections = None
     def pulse(command, *, cancelled=None):
-        return input_pulse(command, record, health, keyboard, input_lines, active_injections, cancelled=cancelled)
+        return input_lines.pulse(command, record, health, active_injections, cancelled=cancelled)
     def capture(stem, kind, action):
         nonlocal active_injections
         health()
@@ -557,7 +577,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
             if ready != {'event':'scene-ready','protocol':'wayland','width':640,'height':360}:
                 raise BenchError('Invalid native scene')
             keyboard = host.spawn([str(layout.helper.parent/'vela-bench-input'),'--desktop'],errors)
-            input_lines = Lines(keyboard)
+            input_lines = DesktopInput(keyboard)
             sysfs = input_device(input_lines.next(time.monotonic()+5))
             if on_instrument is not None:
                 on_instrument(sysfs)

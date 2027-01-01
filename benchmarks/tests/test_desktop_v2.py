@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from vela_bench import BenchError,desktop
+from vela_bench import BenchError, desktop, desktop_base
 from vela_bench.desktop_pixels import DETECTOR, LEGACY_DETECTOR, evidence
 from vela_bench.pixels import PNGRowCache, png_bytes
 
@@ -412,7 +412,8 @@ class DesktopEvidence(unittest.TestCase):
                 if isinstance(item, BaseException):
                     raise item
                 return item
-            c.input_lines = SimpleNamespace(next=next_input)
+            c.input_lines = desktop_base.DesktopInput(c.keyboard)
+            c.input_lines.next = next_input
             cap_script = '''import json
 for i in range(12):
     print(json.dumps({"event":"capture","index":i,"backend":"ext-image-copy-capture-v1","width":1280,"height":720,
@@ -439,6 +440,8 @@ for i in range(12):
                 return SimpleNamespace(returncode=0, stdout='inactive\n', stderr='')
             c.host.run = run
             c.result['actions'].clear()
+            c.input_lines = desktop_base.DesktopInput(c.keyboard)
+            c.input_lines.next = next_input
             pulses = iter([
                 {'event': 'injected', 'action_id': 1, 'before_monotonic_ns': 250, 'after_monotonic_ns': 251},
                 BenchError('Instrument output deadline'),
