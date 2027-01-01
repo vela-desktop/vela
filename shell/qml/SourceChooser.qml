@@ -28,17 +28,21 @@ Window {
     Connections {
         target: Shell
         function onChooseSourceRequested() {
+            // A new request may arrive during the previous dialog's exit.
+            root.visible = false
+            photos.close()
+            const outputs = []
             screens.clear()
             for (const screen of Qt.application.screens) {
                 if (screen.name !== "") {
+                    outputs.push("screen:" + screen.name)
                     screens.append({
                         identifier: "screen:" + screen.name,
                         answer: "Monitor: " + screen.name,
                         // The monitor's model: the resolution isn't known here
                         // (at fractional scales devicePixelRatio is the
                         // integer one).
-                        title: screen.model !== "" ? screen.name + " (" + screen.model + ")" : screen.name,
-                        revision: 0
+                        title: screen.model !== "" ? screen.name + " (" + screen.model + ")" : screen.name
                     })
                 }
             }
@@ -48,21 +52,20 @@ Window {
                 windows.append({
                     identifier: w.id,
                     answer: "Window: " + w.id,
-                    title: w.title !== "" ? w.title : w.appId,
-                    revision: 0
+                    title: w.title !== "" ? w.title : w.appId
                 })
                 ids.push(w.id)
             }
             // First the photos of the outputs, then the window: otherwise it
             // would be in the previews itself.
-            Capture.captureScreens()
-            Capture.capture(ids)
+            photos.start(ids, outputs)
             root.tab = 0
             root.selected = screens.count === 1 ? screens.get(0).answer : ""
             showTimer.restart()
         }
         function onChooseSourceCancelled() {
             showTimer.stop()
+            photos.close()
             motion.close()
         }
     }
@@ -71,6 +74,8 @@ Window {
         id: showTimer
         interval: 300 // at most: if a capture doesn't arrive, it opens anyway
         onTriggered: {
+            // A queued output must never capture the chooser itself.
+            if (photos.session) photos.session.finishScreens()
             Shell.placeOnScreen(root, Shell.primaryScreen)
             root.visible = true
             motion.open()
@@ -78,26 +83,12 @@ Window {
         }
     }
 
-    Connections {
-        target: Capture
-        function onThumbnailReady(identifier) {
-            for (const model of [screens, windows]) {
-                for (let i = 0; i < model.count; ++i) {
-                    if (model.get(i).identifier === identifier) {
-                        model.setProperty(i, "revision", model.get(i).revision + 1)
-                    }
-                }
-            }
-            // All outputs photographed: it can open.
+    WindowPreviews {
+        id: photos
+        onScreensReady: {
             if (showTimer.running) {
-                let ready = true
-                for (let i = 0; i < screens.count; ++i) {
-                    ready = ready && screens.get(i).revision > 0
-                }
-                if (ready) {
-                    showTimer.stop()
-                    showTimer.triggered()
-                }
+                showTimer.stop()
+                showTimer.triggered()
             }
         }
     }
@@ -122,7 +113,10 @@ Window {
         height: 540
         scaleFrom: 1.05
         duration: Theme.normal
-        onClosed: root.visible = false
+        onClosed: {
+            root.visible = false
+            if (!showTimer.running) photos.close()
+        }
 
         Shadow {
             id: shadow
@@ -219,7 +213,6 @@ Window {
                     required property string identifier
                     required property string answer
                     required property string title
-                    required property int revision
                     readonly property bool chosen: root.selected === answer
                     width: grid.cellWidth
                     height: grid.cellHeight
@@ -241,12 +234,11 @@ Window {
                         radius: 4
                         color: "#101014"
                         clip: true
-                        Image {
+                        WindowThumbnail {
                             id: thumbnail
                             anchors.fill: parent
-                            fillMode: Image.PreserveAspectFit
-                            source: card.revision > 0 ? "image://thumbnail/" + card.identifier + "/" + card.revision : ""
-                            smooth: true
+                            previews: photos
+                            identifier: card.identifier
                             mipmap: true
                         }
                         WindowIcon {

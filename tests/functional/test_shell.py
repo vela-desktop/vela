@@ -35,6 +35,12 @@ GRADIENT = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
             '</linearGradient><path fill="url(#g)" d="M0 0H100V100H0Z"/></svg>')
 
 
+def preview_counts(log):
+    """Count terminal events, including reuse of Wayland object IDs."""
+    events = re.findall(r"ext_image_copy_capture_frame_v1[#@]\d+\.(ready|failed)\(", log)
+    return events.count("ready"), events.count("failed")
+
+
 @unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
 class RealShell(unittest.TestCase):
     """The real Qt desktop on a headless output: its setup, no tests."""
@@ -383,6 +389,21 @@ class CustomShortcuts(RealShell):
 
 
 class QtShell(RealShell):
+    def test_task_view_completes_more_previews_than_readback_slots(self):
+        # A burst of unbounded capture requests lost most of these frames.
+        count = 12
+        for n in range(count):
+            self.vela.open_focused(320, 200, title=f"Preview {n}")
+        self.vela.wait_for(lambda s: len(s.windows) == count, what="all preview clients")
+        mark = len(self.vela.log_text())
+        self.vela.input("key", "super+Tab")
+        self.vela.wait_for(lambda s: self.mapped(s, "vela-task-view"), what="Task View")
+        self.vela.wait_for(lambda _: sum(preview_counts(self.vela.log_text()[mark:])) >= count,
+                           timeout=10, read_state=False, what="all thumbnail replies")
+        self.assertEqual(preview_counts(self.vela.log_text()[mark:]), (count, 0))
+        self.vela.input("key", "Escape")
+        self.check_desktop()
+
     def test_snap_assist_closes_when_origin_closes(self):
         self.vela.open_window(401, 301)
         origin = self.vela.open_window(640, 360)

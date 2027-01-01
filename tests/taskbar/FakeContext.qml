@@ -125,9 +125,8 @@ QtObject {
     }
     property QtObject capture: QtObject {
         signal windowAppIdChanged(string identifier)
-        signal thumbnailReady(string identifier)
         signal windowClosed(string identifier)
-        function capture(identifiers) {}
+        function previews(owner, identifiers, screens) { return null }
         function title(identifier) { return identifier }
         function appId(identifier) { return identifier }
     }

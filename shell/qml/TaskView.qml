@@ -18,7 +18,8 @@ Window {
     // The current desktop or the one previewed with a hover or a hold.
     property int shown: Desktops.current
     property var windows: [] // [{id, title, appId, workspace}]
-    property int revision: 0 // grows at every preview ready
+    // Coalesce aspect changes from the same dispatch.
+    function updatePlacement() { aspectsChanged() }
     property var aspects: ({}) // id -> preview width/height
     property string dragging: "" // the window being dragged
 
@@ -28,11 +29,11 @@ Window {
             close()
             return
         }
+        Menus.placeOnTargetScreen(root, target)
         shown = Desktops.current
         Menus.taskViewOpen = true
         refresh()
-        Capture.capture(windows.map(w => w.id))
-        Menus.placeOnTargetScreen(root, target)
+        photos.start(windows.map(w => w.id))
         visible = true
         motion.open()
         content.forceActiveFocus()
@@ -86,12 +87,7 @@ Window {
             }
         }
     }
-    Connections {
-        target: Capture
-        function onThumbnailReady(identifier) {
-            root.revision++
-        }
-    }
+    WindowPreviews { id: photos }
     // Removing a display can hide the layer without a focus change.
     // Reset the toggle so one swipe reopens it on the remaining display.
     onVisibleChanged: if (!visible && motion.opened) close()
@@ -162,7 +158,7 @@ Window {
         anchors.fill: parent
         scaleFrom: 1.03
         instantExit: true
-        onClosed: root.visible = false
+        onClosed: { root.visible = false; photos.close(); root.windows = []; root.aspects = ({}) }
 
         Item {
             id: content
@@ -181,7 +177,6 @@ Window {
                 // Rows of previews of the same height, the largest that fits.
                 readonly property var placement: {
                     const items = root.shownWindows
-                    root.revision // proportions change when previews arrive
                     const aspect = items.map(w => Math.max(0.5, Math.min(2.6, root.aspects[w.id] || 1.6)))
                     const maxHeight = 340
                     for (let rows = 1; rows <= Math.max(1, items.length); ++rows) {
@@ -292,22 +287,19 @@ Window {
                                     width: thumb.paintedWidth
                                     height: thumb.paintedHeight
                                     radius: Theme.nested(Theme.radiusOverlay, 8, 0)
-                                    Image {
+                                    WindowThumbnail {
                                         id: thumb
                                         anchors.centerIn: parent
                                         width: thumbBox.width
                                         height: thumbBox.height
-                                        source: root.revision > 0 ? "image://thumbnail/" + card.modelData.id + "/" + root.revision : ""
-                                        fillMode: Image.PreserveAspectFit
-                                        asynchronous: false
-                                        cache: false
+                                        previews: photos
+                                        identifier: card.modelData.id
                                         onStatusChanged: {
                                             if (status === Image.Ready && implicitHeight > 0) {
                                                 const a = implicitWidth / implicitHeight
-                                                if (Math.abs((root.aspects[card.modelData.id] || 0) - a) > 0.01) {
-                                                    const copy = Object.assign({}, root.aspects)
-                                                    copy[card.modelData.id] = a
-                                                    root.aspects = copy
+                                                if (Math.abs((root.aspects[card.modelData.id] || 1.6) - a) > 0.01) {
+                                                    root.aspects[card.modelData.id] = a
+                                                    Qt.callLater(root.updatePlacement)
                                                 }
                                             }
                                         }

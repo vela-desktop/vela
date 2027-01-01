@@ -34,6 +34,7 @@ target_link_libraries(vela-system-status PUBLIC vela-bluetooth-client vela-batte
 vela_add_model(vela-compositor-connection compositorconnection Qt6::Network)
 vela_add_model(vela-brightness-model brightness vela-compositor-connection)
 vela_add_model(vela-thumbnails filethumbnails Qt6::Quick)
+vela_add_model(vela-window-previews windowpreviews Qt6::Quick)
 
 add_library(vela-battery STATIC
     src/batteryalerts.cpp src/batteryalerts.h
@@ -164,6 +165,8 @@ target_include_directories(vela-clipboard PRIVATE ${SHELL_GENERATED_DIR})
 
 set(VELA_QML_FILES
     qml/WindowIcon.qml
+    qml/WindowPreviews.qml
+    qml/WindowThumbnail.qml
     qml/Taskbar.qml
     qml/TaskbarArea.qml
     qml/TaskbarButton.qml
@@ -233,7 +236,7 @@ qt_add_qml_module(vela-shell
 
 target_compile_options(vela-shell PRIVATE -Wall -Wextra)
 target_link_libraries(vela-shell PRIVATE
-    vela-window-icons
+    vela-window-icons vela-window-previews
     ${vela_shell_models}
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
@@ -393,6 +396,13 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-open-with-test PRIVATE vela-apps Qt6::Test)
     vela_add_qt_test(NAME shell-open-with COMMAND vela-open-with-test)
 
+    qt_add_executable(vela-window-previews-test tests/windowpreviews_test.cpp)
+    target_include_directories(vela-window-previews-test PRIVATE src)
+    target_compile_definitions(vela-window-previews-test PRIVATE PREVIEW_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+    target_compile_options(vela-window-previews-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-window-previews-test PRIVATE vela-window-previews Qt6::Test)
+    vela_add_qt_test(NAME shell-window-previews COMMAND vela-window-previews-test)
+
     qt_add_executable(vela-listdiff-test tests/listdiff.cpp src/listdiff.h)
     target_include_directories(vela-listdiff-test PRIVATE src)
     target_compile_options(vela-listdiff-test PRIVATE -Wall -Wextra)
@@ -494,7 +504,7 @@ if(VELA_BUILD_TOOLS)
         QML_FILES qml/Taskbar.qml qml/TaskbarArea.qml qml/TaskbarApps.qml qml/TaskbarButton.qml
         qml/TrayIcon.qml qml/TrayOverflow.qml
         qml/TaskbarTooltip.qml qml/NotificationCenter.qml qml/NotificationList.qml qml/SmallButton.qml qml/ShadowRoom.qml
-        qml/SnapAssist.qml qml/WindowIcon.qml ${taskbar_fakes})
+        qml/SnapAssist.qml qml/WindowIcon.qml qml/WindowPreviews.qml qml/WindowThumbnail.qml ${taskbar_fakes})
     vela_add_qt_test(NAME shell-taskbar COMMAND vela-taskbar-test TIMEOUT 60)
     vela_add_qt_test(NAME shell-taskbar-no-effects COMMAND vela-taskbar-test TIMEOUT 60
         ENVIRONMENT "VELA_TEST_ANIMATION_EFFECTS=no")

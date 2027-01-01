@@ -891,7 +891,7 @@ int main(int argc, char* argv[])
     engine.addImageProvider(QStringLiteral("windowicon"), new WindowIconProvider(&windowIcons));
     engine.rootContext()->setContextProperty(QStringLiteral("WindowIcons"), &windowIcons);
     engine.addImageProvider(QStringLiteral("wallpaper"), new WallpaperProvider);
-    engine.addImageProvider(QStringLiteral("thumbnail"), new ThumbnailProvider(&capture));
+    engine.addImageProvider(QStringLiteral("thumbnail"), capture.provider());
     engine.addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
     engine.addImageProvider(QStringLiteral("notification"), new NotificationImageProvider(&notifications));
     engine.addImageProvider(QStringLiteral("tray"), new TrayImageProvider(&tray));
