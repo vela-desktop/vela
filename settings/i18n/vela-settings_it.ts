@@ -4591,6 +4591,34 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Cronologia degli Appunti (Win+V), cancella</translation>
     </message>
     <message>
+        <source>Vela Secrets (prototype)</source>
+        <translation>Vela Secrets (prototipo)</translation>
+    </message>
+    <message>
+        <source>Could not open Vela Secrets. Check that the prototype is installed.</source>
+        <translation>Impossibile aprire Vela Secrets. Verifica che il prototipo sia installato.</translation>
+    </message>
+    <message>
+        <source>Another password manager or session is active. Vela Secrets needs its own oo7 service.</source>
+        <translation>È attivo un altro gestore delle password o un&apos;altra sessione. Vela Secrets richiede un servizio oo7 dedicato.</translation>
+    </message>
+    <message>
+        <source>Vela could not verify oo7 at sign-in. Check the session log.</source>
+        <translation>Vela non ha potuto verificare oo7 all&apos;accesso. Controlla il registro della sessione.</translation>
+    </message>
+    <message>
+        <source>Manage passwords stored by apps with oo7.</source>
+        <translation>Gestisci le password salvate dalle app con oo7.</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Apri</translation>
+    </message>
+    <message>
+        <source>Open Vela Secrets</source>
+        <translation>Apri Vela Secrets</translation>
+    </message>
+    <message>
         <source>Password manager (temporary)</source>
         <translation>Gestore delle password (temporaneo)</translation>
     </message>

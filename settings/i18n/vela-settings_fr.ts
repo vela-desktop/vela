@@ -4582,6 +4582,34 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Vela Secrets (prototype)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not open Vela Secrets. Check that the prototype is installed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Another password manager or session is active. Vela Secrets needs its own oo7 service.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela could not verify oo7 at sign-in. Check the session log.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Manage passwords stored by apps with oo7.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open Vela Secrets</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Password manager (temporary)</source>
         <translation type="unfinished"></translation>
     </message>

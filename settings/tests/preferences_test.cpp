@@ -140,6 +140,11 @@ public slots:
 class PreferencesTest : public QObject {
     Q_OBJECT
 
+    struct TestPreferences : Preferences {
+        QStringList installed;
+        bool isSecretBackendInstalled(const QString& backend) const override { return installed.contains(backend); }
+    };
+
     static QVariant saved(const QString& key)
     {
         QSettings settings(confPath(), QSettings::IniFormat);
@@ -441,10 +446,7 @@ private slots:
     void passwordManagerChoices()
     {
         // Change the available providers while the real System page is open.
-        struct TestPreferences : Preferences {
-            QStringList installed;
-            bool isSecretBackendInstalled(const QString& backend) const override { return installed.contains(backend); }
-        } prefs;
+        TestPreferences prefs;
         const auto previous = qgetenv("VELA_SECRET_BACKEND");
         const auto restore = qScopeGuard([&] {
             if (previous.isNull()) {
@@ -559,6 +561,87 @@ private slots:
         QCOMPARE(choice->property("count").toInt(), 1);
         prefs.reload();
         QCOMPARE(prefs.secretBackend(), gnome);
+        QVERIFY(QFile::remove(home().filePath(path)));
+    }
+
+    void secretsPrototypeLeavesRegularChoiceAlone()
+    {
+        const auto previous = qgetenv("VELA_SECRET_BACKEND");
+        const auto restore = qScopeGuard([&] {
+            if (previous.isNull()) {
+                qunsetenv("VELA_SECRET_BACKEND");
+            } else {
+                qputenv("VELA_SECRET_BACKEND", previous);
+            }
+        });
+        const QString path = QStringLiteral("config/vela/vela.conf");
+        const QByteArray savedChoice("secret-backend=kwallet\n");
+        QVERIFY(writeFile(path, savedChoice));
+        qputenv("VELA_SECRET_BACKEND", "oo7");
+        TestPreferences prefs;
+        prefs.installed = { QStringLiteral("kwallet"), QStringLiteral("gnome") };
+        // As in the built module, load the page alongside Card.qml. Exercise
+        // the real settings model with a private login status and no daemon.
+        const QUrl updates =
+            QUrl::fromLocalFile(QStringLiteral(SETTINGS_QML_DIR "/../../common/updates/tests/FakeUpdates.qml"));
+        qmlRegisterSingletonType(updates, "Vela.Updates", 1, 0, "Updates");
+        QQmlEngine engine;
+        vela::controls::install(engine, Appearance::Mode::Apps);
+        const QVariantMap power { { "title", "Power" } };
+        const QVariantMap pages { { "power", power } };
+        engine.rootContext()->setContextProperty(QStringLiteral("root"), QVariantMap { { "pages", pages } });
+        engine.rootContext()->setContextProperty(QStringLiteral("Status"), QVariantMap { { "batteryPresent", false } });
+        engine.rootContext()->setContextProperty(QStringLiteral("Prefs"), &prefs);
+        QFile page(QStringLiteral(SETTINGS_QML_DIR "/pages/SystemPage.qml"));
+        QVERIFY(page.open(QIODevice::ReadOnly));
+        QQmlComponent component(&engine);
+        component.setData(page.readAll(), QUrl::fromLocalFile(QStringLiteral(SETTINGS_QML_DIR "/SystemPage.qml")));
+        QScopedPointer<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto* prototype = object->findChild<QQuickItem*>(QStringLiteral("velaSecrets"));
+        auto* open = object->findChild<QQuickItem*>(QStringLiteral("openSecrets"));
+        auto* selector = object->findChild<QQuickItem*>(QStringLiteral("secretBackend"));
+        QVERIFY(prototype && open && selector);
+#ifdef VELA_BUILD_SECRETS
+        QVERIFY(prefs.secretsPrototype());
+        QVERIFY(!prefs.secretBackendChoiceNeeded());
+        QVERIFY(prototype->isVisible() && open->isVisible() && !selector->isVisible());
+        const auto status = QStringLiteral("runtime/vela-credential-compat.status");
+        const auto marker = QStringLiteral("runtime/vela-session-") + qEnvironmentVariable("WAYLAND_DISPLAY");
+        QVERIFY(writeFile(status, "ok\n"));
+        QVERIFY(prefs.credentialStatus().isEmpty());
+        QVERIFY(writeFile(marker, "test-login:test-token\n"));
+        QVERIFY(writeFile(status, "conflict\n"));
+        prefs.reload();
+        QVERIFY(prototype->property("description").toString().contains(QStringLiteral("Another password manager")));
+        QVERIFY(writeFile(status, "ok\n"));
+        prefs.reload();
+        QVERIFY(prototype->property("description").toString().contains(QStringLiteral("Manage passwords")));
+        QVERIFY(QFile::remove(home().filePath(status)));
+        QVERIFY(QFile::remove(home().filePath(marker)));
+        prefs.setSecretBackend(QStringLiteral("gnome"));
+        QCOMPARE(prefs.secretBackend(), QStringLiteral("kwallet"));
+        QFile config(home().filePath(path));
+        QVERIFY(config.open(QIODevice::ReadOnly));
+        QCOMPARE(config.readAll(), savedChoice);
+        QVERIFY(writeFile(path, ""));
+        prefs.reload();
+        QVERIFY(!prefs.secretBackendConfigured());
+        QVERIFY(!prefs.secretBackendChoiceNeeded());
+#else
+        QVERIFY(!prefs.secretsPrototype());
+        QVERIFY(!prototype->isVisible() && !open->isVisible() && selector->isVisible());
+#endif
+        qputenv("VELA_SECRET_BACKEND", "gnome");
+        TestPreferences regular;
+        regular.installed = prefs.installed;
+        engine.rootContext()->setContextProperty(QStringLiteral("Prefs"), &regular);
+        QVERIFY(!prototype->isVisible() && !open->isVisible() && selector->isVisible());
+        object.reset();
+        QVERIFY(!regular.secretsPrototype());
+        regular.setSecretBackend(QStringLiteral("gnome"));
+        QCOMPARE(regular.secretBackend(), QStringLiteral("gnome"));
+        QVERIFY(regular.secretBackendConfigured());
         QVERIFY(QFile::remove(home().filePath(path)));
     }
 

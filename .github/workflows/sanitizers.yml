@@ -40,7 +40,7 @@ jobs:
           libxkbcommon pixman libinput libdrm mesa freetype2 harfbuzz
           fontconfig librsvg cairo zlib pam polkit qt6-base qt6-declarative
           qt6-svg qt6-wayland qt6-tools layer-shell-qt hicolor-icon-theme
-          pipewire wireplumber systemd-libs
+          pipewire wireplumber systemd-libs libsecret
 
       - name: Restore sanitizer compiler cache
         if: steps.sources.outputs.heavy == 'true'
@@ -54,7 +54,7 @@ jobs:
         if: steps.sources.outputs.heavy == 'true'
         run: >-
           cmake -S . -B build-sanitized -G Ninja -DCMAKE_BUILD_TYPE=Debug
-          -DVELA_BUILD_TOOLS=ON
+          -DVELA_BUILD_TOOLS=ON -DVELA_BUILD_SECRETS=ON
           -DVELA_BUILD_GPU_TEST_TOOLS=OFF
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache

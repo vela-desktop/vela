@@ -66,6 +66,10 @@ lane is empty, or when the CPU lanes together do not hold exactly what
 `.c` or `.cpp` file is missing from the compilation database, because an
 analyser would then never see it.
 
+Enable `VELA_BUILD_SECRETS` for the full source check. Static analysis and
+sanitizer jobs include the prototype and its isolated CPU tests. Delivery
+builds keep it off. Neither job needs a running password manager.
+
 ## Stage 1: sanitizers per lane (done)
 
 On main (0.3.0), `asan-ubsan` builds `vela-cpu-tests` once. The target

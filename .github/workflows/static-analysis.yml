@@ -104,7 +104,7 @@ jobs:
           -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           -DCMAKE_GLOBAL_AUTOGEN_TARGET=ON
           -DCMAKE_AUTOGEN_ORIGIN_DEPENDS=${{ matrix.part == 'cppcheck' && 'ON' || 'OFF' }}
-          -DVELA_BUILD_TOOLS=ON -DVELA_BUILD_GPU_TEST_TOOLS=ON
+          -DVELA_BUILD_TOOLS=ON -DVELA_BUILD_GPU_TEST_TOOLS=ON -DVELA_BUILD_SECRETS=ON
 
       - name: Prepare native analysis inputs
         if: steps.sources.outputs.heavy == 'true'

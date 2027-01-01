@@ -3,8 +3,23 @@
 
 # The session: SDDM entry, startup, ties to systemd and the portals.
 
+set(VELA_SESSION_PROVIDER compat)
 configure_file(vela-session.in vela-session @ONLY)
 configure_file(vela.desktop.in vela.desktop @ONLY)
+if(VELA_BUILD_SECRETS)
+    set(VELA_SESSION_PROVIDER oo7)
+    configure_file(vela-session.in vela-session-secrets @ONLY)
+    # SDDM can preselect the first file by name on a fresh account.
+    # Sort after vela.desktop, including when both are the only sessions.
+    configure_file(vela-secrets.desktop.in vela_secrets.desktop @ONLY)
+    configure_file(vela-secrets.service.in vela-secrets.service @ONLY)
+    configure_file(credential-compat/start-secrets.in ${CMAKE_BINARY_DIR}/compositor/credential-compat/start-secrets @ONLY)
+    install(PROGRAMS ${CMAKE_CURRENT_BINARY_DIR}/vela-session-secrets DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/vela_secrets.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/wayland-sessions)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/vela-secrets.service DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user)
+    install(FILES ${CMAKE_BINARY_DIR}/compositor/credential-compat/start-secrets
+        DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/credential-compat)
+endif()
 configure_file(xdpw-vela.conf.in xdpw-vela.conf @ONLY)
 # Also next to the compositor in the build directory, where it looks first.
 configure_file(vela-session-env ${CMAKE_BINARY_DIR}/compositor/vela-session-env COPYONLY)
@@ -51,6 +66,9 @@ if(VELA_BUILD_TOOLS)
             ${CMAKE_CURRENT_SOURCE_DIR}/vela-session-env
             ${CMAKE_CURRENT_SOURCE_DIR}/vela-kwallet-compat.service)
     set_tests_properties(session.credential-compat PROPERTIES TIMEOUT 30)
+    add_test(NAME session.secrets
+        COMMAND /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/secrets.sh ${CMAKE_CURRENT_SOURCE_DIR})
+    set_tests_properties(session.secrets PROPERTIES TIMEOUT 30)
     add_test(NAME session.session-env
         COMMAND /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/session-env.sh
             ${CMAKE_CURRENT_SOURCE_DIR}/vela-session-env)

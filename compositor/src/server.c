@@ -412,7 +412,7 @@ static int inherited_fd(const char *text)
     return (int)fd;
 }
 
-bool vela_server_start(struct vela_server *server, const char *startup_command)
+int vela_server_start(struct vela_server *server, const char *startup_command)
 {
     // In the supervised session the supervisor holds the socket and hands it
     // to every compositor it starts (supervisor.c).
@@ -444,7 +444,7 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
     }
     if (!socket) {
         wlr_log(WLR_ERROR, "Can't create the Wayland socket");
-        return false;
+        return 1;
     }
     // This is only set after the inherited socket has actually been accepted.
     // On a direct launch there is no supervisor to run the final stop hook.
@@ -486,14 +486,14 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
 
     // Starting the backend can synchronously render a locked output's
     // first frame. Even a successful start can leave the renderer unusable.
-    if (vela_vulkan_terminal_failure(server->vulkan)) return false;
+    if (vela_vulkan_terminal_failure(server->vulkan)) return 1;
     if (!wlr_backend_start(server->backend)) {
         wlr_log(WLR_ERROR, "Can't start the backend");
-        return false;
+        return 1;
     }
-    if (vela_vulkan_terminal_failure(server->vulkan)) return false;
+    if (vela_vulkan_terminal_failure(server->vulkan)) return 1;
     vela_input_set_cursor_name(server, "default");
-    if (vela_vulkan_terminal_failure(server->vulkan)) return false;
+    if (vela_vulkan_terminal_failure(server->vulkan)) return 1;
 
     setenv("WAYLAND_DISPLAY", socket, 1);
     // A guest may inherit the host's system bus, including in an inner
@@ -506,7 +506,7 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
     } else {
         unsetenv("VELA_NESTED");
     }
-    if (!vela_vulkan_configure_clients(server->vulkan)) return false;
+    if (!vela_vulkan_configure_clients(server->vulkan)) return 1;
     // Only in the real session (from SDDM or a console): nested or headless,
     // Vela stays a guest of the environment it finds.
     if (server->session) {
@@ -534,8 +534,10 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
     }
 
     vela_commands_listen(server);
-    if (server->session) {
-        vela_session_run_hook("start", vela_input_cursor(server->input));
+    const struct vela_cursor_config *cursor = server->session ? vela_input_cursor(server->input) : NULL;
+    if (!vela_session_start(server->session != NULL, supervised, cursor)) {
+        wlr_log(WLR_ERROR, "Vela Secrets: private oo7 service unavailable, refusing to start desktop clients");
+        return VELA_EXIT_SECRETS_UNAVAILABLE;
     }
 
     wlr_log(WLR_INFO, "Vela running on WAYLAND_DISPLAY=%s%s", socket,
@@ -559,7 +561,7 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
     vela_bluetooth_start(server);
     vela_updates_start(server);
     vela_brightness_start(server);
-    return true;
+    return 0;
 }
 
 void vela_server_run(struct vela_server *server)
@@ -614,7 +616,7 @@ void vela_server_destroy(struct vela_server *server)
     // the session. Direct launches have no supervisor, so they must stop it
     // even on a terminal renderer failure.
     if (vela_session_should_stop(server->session != NULL, server->supervised, terminal_failure)) {
-        vela_session_run_hook("stop", NULL);
+        vela_session_stop();
     }
     vela_xwayland_finish(server); // X11 windows before the Wayland clients
 

@@ -2376,7 +2376,7 @@ bool Preferences::isSecretBackendInstalled(const QString& backend) const
 bool Preferences::secretBackendChoiceNeeded() const
 {
     // With a single provider family the session picks it on its own.
-    return !m_secretBackendConfigured && isSecretBackendInstalled(QStringLiteral("kwallet"))
+    return !secretsPrototype() && !m_secretBackendConfigured && isSecretBackendInstalled(QStringLiteral("kwallet"))
         && isSecretBackendInstalled(QStringLiteral("gnome"));
 }
 
@@ -2396,10 +2396,34 @@ QString Preferences::activeSecretBackend() const
     return qEnvironmentVariable("VELA_SECRET_BACKEND", QStringLiteral("kwallet"));
 }
 
+bool Preferences::secretsPrototype() const
+{
+#ifdef VELA_SECRETS_EXECUTABLE
+    return activeSecretBackend() == QLatin1String("oo7");
+#else
+    return false;
+#endif
+}
+
+bool Preferences::openSecrets() const
+{
+#ifdef VELA_SECRETS_EXECUTABLE
+    return secretsPrototype() && vela::process::startDetached(QStringLiteral(VELA_SECRETS_EXECUTABLE));
+#else
+    return false;
+#endif
+}
+
 QString Preferences::credentialStatus() const
 {
     const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
     if (runtime.isEmpty()) {
+        return {};
+    }
+    // A concurrent login leaves the user manager and its shared status
+    // untouched. Never show another Vela session's success in the prototype.
+    if (secretsPrototype()
+        && !QFileInfo::exists(runtime + QStringLiteral("/vela-session-") + qEnvironmentVariable("WAYLAND_DISPLAY"))) {
         return {};
     }
     QFile status(runtime + QStringLiteral("/vela-credential-compat.status"));
@@ -2411,6 +2435,9 @@ QString Preferences::credentialStatus() const
 
 void Preferences::setSecretBackend(const QString& backend)
 {
+    if (secretsPrototype()) {
+        return;
+    }
     // A package can be removed while the menu or login dialog is open.
     if (!isSecretBackendInstalled(backend)) {
         emit secretBackendChanged();

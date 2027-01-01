@@ -458,7 +458,8 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-startup-failure-test PRIVATE vela-compositor-objects)
     target_link_options(vela-startup-failure-test PRIVATE -Wl,--wrap=main -Wl,--wrap=vela_server_create
         -Wl,--wrap=wl_display_add_socket_auto -Wl,--wrap=wlr_backend_start -Wl,--wrap=vela_input_set_cursor_name
-        -Wl,--wrap=vela_commands_listen -Wl,--wrap=vela_polkit_agent_start -Wl,--wrap=vela_bluetooth_start
+        -Wl,--wrap=vela_commands_listen -Wl,--wrap=vela_session_start -Wl,--wrap=vela_shell_start
+        -Wl,--wrap=vela_polkit_agent_start -Wl,--wrap=vela_bluetooth_start
         -Wl,--wrap=vela_updates_start -Wl,--wrap=vela_brightness_start -Wl,--wrap=vela_server_destroy)
     add_test(NAME compositor.startup-failure COMMAND vela-startup-failure-test)
     set_tests_properties(compositor.startup-failure PROPERTIES TIMEOUT 10)
@@ -865,6 +866,15 @@ if(VELA_BUILD_TOOLS)
         PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
     add_test(NAME compositor.lock-launcher COMMAND vela-lock-launcher-test)
     set_tests_properties(compositor.lock-launcher PROPERTIES TIMEOUT 15)
+
+    # Headless sessions skip the real login environment setup in server.c.
+    add_executable(vela-session-environment-test tests/session_environment_test.c)
+    target_link_options(vela-session-environment-test PRIVATE -Wl,--wrap=vela_session_hook_path)
+    target_compile_options(vela-session-environment-test PRIVATE -Wall -Wextra -Werror)
+    target_include_directories(vela-session-environment-test SYSTEM PRIVATE ${WLROOTS_INCLUDE_DIRS})
+    target_link_libraries(vela-session-environment-test PRIVATE vela-compositor-test-core vela-pure)
+    set_target_properties(vela-session-environment-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    add_test(NAME compositor.session-environment COMMAND vela-session-environment-test)
 
     # The compositor's children on a real event loop, no GPU: an exit reaches
     # its callback, and a child that can't be watched is reaped.

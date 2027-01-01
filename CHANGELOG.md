@@ -39,6 +39,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
   keeps the correct screen timeout. A GPU failure during compositor
   startup returns control to the supervisor.
 
+- Test builds can offer a separate **Vela Secrets (prototype)** login for
+  managing app credentials with oo7 and importing copies from KWallet
+  and GNOME Keyring. It is off by default and intended for disposable VMs.
+
 - If the taskbar and desktop repeatedly crash, Vela keeps the session open
   and retries with longer pauses. A recovery panel lets you retry sooner,
   open a terminal or sign out. You can minimize it to keep working and

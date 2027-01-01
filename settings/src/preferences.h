@@ -163,6 +163,7 @@ class Preferences : public QObject {
     Q_PROPERTY(bool secretBackendChoiceNeeded READ secretBackendChoiceNeeded NOTIFY secretBackendChanged)
     Q_PROPERTY(QString credentialStatus READ credentialStatus NOTIFY secretBackendChanged)
     Q_PROPERTY(QString activeSecretBackend READ activeSecretBackend CONSTANT)
+    Q_PROPERTY(bool secretsPrototype READ secretsPrototype CONSTANT)
     // theme= in vela.conf: a theme's file name without .conf (themes/,
     // common/src/themefile.h); "vela", Vela Official, when it names none.
     Q_PROPERTY(QString visualTheme READ visualTheme WRITE setVisualTheme NOTIFY visualThemeChanged)
@@ -411,6 +412,8 @@ public:
     virtual bool isSecretBackendInstalled(const QString& backend) const;
     QString credentialStatus() const;
     QString activeSecretBackend() const;
+    bool secretsPrototype() const;
+    Q_INVOKABLE bool openSecrets() const;
     void setSecretBackend(const QString& backend);
     QString visualTheme() const { return m_visualTheme; }
     int themesRevision() const { return m_themesRevision; }

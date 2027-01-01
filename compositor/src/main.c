@@ -150,10 +150,16 @@ int main(int argc, char *argv[])
         return 1;
     }
     server->lock_state = lock_state;
-    if (!vela_server_start(server, startup)) {
+    int startup_status = vela_server_start(server, startup);
+    if (startup_status == VELA_EXIT_SECRETS_UNAVAILABLE) {
+        // The backend was started. Release it and undo the login hook.
+        vela_server_destroy(server);
+        return startup_status;
+    }
+    if (startup_status != 0) {
         // As with a failed create, leave partial startup to process exit.
         // The session start hook has not run, so don't run its stop hook.
-        return vela_vulkan_device_lost(server->vulkan) ? VELA_EXIT_DEVICE_LOST : 1;
+        return vela_vulkan_device_lost(server->vulkan) ? VELA_EXIT_DEVICE_LOST : startup_status;
     }
     vela_server_run(server);
     bool device_lost = vela_vulkan_device_lost(server->vulkan);

@@ -573,6 +573,16 @@ The additional read-only-file case skips when running as root, which bypasses
 Unix permissions. Directory-path blockers cover failed writes on root CI runners
 too.
 
+### Vela Secrets
+
+`session.secrets` exercises both launchers with private stand-ins for the
+login services. `compositor.session-environment` checks the desktop markers
+and missing hooks. With `VELA_BUILD_SECRETS=ON`, `secrets-archive`,
+`secrets-metadata`, `secrets-vault` and `secrets-controls` use temporary files,
+synthetic records and a private bus for the worker test. Run the
+[real oo7 and login checks](secrets.md#verification) only
+in a disposable VM with a throwaway account.
+
 ### Qt Quick text rendering
 
 ```sh

@@ -7,6 +7,8 @@ import Vela.Updates
 
 Page {
     CardGroup {
+        id: systemCards
+        readonly property var preferences: Prefs
         LinkCard {
             icon: "video-display"
             title: qsTr("Display")
@@ -38,17 +40,40 @@ Page {
             onClicked: root.navigate("clipboard")
         }
         Card {
+            id: secretsCard
+            objectName: "velaSecrets"
+            visible: systemCards.preferences.secretsPrototype
+            icon: visible ? "dialog-password" : ""
+            title: qsTr("Vela Secrets (prototype)")
+            property bool launchFailed: false
+            readonly property string status: visible ? systemCards.preferences.credentialStatus : ""
+            description: launchFailed
+                ? qsTr("Could not open Vela Secrets. Check that the prototype is installed.")
+                : status === "conflict"
+                ? qsTr("Another password manager or session is active. Vela Secrets needs its own oo7 service.")
+                : status !== "ok"
+                ? qsTr("Vela could not verify oo7 at sign-in. Check the session log.")
+                : qsTr("Manage passwords stored by apps with oo7.")
+            trailing: Button {
+                objectName: "openSecrets"
+                text: qsTr("Open")
+                Accessible.name: qsTr("Open Vela Secrets")
+                onClicked: secretsCard.launchFailed = !systemCards.preferences.openSecrets()
+            }
+        }
+        Card {
             id: credentialsCard
             objectName: "temporaryCredentials"
+            visible: !systemCards.preferences.secretsPrototype
             icon: "dialog-password"
             title: qsTr("Password manager (temporary)")
-            readonly property var preferences: Prefs
+            readonly property var preferences: systemCards.preferences
             readonly property bool configured: preferences.secretBackendConfigured
             readonly property var installed: preferences.installedSecretBackends
             readonly property bool missingChoice: configured && !installed.includes(selected)
             readonly property string selected: preferences.secretBackend
             readonly property string active: preferences.activeSecretBackend
-            readonly property string status: preferences.credentialStatus
+            readonly property string status: visible ? preferences.credentialStatus : ""
             function managerName(backend) {
                 return backend === "gnome" ? qsTr("GNOME (Keyring/oo7)") : qsTr("KWallet (KDE)")
             }

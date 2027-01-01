@@ -100,11 +100,19 @@
       "session/vela-session-env shellcheck disable=SC2046,SC2086 1a02de396f6e3083",
       "session/vela-session-env shellcheck disable=SC2086 8c0ebcb77dc4e2e0",
       "session/vela-session-env shellcheck disable=SC2086 7ccca1639e804c68",
-      "session/vela-session-env shellcheck disable=SC2086 99fe8f190681a002",
-      "session/vela-session-env shellcheck disable=SC2086 4daf2707d82d3d4d",
       "session/vela-session-env shellcheck disable=SC2046 697e8aa3425d5341",
       "session/vela-session-env shellcheck disable=SC2046 cf5a17009e560d39",
       "session/vela-session-env shellcheck disable=SC2046 c6972e96f4606815"
+    ]
+  },
+  {
+    "classification": "lint", "issue": "#513", "date": "2026-12-30",
+    "scope": "Session environment imports into systemd and D-Bus",
+    "reason": "Both commands need one argument per name from a fixed list. Only names are split. Values stay in the environment.",
+    "evidence": "session/tests/session-env.sh",
+    "sites": [
+      "session/vela-session-env shellcheck disable=SC2086 4907a545c3583a2e",
+      "session/vela-session-env shellcheck disable=SC2086 8cea312f750be794"
     ]
   },
   {
