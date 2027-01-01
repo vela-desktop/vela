@@ -9,10 +9,8 @@ import Vela.Controls
 // the next space follows. Esc or a click elsewhere closes. Spaces are in
 // twelfths of the output's usable area (the window covers exactly that: the
 // taskbar stays out).
-Window {
+FullPanel {
     id: root
-    visible: false
-    color: "transparent"
 
     property var zones: [] // the spaces to fill, in order
     property int current: 0 // the one whose windows are being chosen
@@ -51,10 +49,6 @@ Window {
                 return
             }
             const screen = Qt.application.screens.find(s => s.name === state.output)
-            if (screen && screen !== root.screen) {
-                root.visible = false
-                Shell.placeOnScreen(root, screen.name)
-            }
             root.zones = zones
             root.origin = state.window
             root.current = 0
@@ -62,7 +56,7 @@ Window {
                 id: id, title: Capture.title(id)
             }))
             Capture.capture(state.candidates)
-            root.visible = true
+            root.showOn(screen)
             content.opacity = 0
             appear.restart()
             content.forceActiveFocus()
@@ -71,7 +65,7 @@ Window {
     }
     Connections {
         target: Capture
-        function onThumbnailReady(identifier) { root.revision++ }
+        function onThumbnailReady(identifier) { if (root.visible) root.revision++ }
         function onWindowClosed(identifier) {
             if (!root.visible) return
             if (identifier === root.origin) {
@@ -90,6 +84,7 @@ Window {
 
     function close() {
         visible = false
+        appear.stop()
         zones = []
         candidates = []
         origin = ""
@@ -112,8 +107,8 @@ Window {
             Math.round(height * z[3] / 12) - Math.round(height * z[1] / 12))
     }
     function updateBlur() {
-        if (visible) {
-            Effects.setBlur(root, zones.slice(current).map(z => {
+        if (visible && host) {
+            Effects.setBlur(host, zones.slice(current).map(z => {
                 const r = zoneRect(z)
                 return Qt.rect(r.x + 4, r.y + 4, r.width - 8, r.height - 8)
             }))
@@ -121,7 +116,7 @@ Window {
     }
     onWidthChanged: updateBlur()
     onHeightChanged: updateBlur()
-    onActiveChanged: if (!active && visible && !Menus.isOpen) close()
+    onDismiss: hidden => { if (hidden || !Menus.isOpen) close() }
 
     NumberAnimation { id: appear; target: content; property: "opacity"; to: 1; duration: Theme.normal }
 

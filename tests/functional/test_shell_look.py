@@ -38,6 +38,14 @@ def resident_gpu_kib(pid):
     return total
 
 
+def task_view_log(desktop):
+    """Include the graphics settings of windows assigned a role on first use."""
+    desktop.check_desktop()
+    desktop.shell_command("task-view")
+    desktop.vela.wait_for(lambda s: desktop.mapped(s, "vela-task-view"), what="Task View open")
+    return desktop.vela.log_text()
+
+
 @unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
 class PanelGraphics(test_shell.RealShell):
     """A hidden panel keeps its QRhi for 10 s, then gives it back
@@ -46,6 +54,12 @@ class PanelGraphics(test_shell.RealShell):
     shell_env = {"QT_LOGGING_RULES": "vela.shell.panels.debug=true"}
     KEPT = 10 # panelGraphicsKept in shell/src/main.cpp
     NC = "vela-notification-center"
+
+    def test_shell_windows_default_to_no_depth_buffer(self):
+        log = task_view_log(self)
+        for window in ("vela-taskbar", "vela-start-menu", self.NC, "vela-quick-settings",
+                       "vela-clipboard", "vela-task-view"):
+            self.assertIn(f"{window} 2D depth buffer off", log)
 
     def released(self, offset):
         return self.vela.log_text()[offset:].count(f"{self.NC} released its graphics")
@@ -157,6 +171,14 @@ class PanelGraphics(test_shell.RealShell):
         self.check_desktop()
 
 
+class ExplicitPanelDepth(test_shell.RealShell):
+    # Qt reads the setting once per process. An empty value restores depth.
+    shell_env = {**PanelGraphics.shell_env, "QSG_NO_DEPTH_BUFFER": ""}
+
+    def test_shell_honors_an_inherited_empty_value(self):
+        self.assertIn("vela-task-view 2D depth buffer on", task_view_log(self))
+
+
 # Black and white stripes 4 pixels wide: blurred they become one gray, seen
 # through a translucent panel or a shadow they stay stripes.
 STRIPES = ('<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">'
@@ -183,9 +205,9 @@ class PanelBlur(test_shell.RealShell):
         in order, from the protocol log: each a list of (x, y, w, h)."""
         log = self.vela.log_text()
         surface = re.findall(rf'get_layer_surface\(.*?wl_surface[@#](\d+).*?"{namespace}"', log)[-1]
-        effect = re.findall(r'get_background_effect\(new id ext_background_effect_surface_v1[@#](\d+), '
-                            rf'wl_surface[@#]{surface}\)', log)[-1]
-        start = log.rindex(f"ext_background_effect_surface_v1#{effect}, wl_surface#{surface}")
+        effects = list(re.finditer(r'get_background_effect\(new id ext_background_effect_surface_v1[@#](\d+), '
+                                   rf'wl_surface[@#]{surface}\)', log))
+        effect, start = effects[-1][1], effects[-1].end()
         rects, regions = {}, []
         for line in log[start:].splitlines():
             add = re.search(r'-> wl_region[@#](\d+)\.add\((-?\d+), (-?\d+), (\d+), (\d+)\)', line)
@@ -496,6 +518,137 @@ class ExpressiveShell(test_shell.RealShell):
             self.close_panel(send, "vela-quick-settings")
         self.check_desktop()
         self.assert_clean_log()
+
+
+class SharedPanelWindows(test_shell.RealShell):
+    """Reuse only a hidden full-size surface with compatible layer settings."""
+
+    shell_env = PanelGraphics.shell_env
+    compositor_env = {"VELA_SCALE": "HEADLESS-1=1,HEADLESS-2=1.5"}
+    TASK = "vela-task-view"
+    ASSIST = "vela-snap-assist"
+
+    def cycle(self, send, key, name, output=None):
+        offset = len(self.vela.log_text())
+        send("key", key)
+        state = self.vela.wait_for(lambda s: self.mapped(s, name) and s["focusedLayer"] == name,
+                                   what=f"{name} with keyboard focus")
+        layer = self.layer(state, name)
+        if output is not None:
+            self.assertEqual(layer["output"], output)
+        send("sleep", 300, "key", "Escape")
+        self.vela.wait_for(lambda s: not self.mapped(s, name) and s["focused"], what=f"{name} dismissed")
+        self.check_desktop()
+        log = self.vela.log_text()[offset:]
+        surface = test_shell.QtShell.reopen_trace(self, log, name)
+        if name in (self.TASK, self.ASSIST):
+            w, h = layer["w"], layer["h"]
+            expected = (0, 0, w, h) if name == self.TASK else ((w + 1) // 2 + 4, 4, w // 2 - 8, h - 8)
+            self.assertEqual(PanelBlur.blur_regions(self, name)[-1], [expected])
+        return surface
+
+    def test_previews_share_one_surface_and_release_once(self):
+        self.vela.open_window(401, 301)
+        self.vela.open_focused(640, 360)
+        offset = len(self.vela.log_text())
+        with self.input_session() as send:
+            task = self.cycle(send, "super+Tab", self.TASK)
+            self.assertEqual(self.cycle(send, "super+Left", self.ASSIST), task)
+            self.assertEqual(self.cycle(send, "super+Tab", self.TASK), task)
+            self.assertNotIn(f"wl_surface{task}.destroy()", self.vela.log_text()[offset:])
+            self.vela.wait_for_log("workspace previews released its graphics", timeout=15)
+            log = self.vela.log_text()[offset:]
+            self.assertEqual(log.count(f"wl_surface{task}.destroy()"), 1)
+            self.assertEqual(log.count("workspace previews released its graphics"), 1)
+            self.cycle(send, "super+Tab", self.TASK)
+
+    def test_menu_overlays_share_a_different_surface(self):
+        self.vela.open_focused(640, 360, decorated=True)
+        with self.input_session() as send:
+            task = self.cycle(send, "super+Tab", self.TASK)
+            menu = self.cycle(send, "alt+space", "vela-context-menu")
+            self.assertNotEqual(menu, task)
+            self.assertEqual(self.cycle(send, "super+z", "vela-snap-layouts"), menu)
+            self.assertEqual(self.cycle(send, "alt+space", "vela-context-menu"), menu)
+
+    def test_a_window_menu_can_overlap_snap_layouts(self):
+        window = self.vela.open_focused(640, 360, decorated=True)
+        layout, menu = "vela-snap-layouts", "vela-context-menu"
+        with self.input_session() as send:
+            send("key", "super+z")
+            self.vela.wait_for(lambda s: s["focusedLayer"] == layout, what="Snap Layouts has focus")
+            self.shell_command(f"window-menu {window} HEADLESS-1 320 180 0 1 1")
+            self.vela.wait_for(lambda s: s["focusedLayer"] == menu and self.mapped(s, layout),
+                               what="window menu above Snap Layouts")
+            send("key", "Escape")
+            self.vela.wait_for(lambda s: not self.mapped(s, menu) and s["focusedLayer"] == layout,
+                               what="focus returned to Snap Layouts")
+            send("key", "Escape")
+            self.vela.wait_for(lambda s: not self.mapped(s, layout) and s["focused"] == window,
+                               what="focus returned to the window")
+        self.check_desktop()
+
+    def test_alternating_displays_keep_one_surface_each_after_the_first_move(self):
+        window = self.vela.open_focused(640, 360, decorated=True)
+        self.vela.command("test-output add 1920x1080")
+        state = self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two displays")
+        second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
+        self.assertEqual(second["scale"], 1.5)
+        layout = "vela-snap-layouts"
+        with self.input_session() as send:
+            def on_first():
+                return self.cycle(send, "alt+space", "vela-context-menu", "HEADLESS-1")
+
+            def on_second(replacing=None):
+                start = len(self.vela.log_text())
+                self.shell_command(f"snap-layouts {window} HEADLESS-2 320 180 1")
+                state = self.vela.wait_for(lambda s: s["focusedLayer"] == layout, what="Snap Layouts has focus")
+                layer = self.layer(state, layout)
+                self.assertEqual(layer["output"], second["name"])
+                self.assertEqual((layer["w"], layer["h"]), (second["w"], second["h"]))
+                if replacing:
+                    self.assertIn(f"wl_surface{replacing}.destroy()", self.vela.log_text()[start:])
+                    # The retention period starts on hide, not on the move.
+                    time.sleep(PanelGraphics.KEPT + 1)
+                send("key", "Escape")
+                self.vela.wait_for(lambda s: not self.mapped(s, layout), what="Snap Layouts closed")
+                return test_shell.QtShell.reopen_trace(self, self.vela.log_text()[start:], layout)
+
+            # A one-way move keeps a single device. A return trip should stop
+            # replacing the swapchain on every subsequent change of display.
+            menu = on_first()
+            other = on_second(replacing=menu)
+            offset = len(self.vela.log_text())
+            first = on_first()
+            self.assertNotEqual(first, other)
+            for _ in range(2):
+                self.assertEqual(on_second(), other)
+                self.assertEqual(on_first(), first)
+            log = self.vela.log_text()[offset:]
+            for surface in (first, other):
+                self.assertNotIn(f"wl_surface{surface}.destroy()", log)
+            self.vela.wait_for(lambda _: self.vela.log_text()[offset:].count("menu overlays released its graphics") == 2,
+                               timeout=15, read_state=False, what="both menu windows released")
+            for surface in (first, other):
+                self.assertEqual(self.vela.log_text()[offset:].count(f"wl_surface{surface}.destroy()"), 1)
+        self.check_desktop()
+
+    def test_a_visible_assist_keeps_its_own_surface(self):
+        self.vela.open_window(401, 301)
+        self.vela.open_focused(640, 360)
+        with self.input_session() as send:
+            send("key", "super+Left")
+            self.vela.wait_for(lambda s: s["focusedLayer"] == self.ASSIST, what="Snap Assist has focus")
+            self.shell_command("task-view")
+            self.vela.wait_for(lambda s: s["focusedLayer"] == self.TASK and not self.mapped(s, self.ASSIST),
+                               what="Task View has focus and Snap Assist lost focus")
+            log = self.vela.log_text()
+            def surface(name):
+                return re.findall(rf'get_layer_surface\(.*?wl_surface[@#](\d+).*?"{name}"', log)[-1]
+            self.assertNotEqual(surface(self.TASK), surface(self.ASSIST))
+            send("key", "Escape")
+            self.vela.wait_for(lambda s: not self.mapped(s, self.TASK) and s["focused"], what="client has focus")
+        self.check_desktop()
 
 
 if __name__ == "__main__":

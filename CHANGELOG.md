@@ -15,12 +15,15 @@ under "Unreleased" in the pull request that makes a user-visible change.
   power from the total energy spent during a sample. Slow screen capture
   can still confirm a window reached its destination even when the report
   cannot measure the movement.
-
+- The shell uses less video memory at idle and while keeping recently
+  closed panels ready to reopen.
 - The XDG desktop portal now recognizes the shell and User Account Control.
   Opening the dialog or restarting the portal no longer logs a missing
   application ID.
 - The lock screen shows a text cursor in the password field and requests
   the default mouse pointer when it opens or you move between displays.
+- The shell uses less graphics memory when you switch between Task View
+  and Snap Assist or between a context menu and Snap Layouts.
 - Apps installed during a session, including Firefox, now get their icons
   in Start and on the taskbar without signing out.
 - Settings > System offers only installed password managers. If yours is

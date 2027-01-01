@@ -201,6 +201,7 @@ set(VELA_QML_FILES
     qml/NotificationCenter.qml
     qml/SmallButton.qml
     qml/NotificationList.qml
+    qml/FullPanel.qml
     qml/TaskView.qml
     qml/CapsLockOsd.qml
     qml/DesktopOsd.qml
@@ -495,7 +496,7 @@ if(VELA_BUILD_TOOLS)
         QML_FILES qml/Taskbar.qml qml/TaskbarArea.qml qml/TaskbarApps.qml qml/TaskbarButton.qml
         qml/TrayIcon.qml qml/TrayOverflow.qml
         qml/TaskbarTooltip.qml qml/NotificationCenter.qml qml/NotificationList.qml qml/SmallButton.qml qml/ShadowRoom.qml
-        qml/SnapAssist.qml qml/WindowIcon.qml ${taskbar_fakes})
+        qml/FullPanel.qml qml/SnapAssist.qml qml/WindowIcon.qml ${taskbar_fakes})
     vela_add_qt_test(NAME shell-taskbar COMMAND vela-taskbar-test TIMEOUT 60)
     vela_add_qt_test(NAME shell-taskbar-no-effects COMMAND vela-taskbar-test TIMEOUT 60
         ENVIRONMENT "VELA_TEST_ANIMATION_EFFECTS=no")

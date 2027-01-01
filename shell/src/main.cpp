@@ -3,11 +3,12 @@
 
 // vela-shell: Vela's taskbar and Start menu.
 //
-// Every shell piece is a "layer-shell" window: the compositor knows it's part
-// of the desktop (not an app), keeps it above or below the windows and
-// reserves space for it on the output.
+// Layer-shell windows tell the compositor where to stack the shell and
+// which space to reserve on each output. Compatible panels can take turns
+// in the same window.
 
 #include "alloc/new_handler.h"
+#include "processenvironment.h"
 #include "renderingpolicy.h"
 #include "accessibility.h"
 #include "appmodel.h"
@@ -80,6 +81,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickGraphicsConfiguration>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QPointer>
@@ -94,6 +96,7 @@
 #include <malloc.h>
 #endif
 
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <functional>
@@ -184,7 +187,7 @@ int rebuildCurveShapes(QQuickItem* root)
     return rebuilt;
 }
 
-void releaseHiddenPanel(QQuickWindow* window)
+void releaseHiddenPanel(QQuickWindow* window, const QString& name)
 {
     // Hidden, the window keeps its wl_surface, swapchain and QRhi; shown
     // again, LayerShellQt gives the surface a new layer role, configured
@@ -222,10 +225,7 @@ void releaseHiddenPanel(QQuickWindow* window)
     // On the render thread, once the QRhi is gone: what the tests wait for.
     QObject::connect(
         window, &QQuickWindow::sceneGraphInvalidated, window,
-        [scope = LayerWindow::get(window)->scope()] {
-            qCDebug(lcPanels, "%s released its graphics", qPrintable(scope));
-        },
-        Qt::DirectConnection);
+        [name] { qCDebug(lcPanels, "%s released its graphics", qPrintable(name)); }, Qt::DirectConnection);
 }
 
 bool vertical(const QString& position)
@@ -255,6 +255,8 @@ LayerWindow::Anchors trayCorner(const QString& position)
 // a panel explicitly retargeted since its last showing.
 void trackPanel(QQuickWindow* window, LayerWindow* layer)
 {
+    qCDebug(lcPanels, "%s 2D depth buffer %s", qPrintable(layer->scope()),
+        window->graphicsConfiguration().isDepthBufferEnabledFor2D() ? "on" : "off");
     vela::controls::effects()->registerWindow(window, layer->scope(), [window, layer] {
         QScreen* screen = layer->screen() ? layer->screen() : window->screen();
         return screen ? screen->name() : QString();
@@ -345,9 +347,6 @@ const Panel panels[] = {
     // with the compositor, which handles Alt+Tab.
     { "Switcher", "vela-switcher", layerOverlay, fill, -1, keysNone },
     { "NotificationPopups", "vela-notifications", layerOverlay, bottomRight, 0, keysNone },
-    // Right-click menus: the whole output, transparent, above everything; a
-    // click outside closes them. Arrows, Enter and Esc.
-    { "ContextMenu", "vela-context-menu", layerOverlay, fill, -1, keysOnDemand },
     // Questions such as "Empty Recycle Bin", and what to share on screen.
     { "ConfirmDialog", "vela-confirm", layerOverlay, centered, 0, keysOnDemand },
     { "SourceChooser", "vela-share", layerOverlay, centered, 0, keysOnDemand },
@@ -356,9 +355,6 @@ const Panel panels[] = {
     { "PropertiesDialog", "vela-properties", layerTop, centered, 0, keysOnDemand },
     { "QuickSettings", "vela-quick-settings", layerTop, bottomRight, 0, keysOnDemand },
     { "NotificationCenter", "vela-notification-center", layerTop, bottomRight, 0, keysOnDemand },
-    // All the space above the taskbar, which stays visible and clickable,
-    // like in Windows.
-    { "TaskView", "vela-task-view", layerTop, fill, 0, keysExclusive },
     // The desktop's name in the center of the output.
     { "DesktopOsd", "vela-desktop-osd", layerOverlay, centered, -1, keysNone, {}, true },
     // The volume: above fullscreen windows too, like Windows 11. It takes the
@@ -367,11 +363,6 @@ const Panel panels[] = {
     { "VolumeOsd", "vela-volume-osd", layerOverlay, bottom, 0, keysNone },
     // Caps Lock on or off, where the volume appears; the mouse goes through.
     { "CapsLockOsd", "vela-caps-lock-osd", layerOverlay, bottom, 0, keysNone, {}, true },
-    // The whole output, transparent: a click outside the panel closes it.
-    // The keyboard for Win+Z.
-    { "SnapLayouts", "vela-snap-layouts", layerOverlay, fill, -1, keysOnDemand },
-    // The output's usable area, so the spaces in twelfths match the windows'.
-    { "SnapAssist", "vela-snap-assist", layerTop, fill, 0, keysExclusive },
     // The distance from the left edge is decided by the button
     // (ShellController::placeAtLeft).
     { "TrayOverflow", "vela-tray-overflow", layerTop, bottomLeft, 0, keysOnDemand },
@@ -411,9 +402,119 @@ QQuickWindow* loadPanel(QQmlApplicationEngine& engine, const Panel& panel)
     // Panels come and go: a hidden one gives its surface and graphics back
     // after a while. The taskbar and the wallpapers (ScreenWindows) stay
     // mapped all session.
-    releaseHiddenPanel(window);
+    releaseHiddenPanel(window, layer->scope());
     return window;
 }
+
+// Two panels with the same geometry and layer settings can keep one
+// swapchain and render thread. Overlap and repeated use of both panels
+// on different displays can use a second window.
+class FullPanelWindows : public QObject {
+public:
+    FullPanelWindows(ShellController& shell, LayerWindow::Layer level, int zone,
+        LayerWindow::KeyboardInteractivity keyboard, const QString& name)
+        : m_shell(shell)
+    {
+        for (auto& window : m_windows) {
+            window.setColor(Qt::transparent);
+            auto* layer = LayerWindow::get(&window);
+            layer->setLayer(level);
+            layer->setAnchors(fill);
+            layer->setExclusiveZone(zone);
+            layer->setKeyboardInteractivity(keyboard);
+            releaseHiddenPanel(&window, name);
+        }
+    }
+
+    bool load(QQmlApplicationEngine& engine, const char* qml, const QString& scope)
+    {
+        const qsizetype loaded = engine.rootObjects().size();
+        engine.loadFromModule("Vela.Shell", qml);
+        if (engine.rootObjects().size() == loaded) {
+            return false;
+        }
+        auto* panel = qobject_cast<QQuickItem*>(engine.rootObjects().constLast());
+        if (!panel) {
+            return false;
+        }
+        // The effective visibility of a detached root stays false. Attach
+        // both pages before listening for their first show.
+        panel->setParentItem(m_windows.front().contentItem());
+        connect(panel, &QQuickItem::visibleChanged, this, [this, panel, scope] {
+            if (panel->isVisible()) {
+                show(panel, scope);
+            } else if (auto* window = panel->window(); window && LayerWindow::get(window)->scope() == scope) {
+                window->hide();
+            }
+        });
+        return true;
+    }
+
+private:
+    QQuickWindow* available(const QString& output, const QString& scope)
+    {
+        QQuickWindow* kept = nullptr;
+        QQuickWindow* spare = nullptr;
+        for (auto& window : m_windows) {
+            if (window.isVisible()) {
+                continue;
+            }
+            if (!window.handle()) {
+                if (!spare) {
+                    spare = &window;
+                }
+            } else if (window.screen() && window.screen()->name() == output) {
+                return &window;
+            } else if (!kept || LayerWindow::get(&window)->scope() == scope) {
+                kept = &window;
+            }
+        }
+        if (!kept) {
+            m_departed.clear();
+            return spare;
+        }
+
+        // Move the existing device once. If the other panel returns to the
+        // previous display while that device is still kept, retain both
+        // surfaces. Repeated moves leave command buffers in the same QRhi.
+        // A single panel changing displays still needs only one window.
+        if (spare && m_departed && m_departed->name() == output && LayerWindow::get(kept)->scope() != scope) {
+            m_departed.clear();
+            return spare;
+        }
+        m_departed = spare ? kept->screen() : nullptr;
+        return kept;
+    }
+
+    void show(QQuickItem* panel, const QString& scope)
+    {
+        QString output = panel->property("targetOutput").toString();
+        if (output.isEmpty()) {
+            output = m_shell.primaryScreen();
+        }
+        auto* window = available(output, scope);
+        if (!window) {
+            qCWarning(lcPanels, "No free window for %s", qPrintable(scope));
+            panel->setVisible(false);
+            return;
+        }
+        auto* layer = LayerWindow::get(window);
+        if (layer->scope() != scope) {
+            // Hide discarded the old layer role and discovery watch. The
+            // next show needs the new namespace and its own blur region.
+            layer->setScope(scope);
+            trackPanel(window, layer);
+            vela::controls::effects()->setBlur(window, {});
+        }
+        m_shell.placeOnScreen(window, output);
+        panel->setParentItem(window->contentItem());
+        window->show();
+    }
+
+    ShellController& m_shell;
+    std::array<QQuickWindow, 2> m_windows;
+    QPointer<QScreen> m_departed;
+};
 
 // Start opens above its button: at the bottom left where the apps are at the
 // screen's left, its window touching the output's edge and the panel 12 units
@@ -480,6 +581,10 @@ int main(int argc, char* argv[])
         mallopt(M_ARENA_MAX, 2);
     }
 #endif
+    // Shell scenes use 2D drawing and axis-aligned clips. Let Qt omit the
+    // depth/stencil attachment on each swapchain. Set this before Qt caches
+    // the default, and keep it out of applications launched by the shell.
+    vela::process::setPrivateEnvironmentDefault("QSG_NO_DEPTH_BUFFER", "1");
     vela::rendering::configureApplication();
     QGuiApplication app(argc, argv);
     // Select the shell renderer locally so launched applications keep their own Qt settings.
@@ -814,6 +919,9 @@ int main(int argc, char* argv[])
     MediaKeys media;
     QObject::connect(&shell, &ShellController::mediaKeyPressed, &media, &MediaKeys::press);
 
+    // Window hosts outlive their QML pages, which the engine owns.
+    FullPanelWindows previews(shell, layerTop, 0, keysExclusive, QStringLiteral("workspace previews"));
+    FullPanelWindows overlays(shell, layerOverlay, -1, keysOnDemand, QStringLiteral("menu overlays"));
     QQmlApplicationEngine engine;
     qmlEngine = &engine;
     // Theme, Style (the shell's mode, accent, icons) and Effects (the blur):
@@ -939,6 +1047,18 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("Access"), &accessibility);
     engine.rootContext()->setContextProperty(QStringLiteral("Network"), &network);
 
+    // Both cover the usable output, keeping the taskbar clickable.
+    if (!previews.load(engine, "TaskView", QStringLiteral("vela-task-view"))
+        || !previews.load(engine, "SnapAssist", QStringLiteral("vela-snap-assist"))) {
+        qCritical("vela-shell: can't load workspace previews");
+        return 1;
+    }
+    // The transparent click target covers the whole output, including the taskbar.
+    if (!overlays.load(engine, "ContextMenu", QStringLiteral("vela-context-menu"))
+        || !overlays.load(engine, "SnapLayouts", QStringLiteral("vela-snap-layouts"))) {
+        qCritical("vela-shell: can't load menu overlays");
+        return 1;
+    }
     QQuickWindow* startMenu = nullptr;
     QQuickWindow* notificationPopups = nullptr;
     for (const Panel& panel : panels) {

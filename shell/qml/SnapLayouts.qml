@@ -8,10 +8,8 @@ import Vela.Controls
 // panel below it with the possible arrangements; a click on a zone snaps the
 // window there, and Snap Assist offers the other windows for the remaining
 // zones. Zones are in twelfths of the usable area.
-Window {
+FullPanel {
     id: root
-    visible: false
-    color: "transparent"
 
     property string window: ""
     property bool keyboard: false
@@ -42,20 +40,16 @@ Window {
         target: Shell
         function onSnapLayoutsRequested(window, output, x, y, keyboard) {
             const screen = Qt.application.screens.find(s => s.name === output)
-            if (screen && screen !== root.screen) {
-                root.visible = false
-                Shell.placeOnScreen(root, screen.name)
-            }
             root.window = window
             root.keyboard = keyboard
             root.anchorX = x
             root.anchorY = y
             root.focusIndex = keyboard ? 0 : -1
-            root.visible = true
+            root.showOn(screen)
             motion.open()
             content.forceActiveFocus()
             leaveTimer.stop()
-            Effects.setBlur(root, [motion.visibleArea], Theme.expressive ? Theme.radiusOverlay : 0)
+            Effects.setBlur(root.host, [motion.visibleArea], Theme.expressive ? Theme.radiusOverlay : 0)
         }
     }
 
@@ -71,7 +65,15 @@ Window {
         close()
     }
 
-    onActiveChanged: if (!active && motion.opened && !Menus.isOpen) close()
+    onDismiss: hidden => {
+        if (hidden) {
+            leaveTimer.stop()
+            motion.close(true)
+            visible = false
+        } else if (motion.opened && !Menus.isOpen) {
+            close()
+        }
+    }
 
     // At the first opening the window's height comes later: the blurred zone
     // follows the panel's position (PanelMotion.visibleArea), not only the
@@ -133,7 +135,7 @@ Window {
         offset: Qt.point(0, -6)
         duration: Theme.normal
         onClosed: root.visible = false
-        onVisibleAreaChanged: Effects.setBlur(root, [visibleArea], Theme.expressive ? Theme.radiusOverlay : 0) // the travel while it moves, the panel at rest
+        onVisibleAreaChanged: if (root.visible) Effects.setBlur(root.host, [visibleArea], Theme.expressive ? Theme.radiusOverlay : 0)
 
         Shadow {
             target: panel

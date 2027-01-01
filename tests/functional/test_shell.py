@@ -314,7 +314,8 @@ class CustomShortcuts(RealShell):
         os.makedirs(bin_dir)
         opener = os.path.join(bin_dir, "xdg-open")
         with open(opener, "w") as file:
-            file.write(f'#!/bin/sh\nprintf "%s" "$QSG_RHI_BACKEND/$QT_QUICK_BACKEND" > {self.marks}/backend\n'
+            file.write('#!/bin/sh\nprintf "%s" "$QSG_RHI_BACKEND/$QT_QUICK_BACKEND/'
+                       f'${{QSG_NO_DEPTH_BUFFER-unset}}" > {self.marks}/backend\n'
                        f'printf "%s" "$1" > {self.marks}/opened\n')
         os.chmod(opener, 0o700)
         # The shell requires Vulkan even when launched apps request a different backend.
@@ -366,7 +367,7 @@ class CustomShortcuts(RealShell):
             # shortcut, and nothing runs.
             send("key", "ctrl+alt+2")
             time.sleep(0.5 * TIME_SCALE)
-        self.wait_for_text("backend", "opengl/software", "the launched process kept its Qt settings")
+        self.wait_for_text("backend", "opengl/software/unset", "the launched process kept its Qt settings")
         self.check_desktop()
         self.assertEqual(sorted(os.listdir(self.marks)), ["app", "backend", "command", "opened"])
         self.assertIn("Custom shortcuts: line 5", self.vela.log_text())
@@ -980,7 +981,8 @@ class QtShell(RealShell):
         self.vela.command("test-output add 1920x1080")
         state = self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two displays")
         outputs = {o["name"]: o for o in state["outputs"]}
-        for namespace, key in (("vela-start-menu", "super"), ("vela-quick-settings", "super+a")):
+        for namespace, key in (("vela-start-menu", "super"), ("vela-quick-settings", "super+a"),
+                               ("vela-task-view", "super+Tab")):
             with self.subTest(panel=namespace):
                 previous = None
                 for name in ("HEADLESS-1", "HEADLESS-1", "HEADLESS-2", "HEADLESS-2", "HEADLESS-1"):
