@@ -43,8 +43,8 @@ Window {
         if (active) receivedFocus = visible
         else if (receivedFocus && latched) Menus.preview = null
     }
-    property var windows: [] // [{id, title, icon}]
-    property var groups: [] // [{windows: [{id, title, icon, tile}]}]
+    property var windows: [] // [{id, title}]
+    property var groups: [] // [{windows: [{id, title, tile}]}]
     // The thumbnail version of each window (identifier -> n), once ready: it
     // changes at every capture, so the image reloads.
     property var ready: ({})
@@ -142,13 +142,13 @@ Window {
         const idsToShow = info.button ? info.button.windowIds : []
         const captured = Capture.windowList()
         const list = Array.from(idsToShow).map(id => captured.find(w => w.id === id)).filter(w => w !== undefined)
-        windows = list.map(w => ({ id: w.id, title: w.title, icon: Apps.iconForAppId(w.appId) }))
+        windows = list
         const ids = windows.map(w => w.id)
         const found = []
         for (const group of Desktops.snapGroups) {
             if (!group.windows.some(m => ids.indexOf(m.id) >= 0)) continue
             found.push({ windows: group.windows.map(m => ({
-                id: m.id, tile: m.tile, title: Capture.title(m.id), icon: Apps.iconForAppId(Capture.appId(m.id))
+                id: m.id, tile: m.tile, title: Capture.title(m.id)
             })) })
         }
         groups = found
@@ -212,7 +212,7 @@ Window {
     component Card: Fill {
         id: card
         property string title
-        property string icon
+        property string identifier
         property bool closable: true
         property bool highlighted: false
         default property alias preview: previewArea.data
@@ -230,9 +230,9 @@ Window {
             y: 8
             width: parent.width - 20 - (closable ? 24 : 0)
             spacing: 8
-            Icon {
+            WindowIcon {
                 anchors.verticalCenter: parent.verticalCenter
-                name: card.icon
+                identifier: card.identifier
             }
             Text {
                 width: header.width - 24
@@ -391,7 +391,7 @@ Window {
                             highlighted: root.latched && index === root.selected
                             required property var modelData
                             title: modelData.title
-                            icon: modelData.icon
+                            identifier: modelData.id
                             onActivated: {
                                 const sent = Shell.windowAction(modelData.id, "activate")
                                 if (Menus.preview && Menus.preview.cycling)
@@ -435,10 +435,10 @@ Window {
                                 cache: false
                                 smooth: true
                             }
-                            Icon {
+                            WindowIcon {
                                 anchors.centerIn: parent
                                 visible: thumbnail.status !== Image.Ready
-                                name: windowCard.modelData.icon
+                                identifier: windowCard.modelData.id
                                 size: 40
                             }
                         }
@@ -454,7 +454,7 @@ Window {
                             highlighted: root.latched && index + root.windows.length === root.selected
                             required property var modelData
                             title: modelData.windows.map(m => m.title).join("  ·  ")
-                            icon: modelData.windows.length > 0 ? modelData.windows[0].icon : ""
+                            identifier: modelData.windows.length > 0 ? modelData.windows[0].id : ""
                             closable: false
                             onActivated: {
                                 const ids = Menus.preview ? root.windows.map(w => w.id) : []
@@ -494,10 +494,10 @@ Window {
                                             cache: false
                                             smooth: true
                                         }
-                                        Icon {
+                                        WindowIcon {
                                             anchors.centerIn: parent
                                             visible: memberThumb.status !== Image.Ready
-                                            name: member.modelData.icon
+                                            identifier: member.modelData.id
                                             size: 20
                                         }
                                     }

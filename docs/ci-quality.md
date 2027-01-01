@@ -3,9 +3,15 @@
 Every workflow and when it runs is in the table below. Build also invokes the
 Fedora build and test workflow, which gates public releases. Standalone
 Package Test is manual-only, because Build already performs the same Arch
-package build and smoke test on pull requests. Documentation-only pull
-requests skip the expensive Build jobs after an inexpensive source-change
-check.
+package build and smoke test on pull requests.
+
+On pull requests, the [source filter](../scripts/ci/source-changes.sh) skips
+expensive build and test steps when the merge diff contains only files under
+`docs/` or Markdown files. Changes to [docs/shortcuts.md](shortcuts.md) keep
+the builds enabled because a compositor test checks each row against the
+keyboard bindings. Pushes and missing diffs also keep the full build. On
+source pull requests Fedora and Ubuntu build the desktop and the CPU and
+RHI test targets.
 
 ## Checks at a glance
 
@@ -17,19 +23,20 @@ In the table, *branches* means `main` and the `release/**` maintenance branches.
 | [Backports](../.github/workflows/backports.yml) | Prepare the [current Beta's draft](release-automation.md#maintenance-backports) and report conflicts | Pushes to branches carrying the workflow, every six hours, manual on `main` |
 | [Fedora Build](../.github/workflows/fedora.yml) | Fedora build and test, the Fedora package; gates public releases | Called by Build; manual |
 | [Standalone Package Test](../.github/workflows/package-smoke.yml) | The Arch package installed in a fresh container ([below](#standalone-package-test-manual-only)) | Manual |
-| [Ubuntu 26.10 build](../.github/workflows/ubuntu.yml) | Full source build and the non-GPU CTest suite; installs the DEB on a clean system | Pull requests, pushes to branches, manual; Build calls it on `v0.*` and `rehearsal/v0.*` tags |
+| [Ubuntu 26.10 build](../.github/workflows/ubuntu.yml) | Builds the desktop, runs the non-GPU CTest suite and installs the DEB on a clean system | Source pull requests, pushes to branches, manual and release or rehearsal tags through Build |
 | [Nix](../.github/workflows/nix.yml) | The Nix package, and the NixOS module in virtual machines, on `nixos-unstable` and the latest stable NixOS, at pinned revisions; weekly at the newest ones ([NixOS](nixos.md)) | Pull requests, pushes to branches, weekly, manual |
 | [Static checks](../.github/workflows/static-checks.yml) | Every lane in `scripts/ci/static`, in the same image and with the same command as a local run: `.clang-format` on the changed C/C++ lines (clang-format 18), ShellCheck on every tracked shell script, Ruff, `scripts/check-docs.py` and whitespace errors in the changed lines ([static checks](static-checks.md)) | Pull requests, pushes to branches, manual |
 | [Static Analysis](../.github/workflows/static-analysis.yml) | The Clang Static Analyzer, cppcheck, Clazy and `qmllint` over every first-party file in the native and Qt lanes, each check held to a ceiling ([lanes](ci-lanes.md)) | Pull requests, pushes to branches, manual |
+| [CI toolchain images](../.github/workflows/ci-images.yml) | Builds and tests the Arch analysis and Ubuntu fuzzing images | Image changes in PRs, weekly, manual |
 | [Sanitizer Tests](../.github/workflows/sanitizers.yml) | ASan and UBSan on the CPU-only suites | Pull requests, pushes to branches (cache), manual |
-| [Valgrind Memcheck](../.github/workflows/valgrind.yml) | Each CPU lane's tests under Memcheck ([lanes](ci-lanes.md#stage-3-memcheck-per-lane)) | Nightly, pull requests that change the Memcheck scripts or the lanes, manual |
+| [Valgrind Memcheck](../.github/workflows/valgrind.yml) | Each CPU lane's tests under Memcheck ([lanes](ci-lanes.md#stage-3-memcheck-per-lane)) | Nightly, pull requests that change Memcheck, its lanes or compiler cache actions, manual |
 | [Fuzzing](../.github/workflows/fuzz.yml) | libFuzzer on all 8 untrusted-input parsers (`config`, `ini`, `ddc`, `command`, `icons`, `notifications`, `themefile`, `calculator`; [testing](testing.md#fuzzing)) | Pull requests that touch the parsers (one minute per target), nightly (ten minutes), manual |
 | [Python tests](../.github/workflows/python.yml) | The CPU Python suites on Python 3.13 | Pull requests, pushes to branches, manual |
 | [CodeQL](../.github/workflows/codeql.yml) | C/C++, Python and GitHub Actions | Pull requests, pushes to branches, weekly, manual |
 | [OSV dependency scan](../.github/workflows/osv-scanner.yml) | Known vulnerable dependencies | Pull requests, pushes to branches, weekly, manual |
 | [GitHub Actions security](../.github/workflows/zizmor.yml) | zizmor on the workflows | Changes under `.github/`, weekly, manual |
 | [OpenSSF Scorecard](../.github/workflows/scorecard.yml) | Supply-chain practices | Pushes to `main`, weekly, manual |
-| [Code coverage](../.github/workflows/coverage.yml) | First-party coverage uploaded to Codecov ([below](#first-party-cpugpu-code-coverage)) | Pull requests, pushes to branches, manual |
+| [Code coverage](../.github/workflows/coverage.yml) | First-party coverage uploaded to Codecov ([below](#first-party-cpugpu-code-coverage)) | Source pull requests, pushes to branches, manual |
 | GPU CI ([AMD](../.github/workflows/gpu-amd.yml), [NVIDIA](../.github/workflows/gpu-nvidia.yml), [Intel](../.github/workflows/gpu-intel.yml)) | Functional and sharpness suites on real GPUs ([policy](#gpu-ci-policy)) | Manual |
 | [NVIDIA CI image](../.github/workflows/nvidia-ci-image.yml) | Rebuilds, checks and publishes the digest-pinned image the NVIDIA runs use ([below](#manual-real-gpu-ci-rented-nvidia-on-vastai)) | Weekly, image changes pushed to branches, manual |
 | [NVIDIA CI image preflight](../.github/workflows/nvidia-ci-image-pr.yml) | Builds and qualifies the NVIDIA CI container image (dependencies, `arch-audit` gate and rental unit tests) without publishing | Pull requests that touch the NVIDIA CI image, workflows or rental scripts; manual |
@@ -70,6 +77,12 @@ Documentation-only PRs skip those dependencies and the build steps. A missing
 merge parent or a failed diff runs all checks. Release tags still require
 version and changelog validation before the Build jobs start.
 
+On PRs, CodeQL runs up to two of its three scans at once. Fuzzing uses two
+runners when triggered. This leaves more capacity for builds at startup
+while keeping the three CodeQL reports and all eight parser runs. See the
+[compiler cache policy](ci-lanes.md#compiler-caches) for reuse between PR
+revisions.
+
 ## Static analysis
 
 [Static Analysis](../.github/workflows/static-analysis.yml) builds everything
@@ -77,6 +90,34 @@ with Clang and analyses every first-party translation unit in two lanes: the
 Clang Static Analyzer (through clang-tidy) and cppcheck in both, Clazy and
 qmllint in the Qt lane. Each check's count of findings is held to a ceiling.
 See [CI lanes](ci-lanes.md). No GPU is necessary.
+
+### Prebuilt toolchains
+
+On 0.3.0, nine analysis jobs can share one [Arch image](../.github/images/analysis/Dockerfile).
+The two fuzzing jobs can use [Ubuntu 26.04 with Clang 18 and Qt](../.github/images/fuzz/Dockerfile).
+Weekly and PR builds exercise the toolchains offline after installation.
+Neither publishes images. Package jobs still use clean distribution images.
+Both images default to an unprivileged user. The analysis job uses root
+for checkout and package management, then runs CMake, the build and
+analysers as UID 65532 with a separate home and writable output directories.
+The fuzzing job uses the runner's UID to write logs and reproducers.
+
+To promote an image, manually run **CI toolchain images** on `main`
+with `publish` enabled. Review the digest printed after the checks, verify
+that the package is publicly readable and set the corresponding Actions
+repository variable to the 64 hex digits after `sha256:`.
+
+| GHCR package | Repository variable |
+|---|---|
+| `vela-ci-analysis` | `VELA_ANALYSIS_IMAGE_SHA256` |
+| `vela-ci-fuzz` | `VELA_FUZZ_IMAGE_SHA256` |
+
+Set each pin independently. This avoids an extra job to resolve tags on
+every PR. Unset the variable to use the original installation steps, for
+example if the registry is unavailable or cold pulls take longer than
+installation. Compare setup including container startup, the tool versions
+and the full findings before keeping a new pin. A changed Arch package
+list also triggers installation while the previous pin is still active.
 
 ## Sanitizers
 

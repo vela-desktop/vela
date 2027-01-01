@@ -214,6 +214,13 @@ Both sides overwrite their copy afterwards, as best they can (§9).
 Qt Quick, with LayerShellQt and `Vela.Controls`. It runs only while a request
 is on screen.
 
+Starting with 0.3, the prompt installs `vela-polkit-prompt.desktop` so the
+host portal can resolve the application ID that Qt registers over D-Bus.
+`NoDisplay=true` keeps it out of app menus. `Hidden=true` would hide it
+from the portal too. The entry names the installed helper with `--help`,
+which exits before creating a window. This keeps the agent's lookup by
+executable name from associating an unrelated command with the prompt.
+
 ### 6.1 Surfaces
 
 - **A veil on every other output.** A layer-shell surface on the `overlay`

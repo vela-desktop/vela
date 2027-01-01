@@ -398,3 +398,5 @@ void PowerController::publish()
         if (socket->bytesToWrite() > 32768 || socket->write(line) != line.size()) socket->abort();
     }
 }
+
+#include "moc_powercontroller.cpp"

@@ -41,9 +41,9 @@ or the compositor's frame scheduling.
 - `schema-version=1` and `inherits=<package-name>`; parent lookup within
   the same package family; maximum depth 16; no cycles.
 - Typed registry generated at build time from `Theme.qml` and
-  `common/controls/surface-tokens.txt` (`common/CMakeLists.txt`, verified
+  `common/controls/surface-tokens.txt` (`cmake/GenerateThemeTokens.cmake`, verified
   against `Styles.qml` by `shell-themefile`), and an explicit allowlist of
-  official variants (`common/src/themefile.h`). Unknown keys, wrong value types,
+  official variants (`common/src/themefile.cpp`). Unknown keys, wrong value types,
   unknown variants and a style's keys for another surface are skipped, with the
   file, the line and the reason in the log and in Settings.
 - User-provided per-surface styles cannot override unrelated surfaces.
@@ -241,7 +241,7 @@ The themes are on `main`; these items decide when schema 1 can be promised.
 - [ ] Finalize immutable snapshot / cross-process consistency boundaries.
 - [x] Render faithful previews (`scripts/theme-pictures.py`).
 - [ ] Transactional rollback.
-- [x] Schema diagnostics (themefile.h's Problem, Settings > Themes).
+- [x] Schema diagnostics (`Problem` in `themetypes.h`, Settings > Themes).
 - [ ] Validate third-party resources and package metadata.
 - [ ] Review source licenses, assets and translations.
 - [ ] Ensure visual changes respect personal preferences and accessibility.

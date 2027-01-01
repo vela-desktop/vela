@@ -400,7 +400,9 @@ python3 -c 'import json, os, sys; open(sys.argv[3], "w", encoding="utf-8").write
             self.assertNotEqual(fail.returncode, 0)
 
 
-class QmlControlsLaneTests(unittest.TestCase):
+class SourceLaneTests(unittest.TestCase):
+    lane: str
+
     def run_lane(self, files: dict[str, str]) -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -411,8 +413,72 @@ class QmlControlsLaneTests(unittest.TestCase):
                 path.write_text(text, encoding="utf-8", newline="")
             _git(repo, "add", ".")
             # timeout(1) also ends the Python that the lane starts.
-            return subprocess.run(["timeout", "10", "bash", str(LANE_DIR / "qml-controls.sh")], cwd=repo,
+            return subprocess.run(["timeout", "10", "bash", str(LANE_DIR / self.lane)], cwd=repo,
                                   env=_git_env(), capture_output=True, text=True)
+
+
+class QtPrivateLaneTests(SourceLaneTests):
+    lane = "qt-private.sh"
+
+    def test_class_names_and_private_dependencies_are_reported(self):
+        files = {
+            "audio.cpp": 'dispatcher->inherits("QEventDispatcherGlib")',
+            "dispatcher.cpp": 'constexpr auto name = "QEventDispatcherGlib";',
+            "view.h": 'item->inherits(\n    "QQuickTableView")',
+            "view.cpp": 'strcmp(item->metaObject()->className(), "QQuickImage")',
+            "data.hpp": 'constexpr auto name = "QQuickFlickable";',
+            "list.cpp": 'constexpr auto name = "QQuickListView";',
+            "grid.cpp": 'constexpr auto name = "QQuickGridView";',
+            "shape.cpp": 'constexpr auto name = "QQuickShape";',
+            "native.cc": "QNativeInterface :: Private :: QWaylandWindow",
+            "aot.cpp": "QQmlPrivate::AOTLookupValidation",
+            "warning.cxx": "#define QT_NO_PRIVATE_MODULE_WARNING",
+            "CMakeLists.txt": "find_package(Qt6 COMPONENTS QuickPrivate)",
+            "module.cmake": "target_link_libraries(app PRIVATE Qt6::QmlPrivate)",
+            "include.cmake": 'include("${Qt6GuiPrivate_DIR}/Qt6GuiPrivateConfig.cmake")',
+            "subdir/CMakeLists.txt": 'set(package_dir "${Qt6QuickPrivate_DIR}")',
+            "config.cmake": 'include("Qt6CorePrivateConfig.cmake")',
+            "targets.cmake.in": "include(Qt6GuiPrivateTargets)",
+            "core.cpp": '#include "QtCore/private/qobject.h"',
+            "item.cpp": "#include <qquickitem_p.h>",
+            "qml.cpp.in": "#include <QtQml/qqmlprivate.h>",
+            "nested.h": "#include <qquickitem_p_p.h>",
+            "window.cpp": "#include <QtGui/qpa/qplatformwindow.h>",
+            "gpu.cpp": "#include <rhi/qrhi.h>",
+            "Page.qml": "import QtQuick.Controls.Basic.impl as C",
+            "Dialog.qml": "import QtQuick.Dialogs.quickimpl",
+            "ui.cmake": "qt_add_qml_module(ui URI Demo IMPORTS QtQuick.Controls.impl)",
+            "view.js": ".import QtQuick.Private 1.0 as P",
+            "tools.mjs": ".import QtQml.private as P",
+            "common/tests/text_rendering.cpp": "#include <rhi/other.h>",
+            "common/tests/text_rendering.cmake": "target_link_libraries(app PRIVATE Qt6::GuiPrivate)",
+        }
+        result = self.run_lane(files)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        for path in files:
+            with self.subTest(path=path):
+                self.assertIn(f"{path}:1:", result.stdout)
+
+    def test_public_apis_and_glyph_test_pass(self):
+        result = self.run_lane({
+            "view.cpp": '// QQuickFlickable is private.\n#include <QQuickItem>\n#include <QQuickImageProvider>\n'
+                        'auto *item = qobject_cast<QQuickItem *>(object);\n'
+                        'qDebug() << item->metaObject()->className();\n'
+                        'return mime.inherits(QStringLiteral("text/plain"));',
+            "CMakeLists.txt": "target_link_libraries(app PRIVATE Qt6::Quick Vela::TestPrivate)",
+            "include.cmake": 'include("${Qt6Gui_DIR}/Qt6GuiConfig.cmake")',
+            "helper.h": "class GuiPrivateHelper {};",
+            "Page.qml": "import QtQuick.Controls.Basic as C\nimport Vela.Private",
+            "common/tests/text_rendering.cpp": "#include <rhi/qrhi.h>",
+            "common/tests/text_rendering.cmake": "find_package(Qt6 6.6 REQUIRED COMPONENTS GuiPrivate)\n"
+                "target_link_libraries(vela-text-rendering-test PRIVATE\n"
+                "    vela-controls vela-controlsplugin Qt6::GuiPrivate)",
+        })
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class QmlControlsLaneTests(SourceLaneTests):
+    lane = "qml-controls.sh"
 
     def test_every_form_of_the_generic_imports_is_reported(self):
         for module in ("QtQuick.Controls", "QtQuick.Dialogs"):

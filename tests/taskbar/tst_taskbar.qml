@@ -15,6 +15,7 @@ Item {
     Component { id: overflowComponent; TrayOverflow {} }
     Component { id: tooltipComponent; TaskbarTooltip {} }
     Component { id: buttonComponent; TaskbarButton {} }
+    Component { id: iconComponent; WindowIcon { identifier: "w-1"; name: "unknown.exe" } }
 
     SignalSpy { id: chosen; target: Menus; signalName: "windowChosen" }
 
@@ -65,7 +66,7 @@ Item {
         function addApps(count) {
             for (let i = Tasks.count; i < count; ++i) {
                 Tasks.append({ key: "app-" + i, name: "App " + i, iconName: "application-x-executable",
-                    windowIds: [], attention: false, activeWindowId: "", badgeCount: "", progress: -1, windowCount: 1, windowActive: false, pinned: false, hasWindows: true, desktopId: "app-" + i + ".desktop" })
+                    windowIds: [], iconWindowIds: [], attention: false, activeWindowId: "", badgeCount: "", progress: -1, windowCount: 1, windowActive: false, pinned: false, hasWindows: true, desktopId: "app-" + i + ".desktop" })
             }
         }
         function addTray(count) {
@@ -138,6 +139,25 @@ Item {
             Styles.taskbar.margin = data.floating ? 10 : 0
             Styles.taskbar.sideMargin = data.floating ? 100 : 0
             Styles.taskbar.height = data.floating ? 68 : 48
+        }
+
+        // A preview already visible must ask again for its own icon, without
+        // the next window's update changing its source or recreating it.
+        function test_window_icon_updates() {
+            const icon = createTemporaryObject(iconComponent, null)
+            verify(icon)
+            const before = icon.source.toString()
+            verify(before.startsWith("image://windowicon/"))
+            WindowIcons.publish("w-2", "folder")
+            compare(icon.source.toString(), before)
+            WindowIcons.publish("w-1", "folder")
+            const first = icon.source.toString()
+            verify(first !== before)
+            WindowIcons.publish("w-1", "video-display")
+            verify(icon.source.toString() !== first)
+            WindowIcons.publish("w-1", "")
+            compare(icon.source.toString(), before)
+            WindowIcons.publish("w-2", "")
         }
 
         // Super's numbers never cover the open-app indicator, on any edge;

@@ -71,8 +71,13 @@ Item {
             return
         }
         options = request
-        inputScope.enter()
+        // The shell can move the menu to another window while opening it.
+        // Only a replacement on the same window keeps its original opener.
+        const previousRoute = inputScope.route
         opening(request)
+        if (previousRoute && previousRoute !== inputScope.route)
+            previousRoute.leave(root)
+        inputScope.enter()
         visible = true
         openLevel(0, entries, {
             anchorX: x, anchorY: y,

@@ -29,6 +29,8 @@ jobs:
       security-events: write
     strategy:
       fail-fast: false
+      # Leave a runner free for builds during the initial PR fan-out.
+      max-parallel: ${{ github.event_name == 'pull_request' && 2 || 3 }}
       matrix:
         include:
           # Keep the C/C++ job name and SARIF category stable for existing checks

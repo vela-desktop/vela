@@ -4615,6 +4615,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Gestore delle password (temporaneo)</translation>
     </message>
     <message>
+        <source>No supported password manager is installed. Reinstall %1 to keep your saved choice, then sign out and back in.</source>
+        <translation>Non è installato nessun gestore delle password supportato. Per mantenere la scelta salvata, reinstalla %1, poi esci e accedi di nuovo.</translation>
+    </message>
+    <message>
         <source>No supported password manager is installed. Install KWallet, GNOME Keyring or oo7, then sign out and back in.</source>
         <translation>Non è installato nessun gestore delle password supportato. Installa KWallet, GNOME Keyring o oo7, poi esci e accedi di nuovo.</translation>
     </message>

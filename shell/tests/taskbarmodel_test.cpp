@@ -221,6 +221,8 @@ private slots:
         QCOMPARE(role(model, 0, TaskbarModel::ActiveWindowIdRole).toString(), QStringLiteral("w-mail"));
         QCOMPARE(role(model, 0, TaskbarModel::WindowIdsRole).toStringList(), QStringList { QStringLiteral("w-mail") });
         QCOMPARE(role(model, 0, TaskbarModel::IconRole).toString(), QStringLiteral("mail"));
+        QCOMPARE(
+            role(model, 0, TaskbarModel::IconWindowIdsRole).toStringList(), QStringList { QStringLiteral("w-mail") });
         QVERIFY(role(model, 0, TaskbarModel::PinnedRole).toBool());
         QVERIFY(role(model, 0, TaskbarModel::HasWindowsRole).toBool());
         QVERIFY(!role(model, 1, TaskbarModel::HasWindowsRole).toBool());
@@ -285,6 +287,25 @@ private slots:
         QCOMPARE(next.pinnedIds(), model.pinnedIds());
     }
 
+    // Unknown apps still group by the exact app_id. It is not a trusted
+    // source of file names or lists for the icon provider.
+    void clientPathsAreNotIcons()
+    {
+        AppModel apps;
+        apps.reload();
+        FakeWindows windows;
+        TaskbarModel model(&apps, &windows);
+        const QString path = QStringLiteral("/tmp/icon.png");
+        windows.open(QStringLiteral("w-1"), QStringLiteral("One"), path);
+        windows.open(QStringLiteral("w-2"), QStringLiteral("Two"), path);
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(role(model, 0, TaskbarModel::KeyRole).toString(), QStringLiteral("app:") + path);
+        QVERIFY(role(model, 0, TaskbarModel::IconRole).toString().isEmpty());
+        QVERIFY(apps.iconForAppId(path).isEmpty());
+        QVERIFY(apps.iconForAppId(QStringLiteral("bad|") + path).isEmpty());
+        QCOMPARE(apps.iconForAppId(QStringLiteral("unknown")), QStringLiteral("unknown"));
+    }
+
     // A click: the app's window comes, goes or the next one comes.
     void clicksAndMenus()
     {
@@ -300,10 +321,14 @@ private slots:
         // None in front: the most recent one.
         second->describe(QStringLiteral("Two"), QStringLiteral("editor"), { activated });
         second->describe(QStringLiteral("Two"), QStringLiteral("editor"));
+        QCOMPARE(role(model, 0, TaskbarModel::IconWindowIdsRole).toStringList(),
+            QStringList({ QStringLiteral("w-2"), QStringLiteral("w-1") }));
         model.activate(0);
         QCOMPARE(requests.takeLast(), QStringLiteral("activate w-2"));
         // One of several in front: the next one.
         first->describe(QStringLiteral("One"), QStringLiteral("editor"), { activated });
+        QCOMPARE(role(model, 0, TaskbarModel::IconWindowIdsRole).toStringList(),
+            QStringList({ QStringLiteral("w-1"), QStringLiteral("w-2") }));
         model.activate(0);
         QCOMPARE(requests.takeLast(), QStringLiteral("activate w-2"));
         // The only one in front: minimized.
@@ -486,6 +511,7 @@ private slots:
         QTRY_COMPARE(config.taskbarWindowsFrom(), QStringLiteral("desktop"));
         state({ { "current", 1 } });
         QCOMPARE(role(model, 0, TaskbarModel::WindowCountRole).toInt(), 0);
+        QVERIFY(role(model, 0, TaskbarModel::IconWindowIdsRole).toStringList().isEmpty());
         QVERIFY(role(model, 0, TaskbarModel::HasWindowsRole).toBool());
         model.activate(0);
         QCOMPARE(requests.takeLast(), QStringLiteral("activate w-mail"));

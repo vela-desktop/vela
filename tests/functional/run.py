@@ -11,9 +11,8 @@
     run.py --sharpness --sync-file=0
                         the same with CPU synchronization (sharpness-cpu)
 
-Needs a GPU with Vulkan 1.4: the renderer has no software fallback. Without
-one (such as on CI servers) it exits with 77, which ctest counts as a
-skipped test, not a failed one."""
+These suites require hardware Vulkan 1.4. Without a render node the runner
+returns CTest's skip code 77. The separate lavapipe.py test covers software."""
 
 import fnmatch
 import os
@@ -49,6 +48,7 @@ def sharpness_environment(environ, python, sync_file=None):
     variant can't lose its setting to that, nor the GPU one gain it."""
     env = {key: value for key, value in environ.items() if key not in ("WAYLAND_DISPLAY", "DISPLAY")}
     env["VELA_TEST_MARK"] = "menu"
+    env["VELA_REQUIRE_GPU"] = "1"
     env["VELA_TEST_PYTHON"] = python
     env.pop("VELA_SYNC_FILE", None)
     if sync_file is not None:

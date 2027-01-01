@@ -598,7 +598,7 @@ static void run_command(struct vela_server *server, const char *line, const stru
     switch (command->kind) {
     case VELA_CMD_LOGOUT:
         wlr_log(WLR_INFO, "Exit requested by the shell");
-        wl_display_terminate(server->display);
+        vela_server_quit(server);
         break;
     case VELA_CMD_MICA:
         if (valid) {

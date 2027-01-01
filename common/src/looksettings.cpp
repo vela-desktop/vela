@@ -6,6 +6,7 @@
 #include "defaults.h"
 #include "language.h"
 #include "mica.h"
+#include "themefile.h"
 #include "velaconf.h"
 
 #include <QFileSystemWatcher>

@@ -305,3 +305,5 @@ void Buttons::dispatch(const Press& press)
 }
 
 } // namespace vela::navigation
+
+#include "moc_navigationbuttons.cpp"

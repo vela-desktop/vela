@@ -1,0 +1,546 @@
+[
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "End of vela::dbus::call, Qt pending call watcher",
+    "reason": "The receiver owns the watcher. Completion requests deferred deletion and destroying the receiver also destroys a pending watcher.",
+    "evidence": "common/tests/dbuscall_test.cpp",
+    "sites": [
+      "common/dbuscall.h NOLINT(clang-analyzer-cplusplus.NewDeleteLeaks) 929db087b95cf9ac"
+    ]
+  },
+  {
+    "classification": "lint", "issue": "#496", "date": "2026-12-29",
+    "scope": "Individual Python entry point and test imports",
+    "reason": "These scripts select the source tree or installed helper directory before importing its modules.",
+    "evidence": "scripts/ci/static/ruff.sh",
+    "sites": [
+      "benchmarks/launcher.py noqa: E402 5f62e76d475ed751",
+      "benchmarks/tests/desktop_analyze_parity.py noqa: E402 7a91169bdab28ff9",
+      "benchmarks/tests/desktop_analyze_parity.py noqa: E402 8b17748bd3cb0e90",
+      "benchmarks/tests/input_uinput_integration.py noqa: E402 deb5f03f694a6922",
+      "benchmarks/tests/input_uinput_integration.py noqa: E402 d01db47924ecf53e",
+      "docs/benchmarks/shell-graphics-memory.py noqa: E402 d0b67ec17d2dc4be",
+      "docs/benchmarks/shell-memory.py noqa: E402 795b9ba9e0a95608",
+      "docs/benchmarks/shell-memory.py noqa: E402 d0b67ec17d2dc4be",
+      "report/vela-report.in noqa: E402 de89e3ed7898dab4",
+      "scripts/docs-screenshots.py noqa: E402 189ff4ce763576d9",
+      "scripts/record-before-after.py noqa: E402 21b7898b718d00a4",
+      "scripts/record-before-after.py noqa: E402 7dbde187bc891f04",
+      "scripts/recording_core.py noqa: E402 795b9ba9e0a95608",
+      "scripts/theme-pictures.py noqa: E402 189ff4ce763576d9",
+      "shell/portal/test_portal.py noqa: E402 795b9ba9e0a95608",
+      "tests/audio/test_fixture.py noqa: E402 4bfc7bcdb9cbfd6a",
+      "tests/functional/portal_integration.py noqa: E402 471acf62723e0fed",
+      "tests/functional/run.py noqa: E402 f2a15f55d25b6a37",
+      "tests/functional/test_inhibit_portal.py noqa: E402 165c47f8235688d7"
+    ]
+  },
+  {
+    "classification": "lint", "issue": "#496", "date": "2026-12-29",
+    "scope": "Benchmark CLI Python version guard",
+    "reason": "The standalone pilot still supports Python 3.11.",
+    "evidence": "scripts/ci/static/ruff.sh",
+    "sites": [
+      "scripts/vela-bench noqa: UP036 c5772dd9e99fb623"
+    ]
+  },
+  {
+    "classification": "lint", "issue": "#496", "date": "2026-12-29",
+    "scope": "Shell test path predicate",
+    "reason": "The local lambda captures the isolated root for a single test.",
+    "evidence": "tests/functional/test_shell.py",
+    "sites": [
+      "tests/functional/test_shell.py noqa: E731 85c7996c24e86b58"
+    ]
+  },
+  {
+    "classification": "lint", "issue": "#496", "date": "2026-12-29",
+    "scope": "Build commands in fuzz and benchmark jobs",
+    "reason": "Each flag and source path in the build lists must become a separate argument.",
+    "evidence": "scripts/ci/static/shellcheck.sh",
+    "sites": [
+      ".github/workflows/benchmark-lifecycle.yml shellcheck disable=SC2046 0c893b687cd98a92",
+      "fuzz/build.sh shellcheck disable=SC2086 be206b8e9ede1fe1",
+      "fuzz/build.sh shellcheck disable=SC2086 ddd4b9ddd6e0d944",
+      "fuzz/build.sh shellcheck disable=SC2086 7ef48b46c7c45a63",
+      "fuzz/build.sh shellcheck disable=SC2086 1697459a064ff4c4",
+      "fuzz/build.sh shellcheck disable=SC2086 3538a4846d8c9d66",
+      "fuzz/build.sh shellcheck disable=SC2086 be156ba1ee3c9c21",
+      "fuzz/build.sh shellcheck disable=SC2086 c68bced72302a5bb",
+      "fuzz/build.sh shellcheck disable=SC2086 5f5350ac3fa4cf3f"
+    ]
+  },
+  {
+    "classification": "lint", "issue": "#496", "date": "2026-12-29",
+    "scope": "Package listing and removal arguments",
+    "reason": "The updater controls package filenames and passes one argument per package.",
+    "evidence": "packaging/tests/test_update.py",
+    "sites": [
+      "packaging/vela-update shellcheck disable=SC2010 e6fbb64ad69ef140",
+      "packaging/vela-update shellcheck disable=SC2010 e7eb81ff9d99dcb9",
+      "packaging/vela-update shellcheck disable=SC2086 3b21e6df3c535f83"
+    ]
+  },
+  {
+    "classification": "lint", "issue": "#496", "date": "2026-12-29",
+    "scope": "Beta package glob",
+    "reason": "The updater expands its package pattern before selecting the archive.",
+    "evidence": "packaging/tests/test_beta_update.py",
+    "sites": [
+      "packaging/vela-update-beta shellcheck disable=SC2086 79c8c42db2336591"
+    ]
+  },
+  {
+    "classification": "lint", "issue": "#496", "date": "2026-12-29",
+    "scope": "Session service and provider lists",
+    "reason": "The helpers emit separate unit names or provider arguments for systemctl and the worker.",
+    "evidence": "session/tests/session-env.sh",
+    "sites": [
+      "session/credential-compat/ensure-backend shellcheck disable=SC2086 298f634b73fb2957",
+      "session/vela-session-env shellcheck disable=SC2046,SC2086 1a02de396f6e3083",
+      "session/vela-session-env shellcheck disable=SC2086 8c0ebcb77dc4e2e0",
+      "session/vela-session-env shellcheck disable=SC2086 7ccca1639e804c68",
+      "session/vela-session-env shellcheck disable=SC2086 99fe8f190681a002",
+      "session/vela-session-env shellcheck disable=SC2086 4daf2707d82d3d4d",
+      "session/vela-session-env shellcheck disable=SC2046 697e8aa3425d5341",
+      "session/vela-session-env shellcheck disable=SC2046 cf5a17009e560d39",
+      "session/vela-session-env shellcheck disable=SC2046 c6972e96f4606815"
+    ]
+  },
+  {
+    "classification": "lint", "issue": "#496", "date": "2026-12-29",
+    "scope": "Session lock state and token",
+    "reason": "A sourced worker reads these assignments through vela_credential_session_current.",
+    "evidence": "session/tests/credential-compat.sh",
+    "sites": [
+      "session/tests/credential-compat.sh shellcheck disable=SC2034 964b5efd408cb7d2",
+      "session/vela-session-env shellcheck disable=SC2034 b207dfda03cad732",
+      "session/vela-session-env shellcheck disable=SC2034 ba82ad087fc7188e"
+    ]
+  },
+  {
+    "classification": "lint", "issue": "#496", "date": "2026-12-29",
+    "scope": "Polkit progress indicator",
+    "reason": "The progress period measures waiting time.",
+    "evidence": "scripts/tests/test_check_qml_motion.py",
+    "sites": [
+      "polkit/prompt/qml/Dialog.qml motion: 50f9a835e3e2b96c"
+    ]
+  },
+  {
+    "classification": "lint", "issue": "#496", "date": "2026-12-29",
+    "scope": "Alphabet wheel and taskbar volume",
+    "reason": "These use a fixed viewport or consume wheel deltas for a specific gesture.",
+    "evidence": "scripts/tests/test_check_qml_scroll.py",
+    "sites": [
+      "shell/qml/Alphabet.qml scroll: e215e7b55c57e7c9",
+      "shell/qml/TaskbarApps.qml scroll: 8ddb985d8b96c556"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "Benchmark archive and campaign I/O, individual lines",
+    "reason": "The operator chooses local paths. There is no model-driven or remote file API.",
+    "evidence": "benchmarks/tests/test_core.py",
+    "sites": [
+      "benchmarks/vela_bench/archive.py NOSONAR S8707 5266458a250c3107",
+      "benchmarks/vela_bench/archive.py NOSONAR S8707 373860409d794948",
+      "benchmarks/vela_bench/archive.py NOSONAR S8707 37ff34077b045b37",
+      "benchmarks/vela_bench/archive.py NOSONAR S8707 1b92007d2423a5eb",
+      "benchmarks/vela_bench/archive.py NOSONAR S8707 71319e89b6a5515a",
+      "benchmarks/vela_bench/archive.py NOSONAR S8707 fbf29797e65f71c7",
+      "benchmarks/vela_bench/model.py NOSONAR S8707 06aec919f18ed12e"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "Benchmark CLI process calls",
+    "reason": "An administrator invokes the local launcher or parser using argument vectors.",
+    "evidence": "benchmarks/tests/test_execution.py",
+    "sites": [
+      "benchmarks/vela_bench/cli.py NOSONAR S8705 d36e846c3b5bfda6",
+      "benchmarks/vela_bench/cli.py NOSONAR S8705 2860acdf9152a8a9"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "Benchmark diagnostic exports",
+    "reason": "The operator selects the local parent and the export directory is exclusive.",
+    "evidence": "benchmarks/tests/test_diagnostics.py",
+    "sites": [
+      "benchmarks/vela_bench/diagnostics.py NOSONAR S8707 f16944f4f5e473a3",
+      "benchmarks/vela_bench/diagnostics.py NOSONAR S8707 4227c12c44195667",
+      "benchmarks/vela_bench/diagnostics.py NOSONAR S8707 a2571ca96e8c739a"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "Benchmark input hashing",
+    "reason": "Discovery reads local inputs and validated installation paths.",
+    "evidence": "benchmarks/tests/test_discovery_artifacts.py",
+    "sites": [
+      "benchmarks/vela_bench/discovery.py NOSONAR S8707 118798b4cfe69417"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "Benchmark host operations, individual lines",
+    "reason": "The host validates fixed operations and local build inputs. Temporary roots are compared for containment and locked is an account status.",
+    "evidence": "benchmarks/tests/test_host.py",
+    "sites": [
+      "benchmarks/vela_bench/host.py NOSONAR S6350 f3693f4e2463a4ce",
+      "benchmarks/vela_bench/host.py NOSONAR S5443 c2eca5d71674c3f0",
+      "benchmarks/vela_bench/host.py NOSONAR S2068 0b465807756d3def",
+      "benchmarks/vela_bench/host.py NOSONAR S8707 c6e8096bf32a58f4"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "Benchmark report export and manifest reads",
+    "reason": "The operator chooses the local export and manifest basenames are validated under a pinned directory.",
+    "evidence": "benchmarks/tests/test_report.py",
+    "sites": [
+      "benchmarks/vela_bench/report_data.py NOSONAR S8707 b738256207e105d5",
+      "benchmarks/vela_bench/report_data.py NOSONAR S8707 7b5560dec134b593"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "Wallpaper color clustering",
+    "reason": "A fixed seed keeps the pixel distribution reproducible without generating any secrets.",
+    "evidence": "common/tests/color_test.cpp",
+    "sites": [
+      "common/color/quantize.cpp NOSONAR(cpp:S2245) a4823f0961fd7cd5"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "List diff shuffle",
+    "reason": "The test needs reproducible input permutations.",
+    "evidence": "shell/tests/listdiff.cpp",
+    "sites": [
+      "shell/tests/listdiff.cpp NOSONAR(cpp:S2245) 557951d6d54b7cc6"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "Files exclusive output creation",
+    "reason": "Normal file permissions are narrowed by umask in the private staging directory.",
+    "evidence": "explorer/tests/transfers.cpp",
+    "sites": [
+      "explorer/src/fileops.cpp NOSONAR(cpp:S2612) d92dd5930d404b13"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "Status notifier watcher properties",
+    "reason": "The watcher signals changes over D-Bus without QML bindings.",
+    "evidence": "shell/tests/tray_test.cpp",
+    "sites": [
+      "shell/src/tray.h clazy:exclude=qproperty-without-notify 7edff7220a9fe374",
+      "shell/src/tray.h clazy:exclude=qproperty-without-notify d9ee139f46c8b578"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "Fake NetworkManager properties",
+    "reason": "The daemon reads the properties over D-Bus without QML bindings.",
+    "evidence": "tests/updates/daemon.cpp",
+    "sites": [
+      "tests/updates/harness.h clazy:exclude=qproperty-without-notify 1f7d210c6d88cdaf",
+      "tests/updates/harness.h clazy:exclude=qproperty-without-notify 50e36f03a02c5f81"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "vela_up_run only",
+    "reason": "This C structure is shared with C++ consumers and initialized by the report reader.",
+    "evidence": "updates/tests/report_test.cpp",
+    "sites": [
+      "updates/src/report.h cppcheck-suppress-begin uninitMemberVarNoCtor be20f1080dd39eb2"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Shared runtime check for tests under Valgrind",
+    "reason": "The Valgrind client request detects interposition at runtime. Builds without the header exercise the ordinary path.",
+    "evidence": "common/alloc/tests/new_handler_test.cpp",
+    "sites": [
+      "common/tests/undervalgrind.h #if __has_include(<valgrind/valgrind.h>) 22ca123d388596fe",
+      "common/tests/undervalgrind.h #define VELA_UNDER_VALGRIND() (RUNNING_ON_VALGRIND != 0) a131a3092a1fe248",
+      "common/tests/undervalgrind.h #ifndef VELA_UNDER_VALGRIND a11a44b483a35934",
+      "common/tests/undervalgrind.h #define VELA_UNDER_VALGRIND() 0 10b7bef5dfde25cd"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Allocation failure with an address space limit",
+    "reason": "ASan needs shadow memory above this limit. Exercise the real limit in the ordinary build.",
+    "evidence": "common/alloc/tests/alloc_test.c",
+    "sites": [
+      "common/alloc/tests/alloc_test.c #if defined(__SANITIZE_ADDRESS__) 1d092b96b7614f5d",
+      "common/alloc/tests/alloc_test.c #define VELA_TEST_ASAN 1 2b7e2aea72298bdf",
+      "common/alloc/tests/alloc_test.c #if __has_feature(address_sanitizer) a0fe0c2e01107939",
+      "common/alloc/tests/alloc_test.c #define VELA_TEST_ASAN 1 2b7e2aea72298bdf",
+      "common/alloc/tests/alloc_test.c #ifndef VELA_TEST_ASAN e3ad532fdf7996be"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "alloc.new-handler",
+    "reason": "ASan and Valgrind intercept the impossible allocation before the handler. Verify both abort and exception in the ordinary build.",
+    "evidence": "common/alloc/tests/new_handler_test.cpp",
+    "sites": [
+      "common/alloc/CMakeLists.txt VELA_TEST_ASAN 3a996ace90be49fd",
+      "common/alloc/tests/new_handler_test.cpp #ifdef VELA_TEST_ASAN d3cb308350e1e419",
+      "common/alloc/tests/new_handler_test.cpp VELA_UNDER_VALGRIND 700d99a1e1c8c34d"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Three test-only LD_PRELOAD shims",
+    "reason": "ASan interceptors must precede the shims in the loader order. The tested programs retain instrumentation.",
+    "evidence": "compositor/CMakeLists.txt",
+    "sites": [
+      "compositor/CMakeLists.txt -fno-sanitize=all 67c67cd0612f30a0",
+      "compositor/CMakeLists.txt -fno-sanitize=all db2753a05d523233",
+      "compositor/CMakeLists.txt -fno-sanitize=all 61d50698b34494a4"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "compositor.damage-fallback allocator injection",
+    "reason": "The test interposes malloc, which conflicts with ASan and Valgrind. Exercise the injected failures in the ordinary build.",
+    "evidence": "compositor/tests/damage_fallback_test.c",
+    "sites": [
+      "compositor/CMakeLists.txt VELA_TEST_ASAN 5c82e1d4167eecd6",
+      "compositor/CMakeLists.txt VELA_TEST_ASAN 1d6910eb2fd66407",
+      "compositor/CMakeLists.txt if(NOT VELA_TEST_ASAN) d8097f7230ffbefd",
+      "compositor/tests/damage_fallback_test.c VELA_UNDER_VALGRIND a81cf5c7b715d325"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Descriptor limit equality",
+    "reason": "Valgrind reserves descriptors above its reported limit. The ordinary run compares the kernel values.",
+    "evidence": "compositor/tests/diagnostics_test.cpp",
+    "sites": [
+      "compositor/tests/diagnostics_test.cpp VELA_UNDER_VALGRIND d8a31991a5cee08c"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Secret allocator inspection",
+    "reason": "Valgrind replaces operator new and bypasses the test allocation watch.",
+    "evidence": "polkit/tests/secret_test.cpp",
+    "sites": [
+      "polkit/tests/secret_test.cpp underValgrind a586156f7d6e2201",
+      "polkit/tests/secret_test.cpp underValgrind 7c91c7be7b593fca"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Failed process launch",
+    "reason": "Valgrind terminates a process when execve fails. Exercise the returned error in the ordinary build.",
+    "evidence": "settings/tests/preferences_test.cpp",
+    "sites": [
+      "settings/tests/preferences_test.cpp VELA_UNDER_VALGRIND 2e9d643fb61ffc2d"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Search latency threshold in both compiler branches",
+    "reason": "Instrumentation changes wall time. The optimized build enforces the timing budget.",
+    "evidence": "shell/tests/appsearch.cpp",
+    "sites": [
+      "shell/tests/appsearch.cpp instrumented 63b0dad617a90516",
+      "shell/tests/appsearch.cpp #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__) || !defined(__OPTIMIZE__) 322e79e295cd01f5",
+      "shell/tests/appsearch.cpp #if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer) b3779b27389983f3",
+      "shell/tests/appsearch.cpp VELA_UNDER_VALGRIND e28bd23f98147370",
+      "shell/tests/appsearch.cpp VELA_UNDER_VALGRIND e28bd23f98147370",
+      "shell/tests/appsearch.cpp instrumented 97ca4654a019dfd6"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Bluetooth test executable identity",
+    "reason": "Under Valgrind the daemon reads the tool executable from procfs. Only the test daemon accepts this override.",
+    "evidence": "tests/bluetooth/daemon.cpp",
+    "sites": [
+      "tests/bluetooth/trust.h VELA_UNDER_VALGRIND a3c9110ec055ecf4"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "shell-searchresults between fork and exec or exit",
+    "reason": "The detached helper inherits live Qt connections. The diagnostic rerun restores child logging.",
+    "evidence": "shell/tests/searchresults.cpp",
+    "sites": [
+      "shell/CMakeLists.txt --child-silent-after-fork=yes a16e89d2414c1f02"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Diagnostic Memcheck reruns only",
+    "reason": "Collect unsuppressed reports after the regular run has checked the test exit and defect count.",
+    "evidence": "scripts/memcheck.sh",
+    "sites": [
+      "scripts/memcheck.sh --error-exitcode=0 e8cbb30c1f38f721"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Regular expression and QML interpreters under Memcheck",
+    "reason": "Runtime-generated code has no symbols and the PCRE2 JIT reads whole vectors.",
+    "evidence": "docs/ci-lanes.md",
+    "sites": [
+      "scripts/memcheck.sh QT_ENABLE_REGEXP_JIT=0 558b95c05f6d12a3",
+      "scripts/memcheck.sh QV4_FORCE_INTERPRETER=1 558b95c05f6d12a3"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Regular Memcheck lanes",
+    "reason": "Apply the reviewed stack rules and gate on definite and possible losses. Reachable and indirect records do not independently fail the gate.",
+    "evidence": "scripts/memcheck.sh",
+    "sites": [
+      "scripts/memcheck.sh CTEST_MEMORYCHECK_SUPPRESSIONS_FILE f06a99dc8e63c24b",
+      "scripts/memcheck.sh --errors-for-leak-kinds=definite,possible cc786550e0ff8da0"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Analysis image smoke test on shell/src/windowcapture.cpp",
+    "reason": "The image check runs the core family on one file to verify the toolchain. The static analysis workflow runs the full project check set.",
+    "evidence": ".github/images/analysis/check.sh",
+    "sites": [
+      ".github/images/analysis/check.sh -checks='-*,clang-analyzer-core.*' 35c8116c33083162"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "Mock clang-tidy arguments in the worker test",
+    "reason": "The test checks argument forwarding. Its fake subprocess records the checker selection and runs a Python fixture.",
+    "evidence": "scripts/tests/test_ci_tidy.py",
+    "sites": [
+      "scripts/tests/test_ci_tidy.py -checks=test d03a7c3aa6bda606"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Native and Qt clang-tidy checker and header selection",
+    "reason": "Use the scan-build checker families and sizeof check on project sources while excluding generated build headers.",
+    "evidence": "docs/ci-lanes.md",
+    "sites": [
+      "scripts/static-analysis.sh checks='-*,clang-analyzer-core.*,clang-analyzer-cplusplus.*,clang-analyzer-deadcode.*' a436e7d295b18b55",
+      "scripts/static-analysis.sh checks+=',clang-analyzer-nullability.*,clang-analyzer-unix.*' 1a4157ccb82bf79d",
+      "scripts/static-analysis.sh checks+=',clang-analyzer-security.insecureAPI.UncheckedReturn,clang-analyzer-security.insecureAPI.getpw' 1477ee45d5b43ee0",
+      "scripts/static-analysis.sh checks+=',clang-analyzer-security.insecureAPI.gets,clang-analyzer-security.insecureAPI.mkstemp' ba067f427c8cf166",
+      "scripts/static-analysis.sh checks+=',clang-analyzer-security.insecureAPI.mktemp,clang-analyzer-security.insecureAPI.vfork' e15a2fb0790577d3",
+      "scripts/static-analysis.sh checks+=',bugprone-sizeof-expression' 3d4459c899a3e5c8",
+      "scripts/static-analysis.sh -checks=\"$checks\" 470bbc8cbf2a6ffb",
+      "scripts/static-analysis.sh --exclude-header-filter=\"^$build/\" 470bbc8cbf2a6ffb"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "Both cppcheck lanes",
+    "reason": "The compilation database omits system headers and separate lanes cannot establish whole-program reachability.",
+    "evidence": "scripts/cppcheck/vela.cfg",
+    "sites": [
+      "scripts/static-analysis.sh --suppress=missingIncludeSystem d36920259406132b",
+      "scripts/static-analysis.sh --suppress=unusedFunction d36920259406132b"
+    ]
+  },
+  {
+    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
+    "scope": "cppcheck assert checks in tests directories",
+    "reason": "Test assertions run with NDEBUG undefined, including side effects.",
+    "evidence": "docs/ci-lanes.md",
+    "sites": [
+      "scripts/static-analysis.sh --suppress='assertWithSideEffect:*/tests/*' 959630e18f2d9f82",
+      "scripts/static-analysis.sh --suppress='assignmentInAssert:*/tests/*' 959630e18f2d9f82"
+    ]
+  },
+  {
+    "classification": "coverage", "issue": "#496", "date": "2026-12-29",
+    "scope": "cppcheck allocation failure in tests directories",
+    "reason": "The test processes may fail on allocation failure. This exemption cannot cover production code.",
+    "evidence": "docs/ci-lanes.md",
+    "sites": [
+      "scripts/static-analysis.sh --suppress='nullPointerOutOfMemory:*/tests/*' 41117e9703c27594"
+    ]
+  },
+  {
+    "classification": "lint", "issue": "#496", "date": "2026-12-29",
+    "scope": "Clazy connect-not-normalized in the Qt lane",
+    "reason": "clang-format inserts spaces in SLOT signatures that Qt normalizes when connecting.",
+    "evidence": "docs/ci-lanes.md",
+    "sites": [
+      "scripts/static-analysis.sh --checks=level0,level1,no-connect-not-normalized 0319abf32c53f3f1"
+    ]
+  },
+  {
+    "classification": "external", "issue": "#496", "date": "2026-12-29",
+    "scope": "Qt AES hashing, Addr16",
+    "reason": "Qt reads a whole vector within the page and masks bytes beyond the key.",
+    "evidence": "scripts/memcheck-allowlist.json",
+    "sites": [
+      "scripts/valgrind.supp qt-aeshash-loads-whole-vectors 1623bd8ef4319111"
+    ]
+  },
+  {
+    "classification": "external", "issue": "#496", "date": "2026-12-29",
+    "scope": "Qt forkfd waitid probe",
+    "reason": "The kernel accepts a null infop when probing pidfd support.",
+    "evidence": "scripts/memcheck-allowlist.json",
+    "sites": [
+      "scripts/valgrind.supp qt-forkfd-probes-waitid-with-null-infop e335d749044adaf8"
+    ]
+  },
+  {
+    "classification": "lifetime", "issue": "#496", "date": "2026-12-29",
+    "scope": "libglvnd callback registration, possible loss",
+    "reason": "The loader registers dispatch callbacks for the life of the process.",
+    "evidence": "scripts/memcheck-allowlist.json",
+    "sites": [
+      "scripts/valgrind.supp glvnd-dispatch-callbacks-at-load ef179ed023acb554"
+    ]
+  },
+  {
+    "classification": "external", "issue": "#496", "date": "2026-12-29",
+    "scope": "librsvg CSS selectors and element factory, possible loss",
+    "reason": "Three records use interior pointers into servo_arc allocations. A fourth belongs to the element factory's process-wide OnceLock table.",
+    "evidence": "scripts/memcheck-allowlist.json",
+    "sites": [
+      "scripts/valgrind.supp librsvg-servo-arc-interior-pointers 1cf8567feac85ec4"
+    ]
+  },
+  {
+    "classification": "lifetime", "issue": "#496", "date": "2026-12-29",
+    "scope": "glibc thread TLS, possible loss",
+    "reason": "A live thread or a parent thread absent after fork retains the TLS descriptor.",
+    "evidence": "scripts/memcheck-allowlist.json",
+    "sites": [
+      "scripts/valgrind.supp glibc-tls-of-a-thread-alive-at-exit b73ea54f48c823e6"
+    ]
+  },
+  {
+    "classification": "external", "issue": "#496", "date": "2026-12-29",
+    "scope": "glibc loader search scopes, definite loss",
+    "reason": "Loader cleanup frees the queue while old scope arrays may still be waiting for readers.",
+    "evidence": "scripts/memcheck-allowlist.json",
+    "sites": [
+      "scripts/valgrind.supp glibc-search-scopes-queued-at-exit 9145ddb6008f4968"
+    ]
+  },
+  {
+    "classification": "lifetime", "issue": "#496", "date": "2026-12-29",
+    "scope": "GLib thread-default contexts, definite loss",
+    "reason": "Only the forked children of shell-service-models lost the GLib queue from a Qt event dispatcher thread absent after fork. The gate rejects a parent match.",
+    "evidence": "scripts/memcheck-allowlist.json",
+    "sites": [
+      "scripts/valgrind.supp glib-thread-default-contexts-in-tls c3dd26aa7ffebbd7"
+    ]
+  }
+]

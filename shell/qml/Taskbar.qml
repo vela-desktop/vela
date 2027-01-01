@@ -787,6 +787,7 @@ Window {
                         required property string key
                         required property string name
                         required property string iconName
+                        required property var iconWindowIds
                         required property int windowCount
                         required property bool windowActive
                         required property string desktopId
@@ -920,9 +921,11 @@ Window {
                             function onYChanged() { task.reportGeometry() }
                         }
 
-                        Icon {
+                        WindowIcon {
                             anchors.fill: parent
-                            source: Theme.icons + encodeURIComponent(task.iconName)
+                            identifier: task.iconWindowIds.length ? task.iconWindowIds[0] : ""
+                            candidates: task.iconWindowIds.length ? task.iconWindowIds : []
+                            name: task.iconName
                             mipmap: true
                         }
                     }

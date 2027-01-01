@@ -24,6 +24,7 @@
 #include "server.h"
 #include "snapshot.h"
 #include "util.h"
+#include "window_icon.h"
 #include "workspace.h"
 #include "vela-toplevel-identifier-v1-protocol.h"
 
@@ -108,36 +109,6 @@ bool vela_view_configurable(const struct vela_view *view)
 #endif
 }
 
-static size_t utf8_char_length(const unsigned char *s, size_t remaining)
-{
-    unsigned char b0 = s[0];
-    if (b0 < 0x80) {
-        return 1;
-    }
-    if (b0 >= 0xC2 && b0 <= 0xDF) {
-        return remaining >= 2 && (s[1] & 0xC0) == 0x80 ? 2 : 0;
-    }
-    if (b0 >= 0xE0 && b0 <= 0xEF) {
-        if (remaining < 3 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80) {
-            return 0;
-        }
-        if ((b0 == 0xE0 && s[1] < 0xA0) || (b0 == 0xED && s[1] >= 0xA0)) {
-            return 0;
-        }
-        return 3;
-    }
-    if (b0 >= 0xF0 && b0 <= 0xF4) {
-        if (remaining < 4 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80 || (s[3] & 0xC0) != 0x80) {
-            return 0;
-        }
-        if ((b0 == 0xF0 && s[1] < 0x90) || (b0 == 0xF4 && s[1] > 0x8F)) {
-            return 0;
-        }
-        return 4;
-    }
-    return 0;
-}
-
 // Copies `raw` into `out` (at most `max_bytes` UTF-8 bytes + NUL), stripping
 // control characters and replacing invalid UTF-8 bytes with U+FFFD.
 static void sanitize_client_text(const char *raw, char *out, size_t max_bytes, bool space_whitespace)
@@ -169,7 +140,7 @@ static void sanitize_client_text(const char *raw, char *out, size_t max_bytes, b
             --remaining;
             continue;
         }
-        size_t len = utf8_char_length(s, remaining);
+        size_t len = vela_utf8_char_length(s, remaining);
         if (len > 0) {
             if (used + len > max_bytes) {
                 break;
@@ -851,6 +822,8 @@ static struct vela_decoration_state decoration_state(struct vela_view *view)
         .scale = output ? output->wlr->scale : 1.0f,
         .title = vela_view_title(view),
         .app_id = vela_view_app_id(view),
+        .window_icon = view->window_icon,
+        .icon_revision = view->icon_revision,
         .active = view->activated,
         .maximized = view->maximized,
         .fullscreen = view->fullscreen,
@@ -1025,6 +998,12 @@ void vela_view_app_id_changed(struct vela_view *view)
         wlr_foreign_toplevel_handle_v1_set_app_id(view->handle, vela_view_app_id(view));
     }
     update_ext_handle(view);
+    if (view->mapped) {
+        vela_view_refresh_decoration(view);
+        if (view->prompt_program) {
+            vela_shell_recovery_refresh(view->server, false);
+        }
+    }
     vela_capture_watch_refresh(view->server->capture_watch);
 }
 
@@ -1331,6 +1310,7 @@ static void create_handles(struct vela_view *view)
     view->ext_handle = wlr_ext_foreign_toplevel_handle_v1_create(view->server->ext_toplevels, &state);
     if (view->ext_handle) {
         view->ext_handle->data = view;
+        vela_window_icon_mapped(view);
     } else {
         wlr_log(WLR_ERROR, "No ext-foreign-toplevel handle for \"%s\"", state.app_id ? state.app_id : "");
     }
@@ -1340,6 +1320,7 @@ static void create_handles(struct vela_view *view)
 
 static void destroy_handles(struct vela_view *view)
 {
+    vela_window_icon_unmapped(view);
     if (view->ext_handle) {
         wlr_ext_foreign_toplevel_handle_v1_destroy(view->ext_handle);
         view->ext_handle = NULL;
@@ -1765,7 +1746,7 @@ static void move_to_output(struct vela_view *view, struct vela_output *output, s
 
 // Every listener of a view: they all start disconnected, so all of them
 // can be disconnected at the end.
-enum { VIEW_LISTENERS = 33 };
+enum { VIEW_LISTENERS = 34 };
 
 static void listeners(struct vela_view *view, struct wl_listener *out[VIEW_LISTENERS])
 {
@@ -1793,6 +1774,7 @@ static void listeners(struct vela_view *view, struct wl_listener *out[VIEW_LISTE
         &view->map_request,
         &view->request_activate,
         &view->set_hints,
+        &view->x11_set_icon,
         &view->set_decorations,
         &view->set_override_redirect,
         &view->request_below,
@@ -2049,6 +2031,7 @@ void vela_view_committed(struct vela_view *view)
 
 void vela_view_destroy(struct vela_view *view)
 {
+    vela_window_icon_finish(view);
     vela_decoration_destroy(view->decoration);
     view->decoration = NULL;
     destroy_handles(view);
@@ -2405,6 +2388,7 @@ void vela_views_init(struct vela_server *server)
     }
     server->xdg_shell = VELA_MUST(wlr_xdg_shell_create(display, 5));
     vela_listen(&server->xdg_shell->events.new_toplevel, &server->new_toplevel, handle_new_toplevel);
+    vela_window_icons_init(server);
 
     // GTK and Qt can export different versions. A single registry lets a
     // v2 portal import either handle. wlroots owns the parent relationship
@@ -2442,6 +2426,7 @@ void vela_views_finish(struct vela_server *server)
         server->scene->surface_committed_data = NULL;
     }
     vela_unlisten(&server->new_toplevel);
+    vela_unlisten(&server->set_window_icon);
     vela_unlisten(&server->new_capture_request);
     vela_unlisten(&server->new_decoration);
     vela_activation_finish(server);

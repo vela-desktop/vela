@@ -241,21 +241,44 @@ public:
             }
         }
 
+        QPixmap pixmap = draw(name, extent, key.startsWith(QLatin1String("l/")), true);
+        if (tint.isValid() && !pixmap.isNull()) {
+            QPainter painter(&pixmap);
+            painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            painter.fillRect(pixmap.rect(), tint);
+        }
+        if (size) {
+            *size = pixmap.size();
+        }
+        return pixmap;
+    }
+
+protected:
+    // The shell can try a window's own drawing before the generic icon.
+    QPixmap draw(QString name, int extent, bool light, bool generic) const
+    {
         const QStringList names = name.startsWith(u'/') ? QStringList() : name.split(u'|', Qt::SkipEmptyParts);
         if (!name.startsWith(u'/') && name.contains(u'|')) {
             name = firstThemeIcon(name);
         }
-        QIcon icon = name.startsWith(u'/') ? QIcon(name) : QIcon::fromTheme(name);
+        // A shortened theme name must not hide a window's own pixels.
+        // Keep Qt's normal fallback behavior for the generic provider.
+        QIcon icon;
+        if (name.startsWith(u'/')) {
+            icon = QIcon(name);
+        } else if (generic || QIcon::hasThemeIcon(name)) {
+            icon = QIcon::fromTheme(name);
+        }
         if (icon.isNull() && !names.isEmpty()) {
             // The mode from the address, not from a variable of the GUI's
             // thread. A tinted icon has one color in both variants.
-            const QString breeze = vela::icons::breezeIcon(
-                names, std::max(extent, m_designSize), key.startsWith(QLatin1String("l/")), m_designSize > 0);
+            const QString breeze =
+                vela::icons::breezeIcon(names, std::max(extent, m_designSize), light, m_designSize > 0);
             if (!breeze.isEmpty()) {
                 icon = QIcon(breeze);
             }
         }
-        if (icon.isNull()) {
+        if (generic && icon.isNull()) {
             icon = QIcon::fromTheme(QStringLiteral("application-x-executable"));
         }
         // Exactly at the requested pixels: Qt has already multiplied the
@@ -267,14 +290,6 @@ public:
         QPixmap pixmap = icon.pixmap(QSize(drawn, drawn), 1.0);
         if (pixmap.width() > extent || pixmap.height() > extent) {
             pixmap = pixmap.scaled(extent, extent, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        }
-        if (tint.isValid() && !pixmap.isNull()) {
-            QPainter painter(&pixmap);
-            painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-            painter.fillRect(pixmap.rect(), tint);
-        }
-        if (size) {
-            *size = pixmap.size();
         }
         return pixmap;
     }

@@ -3,6 +3,7 @@
 
 #include "renderingpolicy.h"
 #include "processenvironment.h"
+#include "waylandpresence.h"
 
 #include <QCoreApplication>
 #include <QGuiApplication>
@@ -11,8 +12,10 @@
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 #include <QSurfaceFormat>
+#include <QtGui/qguiapplication_platform.h>
 
 #include <mutex>
+#include <wayland-util.h>
 
 namespace {
 
@@ -49,6 +52,14 @@ public:
     }
 };
 #endif
+
+// Qt already has the registry. Match only the name without binding an
+// object, starting a second connection or making a display round trip.
+bool advertised(const char* name)
+{
+    const wl_interface global { name, 1, 0, nullptr, 0, nullptr };
+    return WaylandPresence(&global, nullptr).isActive();
+}
 
 } // namespace
 
@@ -88,6 +99,13 @@ void configureApplication()
 
 void selectVulkan()
 {
+    // Qt can select an enumerated GPU that cannot present to a SHM-only
+    // Wayland display. Prefer the CPU Vulkan device only on such a Vela
+    // display. Keep the preference private to this process.
+    if (qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>() && advertised("vela_surface_discovery_v1")
+        && !advertised("zwp_linux_dmabuf_v1")) {
+        process::setPrivateEnvironmentDefault("QSG_RHI_PREFER_SOFTWARE_RENDERER", "1");
+    }
     QQuickWindow::setSceneGraphBackend(QStringLiteral("rhi"));
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Vulkan);
     // A surface that is covered, or on a dark output, gets no Wayland frame

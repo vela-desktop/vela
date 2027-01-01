@@ -26,10 +26,6 @@ public:
     explicit Core(QObject* parent = nullptr);
     ~Core() override;
 
-    // False when Qt doesn't run on GLib's main loop (QT_NO_GLIB): then
-    // nothing is ever dispatched, and audio stays unavailable.
-    static bool eventLoopSupported();
-
     bool connected() const { return m_snapshot.connected; }
     const Snapshot& snapshot() const { return m_snapshot; }
     // The connection Vela's own streams use (level meters, test sound,

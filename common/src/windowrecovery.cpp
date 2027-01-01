@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "backgroundeffects.h"
 #include "controls.h"
 #include "waylandpresence.h"
 
@@ -57,8 +58,8 @@ void Application::checkDisplay()
     // change, retaining the engines, QML items and application models.
     m_reconnecting = true;
     emit displayLost();
-    if (EffectsForeign::instance) {
-        EffectsForeign::instance->shutdown();
+    if (auto* background = effects()) {
+        background->shutdown();
     }
     auto windows = m_windows;
     // Qt Quick Dialogs can have a Vulkan window of their own. Retire
@@ -115,8 +116,8 @@ void Application::restoreWindows()
     }
     const auto restore = std::exchange(m_restore, {});
     m_reconnecting = false;
-    if (EffectsForeign::instance) {
-        EffectsForeign::instance->bindDisplay();
+    if (auto* background = effects()) {
+        background->bindDisplay();
     }
     emit displayRestored();
     for (const auto& [window, visibility] : restore) {

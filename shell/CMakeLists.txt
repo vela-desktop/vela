@@ -17,7 +17,7 @@ target_link_libraries(vela-notification-parse PUBLIC Qt6::Core Qt6::Gui)
 # Compile the models and their Qt meta-objects once for the applications and tests.
 add_library(vela-apps STATIC
     src/appmodel.cpp src/appmodel.h
-    src/appsearch.cpp src/appsearch.h
+    src/appsearch.cpp src/appsearch.h src/appsearchfields.h
     src/appusage.cpp src/appusage.h
     src/knownapps.cpp src/knownapps.h)
 target_compile_options(vela-apps PRIVATE -Wall -Wextra)
@@ -56,6 +56,9 @@ vela_add_model(vela-tray tray Qt6::DBus Qt6::Quick)
 vela_add_model(vela-media-keys mediakeys Qt6::DBus)
 vela_add_model(vela-sleep-guard sleepguard Qt6::DBus vela-compositor-connection)
 vela_add_model(vela-power-policy powerpolicy Qt6::Core)
+vela_add_model(vela-power-controller powercontroller vela-power-policy vela-sleep-guard
+    vela-battery vela-sandbox vela-portal-probe)
+vela_add_model(vela-file-properties fileproperties vela-removal vela-dates Qt6::Gui)
 vela_add_model(vela-battery-notices batterynotices vela-notifications vela-battery)
 vela_add_model(vela-search-results searchresults vela-apps vela-calculator vela-settings-catalog)
 vela_add_model(vela-desktop-model desktopmodel vela-apps vela-system-actions vela-removal Qt6::Gui Qt6::Network)
@@ -72,13 +75,12 @@ target_sources(vela-notifications PRIVATE src/notificationstack.cpp src/notifica
 set(vela_shell_models
     vela-shell-controller vela-transfer-monitor vela-launcher-entry vela-taskbar-model
     vela-tray vela-media-keys vela-sleep-guard vela-battery-notices vela-search-results
+    vela-power-controller vela-portal-probe vela-file-properties
     vela-desktop-model vela-crash-notices vela-screen-sharing vela-accessibility
     vela-sound-keys vela-bluetooth-prompts vela-update-notices)
 
 qt_add_executable(vela-shell
     src/main.cpp
-    src/powercontroller.cpp src/powercontroller.h
-    portal/portalprobe.cpp portal/portalprobe.h
     src/audioapps.h
     src/batterysettings.h
     src/desktopexec.h
@@ -90,8 +92,6 @@ qt_add_executable(vela-shell
     src/shortcutrunner.h
     src/fileactions.cpp
     src/fileactions.h
-    src/fileproperties.cpp
-    src/fileproperties.h
     src/jumplists.cpp
     src/jumplists.h
     src/links.h
@@ -124,6 +124,11 @@ endif()
 qt_generate_wayland_protocol_client_sources(vela-toplevels ${protocol_visibility}
     FILES ${PROJECT_SOURCE_DIR}/protocols/wlr-foreign-toplevel-management-unstable-v1.xml
           ${PROJECT_SOURCE_DIR}/protocols/vela-toplevel-identifier-v1.xml)
+
+vela_add_model(vela-window-icons windowicons Qt6::WaylandClient Qt6::Quick vela-kdeconfig)
+target_include_directories(vela-window-icons PUBLIC ${CMAKE_CURRENT_BINARY_DIR} ${PROJECT_SOURCE_DIR}/common/src)
+qt_generate_wayland_protocol_client_sources(vela-window-icons ${protocol_visibility}
+    FILES ${PROJECT_SOURCE_DIR}/protocols/vela-toplevel-icon-v1.xml)
 
 # The clipboard uses ext-data-control directly on Qt's Wayland connection.
 find_package(PkgConfig REQUIRED)
@@ -159,6 +164,7 @@ endforeach()
 target_include_directories(vela-clipboard PRIVATE ${SHELL_GENERATED_DIR})
 
 set(VELA_QML_FILES
+    qml/WindowIcon.qml
     qml/Taskbar.qml
     qml/TaskbarArea.qml
     qml/TaskbarButton.qml
@@ -198,6 +204,7 @@ set(VELA_QML_FILES
     qml/NotificationCenter.qml
     qml/SmallButton.qml
     qml/NotificationList.qml
+    qml/FullPanel.qml
     qml/TaskView.qml
     qml/DesktopActions.qml
     qml/CapsLockOsd.qml
@@ -233,6 +240,7 @@ qt_add_qml_module(vela-shell
 
 target_compile_options(vela-shell PRIVATE -Wall -Wextra)
 target_link_libraries(vela-shell PRIVATE
+    vela-window-icons
     ${vela_shell_models}
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
@@ -259,6 +267,8 @@ target_link_libraries(vela-shell PRIVATE
     vela-updates-client) # update notifications (common/updates, docs/updates.md)
 
 install(TARGETS vela-shell RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+configure_file(vela-shell.desktop.in vela-shell.desktop @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/vela-shell.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
 # The tests (ctest): the Exec key of .desktop files, default apps, the
 # volume's steps and the animation effects switch Style reads.
@@ -309,19 +319,15 @@ if(VELA_BUILD_TOOLS)
         vela_add_qt_test(NAME shell-sleepguard COMMAND vela-sleepguard-test REQUIRE_PRIVATE_DBUS TIMEOUT 60)
     endif()
 
-    qt_add_executable(vela-power-controller-test tests/powercontroller_test.cpp
-        src/powercontroller.cpp src/powercontroller.h
-        portal/portalprobe.cpp portal/portalprobe.h)
+    qt_add_executable(vela-power-controller-test tests/powercontroller_test.cpp)
     target_include_directories(vela-power-controller-test PRIVATE src)
-    target_link_libraries(vela-power-controller-test PRIVATE vela-power-policy vela-sleep-guard
-        vela-battery vela-sandbox Qt6::Test)
+    target_link_libraries(vela-power-controller-test PRIVATE vela-power-controller Qt6::Test)
     vela_add_qt_test(NAME shell-power-controller COMMAND vela-power-controller-test REQUIRE_PRIVATE_DBUS
         ISOLATE_XDG TIMEOUT 60 ENVIRONMENT "WAYLAND_DISPLAY=wayland-update-test")
 
-    qt_add_executable(vela-power-policy-test tests/powerpolicy_test.cpp
-        ../settings/src/powerpanel.cpp ../settings/src/powerpanel.h)
+    qt_add_executable(vela-power-policy-test tests/powerpolicy_test.cpp)
     target_include_directories(vela-power-policy-test PRIVATE src ../settings/src)
-    target_link_libraries(vela-power-policy-test PRIVATE vela-power-policy vela-compositor-connection Qt6::Test)
+    target_link_libraries(vela-power-policy-test PRIVATE vela-power-panel Qt6::Test)
     vela_add_qt_test(NAME shell-power-policy COMMAND vela-power-policy-test ISOLATE_XDG)
 
     # Battery notifications (docs/battery-notifications.md §9): the policy
@@ -412,10 +418,10 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-servicemenus-test PRIVATE vela-service-menus Qt6::Test)
     vela_add_qt_test(NAME shell-service-menus COMMAND vela-servicemenus-test TIMEOUT 15)
 
-    qt_add_executable(vela-desktop-clipboard-test tests/desktopclipboard.cpp src/fileproperties.cpp src/fileproperties.h)
+    qt_add_executable(vela-desktop-clipboard-test tests/desktopclipboard.cpp)
     target_include_directories(vela-desktop-clipboard-test PRIVATE src)
     target_compile_options(vela-desktop-clipboard-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-desktop-clipboard-test PRIVATE vela-desktop-model vela-dates Qt6::Test)
+    target_link_libraries(vela-desktop-clipboard-test PRIVATE vela-desktop-model vela-file-properties Qt6::Test)
     target_link_options(vela-desktop-clipboard-test PRIVATE "LINKER:--wrap=statx" "LINKER:--wrap=chmod")
     add_test(NAME shell-desktop-clipboard COMMAND vela-desktop-clipboard-test)
     set_tests_properties(shell-desktop-clipboard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
@@ -432,28 +438,28 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-uninstall-test PRIVATE vela-system-actions Qt6::Test)
     vela_add_qt_test(NAME shell-uninstall COMMAND vela-uninstall-test ISOLATE_XDG)
 
-    qt_add_executable(vela-themefile-test tests/themefile.cpp ${PROJECT_SOURCE_DIR}/common/src/themefile.h)
+    qt_add_executable(vela-themefile-test tests/themefile.cpp)
     target_include_directories(vela-themefile-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/src)
     target_compile_definitions(vela-themefile-test PRIVATE
         THEMES_DIR="${PROJECT_SOURCE_DIR}/themes"
         THEME_QML="${PROJECT_SOURCE_DIR}/common/controls/Theme.qml"
         STYLES_QML="${PROJECT_SOURCE_DIR}/shell/qml/Styles.qml"
         WINDOW_MATERIAL_H="${PROJECT_SOURCE_DIR}/common/src/windowmaterial.h"
-        THEMEFILE_H="${PROJECT_SOURCE_DIR}/common/src/themefile.h")
+        THEMEFILE_CPP="${PROJECT_SOURCE_DIR}/common/src/themefile.cpp")
     target_compile_options(vela-themefile-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-themefile-test PRIVATE vela-theme-tokens Qt6::Core Qt6::Gui Qt6::Test)
+    target_link_libraries(vela-themefile-test PRIVATE vela-themefile vela-theme-tokens Qt6::Core Qt6::Gui Qt6::Test)
     vela_add_qt_test(NAME shell-themefile COMMAND vela-themefile-test)
 
     # The shell's own pieces (tests/tst_*.qml) under Qt Quick Test, with fakes
     # of what its windows find in their context (Vela.Bluetooth, Shell,
     # BluetoothPrompts), with animation effects on and off.
     find_package(Qt6 6.5 REQUIRED COMPONENTS QuickTest)
-    qt_add_executable(vela-shell-test tests/shell_test.cpp ${PROJECT_SOURCE_DIR}/common/tests/accessibleprobe.h)
+    qt_add_executable(vela-shell-test tests/shell_test.cpp)
     target_compile_definitions(vela-shell-test PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests"
         FAKE_BLUETOOTH="${PROJECT_SOURCE_DIR}/common/bluetooth/tests/FakeBluetooth.qml")
     target_compile_options(vela-shell-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-shell-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)
-    target_link_libraries(vela-shell-test PRIVATE vela-controls vela-controlsplugin vela-bluetooth-uiplugin Qt6::QuickTest)
+    target_link_libraries(vela-shell-test PRIVATE vela-accessible-probe vela-controls vela-controlsplugin vela-bluetooth-uiplugin Qt6::QuickTest)
     # This suite waits for real animations and press-and-hold gestures.
     # It already took 58 s under ASan before the extra dialog cases.
     vela_add_qt_test(NAME shell-controls COMMAND vela-shell-test TIMEOUT 90)
@@ -477,13 +483,13 @@ if(VELA_BUILD_TOOLS)
     endforeach()
 
     # Exercise the real taskbar layout and pointer targets with private services.
-    qt_add_executable(vela-taskbar-test tests/taskbar_test.cpp
-        ${PROJECT_SOURCE_DIR}/common/tests/accessibleprobe.h)
+    qt_add_executable(vela-taskbar-test tests/taskbar_test.cpp)
     target_compile_definitions(vela-taskbar-test PRIVATE QUICK_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}/tests/taskbar"
         SHELL_STYLE_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/qml/Styles.qml")
     target_compile_options(vela-taskbar-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-taskbar-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
-    target_link_libraries(vela-taskbar-test PRIVATE vela-shell-config vela-controls vela-controlsplugin Qt6::QuickTest)
+    target_link_libraries(vela-taskbar-test PRIVATE vela-accessible-probe vela-shell-config vela-controls vela-controlsplugin
+        vela-window-icons Qt6::QuickTest)
     # Compile the production pieces unchanged, with private Styles and Menus
     # singletons in their module (directory imports cannot resolve singletons).
     set(taskbar_fakes ${PROJECT_SOURCE_DIR}/tests/taskbar/Styles.qml ${PROJECT_SOURCE_DIR}/tests/taskbar/Menus.qml)
@@ -496,7 +502,7 @@ if(VELA_BUILD_TOOLS)
         QML_FILES qml/Taskbar.qml qml/TaskbarArea.qml qml/TaskbarApps.qml qml/TaskbarButton.qml
         qml/TrayIcon.qml qml/TrayOverflow.qml
         qml/TaskbarTooltip.qml qml/NotificationCenter.qml qml/NotificationList.qml qml/SmallButton.qml qml/ShadowRoom.qml
-        qml/SnapAssist.qml ${taskbar_fakes})
+        qml/FullPanel.qml qml/SnapAssist.qml qml/WindowIcon.qml ${taskbar_fakes})
     vela_add_qt_test(NAME shell-taskbar COMMAND vela-taskbar-test TIMEOUT 60)
     vela_add_qt_test(NAME shell-taskbar-no-effects COMMAND vela-taskbar-test TIMEOUT 60
         ENVIRONMENT "VELA_TEST_ANIMATION_EFFECTS=no")
@@ -547,7 +553,7 @@ if(VELA_BUILD_TOOLS)
         ${PROJECT_SOURCE_DIR}/common/src/breezeicons.h ${PROJECT_SOURCE_DIR}/common/src/iconprovider.h)
     target_include_directories(vela-icon-provider-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/src)
     target_compile_options(vela-icon-provider-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-icon-provider-test PRIVATE vela-kdeconfig Qt6::Quick Qt6::DBus Qt6::Test)
+    target_link_libraries(vela-icon-provider-test PRIVATE vela-window-icons vela-kdeconfig Qt6::Quick Qt6::DBus Qt6::Test)
     vela_add_qt_test(NAME shell-icon-provider COMMAND vela-icon-provider-test)
 
     qt_add_executable(vela-tool-path-test tests/velatool.cpp src/velatool.h)
@@ -701,4 +707,4 @@ vela_add_translations(vela-shell i18n
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
     vela-battery vela-shell-config vela-calculator vela-toplevels vela-clipboard
-    vela-notification-activation ${vela_shell_models})
+    vela-notification-activation vela-window-icons ${vela_shell_models})

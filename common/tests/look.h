@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "controls.h"
+#include "controlsregistration.h"
 
 #include <QDir>
 #include <QFile>

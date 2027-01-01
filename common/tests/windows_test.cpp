@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "backgroundeffects.h"
 #include "controls.h"
 #include "language.h"
 #include "renderingpolicy.h"
@@ -126,7 +127,7 @@ private slots:
                 QCOMPARE(win->title(), QStringLiteral("Title"));
                 QCOMPARE(win->color().alpha(), 255);
                 QVERIFY(win->property("wantsBlur").toBool());
-                QVERIFY(!EffectsForeign::instance->forWindow(win)->ready());
+                QVERIFY(!vela::controls::effects()->forWindow(win)->ready());
             }
             probe.calls = 0;
             changes.clear();
@@ -176,7 +177,7 @@ private slots:
         QQmlApplicationEngine engine;
         auto* window = createWindow(engine);
         QVERIFY(window);
-        auto* effects = EffectsForeign::instance;
+        auto* effects = vela::controls::effects();
         auto* entry = effects->forWindow(window);
         auto* watch = SurfaceWatch::get(window);
         QSignalSpy lost(watch, &SurfaceWatch::lost);
@@ -278,7 +279,7 @@ private slots:
         auto* a = createWindow(engine);
         auto* b = createWindow(engine);
         QVERIFY(a && b);
-        auto* effects = EffectsForeign::instance;
+        auto* effects = vela::controls::effects();
         auto* first = effects->forWindow(a);
         auto* second = effects->forWindow(b);
         QVERIFY(first != second);
@@ -297,9 +298,17 @@ private slots:
         QVERIFY(!wa->surface() && !wb->surface());
         QCOMPARE(a->color().alpha(), 255);
         a->resize(413, 267);
+        // Ambiguity suspends discovery, but B must still release its
+        // original role on hide. Only the hidden window can switch roles.
+        effects->registerWindow(b, QStringLiteral("test-panel"));
         QCoreApplication::sendEvent(b, &end);
         QTRY_VERIFY(first->ready());
         QVERIFY(!second->ready());
+        effects->registerWindow(b, QStringLiteral("test-panel"));
+        QCoreApplication::sendEvent(b, &start);
+        QVERIFY(first->ready() && !second->ready());
+        QCoreApplication::sendEvent(b, &end);
+        effects->registerWindow(b);
         b->show();
         QTRY_VERIFY(b->isExposed());
         QVERIFY(!first->ready() && !second->ready());

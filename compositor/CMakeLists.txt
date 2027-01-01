@@ -18,11 +18,10 @@ pkg_check_modules(GBM REQUIRED IMPORTED_TARGET gbm)
 pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
 # The compositor's text (window titles): KDE's fonts through fontconfig.
 pkg_check_modules(FONTS REQUIRED IMPORTED_TARGET freetype2 harfbuzz fontconfig)
-# App icons in the title bar (SVG): optional, without it no icons.
+# Optional for theme artwork. Client-supplied pixels work without it.
 pkg_check_modules(RSVG IMPORTED_TARGET librsvg-2.0 cairo)
 # The X11 window manager connection (xwayland.c), when wlroots has Xwayland.
 pkg_check_modules(XCB IMPORTED_TARGET xcb)
-find_program(GLSLC NAMES glslc REQUIRED)
 pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols>=1.32)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
@@ -70,6 +69,7 @@ vela_own_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/ext-background-effect/ext-bac
 vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-surface-discovery-v1.xml vela-surface-discovery-v1)
 vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-output-preview-v1.xml vela-output-preview-v1)
 vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-toplevel-identifier-v1.xml vela-toplevel-identifier-v1)
+vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-toplevel-icon-v1.xml vela-toplevel-icon-v1)
 vela_own_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/ext-image-capture-source/ext-image-capture-source-v1.xml
     ext-image-capture-source-v1)
 vela_own_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml
@@ -106,22 +106,7 @@ vela_client_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/fractional-scale/fractiona
 vela_client_protocol(${WAYLAND_PROTOCOLS_DIR}/unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml
     keyboard-shortcuts-inhibit-unstable-v1)
 
-# Shaders: GLSL -> SPIR-V during the build, included in the executable as a
-# list of numbers ("name.spv.inc", to put inside a uint32_t array).
-set(VELA_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
-file(MAKE_DIRECTORY ${VELA_SHADER_DIR})
-set(VELA_SHADERS)
-foreach(shader quad.vert texture.frag rect.frag shadow.frag blur_down.frag blur_up.frag blur_mix.frag)
-    set(source ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/${shader})
-    set(output ${VELA_SHADER_DIR}/${shader}.spv.inc)
-    add_custom_command(
-        OUTPUT ${output}
-        COMMAND ${GLSLC} --target-env=vulkan1.4 -O -mfmt=num -o ${output} ${source}
-        DEPENDS ${source} ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/push.glsl
-            ${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/shape.glsl
-        COMMENT "Compiling shader ${shader}")
-    list(APPEND VELA_SHADERS ${output})
-endforeach()
+include("${PROJECT_SOURCE_DIR}/cmake/VelaShaders.cmake")
 
 # The modules without wlroots or a GPU (pure logic, covered by the tests):
 # shared by the compositor and the tests.
@@ -135,7 +120,6 @@ add_library(vela-pure STATIC
     src/cursor_config.c
     src/desktop_conf.c
     src/diagnostics.c
-    src/frame_clock.c
     src/kde_config.c
     src/geometry.c
     src/icon_cache.c
@@ -160,6 +144,7 @@ add_library(vela-pure STATIC
     src/touch_policy.c
     src/touch_sequence.c
     src/util.c
+    src/x11_icon.c
     src/x11_space.c)
 target_include_directories(vela-pure PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(vela-pure PUBLIC _GNU_SOURCE)
@@ -170,6 +155,13 @@ find_library(MATH_LIBRARY m)
 if(MATH_LIBRARY)
     target_link_libraries(vela-pure PUBLIC ${MATH_LIBRARY})
 endif()
+
+# Timing changes affect the compositor and its tests, not the daemons,
+# fuzz replays or small fixtures which also consume vela-pure.
+add_library(vela-frame-clock STATIC src/frame_clock.c)
+target_compile_options(vela-frame-clock PRIVATE -Wall -Wextra -Wno-unused-parameter)
+set_target_properties(vela-frame-clock PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_link_libraries(vela-frame-clock PUBLIC vela-pure)
 
 # Only the adapter exchanges region storage with wlroots.
 add_library(vela-wlr-region STATIC src/region_wlr.c)
@@ -210,6 +202,7 @@ add_library(vela-compositor-objects OBJECT
     src/popup.c
     src/polkit.c
     src/process.c
+    src/recovery_panel.c
     src/server.c
     src/session.c
     src/shell.c
@@ -224,11 +217,13 @@ add_library(vela-compositor-objects OBJECT
     src/touch_feedback.c
     src/updates.c
     src/view.c
+    src/window_icon.c
     src/workspace.c
     src/x11_root.c
     src/xwayland.c
     src/render/allocator.c
     src/render/formats.c
+    src/render/linear.c
     src/render/pass.c
     src/render/pixel_buffer.c
     src/render/renderer.c
@@ -251,7 +246,15 @@ target_include_directories(vela-compositor-objects PRIVATE
     ${VELA_GENERATED_DIR} ${VELA_SHADER_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(vela-compositor-objects PRIVATE WLR_USE_UNSTABLE
     VELA_LIBEXECDIR="${CMAKE_INSTALL_FULL_LIBEXECDIR}"
-    VELA_HAVE_UPDATER=$<BOOL:${VELA_BUILD_UPDATER}>
+    VELA_HAVE_UPDATER=$<BOOL:${VELA_BUILD_UPDATER}>)
+if(VELA_BUILD_SHELL)
+    target_link_libraries(vela-compositor-objects PRIVATE vela-languages)
+else()
+    # Without Qt catalogs the recovery panel still has its built-in labels.
+    set_property(SOURCE src/recovery_panel.c APPEND PROPERTY COMPILE_DEFINITIONS VELA_LANGUAGE_CODES="en,it")
+endif()
+# Only Vulkan and the fixture that includes its implementation read the version.
+set_property(SOURCE src/render/vulkan.c tests/vulkan_device_init_test.c APPEND PROPERTY COMPILE_DEFINITIONS
     VELA_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
     VELA_VERSION_MINOR=${PROJECT_VERSION_MINOR}
     VELA_VERSION_PATCH=${PROJECT_VERSION_PATCH})
@@ -278,7 +281,7 @@ endif()
 
 target_link_libraries(vela-compositor-objects PUBLIC
     vela-server-protocols
-    vela-pure
+    vela-frame-clock
     PkgConfig::WLROOTS
     PkgConfig::WAYLAND_SERVER
     PkgConfig::WAYLAND_CLIENT
@@ -296,7 +299,7 @@ if(RSVG_FOUND)
     target_link_libraries(vela-compositor-objects PUBLIC PkgConfig::RSVG)
     target_compile_definitions(vela-compositor-objects PRIVATE VELA_HAVE_RSVG=1)
 else()
-    message(STATUS "librsvg not found: the title bar will have no icons")
+    message(STATUS "librsvg not found: title bar icons limited to client-supplied pixels")
 endif()
 
 add_executable(vela-compositor)
@@ -411,6 +414,21 @@ if(VELA_BUILD_TOOLS)
     set_target_properties(vela-icon-cache-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
     add_test(NAME compositor.icon-cache COMMAND vela-icon-cache-test)
 
+    add_executable(vela-x11-icon-test tests/x11_icon_test.c)
+    target_link_libraries(vela-x11-icon-test PRIVATE vela-pure)
+    target_compile_options(vela-x11-icon-test PRIVATE -Wall -Wextra -Werror)
+    set_target_properties(vela-x11-icon-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    add_test(NAME compositor.x11-icon COMMAND vela-x11-icon-test)
+
+    add_executable(vela-window-icon-test tests/window_icon_test.c ${VELA_PROTOCOL_HEADERS})
+    target_include_directories(vela-window-icon-test PRIVATE ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-window-icon-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-window-icon-test PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    target_link_libraries(vela-window-icon-test PRIVATE vela-server-protocols vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM)
+    set_target_properties(vela-window-icon-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    add_test(NAME compositor.window-icon COMMAND vela-window-icon-test)
+
     # The same budget through the icon loader, on an icon theme the test
     # writes: icons.c itself, with librsvg when the compositor has it.
     add_executable(vela-icons-test tests/icons_test.c src/icons.c)
@@ -441,14 +459,25 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-device-loss-policy-test PRIVATE -Wall -Wextra -Werror)
     add_test(NAME compositor.device-loss-policy COMMAND vela-device-loss-policy-test)
 
+    # Inject a synchronous renderer failure while the production compositor
+    # starts its backend. No GPU, socket or session programs are needed.
+    add_executable(vela-startup-failure-test tests/startup_failure_test.c)
+    target_compile_definitions(vela-startup-failure-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-startup-failure-test PRIVATE -Wall -Wextra -Werror)
+    set_target_properties(vela-startup-failure-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    target_link_libraries(vela-startup-failure-test PRIVATE vela-compositor-objects)
+    target_link_options(vela-startup-failure-test PRIVATE -Wl,--wrap=main -Wl,--wrap=vela_server_create
+        -Wl,--wrap=wl_display_add_socket_auto -Wl,--wrap=wlr_backend_start -Wl,--wrap=vela_input_set_cursor_name
+        -Wl,--wrap=vela_commands_listen -Wl,--wrap=vela_polkit_agent_start -Wl,--wrap=vela_bluetooth_start
+        -Wl,--wrap=vela_updates_start -Wl,--wrap=vela_brightness_start -Wl,--wrap=vela_server_destroy)
+    add_test(NAME compositor.startup-failure COMMAND vela-startup-failure-test)
+    set_tests_properties(compositor.startup-failure PROPERTIES TIMEOUT 10)
+
     # Run the production vkCreateDevice/vela_vulkan_create error path against
     # deterministic entry-point stubs, without opening a GPU or Wayland session.
     add_executable(vela-vulkan-device-init-test tests/vulkan_device_init_test.c src/render/formats.c)
     target_include_directories(vela-vulkan-device-init-test PRIVATE src)
-    target_compile_definitions(vela-vulkan-device-init-test PRIVATE WLR_USE_UNSTABLE
-        VELA_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
-        VELA_VERSION_MINOR=${PROJECT_VERSION_MINOR}
-        VELA_VERSION_PATCH=${PROJECT_VERSION_PATCH})
+    target_compile_definitions(vela-vulkan-device-init-test PRIVATE WLR_USE_UNSTABLE)
     target_compile_options(vela-vulkan-device-init-test PRIVATE -ffunction-sections -fdata-sections
         -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_options(vela-vulkan-device-init-test PRIVATE -Wl,--gc-sections)
@@ -625,16 +654,20 @@ if(VELA_BUILD_TOOLS)
     # (docs/memory-allocation-policy.md, "Frame path"). libvulkan is not
     # linked, so an entry point without its stub fails at link time instead
     # of reaching the real loader with fake handles.
-    add_executable(vela-frame-path-test tests/frame_path_test.c tests/alloc_count.c src/render/formats.c
-        src/render/wait_arrays.c ${VELA_SHADERS})
-    target_include_directories(vela-frame-path-test PRIVATE src tests ${VELA_SHADER_DIR} ${VELA_GENERATED_DIR}
+    add_library(vela-render-test-objects OBJECT tests/alloc_count.c src/render/formats.c src/render/linear.c
+        src/render/wait_arrays.c)
+    target_include_directories(vela-render-test-objects PUBLIC src tests ${VELA_SHADER_DIR} ${VELA_GENERATED_DIR}
         ${VULKAN_INCLUDE_DIRS})
-    target_compile_definitions(vela-frame-path-test PRIVATE WLR_USE_UNSTABLE _GNU_SOURCE)
-    target_compile_options(vela-frame-path-test PRIVATE -ffunction-sections -fdata-sections
+    target_compile_definitions(vela-render-test-objects PUBLIC WLR_USE_UNSTABLE _GNU_SOURCE)
+    target_compile_options(vela-render-test-objects PUBLIC -ffunction-sections -fdata-sections
         -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
-    target_link_options(vela-frame-path-test PRIVATE -Wl,--gc-sections ${VELA_ALLOC_COUNT_WRAP})
-    target_link_libraries(vela-frame-path-test PRIVATE vela-wlr-region
+    target_link_options(vela-render-test-objects INTERFACE -Wl,--gc-sections ${VELA_ALLOC_COUNT_WRAP})
+    target_link_libraries(vela-render-test-objects PUBLIC vela-wlr-region
         PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM)
+    set_target_properties(vela-render-test-objects PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
+    add_executable(vela-frame-path-test tests/frame_path_test.c ${VELA_SHADERS})
+    target_link_libraries(vela-frame-path-test PRIVATE vela-render-test-objects)
     set_target_properties(vela-frame-path-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     add_test(NAME compositor.frame-path COMMAND vela-frame-path-test)
 
@@ -642,16 +675,8 @@ if(VELA_BUILD_TOOLS)
     # atomic switch and progress, and the image-extent cap: the production
     # renderer, texture and pass code on a fake device that runs the copies
     # and draws in memory (docs/memory-allocation-policy.md, point 6).
-    add_executable(vela-upload-test tests/upload_test.c tests/alloc_count.c src/render/formats.c
-        src/render/wait_arrays.c ${VELA_SHADERS})
-    target_include_directories(vela-upload-test PRIVATE src tests ${VELA_SHADER_DIR} ${VELA_GENERATED_DIR}
-        ${VULKAN_INCLUDE_DIRS})
-    target_compile_definitions(vela-upload-test PRIVATE WLR_USE_UNSTABLE _GNU_SOURCE)
-    target_compile_options(vela-upload-test PRIVATE -ffunction-sections -fdata-sections
-        -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
-    target_link_options(vela-upload-test PRIVATE -Wl,--gc-sections ${VELA_ALLOC_COUNT_WRAP})
-    target_link_libraries(vela-upload-test PRIVATE vela-wlr-region
-        PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM)
+    add_executable(vela-upload-test tests/upload_test.c ${VELA_SHADERS})
+    target_link_libraries(vela-upload-test PRIVATE vela-render-test-objects)
     set_target_properties(vela-upload-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     add_test(NAME compositor.upload-staging COMMAND vela-upload-test)
 
@@ -823,6 +848,14 @@ if(VELA_BUILD_TOOLS)
         PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
     add_test(NAME compositor.swipe COMMAND vela-swipe-test)
 
+    add_executable(vela-window-capture-test tests/window_capture_test.c)
+    target_include_directories(vela-window-capture-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-window-capture-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-window-capture-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(vela-window-capture-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM PkgConfig::VULKAN)
+    add_test(NAME compositor.window-capture COMMAND vela-window-capture-test)
+
     # The dedicated cursor allocator on the real GPU: Vulkan-drawable cursor
     # buffers on the render node, or the fallback where Vulkan can't draw into
     # ARGB8888 LINEAR. Skipped (77) without a Vulkan 1.4 GPU.
@@ -854,6 +887,16 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME compositor.process COMMAND vela-process-test)
     set_tests_properties(compositor.process PROPERTIES TIMEOUT 30)
 
+    add_executable(vela-shell-recovery-test tests/shell_recovery_test.c)
+    target_include_directories(vela-shell-recovery-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-shell-recovery-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-shell-recovery-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(vela-shell-recovery-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
+    target_link_options(vela-shell-recovery-test PRIVATE -Wl,--wrap=vela_child_start -Wl,--wrap=wl_event_source_timer_update)
+    add_test(NAME compositor.shell-recovery COMMAND vela-shell-recovery-test)
+    set_tests_properties(compositor.shell-recovery PROPERTIES TIMEOUT 10)
+
     add_executable(vela-power-test tests/power_test.c)
     target_include_directories(vela-power-test PRIVATE src ${VELA_GENERATED_DIR})
     target_compile_definitions(vela-power-test PRIVATE WLR_USE_UNSTABLE)
@@ -872,6 +915,17 @@ if(VELA_BUILD_TOOLS)
         -Wl,--wrap=wl_event_source_timer_update)
     add_test(NAME compositor.output-recovery COMMAND vela-output-recovery-test)
 
+    add_executable(vela-output-wake-test tests/output_wake_test.c)
+    target_include_directories(vela-output-wake-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-output-wake-test PRIVATE WLR_USE_UNSTABLE)
+    target_link_libraries(vela-output-wake-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
+    target_link_options(vela-output-wake-test PRIVATE -Wl,--wrap=wlr_output_commit_state
+        -Wl,--wrap=wlr_output_configure_primary_swapchain -Wl,--wrap=wlr_swapchain_acquire
+        -Wl,--wrap=vela_server_animate
+        -Wl,--wrap=wl_event_source_timer_update -Wl,--wrap=vela_now_ns)
+    add_test(NAME compositor.output-wake COMMAND vela-output-wake-test)
+
     if(VELA_COMPOSITOR_SYSTEMD_FOUND)
         add_executable(vela-buswatch-test tests/buswatch_test.c src/buswatch.c)
         target_include_directories(vela-buswatch-test PRIVATE src)
@@ -881,11 +935,16 @@ if(VELA_BUILD_TOOLS)
         add_test(NAME compositor.buswatch COMMAND vela-buswatch-test)
         set_tests_properties(compositor.buswatch PROPERTIES TIMEOUT 30)
 
-        add_executable(vela-sleep-test tests/sleep_test.c src/buswatch.c)
-        target_include_directories(vela-sleep-test PRIVATE src ${VELA_GENERATED_DIR})
-        target_compile_definitions(vela-sleep-test PRIVATE WLR_USE_UNSTABLE VELA_HAVE_LOGIND=1)
-        target_link_libraries(vela-sleep-test PRIVATE vela-pure PkgConfig::WLROOTS
+        # Both fixtures use the same logind definitions. The standalone
+        # buswatch test above has a different warning and dependency set.
+        add_library(vela-logind-test-bus OBJECT src/buswatch.c)
+        target_include_directories(vela-logind-test-bus PUBLIC src ${VELA_GENERATED_DIR})
+        target_compile_definitions(vela-logind-test-bus PUBLIC WLR_USE_UNSTABLE VELA_HAVE_LOGIND=1)
+        target_link_libraries(vela-logind-test-bus PUBLIC vela-pure PkgConfig::WLROOTS
             PkgConfig::WAYLAND_SERVER PkgConfig::VELA_COMPOSITOR_SYSTEMD)
+
+        add_executable(vela-sleep-test tests/sleep_test.c)
+        target_link_libraries(vela-sleep-test PRIVATE vela-logind-test-bus)
         add_test(NAME compositor.sleep COMMAND ${Python3_EXECUTABLE} -c
             "import subprocess, sys
 from harness import PrivateBus, isolate_from_host
@@ -912,11 +971,8 @@ with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True,
             WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/tests/functional)
         set_tests_properties(compositor.screensaver PROPERTIES TIMEOUT 20)
 
-        add_executable(vela-bluetooth-hint-test tests/bluetooth_hint_test.c src/bluetooth.c src/buswatch.c)
-        target_include_directories(vela-bluetooth-hint-test PRIVATE src ${VELA_GENERATED_DIR})
-        target_compile_definitions(vela-bluetooth-hint-test PRIVATE WLR_USE_UNSTABLE VELA_HAVE_LOGIND=1)
-        target_link_libraries(vela-bluetooth-hint-test PRIVATE vela-pure PkgConfig::WLROOTS
-            PkgConfig::WAYLAND_SERVER PkgConfig::VELA_COMPOSITOR_SYSTEMD)
+        add_executable(vela-bluetooth-hint-test tests/bluetooth_hint_test.c src/bluetooth.c)
+        target_link_libraries(vela-bluetooth-hint-test PRIVATE vela-logind-test-bus)
         target_link_options(vela-bluetooth-hint-test PRIVATE -Wl,--wrap=sd_bus_process)
         add_test(NAME compositor.bluetooth-hint
             COMMAND ${Python3_EXECUTABLE} -c
@@ -983,7 +1039,10 @@ with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True,
         target_compile_definitions(vela-compositor-tests PRIVATE
             VELA_TEST_PRIVATE_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-fixtures"
             VELA_DOCS_DIR="${PROJECT_SOURCE_DIR}/docs")
-        target_link_libraries(vela-compositor-tests PRIVATE vela-pure GTest::gtest_main)
+        target_link_libraries(vela-compositor-tests PRIVATE vela-frame-clock GTest::gtest_main)
+        if(VELA_TEST_PCH)
+            target_precompile_headers(vela-compositor-tests PRIVATE <gtest/gtest.h>)
+        endif()
         include(GoogleTest)
         gtest_discover_tests(vela-compositor-tests TEST_PREFIX "compositor.")
     else()

@@ -15,6 +15,7 @@
 // joinable worker thread: a failure makes you wait a few seconds.
 
 #include "alloc/new_handler.h"
+#include "cursor-shape-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
@@ -138,6 +139,8 @@ struct LockSession {
     wl_seat* seat = nullptr;
     wl_keyboard* keyboard = nullptr;
     wl_pointer* pointer = nullptr;
+    wp_cursor_shape_manager_v1* cursorManager = nullptr;
+    wp_cursor_shape_device_v1* cursorDevice = nullptr;
     wl_touch* touch = nullptr;
     Screen* active = nullptr;
     Screen* focused = nullptr;
@@ -220,6 +223,10 @@ struct LockSession {
         releaseKeyboard();
         releasePointer();
         releaseTouch();
+        if (cursorManager) {
+            wp_cursor_shape_manager_v1_destroy(cursorManager);
+            cursorManager = nullptr;
+        }
         if (seat) {
             if (wl_seat_get_version(seat) >= WL_SEAT_RELEASE_SINCE_VERSION) {
                 wl_seat_release(seat);
@@ -332,6 +339,10 @@ struct LockSession {
     void releasePointer()
     {
         hovered = nullptr;
+        if (cursorDevice) {
+            wp_cursor_shape_device_v1_destroy(cursorDevice);
+            cursorDevice = nullptr;
+        }
         if (!pointer) {
             return;
         }
@@ -870,11 +881,19 @@ QPointF position(wl_fixed_t x, wl_fixed_t y)
     return QPointF(wl_fixed_to_double(x), wl_fixed_to_double(y));
 }
 
-void onPointerEnter(void* data, wl_pointer*, uint32_t, wl_surface* surface, wl_fixed_t x, wl_fixed_t y)
+void onPointerEnter(void* data, wl_pointer* pointer, uint32_t serial, wl_surface* surface, wl_fixed_t x, wl_fixed_t y)
 {
     auto* session = static_cast<LockSession*>(data);
     session->hovered = session->find(surface);
     session->cursor = position(x, y);
+    // Wayland leaves the image undefined on every enter, including when
+    // the lock surface maps under a stationary mouse.
+    if (session->cursorManager && !session->cursorDevice) {
+        session->cursorDevice = wp_cursor_shape_manager_v1_get_pointer(session->cursorManager, pointer);
+    }
+    if (session->cursorDevice) {
+        wp_cursor_shape_device_v1_set_shape(session->cursorDevice, serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+    }
 }
 void onPointerLeave(void* data, wl_pointer*, uint32_t, wl_surface*)
 {
@@ -1041,6 +1060,9 @@ void onGlobal(void* data, wl_registry* registry, uint32_t name, const char* inte
         session->seat =
             static_cast<wl_seat*>(wl_registry_bind(registry, name, &wl_seat_interface, std::min(version, 4u)));
         wl_seat_add_listener(session->seat, &seatListener, session);
+    } else if (!strcmp(interface, wp_cursor_shape_manager_v1_interface.name) && !session->cursorManager) {
+        session->cursorManager = static_cast<wp_cursor_shape_manager_v1*>(
+            wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1));
     } else if (!strcmp(interface, ext_session_lock_manager_v1_interface.name)) {
         session->lockManager = static_cast<ext_session_lock_manager_v1*>(
             wl_registry_bind(registry, name, &ext_session_lock_manager_v1_interface, 1));

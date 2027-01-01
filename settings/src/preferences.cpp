@@ -2380,14 +2380,15 @@ bool Preferences::secretBackendChoiceNeeded() const
         && isSecretBackendInstalled(QStringLiteral("gnome"));
 }
 
-bool Preferences::anySecretBackendInstalled() const
+QStringList Preferences::installedSecretBackends() const
 {
-    return isSecretBackendInstalled(QStringLiteral("kwallet")) || isSecretBackendInstalled(QStringLiteral("gnome"));
-}
-
-bool Preferences::secretBackendInstalled() const
-{
-    return isSecretBackendInstalled(m_secretBackend);
+    QStringList installed;
+    for (const auto& backend : { QStringLiteral("kwallet"), QStringLiteral("gnome") }) {
+        if (isSecretBackendInstalled(backend)) {
+            installed.append(backend);
+        }
+    }
+    return installed;
 }
 
 QString Preferences::activeSecretBackend() const
@@ -2410,7 +2411,9 @@ QString Preferences::credentialStatus() const
 
 void Preferences::setSecretBackend(const QString& backend)
 {
-    if (backend != QLatin1String("gnome") && backend != QLatin1String("kwallet")) {
+    // A package can be removed while the menu or login dialog is open.
+    if (!isSecretBackendInstalled(backend)) {
+        emit secretBackendChanged();
         return;
     }
     // An unconfigured first login still needs to persist an explicit KWallet

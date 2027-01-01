@@ -6,6 +6,7 @@
 // on construction and Recycle Bin OriginalLocationRole.
 
 #include "foldermodel.h"
+#include "permanentremoval.h"
 
 #include <QClipboard>
 #include <QDateTime>

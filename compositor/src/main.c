@@ -35,6 +35,7 @@ static void print_usage(const char *program)
            "  VELA_LATCH=0       draw as soon as the vblank arrives, instead of as late\n"
            "                     as possible before the next one (late latching)\n"
            "  VELA_LATCH_MARGIN  set a minimum margin in ms (default adaptive, starts at 1)\n"
+           "  VELA_REQUIRE_GPU=1 refuse software rendering with Mesa Lavapipe\n"
            "  VELA_SCANOUT=0     no direct scanout for full-screen apps\n"
            "  VELA_READY_WAIT=0  apply app commits right away, even if their GPU hasn't\n"
            "                     finished (the frame waits for it: for comparison)\n"
@@ -145,11 +146,14 @@ int main(int argc, char *argv[])
     if (unsupported_gpu) {
         return VELA_EXIT_UNSUPPORTED_GPU;
     }
-    if (server) {
-        server->lock_state = lock_state;
-    }
-    if (!server || !vela_server_start(server, startup)) {
+    if (!server) {
         return 1;
+    }
+    server->lock_state = lock_state;
+    if (!vela_server_start(server, startup)) {
+        // As with a failed create, leave partial startup to process exit.
+        // The session start hook has not run, so don't run its stop hook.
+        return vela_vulkan_device_lost(server->vulkan) ? VELA_EXIT_DEVICE_LOST : 1;
     }
     vela_server_run(server);
     bool device_lost = vela_vulkan_device_lost(server->vulkan);

@@ -7,10 +7,8 @@ import Vela.Controls
 // The right-click menu window (docs/renderer.md §14): it covers the output
 // and is transparent; the menus are a MenuStack inside it. Opened with
 // Menus.open().
-Window {
+FullPanel {
     id: root
-    visible: false
-    color: "transparent"
 
     Connections {
         target: Menus
@@ -35,19 +33,15 @@ Window {
     MenuStack {
         id: stack
         hiddenEntries: Style.hiddenMenuEntries
-        fill: Theme.panel(root, Theme.popup)
+        fill: Theme.panel(root.host, Theme.popup)
         anchors.fill: parent
         onOpening: options => {
             // The requested output, or the main one (the output stays the last
             // one until changed).
             const name = options.screen || Shell.primaryScreen
             const screen = Qt.application.screens.find(s => s.name === name)
-            if (screen && screen !== root.screen) {
-                root.visible = false // on another output: a new surface
-                Shell.placeOnScreen(root, screen.name)
-            }
             Menus.isOpen = true
-            root.visible = true
+            root.showOn(screen)
         }
         onClosed: {
             root.visible = false
@@ -59,12 +53,8 @@ Window {
         // corners inside their box (Shadow.qml), and the compositor blurs
         // wherever the window isn't transparent: a lighter fringe showed past
         // the bottom corners in light mode.
-        onAreasChanged: Effects.setBlur(root, areas, Theme.expressive ? Theme.radiusOverlay : 0)
+        onAreasChanged: if (root.visible) Effects.setBlur(root.host, areas, Theme.expressive ? Theme.radiusOverlay : 0)
     }
 
-    onActiveChanged: {
-        if (!active && visible) {
-            stack.closeAll(true)
-        }
-    }
+    onDismiss: stack.closeAll(true)
 }

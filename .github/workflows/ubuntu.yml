@@ -20,8 +20,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ubuntu-sources:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      heavy: ${{ steps.sources.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+          sparse-checkout: scripts/ci/source-changes.sh
+          sparse-checkout-cone-mode: false
+      - id: sources
+        run: bash scripts/ci/source-changes.sh
+
   ubuntu-build:
     name: Compile and test (Ubuntu 26.10)
+    needs: ubuntu-sources
+    # Pushes, including Beta and rehearsal tags, skip the filter and always build.
+    if: ${{ !cancelled() && (needs.ubuntu-sources.result != 'success' || needs.ubuntu-sources.outputs.heavy != 'false') }}
     permissions:
       contents: read
       id-token: write
@@ -32,8 +50,6 @@ jobs:
       image: ubuntu:26.10
     env:
       VELA_BETA_VERSION: ${{ inputs.beta_version }}
-      CCACHE_DIR: ${{ github.workspace }}/.ccache-ubuntu
-      CCACHE_MAXSIZE: 750M
     defaults:
       run:
         shell: bash
@@ -63,11 +79,11 @@ jobs:
           pkg-config --modversion wlroots-0.20
           pkg-config --modversion vulkan
       - name: Restore Ubuntu compiler cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        uses: ./.github/actions/restore-ccache
         with:
           path: .ccache-ubuntu
-          key: ccache-ubuntu2610-relwithdebinfo-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: ccache-ubuntu2610-relwithdebinfo-ninja-v2-
+          prefix: ccache-ubuntu2610-relwithdebinfo-ninja-v2
       # vela-update builds without the tools and tests (VELA_BUILD_TOOLS=OFF).
       - name: Configure all desktop components
         run: |
@@ -189,7 +205,9 @@ jobs:
       - name: Build the tests
         run: |
           cmake -S . -B build-ubuntu -DVELA_BUILD_TOOLS=ON
-          cmake --build build-ubuntu --parallel "$(nproc)"
+          # Keep RHI and the CPU benchmarks. Pushes still build every GPU helper.
+          cmake --build build-ubuntu --parallel "$(nproc)" \
+            --target ${{ github.event_name == 'pull_request' && 'vela-desktop vela-cpu-tests vela-text-rendering-test' || 'all' }}
       - name: Ubuntu compiler cache statistics
         if: always()
         run: ccache --show-stats || true
@@ -218,9 +236,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Save compiler cache
+        if: steps.cache.outputs.save-key != ''
+        uses: ./.github/actions/save-ccache
+        with:
+          key: ${{ steps.cache.outputs.save-key }}
+
   ubuntu-package-install:
     name: Install DEB (clean Ubuntu 26.10)
     needs: ubuntu-build
+    if: ${{ !cancelled() && needs.ubuntu-build.result == 'success' }}
     runs-on: ubuntu-latest
     container:
       image: ubuntu:26.10

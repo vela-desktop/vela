@@ -135,6 +135,7 @@ struct vela_rect_node {
 // exists. The texture must live as long as the buffer.
 struct vela_buffer_node {
     struct vela_node node;
+    uint64_t serial; // the allocator can reuse both node and texture addresses
     struct wlr_buffer *buffer;
     struct wlr_texture *texture;
     struct wlr_fbox src;
@@ -151,6 +152,7 @@ struct vela_buffer_node {
 // all of them. Only one, the server's.
 struct vela_scene {
     struct vela_tree *root;
+    uint64_t buffer_serial;
     struct wl_list frames; // vela_output_frame.link: the active outputs
     // For per-surface dmabuf feedback (§5.3); may be missing.
     struct wlr_linux_dmabuf_v1 *linux_dmabuf;

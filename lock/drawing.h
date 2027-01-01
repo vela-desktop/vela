@@ -421,6 +421,18 @@ inline void paintField(QPainter& p, const LoginGeometry& g, const Look& look, co
     if (textBox.isEmpty()) {
         return;
     }
+    const double dot = 7;
+    const double gap = 5;
+    const qsizetype count = std::min(scene.passwordChars, qsizetype((textBox.width() + gap) / (dot + gap)));
+    // The selection spans half a gap on each side. Its right edge is the
+    // insertion point, even when only part of a long password fits.
+    const QRectF selection(textBox.left() - gap / 2, textBox.center().y() - 10, count * (dot + gap), 20);
+    if (scene.mode == Mode::Login && !scene.passwordSelected) {
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, false);
+        p.fillRect(QRectF(selection.right() - 1, selection.top(), 2, selection.height()), ink);
+        p.restore();
+    }
     if (scene.mode == Mode::Checking || scene.passwordEmpty) {
         font.setPixelSize(15);
         p.setFont(font);
@@ -431,18 +443,12 @@ inline void paintField(QPainter& p, const LoginGeometry& g, const Look& look, co
             QFontMetricsF(font).elidedText(prompt, Qt::ElideRight, textBox.width()));
         return;
     }
-    const double dot = 7;
-    const double gap = 5;
-    // As many as fit: the selection must not run past the field.
-    const qsizetype count = std::min(scene.passwordChars, qsizetype((textBox.width() + gap) / (dot + gap)));
     QColor dots = ink;
     if (scene.passwordSelected) {
         // The selection's colors in Vela's text fields (TextBox.qml),
         // half a gap around the dots; black dots on an accent too
         // light for white ones.
-        const double width = count * (dot + gap);
-        p.fillRect(QRectF(textBox.left() - gap / 2, textBox.center().y() - 10, width, 20),
-            look.expressive ? look.primary : look.accent);
+        p.fillRect(selection, look.expressive ? look.primary : look.accent);
         dots = look.expressive ? look.onPrimary : readableOn(look.accent);
     }
     p.setPen(dots);

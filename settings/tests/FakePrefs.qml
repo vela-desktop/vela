@@ -12,7 +12,6 @@ QtObject {
     property bool secretBackendChoiceNeeded: false
     property string secretBackend: ""
     readonly property string activeSecretBackend: "gnome"
-    function isSecretBackendInstalled(name) { return name === "kwallet" || name === "gnome" }
     function reload() {}
     property QtObject windowSources: QtObject {
         property string initialPage: "home"

@@ -61,7 +61,10 @@ Item {
             const dialog = findChild(app.contentItem, "credentialSetupDialog")
             verify(dialog && dialog.current)
             compare(Prefs.secretBackend, "")
-            dialog.close("cancel")
+            // A reload can remove the need for a choice while the dialog is open.
+            Prefs.secretBackendChoiceNeeded = false
+            tryVerify(() => !dialog.visible)
+            compare(Prefs.secretBackend, "")
         }
         function test_modal_navigation() {
             const app = open("home", false)

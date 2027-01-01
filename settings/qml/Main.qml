@@ -399,13 +399,15 @@ AppWindow {
         id: setupComponent
         Dialog {
             objectName: "credentialSetupDialog"
+            readonly property bool choiceNeeded: root.preferences.secretBackendChoiceNeeded
+            onChoiceNeededChanged: if (!choiceNeeded) close()
             dialogWidth: 560
             title: qsTr("Choose your password manager")
             text: qsTr("Both KWallet and GNOME's password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.")
                 .arg(root.preferences.activeSecretBackend === "gnome" ? qsTr("GNOME Keyring or oo7") : qsTr("KWallet"))
             buttons: [
-                { text: qsTr("KWallet (KDE)"), value: "kwallet", enabled: root.preferences.isSecretBackendInstalled("kwallet") },
-                { text: qsTr("GNOME (Keyring/oo7)"), value: "gnome", enabled: root.preferences.isSecretBackendInstalled("gnome") },
+                { text: qsTr("KWallet (KDE)"), value: "kwallet" },
+                { text: qsTr("GNOME (Keyring/oo7)"), value: "gnome" },
                 { text: qsTr("Decide later"), value: "cancel" }
             ]
             onChosen: value => {

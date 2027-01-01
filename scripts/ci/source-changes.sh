@@ -14,6 +14,8 @@ if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
         heavy=false
         while IFS= read -r -d '' path; do
             case "$path" in
+                # The compositor tests resolve every documented shortcut.
+                docs/shortcuts.md) heavy=true; break ;;
                 docs/*|*.md) ;;
                 *) heavy=true; break ;;
             esac

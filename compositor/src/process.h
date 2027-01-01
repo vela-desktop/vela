@@ -62,6 +62,8 @@ struct vela_child {
 };
 
 void vela_child_init(struct vela_child *child, const char *name, int death_signal, int final_exit_code);
+// Printable reason for an abnormal wait status (also used in incident records).
+void vela_child_reason(int status, char *reason, size_t size);
 // False when it couldn't be started or watched.
 bool vela_child_start(struct vela_child *child, struct wl_event_loop *loop, const char *command);
 // We are shutting down: the child going away must not be relaunched.

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "wheelscroller.h"
+#include "quickitems.h"
 
 #include <QGuiApplication>
 #include <QLibraryInfo>
@@ -23,6 +24,17 @@ constexpr qreal notch = 120;
 constexpr int shortest = 10;
 // Less than this is no movement.
 constexpr qreal still = 0.5;
+
+// A ListView exposes its axis as an enum. A plain Flickable can have
+// a custom property of the same name.
+std::optional<Qt::Orientation> listOrientation(const QQuickItem* view)
+{
+    const auto axes = vela::quick::propertyEnum(view, "orientation");
+    if (!axes.isValid() || axes.keyToValue("Vertical") < 0 || axes.keyToValue("Horizontal") < 0) {
+        return std::nullopt;
+    }
+    return view->property("orientation").toInt() == axes.keyToValue("Vertical") ? Qt::Vertical : Qt::Horizontal;
+}
 
 struct Bounds {
     qreal first;
@@ -78,16 +90,15 @@ void WheelScroller::setFlickable(QQuickItem* flickable)
         }
     }
     m_flickable = next;
-    if (next && !next->inherits("QQuickFlickable")) {
+    if (next && !vela::quick::isFlickable(next)) {
         qmlWarning(this) << "WheelScroll needs a Flickable";
         m_flickable = nullptr;
     }
     if (m_flickable) {
         m_flickable->installEventFilter(this);
-        // Its QML interface: QQuickFlickable is private C++.
         connect(m_flickable, SIGNAL(movementEnded()), this, SLOT(movementEnded()));
         connect(m_flickable, SIGNAL(draggingChanged()), this, SLOT(release()));
-        if (m_flickable->inherits("QQuickListView")) {
+        if (listOrientation(m_flickable)) {
             connect(m_flickable, SIGNAL(contentXChanged()), this, SLOT(positionChanged()));
             connect(m_flickable, SIGNAL(contentYChanged()), this, SLOT(positionChanged()));
             // A new model or viewport supersedes the pending edge. Changes
@@ -168,7 +179,7 @@ bool WheelScroller::handle(const QWheelEvent& event, bool fromArea)
     const bool interactive = m_flickable->property("interactive").toBool();
     if (!wheel && event.phase() != Qt::NoScrollPhase && interactive && !m_strip && !fromArea) {
         // Restore the view's own flick parameters before handing touchpad
-        // momentum back to QQuickFlickable.
+        // momentum back to the Flickable.
         release();
         return false; // the Flickable follows the fingers, and glides after them
     }
@@ -219,41 +230,25 @@ bool WheelScroller::handle(const QWheelEvent& event, bool fromArea)
 bool WheelScroller::canScroll(Qt::Orientation orientation) const
 {
     const bool vertical = orientation == Qt::Vertical;
-    const QMetaObject* meta = m_flickable->metaObject();
-    const auto enumValue = [meta](const char* enumName, const char* key, int fallback) {
-        const int idx = meta->indexOfEnumerator(enumName);
-        if (idx < 0) {
-            return fallback;
-        }
-        const int value = meta->enumerator(idx).keyToValue(key);
-        return value >= 0 ? value : fallback;
-    };
+    const auto directions = vela::quick::propertyEnum(m_flickable, "flickableDirection");
     const int dir = m_flickable->property("flickableDirection").toInt();
-    const int horizontalFlick = enumValue("FlickableDirection", "HorizontalFlick", 1);
-    const int verticalFlick = enumValue("FlickableDirection", "VerticalFlick", 2);
-    const int bothFlick = enumValue("FlickableDirection", "HorizontalAndVerticalFlick", 3);
-    const int autoFlick = enumValue("FlickableDirection", "AutoFlickDirection", 0);
-    const int autoFlickIfNeeded = enumValue("FlickableDirection", "AutoFlickIfNeeded", 0xc);
-    if (vertical && dir == horizontalFlick) {
+    if (dir == directions.keyToValue(vertical ? "HorizontalFlick" : "VerticalFlick")) {
         return false;
     }
-    if (!vertical && dir == verticalFlick) {
-        return false;
-    }
-    if (dir == bothFlick) {
+    if (dir == directions.keyToValue("HorizontalAndVerticalFlick")) {
         return true;
     }
-    if (m_flickable->inherits("QQuickListView")) {
-        const int listOrientation = m_flickable->property("orientation").toInt();
-        return vertical ? (listOrientation == Qt::Vertical) : (listOrientation == Qt::Horizontal);
+    // A ListView follows its orientation, a GridView scrolls across its flow.
+    // A plain Flickable can have custom properties with either name.
+    if (const auto axis = listOrientation(m_flickable)) {
+        return *axis == orientation;
     }
-    if (m_flickable->inherits("QQuickGridView")) {
-        const int flow = m_flickable->property("flow").toInt();
-        const int leftToRight = enumValue("Flow", "FlowLeftToRight", 0);
-        const int topToBottom = enumValue("Flow", "FlowTopToBottom", 2);
-        return vertical ? (flow == leftToRight) : (flow == topToBottom);
+    const auto flows = vela::quick::propertyEnum(m_flickable, "flow");
+    if (flows.isValid() && flows.keyToValue("FlowLeftToRight") >= 0) {
+        return m_flickable->property("flow").toInt()
+            == flows.keyToValue(vertical ? "FlowLeftToRight" : "FlowTopToBottom");
     }
-    if (dir == autoFlick || dir == autoFlickIfNeeded) {
+    if (dir == directions.keyToValue("AutoFlickDirection") || dir == directions.keyToValue("AutoFlickIfNeeded")) {
         const qreal content = m_flickable->property(vertical ? "contentHeight" : "contentWidth").toReal()
             + m_flickable->property(vertical ? "topMargin" : "leftMargin").toReal()
             + m_flickable->property(vertical ? "bottomMargin" : "rightMargin").toReal();
@@ -328,8 +323,7 @@ WheelScroller::Step WheelScroller::plan(Qt::Orientation orientation, qreal dista
         return { true, 0 };
     }
     goal = to;
-    if (wheel && target != to && m_flickable->inherits("QQuickListView")
-        && m_flickable->property("orientation").toInt() == orientation) {
+    if (wheel && target != to && listOrientation(m_flickable) == orientation) {
         m_edge = ListEdge { orientation, to, target };
     }
     // Flickable rounds its destination to a whole pixel and adjusts its

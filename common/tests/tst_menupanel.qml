@@ -146,7 +146,14 @@ Item {
             const from = scroller.contentY
             for (let i = 0; i < 10; ++i) {
                 mouseWheel(scroller, 40, y, 0, -120)
-                wait(10)
+                // With effects off, 10 ms is the shortest flick itself.
+                // Wait for it to finish before sending the next notch.
+                if (Theme.motion === 0) {
+                    tryCompare(scroller, "moving", false)
+                    compare(scroller.contentY, from + 72 * (i + 1))
+                } else {
+                    wait(10)
+                }
             }
             tryCompare(scroller, "moving", false)
             compare(scroller.contentY, from + 720)

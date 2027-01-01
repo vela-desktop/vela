@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "appsearch.h"
+#include "appsearchfields.h"
 
 #include <QAbstractListModel>
 #include <QFileSystemWatcher>
@@ -204,6 +204,7 @@ private:
     // nearest existing parent until the directory is created.
     using WatchPaths = QHash<QString, QPair<quint64, quint64>>; // path -> device, inode
     void addDirectoryWatch(const QString& path);
+    bool watchedChildChanged(const QSet<QString>& children) const;
     void updateWatchPaths(const QStringList& directories, WatchPaths wanted, const QStringList& iconThemes);
     // Starts the app with the given files (possibly none), as Exec says
     // (desktopexec.h): the program with its arguments, without going through
@@ -228,8 +229,9 @@ private:
     // Retry failed watch registrations at most once per 10 seconds.
     QTimer m_watchRetryTimer;
     QSet<QString> m_failedWatchPaths;
-    // Ancestors watched only for the next component of a missing path.
-    QHash<QString, QStringList> m_missingChildren;
+    // On busy ancestors only these children appearing, disappearing or
+    // changing identity should trigger a catalogue scan.
+    QHash<QString, QSet<QString>> m_watchedChildren;
     QStringList m_applicationIconPaths;
     bool m_iconThemeChanged = false;
     // inotify follows a link to its inode. Reattach after a deployment or

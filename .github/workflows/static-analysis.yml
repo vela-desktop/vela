@@ -25,11 +25,14 @@ jobs:
     name: static-analysis-native (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
+    # A maintainer can pin a qualified public image without an extra resolver job.
+    container: &analysis-image
+      image: ${{ vars.VELA_ANALYSIS_IMAGE_SHA256 && format('ghcr.io/{0}/vela-ci-analysis@sha256:{1}', github.repository_owner, vars.VELA_ANALYSIS_IMAGE_SHA256) || 'archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4' }}
+      # Provision the checkout and install changed packages. Drop privileges
+      # before running CMake, compilers or analysers, with or without a pin.
+      options: --user 0:0
     env:
       LANE: native
-      CCACHE_DIR: ${{ github.workspace }}/.ccache-analysis
-      CCACHE_MAXSIZE: 1G
     outputs:
       heavy: ${{ steps.sources.outputs.heavy }}
     strategy:
@@ -47,6 +50,7 @@ jobs:
     steps:
       - &git
         name: Install Git for checkout and path filtering
+        if: vars.VELA_ANALYSIS_IMAGE_SHA256 == ''
         run: pacman -Syu --noconfirm --needed git
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,34 +64,39 @@ jobs:
       - &dependencies
         name: Dependencies
         if: steps.sources.outputs.heavy == 'true'
-        run: >-
-          pacman -S --noconfirm --needed
-          base-devel git cmake ninja ccache python clang clang-tools-extra clazy cppcheck
-          shaderc vulkan-headers vulkan-icd-loader gtest openssh
-          wayland wayland-protocols wlroots0.20 libxkbcommon pixman libinput libdrm mesa
-          freetype2 harfbuzz fontconfig librsvg cairo zlib pam polkit
-          qt6-base qt6-declarative qt6-svg qt6-wayland qt6-tools qt6-multimedia layer-shell-qt
-          gtk4 libevdev libkscreen hicolor-icon-theme pipewire wireplumber systemd-libs
+        run: |
+          # A new recipe must also work on PRs before its image is promoted.
+          packages=.github/images/analysis/packages
+          if [ ! -f /etc/vela-analysis-packages ]; then
+            xargs pacman -S --noconfirm --needed < "$packages"
+          elif ! cmp -s "$packages" /etc/vela-analysis-packages; then
+            xargs pacman -Syu --noconfirm --needed < "$packages"
+          fi
 
-      # ci-lanes.py lists the tracked sources with git; the checkout belongs
-      # to another user than the container's root.
-      - &trust
-        name: Trust the checkout
-        if: steps.sources.outputs.heavy == 'true'
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-
-      # The full Clang build owns the cache. Header-only shards need no objects.
+      # The full Clang build owns the cache. Native shards only request generated inputs.
       - name: Restore analysis compiler cache
         if: steps.sources.outputs.heavy == 'true' && matrix.part == 'cppcheck'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        uses: ./.github/actions/restore-ccache
         with: &analysis-cache
           path: .ccache-analysis
-          key: ccache-arch-clang-analysis-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: ccache-arch-clang-analysis-ninja-v2-
+          prefix: ccache-arch-clang-analysis-ninja-v2
+
+      - &workspace
+        name: Prepare writable analysis directories
+        if: steps.sources.outputs.heavy == 'true'
+        run: |
+          install -d -o 65532 -g 65532 /tmp/vela-home build-analysis analysis-reports
+          git config --file /tmp/vela-home/.gitconfig --add safe.directory "$GITHUB_WORKSPACE"
+          if [ -n "${CCACHE_DIR:-}" ]; then
+            mkdir -p .ccache-analysis .ccache-pr
+            chown -hR 65532:65532 .ccache-analysis .ccache-pr
+          fi
 
       - &configure
         name: Configure with Clang
         if: steps.sources.outputs.heavy == 'true'
+        shell: &worker setpriv --reuid=65532 --regid=65532 --clear-groups --no-new-privs env HOME=/tmp/vela-home bash -eo pipefail {0}
         run: >-
           cmake -S . -B build-analysis -G Ninja -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
@@ -101,7 +110,7 @@ jobs:
         if: steps.sources.outputs.heavy == 'true'
         env:
           PART: ${{ matrix.part }}
-        shell: bash
+        shell: *worker
         run: |
           ccache --zero-stats
           if [[ $PART == cppcheck ]]; then
@@ -116,7 +125,7 @@ jobs:
         if: steps.sources.outputs.heavy == 'true'
         env:
           PART_ARGS: ${{ matrix.args }}
-        shell: bash
+        shell: *worker
         run: |
           read -ra args <<< "$PART_ARGS"
           bash scripts/static-analysis.sh "$LANE" build-analysis analysis-reports "${args[@]}"
@@ -130,18 +139,23 @@ jobs:
           path: |
             analysis-reports/*.log
             analysis-reports/source.txt
+            analysis-reports/tidy-*.json
           if-no-files-found: error
           retention-days: 14
+
+      - name: Save compiler cache
+        if: steps.cache.outputs.save-key != ''
+        uses: ./.github/actions/save-ccache
+        with:
+          key: ${{ steps.cache.outputs.save-key }}
 
   qt-part:
     name: static-analysis-qt (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
+    container: *analysis-image
     env:
       LANE: qt
-      CCACHE_DIR: ${{ github.workspace }}/.ccache-analysis
-      CCACHE_MAXSIZE: 1G
     outputs:
       heavy: ${{ steps.sources.outputs.heavy }}
     strategy:
@@ -163,19 +177,25 @@ jobs:
       - *checkout
       - *sources
       - *dependencies
-      - *trust
       - name: Reuse the full Clang cache without saving a partial build
-        if: steps.sources.outputs.heavy == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # Only all_qmllint needs compiled modules. The other Qt jobs read
+        # moc output and generated headers without building any objects.
+        if: steps.sources.outputs.heavy == 'true' && matrix.part == 'qmllint'
+        uses: ./.github/actions/restore-ccache
         with: *analysis-cache
+      - *workspace
       - *configure
       - name: Prepare Qt analysis inputs
         if: steps.sources.outputs.heavy == 'true'
+        shell: *worker
         run: |
-          ccache --zero-stats
-          cmake --build build-analysis --target autogen vela-capture vela-lock
-          ccache --show-stats
+          if [ -n "${CCACHE_DIR:-}" ]; then ccache --zero-stats; fi
+          cmake --build build-analysis --target autogen vela-capture-protocols vela-languages vela-theme-tokens
       - *analyse
+      - name: Qt compiler cache statistics
+        if: "!cancelled() && steps.sources.outputs.heavy == 'true' && matrix.part == 'qmllint'"
+        shell: *worker
+        run: ccache --show-stats
       - *upload
 
   static-analysis:
@@ -204,6 +224,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 scripts/ci-tidy.py check logs
           args=()
           tools=(clang-tidy-1 clang-tidy-2 clang-tidy-3 cppcheck)
           if [[ $LANE == qt ]]; then tools+=(clazy qmllint); fi

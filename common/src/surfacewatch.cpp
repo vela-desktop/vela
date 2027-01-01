@@ -31,6 +31,11 @@ SurfaceWatch::~SurfaceWatch()
 
 void SurfaceWatch::setRole(const QString& scope, std::function<QString()> requestedOutput)
 {
+    // A showing owns its role even while another window with the same
+    // role prevents discovery. stop() must remove the original key.
+    if (m_showing) {
+        return;
+    }
     m_scope = scope;
     m_requestedOutput = std::move(requestedOutput);
 }

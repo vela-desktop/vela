@@ -120,10 +120,7 @@ public:
     QVariantMap theme() const { return m_current.theme; }
     QString appliedTheme() const { return m_current.choice[vela::themes::Theme]; }
     QVariantMap appliedStyles() const;
-    Q_INVOKABLE bool styledLayout(bool light) const
-    {
-        return vela::themes::setsTaskbarLayout(m_current.loaded.layers[vela::themes::Taskbar].tokens, light);
-    }
+    Q_INVOKABLE bool styledLayout(bool light) const;
     // The theme with only one surface's style (its blur look, main.cpp).
     QVariantMap themeFor(vela::themes::Layer layer) const { return m_current.loaded.withStyle(layer); }
     // Whether a surface has a look of its own (themefile.h's Loaded::styled()).

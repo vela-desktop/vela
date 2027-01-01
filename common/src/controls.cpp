@@ -3,8 +3,10 @@
 
 #include "controls.h"
 
+#include "controlsregistration.h"
 #include "iconprovider.h"
 #include "language.h"
+#include "quickitems.h"
 #include "renderingpolicy.h"
 
 #include <QCoreApplication>
@@ -111,7 +113,7 @@ void roundedItems(QQuickItem* item, double opacity, QRectF shown, QJsonArray& ou
     }
     QVariant radius = item->property("radius");
     // A picture is a shape with square corners: what it shows, in its box.
-    const bool picture = item->inherits("QQuickImage") && item->property("status").toInt() == 1;
+    const bool picture = vela::quick::isReadyImage(item);
     QRectF local(0, 0, item->width(), item->height());
     if (picture) {
         radius = 0.0;
@@ -288,6 +290,11 @@ QQuickWindow* Application::loadWindow(QQmlApplicationEngine& engine, const QStri
     m_windows.append(window);
     new WindowSize(window, this);
     return window;
+}
+
+BackgroundEffects* effects()
+{
+    return EffectsForeign::instance;
 }
 
 } // namespace vela::controls

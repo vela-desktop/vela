@@ -1,6 +1,8 @@
 # Shell graphics memory
 
-> **Status:** Accepted. **Checked:** 24 November 2026, `66bdff57` and this change.
+> **Status:** Accepted. **Checked:** 1 January 2027 for 0.3. See §7 for
+> the current shell defaults. Sections 1–6 record the November 2026 work
+> on panel lifetime and the separate Qt experiments.
 >
 > **Remaining:** four changes in Qt (§6): a command buffer leak on every destroyed swapchain, VMA's block size, which would take the shell from 212.6 to about 102 MiB of VRAM at idle, remembering a per-font check that slows a panel's first frame, and curve-renderer Shapes left empty on a new scene graph, which the shell works around.
 
@@ -180,6 +182,82 @@ Each of six changes makes these tests fail: destroying the surface on hide,
 not destroying it at the release, not releasing, not restoring the flags,
 not stopping the timer, and not rebuilding the curve-renderer Shapes.
 
+### Sharing a hidden window between panels
+
+On `main` for 0.3, the 10-second timer belongs to the window. Two panels
+can take turns using its graphics if they already need the same size, layer,
+exclusive zone and keyboard policy. This keeps small panels small and
+preserves the threaded render loop. The full-layer window in §4 would have
+enlarged their redraw area.
+
+- Task View and Snap Assist cover the usable output above the taskbar.
+  Both request exclusive keyboard focus on the top layer.
+- Context menus and Snap Layouts cover the entire output on the overlay
+  layer. Both request focus on demand.
+
+`FullPanelWindows` keeps each QML page alive and lends it a hidden window.
+It prefers a kept surface on the requested display. Each show gets a fresh
+layer role. A scope change updates surface discovery and clears the previous
+blur region. Only the visible page can set blur or dismiss its window.
+A panel still open or animating out keeps its window. The other page can
+then use a second window with its own timer, as when a window menu opens
+over Snap Layouts. Neither window needs a swapchain until shown.
+
+On a one-way move, the host keeps its device and replaces its surface.
+If the other panel returns to the previous display while that device is
+still kept, the pair uses both windows, one per display. This stops each
+round trip from leaving more command buffers in the same device (§6).
+The 10 seconds start when each window hides. Time spent with a panel open
+does not expire its display history. Moving just one panel between displays
+still uses a single device. The pair is capped at two windows on any number
+of displays, so a third display can still require a new surface.
+
+Measured against `8cc2110f` with identical RelWithDebInfo builds on a
+Ryzen 9 9950X, Radeon RX 9070 XT, RADV Mesa 26.3.3, Qt 6.12.1, one
+headless 1920×1080 display at 100 Hz and four client windows. Two paired
+runs in opposite build order gave the same resident shell VRAM to 0.1 MiB.
+Press Escape after each shortcut and restore the snapped window with
+Super+Right after dismissing Snap Assist. Read the counters in §1 after
+each close, keeping the sequence within 10 seconds.
+
+| Last panel closed | Separate windows (MiB) | Shared windows (MiB) |
+| --- | ---: | ---: |
+| Idle | 202.5 | 202.5 |
+| Task View (Super+Tab) | 323.2 | 323.2 |
+| Snap Assist (Super+Left) | 443.5 | 323.2 |
+| Context menu (Alt+Space) | 563.8 | 443.5 |
+| Snap Layouts (Super+Z) | 684.1 | 443.5 |
+| 11 seconds later | 202.6 | 202.5 |
+
+Using both pairs saved 240.6 MiB of VRAM and 64.0 MiB of GTT. There is
+no saving for Task View alone or for the five distinct panels in §1.
+Across three warm repetitions per session, median key-to-map time went
+from 3.21 to 3.01 ms and p95 from 4.79 to 4.91 ms (24 openings per
+build). The first Task View map varied from 14.55 to 15.37 ms across
+build medians. These small samples include input delivery and polling.
+Physical presentation and VRR still need hardware verification.
+
+With the shortcuts in reverse order, four panels retained about 930 MiB
+versus 631 MiB at both 125% (60 Hz) and 150% (360 Hz). At 125%, 40 warm
+maps per build gave medians of 3.19 and 3.31 ms and p95 of 4.98 and
+5.70 ms. At 150%, 12 warm maps per build gave medians of 3.77 and 3.63 ms.
+On a reused surface Snap Assist already knows the fractional scale. Its
+border matched a second opening of the separate window at both scales.
+
+On two 1080p displays at 100 Hz, alternate the window menu on the first
+display and Snap Layouts on the second, dismissing each with Escape.
+Over 60 openings, always moving one device grew from 524.2 MiB after
+the second close to 535.1 MiB after the last. Keeping a surface on each
+display from the first return costs one extra swapchain and device.
+VRAM held at 644.5–644.6 MiB from opening 10 to 60, close to the
+644.4 MiB on `8cc2110f`. After 11 seconds it returned to 403.8 MiB
+(403.7 MiB idle). This trades the single-window saving on alternating
+displays for stable memory and reuse of both swapchains.
+
+Run `VELA_BUILD=build python3 tests/functional/run.py test_shell_look.SharedPanelWindows`
+to check actual Wayland surface lifetimes, configure order, blur, focus,
+mixed-scale displays, overlap and release.
+
 ## 6. Changes in Qt
 
 The first three were measured with Qt 6.12.0's QtGui rebuilt with the change,
@@ -237,3 +315,65 @@ loaded by the shell through `LD_LIBRARY_PATH`.
   renderer and back. The setter marks every path `DirtyAll`; the renderer is
   chosen only in `updatePolish()`, so it stays the same and the first frame
   computes the paths once, as on the panel's first opening.
+
+## 7. Depth and stencil in the 2D shell
+
+On the 0.3 branch, `vela-shell` supplies `QSG_NO_DEPTH_BUFFER=1` once,
+before Qt Quick reads its defaults. This covers the taskbar, wallpaper,
+panels and snipping overlays on every output. The shell honors an inherited
+value, including an empty one, and removes its own default when launching
+applications. On Qt 6.12.1, an **empty** value restores depth. Even `0`
+is nonempty.
+
+The [threaded render loop](https://codebrowser.dev/qt6/qtdeclarative/src/quick/scenegraph/qsgthreadedrenderloop.cpp.html#949)
+can omit the whole depth/stencil attachment. Calling
+[`setDepthBufferFor2D(false)`](https://doc.qt.io/qt-6/qquickgraphicsconfiguration.html#setDepthBufferFor2D)
+alone controls depth writes without guaranteeing that saving. The shell
+uses axis-aligned rectangular clips and explicit masks for rounded content.
+A rotated clip, a custom stencil operation or a 3D scene would require
+revisiting this choice. Keep the default local to the shell.
+
+Qt can batch fewer opaque draws without depth. Check map times, frame
+pacing, scrolled lists, masks and blur when the scene or Qt version changes.
+The threaded loop and the 10-second retention period stay in place.
+Releasing a panel sooner would move its next opening onto the slower
+rebuild path in §3. The allocator blocks in §2 remain per window.
+
+### Measurements against `8cc2110f`
+
+Ryzen 9 9950X, Radeon RX 9070 XT, RADV Mesa 26.3.3, Qt 6.12.1,
+RelWithDebInfo, one headless 1920×1080 output at 100 Hz. Open four
+320×200 test windows, then open and close Start, Notification Center,
+Quick Settings, Clipboard and Task View in that order. The figures are
+resident VRAM for the shell alone, rounded independently.
+
+| State | Base | Shell default |
+| --- | ---: | ---: |
+| Idle with four windows | 202.5 MiB | 188.8 MiB |
+| After the five panels, surfaces kept | 651.5 MiB | 618.1 MiB |
+| Task View alone added to the first four | 120.7 MiB | 109.3 MiB |
+| 11 seconds after closing the panels | 202.6 MiB | 188.9 MiB |
+
+In a separate timing run, three pairs of sessions alternated which build
+ran first. Each session reopened the five panels five times. Across the
+75 reopens per build, command-to-map latency went from 1.26 to 1.29 ms
+at the median and from 4.72 to 4.12 ms at p95. The polling interval
+was 1 ms. The output missed 4 of 3,805 frame deadlines on the base and
+3 of 3,815 with the shell default. These are headless observations on
+one driver. They do not measure physical presentation.
+
+To repeat the memory measurement, run the command below for each binary
+with the same compositor and test tools. `VELA_BUILD` selects those tools
+and the compositor. The shell executable can come from a separate build.
+The script starts a private headless session. In `first_open_mib`, subtract
+the clipboard reading from Task View for its incremental cost. GTT was
+66.0 MiB at idle and 226.1 MiB with all five panels kept on both builds.
+
+```sh
+VELA_BUILD=build python3 docs/benchmarks/shell-graphics-memory.py build/shell/vela-shell --windows 4
+```
+
+The benchmark reads Start's commit times from the Wayland trace. It accepts
+both the millisecond counter in Wayland 1.24 and clock times, including
+counter wrap and midnight. If timing is unavailable, it warns on stderr
+and reports `null` for `start_frames_after` alongside the memory results.

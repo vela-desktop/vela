@@ -98,6 +98,10 @@ File Explorer, Settings and quick settings' pages go back and forward the same w
 
 ## Session and system
 
+While the [shell recovery panel](post-crash-notification.md#shell-recovery)
+is counting down, a tap on <kbd>Super</kbd> retries the shell, even with
+the panel minimized. This follows the preference for Super to open Start.
+
 | Action | Shortcut |
 |---|---|
 | Switch virtual console | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F1</kbd> … <kbd>F12</kbd> |

@@ -160,6 +160,11 @@ QVariantMap Appearance::appliedStyles() const
     return styles;
 }
 
+bool Appearance::styledLayout(bool light) const
+{
+    return vela::themes::setsTaskbarLayout(m_current.loaded.layers[vela::themes::Taskbar].tokens, light);
+}
+
 QStringList Appearance::chosenStyles() const
 {
     QStringList chosen;

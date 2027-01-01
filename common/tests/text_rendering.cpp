@@ -16,6 +16,7 @@
 #include <QFontInfo>
 #include <QGuiApplication>
 #include <QQmlComponent>
+#include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickRenderControl>
 #include <QQuickRenderTarget>

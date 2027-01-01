@@ -60,6 +60,16 @@ static bool snap(struct vela_server *server, xkb_keysym_t direction)
     return true;
 }
 
+void vela_bindings_terminal(void)
+{
+    // vela-terminal looks the terminal up (docs/keyboard.md §11): the
+    // directories it reads stay out of this loop.
+    char command[4200];
+    if (vela_find_program("vela-terminal", "common/terminal", command, sizeof(command))) {
+        vela_spawn(command);
+    }
+}
+
 // A row of the table (common/shortcuts/table.c): true if the key was used.
 static bool run(struct vela_keyboard *keyboard, const struct vela_binding *row, const struct vela_press *press)
 {
@@ -78,16 +88,8 @@ static bool run(struct vela_keyboard *keyboard, const struct vela_binding *row, 
         vela_brightness_press(keyboard, row->action == VELA_ACTION_BRIGHTNESS_UP ? 1 : -1);
         return true;
     case VELA_ACTION_LOCK: vela_lock_screen(server->lock); return true;
-    case VELA_ACTION_QUIT: wl_display_terminate(server->display); return true;
-    case VELA_ACTION_TERMINAL: {
-        // vela-terminal looks the terminal up (docs/keyboard.md §11): the
-        // directories it reads stay out of this loop.
-        char command[4200];
-        if (vela_find_program("vela-terminal", "common/terminal", command, sizeof(command))) {
-            vela_spawn(command);
-        }
-        return true;
-    }
+    case VELA_ACTION_QUIT: vela_server_quit(server); return true;
+    case VELA_ACTION_TERMINAL: vela_bindings_terminal(); return true;
     case VELA_ACTION_CLOSE_WINDOW:
         if (active) {
             vela_view_close(active);

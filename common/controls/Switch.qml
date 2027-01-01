@@ -71,7 +71,7 @@ T.Switch {
                                   : 4 + control.visualPosition * (track.width - width - 8)
             color: control.expressive ? (control.checked ? Theme.primaryText : Theme.outline)
                 : control.checked ? Theme.accentText : Theme.textSecondary
-            // motion: the knob follows a drag; it slides only on its own,
+            // The knob follows a drag; it slides only on its own,
             // expressive on M3's fast spatial curve (Spatial; the default
             // motion is Eased in `fast`, as before).
             Behavior on x { enabled: !control.down && Theme.motion > 0; Spatial { speed: "fast"; rest: Theme.fast } }

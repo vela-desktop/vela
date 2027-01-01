@@ -9,8 +9,8 @@ windows are vela-pattern's; keyboard and mouse are vela-input's virtual
 ones; the state is read with the "state" request on the command socket
 (state_json in command.c).
 
-Python standard library only. Needs a GPU with Vulkan 1.4 (Vela's renderer
-has no software fallback): without one, run.py skips the tests."""
+Python standard library only. The hardware suites require a Vulkan 1.4 GPU.
+The separate Lavapipe test opts into software rendering explicitly."""
 
 import atexit
 import builtins
@@ -412,6 +412,8 @@ class Session:
         env = environment_without_display()
         env.update({
             "VELA_TEST_MARK": "menu",
+            # Never let a software ICD stand in for the GPU in hardware suites.
+            "VELA_REQUIRE_GPU": "1",
             "WLR_BACKENDS": "headless",
             "WLR_LIBINPUT_NO_DEVICES": "1",
             "VELA_DEBUG_INPUT": "1",
@@ -1004,5 +1006,5 @@ class State(dict):
 
 
 def gpu_available():
-    """Vela's renderer wants a real GPU (DRM node and Vulkan 1.4)."""
+    """Hardware suites need a real GPU. This checks only for a render node."""
     return any(name.startswith("renderD") for name in os.listdir("/dev/dri")) if os.path.isdir("/dev/dri") else False

@@ -72,6 +72,43 @@ class InstallDestinations(unittest.TestCase):
                                 ("session/CMakeLists.txt", "xdg/xdg-desktop-portal-wlr")):
             self.assertIn("DESTINATION ${VELA_INSTALL_SYSCONFDIR}/" + directory, read(path), path)
 
+    def test_updater_package_queries_ship_with_both_channels(self):
+        helper = "packaging/vela-update-packages"
+        for recipe in ("packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.beta",
+                       "packaging/fedora/vela.spec", "CMakeLists.txt"):
+            with self.subTest(recipe=recipe):
+                self.assertIn(helper, read(recipe))
+
+    def test_arch_beta_stages_updater_from_selected_release(self):
+        # Manual builds can still fetch 0.2.1. Run the recipe's package()
+        # against both source layouts without a checkout or a CMake build.
+        recipe = ROOT / "packaging/arch/PKGBUILD.beta"
+        cases = (("0.2.1", False), ("0.2.1", True), ("0.3.0", True), ("0.3.0", False))
+        for version, has_helper in cases:
+            with self.subTest(version=version, has_helper=has_helper), tempfile.TemporaryDirectory() as tmp:
+                source = Path(tmp) / "vela/packaging"
+                (source / "arch").mkdir(parents=True)
+                for name in ("vela-update", "vela-update-beta", "vela-update-state", "verify-attestation.py",
+                             "arch/vela-qt-private-rebuild.hook", "arch/vela-qt-rebuild-notice"):
+                    (source / name).touch()
+                if has_helper:
+                    shutil.copyfile(ROOT / "packaging/vela-update-packages", source / "vela-update-packages")
+                pkgdir = Path(tmp) / "pkg"
+                env = {"PATH": os.environ["PATH"], "pkgdir": str(pkgdir), "VELA_RELEASE_VERSION": version}
+                result = subprocess.run(
+                    ["bash", "-ec", 'source "$1"; cmake() { :; }; package', "bash", recipe],
+                    cwd=tmp, env=env, text=True, capture_output=True, timeout=30)
+                if version == "0.3.0" and not has_helper:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("vela-update-packages", result.stderr)
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue((pkgdir / "usr/bin/vela-update").is_file())
+                helper = pkgdir / "usr/lib/vela/vela-update-packages"
+                self.assertEqual(helper.is_file(), has_helper)
+                if has_helper:
+                    self.assertEqual(helper.read_bytes(), (source / helper.name).read_bytes())
+
 
 def parse_versions_conf():
     values = {}

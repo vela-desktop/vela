@@ -482,6 +482,7 @@ class SharpnessEnvironment(unittest.TestCase):
         cpu = sharpness_environment(host, "/usr/bin/python3", "0")
         self.assertEqual(cpu["VELA_SYNC_FILE"], "0")
         self.assertEqual((cpu["VELA_TEST_PYTHON"], cpu["VELA_TEST_MARK"]), ("/usr/bin/python3", "menu"))
+        self.assertEqual(cpu["VELA_REQUIRE_GPU"], "1")
         self.assertNotIn("WAYLAND_DISPLAY", cpu)
         self.assertNotIn("DISPLAY", cpu)
         self.assertNotIn("VELA_SYNC_FILE", sharpness_environment(host, "/usr/bin/python3"))

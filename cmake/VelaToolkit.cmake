@@ -6,6 +6,14 @@ include_guard(DIRECTORY)
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools WaylandClient)
 include("${CMAKE_CURRENT_LIST_DIR}/VelaTranslations.cmake")
 
+# A model and its meta-object have the same dependencies in the app
+# and in its tests. Keep test-only definitions on the executables.
+function(vela_add_model target source)
+    add_library(${target} STATIC src/${source}.cpp src/${source}.h)
+    target_compile_options(${target} PRIVATE -Wall -Wextra)
+    target_link_libraries(${target} PUBLIC ${ARGN})
+endfunction()
+
 function(vela_add_toolkit)
     set(VELA_TOOLKIT_ONLY TRUE)
     add_subdirectory("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../common" "${PROJECT_BINARY_DIR}/common")
@@ -32,7 +40,7 @@ function(vela_group_qml_cache target)
     set(index 0)
     foreach(source IN LISTS sources)
         if(source MATCHES "/qmlcache/.*_(qml|js|mjs)[.]cpp$")
-            math(EXPR group "${index} / 8")
+            math(EXPR group "${index} / 32")
             set_source_files_properties("${source}" TARGET_DIRECTORY ${target}
                 PROPERTIES UNITY_GROUP "qml_cache_${group}")
             math(EXPR index "${index} + 1")

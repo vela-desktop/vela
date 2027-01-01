@@ -16,7 +16,7 @@ import time
 import sys
 import unittest
 
-from harness import Image, TIME_SCALE, tool
+from harness import BUILD, Image, TIME_SCALE, tool
 
 import test_shell
 from test_shell import SHELL
@@ -87,6 +87,117 @@ class TaskbarIconPixels(test_shell.RealShell):
                 if (green - red if light else red - green) < 248:
                     return False
         return True
+
+
+@unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
+class WindowIcon(test_shell.RealShell):
+    """Window icons and their precedence over application icons (#446)."""
+
+    shell_settings = "[taskbar]\npinned=\nalignment=left\n"
+    MAGENTA = (255, 0, 255)
+    CYAN = (0, 255, 255)
+    GREEN = (0, 255, 0)
+
+    def prepare_shell(self):
+        # Only the compositor's SVG loader is optional. Qt still draws the theme.
+        with open(os.path.join(BUILD, "CMakeCache.txt"), errors="replace") as cache:
+            self.has_rsvg = "RSVG_FOUND:INTERNAL=1" in cache.read().splitlines()
+        data = self.vela.env["XDG_DATA_HOME"]
+        applications = os.path.join(data, "applications")
+        os.makedirs(applications)
+        theme = os.path.join(data, "icons", "hicolor")
+        os.makedirs(os.path.join(theme, "scalable", "apps"))
+        with open(os.path.join(theme, "index.theme"), "w") as index:
+            index.write("[Icon Theme]\nName=Hicolor\nDirectories=scalable/apps\n\n"
+                        "[scalable/apps]\nSize=32\nType=Scalable\n")
+        with open(os.path.join(theme, "scalable", "apps", "vela-test-green.svg"), "w") as svg:
+            svg.write('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">'
+                      '<rect width="32" height="32" fill="#0f0"/></svg>')
+        shutil.copyfile(svg.name, os.path.join(theme, "scalable", "apps", "steam_icon_424243.svg"))
+        with open(os.path.join(applications, "vela-game.desktop"), "w") as entry:
+            entry.write("[Desktop Entry]\nType=Application\nName=Game\nExec=true\n"
+                        "Icon=vela-test-green\n")
+
+    def wait_icons(self, window, expected, without_svg=None):
+        title_icon = without_svg if expected == self.GREEN and not self.has_rsvg else expected
+
+        def matches(pixel, color):
+            return pixel not in (self.MAGENTA, self.CYAN) if color is None else pixel == color
+
+        def shown(state):
+            w = state.window(window)
+            bar = self.layer(state, "vela-taskbar")
+            image = self.vela.pixels()
+            # Centers at scale 1. Start, Task View, then the only app.
+            title = image.at(w["x"] + 20, w["y"] + 16)
+            task = image.at(bar["x"] + 130, bar["y"] + 24)
+            return matches(title, title_icon) and matches(task, expected)
+
+        self.vela.wait_for(shown, what=f"title bar icon {title_icon} and taskbar icon {expected}")
+
+    def check_changes(self, window, reset=None):
+        self.wait_icons(window, self.MAGENTA)
+        w = self.vela.state().window(window)
+        with self.input_session() as send:
+            send("move", w["x"] + 100, w["y"] + 100, "click")
+            self.wait_icons(window, self.CYAN)
+            send("click", "right")
+            self.wait_icons(window, reset)
+        self.check_desktop()
+
+    def open_wayland(self, app_id, name=None):
+        if not os.path.exists(tool("protocols/xdg-toplevel-icon-v1-client-protocol.h")):
+            self.skipTest("vela-pattern built without xdg-toplevel-icon-v1")
+        icon = ["--window-icon-name", name] if name else ["--window-icon"]
+        return self.vela.open_focused(command=[tool("vela-pattern"), "--decorated", "--app-id", app_id, *icon])
+
+    def test_xdg_toplevel_icon(self):
+        self.check_changes(self.open_wayland("steam_app_424242"))
+
+    def test_xdg_toplevel_icon_overrides_launcher_until_reset(self):
+        self.check_changes(self.open_wayland("vela-game"), reset=self.GREEN)
+
+    def test_icon_survives_shell_restart(self):
+        window = self.open_wayland("vela-replay")
+        self.wait_icons(window, self.MAGENTA)
+        self.shell.terminate()
+        self.shell.wait(timeout=5 * TIME_SCALE)
+        self.vela.wait_for(lambda s: not self.mapped(s, "vela-taskbar"), what="old shell gone")
+        self.start_shell()
+        self.wait_icons(window, self.MAGENTA)
+        self.check_desktop()
+
+    def test_group_follows_window_with_icon_name_only(self):
+        first = self.open_wayland("vela-group")
+        self.wait_icons(first, self.MAGENTA)
+        second = self.open_wayland("vela-group", "vela-test-green")
+        self.wait_icons(second, self.GREEN)
+        self.vela.close_window(second)
+        self.wait_icons(first, self.MAGENTA)
+
+    def open_x11(self, wm_class, *args):
+        if not os.path.exists(tool("vela-x11")) or "Xwayland not available" in self.vela.log_text():
+            self.skipTest("needs vela-x11 and Xwayland")
+        display = self.vela.wait_for_log("Xwayland on DISPLAY=", lambda line: line.split("DISPLAY=")[1].split()[0])
+        window = self.vela.open_focused(command=[tool("vela-x11"), "--window-icon", "--wm-class", wm_class, *args],
+                                        env=dict(self.vela.client_env, DISPLAY=display), timeout=15)
+        # The launcher may appear before the asynchronous X11 property reply.
+        self.vela.wait_for(lambda _: re.search(r"vela_toplevel_icon_v1[#@]\d+\.image\(", self.vela.log_text()),
+                           read_state=False, what="X11 icon delivered to the shell")
+        return window
+
+    def test_net_wm_icon(self):
+        clicks = os.path.join(self.vela.directory, "icon-clicks")
+        self.check_changes(self.open_x11("vela.x11", "--clicks", clicks))
+        # Changing the icon on press must leave both press/release pairs visible.
+        self.vela.wait_for_client_log(clicks, lambda text: len(text.splitlines()) == 4,
+                                      what="two complete X11 clicks")
+
+    def test_launcher_precedes_net_wm_icon(self):
+        self.wait_icons(self.open_x11("vela-game"), self.GREEN, without_svg=self.MAGENTA)
+
+    def test_steam_theme_icon_precedes_net_wm_icon(self):
+        self.wait_icons(self.open_x11("steam_app_424243"), self.GREEN, without_svg=self.MAGENTA)
 
 
 @unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")

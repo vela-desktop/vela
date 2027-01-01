@@ -67,7 +67,8 @@ public:
     void bindDisplay();
 
     // Register before showing. A layer reads its requested output on each
-    // show. An empty scope selects the app's single xdg_toplevel.
+    // show. Register again between roles to change a hidden layer's scope.
+    // An empty scope selects the app's single xdg_toplevel.
     void registerWindow(QWindow* window, const QString& scope = {}, std::function<QString()> requestedOutput = {});
     Q_INVOKABLE WindowEffect* forWindow(QWindow* window);
     // Called only for a newly loaded shadow with its default material.

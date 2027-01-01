@@ -4,7 +4,7 @@
 // vela-input: simulates mouse and keyboard inside Vela, for automated tests.
 // The compositor must be started with VELA_DEBUG_INPUT=1.
 //
-// Usage: vela-input ACTION [ACTION...]    (run in order)
+// Usage: vela-input [batch] ACTION [ACTION...]    (run in order)
 //
 //   move X Y                 moves the cursor to (X, Y), global coordinates
 //   rel DX DY                moves the mouse by (DX, DY), like a real mouse
@@ -347,7 +347,8 @@ static void pointerSwipe(int steps)
 static void usage(const char* program)
 {
     fprintf(stderr,
-        "Usage: %s ACTION [ACTION...]\n"
+        "Usage: %s [batch] ACTION [ACTION...]\n"
+        "  batch: omit the roundtrip between actions to queue pointer events together\n"
         "  move X Y | down [left|right|middle|back|forward] | up [...] | click [...]\n"
         "  key COMBO (e.g. super+Left) | keydown|keyup KEY | keycode EVDEV_CODE\n"
         "  type TEXT | scroll N | swipe N | sleep MS\n"
@@ -360,7 +361,8 @@ static void usage(const char* program)
 static int runActions(int count, char** words)
 {
     int ok = 1;
-    for (int i = 0; i < count && ok; ++i) {
+    const int batch = count > 1 && !strcmp(words[0], "batch");
+    for (int i = batch ? 1 : 0; i < count && ok; ++i) {
         const char* action = words[i];
         if (!action) {
             return 0;
@@ -431,7 +433,9 @@ static int runActions(int count, char** words)
             usage("vela-input");
             ok = 0;
         }
-        wl_display_roundtrip(display);
+        if (!batch || !ok || i + 1 == count) {
+            wl_display_roundtrip(display);
+        }
     }
     return ok;
 }

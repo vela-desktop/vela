@@ -21,6 +21,15 @@ function(vela_memcheck_targets)
             add_dependencies(vela-cpu-tests ${helper})
         endif()
     endforeach()
+    # The partial Fedora and Ubuntu builds run compositor.lavapipe if
+    # Mesa is installed. CMake cannot see the tools the Python test starts.
+    if(TEST compositor.lavapipe)
+        add_dependencies(vela-cpu-tests vela-compositor vela-screen-dump vela-capture-probe
+            vela-input vela-panel vela-pattern vela-windows vela-share)
+        if(TARGET vela-rendering-probe)
+            add_dependencies(vela-cpu-tests vela-rendering-probe)
+        endif()
+    endif()
     set(programs "")
     set(directories "${PROJECT_SOURCE_DIR}")
     while(directories)
@@ -52,10 +61,12 @@ function(vela_memcheck_targets)
             endif()
             if(target MATCHES "^vela-(cursor-allocator|text-rendering)-test$")
                 continue() # GPU and RHI
-            # Keep the other cores busy during the long notification replay.
-            elseif(target MATCHES "^vela-(fuzz-replay-(notifications|themefile)|(controls|customshortcuts|taskbar)-test)$")
+            # Balance Files' QML suites against Shell, Settings and the long
+            # notification replay. Move entire programs, including their helpers.
+            elseif(dir MATCHES "^(shell|settings)$"
+                    OR target MATCHES "^vela-(fuzz-replay-(notifications|themefile)|controls-test)$")
                 set(lane notifications)
-            elseif(dir MATCHES "^(common|shell|settings|explorer|portals|tests/bluetooth|tests/updates|polkit/prompt|toolkit/example|toolkit/gallery)$"
+            elseif(dir MATCHES "^(common|explorer|portals|tests/bluetooth|tests/updates|polkit/prompt|toolkit/example|toolkit/gallery)$"
                     OR (dir STREQUAL "lock" AND NOT target STREQUAL "vela-lock-security-tests")
                     OR target STREQUAL "vela-fuzz-replay-calculator")
                 set(lane qt)
