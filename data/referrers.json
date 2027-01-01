@@ -1,21 +1,21 @@
 {
-  "collected_at": "2026-12-31T10:52:44+00:00",
+  "collected_at": "2027-01-01T11:01:57+00:00",
   "coverage": "top_10_only",
   "items": [
     {
-      "count": 48,
+      "count": 49,
       "referrer": "velade.org",
-      "uniques": 29
+      "uniques": 30
     },
     {
-      "count": 44,
+      "count": 42,
       "referrer": "Google",
       "uniques": 37
     },
     {
       "count": 26,
       "referrer": "github.com",
-      "uniques": 19
+      "uniques": 20
     },
     {
       "count": 14,
@@ -33,6 +33,11 @@
       "uniques": 6
     },
     {
+      "count": 8,
+      "referrer": "yandex.ru",
+      "uniques": 4
+    },
+    {
       "count": 3,
       "referrer": "search.brave.com",
       "uniques": 3
@@ -40,11 +45,6 @@
     {
       "count": 2,
       "referrer": "Bing",
-      "uniques": 2
-    },
-    {
-      "count": 2,
-      "referrer": "yandex.ru",
       "uniques": 2
     },
     {
