@@ -53,6 +53,13 @@ Item {
 
         function cleanup() { Languages.italian(false) }
 
+        function selectSecond() {
+            // The folder can deliver the two files in separate batches.
+            tryVerify(() => page.model.indexOf(second) >= 0)
+            page.model.select(page.model.indexOf(second))
+            compare(page.model.selectedPaths(), [second])
+        }
+
         function checkCopy(path) {
             tryCompare(asked, "count", 1)
             compare(asked.signalArguments[0][0], "copy")
@@ -85,7 +92,7 @@ Item {
             compare(panel.currentIndex, at)
             compare(panel.visibleEntries[at].text, page.copyAction.text)
             compare(panel.visibleEntries[at].enabled, button.enabled)
-            page.model.select(page.model.indexOf(second))
+            selectSecond()
             keyClick(Qt.Key_Return)
             checkCopy(original)
             page.focusView()
@@ -170,7 +177,7 @@ Item {
             const index = row.findIndex(entry => entry.key === "file.copy")
             verify(index >= 0)
             compare(row[index].text, page.copyAction.text)
-            page.model.select(page.model.indexOf(second))
+            selectSecond()
             panel.activated(0, index)
             checkCopy(original)
             asked.clear()
