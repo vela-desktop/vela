@@ -185,6 +185,8 @@ signals:
     // output and where, in output coordinates.
     void windowMenuRequested(const QString& window, const QString& output, int x, int y, bool maximized,
         bool resizable, bool keyboard);
+    // An entry of a window's menu bar, in the title bar (AppMenus::open).
+    void appMenuRequested(const QByteArray& arguments);
 
 private Q_SLOTS:
 

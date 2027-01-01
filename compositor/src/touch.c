@@ -55,6 +55,7 @@ _Static_assert(VELA_POINTER_OWNER_BUTTONS >= WLR_POINTER_BUTTONS_CAP, "track eve
 struct touch_destination {
     struct wlr_surface *surface;
     enum vela_decoration_part part;
+    int menu_entry; // of the app's menu bar, where part is MENU
     enum vela_recovery_action recovery;
     uint32_t edges;
     bool decoration;
@@ -466,6 +467,7 @@ static struct touch_destination destination_at(
         dest.surface = vela_view_surface(view);
         if (!dest.edges) {
             dest.part = vela_decoration_part_at(view->decoration, lx, ly);
+            dest.menu_entry = vela_decoration_menu_at(view->decoration, lx, ly);
         }
     }
     return dest;
@@ -488,7 +490,7 @@ static bool op_same_target(void *data, const struct vela_touch_sequence *sequenc
     struct vela_hit hit = vela_scene_at(touch->server->scene, lx, ly);
     struct touch_destination here = destination_at(touch->server, &hit, lx, ly);
     return down->surface == here.surface && down->decoration == here.decoration && down->part == here.part
-        && down->edges == here.edges && down->recovery == here.recovery;
+        && down->menu_entry == here.menu_entry && down->edges == here.edges && down->recovery == here.recovery;
 }
 
 static struct vela_touch_pick op_route_at(void *data, struct vela_touch_sequence *sequence, double lx, double ly)

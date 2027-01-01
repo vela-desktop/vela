@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "command.h"
+
+#include "appmenu.h"
 #include "command_parse.h"
 #include "test_input.h"
 
@@ -71,6 +73,7 @@ struct topic {
 };
 
 static const struct topic topics[] = {
+    { "app-menus", vela_app_menus_json }, // docs/renderer.md §9.7
     { "brightness", vela_brightness_json },
     { "capture", vela_capture_json }, // docs/screen-sharing.md §4.1
     { "lock", vela_lock_json }, // docs/start-menu.md §7.1
@@ -254,7 +257,14 @@ static void state_json(struct vela_server *server, struct vela_buffer *json)
         } else {
             vela_buffer_appendf(json, "[%d,%d,%d,%d]", view->snap.x0, view->snap.y0, view->snap.x1, view->snap.y1);
         }
-        vela_buffer_appendf(json, ",\"snapGroup\":%u}", view->snap_group);
+        vela_buffer_appendf(json, ",\"snapGroup\":%u,\"menu\":[", view->snap_group);
+        // The app's menu bar as the title bar shows it, id 0 the "…".
+        struct vela_decoration_menu_entry entry;
+        for (int i = 0; view->decoration && vela_decoration_menu_entry(view->decoration, i, &entry); ++i) {
+            vela_buffer_appendf(
+                json, "%s{\"id\":%d,\"x\":%d,\"w\":%d}", i > 0 ? "," : "", entry.id, entry.x, entry.width);
+        }
+        vela_buffer_append(json, "]}");
         first = false;
     }
     // The layer-shell surfaces, bottom to top, and the one with the keyboard.
@@ -694,6 +704,27 @@ static void run_command(struct vela_server *server, const char *line, const stru
     case VELA_CMD_WINDOW:
         if (valid) {
             window(server, &command->data.window);
+        }
+        break;
+    case VELA_CMD_APP_MENU:
+        if (valid) {
+            vela_app_menu_set(server, &command->data.app_menu);
+        }
+        break;
+    case VELA_CMD_APP_MENU_ACTIVE:
+        if (valid) {
+            vela_app_menu_set_active(server, &command->data.app_menu_active);
+        }
+        break;
+    case VELA_CMD_APP_MENU_REGISTRAR: vela_app_menu_registrar(server); break;
+    case VELA_CMD_APP_MENU_REGISTER:
+        if (valid) {
+            vela_app_menu_register(server, &command->data.app_menu_registration);
+        }
+        break;
+    case VELA_CMD_APP_MENU_UNREGISTER:
+        if (valid) {
+            vela_app_menu_unregister(server, &command->data.app_menu_registration);
         }
         break;
     case VELA_CMD_END_TASK: end_task(server, command->data.text); break;

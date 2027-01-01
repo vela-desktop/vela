@@ -2,7 +2,7 @@
   "qt": {
     "clazy": {
       "detaching-temporary": 141,
-      "non-pod-global-static": 86,
+      "non-pod-global-static": 85,
       "range-loop-detach": 131
     },
     "qmllint": {
@@ -13,7 +13,7 @@
       "import": 14,
       "missing-property": 235,
       "property-override": 1,
-      "unqualified": 1660,
+      "unqualified": 1659,
       "unresolved-type": 1
     }
   }

@@ -510,6 +510,18 @@ Especificações do sistema
         <source>The apps that open web pages, mail, music, photos and other files</source>
         <translation>Os aplicativos que abrem páginas da web, e-mail, músicas, fotos e outros arquivos</translation>
     </message>
+    <message>
+        <source>App menus in the title bar</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File, Edit and the other menus sit beside the window&apos;s title, in apps that allow it. Apps already open need to be reopened.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apps keep their menus in the window from your next sign-in</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>BackgroundPage</name>
@@ -3562,6 +3574,14 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>programs applications</source>
         <translation>programas aplicativos</translation>
+    </message>
+    <message>
+        <source>App menus in the title bar</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>menu bar menubar global menu file edit window titlebar</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>uninstall remove programs</source>

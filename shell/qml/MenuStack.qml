@@ -21,12 +21,19 @@ Item {
     property var options: ({})
     // A submenu to open (or close) when the mouse rests.
     property var pending: null
+    // Where the pointer lay on the menu bar when the keyboard opened the menu:
+    // it counts once it moves.
+    property var barRest: null
     readonly property bool isOpen: visible
     // Each panel's box, with its travel while it slides in: what a host blurs.
     property var areas: []
 
     // There is something to show: the host makes room before the panels.
     signal opening(var options)
+    // Opened from a menu bar (options.bar): the pointer is on another of its
+    // entries, or the arrows leave the menu for the entry beside it.
+    signal barEntryRequested(int id)
+    signal barStepRequested(int direction)
     // The menu is gone, before its onClosed. Not when another replaces it.
     signal closed()
 
@@ -48,11 +55,13 @@ Item {
             return
         }
         options = request
+        barRest = null
         opening(request)
         visible = true
         openLevel(0, entries, {
             anchorX: x, anchorY: y,
             above: !!request.above, centered: !!request.centered, before: !!request.before,
+            flipY: request.flipY !== undefined ? request.flipY : NaN,
             minWidth: request.minWidth || 0,
             keyboardMode: !!request.keyboard
         }, !!request.keyboard)
@@ -60,7 +69,9 @@ Item {
 
     function openLevel(level, entries, properties, selectFirst) {
         closeFrom(level)
-        const panel = panelComponent.createObject(root, Object.assign({ entries: entries, level: level }, properties))
+        const panel = panelComponent.createObject(root,
+            Object.assign({ entries: entries, level: level, inBar: !!options.bar }, properties))
+        panel.barStepRequested.connect(direction => root.barStepRequested(direction))
         panel.activated.connect(entry => {
             root.closeAll(true)
             if (entry.action) {
@@ -191,6 +202,14 @@ Item {
         }
     }
 
+    function barPointed(id, point) {
+        if (options.keyboard && (!barRest || (barRest.x === point.x && barRest.y === point.y))) {
+            barRest = point
+            return
+        }
+        barEntryRequested(id)
+    }
+
     function closeFrom(level) {
         while (panels.length > level) {
             panels.pop().destroy()
@@ -219,5 +238,23 @@ Item {
         acceptedButtons: Qt.AllButtons
         onPressed: root.closeAll(true)
         onWheel: {}
+    }
+
+    // The menu bar's entries, under the menus: like in a window, passing over one
+    // opens its menu and pressing closes it.
+    Repeater {
+        model: root.visible && root.options.bar ? root.options.bar.entries : []
+        MouseArea {
+            required property var modelData
+            objectName: "barEntry" + modelData.id
+            x: modelData.x
+            y: root.options.bar ? root.options.bar.y : 0
+            width: modelData.width
+            height: root.options.bar ? root.options.bar.height : 0
+            hoverEnabled: true
+            onEntered: root.barPointed(modelData.id, mapToItem(root, mouseX, mouseY))
+            onPositionChanged: mouse => root.barPointed(modelData.id, mapToItem(root, mouse.x, mouse.y))
+            onPressed: root.closeAll(true)
+        }
     }
 }

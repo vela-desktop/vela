@@ -63,7 +63,7 @@
       "fuzz/build.sh shellcheck disable=SC2086 be206b8e9ede1fe1",
       "fuzz/build.sh shellcheck disable=SC2086 ddd4b9ddd6e0d944",
       "fuzz/build.sh shellcheck disable=SC2086 7ef48b46c7c45a63",
-      "fuzz/build.sh shellcheck disable=SC2086 1697459a064ff4c4",
+      "fuzz/build.sh shellcheck disable=SC2086 7d4cb34d06a2448c",
       "fuzz/build.sh shellcheck disable=SC2086 3538a4846d8c9d66",
       "fuzz/build.sh shellcheck disable=SC2086 be156ba1ee3c9c21",
       "fuzz/build.sh shellcheck disable=SC2086 c68bced72302a5bb",

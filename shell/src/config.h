@@ -135,6 +135,9 @@ public:
     // set (Vela.Controls) and whenever it changes, a logo may be only there.
     void refreshStartIcon();
 
+    // The apps' menu bars in the title bar (windows/titleBarMenus): AppMenus.
+    bool titleBarMenus() const { return m_titleBarMenus; }
+
 signals:
     void wallpaperChanged();
     void taskbarChanged();
@@ -149,6 +152,7 @@ signals:
     void startChanged();
     void clockChanged();
     void desktopIconsChanged(bool shown);
+    void titleBarMenusChanged(bool on);
 
 private:
     void reload();
@@ -195,6 +199,7 @@ private:
     bool m_batteryNotify = true;
     int m_batteryLowLevel = 20;
     bool m_deviceBatteryNotify = true;
+    bool m_titleBarMenus = true;
     bool m_showDesktopIcons = true;
     QString m_shellTheme = QStringLiteral("dark");
     QString m_appTheme = QStringLiteral("dark");

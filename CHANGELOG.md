@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- The menus of Qt and KDE apps (File, Edit and so on) now sit in the
+  window's title bar instead of in a row of their own. Entries without
+  room go behind "…", and Alt with the underlined letter opens a menu.
+  Settings > Apps turns this off from your next sign-in.
 - The XDG desktop portal now recognizes the shell and User Account Control.
   Opening the dialog or restarting the portal no longer logs a missing
   application ID.

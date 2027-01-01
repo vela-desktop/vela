@@ -49,3 +49,9 @@ test-pen pen tool eraser
 test-pen pen tilt -45 30
 lock
 logout
+app-menu 1a2b 7 1:e:66:File 7:d:0:Save%20As%e2%80%a6
+app-menu-active 1a2b 7 0
+app-menu-active 1a2b 7 none
+app-menu-register 4194311 42 :1.7 /MenuBar/1
+app-menu-unregister 4194311 :1.7
+app-menu-registrar

@@ -80,6 +80,8 @@ class Preferences : public QObject {
     Q_PROPERTY(QString taskbarAlignment READ taskbarAlignment WRITE setTaskbarAlignment NOTIFY taskbarChanged)
     Q_PROPERTY(QString taskbarPosition READ taskbarPosition WRITE setTaskbarPosition NOTIFY taskbarChanged)
     Q_PROPERTY(bool endTask READ endTask WRITE setEndTask NOTIFY taskbarChanged)
+    // The apps' menu bars in Vela's title bar (docs/renderer.md §9.7).
+    Q_PROPERTY(bool titleBarMenus READ titleBarMenus WRITE setTitleBarMenus NOTIFY titleBarMenusChanged)
     Q_PROPERTY(bool taskView READ taskView WRITE setTaskView NOTIFY taskbarChanged)
     Q_PROPERTY(QString taskbarWindowsFrom READ taskbarWindowsFrom WRITE setTaskbarWindowsFrom NOTIFY taskbarChanged)
     Q_PROPERTY(QString taskbarAppsOn READ taskbarAppsOn WRITE setTaskbarAppsOn NOTIFY taskbarChanged)
@@ -318,6 +320,8 @@ public:
     void setTaskbarPosition(const QString& position);
     bool endTask() const { return m_endTask; }
     void setEndTask(bool on);
+    bool titleBarMenus() const { return m_titleBarMenus; }
+    void setTitleBarMenus(bool on);
     bool taskView() const { return m_taskView; }
     void setTaskView(bool on);
     QString taskbarWindowsFrom() const { return m_taskbarWindowsFrom; }
@@ -570,6 +574,7 @@ signals:
     void appThemeChanged();
     void desktopThemesChanged();
     void taskbarChanged();
+    void titleBarMenusChanged();
     void desktopChanged();
     void menusChanged();
     void startChanged();
@@ -679,6 +684,7 @@ private:
     QString m_taskbarAlignment;
     QString m_taskbarPosition = QStringLiteral("bottom");
     bool m_endTask = true;
+    bool m_titleBarMenus = true;
     bool m_taskView = true;
     QString m_taskbarWindowsFrom = QStringLiteral("desktop");
     QString m_taskbarAppsOn = QStringLiteral("all");

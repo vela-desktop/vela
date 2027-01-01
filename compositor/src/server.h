@@ -206,6 +206,7 @@ struct vela_server {
     struct wl_listener new_toplevel;
     struct wl_listener set_window_icon;
     struct wl_list icon_clients; // privileged vela_toplevel_icon_v1 resources
+    struct vela_app_menus *app_menus; // the apps' menu bars (appmenu.h)
     size_t window_icon_bytes; // including pending and cached commits
     struct wl_listener new_capture_request;
     struct wl_listener new_decoration;

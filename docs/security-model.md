@@ -119,6 +119,20 @@ relationship established after the dialog maps changes stacking but
 leaves the dialog where the user placed it. Releasing the handle
 leaves the dialog open. See the [two-client tests](../tests/functional/test_foreign.py).
 
+As of 0.3 every client may bind `org_kde_kwin_appmenu_manager`, which names the
+D-Bus service and object of its own window's menu bar
+([renderer §9.7](renderer.md#97-the-apps-menu-bar)). The compositor only checks that
+they are well-formed and that the service is a connection's unique name, which can't
+pass to another program. The shell reads the menu through `com.canonical.dbusmenu`
+alone, never starts a service for it, and runs an entry only when the user picks it.
+A client can therefore show another app's menu in its own title bar, but not use it.
+Any program on the session bus can register menus too. The compositor matches those
+to a window by X11 window number or by the process the bus reports, and takes entry
+labels as text without control characters. The shell keeps at most 256 registrations,
+64 for each connection to the bus, with paths up to 128 characters. It reads at most
+4096 entries, 16 levels and 512 characters a label from a menu, and has one request
+for the whole menu in flight per window.
+
 A client is sandboxed when it connected through a `wp_security_context_v1`
 socket (Flatpak 1.15 and later create one per app), when its process has
 `/.flatpak-info` in its root, or when it is a strict or devmode Snap. A Snap is

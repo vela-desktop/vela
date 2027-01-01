@@ -603,6 +603,8 @@ void Preferences::loadShell(const QSettings& settings)
     m_taskbarProgress = vela::taskbar::enabled(settings, QStringLiteral("taskbar/progress"));
     m_taskbarNumberHints = vela::taskbar::enabled(settings, QStringLiteral("taskbar/numberHints"));
     emit taskbarChanged();
+    m_titleBarMenus = settings.value(QStringLiteral("windows/titleBarMenus"), true).toBool();
+    emit titleBarMenusChanged();
     m_desktopIcons = settings.value(QStringLiteral("desktop/showIcons"), true).toBool();
     emit desktopChanged();
     QStringList hidden = settings.value(QStringLiteral("menus/hidden")).toStringList();
@@ -1698,6 +1700,16 @@ void Preferences::setEndTask(bool on)
             m_endTask = on;
         }
         emit taskbarChanged();
+    }
+}
+
+void Preferences::setTitleBarMenus(bool on)
+{
+    if (on != m_titleBarMenus) {
+        if (setShell(QStringLiteral("windows/titleBarMenus"), on)) {
+            m_titleBarMenus = on;
+        }
+        emit titleBarMenusChanged();
     }
 }
 

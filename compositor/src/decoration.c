@@ -4,6 +4,7 @@
 #include "decoration.h"
 
 #include "alloc/alloc.h"
+#include "appmenu.h"
 #include "geometry.h"
 #include "icons.h"
 #include "motion.h"
@@ -28,6 +29,16 @@
 #define GLYPH_SIZE 10 // logical, like Windows 11's glyphs
 #define TITLE_MARGIN 12 // without an icon
 #define TITLE_AFTER_ICON (VELA_DECORATION_ICON_X + VELA_DECORATION_ICON_SIZE + 8)
+
+// The app's menu bar (docs/renderer.md §9.7): it starts where the icon stops
+// taking clicks, and always leaves some bar free, to move the window.
+#define MENU_AFTER_ICON (VELA_DECORATION_ICON_X + VELA_DECORATION_ICON_SIZE + 6)
+#define MENU_WITHOUT_ICON (TITLE_MARGIN - MENU_PADDING)
+#define MENU_PADDING 8 // on each side of an entry's label
+#define MENU_FREE 64
+#define MENU_DIVIDER_GAP 8 // on each side of the line before the title
+#define MENU_DIVIDER_HEIGHT 14
+#define MENU_DISABLED_OPACITY 0.4f
 
 // The buttons' hover: WinUI's SubtleFillColorSecondary, Theme.subtleHover in
 // QML (white in dark mode, black in light mode; scripts/check-shared-values.py
@@ -84,6 +95,17 @@ struct fade {
     bool running;
 };
 
+// An entry of the app's menu bar; the last one is the "…".
+struct menu_entry {
+    int id;
+    int x, width;
+    bool visible;
+    bool enabled;
+    struct vela_rect_node *hover;
+    struct fade fade;
+    struct image label;
+};
+
 struct vela_decoration {
     struct vela_server *server;
     struct vela_tree *tree;
@@ -94,12 +116,21 @@ struct vela_decoration {
     struct image close_white; // above Close's glyph, faded with its red
     struct image title;
     struct image icon;
+    struct menu_entry *menu; // NULL without a menu
+    int menu_count;
+    bool menu_more; // the app has entries that aren't here
+    struct vela_rect_node *menu_divider; // between the entries and the title
+    int menu_end;
+    int menu_hover; // an entry's id, or VELA_APP_MENU_NONE
+    int menu_open;
+    uint32_t menu_revision;
 
     // What is drawn now.
     int width;
     float scale;
     char *title_text;
     struct vela_text_layout title_layout; // fit_min..fit_max: the widths it stays the same at
+    int title_left; // where the title starts
     double title_x, title_y; // where the title's image is, in the bar
     char *app_id;
     bool has_icon;
@@ -142,6 +173,7 @@ static const struct segment restore_glyph[] = {
     { 1.0, 0.0, 1.0, 0.8 },
     { 1.0, 0.8, 0.8, 0.8 },
 };
+static const struct segment more_glyph[] = { { 0.0, 0.5, 0.0, 0.5 }, { 0.5, 0.5, 0.5, 0.5 }, { 1.0, 0.5, 1.0, 0.5 } };
 static const struct segment close_glyph[] = { { 0.0, 0.0, 1.0, 1.0 }, { 1.0, 0.0, 0.0, 1.0 } };
 
 static const struct segment *glyph(enum vela_decoration_part part, bool maximized, int *count)
@@ -348,6 +380,34 @@ static struct vela_icons *icon_loader(struct vela_server *server)
     return server->icons;
 }
 
+// One line of text in the bar, its line box starting at `x` (logical),
+// rasterized at the output's physical pixels. `node_x` and `node_y`: where the
+// image is.
+static void draw_text(struct vela_decoration *decoration, struct image *image, const char *string, uint32_t color,
+    float scale, int max_width, int x, struct vela_text_layout *layout, double *node_x, double *node_y)
+{
+    struct vela_text *text = vela_decoration_text(decoration->server);
+    // Ink outside the line box (a "j"'s tail, an italic's slant, marks
+    // stacked above a letter) widens the image to the left and above
+    // by whole logical units, so the line box keeps its pixels
+    // wherever the window is (§3.4). The caller crops the node.
+    int units = vela_whole_pixel_units(scale);
+    int margin = units > 0 ? (int)lround(units * (double)scale) : 1;
+    struct vela_image pixels = { 0 };
+    vela_text_render(text, string, vela_text_pixel_size(text) * scale, color, max_width, margin, &pixels, layout);
+    if (decoration->server->test_title_line_box) {
+        keep_line_box(&pixels, layout);
+    }
+    double left = units > 0 ? layout->line_x / margin * units : layout->line_x / (double)scale;
+    double above = units > 0 ? layout->line_y / margin * units : layout->line_y / (double)scale;
+    double line_y = round((HEIGHT - layout->line_height / (double)scale) / 2.0);
+    double logical_width = pixels.width / (double)scale;
+    double logical_height = pixels.height / (double)scale;
+    *node_x = x - left;
+    *node_y = line_y - above;
+    set_image(decoration, image, &pixels, *node_x, *node_y, logical_width, logical_height);
+}
+
 static void update_icon(struct vela_decoration *decoration, const struct vela_decoration_state *state)
 {
     int pixels = vela_max(1, (int)lround(VELA_DECORATION_ICON_SIZE * state->scale));
@@ -401,6 +461,168 @@ static bool same_text(const char *a, const char *b)
     return a && b && strcmp(a, b) == 0;
 }
 
+// ------------------------------------------------------------ the app's menu --
+
+static void apply_menu_fade(const struct vela_decoration *decoration, const struct menu_entry *entry)
+{
+    const struct wlr_render_color *full = &palette(decoration->server)->hover;
+    const float a = (float)entry->fade.amount;
+    const struct wlr_render_color color = { full->r * a, full->g * a, full->b * a, full->a * a };
+    vela_rect_node_set_color(entry->hover, &color);
+}
+
+static double menu_fade_target(const struct vela_decoration *decoration, const struct menu_entry *entry)
+{
+    return entry->enabled && (entry->id == decoration->menu_hover || entry->id == decoration->menu_open) ? 1.0 : 0.0;
+}
+
+static void clear_menu(struct vela_decoration *decoration)
+{
+    for (int i = 0; i < decoration->menu_count; ++i) {
+        clear_image(&decoration->menu[i].label);
+        vela_node_destroy(&decoration->menu[i].hover->node);
+    }
+    free(decoration->menu);
+    decoration->menu = NULL;
+    decoration->menu_count = 0;
+    decoration->menu_end = 0;
+    if (decoration->menu_divider) {
+        vela_node_destroy(&decoration->menu_divider->node);
+        decoration->menu_divider = NULL;
+    }
+}
+
+static void build_menu(
+    struct vela_decoration *decoration, const struct vela_app_menu *menu, float scale, uint32_t color)
+{
+    const struct wlr_render_color none = { 0 };
+    decoration->menu_count = menu->count + 1;
+    decoration->menu_more = menu->more;
+    decoration->menu = VELA_NEW_N(struct menu_entry, (size_t)decoration->menu_count);
+    for (int i = 0; i < decoration->menu_count; ++i) {
+        struct menu_entry *entry = &decoration->menu[i];
+        const struct vela_app_menu_item *item = i < menu->count ? &menu->items[i] : NULL;
+        entry->id = item ? item->id : VELA_APP_MENU_MORE;
+        entry->enabled = !item || item->enabled;
+        // The hover first: it is below the label.
+        entry->hover = vela_rect_node_create(decoration->tree, 0, HEIGHT, &none);
+        entry->hover->node.hittable = true;
+        if (item) {
+            struct vela_text_layout layout = { 0 };
+            double x = 0.0;
+            double y = 0.0;
+            // Placed at 0: layout_menu() moves it.
+            draw_text(decoration, &entry->label, item->label, color, scale, 0, MENU_PADDING, &layout, &x, &y);
+            entry->width = (int)ceil(layout.line_width / (double)scale) + 2 * MENU_PADDING;
+            if (entry->label.node) {
+                const struct wlr_fbox box = { -x, -y, entry->width, HEIGHT };
+                vela_buffer_node_set_crop(entry->label.node, &box);
+                vela_node_set_opacity(&entry->label.node->node, item->enabled ? 1.0f : MENU_DISABLED_OPACITY);
+            }
+        } else {
+            struct vela_image dots =
+                draw_segments(vela_max(1, (int)lround(GLYPH_SIZE * scale)), 1.8 * scale, color, more_glyph, 3);
+            set_image(
+                decoration, &entry->label, &dots, MENU_PADDING, (HEIGHT - GLYPH_SIZE) / 2.0, GLYPH_SIZE, GLYPH_SIZE);
+            entry->width = GLYPH_SIZE + 2 * MENU_PADDING;
+        }
+        vela_rect_node_set_size(entry->hover, entry->width, HEIGHT);
+        entry->fade.amount = entry->fade.to = menu_fade_target(decoration, entry);
+        apply_menu_fade(decoration, entry);
+    }
+    const float a = 0.25f * (float)((color >> 24) & 0xff) / 255.0f;
+    const struct wlr_render_color line = { a * (float)((color >> 16) & 0xff) / 255.0f,
+        a * (float)((color >> 8) & 0xff) / 255.0f, a * (float)(color & 0xff) / 255.0f, a };
+    decoration->menu_divider = vela_rect_node_create(decoration->tree, 1, MENU_DIVIDER_HEIGHT, &line);
+    decoration->menu_divider->node.hittable = true;
+}
+
+static void place_entry(struct menu_entry *entry, int x, bool visible)
+{
+    if (entry->label.node) {
+        // Its place in the entry stays the one it was drawn for.
+        struct vela_node *node = &entry->label.node->node;
+        vela_node_set_position(node, node->x + (x - entry->x), node->y);
+        vela_node_set_enabled(node, visible);
+    }
+    vela_node_set_position(&entry->hover->node, x, 0);
+    vela_node_set_enabled(&entry->hover->node, visible);
+    entry->x = x;
+    entry->visible = visible;
+}
+
+// The entries that fit, in order, then the "…" if any doesn't: the end of the
+// bar stays free. Entries past VELA_APP_MENU_ITEMS are only in the "…".
+static void layout_menu(struct vela_decoration *decoration)
+{
+    const int limit = decoration->width - 3 * BUTTON_WIDTH - MENU_FREE;
+    const int items = decoration->menu_count - 1;
+    struct menu_entry *more = &decoration->menu[items];
+    const int start = decoration->has_icon ? MENU_AFTER_ICON : MENU_WITHOUT_ICON;
+    int end = start;
+    int fit = 0;
+    int fit_end = start; // of those that leave room for the "…"
+    for (int i = 0; i < items; ++i) {
+        end += decoration->menu[i].width;
+        if (end + more->width <= limit) {
+            fit = i + 1;
+            fit_end = end;
+        }
+    }
+    const bool all = end <= limit && !decoration->menu_more;
+    const bool overflow = !all && fit_end + more->width <= limit;
+    int x = start;
+    for (int i = 0; i < items; ++i) {
+        place_entry(&decoration->menu[i], x, all || (overflow && i < fit));
+        x += decoration->menu[i].width;
+    }
+    place_entry(more, fit_end, overflow);
+    decoration->menu_end = all ? end : overflow ? fit_end + more->width : 0;
+}
+
+static void retarget_fade(struct fade *fade, double to, const char *name)
+{
+    if (to == fade->to && (fade->running || fade->amount == to)) {
+        return;
+    }
+    fade->from = fade->amount;
+    fade->to = to;
+    fade->running = true;
+    vela_tween_start(&fade->tween, name, vela_motion_ms(VELA_MOTION_FAST_MS), &vela_decelerate);
+}
+
+static void retarget_menu(struct vela_decoration *decoration)
+{
+    for (int i = 0; i < decoration->menu_count; ++i) {
+        struct menu_entry *entry = &decoration->menu[i];
+        retarget_fade(&entry->fade, menu_fade_target(decoration, entry), "menu-hover");
+    }
+    vela_server_schedule_frames(decoration->server);
+}
+
+static void update_menu(
+    struct vela_decoration *decoration, const struct vela_decoration_state *state, uint32_t color, bool redraw)
+{
+    const struct vela_app_menu *menu = state->menu;
+    const uint32_t revision = menu ? menu->revision : 0; // 0: no entries
+    const int open = menu ? menu->open : VELA_APP_MENU_NONE;
+    const bool reopened = open != decoration->menu_open;
+    decoration->menu_open = open;
+    if (revision != decoration->menu_revision || (revision && redraw)) {
+        clear_menu(decoration);
+        decoration->menu_revision = 0;
+        if (revision && vela_decoration_text(decoration->server)) {
+            build_menu(decoration, menu, state->scale, color);
+            decoration->menu_revision = revision;
+        }
+    } else if (reopened) {
+        retarget_menu(decoration);
+    }
+    if (decoration->menu_count > 0) {
+        layout_menu(decoration);
+    }
+}
+
 // -------------------------------------------------------------------- bar --
 
 void vela_decoration_update(struct vela_decoration *decoration, const struct vela_decoration_state *state)
@@ -424,7 +646,6 @@ void vela_decoration_update(struct vela_decoration *decoration, const struct vel
     bool remaximized = first || maximized != decoration->maximized;
     bool new_app = !same_text(state->app_id, decoration->app_id);
     bool new_icon = decoration->icon_revision != state->icon_revision;
-    bool had_icon = decoration->has_icon;
     bool new_title = !same_text(state->title, decoration->title_text);
     const struct palette *colors = palette(server);
     uint32_t text_color = active ? colors->active_text : colors->inactive_text;
@@ -447,7 +668,13 @@ void vela_decoration_update(struct vela_decoration *decoration, const struct vel
     if (decoration->icon.node) {
         vela_node_set_opacity(&decoration->icon.node->node, active ? 1.0f : 0.6f);
     }
+    update_menu(decoration, state, text_color, recolored || rescaled || relooked);
     int title_x = decoration->has_icon ? TITLE_AFTER_ICON : TITLE_MARGIN;
+    if (decoration->menu_end > 0) {
+        title_x = decoration->menu_end + 2 * MENU_DIVIDER_GAP + 1;
+    }
+    const bool moved = title_x != decoration->title_left;
+    decoration->title_left = title_x;
 
     // The title, rasterized at the output's physical pixels. A new width
     // alone draws it again only when it would change, cut at another glyph:
@@ -456,34 +683,19 @@ void vela_decoration_update(struct vela_decoration *decoration, const struct vel
     int max_width = (int)((width - title_x - 3 * BUTTON_WIDTH - 8) * scale);
     bool refit =
         resized && !(decoration->title.node && max_width > 0 && vela_text_fits(&decoration->title_layout, max_width));
-    if (text && (recolored || rescaled || refit || new_title || new_app || had_icon != decoration->has_icon)) {
+    if (text && (recolored || rescaled || refit || new_title || new_app || moved)) {
         if (max_width > 0 && state->title[0]) {
-            // Ink outside the line box (a "j"'s tail, an italic's slant, marks
-            // stacked above a letter) widens the image to the left and above
-            // by whole logical units, so the line box keeps its pixels
-            // wherever the window is (§3.4). The node is cropped to the bar
-            // (below).
-            int units = vela_whole_pixel_units(scale);
-            int margin = units > 0 ? (int)lround(units * (double)scale) : 1;
-            struct vela_image image = { 0 };
-            struct vela_text_layout *layout = &decoration->title_layout;
-            vela_text_render(
-                text, state->title, vela_text_pixel_size(text) * scale, text_color, max_width, margin, &image, layout);
-            if (server->test_title_line_box) {
-                keep_line_box(&image, layout);
-            }
-            double left = units > 0 ? layout->line_x / margin * units : layout->line_x / (double)scale;
-            double above = units > 0 ? layout->line_y / margin * units : layout->line_y / (double)scale;
-            double line_y = round((HEIGHT - layout->line_height / (double)scale) / 2.0);
-            double logical_width = image.width / (double)scale;
-            double logical_height = image.height / (double)scale;
-            decoration->title_x = title_x - left;
-            decoration->title_y = line_y - above;
-            set_image(decoration, &decoration->title, &image, decoration->title_x, decoration->title_y, logical_width,
-                logical_height);
+            draw_text(decoration, &decoration->title, state->title, text_color, scale, max_width, title_x,
+                &decoration->title_layout, &decoration->title_x, &decoration->title_y);
         } else {
             clear_image(&decoration->title);
         }
+    }
+    if (decoration->menu_divider) {
+        const bool divided = decoration->menu_end > 0 && decoration->title.node;
+        vela_node_set_enabled(&decoration->menu_divider->node, divided);
+        vela_node_set_position(&decoration->menu_divider->node, decoration->menu_end + MENU_DIVIDER_GAP,
+            (HEIGHT - MENU_DIVIDER_HEIGHT) / 2.0);
     }
     // The title is drawn and takes clicks only within the bar, left of the
     // buttons, exactly to the pixels of their edges wherever the window is
@@ -538,6 +750,8 @@ void vela_decoration_refresh_text(struct vela_decoration *decoration, const stru
 {
     free(decoration->title_text);
     decoration->title_text = NULL;
+    clear_menu(decoration);
+    decoration->menu_revision = 0;
     vela_decoration_update(decoration, state);
 }
 
@@ -557,6 +771,8 @@ struct vela_decoration *vela_decoration_create(struct vela_server *server, struc
     struct vela_decoration *decoration = VELA_NEW(struct vela_decoration);
     decoration->server = server;
     decoration->width = -1;
+    decoration->menu_hover = VELA_APP_MENU_NONE;
+    decoration->menu_open = VELA_APP_MENU_NONE;
     decoration->tree = vela_tree_create(parent);
     decoration->background = vela_rect_node_create(decoration->tree, 0, HEIGHT, &dark_palette.active_background);
     // Above the app's surface, outside its area.
@@ -576,6 +792,7 @@ void vela_decoration_destroy(struct vela_decoration *decoration)
     if (!decoration) {
         return;
     }
+    clear_menu(decoration);
     clear_image(&decoration->icon);
     clear_image(&decoration->title);
     clear_image(&decoration->close_white);
@@ -590,6 +807,18 @@ void vela_decoration_destroy(struct vela_decoration *decoration)
     free(decoration->title_text);
     free(decoration->app_id);
     free(decoration);
+}
+
+// The entry of the app's menu at `x` in the bar, or NULL.
+static const struct menu_entry *menu_entry_at(const struct vela_decoration *decoration, double x)
+{
+    for (int i = 0; i < decoration->menu_count; ++i) {
+        const struct menu_entry *entry = &decoration->menu[i];
+        if (entry->visible && x >= entry->x && x < entry->x + entry->width) {
+            return entry;
+        }
+    }
+    return NULL;
 }
 
 enum vela_decoration_part vela_decoration_part_at(const struct vela_decoration *decoration, double lx, double ly)
@@ -616,7 +845,44 @@ enum vela_decoration_part vela_decoration_part_at(const struct vela_decoration *
         && x < VELA_DECORATION_ICON_X + VELA_DECORATION_ICON_SIZE + 6) {
         return VELA_DECORATION_ICON;
     }
-    return VELA_DECORATION_TITLE;
+    return menu_entry_at(decoration, x) ? VELA_DECORATION_MENU : VELA_DECORATION_TITLE;
+}
+
+bool vela_decoration_menu_entry(
+    const struct vela_decoration *decoration, int index, struct vela_decoration_menu_entry *out)
+{
+    for (int i = 0; i < decoration->menu_count; ++i) {
+        const struct menu_entry *entry = &decoration->menu[i];
+        if (entry->visible && index-- == 0) {
+            *out = (struct vela_decoration_menu_entry) { entry->id, entry->x, entry->width };
+            return true;
+        }
+    }
+    return false;
+}
+
+int vela_decoration_menu_at(const struct vela_decoration *decoration, double lx, double ly)
+{
+    if (vela_decoration_part_at(decoration, lx, ly) != VELA_DECORATION_MENU) {
+        return VELA_APP_MENU_NONE;
+    }
+    double ox = 0.0;
+    double oy = 0.0;
+    vela_node_coords(&decoration->tree->node, &ox, &oy);
+    return menu_entry_at(decoration, lx - ox)->id;
+}
+
+int vela_decoration_menu_end(const struct vela_decoration *decoration)
+{
+    return decoration->menu_end;
+}
+
+void vela_decoration_set_menu_hover(struct vela_decoration *decoration, int id)
+{
+    if (id != decoration->menu_hover) {
+        decoration->menu_hover = id;
+        retarget_menu(decoration);
+    }
 }
 
 struct wlr_box vela_decoration_maximize_box(const struct vela_decoration *decoration)
@@ -630,6 +896,9 @@ struct wlr_box vela_decoration_maximize_box(const struct vela_decoration *decora
 
 void vela_decoration_set_hover(struct vela_decoration *decoration, enum vela_decoration_part part)
 {
+    if (part != VELA_DECORATION_MENU) {
+        vela_decoration_set_menu_hover(decoration, VELA_APP_MENU_NONE);
+    }
     if (part == decoration->hover) {
         return;
     }
@@ -638,39 +907,41 @@ void vela_decoration_set_hover(struct vela_decoration *decoration, enum vela_dec
     // halfway turns back from there), in `fast`, like Vela's other hovers.
     static const char *const names[3] = { "minimize-hover", "maximize-hover", "close-hover" };
     for (int i = 0; i < 3; ++i) {
-        struct fade *fade = &decoration->fades[i];
-        double to = button_parts[i] == part ? 1.0 : 0.0;
-        if (to == fade->to && (fade->running || fade->amount == to)) {
-            continue;
-        }
-        fade->from = fade->amount;
-        fade->to = to;
-        fade->running = true;
-        vela_tween_start(&fade->tween, names[i], vela_motion_ms(VELA_MOTION_FAST_MS), &vela_decelerate);
+        retarget_fade(&decoration->fades[i], button_parts[i] == part ? 1.0 : 0.0, names[i]);
     }
     vela_server_schedule_frames(decoration->server);
+}
+
+// Moves a running fade to `now_ms`; whether it still runs.
+static bool tick_fade(struct fade *fade, double now_ms, double wall_ms)
+{
+    double p = vela_tween_progress(&fade->tween, now_ms);
+    fade->amount = fade->from + (fade->to - fade->from) * p;
+    if (vela_motion_logger) {
+        wlr_log(WLR_INFO, "animation: %s #%u fill %.4f", fade->tween.name, fade->tween.serial, fade->amount);
+    }
+    if (vela_tween_retired(&fade->tween, wall_ms)) {
+        fade->amount = fade->to;
+        fade->running = false;
+    }
+    return fade->running;
 }
 
 bool vela_decoration_tick(struct vela_decoration *decoration, double now_ms, double wall_ms)
 {
     bool running = false;
     for (int i = 0; i < 3; ++i) {
-        struct fade *fade = &decoration->fades[i];
-        if (!fade->running) {
-            continue;
+        if (decoration->fades[i].running) {
+            running = tick_fade(&decoration->fades[i], now_ms, wall_ms) || running;
+            apply_fade(decoration, i);
         }
-        double p = vela_tween_progress(&fade->tween, now_ms);
-        fade->amount = fade->from + (fade->to - fade->from) * p;
-        if (vela_motion_logger) {
-            wlr_log(WLR_INFO, "animation: %s #%u fill %.4f", fade->tween.name, fade->tween.serial, fade->amount);
+    }
+    for (int i = 0; i < decoration->menu_count; ++i) {
+        struct menu_entry *entry = &decoration->menu[i];
+        if (entry->fade.running) {
+            running = tick_fade(&entry->fade, now_ms, wall_ms) || running;
+            apply_menu_fade(decoration, entry);
         }
-        if (vela_tween_retired(&fade->tween, wall_ms)) {
-            fade->amount = fade->to;
-            fade->running = false;
-        } else {
-            running = true;
-        }
-        apply_fade(decoration, i);
     }
     return running;
 }

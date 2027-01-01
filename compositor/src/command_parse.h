@@ -168,6 +168,61 @@ struct vela_window_args {
 
 bool vela_command_parse_window(const char *arguments, struct vela_window_args *out);
 
+// app-menu <window> <serial> [<item>...]: the entries of the app's menu bar, for
+// the window's title bar (docs/renderer.md §9.7); none: nothing to show. The
+// serial is the menu's in the "app-menus" topic: a line about the menu the window
+// had before doesn't count. An item is
+// <id>:<e|d>:<access key>:<label>: its dbusmenu id, enabled or disabled, the
+// code point of its access key in lowercase hexadecimal (0: none), and the
+// label, with spaces, control characters and "%" percent-encoded.
+#define VELA_APP_MENU_ITEMS 32 // with more, the title bar has a "…"
+#define VELA_APP_MENU_LABEL 96 // bytes; a longer label is cut
+
+struct vela_app_menu_item {
+    int id; // > 0
+    bool enabled;
+    uint32_t access_key;
+    char label[VELA_APP_MENU_LABEL + 1]; // valid UTF-8, no control characters
+};
+
+struct vela_app_menu_args {
+    const char *id; // the window, points into the input line
+    size_t id_length;
+    uint32_t serial;
+    const char *items; // points into the input line
+};
+
+bool vela_command_parse_app_menu(const char *arguments, struct vela_app_menu_args *out);
+// The next item of `*items`, which moves past it. false at the end, or if it
+// is malformed.
+bool vela_command_next_app_menu_item(const char **items, struct vela_app_menu_item *out);
+
+// app-menu-active <window> <serial> <id|none>: the entry whose menu is open.
+struct vela_app_menu_active_args {
+    const char *id; // points into the input line
+    size_t id_length;
+    uint32_t serial;
+    int item; // -1: none
+};
+
+bool vela_command_parse_app_menu_active(const char *arguments, struct vela_app_menu_active_args *out);
+
+// app-menu-register <window> <pid> <service> <path> and app-menu-unregister
+// <window> <service>: what an app told com.canonical.AppMenu.Registrar.
+struct vela_app_menu_registration_args {
+    uint32_t window; // an X11 window, or a number Qt makes up on Wayland
+    int pid;
+    char service[256];
+    char path[256];
+};
+
+bool vela_command_parse_app_menu_register(const char *arguments, struct vela_app_menu_registration_args *out);
+bool vela_command_parse_app_menu_unregister(const char *arguments, struct vela_app_menu_registration_args *out);
+
+// A D-Bus bus name and object path, as the specification writes them.
+bool vela_dbus_name_valid(const char *name);
+bool vela_dbus_path_valid(const char *path);
+
 // test-touch and test-pen (docs/touch.md §10): touch and pen devices for the
 // functional tests, refused outside headless test sessions.
 enum vela_test_input_verb {
@@ -262,6 +317,11 @@ enum vela_command_kind {
     VELA_CMD_TEST_INPUT, // test-touch, test-pen: answered
     VELA_CMD_LOCK,
     VELA_CMD_WINDOW,
+    VELA_CMD_APP_MENU,
+    VELA_CMD_APP_MENU_ACTIVE,
+    VELA_CMD_APP_MENU_REGISTRAR,
+    VELA_CMD_APP_MENU_REGISTER,
+    VELA_CMD_APP_MENU_UNREGISTER,
     VELA_CMD_END_TASK,
 };
 
@@ -286,6 +346,9 @@ struct vela_command_parsed {
         struct vela_workspace_args workspace;
         struct vela_brightness_args brightness;
         struct vela_window_args window;
+        struct vela_app_menu_args app_menu;
+        struct vela_app_menu_active_args app_menu_active;
+        struct vela_app_menu_registration_args app_menu_registration;
         struct vela_test_input test_input;
     } data;
 };

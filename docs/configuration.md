@@ -243,7 +243,7 @@ KDE only after the shell configuration is saved. Failures in the shell and
 compositor files are reported independently; a successful write clears the
 error for that file.
 
-The shell's own choices (wallpaper, accent, mode, taskbar, Start, desktop) are in `~/.config/Vela/vela-shell.conf`, a Qt `QSettings` INI file that Settings writes and the shell rereads as soon as it changes. Among them, those of Settings → Personalization, except the time and date formats (Settings → Time & language → Date & time), the notification ones (Settings → System → Notifications) and the battery ones (Settings → System → Power, Settings → Bluetooth & devices):
+The shell's own choices (wallpaper, accent, mode, taskbar, Start, desktop) are in `~/.config/Vela/vela-shell.conf`, a Qt `QSettings` INI file that Settings writes and the shell rereads as soon as it changes. Among them, those of Settings → Personalization, except the time and date formats (Settings → Time & language → Date & time), the notification ones (Settings → System → Notifications) and the battery ones (Settings → System → Power, Settings → Bluetooth & devices) and the app menus (Settings → Apps):
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -272,6 +272,7 @@ The shell's own choices (wallpaper, accent, mode, taskbar, Start, desktop) are i
 | `start/showPinned` | `true` | The apps pinned to Start above all apps; off, Start opens on all apps and keeps the pins (`start/pinned`) |
 | `appearance/accentSource` | `theme` | Where the accent comes from: `theme` (the theme's wish: its `color-source`), `wallpaper` (the wallpaper's color) or `chosen` (`appearance/accent`, the color chosen in Settings > Colors). A theme's own `accent` wins over all three ([Expressive look](#expressive-look)) |
 | `desktop/showIcons` | `true` | The Desktop folder's icons on the main display (Settings → Background, or the desktop's menu) |
+| `windows/titleBarMenus` | `true` | The apps' menu bars in Vela's title bar (Settings → Apps). Apps read it when they start: on, those opened from then on; off, from the next sign-in ([the app's menu bar](renderer.md#97-the-apps-menu-bar)) |
 | `menus/hidden` | empty | The context-menu entries turned off in Settings → Personalization → Context menu, by key (`desktop.view`, `file.copy`, `service/<file>/<action>`...); the shell and Files hide them at once ([context menus](renderer.md#14-context-menus)) |
 
 ## Window activation

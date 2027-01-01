@@ -5,6 +5,7 @@
 
 #include "alloc/alloc.h"
 #include "a11y.h"
+#include "appmenu.h"
 #include "bindings.h"
 #include "decoration.h"
 #include "focus.h"
@@ -362,6 +363,10 @@ void vela_interact_motion(struct vela_server *server, uint32_t time_msec)
     if (decorated) {
         enum vela_decoration_part part = vela_decoration_part_at(decorated->decoration, cursor->x, cursor->y);
         vela_decoration_set_hover(decorated->decoration, part);
+        if (part == VELA_DECORATION_MENU) {
+            vela_decoration_set_menu_hover(
+                decorated->decoration, vela_decoration_menu_at(decorated->decoration, cursor->x, cursor->y));
+        }
         vela_snap_hover_maximize(server, !input->cursor_hidden && part == VELA_DECORATION_MAXIMIZE ? decorated : NULL);
     } else {
         vela_snap_hover_maximize(server, NULL);
@@ -474,6 +479,9 @@ static void decoration_press(struct vela_server *server, struct vela_view *view,
         return;
     case VELA_DECORATION_MINIMIZE:
         vela_view_set_minimized(view, true);
+        return;
+    case VELA_DECORATION_MENU:
+        vela_app_menu_open(view, vela_decoration_menu_at(view->decoration, cursor->x, cursor->y), false);
         return;
     case VELA_DECORATION_ICON: {
         // Like Windows: a click on the icon opens the window menu, a double
@@ -750,7 +758,8 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
     // A long touch also reaches the icon menu and the snap layouts.
     if (view && !hit.surface && view->decoration && event->button == BTN_RIGHT) {
         enum vela_decoration_part part = vela_decoration_part_at(view->decoration, cursor->x, cursor->y);
-        if (part == VELA_DECORATION_TITLE || (interaction->touch && part == VELA_DECORATION_ICON)) {
+        if (part == VELA_DECORATION_TITLE || part == VELA_DECORATION_MENU
+            || (interaction->touch && part == VELA_DECORATION_ICON)) {
             vela_focus_view(server, view);
             vela_window_menu_show(server, view, cursor->x, cursor->y, false);
             return;

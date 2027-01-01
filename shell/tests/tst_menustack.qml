@@ -25,6 +25,9 @@ Item {
     SignalSpy { id: opening; target: stack; signalName: "opening" }
     SignalSpy { id: closed; target: stack; signalName: "closed" }
 
+    SignalSpy { id: pointed; target: stack; signalName: "barEntryRequested" }
+    SignalSpy { id: stepped; target: stack; signalName: "barStepRequested" }
+
     TestCase {
         name: "MenuStack"
         when: windowShown
@@ -40,6 +43,8 @@ Item {
             below.clicks = 0
             opening.clear()
             closed.clear()
+            pointed.clear()
+            stepped.clear()
         }
         function run(name) { ran = ran.concat([name]) }
         function entry(name) { return { text: name, action: () => run(name) } }
@@ -186,6 +191,89 @@ Item {
             stack.panels[1].entries = []
             compare(stack.panels.length, 1)
             verify(stack.isOpen)
+        }
+
+        // A menu bar (docs/renderer.md §9.7) from y 100 to 132, its menu under it.
+        function openBar(entries, options) {
+            stack.open(entries, 100, 132, Object.assign({
+                onClosed: () => ++onClosed, flipY: 100,
+                bar: { id: 1, y: 100, height: 32, entries: [{ id: 1, x: 100, width: 50 }, { id: 2, x: 150, width: 60 }] }
+            }, options || {}))
+        }
+
+        function test_the_pointer_goes_along_the_bar() {
+            openBar([entry("Open")])
+            mouseMove(root, 170, 110)
+            mouseMove(root, 172, 110)
+            verify(pointed.count > 0)
+            compare(pointed.signalArguments[pointed.count - 1][0], 2)
+            verify(stack.isOpen)
+            mouseClick(root, 170, 110)
+            verify(!stack.isOpen)
+            compare(onClosed, 1)
+            compare(below.clicks, 0)
+        }
+
+        function test_a_resting_pointer_is_not_a_choice() {
+            mouseMove(root, 170, 110)
+            openBar([entry("Open")], { keyboard: true })
+            waitForRendering(stack)
+            mouseMove(root, 170, 110)
+            compare(pointed.count, 0)
+            mouseMove(root, 175, 112)
+            mouseMove(root, 176, 112)
+            verify(pointed.count > 0)
+        }
+
+        function test_the_arrows_leave_for_the_next_menu() {
+            openBar([entry("Open"), { text: "New", children: [entry("Folder")] }], { keyboard: true })
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Left)
+            compare(stepped.signalArguments.map(a => a[0]), [1, -1])
+            verify(stack.isOpen)
+            // On a submenu's entry it opens, and Left comes back from it.
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Right)
+            compare(stack.panels.length, 2)
+            compare(stepped.count, 2)
+            keyClick(Qt.Key_Left)
+            compare(stack.panels.length, 1)
+            compare(stepped.count, 2)
+            // Right in the submenu: on to the next menu.
+            keyClick(Qt.Key_Right)
+            keyClick(Qt.Key_Right)
+            compare(stepped.count, 3)
+        }
+
+        function test_an_underlined_letter_comes_first() {
+            const entries = [{ text: "Copy file location", action: () => run("location") },
+                { text: "&Copy", action: () => run("copy") }]
+            open(entries, { keyboard: true })
+            keyClick(Qt.Key_C)
+            verify(stack.isOpen, "a choice between the two")
+            openBar(entries, { keyboard: true })
+            keyClick(Qt.Key_C)
+            tryCompare(this, "ran", ["copy"])
+        }
+
+        function test_other_menus_have_no_bar() {
+            open([entry("Open")], { keyboard: true })
+            keyClick(Qt.Key_Right)
+            compare(stepped.count, 0)
+            keyClick(Qt.Key_Left)
+            verify(!stack.isOpen)
+        }
+
+        // Without room below the bar, the menu ends above it, not over it.
+        function test_above_the_bar_without_room() {
+            const many = []
+            for (let i = 0; i < 8; ++i) {
+                many.push(entry("Entry " + i))
+            }
+            stack.open(many, 100, 432, { flipY: 400, bar: { id: 1, y: 400, height: 32, entries: [] } })
+            const panel = stack.panels[0]
+            tryVerify(() => panel.y + panel.height <= 400)
+            verify(panel.y >= 0)
         }
     }
 }

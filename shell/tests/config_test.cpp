@@ -173,6 +173,17 @@ private slots:
         QVERIFY(config.showDesktopCorner());
     }
 
+    void titleBarMenus()
+    {
+        Config config;
+        QVERIFY(config.titleBarMenus());
+        QSignalSpy changed(&config, &Config::titleBarMenusChanged);
+        write("[windows]\ntitleBarMenus=false\n");
+        QVERIFY(changed.wait(3000));
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(!config.titleBarMenus());
+    }
+
     // Every choice of Settings' taskbar page, live (docs/taskbar.md).
     void followsTheTaskbarChoices()
     {

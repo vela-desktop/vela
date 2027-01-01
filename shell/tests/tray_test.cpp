@@ -97,6 +97,14 @@ public:
             m_connection.send(message.createReply(QVariant::fromValue(m_properties)));
             return true;
         }
+        // As libdbusmenu: a call without the right interface isn't its.
+        const QString member = message.member();
+        if ((member == QLatin1String("GetLayout") || member == QLatin1String("AboutToShow")
+                || member == QLatin1String("Event"))
+            && message.interface() != QLatin1String("com.canonical.dbusmenu")) {
+            m_connection.send(message.createErrorReply(QDBusError::UnknownInterface, message.interface()));
+            return true;
+        }
         if (message.member() == QLatin1String("GetLayout") && !m_menu.isEmpty()) {
             const MenuNode root { 0, {}, m_menu };
             if (m_delayLayout) {

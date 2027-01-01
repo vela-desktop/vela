@@ -12,6 +12,7 @@
 #include "input.h"
 #include "focus.h"
 #include "bindings.h"
+#include "appmenu.h"
 #include "decoration.h"
 #include "layer.h"
 #include "listen.h"
@@ -637,10 +638,13 @@ static struct wlr_fbox reachable_frame(struct vela_view *view, struct wlr_fbox f
     double left = 0;
     double right = frame.width;
     if (view->decoration) {
-        // Exclude the icon hit area and the three caption buttons. Very
+        // Exclude the icon hit area, the app's menu and the three caption buttons. Very
         // narrow windows may have no title text area, so allow Super+drag.
         double title_start = VELA_DECORATION_ICON_X + VELA_DECORATION_ICON_SIZE + 6;
         double title_end = frame.width - 3 * VELA_DECORATION_BUTTON_WIDTH;
+        // In a frame narrower than the one drawn, the menu gives up entries.
+        title_start =
+            fmax(title_start, fmin(vela_decoration_menu_end(view->decoration), title_end - VELA_DECORATION_HEIGHT));
         if (title_end > title_start) {
             left = title_start;
             right = title_end;
@@ -824,7 +828,9 @@ static struct vela_decoration_state decoration_state(struct vela_view *view)
         .app_id = vela_view_app_id(view),
         .window_icon = view->window_icon,
         .icon_revision = view->icon_revision,
-        .active = view->activated,
+        .menu = view->app_menu,
+        // An open menu of the app's has the keyboard, but it is this window's.
+        .active = view->activated || (view->app_menu && view->app_menu->open != VELA_APP_MENU_NONE),
         .maximized = view->maximized,
         .fullscreen = view->fullscreen,
     };
@@ -1190,6 +1196,9 @@ void vela_views_raise_transients(struct vela_view *view)
 void vela_view_parent_changed(struct vela_view *view)
 {
     update_handle_parent(view);
+    if (view->mapped) {
+        vela_app_menu_mapped(view); // a dialog has no menu bar to be matched to
+    }
     // Descendants of this view can also need to leave/enter fullscreen layer.
     vela_views_sync_transient_layers(view->server);
 }
@@ -1311,6 +1320,7 @@ static void create_handles(struct vela_view *view)
     if (view->ext_handle) {
         view->ext_handle->data = view;
         vela_window_icon_mapped(view);
+        vela_app_menu_mapped(view);
     } else {
         wlr_log(WLR_ERROR, "No ext-foreign-toplevel handle for \"%s\"", state.app_id ? state.app_id : "");
     }
@@ -1321,6 +1331,7 @@ static void create_handles(struct vela_view *view)
 static void destroy_handles(struct vela_view *view)
 {
     vela_window_icon_unmapped(view);
+    vela_app_menu_unmapped(view);
     if (view->ext_handle) {
         wlr_ext_foreign_toplevel_handle_v1_destroy(view->ext_handle);
         view->ext_handle = NULL;
@@ -1348,6 +1359,7 @@ void vela_view_set_activated(struct vela_view *view, bool on)
     if (view->handle) {
         wlr_foreign_toplevel_handle_v1_set_activated(view->handle, on);
     }
+    vela_app_menu_activated(view);
 }
 
 // ------------------------------------------------------------- animation --
@@ -2011,6 +2023,7 @@ void vela_view_unmapped(struct vela_view *view)
         }
     }
     forget(view);
+    vela_app_menu_withdrawn(view);
     vela_views_sync_transient_layers(view->server);
     vela_workspaces_announce(view->server);
     vela_capture_watch_refresh(view->server->capture_watch); // its client loses the name it gave
@@ -2049,6 +2062,7 @@ void vela_view_destroy(struct vela_view *view)
         }
     }
     forget(view);
+    vela_app_menu_forget(view);
     vela_views_sync_transient_layers(view->server);
     struct wl_listener *all[VIEW_LISTENERS];
     listeners(view, all);
@@ -2389,6 +2403,7 @@ void vela_views_init(struct vela_server *server)
     server->xdg_shell = VELA_MUST(wlr_xdg_shell_create(display, 5));
     vela_listen(&server->xdg_shell->events.new_toplevel, &server->new_toplevel, handle_new_toplevel);
     vela_window_icons_init(server);
+    vela_app_menus_init(server);
 
     // GTK and Qt can export different versions. A single registry lets a
     // v2 portal import either handle. wlroots owns the parent relationship
@@ -2436,6 +2451,7 @@ void vela_views_finish(struct vela_server *server)
     }
     free(server->seen_outputs);
     server->seen_outputs = NULL;
+    vela_app_menus_finish(server);
 }
 
 // ------------------------------------------------------------- outputs --

@@ -129,6 +129,8 @@ struct vela_view {
     struct vela_window_icon *window_icon;
     struct vela_icon_sync *icon_sync; // allocated on the first xdg icon request
     uint64_t icon_revision;
+    // The app's menu bar, if it exports one (appmenu.h); NULL: none.
+    struct vela_app_menu *app_menu;
     // To capture its image (Alt+Tab previews): our renderer draws it alone.
     struct vela_window_capture *capture;
     // Vela's title bar (decoration.h), if the window uses it, and the app's

@@ -5,6 +5,7 @@
 
 #include "../../common/dbuscall.h"
 #include "../../common/trayitem.h"
+#include "dbusmenu.h"
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -28,7 +29,6 @@ namespace {
 const QString watcherService = QStringLiteral("org.kde.StatusNotifierWatcher");
 const QString watcherPath = QStringLiteral("/StatusNotifierWatcher");
 const QString itemInterface = QStringLiteral("org.kde.StatusNotifierItem");
-const QString menuInterface = QStringLiteral("com.canonical.dbusmenu");
 
 // IconPixmap and the like: a(iiay), ARGB32 in network order. The largest up to
 // 64 pixels is taken (the tray draws 16-24, even at scale 2).
@@ -67,78 +67,6 @@ QImage decodePixmaps(const QVariant& value)
     }
     argument.endArray();
     return best;
-}
-
-// An icon by name, looked up first in the directory the app gives
-// (IconThemePath), then in the theme.
-QString iconSource(const QString& name, const QString& themePath)
-{
-    if (name.isEmpty()) {
-        return {};
-    }
-    if (name.startsWith(QLatin1Char('/'))) {
-        return QUrl::fromLocalFile(name).toString();
-    }
-    if (!themePath.isEmpty()) {
-        for (const char* extension : { ".svg", ".png" }) {
-            const QString file = themePath + QLatin1Char('/') + name + QLatin1String(extension);
-            if (QFileInfo::exists(file)) {
-                return QUrl::fromLocalFile(file).toString();
-            }
-        }
-        QDirIterator it(themePath, { name + QStringLiteral(".svg"), name + QStringLiteral(".png") }, QDir::Files,
-            QDirIterator::Subdirectories);
-        if (it.hasNext()) {
-            return QUrl::fromLocalFile(it.next()).toString();
-        }
-    }
-    return QStringLiteral("image://icon/") + QString::fromUtf8(QUrl::toPercentEncoding(name));
-}
-
-// Menu labels have "mnemonics" with an underscore.
-QString menuLabel(QString label)
-{
-    label.replace(QLatin1String("__"), QStringLiteral("\x01"));
-    label.remove(QLatin1Char('_'));
-    label.replace(QStringLiteral("\x01"), QStringLiteral("_"));
-    return label;
-}
-
-// A com.canonical.dbusmenu entry: (ia{sv}av), recursive.
-QVariantMap parseMenuEntry(const QDBusArgument& argument)
-{
-    int id = 0;
-    QVariantMap properties;
-    QVariantList children;
-    argument.beginStructure();
-    argument >> id >> properties;
-    argument.beginArray();
-    while (!argument.atEnd()) {
-        QDBusVariant child;
-        argument >> child;
-        const QVariantMap entry = parseMenuEntry(child.variant().value<QDBusArgument>());
-        if (!entry.isEmpty()) {
-            children.append(entry);
-        }
-    }
-    argument.endArray();
-    argument.endStructure();
-
-    if (!properties.value(QStringLiteral("visible"), true).toBool()) {
-        return {};
-    }
-    const QString toggle = properties.value(QStringLiteral("toggle-type")).toString();
-    return {
-        { QStringLiteral("id"), id },
-        { QStringLiteral("label"), menuLabel(properties.value(QStringLiteral("label")).toString()) },
-        { QStringLiteral("enabled"), properties.value(QStringLiteral("enabled"), true).toBool() },
-        { QStringLiteral("separator"), properties.value(QStringLiteral("type")).toString() == QLatin1String("separator") },
-        { QStringLiteral("checkable"), !toggle.isEmpty() },
-        { QStringLiteral("radio"), toggle == QLatin1String("radio") },
-        { QStringLiteral("checked"), properties.value(QStringLiteral("toggle-state")).toInt() == 1 },
-        { QStringLiteral("icon"), iconSource(properties.value(QStringLiteral("icon-name")).toString(), {}) },
-        { QStringLiteral("children"), children },
-    };
 }
 
 // Receives an icon's D-Bus signals (new icon, new status...).
@@ -378,7 +306,7 @@ void TrayModel::refresh(Item* item)
         }
         if (!name.isEmpty()) {
             item->pixmap = {};
-            item->icon = iconSource(name, themePath);
+            item->icon = dbusmenu::iconSource(name, themePath);
         } else if (!image.isNull()) {
             const QString key = QString::number(++m_serial);
             item->pixmap = std::move(image);
@@ -522,11 +450,11 @@ void TrayModel::requestMenu(int row, int anchorX, bool always)
     }
     QDBusConnection bus = QDBusConnection::sessionBus();
     // Some apps fill the menu only when it's about to open.
-    QDBusMessage about = QDBusMessage::createMethodCall(item->service, item->menuPath, menuInterface,
-        QStringLiteral("AboutToShow"));
+    QDBusMessage about = QDBusMessage::createMethodCall(
+        item->service, item->menuPath, dbusmenu::interface, QStringLiteral("AboutToShow"));
     about << 0;
-    QDBusMessage layout = QDBusMessage::createMethodCall(item->service, item->menuPath, menuInterface,
-        QStringLiteral("GetLayout"));
+    QDBusMessage layout =
+        QDBusMessage::createMethodCall(item->service, item->menuPath, dbusmenu::interface, QStringLiteral("GetLayout"));
     layout << 0 << -1 << QStringList();
     const int id = item->id;
     const auto show = [this, id, req, anchorX, always](const QDBusPendingCall& call) {
@@ -536,7 +464,7 @@ void TrayModel::requestMenu(int row, int anchorX, bool always)
         const QDBusMessage reply = call.reply();
         QVariantList entries;
         if (reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() >= 2) {
-            const QVariantMap root = parseMenuEntry(reply.arguments().at(1).value<QDBusArgument>());
+            const QVariantMap root = dbusmenu::parseEntry(reply.arguments().at(1).value<QDBusArgument>());
             entries = root.value(QStringLiteral("children")).toList();
         }
         if (!entries.isEmpty() || always) {
@@ -555,8 +483,8 @@ void TrayModel::activateMenuEntry(int id, int entryId)
     if (!item || item->menuPath.isEmpty()) {
         return;
     }
-    QDBusMessage event = QDBusMessage::createMethodCall(item->service, item->menuPath, menuInterface,
-        QStringLiteral("Event"));
+    QDBusMessage event =
+        QDBusMessage::createMethodCall(item->service, item->menuPath, dbusmenu::interface, QStringLiteral("Event"));
     event << entryId << QStringLiteral("clicked") << QVariant::fromValue(QDBusVariant(QVariant(0)))
           << uint(QDateTime::currentSecsSinceEpoch());
     QDBusConnection::sessionBus().asyncCall(event);

@@ -4,6 +4,7 @@
 #include "command_parse.h"
 
 #include "security_policy.h"
+#include "util.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -634,6 +635,234 @@ bool vela_command_parse_test_input(const char *arguments, bool pen, struct vela_
     return pen ? parse_test_pen(words, count, out) : parse_test_touch(words, count, out);
 }
 
+// ------------------------------------------------------------- app menus --
+
+bool vela_dbus_name_valid(const char *name)
+{
+    if (!name || !name[0] || strlen(name) > 255) {
+        return false;
+    }
+    // ":1.42" or "org.example.App": at least two elements, none empty; only a
+    // unique name's may start with a digit.
+    const bool unique = name[0] == ':';
+    const char *element = unique ? name + 1 : name;
+    int elements = 0;
+    for (;;) {
+        const size_t length = strcspn(element, ".");
+        if (length == 0 || (!unique && isdigit((unsigned char)element[0]))) {
+            return false;
+        }
+        for (size_t i = 0; i < length; ++i) {
+            const unsigned char c = (unsigned char)element[i];
+            if (c >= 0x80 || (!isalnum(c) && c != '_' && c != '-')) {
+                return false;
+            }
+        }
+        ++elements;
+        if (!element[length]) {
+            return elements >= 2;
+        }
+        element += length + 1;
+    }
+}
+
+bool vela_dbus_path_valid(const char *path)
+{
+    if (!path || path[0] != '/' || strlen(path) > 255) {
+        return false;
+    }
+    if (!path[1]) {
+        return true;
+    }
+    for (const char *at = path; *at; ++at) {
+        const unsigned char c = (unsigned char)*at;
+        if (c == '/' ? at[1] == '/' || !at[1] : c >= 0x80 || (!isalnum(c) && c != '_')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The label up to a space or the end of the line, decoded; `*text` moves past it.
+static bool app_menu_label(const char **text, char out[VELA_APP_MENU_LABEL + 1])
+{
+    size_t used = 0;
+    bool full = false;
+    const char *at = *text;
+    while (*at && *at != ' ') {
+        // One whole character at a time: a cut label is still valid UTF-8.
+        unsigned char bytes[4];
+        size_t count = 0;
+        size_t length = 0;
+        do {
+            if (!*at || *at == ' ') {
+                return false; // cut within a character
+            }
+            if (*at == '%') {
+                const int high = hex_digit(at[1]);
+                const int low = high < 0 ? -1 : hex_digit(at[2]);
+                if (low < 0) {
+                    return false;
+                }
+                bytes[count++] = (unsigned char)(high << 4 | low);
+                at += 3;
+            } else {
+                bytes[count++] = (unsigned char)*at++;
+            }
+            const unsigned char first = bytes[0];
+            length = first < 0x80 ? 1 : first >= 0xf0 ? 4 : first >= 0xe0 ? 3 : 2;
+        } while (count < length);
+        if (vela_utf8_char_length(bytes, count) != count) {
+            return false;
+        }
+        // Control characters: C0, DEL and C1.
+        if (bytes[0] < 0x20 || bytes[0] == 0x7f || (bytes[0] == 0xc2 && bytes[1] < 0xa0)) {
+            continue;
+        }
+        full = full || used + count > VELA_APP_MENU_LABEL;
+        if (!full) {
+            memcpy(out + used, bytes, count);
+            used += count;
+        }
+    }
+    out[used] = '\0';
+    *text = at;
+    return true;
+}
+
+static bool app_menu_number(const char **text, int base, unsigned long max, char end, unsigned long *out)
+{
+    // strtoul would take spaces, a sign and "0x".
+    size_t digits = 0;
+    unsigned long value = 0;
+    for (;; ++digits) {
+        const int digit = hex_digit((*text)[digits]);
+        if (digit < 0 || digit >= base) {
+            break;
+        }
+        if (value > (max - (unsigned long)digit) / (unsigned long)base) {
+            return false;
+        }
+        value = value * (unsigned long)base + (unsigned long)digit;
+    }
+    if (digits == 0 || (*text)[digits] != end) {
+        return false;
+    }
+    *text += digits + (end ? 1 : 0);
+    *out = value;
+    return true;
+}
+
+// "<window> <serial>": `*rest` is what follows them, from the space on.
+static bool app_menu_window(const char *arguments, const char **id, size_t *length, uint32_t *serial, const char **rest)
+{
+    if (!arguments) {
+        return false;
+    }
+    *id = arguments;
+    *length = strcspn(arguments, " ");
+    if (*length == 0 || arguments[*length] != ' ') {
+        return false;
+    }
+    const char *number = arguments + *length + 1;
+    const char *end = number + strcspn(number, " ");
+    unsigned long value = 0;
+    if (!app_menu_number(&number, 10, UINT32_MAX, *end, &value)) {
+        return false;
+    }
+    *serial = (uint32_t)value;
+    *rest = end;
+    return true;
+}
+
+bool vela_command_next_app_menu_item(const char **items, struct vela_app_menu_item *out)
+{
+    *out = (struct vela_app_menu_item) { 0 };
+    const char *at = *items;
+    if (!at || *at != ' ') {
+        return false;
+    }
+    ++at;
+    unsigned long id = 0;
+    unsigned long key = 0;
+    if (!app_menu_number(&at, 10, INT_MAX, ':', &id) || id == 0) {
+        return false;
+    }
+    if ((at[0] != 'e' && at[0] != 'd') || at[1] != ':') {
+        return false;
+    }
+    out->enabled = at[0] == 'e';
+    at += 2;
+    if (!app_menu_number(&at, 16, 0x10ffff, ':', &key) || !app_menu_label(&at, out->label)) {
+        return false;
+    }
+    out->id = (int)id;
+    out->access_key = (uint32_t)key;
+    *items = at;
+    return true;
+}
+
+bool vela_command_parse_app_menu(const char *arguments, struct vela_app_menu_args *out)
+{
+    *out = (struct vela_app_menu_args) { 0 };
+    if (!app_menu_window(arguments, &out->id, &out->id_length, &out->serial, &out->items)) {
+        return false;
+    }
+    const char *items = out->items;
+    struct vela_app_menu_item item;
+    while (vela_command_next_app_menu_item(&items, &item)) { }
+    return !*items; // all or nothing
+}
+
+bool vela_command_parse_app_menu_active(const char *arguments, struct vela_app_menu_active_args *out)
+{
+    *out = (struct vela_app_menu_active_args) { .item = -1 };
+    const char *rest = NULL;
+    if (!app_menu_window(arguments, &out->id, &out->id_length, &out->serial, &rest) || *rest != ' ') {
+        return false;
+    }
+    ++rest;
+    unsigned long item = 0;
+    if (strcmp(rest, "none") == 0) {
+        return true;
+    }
+    if (!app_menu_number(&rest, 10, INT_MAX, '\0', &item)) {
+        return false;
+    }
+    out->item = (int)item;
+    return true;
+}
+
+static bool registration_window(const char **cursor, uint32_t *out)
+{
+    char word[16];
+    const char *text = word;
+    unsigned long window = 0;
+    if (!next_token(cursor, word, sizeof(word)) || !app_menu_number(&text, 10, UINT32_MAX, '\0', &window)) {
+        return false;
+    }
+    *out = (uint32_t)window;
+    return true;
+}
+
+bool vela_command_parse_app_menu_register(const char *arguments, struct vela_app_menu_registration_args *out)
+{
+    *out = (struct vela_app_menu_registration_args) { 0 };
+    const char *cursor = arguments;
+    return cursor && registration_window(&cursor, &out->window) && next_int(&cursor, &out->pid) && out->pid >= 0
+        && next_token(&cursor, out->service, sizeof(out->service)) && vela_dbus_name_valid(out->service)
+        && next_token(&cursor, out->path, sizeof(out->path)) && vela_dbus_path_valid(out->path) && !*skip_ws(cursor);
+}
+
+bool vela_command_parse_app_menu_unregister(const char *arguments, struct vela_app_menu_registration_args *out)
+{
+    *out = (struct vela_app_menu_registration_args) { 0 };
+    const char *cursor = arguments;
+    return cursor && registration_window(&cursor, &out->window)
+        && next_token(&cursor, out->service, sizeof(out->service)) && vela_dbus_name_valid(out->service)
+        && !*skip_ws(cursor);
+}
+
 enum vela_command_kind vela_command_parse_line(const char *line, struct vela_command_parsed *out)
 {
     *out = (struct vela_command_parsed) { .kind = VELA_CMD_EMPTY, .valid = false };
@@ -768,6 +997,21 @@ enum vela_command_kind vela_command_parse_line(const char *line, struct vela_com
     } else if (starts_with(line, "window ")) {
         out->kind = VELA_CMD_WINDOW;
         out->valid = vela_command_parse_window(line + 7, &out->data.window);
+    } else if (starts_with(line, "app-menu ")) {
+        out->kind = VELA_CMD_APP_MENU;
+        out->valid = vela_command_parse_app_menu(line + 9, &out->data.app_menu);
+    } else if (starts_with(line, "app-menu-active ")) {
+        out->kind = VELA_CMD_APP_MENU_ACTIVE;
+        out->valid = vela_command_parse_app_menu_active(line + 16, &out->data.app_menu_active);
+    } else if (strcmp(line, "app-menu-registrar") == 0) {
+        out->kind = VELA_CMD_APP_MENU_REGISTRAR;
+        out->valid = true;
+    } else if (starts_with(line, "app-menu-register ")) {
+        out->kind = VELA_CMD_APP_MENU_REGISTER;
+        out->valid = vela_command_parse_app_menu_register(line + 18, &out->data.app_menu_registration);
+    } else if (starts_with(line, "app-menu-unregister ")) {
+        out->kind = VELA_CMD_APP_MENU_UNREGISTER;
+        out->valid = vela_command_parse_app_menu_unregister(line + 20, &out->data.app_menu_registration);
     } else if (starts_with(line, "end-task ")) {
         out->kind = VELA_CMD_END_TASK;
         out->data.text = line + 9;

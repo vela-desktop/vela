@@ -48,7 +48,7 @@ compile ini $cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_ini.c fuzz/fu
 # shellcheck disable=SC2086
 compile ddc $cc $cflags -Ifuzz -Icommon -Ibrightness/src fuzz/fuzz_ddc.c brightness/src/ddc.c
 # shellcheck disable=SC2086
-compile command $cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_command.c compositor/src/command_parse.c compositor/src/security_policy.c common/caller/sandbox.c -lm
+compile command $cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_command.c compositor/src/command_parse.c compositor/src/security_policy.c compositor/src/util.c common/alloc/alloc.c common/caller/sandbox.c -lm
 # shellcheck disable=SC2086
 compile icons $cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_icons.c fuzz/fuzz_files.c compositor/src/icon_theme.c $pure
 
