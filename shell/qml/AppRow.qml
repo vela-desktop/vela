@@ -25,6 +25,8 @@ ListItem {
     required property bool isNew
     // The keyboard's row (Start's selection).
     property bool current: false
+    property bool running: false
+    readonly property string description: running ? [secondLine, qsTr("Open")].filter(Boolean).join(" · ") : secondLine
     property url launcherUrl
     property bool letterClickable: false
     // All apps keeps only this row's letter.
@@ -36,14 +38,14 @@ ListItem {
     signal launcherDropped()
     signal letterClicked()
 
-    height: secondLine !== "" ? 56 : 48
+    height: description !== "" ? 56 : 48
     checked: current
     padding: 0
     leftPadding: 4
     rightPadding: 12
     Accessible.role: Accessible.ListItem
     Accessible.name: isNew ? qsTr("%1, new").arg(name) : name
-    Accessible.description: secondLine
+    Accessible.description: description
     Accessible.selected: current
 
     Drag.active: launcherDrag.active
@@ -138,7 +140,7 @@ ListItem {
                 objectName: "appRowSecondLine"
                 width: parent.width
                 visible: text !== ""
-                text: row.secondLine
+                text: row.description
                 color: Theme.textSecondary
                 font.pixelSize: Theme.fontCaption
                 elide: Text.ElideRight

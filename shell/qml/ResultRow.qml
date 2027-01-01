@@ -20,20 +20,23 @@ ListItem {
     required property string iconName
     // The keyboard's row (Start's selection).
     property bool current: false
+    property bool running: false
+    property string keyHint
+    readonly property string description: running ? [subtitle, qsTr("Open")].filter(Boolean).join(" · ") : subtitle
     property url launcherUrl
     readonly property bool dragging: launcherDrag.active
     signal activated()
     signal contextRequested(real x, real y) // in the row's coordinates
     signal launcherDropped()
 
-    height: subtitle !== "" ? 56 : 48
+    height: description !== "" ? 56 : 48
     checked: current
     padding: 0
     leftPadding: 12
     rightPadding: 12
     Accessible.role: Accessible.ListItem
     Accessible.name: title
-    Accessible.description: subtitle
+    Accessible.description: description
     Accessible.selected: current
 
     Drag.active: launcherDrag.active
@@ -76,7 +79,8 @@ ListItem {
             anchors {
                 left: icon.right
                 leftMargin: 12
-                right: parent.right
+                right: hint.left
+                rightMargin: hint.visible ? 10 : 0
                 verticalCenter: parent.verticalCenter
             }
             spacing: 2
@@ -94,10 +98,27 @@ ListItem {
                 objectName: "resultSubtitle"
                 width: parent.width
                 visible: text !== ""
-                text: row.subtitle
+                text: row.description
                 color: Theme.textSecondary
                 font.pixelSize: Theme.fontCaption
                 elide: Text.ElideRight
+            }
+        }
+        Fill {
+            id: hint
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            visible: row.keyHint !== ""
+            width: visible ? keyLabel.implicitWidth + 16 : 0
+            height: keyLabel.implicitHeight + 4
+            color: Theme.subtlePressed
+            radius: 5
+            Text {
+                id: keyLabel
+                anchors.centerIn: parent
+                text: row.keyHint
+                font.pixelSize: Theme.fontCaption
+                font.weight: Font.DemiBold
+                color: Theme.text
             }
         }
     }

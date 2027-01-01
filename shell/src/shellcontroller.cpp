@@ -7,6 +7,8 @@
 #include "mica.h"
 #include "wallpapercolor.h"
 #include "../../common/primaryoutput.h"
+#include "../../common/shellsnapshot.h"
+#include "../../common/startsettings.h"
 
 #include <QCoreApplication>
 #include <QImage>
@@ -32,7 +34,6 @@
 
 namespace {
 
-// At first start: everyday apps, if installed (Start skips the missing ones).
 struct FileDialogRequest {
     QJsonArray paths;
     QString screen;
@@ -51,6 +52,7 @@ FileDialogRequest parseFileDialogRequest(const QByteArray& payload)
     return { json.array(), {}, {} };
 }
 
+// Each Start layout starts with the same everyday apps, if installed.
 const QStringList defaultStartPins {
     QStringLiteral("firefox.desktop"),
     QStringLiteral("org.mozilla.firefox.desktop"),
@@ -72,7 +74,7 @@ const QStringList defaultStartPins {
 
 ShellController::ShellController(QObject* parent)
     : QObject(parent)
-    , m_startPins(QSettings().value(QStringLiteral("start/pinned"), defaultStartPins).toStringList())
+    , m_startPins(QSettings().value(vela::start::pinnedKey(m_orbitStart), defaultStartPins).toStringList())
 {
     connect(qGuiApp, &QGuiApplication::primaryScreenChanged, this, &ShellController::primaryScreenChanged);
     connect(qGuiApp, &QGuiApplication::screenAdded, this, &ShellController::primaryScreenChanged);
@@ -392,14 +394,14 @@ void ShellController::placeAbove(QWindow* window, int left)
     }
 }
 
-void ShellController::placeAnchored(QWindow* window, int edges, int left, int top)
+void ShellController::placeAnchored(QWindow* window, int edges, int left, int top, int bottom)
 {
     auto* layer = window ? LayerShellQt::Window::get(window) : nullptr;
     if (!layer) {
         return;
     }
     const auto anchors = LayerShellQt::Window::Anchors::fromInt(edges & 15);
-    const QMargins wanted((edges & 4) ? left : 0, (edges & 1) ? top : 0, 0, 0);
+    const QMargins wanted((edges & 4) ? left : 0, (edges & 1) ? top : 0, 0, (edges & 2) ? bottom : 0);
     if (layer->anchors() != anchors) {
         layer->setAnchors(anchors);
     }
@@ -531,49 +533,67 @@ QString ShellController::userInitial() const
 
 // --------------------------------------------------------- apps in Start --
 
-
-void ShellController::saveStartPins()
+void ShellController::setOrbitStart(bool orbit)
 {
-    QSettings().setValue(QStringLiteral("start/pinned"), m_startPins);
+    if (m_orbitStart == orbit) {
+        return;
+    }
+    m_orbitStart = orbit;
+    m_startPins = QSettings().value(vela::start::pinnedKey(orbit), defaultStartPins).toStringList();
     emit startPinsChanged();
+}
+
+bool ShellController::editStartPins(const std::function<void(QStringList&)>& edit)
+{
+    // Apply the operation to the latest list. A refused save must not
+    // change the ring or leave a pending write in QSettings' shared cache.
+    QSettings settings;
+    const QString key = vela::start::pinnedKey(m_orbitStart);
+    QStringList pins;
+    const auto result = vela::ShellSnapshot::save(settings, [&](QSettings& staged) {
+        const QStringList previous = vela::start::stagedList(staged, key, defaultStartPins);
+        pins = previous;
+        edit(pins);
+        if (pins == previous) return false;
+        staged.setValue(key, pins);
+        return true;
+    });
+    if (result == vela::ShellSnapshot::Result::Failed) return false;
+    if (pins != m_startPins) {
+        m_startPins = pins;
+        emit startPinsChanged();
+    }
+    return true;
 }
 
 void ShellController::pinToStart(const QString& id)
 {
-    if (!id.isEmpty() && !m_startPins.contains(id)) {
-        m_startPins.append(id); // at the end, like Windows
-        saveStartPins();
-    }
+    if (id.isEmpty()) return;
+    editStartPins([&](QStringList& pins) {
+        if (!pins.contains(id)) pins.append(id);
+    });
 }
 
 void ShellController::unpinFromStart(const QString& id)
 {
-    if (m_startPins.removeAll(id) > 0) {
-        saveStartPins();
-    }
+    editStartPins([&](QStringList& pins) { pins.removeAll(id); });
 }
 
 void ShellController::moveStartPinToFront(const QString& id)
 {
-    if (m_startPins.removeAll(id) > 0) {
-        m_startPins.prepend(id);
-        saveStartPins();
-    }
+    editStartPins([&](QStringList& pins) {
+        if (pins.removeAll(id) > 0) pins.prepend(id);
+    });
 }
 
-void ShellController::moveStartPin(const QString& id, const QString& beforeId)
+bool ShellController::moveStartPin(const QString& id, const QString& beforeId)
 {
-    if (id.isEmpty() || id == beforeId) {
-        return;
-    }
-    QStringList pins = m_startPins;
-    pins.removeAll(id);
-    const qsizetype at = beforeId.isEmpty() ? -1 : pins.indexOf(beforeId);
-    pins.insert(at < 0 ? pins.size() : at, id);
-    if (pins != m_startPins) {
-        m_startPins = pins;
-        saveStartPins();
-    }
+    if (id.isEmpty() || id == beforeId) return false;
+    return editStartPins([&](QStringList& pins) {
+        pins.removeAll(id);
+        const qsizetype at = beforeId.isEmpty() ? -1 : pins.indexOf(beforeId);
+        pins.insert(at < 0 ? pins.size() : at, id);
+    });
 }
 
 bool ShellController::windowAction(const QString& window, const QString& action)

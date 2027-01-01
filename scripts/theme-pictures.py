@@ -42,8 +42,8 @@ JOBS = (*SURFACES, "themes")
 PANELS = {"startmenu": (("super", "vela-start-menu", ""),),
           "notifications": (("super+a", "vela-quick-settings", "-qs"),
                             ("super+n", "vela-notification-center", "-nc"))}
-# A taskbar's picture: the bottom of a 1280 x 720 desktop, the bar with the
-# wallpaper above it, so a floating bar shows that it floats (StyleGallery.qml
+# A taskbar's picture: its edge of a 1280 x 720 desktop, the bar with the
+# wallpaper beside it, so a floating bar shows that it floats (StyleGallery.qml
 # draws it this shape).
 TASKBAR_SIZE = "1280x720@60"
 TASKBAR_STRIP = 96
@@ -51,6 +51,7 @@ TASKBAR_STRIP = 96
 # left and quick settings above the tray, a third of 1920 x 1080. What tells
 # themes apart shows at a card's size: the window's glass over the
 # wallpaper, the taskbar's shape, where quick settings open and how.
+# For Orbit, show the overview with real previews on both sides.
 THEME_SIZE = (640, 360)
 SETTINGS_AT = (90, 60)
 # Start and the notification center are taller than Settings shows them (220
@@ -110,8 +111,10 @@ def shoot_taskbar(desktop, path):
     """The strip Settings shows, taller only for a bar that doesn't fit in it."""
     state = desktop.vela.state()
     output = state["outputs"][0]
-    strip = max(TASKBAR_STRIP, desktop.layer(state, "vela-taskbar")["h"])
-    shoot(desktop, path, (0, output["h"] - strip, output["w"], strip))
+    bar = desktop.layer(state, "vela-taskbar")
+    strip = max(TASKBAR_STRIP, bar["h"])
+    y = 0 if bar["y"] == 0 else output["h"] - strip
+    shoot(desktop, path, (0, y, output["w"], strip))
 
 
 def open_panel(desktop, key, namespace):
@@ -129,6 +132,23 @@ def close_panel(desktop, namespace):
 
 def shoot_panels(desktop, surface, stem):
     """Opens each of the surface's panels, takes it at rest, closes it."""
+    if surface == "notifications" and stem.parent.name == "vela-orbit":
+        # Both shortcuts open the same panel. Show the history and its
+        # controls page in the two slots used by the style gallery.
+        namespace = "vela-quick-settings"
+        home = open_panel(desktop, "super+n", namespace)
+        shoot(desktop, stem.with_name(stem.name + "-nc.png"),
+              (home["x"], home["y"], home["w"], home["h"]), height=PANEL_HEIGHT)
+        desktop.vela.input("move", home["x"] + home["w"] - 40, home["y"] + 184,
+                           "click", "move", 0, 0, "sleep", 800)
+        controls = desktop.layer(desktop.vela.state(), namespace)
+        if not controls or controls["h"] == home["h"]:
+            raise RuntimeError("Orbit quick settings did not open")
+        shoot(desktop, stem.with_name(stem.name + "-qs.png"),
+              (controls["x"], controls["y"], controls["w"], controls["h"]), height=PANEL_HEIGHT)
+        desktop.vela.input("key", "Escape", "sleep", 500)
+        close_panel(desktop, namespace)
+        return
     for key, namespace, suffix in PANELS[surface]:
         layer = open_panel(desktop, key, namespace)
         shoot(desktop, stem.with_name(stem.name + suffix + ".png"),
@@ -178,10 +198,18 @@ def theme_pictures(desktop):
     for theme in names(THEMES):
         print(f"themes: {theme}", flush=True)
         use(desktop, theme=theme)
-        open_panel(desktop, "super+a", "vela-quick-settings")
+        orbit = theme == "vela-orbit"
+        files = desktop.open_app("explorer/vela-files", str(desktop.demo_folder), user="Alex") if orbit else None
+        if files is not None:
+            desktop.vela.wait_still(files)
+        key, panel = ("super", "vela-start-menu") if orbit else ("super+a", "vela-quick-settings")
+        open_panel(desktop, key, panel)
         path = PICTURES / "themes" / f"{theme}.png"
         shoot(desktop, path)
-        close_panel(desktop, "vela-quick-settings")
+        close_panel(desktop, panel)
+        if files is not None:
+            desktop.vela.command(f"window {files} close")
+            desktop.vela.wait_for(lambda s: all(w["id"] != files for w in s.windows), what="Files closed")
         with Image.open(path) as image:
             small = image.convert("RGB").resize(THEME_SIZE, Image.LANCZOS)
         small.save(path, optimize=True)

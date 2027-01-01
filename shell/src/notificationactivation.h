@@ -49,7 +49,7 @@ private:
         QHash<int, uint> released;
     };
     QPointer<QWindow> m_popups;
-    QPointer<QWindow> m_center;
-    Input m_popupInput;
-    Input m_centerInput;
+    // Notification popups, Notification Center and Orbit's unified panel
+    // may all receive input during a style change.
+    QHash<QObject*, Input> m_inputs;
 };

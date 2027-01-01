@@ -4352,6 +4352,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Escolher uma letra</translation>
     </message>
     <message>
+        <source>Orbit keeps its own pinned apps, hidden apps and shortcuts. The first three pins appear on the ring.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Click a letter in the list</source>
         <translation>Clicar em uma letra da lista</translation>
     </message>
@@ -4711,6 +4715,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Alinhamento da barra de tarefas</translation>
     </message>
     <message>
+        <source>Orbit places Start on the left and the clock in the center.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>%1 keeps the apps at the left: the alignment applies with another style</source>
         <translation>%1 mantém os aplicativos à esquerda: o alinhamento se aplica com outro estilo</translation>
     </message>
@@ -4830,6 +4838,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Janelas abertas e áreas de trabalho virtuais (também com Win+Tab)</translation>
     </message>
     <message>
+        <source>Other layouts keep their own position.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Time format</source>
         <translation>Formato de hora</translation>
     </message>
@@ -4896,6 +4908,14 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Right</source>
         <translation>Direita</translation>
+    </message>
+    <message>
+        <source>Compact Orbit taskbar</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save space with a shorter bar and smaller gaps.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Show the taskbar on all displays</source>

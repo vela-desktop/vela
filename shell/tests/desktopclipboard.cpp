@@ -95,8 +95,19 @@ private slots:
         QVERIFY(late.exists());
     }
 
+    void dropCapturesDestination_data()
+    {
+        QTest::addColumn<int>("action");
+        QTest::addColumn<QByteArray>("mode");
+        QTest::newRow("automatic") << 0 << QByteArray("auto");
+        QTest::newRow("copy-only") << 1 << QByteArray("copy");
+        QTest::newRow("move-only") << 2 << QByteArray("move");
+    }
+
     void dropCapturesDestination()
     {
+        QFETCH(int, action);
+        QFETCH(QByteArray, mode);
         using namespace vela::files::removal;
         if (QFileInfo(QCoreApplication::applicationDirPath() + "/vela-files").isExecutable()) {
             QSKIP("A sibling vela-files would take precedence over the test double");
@@ -115,15 +126,28 @@ private slots:
         const auto url = QUrl::fromLocalFile(tool.fileName()).toString();
         QTemporaryDir folder(desktop.directory() + "/drop-XXXXXX");
         QVERIFY(folder.isValid());
+        QVERIFY(!desktop.drop({ url }, "trash:/", 0, 0, 1));
+        QVERIFY(tool.exists());
+        QFile local(folder.filePath("local"));
+        QVERIFY(local.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        local.close();
+        const auto localUrl = QUrl::fromLocalFile(local.fileName()).toString();
+        QVERIFY(!desktop.drop({ localUrl }, folder.path(), 0, 0, 0));
+        const auto parent = QUrl::fromLocalFile(desktop.directory()).toString();
+        QVERIFY(!desktop.drop({ url, parent }, folder.path(), 0, 0, 1));
+        QVERIFY(!desktop.drop({ url, url + "-missing" }, folder.path(), 0, 0, 1));
         for (const auto& target : { folder.path(), QString() }) {
             const auto directory = target.isEmpty() ? desktop.directory() : target;
             const auto key = directoryKey(directoryObject(directory));
             QVERIFY(!key.isEmpty());
-            desktop.drop({ url }, target, 0, 0);
+            const auto source = action == 1 && !target.isEmpty() ? localUrl : url;
+            QVERIFY(desktop.drop({ source }, target, 0, 0, action));
             QTRY_VERIFY(QFile::exists(directory + "/.done"));
             QFile args(directory + "/.args");
             QVERIFY(args.open(QIODevice::ReadOnly));
-            QCOMPARE(args.readAll().split('\n').value(3), QByteArray("--folder=") + key.toUtf8());
+            const auto arguments = args.readAll().split('\n');
+            QCOMPARE(arguments.value(1), mode);
+            QCOMPARE(arguments.value(3), QByteArray("--folder=") + key.toUtf8());
             QVERIFY(args.remove());
             QVERIFY(QFile::remove(directory + "/.done"));
         }

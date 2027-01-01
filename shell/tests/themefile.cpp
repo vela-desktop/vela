@@ -254,7 +254,8 @@ private slots:
             QCOMPARE(expressive.tokens.value(QLatin1String(key)).toString(), QStringLiteral("expressive"));
             QCOMPARE(vela::themes::token(QLatin1String(key))->kind, vela::themes::TokenKind::Variant);
         }
-        QTest::ignoreMessage(QtWarningMsg, "theme test:1: startmenu-variant=tiles is not one of Vela's layouts (default, expressive): skipped");
+        QTest::ignoreMessage(QtWarningMsg,
+            "theme test:1: startmenu-variant=tiles is not one of Vela's layouts (default, expressive, orbit): skipped");
         QCOMPARE(kinds(read("startmenu-variant=tiles\n").problems), QStringList { "unknown-variant" });
         QTest::ignoreMessage(QtWarningMsg, "theme test:1: notifications-variant=stack is not one of Vela's layouts (default, expressive): skipped");
         QCOMPARE(kinds(read("notifications-variant=stack\n").problems), QStringList { "unknown-variant" });
@@ -525,6 +526,12 @@ private slots:
         QCOMPARE(bar.margin, 10);
         QCOMPARE(bar.radius, 18);
         QCOMPARE(layout("taskbar-variant=dock\n").edge, 1);
+        bar = layout("taskbar-variant=orbit\ntaskbar-fit=0\ntaskbar-edge=1\n");
+        QVERIFY(bar.floating && bar.fit);
+        QCOMPARE(bar.margin, 12);
+        QCOMPARE(bar.radius, 20);
+        QCOMPARE(bar.edge, 2);
+        QVERIFY(bar.appsAtLeft(QStringLiteral("center")));
         QVERIFY(!layout("taskbar-variant=floating\ntaskbar-fit=0\n").fit);
         QVERIFY(!layout("taskbar-variant=floating\ntaskbar-margin=0\ntaskbar-radius=0\n").floating);
         // Numbers as Styles.qml takes them: rounded like Math.round(), clamped.
@@ -741,6 +748,7 @@ private slots:
         const QDir themes(QStringLiteral(THEMES_DIR));
         const QStringList files = themes.entryList({ QStringLiteral("*.conf") }, QDir::Files);
         QVERIFY(files.contains(QStringLiteral("vela.conf")));
+        QVERIFY(files.contains(QStringLiteral("vela-orbit.conf")));
         QTest::failOnWarning(QRegularExpression(QStringLiteral("^theme ")));
         for (const QString& name : files) {
             QDir().mkpath(data());
@@ -809,8 +817,8 @@ private slots:
         }
         // Lowell137's, one of each look (11 taskbar, 5 Start menu, 6 quick
         // settings styles), and Vela Expressive's Start menu and quick
-        // settings with the notification center.
-        QCOMPARE(count, 24);
+        // settings with the notification center, plus Orbit's two surfaces.
+        QCOMPARE(count, 26);
     }
 };
 

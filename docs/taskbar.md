@@ -373,6 +373,37 @@ loading) bring windows forward the same way.
 
 There is no setting: neither behavior acts without the user dragging.
 
+### 9.3 Relay in Vela Orbit
+
+With the [Orbit taskbar](theme-system.md#vela-orbit), drop plain text or
+local files on the clock. Drag the small icon beside the clock to another
+app. Right-click it to remove the item. With Orbit Start, pausing over the
+sail for half a second opens the overview. Its center can hold the drop
+too. Click the icon to resume there, or press Delete on the ring to clear
+the item. Dragging from the center or the icon and pausing over a preview
+brings the window forward. Release over the actual destination in that app.
+
+The overview marks the most recently active window at the time of the
+drop as the likely source. Wayland does not identify the source window
+to the drop target. Suggestions such as **Copy here**, **Attach** or
+**Insert** use the app's registered file and URL handlers. They describe
+likely actions, without forwarding data to a window on hover. Only a
+drop in the receiving app gives it access to the offer.
+
+[Relay](../shell/src/orbitrelay.cpp) holds one offer in shell memory for
+five minutes at most, until lock or until the taskbar variant changes.
+It accepts up to 32,768 UTF-16 code units of text or 16 local file URLs.
+The paths refer to the current files. File contents stay with their owners.
+Relay reads data only on drop and leaves the clipboard alone. A rejected
+drag leaves the item available. A client accepting the copy ends the
+handoff. Any conflict prompt, save or send belongs to that client.
+
+File Explorer and the desktop honor copy-only offers even on the same
+disk and refuse to trash them. Before replacing entries, Explorer checks
+the full selection against approved replacements and nested merges.
+The `files-copies`, `files-views-tabs`, `shell-desktop-clipboard` and
+`shell-orbit-relay` suites cover these boundaries.
+
 ## 10. Badges and progress
 
 ### 10.1 The interface
@@ -428,6 +459,12 @@ display. KDE and COSMIC let each panel pick its edge, macOS' Dock has
 three; one choice for every display keeps a single picture of where things
 are, and a taskbar per display is already a choice of its own.
 
+Orbit offers Top and Bottom here and remembers the choice separately.
+Moving the bar moves Start, the clock and the tray together. Toasts follow
+the clock and open toward the center of the display. The optional compact
+layout reduces the reserved height from 64 to 44 logical pixels. Changing
+the edge or height keeps the item held by Relay.
+
 ### 11.2 Layout
 
 - **Top** mirrors bottom: the same row, the hairline on the edge facing the
@@ -475,6 +512,23 @@ with their window, below the bar. Only those of a window drawn above the bar
 (fullscreen in the foreground, and its dialogs) use the whole output. A tray icon is dragged off the bar towards the middle of the screen to
 go in the drawer, whichever edge that is.
 
+With the **Orbit** taskbar, the clock and system icons open the same
+panel on the right, as do Win+N and Win+A. Its first page collects popups
+into the regular notification history. Wi-Fi, Bluetooth, Night light and
+Do not disturb use the same switches as the other layouts. A wired-only
+desktop shows its network, and Bluetooth appears only with a radio or a
+blocked platform switch. The calendar and the complete quick settings
+open from the two buttons beside Notifications. The footer offers the
+battery status when available, Lock and a separate Power menu. Sleep and
+hibernate use the same lock-before-sleep path as Start.
+
+Orbit's media controls follow the media keys' MPRIS player selection,
+limited to playing and paused players. The shell asks asynchronously when
+the player list, track, controls or playback state changes. It only requests
+metadata while Orbit is active and the session is unlocked. Play/pause
+addresses the player shown. Local cover art goes through the asynchronous
+file thumbnail provider, and remote artwork uses a music icon.
+
 What opens from the **keyboard** (Start with Win, quick settings with
 Win+A, the notification center with Win+N, Task View, the clipboard, Alt+Tab,
 the Win+X menu, and the volume, Caps Lock and desktop indicators) opens on
@@ -508,6 +562,8 @@ New keys (`vela-shell.conf`, unless said):
 
 | Key | Default | Meaning |
 |---|---|---|
+| `taskbar/orbitPosition` | `top` | `top` or `bottom` for the Orbit islands (§11) |
+| `taskbar/orbitCompact` | `false` | Use the shorter Orbit row (§11) |
 | `taskbar/windowsFrom` | `desktop` | `desktop` or `all` (§4) |
 | `taskbar/appsOn` | `all` | `all` or `window` (§4) |
 | `taskbar/clickActive` | `previews` | `previews` or `next` (§6) |

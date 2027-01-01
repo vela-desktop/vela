@@ -4354,6 +4354,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Scegliere una lettera</translation>
     </message>
     <message>
+        <source>Orbit keeps its own pinned apps, hidden apps and shortcuts. The first three pins appear on the ring.</source>
+        <translation>Orbit gestisce separatamente le app fissate, le app nascoste e le scorciatoie. Le prime tre app fissate appaiono sull’anello.</translation>
+    </message>
+    <message>
         <source>Click a letter in the list</source>
         <translation>Clic su una lettera della lista</translation>
     </message>
@@ -4713,6 +4717,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Allineamento della barra delle applicazioni</translation>
     </message>
     <message>
+        <source>Orbit places Start on the left and the clock in the center.</source>
+        <translation>Orbit posiziona Start a sinistra e l’orologio al centro.</translation>
+    </message>
+    <message>
         <source>%1 keeps the apps at the left: the alignment applies with another style</source>
         <translation>%1 tiene le app a sinistra: l&apos;allineamento vale con un altro stile</translation>
     </message>
@@ -4832,6 +4840,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Le finestre aperte e i desktop virtuali (anche con Win+Tab)</translation>
     </message>
     <message>
+        <source>Other layouts keep their own position.</source>
+        <translation>Gli altri layout mantengono la propria posizione.</translation>
+    </message>
+    <message>
         <source>Time format</source>
         <translation>Formato dell&apos;ora</translation>
     </message>
@@ -4898,6 +4910,14 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Right</source>
         <translation>A destra</translation>
+    </message>
+    <message>
+        <source>Compact Orbit taskbar</source>
+        <translation>Barra delle applicazioni Orbit compatta</translation>
+    </message>
+    <message>
+        <source>Save space with a shorter bar and smaller gaps.</source>
+        <translation>Riduci l’altezza della barra e la spaziatura per lasciare più spazio alle finestre.</translation>
     </message>
     <message>
         <source>Show the taskbar on all displays</source>

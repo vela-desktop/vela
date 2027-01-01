@@ -183,19 +183,14 @@ Item {
                 dragIconSize: 48
             }
             FileDropArea {
+                operations: view.operations
                 id: cellDrop
                 anchors.fill: parent
                 enabled: !!view.operations && cell.isDir
                 onFilesEntered: drag => {
                     if (drag.urls.map(u => u.toString()).indexOf(cell.url) >= 0) drag.accepted = false
                 }
-                onFilesDropped: drop => {
-                    const urls = drop.urls.map(u => u.toString())
-                    if (urls.indexOf(cell.url) >= 0) return
-                    const act = view.operations.dropActionFromModifiers()
-                    view.operations.drop(urls, cell.path, act)
-                    drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-                }
+                transfer: (urls, action) => !urls.includes(cell.url) && operations.drop(urls, cell.path, action)
             }
         }
 
@@ -229,14 +224,11 @@ Item {
     }
 
     FileDropArea {
+        operations: view.operations
         enabled: !!view.operations
         anchors.fill: grid
         z: -2
         onFilesEntered: drag => { if (!view.tab.writable) drag.accepted = false }
-        onFilesDropped: drop => {
-            const act = view.operations.dropActionFromModifiers()
-            view.tab.dropHere(drop.urls.map(u => u.toString()), act)
-            drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-        }
+        transfer: (urls, action) => view.tab.dropHere(urls, action)
     }
 }

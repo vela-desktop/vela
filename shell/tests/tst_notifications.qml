@@ -35,6 +35,17 @@ Item {
     SignalSpy { id: listDismissed; target: list; signalName: "dismissed" }
 
     Component {
+        id: islandComponent
+        OrbitNotification {
+            width: preferredWidth
+            height: implicitHeight
+            repliesEnabled: true
+            saverAvailable: true
+            batteryPercent: 10
+        }
+    }
+
+    Component {
         id: toastComponent
         NotificationToast {
             width: 356
@@ -67,6 +78,96 @@ Item {
             const t = createTemporaryObject(toastComponent, root, Object.assign({ x: 12, y: 12 }, properties || {}))
             verify(t)
             return t
+        }
+
+        function notice(properties) {
+            return Object.assign({
+                summary: "Ada Lovelace", body: "The engine's notes", appName: "Mail", icon: "",
+                hasDefaultAction: true, critical: false, leaving: false, replyRevision: 0, transferComplete: false,
+                replyPlaceholder: "To Ada", lowBattery: false, actions: [{ key: "read", label: "Mark read" }]
+            }, properties || {})
+        }
+
+        function test_orbit_success_expands_to_full_transfer_details() {
+            const card = createTemporaryObject(islandComponent, root, { notice: notice({ transferComplete: true }) })
+            compare(card.width, 250)
+            const before = card.height
+            mouseMove(card, 120, 20)
+            tryCompare(card, "expanded", true)
+            compare(card.width, 430)
+            verify(card.height > before)
+        }
+
+        function test_orbit_hover_and_actions() {
+            const card = createTemporaryObject(islandComponent, root, { notice: notice() })
+            const invoked = createTemporaryObject(spy, root, { target: card, signalName: "invoked" })
+            const dismissed = createTemporaryObject(spy, root, { target: card, signalName: "dismissed" })
+            verify(!card.expanded)
+            compare(card.width, 398)
+            const before = card.height
+            mouseMove(card, 120, 25)
+            tryCompare(card, "expanded", true)
+            compare(card.width, 430)
+            verify(card.height > before)
+            waitForRendering(card)
+            verify(!findChild(card, "orbitReply").visible)
+            mouseClick(findButton(card, "Open"))
+            mouseClick(findButton(card, "Mark read"))
+            compare(invoked.count, 2)
+            compare(invoked.signalArguments[0][0], "default")
+            compare(invoked.signalArguments[1][0], "read")
+            mouseClick(findButton(card, "Dismiss"))
+            compare(dismissed.count, 1)
+            card.notice = notice({ leaving: true })
+            mouseClick(findButton(card, "Open"))
+            compare(invoked.count, 2)
+        }
+
+        function test_orbit_reply_belongs_to_one_message() {
+            const card = createTemporaryObject(islandComponent, root, { notice: notice({ replyRevision: 1 }) })
+            const replied = createTemporaryObject(spy, root, { target: card, signalName: "replied" })
+            mouseMove(card, 120, 25)
+            const field = findChild(card, "orbitReply")
+            tryCompare(field, "visible", true)
+            compare(field.placeholderText, "To Ada")
+            waitForRendering(card)
+            verify(!card.editing)
+            mouseClick(field)
+            verify(card.editing)
+            keyClick(Qt.Key_Return)
+            compare(replied.count, 0)
+            keyClick(Qt.Key_A)
+            keyClick(Qt.Key_Return)
+            compare(replied.count, 1)
+            compare(replied.signalArguments[0][0], 1)
+            compare(replied.signalArguments[0][1], "a")
+            card.notice = notice({ replyRevision: 2 })
+            compare(field.text, "")
+            verify(!card.editing)
+            mouseClick(field)
+            keyClick(Qt.Key_B)
+            card.repliesEnabled = false
+            verify(!field.visible)
+            compare(field.text, "")
+            verify(!card.editing)
+        }
+
+        function test_orbit_energy_saver() {
+            const card = createTemporaryObject(islandComponent, root, { notice: notice({ lowBattery: true }) })
+            const saved = createTemporaryObject(spy, root, { target: card, signalName: "saveEnergy" })
+            const button = findButton(card, "Enable energy saver")
+            verify(button.visible)
+            mouseMove(card, 270, 20)
+            waitForRendering(card)
+            verify(!card.expanded)
+            compare(card.width, 348)
+            mouseClick(button)
+            compare(saved.count, 1)
+            card.saverAvailable = false
+            verify(!button.visible)
+            card.notice = notice()
+            card.saverAvailable = true
+            verify(!button.visible)
         }
 
         // --- toasts ---

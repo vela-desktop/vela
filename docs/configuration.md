@@ -110,6 +110,13 @@ The user's own keyboard shortcuts live in `$XDG_CONFIG_HOME/vela/shortcuts.conf`
 
 ### Theme files
 
+Select **Vela Orbit** in Settings → Personalization → Themes or set
+`theme=vela-orbit` in `vela.conf`. Choose **From the theme** for Start and
+the taskbar to see both layouts. The separate `startmenu-style=orbit` and
+`taskbar-style=orbit` choices bring the radial launcher and the three islands
+to other themes. Orbit remembers its own Start lists, taskbar edge and
+compact setting. Switching away restores the other layouts’ choices. See [Vela Orbit](theme-system.md#vela-orbit).
+
 A **theme** is a complete look of the shell and of Vela's apps: colors and corner radii, the blur behind the shell's panels, and the shape of any shell surface. A **style** changes one surface of the shell over the theme, like Windhawk's three stylers: the taskbar, the Start menu, or quick settings with the notification center. `theme=mine` loads the first `vela/themes/mine.conf` found in `~/.config` (your own) and then in the data directories (`/usr/share/vela/themes/`, the installed ones); `taskbar-style=aero` loads `vela/themes/taskbar/aero.conf` the same way. A style's values win over the theme's. The shell and the apps reload them when they, or what they inherit, change.
 
 Vela's own look is a theme like the others, `vela.conf` (Vela Official): it sets no token, so every one keeps Vela's value, and it is the one used when `theme=` names none. The other installed themes are Lowell137's **Window Glass** (`window-glass.conf`, after Windhawk's WindowGlass: flat gray glass over a light blur, a floating pill taskbar as wide as its apps, round Start and quick settings, and a see-through Settings; the surfaces of Lowell137's Window Glass styles come with it) **Vela Floating**, Vela Official with a floating taskbar and glass quick settings, and **Vela Expressive** (`vela-expressive.conf`), a look inspired by Material 3 Expressive: tonal colors from the wallpaper, round shapes, lively motion and its own quick settings, notification center and Start ([Expressive look](#expressive-look)). The installed styles are each on its surface's page in Settings. 22 are Lowell137's, from Windhawk's stylers: one of each look, for the taskbar (11), the Start menu (5) and quick settings with the notification center (6); their names say what they look like, never another product's name, and each file's comments name the Windhawk theme it comes from. Two more, both named **Expressive**, are Vela Expressive's surfaces on their own over any theme: `startmenu/expressive.conf` and `notifications/expressive.conf` (quick settings and the notification center) ([Expressive look](#expressive-look)).
@@ -185,9 +192,9 @@ Variants name layouts Vela implements, never code from the file; the numeric tok
 
 | Token | Layouts |
 |---|---|
-| `taskbar-variant` | `default`, `floating`, `floating-split`, `dock` |
+| `taskbar-variant` | `default`, `floating`, `floating-split`, `dock`, `orbit` |
 | `quicksettings-variant` | `default`, `glass`, `classic`, `expressive` |
-| `startmenu-variant` | `default`, `expressive` |
+| `startmenu-variant` | `default`, `expressive`, `orbit` |
 | `notifications-variant` | `default`, `expressive` |
 | `controls-variant` | `default`, `expressive`: the controls of Vela's apps and shell |
 | `motion-variant` | `default`, `expressive`: Material's spatial curves for what moves in Vela's QML |
@@ -252,6 +259,8 @@ The shell's own choices (wallpaper, accent, mode, taskbar, Start, desktop) are i
 | `lock/mediaControls` | `false` | Show Previous, Play/Pause and Next on the clock. Anyone can operate them while locked. The lock screen never displays track details. |
 | `clock/date` | *(empty)* | The order of a date's day, month and year everywhere in Vela: `dmy` (`14/01/2026`), `mdy` (`01/14/2026`) or `ymd` (`2026-01-14`). Empty or anything else follows the interface language and its region ([dates](development.md#dates)) |
 | `taskbar/position` | `bottom` | The edge of every display the taskbar sits on: `bottom`, `top`, `left` or `right`. Start, the previews and the tray's panels open from that edge; on the left and the right the bar is a column at least 56 wide. |
+| `taskbar/orbitPosition` | `top` | Move all Orbit islands to the `top` or `bottom` of each display |
+| `taskbar/orbitCompact` | `false` | Reserve 44 logical pixels for Orbit instead of 64, keeping 32-unit buttons |
 | `taskbar/windowsFrom` | `desktop` | `desktop` shows windows on the current desktop, `all` shows windows on every desktop. |
 | `taskbar/appsOn` | `all` | `window` limits windows to their display's taskbar when taskbars are on all displays. |
 | `taskbar/clickActive` | `previews` | On an active app with several windows, show `previews` or cycle to the `next` window. |
@@ -270,6 +279,8 @@ The shell's own choices (wallpaper, accent, mode, taskbar, Start, desktop) are i
 | `start/icon` | `vela` | The Start button's icon: `vela` (the sail), `distribution` (os-release's `LOGO=`, from the icon theme or a loose file in `icons/` or `pixmaps/`) or `picture`; one that can't be shown (no logo, a picture gone or not a picture) is the sail |
 | `start/iconPicture` | | The picture's file for `start/icon=picture`; the shell watches it, so an edited or deleted picture shows at once |
 | `start/showPinned` | `true` | The apps pinned to Start above all apps; off, Start opens on all apps and keeps the pins (`start/pinned`) |
+| `start/orbitShowPinned` | `true` | Show Orbit’s pinned apps, including the first three on the ring |
+| `start/orbitPinned`, `start/orbitHidden`, `start/orbitShortcuts` | [Start defaults](start-menu.md#orbit-overview) | The Orbit Start layout’s ordered pins, hidden apps and shortcuts beside Power |
 | `appearance/accentSource` | `theme` | Where the accent comes from: `theme` (the theme's wish: its `color-source`), `wallpaper` (the wallpaper's color) or `chosen` (`appearance/accent`, the color chosen in Settings > Colors). A theme's own `accent` wins over all three ([Expressive look](#expressive-look)) |
 | `desktop/showIcons` | `true` | The Desktop folder's icons on the main display (Settings → Background, or the desktop's menu) |
 | `menus/hidden` | empty | The context-menu entries turned off in Settings → Personalization → Context menu, by key (`desktop.view`, `file.copy`, `service/<file>/<action>`...); the shell and Files hide them at once ([context menus](renderer.md#14-context-menus)) |

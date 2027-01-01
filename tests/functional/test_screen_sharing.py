@@ -360,6 +360,33 @@ class TheIndicator(test_shell.RealShell):
         share.stdin.close()
         share.wait(5)
 
+    def test_orbit_sharing_card(self):
+        self.use_checkout_themes()
+        with open(self.vela.config_path(), "w") as conf:
+            conf.write("theme=vela-orbit\n")
+        self.vela.command("reload-config")
+        self.vela.wait_for(lambda s: (bar := self.layer(s, "vela-taskbar")) and bar["h"] == 64,
+                           what="Orbit taskbar")
+        share = subprocess.Popen([tool("vela-share"), "ext-output", "0"], env=self.vela.client_env,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.vela.clients.append(share)
+        first_frame_of(self, share)
+        panel = "vela-orbit-sharing"
+        share.stdout.close()
+        # A screenshot does not count. Wait until the compositor reports a session.
+        self.vela.wait_for(lambda s: sharing(s["capture"]), what="capture registered")
+        with self.input_session() as send:
+            send("move", 960, 32, "sleep", 350, "click")
+            self.vela.wait_for(lambda s: (card := self.layer(s, panel)) and card["y"] == 0
+                               and card["x"] * 2 + card["w"] == 1920, what="sharing details at the clock")
+            self.send_notification("During the capture")
+            time.sleep(0.5 * TIME_SCALE)
+            self.assertFalse(self.mapped(self.vela.state(), "vela-notifications"))
+            self.assertTrue(self.mapped(self.vela.state(), panel))
+            share.stdin.close()
+            share.wait(5)
+            self.vela.wait_for(lambda s: not self.mapped(s, panel), what="sharing details close after grace")
+
     def test_the_shells_own_previews_are_not_sharing(self):
         # One short session per preview update, never held for a second.
         self.vela.open_window()

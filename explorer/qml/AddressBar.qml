@@ -134,14 +134,11 @@ Item {
                                                                                      : bar.tab.navigate(crumb.modelData.location)
                             }
                             FileDropArea {
+                                operations: Ops
                                 id: crumbDrop
                                 anchors.fill: parent
                                 enabled: crumb.modelData.location.startsWith("/")
-                                onFilesDropped: drop => {
-                                    const act = Ops.dropActionFromModifiers()
-                                    Ops.drop(drop.urls.map(u => u.toString()), crumb.modelData.location, act)
-                                    drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-                                }
+                                transfer: (urls, action) => operations.drop(urls, crumb.modelData.location, action)
                             }
                         }
                         // The arrow: this piece's subfolders.

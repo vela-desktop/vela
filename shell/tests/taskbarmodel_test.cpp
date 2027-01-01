@@ -256,6 +256,69 @@ private slots:
             QStringList { QStringLiteral("w-dialog") });
     }
 
+    void startDistinguishesAppsOnTheSameButton()
+    {
+        AppModel apps;
+        apps.reload();
+        FakeWindows windows;
+        TaskbarModel model(&apps, &windows);
+        const QString package = QStringLiteral("mail.desktop");
+        const QString flatpak = QStringLiteral("org.example.Mail.desktop");
+        const QString appId = QStringLiteral("org.example.Mail");
+        model.pin(package);
+        FakeWindow* first = windows.open(QStringLiteral("first"), QStringLiteral("Inbox"), appId);
+        FakeWindow* second = windows.open(QStringLiteral("second"), QStringLiteral("Sent"), appId, { activated });
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.keyAt(0), package);
+        QVERIFY(!model.runningDesktopIds().contains(package));
+        QVERIFY(!model.showDesktopApp(package));
+        QVERIFY(requests.isEmpty());
+        QVERIFY(model.runningDesktopIds().contains(flatpak));
+        QVERIFY(model.showDesktopApp(flatpak));
+        QCOMPARE(requests.takeLast(), QStringLiteral("activate second"));
+
+        second->describe(QStringLiteral("Sent"), appId);
+        first->describe(QStringLiteral("Inbox"), appId, { activated });
+        first->describe(QStringLiteral("Inbox"), appId);
+        windows.open(QStringLiteral("native"), QStringLiteral("Drafts"), QStringLiteral("mail"), { activated });
+        QCOMPARE(role(model, 0, TaskbarModel::WindowCountRole).toInt(), 3);
+        QVERIFY(model.runningDesktopIds().contains(package));
+        QVERIFY(model.showDesktopApp(package));
+        QCOMPARE(requests.takeLast(), QStringLiteral("activate native"));
+        QVERIFY(model.showDesktopApp(flatpak));
+        QCOMPARE(requests.takeLast(), QStringLiteral("activate first"));
+
+        first->closeNow();
+        QVERIFY(model.showDesktopApp(flatpak));
+        QCOMPARE(requests.takeLast(), QStringLiteral("activate second"));
+        second->closeNow();
+        QVERIFY(!model.runningDesktopIds().contains(flatpak));
+        QVERIFY(!model.showDesktopApp(flatpak));
+        QVERIFY(model.runningDesktopIds().contains(package));
+    }
+
+    void fullscreenFollowsActivation()
+    {
+        AppModel apps;
+        FakeWindows windows;
+        TaskbarModel model(&apps, &windows);
+        const QString id = QStringLiteral("player");
+        constexpr uint32_t fullscreen = ForeignToplevel::state_fullscreen;
+        QVERIFY(!model.fullscreenActive());
+        FakeWindow* player = windows.open(id, id, id, { fullscreen });
+        FakeWindow* editor = windows.open(QStringLiteral("edit"), {}, QStringLiteral("editor"), { activated });
+        QVERIFY(!model.fullscreenActive());
+        editor->describe({}, QStringLiteral("editor"));
+        player->describe(id, id, { fullscreen, activated });
+        QVERIFY(model.fullscreenActive());
+        player->describe(id, id, { fullscreen });
+        QVERIFY(!model.fullscreenActive());
+        player->describe(id, id, { fullscreen, activated });
+        QVERIFY(model.fullscreenActive());
+        player->describe(id, id, { activated });
+        QVERIFY(!model.fullscreenActive());
+    }
+
     // Dragged within its group: pinned apps stay first, and the order lasts.
     void moveWithinTheGroup()
     {
@@ -443,6 +506,7 @@ private slots:
         // brings the dialog.
         state({ { "attention", QStringList { "w-ask" } } });
         QVERIFY(role(model, 0, TaskbarModel::AttentionRole).toBool());
+        QCOMPARE(role(model, 0, TaskbarModel::AttentionTitleRole).toString(), QStringLiteral("Ask"));
         model.activate(0);
         QCOMPARE(requests.takeLast(), QStringLiteral("activate w-ask"));
 

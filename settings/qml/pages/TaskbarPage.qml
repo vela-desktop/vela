@@ -55,21 +55,41 @@ Page {
     }
 
     CardGroup {
+        id: behaviors
+        readonly property var prefs: Prefs
         title: qsTr("Taskbar behaviors")
         // The edge of every display it sits on (docs/taskbar.md §11).
         Card {
             icon: "view-split-left-right"
             title: qsTr("Taskbar position")
+            description: alignmentCard.orbit ? qsTr("Other layouts keep their own position.") : ""
             trailing: Choice {
                 objectName: "taskbarPosition"
                 readonly property var values: ["bottom", "top", "left", "right"]
-                model: [qsTr("Bottom"), qsTr("Top"), qsTr("Left"), qsTr("Right")]
-                currentIndex: Math.max(0, values.indexOf(Prefs.taskbarPosition))
-                onChosen: index => Prefs.taskbarPosition = values[index]
+                model: alignmentCard.orbit ? [qsTr("Bottom"), qsTr("Top")]
+                    : [qsTr("Bottom"), qsTr("Top"), qsTr("Left"), qsTr("Right")]
+                currentIndex: Math.max(0, values.indexOf(alignmentCard.orbit ? behaviors.prefs.orbitPosition : behaviors.prefs.taskbarPosition))
+                onChosen: index => {
+                    if (alignmentCard.orbit)
+                        behaviors.prefs.orbitPosition = values[index]
+                    else
+                        behaviors.prefs.taskbarPosition = values[index]
+                }
+            }
+        }
+        Card {
+            visible: alignmentCard.orbit
+            icon: "zoom-out"
+            title: qsTr("Compact Orbit taskbar")
+            description: qsTr("Save space with a shorter bar and smaller gaps.")
+            trailing: Switch {
+                objectName: "orbitCompact"
+                checked: behaviors.prefs.orbitCompact
+                onToggled: behaviors.prefs.orbitCompact = checked
             }
         }
         // Disabled, with the reason, while a pill places the apps itself.
-        TaskbarAlignmentCard {}
+        TaskbarAlignmentCard { id: alignmentCard }
         Card {
             title: qsTr("Show windows from")
             trailing: Choice {

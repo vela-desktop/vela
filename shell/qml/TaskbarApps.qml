@@ -112,10 +112,11 @@ Item {
         onWidthChanged: root.geometryChanged()
         onHeightChanged: root.geometryChanged()
 
-        Grid {
+        // Both dimensions are implicit, so there is one line in either
+        // direction. A change of edge never constrains a grid to 1x1.
+        Flow {
             id: row
-            rows: root.vertical ? -1 : 1
-            columns: root.vertical ? 1 : -1
+            flow: root.vertical ? Flow.TopToBottom : Flow.LeftToRight
             spacing: root.spacing
             add: Transition {
                 NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.normal }

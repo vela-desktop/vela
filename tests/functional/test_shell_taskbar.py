@@ -590,9 +590,8 @@ class TrayDrawerOnTheLeft(TrayDrawer):
 
 
 @unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
-class TaskbarEdges(test_shell.RealShell):
-    """The bar moved to every edge and back to the bottom is laid out as at
-    first (docs/taskbar.md §11): the clock's lines still end on the right."""
+class TaskbarPosition(test_shell.RealShell):
+    """Move the bar and read the clock at the right of a bottom bar."""
     shell_settings = "[taskbar]\npinned=\nshowDate=true\n"
 
     def move_to(self, position):
@@ -617,6 +616,25 @@ class TaskbarEdges(test_shell.RealShell):
                   if sum(image.at(x, y)) > 600]
             ends.append(max(xs) if xs else None)
         return ends
+
+
+class TaskbarSideStartup(TaskbarPosition):
+    """Starting on a side exercises a different path from changing edges later."""
+
+    shell_settings = "[taskbar]\nposition=left\npinned=\nshowDate=true\n"
+
+    def test_first_row_after_a_column(self):
+        self.vela.wait_for(lambda s: (self.layer(s, "vela-taskbar") or {}).get("w") == 56, what="a side bar")
+        self.move_to("bottom")
+        time_end, date_end = self.line_ends()
+        self.assertIsNotNone(time_end)
+        self.assertIsNotNone(date_end)
+        self.assertLessEqual(abs(time_end - date_end), 2)
+
+
+class TaskbarEdges(TaskbarPosition):
+    """The bar moved to every edge and back to the bottom is laid out as at
+    first (docs/taskbar.md §11): the clock's lines still end on the right."""
 
     def test_back_at_the_bottom_after_every_edge(self):
         self.vela.wait_for(lambda s: self.layer(s, "vela-taskbar"), what="the taskbar")

@@ -39,16 +39,21 @@ public:
     {
         bus.connect(service, path, service, QStringLiteral("ActivationToken"), this, SLOT(token(uint, QString)));
         bus.connect(service, path, service, QStringLiteral("ActionInvoked"), this, SLOT(action(uint, QString)));
+        bus.connect(service, path, service, QStringLiteral("NotificationReplied"), this, SLOT(replied(uint, QString)));
         bus.connect(service, path, service, QStringLiteral("NotificationClosed"), this, SLOT(closed(uint, uint)));
     }
     ~App() override { QDBusConnection::disconnectFromBus(m_name); }
 
     // The server is in this same thread: a blocking call would never return.
-    uint notify(const QString& summary, uint replaces = 0, const QVariantMap& hints = {})
+    uint notify(const QString& summary, uint replaces = 0, const QVariantMap& hints = {}, bool inlineReply = false)
     {
         QDBusMessage call = QDBusMessage::createMethodCall(service, path, service, QStringLiteral("Notify"));
-        call << m_name << replaces << QString() << summary << QString()
-             << QStringList { QStringLiteral("default"), QStringLiteral("Open") } << hints << 0;
+        QStringList actions { QStringLiteral("default"), QStringLiteral("Open") };
+        if (inlineReply) {
+            actions << QStringLiteral("inline-reply") << QStringLiteral("Reply") << QStringLiteral("read")
+                    << QStringLiteral("Mark read");
+        }
+        call << m_name << replaces << QString() << summary << QString() << actions << hints << 0;
         QDBusPendingCallWatcher reply(bus.asyncCall(call));
         QSignalSpy finished(&reply, &QDBusPendingCallWatcher::finished);
         return finished.wait(5000) ? QDBusPendingReply<uint>(reply).value() : 0;
@@ -67,6 +72,7 @@ public:
 public slots:
     void token(uint id, const QString& token) { heard << QStringLiteral("token %1 %2").arg(id).arg(token); }
     void action(uint id, const QString& key) { heard << QStringLiteral("action %1 %2").arg(id).arg(key); }
+    void replied(uint id, const QString& text) { heard << QStringLiteral("reply %1 %2").arg(id).arg(text); }
     void closed(uint id, uint reason) { heard << QStringLiteral("closed %1 %2").arg(id).arg(reason); }
 
 private:
@@ -147,6 +153,73 @@ private slots:
         QTRY_COMPARE(m_app->heard, QStringList(QStringLiteral("token %1 secret").arg(id)) + common);
         // Another app must not be able to use the token.
         QTRY_COMPARE(m_other->heard, common);
+    }
+
+    void privateInlineReply()
+    {
+        QVERIFY(!m_server->GetCapabilities().contains(QStringLiteral("inline-reply")));
+        m_server->setInlineRepliesEnabled(true);
+        QVERIFY(m_server->GetCapabilities().contains(QStringLiteral("inline-reply")));
+        const QVariantMap hints { { QStringLiteral("x-kde-reply-placeholder-text"), QStringLiteral("To Ada") },
+            { QStringLiteral("x-vela-low-battery"), true }, { QStringLiteral("x-vela-transfer-complete"), true } };
+        const uint id = m_app->notify(QStringLiteral("Draft"), 0, hints, true);
+        QVERIFY(id);
+        const auto row = m_server->index(0);
+        QVERIFY(!row.data(NotificationServer::LowBatteryRole).toBool());
+        QVERIFY(!row.data(NotificationServer::TransferCompleteRole).toBool());
+        QVERIFY(row.data(NotificationServer::HasDefaultActionRole).toBool());
+        QCOMPARE(row.data(NotificationServer::ActionsRole).toList().size(), 1);
+        QCOMPARE(row.data(NotificationServer::ReplyPlaceholderRole).toString(), QStringLiteral("To Ada"));
+        const uint revision = row.data(NotificationServer::ReplyRevisionRole).toUInt();
+        QVERIFY(revision);
+        QVERIFY(!m_server->reply(id, revision, QStringLiteral("   ")));
+        QVERIFY(!m_server->reply(id, revision, QString(maxNotificationBodyChars + 1, QLatin1Char('a'))));
+        m_server->setInlineRepliesEnabled(false);
+        QVERIFY(!m_server->reply(id, revision, QStringLiteral("private")));
+        m_server->setInlineRepliesEnabled(true);
+        const uint other = m_other->notify(QStringLiteral("Copy"), id, hints, true);
+        QVERIFY(other && other != id);
+        QVERIFY(!m_server->reply(other, revision, QStringLiteral("private")));
+        QVERIFY(m_server->reply(id, revision, QStringLiteral("private")));
+        QVERIFY(!m_server->reply(id, revision, QStringLiteral("twice")));
+        QVERIFY(!m_done);
+        const QString closed = QStringLiteral("closed %1 2").arg(id);
+        QTRY_COMPARE(m_app->heard, QStringList({ QStringLiteral("reply %1 private").arg(id), closed }));
+        QTRY_COMPARE(m_other->heard, QStringList({ closed }));
+    }
+
+    void replacingOrCollectingRevokesReplies()
+    {
+        m_server->setInlineRepliesEnabled(true);
+        const uint id = m_app->notify(QStringLiteral("First"), 0, {}, true);
+        const auto revision = [this] {
+            return m_server->index(0).data(NotificationServer::ReplyRevisionRole).toUInt();
+        };
+        const uint first = revision();
+        QVERIFY(first);
+        QCOMPARE(m_app->notify(QStringLiteral("Second"), id, {}, true), id);
+        QVERIFY(revision() && revision() != first);
+        QVERIFY(!m_server->reply(id, first, QStringLiteral("obsolete")));
+        QCOMPARE(m_app->notify(QStringLiteral("No more replies"), id), id);
+        QCOMPARE(revision(), 0u);
+        QCOMPARE(m_app->notify(QStringLiteral("Last"), id, {}, true), id);
+        const uint last = revision();
+        m_server->collectPopups();
+        QVERIFY(!m_server->reply(id, last, QStringLiteral("expired")));
+        QCOMPARE(m_server->history()->property("count").toInt(), 1);
+        QVERIFY(m_app->heard.isEmpty());
+    }
+
+    void senderGoneRevokesReply()
+    {
+        m_server->setInlineRepliesEnabled(true);
+        const uint id = m_app->notify(QStringLiteral("Leaving"), 0, {}, true);
+        const auto row = m_server->index(0);
+        const uint revision = row.data(NotificationServer::ReplyRevisionRole).toUInt();
+        QVERIFY(revision);
+        m_app.reset();
+        QTRY_COMPARE(row.data(NotificationServer::ReplyRevisionRole).toUInt(), 0u);
+        QVERIFY(!m_server->reply(id, revision, QStringLiteral("too late")));
     }
 
     void noTokenStillRunsTheAction()

@@ -25,6 +25,18 @@ Window {
     // Normal desktop selection geometry is intentionally unchanged.
     property bool selectionTraceEnabled: false
 
+    // The desktop takes a copy or, for an ordinary file drag, lets File
+    // Explorer choose the local action. Reject a refused request explicitly.
+    function receiveFiles(drop, target, x, y) {
+        const copy = drop.supportedActions & Qt.CopyAction
+        const move = drop.supportedActions & Qt.MoveAction
+        const action = copy && move ? 0 : copy ? 1 : 2
+        if ((copy || move) && Desktop.drop(drop.urls.map(u => u.toString()), target, x, y, action))
+            drop.accept(copy ? Qt.CopyAction : Qt.MoveAction)
+        else
+            drop.accepted = false
+    }
+
     Image {
         anchors.fill: parent
         // Drawn already at the output's exact size, in real pixels: sourceSize
@@ -188,9 +200,11 @@ Window {
         if (single && single.isApp) {
             const id = Apps.idForDesktopFile(single.path)
             if (id !== "") {
+                // A deferred command from an old menu cannot edit the other layout.
+                const orbit = Styles.startMenu.orbit
                 entries.push(Shell.startPins.indexOf(id) >= 0
-                    ? { key: "file.pinStart", text: qsTr("Unpin from &Start"), icon: "window-unpin", action: () => Shell.unpinFromStart(id) }
-                    : { key: "file.pinStart", text: qsTr("Pin to &Start"), icon: "window-pin", action: () => Shell.pinToStart(id) })
+                    ? { key: "file.pinStart", text: qsTr("Unpin from &Start"), icon: "window-unpin", action: () => { if (orbit === Styles.startMenu.orbit) Shell.unpinFromStart(id) } }
+                    : { key: "file.pinStart", text: qsTr("Pin to &Start"), icon: "window-pin", action: () => { if (orbit === Styles.startMenu.orbit) Shell.pinToStart(id) } })
             }
         }
         entries.push(
@@ -245,7 +259,7 @@ Window {
             anchors.fill: parent
             enabled: root.primary
             onEntered: drag => {
-                if (!drag.hasUrls) {
+                if (!drag.hasUrls || !(drag.supportedActions & (Qt.CopyAction | Qt.MoveAction))) {
                     drag.accepted = false
                 }
             }
@@ -262,8 +276,7 @@ Window {
                     drop.accept(Qt.MoveAction)
                     return
                 }
-                Desktop.drop(drop.urls.map(u => u.toString()), "", drop.x - Desktop.cellWidth / 2, drop.y - Desktop.iconPixels / 2)
-                drop.accept(Qt.CopyAction)
+                root.receiveFiles(drop, "", drop.x - Desktop.cellWidth / 2, drop.y - Desktop.iconPixels / 2)
             }
         }
 
@@ -585,13 +598,13 @@ Window {
                     enabled: (icon.isDir || icon.isTrash) && root.primary
                     onEntered: drag => {
                         // Not into itself (it's among those dragged).
-                        if (!drag.hasUrls || (drag.source && drag.source.isDesktopIcon && icon.selected)) {
+                        if (!drag.hasUrls || !(drag.supportedActions & (Qt.CopyAction | Qt.MoveAction))
+                                || (drag.source && drag.source.isDesktopIcon && icon.selected)) {
                             drag.accepted = false
                         }
                     }
                     onDropped: drop => {
-                        Desktop.drop(drop.urls.map(u => u.toString()), icon.isTrash ? "trash:/" : icon.path, 0, 0)
-                        drop.accept(Qt.CopyAction)
+                        root.receiveFiles(drop, icon.isTrash ? "trash:/" : icon.path, 0, 0)
                     }
                 }
                 Rectangle {

@@ -64,6 +64,9 @@ class TestTransferOps : public QObject {
     Q_PROPERTY(int previewRequests READ previewRequests NOTIFY previewRequestsChanged)
 public:
     QMimeData m_drag;
+    int m_lastDropAction = -1;
+    int m_modifierAction = 0;
+    bool m_acceptDrop = true;
     QObject* m_trashSelection = new vela::files::removal::TrashSelection(this);
     TestTransferOps()
     {
@@ -113,7 +116,7 @@ public:
     // What a file's menu asks (TabPage.qml), and what it ran.
     bool canPaste() const { return true; }
     int activeJobCount() const { return 0; }
-    Q_INVOKABLE bool enterFiles(QQuickItem* target, int x, int y)
+    Q_INVOKABLE bool enterFiles(QQuickItem* target, int x, int y, int actions = Qt::CopyAction)
     {
         m_drag.setUrls({ QUrl::fromLocalFile(folder + QStringLiteral("/file-001.txt")) });
 #if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
@@ -121,23 +124,30 @@ public:
 #else
         const QPoint pos = target->mapToScene(QPointF(x, y)).toPoint();
 #endif
-        QDragEnterEvent event(pos, Qt::CopyAction, &m_drag, Qt::LeftButton, Qt::NoModifier);
+        QDragEnterEvent event(pos, Qt::DropActions::fromInt(actions), &m_drag, Qt::LeftButton, Qt::NoModifier);
         QCoreApplication::sendEvent(target->window(), &event);
         return event.isAccepted();
     }
 
-    Q_INVOKABLE bool dropFiles(QQuickItem* target, int x, int y)
+    Q_INVOKABLE bool dropFiles(
+        QQuickItem* target, int x, int y, int actions = Qt::CopyAction, int modifierAction = 0, bool accept = true)
     {
         const QPointF pos = target->mapToScene(QPointF(x, y));
-        QDropEvent event(pos, Qt::CopyAction, &m_drag, Qt::LeftButton, Qt::NoModifier);
+        m_modifierAction = modifierAction;
+        m_acceptDrop = accept;
+        QDropEvent event(pos, Qt::DropActions::fromInt(actions), &m_drag, Qt::LeftButton, Qt::NoModifier);
         QCoreApplication::sendEvent(target->window(), &event);
         return event.isAccepted();
     }
 
-    Q_INVOKABLE int dropActionFromModifiers() const { return 1; }
-    Q_INVOKABLE void drop(const QStringList& paths, const QString&, int, const QString& = {}, const QString& = {})
+    Q_INVOKABLE int dropActionFromModifiers() const { return m_modifierAction; }
+    Q_INVOKABLE int lastDropAction() const { return m_lastDropAction; }
+    Q_INVOKABLE bool drop(
+        const QStringList& paths, const QString&, int action, const QString& = {}, const QString& = {})
     {
+        m_lastDropAction = action;
         emit asked(QStringLiteral("drop"), paths);
+        return m_acceptDrop;
     }
 
     Q_INVOKABLE QVariantMap rename(const QString& path, const QString& name, const QString& key)

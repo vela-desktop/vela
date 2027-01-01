@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
@@ -11,11 +13,12 @@ import Vela.Controls
 // of the installed themes.
 Item {
     id: preview
+    readonly property var prefs: Prefs
     property bool framed: true
     // A theme's tokens (themefile.h): the one in use, as Theme.qml takes it.
     property var themeTokens: Style.theme
-    readonly property bool appsLight: Prefs.light
-    readonly property bool shellLight: Prefs.shellTheme === "light"
+    readonly property bool appsLight: preview.prefs.light
+    readonly property bool shellLight: preview.prefs.shellTheme === "light"
     // Theme.qml's themed(), for a given mode: the window is in the apps'
     // mode, the taskbar in Vela's.
     function themed(key, light, fallback) {
@@ -44,8 +47,8 @@ Item {
             return Style.tonalOf(own, light)
         }
         const asks = themed("color-source", light, "accent") === "wallpaper"
-        const fromWallpaper = Prefs.accentSource === "wallpaper" || (Prefs.accentSource === "theme" && asks)
-        return Style.tonalOf(fromWallpaper && Style.wallpaperColor.valid ? Style.wallpaperColor : Prefs.accent, light)
+        const fromWallpaper = preview.prefs.accentSource === "wallpaper" || (preview.prefs.accentSource === "theme" && asks)
+        return Style.tonalOf(fromWallpaper && Style.wallpaperColor.valid ? Style.wallpaperColor : preview.prefs.accent, light)
     }
     readonly property var appsTonal: tonalFor(appsLight)
     readonly property var shellTonal: tonalFor(shellLight)
@@ -67,7 +70,7 @@ Item {
             radius: Theme.nested(frame.radius, frame.rim, 0)
             Image {
                 anchors.fill: parent
-                source: Prefs.wallpaper.startsWith(":") ? "qrc" + Prefs.wallpaper : "file://" + Prefs.wallpaper
+                source: preview.prefs.wallpaper.startsWith(":") ? "qrc" + preview.prefs.wallpaper : "file://" + preview.prefs.wallpaper
                 sourceSize: Qt.size(616, 368)
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
@@ -103,7 +106,12 @@ Item {
                 // itself, centered or at the left, with the tray in a pill of
                 // its own at the edge (edge 1 and 2).
                 readonly property var layout: Style.taskbarLayout(preview.themeTokens || {}, preview.shellLight,
-                    Prefs.taskbarAlignment)
+                    preview.prefs.taskbarAlignment)
+                readonly property bool orbit: layout.variant === "orbit"
+                readonly property bool compact: orbit && preview.prefs.orbitCompact
+                readonly property int inset: compact ? 2 : layout.floating ? 4 : 0
+                readonly property int sideInset: compact ? 4 : 6
+                readonly property int iconSize: compact ? 6 : 8
                 // Expressive: surface container, as Theme.taskbar; the apps
                 // in on surface variant.
                 readonly property color fill: preview.themed("taskbar", preview.shellLight,
@@ -117,40 +125,62 @@ Item {
                     return Qt.rgba(c.r, c.g, c.b, 0.6)
                 }
                 width: parent.width
-                height: 14
-                y: parent.height - height - (layout.floating ? 4 : 0)
+                height: compact ? 10 : 14
+                y: orbit && preview.prefs.orbitPosition === "top" ? inset : parent.height - height - inset
 
                 Rectangle {
                     // The apps' bar, or pill.
                     objectName: "previewBar"
-                    width: bar.layout.fit ? icons.width + 16 : bar.layout.floating ? parent.width - 12 : parent.width
-                    x: bar.layout.fit && bar.layout.edge === 2 ? 6 : (parent.width - width) / 2
+                    width: bar.layout.fit ? icons.width + 2 * bar.iconSize : bar.layout.floating ? parent.width - 12 : parent.width
+                    x: bar.layout.fit && bar.layout.edge === 2 ? bar.sideInset : (parent.width - width) / 2
                     height: parent.height
-                    radius: bar.layout.floating ? 7 : 0
+                    radius: bar.layout.floating ? height / 2 : 0
                     // On the screen's bottom edge: its corners, the frame's
                     // less its rim.
-                    bottomLeftRadius: bar.layout.floating ? 7 : Theme.nested(frame.radius, frame.rim, 0)
+                    bottomLeftRadius: bar.layout.floating ? radius : Theme.nested(frame.radius, frame.rim, 0)
                     bottomRightRadius: bottomLeftRadius
                     color: bar.fill
                     Row {
                         id: icons
-                        x: bar.layout.fit ? 8 : bar.layout.appsAtLeft ? 6 : (parent.width - width) / 2
+                        x: bar.layout.fit ? bar.iconSize : bar.layout.appsAtLeft ? 6 : (parent.width - width) / 2
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 3
                         Repeater {
-                            model: 5
-                            Rectangle { width: 8; height: 8; radius: 2; color: index === 0 ? preview.accentFill(preview.shellLight) : bar.dot }
+                            model: bar.orbit ? 1 : 5
+                            Rectangle {
+                                required property int index
+                                width: bar.iconSize
+                                height: width
+                                radius: 2
+                                color: index === 0 ? preview.accentFill(preview.shellLight) : bar.dot
+                            }
                         }
+                    }
+                }
+                Rectangle {
+                    visible: bar.orbit
+                    objectName: "previewClock"
+                    anchors.centerIn: parent
+                    height: parent.height
+                    width: Math.min(bar.compact ? 34 : 42, parent.width / 3)
+                    radius: height / 2
+                    color: bar.fill
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: parent.width / 2
+                        height: 4
+                        radius: 2
+                        color: bar.dot
                     }
                 }
                 Rectangle {
                     // The tray's own pill at the screen's edge.
                     visible: bar.layout.fit && bar.layout.edge > 0
                     anchors.right: parent.right
-                    anchors.rightMargin: 6
-                    width: 24
+                    anchors.rightMargin: bar.sideInset
+                    width: bar.compact ? 18 : 24
                     height: parent.height
-                    radius: 7
+                    radius: height / 2
                     color: bar.fill
                     Row {
                         anchors.centerIn: parent

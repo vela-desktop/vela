@@ -264,6 +264,7 @@ private Q_SLOTS:
         notices.start();
         QTRY_COMPARE(summaries(&server), QStringList { mouseLow });
         QCOMPARE(body(&server, mouseLow), QStringLiteral("Recharge the device soon."));
+        QVERIFY(!server.index(0).data(NotificationServer::LowBatteryRole).toBool());
         QCOMPARE(server.index(0).data(NotificationServer::IconRole).toString().contains(QLatin1String("input-mouse")), true);
 
         m_fake->set(mousePath, { { QStringLiteral("WarningLevel"), 4u }, { QStringLiteral("BatteryLevel"), 4u } });
@@ -475,6 +476,7 @@ private Q_SLOTS:
         notices.start();
         QTRY_COMPARE(summaries(&server), QStringList { pcLow });
         QCOMPARE(body(&server, pcLow), QStringLiteral("15% remaining. Plug in your PC."));
+        QVERIFY(server.index(0).data(NotificationServer::LowBatteryRole).toBool());
         // An already identified peripheral fails both its read and retry.
         // The UPS fallback must keep following the system pack.
         const int before = m_fake->reads.value(mousePath);
@@ -484,6 +486,7 @@ private Q_SLOTS:
         m_fake->set(bat0Path, battery(4, 4));
         QTRY_COMPARE(summaries(&server), QStringList { pcCritical });
         QCOMPARE(body(&server, pcCritical), QStringLiteral("4% remaining. Plug in your PC now."));
+        QVERIFY(!server.index(0).data(NotificationServer::LowBatteryRole).toBool());
 
         const PowerState& power = notices.monitor()->powerState();
         QCOMPARE(power.machine, MachineType::Laptop);

@@ -8,6 +8,7 @@
 //   ctest --test-dir build -R appmodel-start
 
 #include "appmodel.h"
+#include "appusage.h"
 #include "knownapps.h"
 
 #include <QAbstractItemModelTester>
@@ -98,6 +99,71 @@ private slots:
         QCOMPARE(AppModel::originOf("/x.desktop", { "chromium", "--app=https://example.org" }, false, false),
             QStringLiteral("Web app"));
         QCOMPARE(AppModel::originOf("/usr/share/applications/gimp.desktop", { "gimp" }, false, false), QString());
+    }
+
+    void orbitDropHints()
+    {
+        QVERIFY(install("mail.desktop", "Mail", "MimeType=x-scheme-handler/mailto;\n"));
+        QVERIFY(install("files.desktop", "Files", "MimeType=inode/directory;\n"));
+        QVERIFY(install("writer.desktop", "Writer", "MimeType=text/plain;\n"));
+        AppModel apps;
+        apps.reload();
+        QCOMPARE(apps.relayTarget("mail", true), "attach");
+        QCOMPARE(apps.relayTarget("files", true), "copy");
+        QCOMPARE(apps.relayTarget("writer", true), "open");
+        QCOMPARE(apps.relayTarget("writer", false), "insert");
+        QVERIFY(apps.relayTarget("files", false).isEmpty());
+        QVERIFY(apps.relayTarget("unknown", true).isEmpty());
+    }
+
+    void orbitGroups()
+    {
+        QVERIFY(install("movie.desktop", "Cinema", "Categories=AudioVideo;Video;\n"));
+        QVERIFY(install("editor.desktop", "Editor", "Categories=TextEditor;Utility;\n"));
+        QVERIFY(install("hidden.desktop", "Hidden", "Categories=Graphics;\n"));
+        QVERIFY(install("private.desktop", "Private", "Categories=Graphics;\nNoDisplay=true\n"));
+        QVERIFY(install("other.desktop", "Other", "Categories=MyAudio;\n"));
+        for (int i = 0; i < 8; ++i) {
+            const auto name = QByteArray("Utility") + QByteArray::number(i);
+            QVERIFY(install(name + ".desktop", name, "Categories=Utility;\n"));
+        }
+        AppModel apps;
+        apps.reload();
+        apps.setHidden({ QStringLiteral("hidden.desktop") });
+        apps.setQuery(QStringLiteral("Movie")); // a Start search cannot filter the ring
+        const auto media = apps.orbitApps("media");
+        const auto work = apps.orbitApps("work");
+        const auto system = apps.orbitApps("system");
+        QCOMPARE(media.size(), 1);
+        QCOMPARE(media.first().toMap().value("id").toString(), "movie.desktop");
+        QVERIFY(!work.isEmpty());
+        QCOMPARE(work.first().toMap().value("name").toString(), "Editor");
+        QCOMPARE(system.size(), 6);
+        QCOMPARE(system.last().toMap().value("id").toString(), "Utility5.desktop");
+        QVERIFY(apps.orbitApps("unknown").isEmpty());
+    }
+
+    void orbitGroupPrefersDifferentTasks()
+    {
+        for (int i = 0; i < 7; ++i) {
+            const auto name = QByteArray("Editor") + QByteArray::number(i);
+            QVERIFY(install(name + ".desktop", name, "Categories=TextEditor;Utility;\n"));
+        }
+        QVERIFY(install("mail.desktop", "Mail", "Categories=Network;Email;\n"));
+        QVERIFY(install("writer.desktop", "Writer", "Categories=Office;WordProcessor;\n"));
+        QTemporaryDir state;
+        AppUsage usage(state.filePath(QStringLiteral("app-usage")));
+        AppModel apps;
+        apps.setUsage(&usage);
+        apps.reload();
+        usage.record(QStringLiteral("Editor6.desktop"));
+        const auto work = apps.orbitApps("work");
+        QCOMPARE(work.size(), 6);
+        QCOMPARE(work.at(0).toMap().value("id").toString(), "Editor6.desktop");
+        QCOMPARE(work.at(1).toMap().value("id").toString(), "writer.desktop");
+        QCOMPARE(work.at(2).toMap().value("id").toString(), "mail.desktop");
+        apps.setHidden({ QStringLiteral("Editor6.desktop") });
+        QCOMPARE(apps.orbitApps("work").constFirst().toMap().value("id").toString(), "Editor0.desktop");
     }
 
     // §5.3: each row's letter, shown on the first of its group; the

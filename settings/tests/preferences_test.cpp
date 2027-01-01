@@ -137,6 +137,15 @@ public slots:
     void SetEnvironment(const QStringList& assignments) { environment += assignments; }
 };
 
+// TaskbarPage opens without looking for a notification area on the bus.
+class EmptyTray : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList items READ items CONSTANT)
+public:
+    QVariantList items() const { return {}; }
+    Q_INVOKABLE void ensureStarted() { }
+};
+
 class PreferencesTest : public QObject {
     Q_OBJECT
 
@@ -295,6 +304,8 @@ private slots:
         Preferences prefs;
         QCOMPARE(prefs.taskbarWindowsFrom(), QStringLiteral("desktop"));
         QCOMPARE(prefs.taskbarPosition(), QStringLiteral("bottom"));
+        QCOMPARE(prefs.orbitPosition(), QStringLiteral("top"));
+        QVERIFY(!prefs.orbitCompact());
         QCOMPARE(prefs.taskbarAppsOn(), QStringLiteral("all"));
         QCOMPARE(prefs.taskbarClickActive(), QStringLiteral("previews"));
         QCOMPARE(prefs.taskbarTrayShown(), QStringList { QStringLiteral("discord") });
@@ -303,6 +314,8 @@ private slots:
         prefs.setTaskbarWindowsFrom(QStringLiteral("all"));
         prefs.setTaskbarPosition(QStringLiteral("diagonal"));
         prefs.setTaskbarPosition(QStringLiteral("left"));
+        prefs.setOrbitPosition(QStringLiteral("bottom"));
+        prefs.setOrbitCompact(true);
         prefs.setTaskbarAppsOn(QStringLiteral("window"));
         prefs.setTaskbarClickActive(QStringLiteral("next"));
         prefs.setTrayIconShown(QStringLiteral("steam"), true);
@@ -315,6 +328,8 @@ private slots:
         expectFreshShell({
             { "taskbar/windowsFrom", "all" },
             { "taskbar/position", "left" },
+            { "taskbar/orbitPosition", "bottom" },
+            { "taskbar/orbitCompact", true },
             { "taskbar/appsOn", "window" },
             { "taskbar/clickActive", "next" },
             { "taskbar/trayShown", QStringList { QStringLiteral("steam"), QStringLiteral("telegram") } },
@@ -326,6 +341,9 @@ private slots:
         // Unknown values, and the values already chosen, write nothing.
         QSignalSpy taskbar(&prefs, &Preferences::taskbarChanged);
         prefs.setTaskbarPosition(QStringLiteral("left"));
+        prefs.setOrbitPosition(QStringLiteral("bottom"));
+        prefs.setOrbitPosition(QStringLiteral("right"));
+        prefs.setOrbitCompact(true);
         prefs.setTaskbarWindowsFrom(QStringLiteral("all"));
         prefs.setTaskbarWindowsFrom(QStringLiteral("everywhere"));
         prefs.setTaskbarAppsOn(QStringLiteral("window"));
@@ -346,12 +364,69 @@ private slots:
         QCOMPARE(taskbar.count(), 1);
         Preferences reread;
         QCOMPARE(reread.superNumberKeys(), QStringLiteral("desktops"));
+        QCOMPARE(reread.orbitPosition(), QStringLiteral("bottom"));
+        QVERIFY(reread.orbitCompact());
 
         BlockedDirectory blocker;
         QVERIFY(blocker.block());
         prefs.setTrayIconShown(QStringLiteral("steam"), false);
         QCOMPARE(prefs.taskbarTrayShown(), (QStringList { QStringLiteral("steam"), QStringLiteral("telegram") }));
         QVERIFY(blocker.restore());
+    }
+
+    void orbitTaskbarPage()
+    {
+        QVERIFY(writeFile(QStringLiteral("config/vela/themes/taskbar/islands.conf"), "taskbar-variant=orbit\n"));
+        Preferences prefs;
+        prefs.setTaskbarPosition(QStringLiteral("right"));
+        EmptyTray tray;
+        QQmlEngine engine;
+        vela::controls::install(engine, Appearance::Mode::Apps);
+        engine.rootContext()->setContextProperty(QStringLiteral("Prefs"), &prefs);
+        engine.rootContext()->setContextProperty(QStringLiteral("TrayIcons"), &tray);
+        engine.rootContext()->setContextProperty(
+            QStringLiteral("root"), QVariantMap { { QStringLiteral("reveal"), QString() } });
+        QFile page(QStringLiteral(SETTINGS_QML_DIR "/pages/TaskbarPage.qml"));
+        QVERIFY(page.open(QIODevice::ReadOnly));
+        QQmlComponent component(&engine);
+        component.setData(page.readAll(), QUrl::fromLocalFile(QStringLiteral(SETTINGS_QML_DIR "/TaskbarPage.qml")));
+        QQuickWindow window;
+        window.resize(900, 900);
+        QScopedPointer<QObject> object(component.createWithInitialProperties(
+            { { QStringLiteral("width"), 900 }, { QStringLiteral("height"), 900 } }));
+        QVERIFY2(object, qPrintable(component.errorString()));
+        qobject_cast<QQuickItem*>(object.data())->setParentItem(window.contentItem());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* position = object->findChild<QQuickItem*>(QStringLiteral("taskbarPosition"));
+        auto* compact = object->findChild<QQuickItem*>(QStringLiteral("orbitCompact"));
+        QVERIFY(position && compact);
+        QCOMPARE(position->property("count").toInt(), 4);
+        QCOMPARE(position->property("currentIndex").toInt(), 3);
+        QVERIFY(!compact->isVisible());
+
+        prefs.setSurfaceStyle(QStringLiteral("taskbar"), QStringLiteral("islands"));
+        QVERIFY(position->isEnabled());
+        QCOMPARE(position->property("count").toInt(), 2);
+        QCOMPARE(position->property("currentIndex").toInt(), 1);
+        QVERIFY(compact->isVisible());
+        QVERIFY(!compact->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(position, "chosen", Q_ARG(int, 0)));
+        compact->forceActiveFocus();
+        QTest::keyClick(&window, Qt::Key_Space);
+        QCOMPARE(prefs.orbitPosition(), QStringLiteral("bottom"));
+        QVERIFY(prefs.orbitCompact());
+        QCOMPARE(prefs.taskbarPosition(), QStringLiteral("right"));
+
+        prefs.setSurfaceStyle(QStringLiteral("taskbar"), QString());
+        QCOMPARE(position->property("currentIndex").toInt(), 3);
+        QVERIFY(!compact->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(position, "chosen", Q_ARG(int, 2)));
+        QCOMPARE(prefs.taskbarPosition(), QStringLiteral("left"));
+        prefs.setSurfaceStyle(QStringLiteral("taskbar"), QStringLiteral("islands"));
+        QCOMPARE(position->property("currentIndex").toInt(), 0);
+        QVERIFY(compact->property("checked").toBool());
+        prefs.setSurfaceStyle(QStringLiteral("taskbar"), QString());
     }
 
     /** Missing desktop helpers must produce a diagnostic without opening another app. */
@@ -1247,6 +1322,54 @@ private slots:
         QCOMPARE(saved(QStringLiteral("appearance/appTheme")).toString(), QStringLiteral("dark"));
     }
 
+    void orbitStartFollowsTheEffectiveStyle()
+    {
+        QVERIFY(writeFile(QStringLiteral("config/vela/themes/startmenu/ring.conf"), "startmenu-variant=orbit\n"));
+        QVERIFY(writeFile(QStringLiteral("config/vela/themes/at-night.conf"), "dark.startmenu-variant=orbit\n"));
+        write("[appearance]\nappTheme=dark\n[start]\nhidden=a.desktop\norbitHidden=b.desktop\n");
+        Preferences prefs;
+        const auto restore = qScopeGuard([&prefs, theme = prefs.visualTheme()] {
+            prefs.setSurfaceStyle(QStringLiteral("startmenu"), QString());
+            prefs.setVisualTheme(theme);
+        });
+        QVERIFY(!prefs.orbitStart());
+        prefs.setStartShortcut(QStringLiteral("files"), false);
+        prefs.setStartPinned(false);
+        prefs.setSurfaceStyle(QStringLiteral("startmenu"), QStringLiteral("ring"));
+        QVERIFY(prefs.orbitStart());
+        QVERIFY(prefs.startPinned());
+        QCOMPARE(prefs.startHidden(), QStringList { QStringLiteral("b.desktop") });
+        QVERIFY(prefs.startShortcuts().contains(QStringLiteral("files")));
+        Preferences other;
+        other.setStartShortcut(QStringLiteral("music"), true);
+        prefs.setStartShortcut(QStringLiteral("home"), true);
+        QVERIFY(prefs.startShortcuts().contains(QStringLiteral("music")));
+        prefs.showInStart(QStringLiteral("b.desktop"));
+        QVERIFY(!saved(QStringLiteral("start/orbitHidden")).isValid());
+        QCOMPARE(saved(QStringLiteral("start/hidden")).toStringList(), QStringList { QStringLiteral("a.desktop") });
+        prefs.setSurfaceStyle(QStringLiteral("startmenu"), QString());
+        QVERIFY(!prefs.orbitStart());
+        QVERIFY(!prefs.startPinned());
+        QVERIFY(!prefs.startShortcuts().contains(QStringLiteral("home")));
+        prefs.showInStart(QStringLiteral("a.desktop"));
+
+        prefs.setVisualTheme(QStringLiteral("at-night"));
+        QVERIFY(prefs.orbitStart());
+        QVERIFY(prefs.startShortcuts().contains(QStringLiteral("home")));
+        prefs.setShellTheme(QStringLiteral("light"));
+        QVERIFY(!prefs.orbitStart());
+        QVERIFY(prefs.startHidden().isEmpty());
+        prefs.setShellTheme(QStringLiteral("dark"));
+        Preferences again;
+        QVERIFY(again.orbitStart());
+        QVERIFY(again.startPinned());
+        QVERIFY(again.startHidden().isEmpty());
+        again.setStartPinned(false);
+        QCOMPARE(saved(QStringLiteral("start/orbitShowPinned")), QVariant(false));
+        again.setStartPinned(true);
+        QCOMPARE(saved(QStringLiteral("start/showPinned")), QVariant(false));
+    }
+
     // Personalization > Start (docs/start-menu.md §10): the shortcuts beside
     // Power in their fixed order, the hidden apps shown again, the usage
     // history turned off and cleared.
@@ -1411,6 +1534,8 @@ private slots:
             { "taskbarAllScreens", "taskbar/allScreens", false },
             { "showDesktopCorner", "taskbar/showDesktopCorner", false },
             { "taskbarPosition", "taskbar/position", QStringLiteral("top") },
+            { "orbitPosition", "taskbar/orbitPosition", QStringLiteral("bottom") },
+            { "orbitCompact", "taskbar/orbitCompact", true },
             { "taskbarWindowsFrom", "taskbar/windowsFrom", QStringLiteral("all") },
             { "taskbarAppsOn", "taskbar/appsOn", QStringLiteral("window") },
             { "taskbarClickActive", "taskbar/clickActive", QStringLiteral("next") },

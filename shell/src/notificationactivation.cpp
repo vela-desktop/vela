@@ -178,9 +178,9 @@ void NotificationActivation::watch(QWindow* window, bool popups)
 {
     if (popups) {
         m_popups = window;
-    } else {
-        m_center = window;
     }
+    m_inputs.insert(window, Input {});
+    connect(window, &QObject::destroyed, this, [this](QObject* object) { m_inputs.remove(object); });
     window->installEventFilter(this);
 }
 
@@ -188,10 +188,14 @@ void NotificationActivation::watch(QWindow* window, bool popups)
 // Qt dispatches the first. Keep the actual serial for each contact.
 void NotificationActivation::touchDown(wl_surface* surface, int id, uint serial)
 {
-    if (surface && m_popups && SurfaceWatch::get(m_popups)->surface() == surface) {
-        m_popupInput.pending.insert(id, serial);
-    } else if (surface && m_center && SurfaceWatch::get(m_center)->surface() == surface) {
-        m_centerInput.pending.insert(id, serial);
+    if (!surface) {
+        return;
+    }
+    for (auto it = m_inputs.begin(); it != m_inputs.end(); ++it) {
+        if (SurfaceWatch::get(static_cast<QWindow*>(it.key()))->surface() == surface) {
+            it->pending.insert(id, serial);
+            break;
+        }
     }
 }
 
@@ -199,7 +203,7 @@ void NotificationActivation::touchDown(wl_surface* surface, int id, uint serial)
 // clicks on action buttons, whose clicked() carries no device.
 bool NotificationActivation::eventFilter(QObject* window, QEvent* event)
 {
-    Input& input = window == m_popups ? m_popupInput : m_centerInput;
+    Input& input = m_inputs[window];
     switch (event->type()) {
     case QEvent::TouchBegin:
     case QEvent::TouchUpdate:
@@ -240,8 +244,8 @@ void NotificationActivation::prepare(
     const QString& sender, QWindow* clicked, int contactId, std::function<void(const QString& token)> done)
 {
     auto* click = new Click(this, std::move(done));
-    Input& input = clicked == m_popups ? m_popupInput : m_centerInput;
-    click->requestToken(clicked, input.released.take(contactId));
+    const auto input = m_inputs.find(clicked);
+    click->requestToken(clicked, input == m_inputs.end() ? 0 : input->released.take(contactId));
     click->requestX11(sender);
 }
 

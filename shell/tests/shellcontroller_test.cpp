@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "shellcontroller.h"
+#include "../../common/tests/privatehome.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -11,6 +12,9 @@
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QLocalSocket>
+#include <QLockFile>
+#include <QScopeGuard>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTest>
 #include <QTemporaryDir>
@@ -32,6 +36,102 @@ public:
 class ShellControllerTest : public QObject {
     Q_OBJECT
 private slots:
+    void orbitStartPins()
+    {
+        const QString shared = QStringLiteral("start/pinned");
+        const QString orbit = QStringLiteral("start/orbitPinned");
+        const QString browser = QStringLiteral("firefox.desktop");
+        const QString editor = QStringLiteral("editor.desktop");
+        const QString missing = QStringLiteral("missing.desktop");
+        const QStringList original { browser, missing };
+        QSettings().setValue(shared, original);
+        ShellController shell;
+        QCOMPARE(shell.startPins(), original);
+        shell.unpinFromStart(browser);
+        shell.pinToStart(editor);
+        const QStringList otherPins { missing, editor };
+        QCOMPARE(shell.startPins(), otherPins);
+
+        // Even before its first use Orbit has its own defaults.
+        QSignalSpy changed(&shell, &ShellController::startPinsChanged);
+        shell.setOrbitStart(true);
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(shell.startPins().contains(browser));
+        QVERIFY(!shell.startPins().contains(editor));
+        QVERIFY(!shell.startPins().contains(missing));
+        shell.setOrbitStart(true);
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(!QSettings().contains(orbit));
+
+        shell.pinToStart(browser);
+        shell.unpinFromStart(missing);
+        QVERIFY(!QSettings().contains(orbit));
+        QCOMPARE(changed.count(), 1);
+        QLockFile busy(QSettings().fileName() + QStringLiteral(".lock"));
+        QVERIFY(busy.tryLock());
+        shell.pinToStart(editor);
+        QVERIFY(!shell.moveStartPin(editor, browser));
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(!shell.startPins().contains(editor));
+        busy.unlock();
+        QVERIFY(!QSettings().contains(orbit));
+
+        QVERIFY(shell.moveStartPin(editor, browser));
+        QCOMPARE(shell.startPins().constFirst(), editor);
+        shell.moveStartPinToFront(browser);
+        QCOMPARE(shell.startPins().constFirst(), browser);
+        shell.unpinFromStart(editor);
+        const QStringList orbitPins = shell.startPins();
+        QVERIFY(!orbitPins.contains(editor));
+        QCOMPARE(QSettings().value(orbit).toStringList(), orbitPins);
+        QCOMPARE(QSettings().value(shared).toStringList(), otherPins);
+        shell.setOrbitStart(false);
+        QCOMPARE(shell.startPins(), otherPins);
+        shell.moveStartPin(editor, missing);
+        shell.setOrbitStart(true);
+        QCOMPARE(shell.startPins(), orbitPins);
+
+        // Removing the final pin must survive a restart and a style change.
+        for (const QString& id : orbitPins) {
+            shell.unpinFromStart(id);
+        }
+        ShellController restarted;
+        QCOMPARE(restarted.startPins(), (QStringList { editor, missing }));
+        restarted.setOrbitStart(true);
+        QVERIFY(restarted.startPins().isEmpty());
+        restarted.pinToStart(browser);
+        restarted.setOrbitStart(false);
+        QCOMPARE(restarted.startPins(), (QStringList { editor, missing }));
+        // Another session edited this list since it was loaded.
+        QSettings().setValue(shared, QStringList { editor, browser });
+        restarted.unpinFromStart(editor);
+        QCOMPARE(restarted.startPins(), QStringList { browser });
+        restarted.setOrbitStart(true);
+        QCOMPARE(restarted.startPins(), QStringList { browser });
+    }
+
+    void inheritedStartPins()
+    {
+        const auto key = QStringLiteral("start/orbitPinned");
+        QSettings().remove(key);
+        QSettings defaults(QSettings::UserScope, QStringLiteral("Vela"));
+        const auto restore = qScopeGuard([&] {
+            defaults.remove(key);
+            QSettings().remove(key);
+        });
+        const QString editor = QStringLiteral("editor.desktop");
+        const QString browser = QStringLiteral("browser.desktop");
+        defaults.setValue(key, QStringList { editor, browser });
+        defaults.sync();
+        ShellController shell;
+        shell.setOrbitStart(true);
+        QCOMPARE(shell.startPins(), (QStringList { editor, browser }));
+        shell.unpinFromStart(editor);
+        QCOMPARE(shell.startPins(), QStringList { browser });
+        shell.unpinFromStart(browser);
+        QVERIFY(QSettings().value(key).toStringList().isEmpty());
+    }
+
     // Restart and Shut down reach logind, and the shell doesn't wait for it.
     void restartAndShutDown()
     {
@@ -153,5 +253,16 @@ private slots:
     }
 };
 
-QTEST_MAIN(ShellControllerTest)
+int main(int argc, char** argv)
+{
+    if (!vela::test::isolate()) {
+        return 1;
+    }
+    QGuiApplication app(argc, argv);
+    QGuiApplication::setApplicationName(QStringLiteral("vela-shell"));
+    QGuiApplication::setOrganizationName(QStringLiteral("Vela"));
+    ShellControllerTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
 #include "shellcontroller_test.moc"

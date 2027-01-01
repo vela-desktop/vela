@@ -55,7 +55,7 @@ GNOME, macOS and COSMIC, never the rule.
 | 13 | Apps installed recently are labelled "New" (§5.6). |
 | 14 | The shortcuts beside Power are Settings and Files by default (§7.2). |
 | 15 | In the list, a letter marks the first app of its group in a column on the left; the alphabet on the side swells in a wave under the pointer; the pins stay a grid of icons above the list (§5.3). |
-| 16 | Open windows come in their own group after the apps among the results; Enter on an app always launches it (§4.3). |
+| 16 | Open windows have their own group after the apps (§4.3). Enter launches an app except in [Orbit](#orbit-overview), where it brings an existing window forward. |
 | 17 | Start stays instant: the budgets of §9 are requirements, measured in CI, not wishes. |
 | 18 | No folders of pins, no badges on Start's tiles, no "Update and restart", no clickable avatar (§13). |
 | 19 | Choosing a letter narrows "All apps" to that letter's apps; hovering the alphabet only swells it. Each other way to choose a letter and to let go is a switch in Settings, all on by default but the keyboard's (§5.3). |
@@ -64,7 +64,7 @@ GNOME, macOS and COSMIC, never the rule.
 
 From top to bottom ([StartMenu.qml](../shell/qml/StartMenu.qml)): a search
 field that always has the keyboard, "Pinned" (a grid of six columns,
-`start/pinned` in `vela-shell.conf`), "All apps" (the same grid, sorted by
+saved by layout in `vela-shell.conf`, §11), "All apps" (the same grid, sorted by
 name), and a footer with the user's initial and name and a Power button
 whose menu offers Sleep, Sign out, Restart and Shut down.
 
@@ -89,6 +89,56 @@ whose menu offers Sleep, Sign out, Restart and Shut down.
 - **Keyboard:** the arrows and Tab move through the tiles; nothing moves to
   the footer, so the Power menu is out of the keyboard's reach. Tiles
   expose no accessible name or role.
+
+### Orbit overview
+
+With the [Orbit variant](theme-system.md#vela-orbit), press Super or click
+the sail. The first three visible pins follow Orbit's order. Empty positions
+offer navigation actions. The lower half opens Media, Work and System, with
+up to six visible launchers per group from the desktop files' categories.
+The first pass chooses one app for each task, so several text editors
+cannot crowd mail and office apps out of Work. Within a task the most
+used app comes first when usage history is enabled (§4.2). Ties follow
+catalogue order. Remaining places go to alternatives. The center names
+the current group. Click it to go back, or click the center of the main
+ring for All apps. Start accepts typing immediately. Esc backs out one
+level at a time.
+
+Orbit brings the most recently active window forward when an app
+is already open, including on another desktop. This applies to the ring,
+the pins, All apps and app search results, which mark running apps as
+**Open**. A window result still picks that specific window. An app's
+context menu retains its own actions, such as New window. Other Start
+layouts keep their existing launch behavior.
+
+Orbit has its own pins, hidden apps, visibility of the pinned section and
+shortcuts beside Power. It starts with the usual defaults, even if another
+layout was customized first. Vela Official, Expressive and the other layouts
+keep sharing the original lists. This lets users arrange the three ring
+positions independently of the wider grid. Removing the last pin leaves
+that list empty, including after a restart.
+
+The effective `startmenu-variant` chooses the lists, including a Start style
+override or a light or dark mode override. This applies to the ring, the
+compact view, the desktop's pin command and Settings > Start. Changing
+only the taskbar style leaves the lists alone. The Start icon, letter
+controls and app usage history remain shared.
+
+On the ring, hold Shift and press Q, W or E for the upper half, A, S or
+D for the lower half, or 1 through 6 for a visible window. The numbers
+follow the previews on this desktop, including windows on all desktops.
+These shortcuts also work during search and in All apps. Both keep
+the previews and desktop tabs beside the compact panel. Window matches
+use the same criteria as §4.5, including accent folding. Every matching
+preview gets an outline, even beyond the five results shown in the list.
+Window results show the corresponding preview number when available.
+Use Page Up, Page Down or the wheel for more windows. Tab and the arrow
+keys visit the choices, Lock, Power and desktop tabs. Enter activates the
+selection. Lock and Power stay at the lower right. Searching for an
+available session action selects it in the Power menu for confirmation.
+Escape cancels the choice.
+When [Relay](taskbar.md#93-relay-in-vela-orbit) holds an item, the center
+keeps it in the island and All apps moves beside the desktop tabs.
 
 ## 4. Search
 
@@ -191,6 +241,10 @@ rows like those of §5.3, in groups:
 - **Windows** (§4.5), at most five rows, always right after the apps,
   even when a title matches better than any app's name.
 - **Settings** (§4.4), at most five rows.
+- **Power** in Orbit only (§7.1), available commands by name or word
+  prefix. A typo cannot suggest a session action. The first activation
+  opens Power and highlights the command. Confirm with another press or
+  click. Holding Enter cannot confirm the command.
 
 Apps (with their windows) and Settings are ordered by the best tier in
 each group: an exact Settings page ("night light", tier 1) comes before
@@ -398,8 +452,8 @@ A row's menu gets **"Hide from Start"** (key `start.hide`, so it can itself
 be hidden in Settings > Personalization > Context menus). A hidden app
 **leaves Start entirely**: "All apps", the pins and the search results. It
 comes back from Settings > Start, which lists the hidden apps with "Show"
-beside each. The list is `start/hidden` in `vela-shell.conf`, by desktop
-id.
+beside each. The list is `start/orbitHidden` for Orbit and `start/hidden`
+for all other layouts, by desktop id. Orbit's groups use its hidden list too.
 
 Hidden is not uninstalled and doesn't touch the `.desktop` file: other
 desktops and Vela's taskbar (pins, running windows) still see the app, and
@@ -675,10 +729,10 @@ follows Settings' changes as it does for every other key):
 
 | Key | Values | Default |
 |---|---|---|
-| `start/pinned` | desktop ids, in order | today's |
-| `start/hidden` | desktop ids | empty |
-| `start/showPinned` | bool | `true` |
-| `start/shortcuts` | ids among `settings`, `files`, `documents`, `downloads`, `pictures`, `music`, `videos`, `home`, `trash` | `settings, files` |
+| `start/pinned`, `start/orbitPinned` | desktop ids, in order | built-in list |
+| `start/hidden`, `start/orbitHidden` | desktop ids | empty |
+| `start/showPinned`, `start/orbitShowPinned` | bool | `true` |
+| `start/shortcuts`, `start/orbitShortcuts` | ids among `settings`, `files`, `documents`, `downloads`, `pictures`, `music`, `videos`, `home`, `trash` | `settings, files` |
 | `start/letterFilter` | ids among `listLetter`, `wheel`, `swipe`, `keyboard`, `chip`, `clickAgain`, `escape`, `resetOnOpen` (§5.3); `none` for none | all but `keyboard` |
 | `start/rememberUsage` | bool | `true` |
 | `start/usageClearedAt` | seconds since the epoch | `0` |
@@ -765,6 +819,8 @@ QML tests (`shell/tests`, Qt Quick Test):
   footer overflow, the alphabet fitting, rows not cut;
 - existing `start/pinned` lists keep working, including pins that
   today's de-duplication by name hid;
+- change the Start style in both directions with different pins, hidden
+  apps, shortcut lists and pin visibility, then restart with one list empty;
 - hiding: the app leaves the list, the pins and the search,
   "Show" brings it back.
 

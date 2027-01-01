@@ -159,6 +159,14 @@ others go into the notification center first); `x-vela-expires` (a boolean hint,
 expire like any other: a mouse at its last charge needs to be seen, not to
 stay on screen.
 
+On the Orbit taskbar, the PC's low warning offers **Enable energy saver**
+when the power service lists `power-saver` and another profile is active.
+Only the shell's own warning can offer this action. The server ignores a
+client's `x-vela-low-battery` hint. Choosing the action uses the same profile
+control as the battery menu. The warning alone never changes the profile.
+The `shell-battery-notices` and `shell-notification-activation` tests check
+the distinction between system, peripheral and external notifications.
+
 ## 6. Settings
 
 In `vela-shell.conf` ([configuration](configuration.md#shell-settings)),

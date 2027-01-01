@@ -56,6 +56,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -1344,11 +1345,11 @@ struct FileOps::Destination {
 };
 
 // Before copying or moving: is there already something with the same name?
-void FileOps::requestTransfer(Transfer transfer)
+bool FileOps::requestTransfer(Transfer transfer)
 {
     if (!transfer.destination || !transfer.destination->matches()) {
         emit failed(QCoreApplication::translate("Files", "Couldn't write to %1").arg(transfer.directory));
-        return;
+        return false;
     }
     int conflicts = 0;
     for (const QString& source : transfer.sources) {
@@ -1368,9 +1369,9 @@ void FileOps::requestTransfer(Transfer transfer)
         }
         m_pendingQueue.append(transfer);
         promptNextConflict();
-        return;
+        return true;
     }
-    startTransfer(transfer, QStringLiteral("keep"));
+    return startTransfer(transfer, QStringLiteral("keep"));
 }
 
 void FileOps::promptNextConflict()
@@ -1501,7 +1502,57 @@ qint64 transferWorkUnits(const QString& source)
     return total;
 }
 
-void FileOps::startTransfer(Transfer transfer, const QString& policy)
+// A replacement can affect a different member of the same selection.
+// Check the whole approved set, including nested merge entries, before
+// publishing the first item. The worker still rechecks each name on use.
+QString FileOps::Transfer::replacementError(const std::atomic_bool& stop) const
+{
+    using namespace vela::files::removal;
+    using Key = QPair<quint64, quint64>;
+    const auto key = [](const Object& object) -> Key {
+        return { makedev(object.device >> 32, quint32(object.device)), object.inode };
+    };
+    QMultiHash<Key, Object> selected;
+    QSet<Key> parents;
+    const auto target = QFileInfo(directory).canonicalFilePath();
+    const auto folder = directoryObject(destination->fd);
+    for (const auto& source : sources) {
+        if (stop) return {};
+        const auto id = promptedSources.value(source);
+        const QFileInfo info(source);
+        if (!id.valid()) {
+            return QCoreApplication::translate("Files", "“%1” changed. Select it again to transfer it.")
+                .arg(info.fileName());
+        }
+        if (id.item == folder
+            || (!info.isSymLink() && info.isDir() && vela::files::pathContains(info.canonicalFilePath(), target))) {
+            return QCoreApplication::translate("Files", "The destination folder is inside the source folder.");
+        }
+        selected.insert(key(id.item), id.parent);
+        parents.insert(key(id.parent));
+    }
+    for (auto it = conflicts.cbegin(); it != conflicts.cend(); ++it) {
+        if (stop) return {};
+        // Separate hard links in different directories are distinct entries.
+        bool overlap = selected.contains(it->identity)
+            && (it->directory || !it->shared
+                || selected.contains(it->identity, directoryObject(QFileInfo(it.key()).absolutePath())));
+        if (it->replacement) {
+            overlap |= parents.contains(it->replacement->rootIdentity);
+            for (const auto& entry : it->replacement->entries) {
+                if (stop) return {};
+                if (entry.directory && parents.contains(entry.identity)) {
+                    overlap = true;
+                    break;
+                }
+            }
+        }
+        if (overlap) return QCoreApplication::translate("Files", "Couldn't write %1").arg(it.key());
+    }
+    return {};
+}
+
+bool FileOps::startTransfer(Transfer transfer, const QString& policy)
 {
     // Undo and Restore can enter here directly.
     if (!transfer.destination) {
@@ -1509,15 +1560,15 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
     }
     if (!transfer.destination->matches()) {
         emit failed(QCoreApplication::translate("Files", "Couldn't write to %1").arg(transfer.directory));
-        return;
+        return false;
     }
     if (transfer.cutRevision && m_pendingCuts.contains(*transfer.cutRevision)) {
-        return;
+        return false;
     }
     if (m_ejectGuard && m_ejectGuard(transfer.sources, transfer.directory)) {
         emit failed(QCoreApplication::translate("Files",
             "This drive is being ejected. Wait for ejection to finish before transferring files."));
-        return;
+        return false;
     }
     // The lock must be held before the job becomes visible, and through the
     // worker's final sync. Eject in another Explorer process takes LOCK_EX.
@@ -1526,7 +1577,7 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
             vela::files::DeviceLocks::Mode::Shared)) {
         emit failed(QCoreApplication::translate("Files",
             "A drive is being ejected or the transfer lock is unavailable. Try again."));
-        return;
+        return false;
     }
     if (transfer.cutRevision) {
         // Prevent a repeated paste without losing a cut that is refused
@@ -1579,6 +1630,9 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
         QElapsedTimer lastPost;
         lastPost.start();
         QString error;
+        if (policy == QLatin1String("replace") && !transfer.conflicts.isEmpty()) {
+            error = transfer.replacementError(job->cancelled);
+        }
         UndoStep step;
         step.label = transfer.move ? QCoreApplication::translate("Files", "Move") : QCoreApplication::translate("Files", "Copy");
         QString firstArrived;
@@ -2158,6 +2212,7 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                 const QString canonicalSource = info.canonicalFilePath();
                 const QString canonicalDest = QFileInfo(transfer.directory).canonicalFilePath();
                 if (transfer.directory == source || transfer.directory.startsWith(source + u'/')
+                    || (owner.inode && owner == vela::files::removal::directoryObject(source))
                     || (!canonicalSource.isEmpty() && !canonicalDest.isEmpty()
                         && vela::files::pathContains(canonicalSource, canonicalDest))) {
                     error = QCoreApplication::translate("Files", "The destination folder is inside the source folder.");
@@ -2507,6 +2562,7 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
         // Preserve progress on cancellation/failure, never claim 100%.
         post(error.isEmpty() && !cancelled ? total : done, total, QString(), true, result);
     });
+    return true;
 }
 
 // ------------------------------------------------------------ opening --
@@ -2667,10 +2723,10 @@ int FileOps::dropActionFromModifiers() const
     return dropActionForModifiers(QGuiApplication::queryKeyboardModifiers());
 }
 
-void FileOps::drop(
+bool FileOps::drop(
     const QStringList& urls, const QString& directory, int action, const QString& request, const QString& directoryId)
 {
-    dropInternal(urls, directory, action, false, request, directoryId);
+    return dropInternal(urls, directory, action, false, request, directoryId);
 }
 
 void FileOps::dropFromDesktop(const QStringList& urls, const QString& directory, int action, const QString& directoryId)
@@ -2678,27 +2734,30 @@ void FileOps::dropFromDesktop(const QStringList& urls, const QString& directory,
     dropInternal(urls, directory, action, true, {}, directoryId);
 }
 
-void FileOps::dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop,
+bool FileOps::dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop,
     const QString& request, const QString& directoryId)
 {
     const auto destination = std::make_shared<Destination>(directory);
     if (!destination->accepts(directoryId)) {
         emit failed(QCoreApplication::translate("Files", "Couldn't write to %1").arg(directory));
-        return;
+        return false;
     }
     QStringList paths;
     for (const QString& text : urls) {
         const QUrl url(text);
         if (url.isLocalFile() && entryExists(url.toLocalFile())) {
             paths.append(QFileInfo(url.toLocalFile()).absoluteFilePath());
+        } else if (action == 1) {
+            return false;
         }
     }
     if (paths.isEmpty()) {
-        return;
+        return false;
     }
     if (directory == QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/Trash/files")) {
+        if (action == 1) return false;
         trash(paths);
-        return;
+        return true;
     }
     Transfer transfer;
     transfer.directory = directory;
@@ -2712,9 +2771,7 @@ void FileOps::dropInternal(const QStringList& urls, const QString& directory, in
             transfer.sources.append(path);
         }
     }
-    if (!transfer.sources.isEmpty()) {
-        requestTransfer(transfer);
-    }
+    return !transfer.sources.isEmpty() && requestTransfer(transfer);
 }
 
 // ----------------------------------------------------------------- new --

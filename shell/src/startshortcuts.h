@@ -9,8 +9,7 @@
 namespace vela::start {
 
 // The shortcuts that can sit beside Start's Power button, in the order they
-// always take (docs/start-menu.md §7.2): start/shortcuts in vela-shell.conf
-// says which are on; Settings and Files by default.
+// always take (docs/start-menu.md §7.2). Each list starts with Settings and Files.
 inline const QStringList& shortcutIds()
 {
     static const QStringList ids { QStringLiteral("settings"), QStringLiteral("files"), QStringLiteral("documents"),

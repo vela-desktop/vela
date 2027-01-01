@@ -835,8 +835,8 @@ component tracks Qt Linguist catalogs on `main`.
 
 Use a language code such as `fr`, `es_ES`, `zh_Hant` or `es_419` in place
 of `*`. Keep the same suffix across components. Vela reserves `pt` for
-Brazilian Portuguese and `en` for English. Exclude `vela-files_en.ts`
-from translation in Weblate. It holds English plurals only.
+Brazilian Portuguese and `en` for English. Exclude `vela-files_en.ts` and
+`vela-shell_en.ts` from translation in Weblate. They hold English plurals only.
 
 CMake discovers each app's files at configure time and checks for additions
 and removals on incremental builds. All catalogs receive source updates,
@@ -844,8 +844,8 @@ including empty ones. Settings offers a language once at least one enabled
 app has a finished, nonempty translation. Editing the first or last such
 entry updates the list on the next build. The build excludes unfinished
 drafts from the embedded translations. Missing messages fall back to
-English. Files keeps its English plural forms available underneath the
-selected catalog, including when only part of that catalog is translated.
+English. Files and the shell keep English plural forms available underneath
+the selected catalog, including when only part of that catalog is translated.
 
 The system option follows Qt's preferred UI languages. For Spanish in
 Spain, Vela tries `es_ES`, then Weblate's European Spanish (`es_150`),

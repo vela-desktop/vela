@@ -1105,42 +1105,53 @@ void DesktopModel::compress(const QStringList& paths, const QString& format, con
 // ----------------------------------------------------------- dragging --
 
 // Drag/drop and clipboard paste share exactly the same FileOps transport.
-void DesktopModel::drop(const QStringList& urls, const QString& target, qreal x, qreal y)
+bool DesktopModel::drop(const QStringList& urls, const QString& target, qreal x, qreal y, int action)
 {
     using namespace vela::files::removal;
+    if (action < 0 || action > int(vela::files::TransferAction::Move)) return false;
+    if (QGuiApplication::queryKeyboardModifiers() & Qt::ControlModifier) {
+        if (action == int(vela::files::TransferAction::Move)) return false;
+        action = int(vela::files::TransferAction::Copy);
+    }
+    const bool copyOnly = action == int(vela::files::TransferAction::Copy);
+    if (copyOnly && target == trashPath) return false;
     const QString dir = target.isEmpty() ? m_dir : target;
     const auto folder = target == trashPath ? QString() : directoryKey(directoryObject(dir));
     if (target != trashPath && folder.isEmpty()) {
         qWarning("vela-shell: drop target is not a directory");
-        return;
+        return false;
     }
     QStringList sources;
     for (const QString& text : urls) {
         const QUrl url(text);
-        if (url.isLocalFile() && QFileInfo::exists(url.toLocalFile())) {
-            sources.append(QFileInfo(url.toLocalFile()).absoluteFilePath());
+        const QFileInfo info(url.toLocalFile());
+        if (url.isLocalFile() && (info.exists() || info.isSymLink())) {
+            sources.append(info.absoluteFilePath());
+        } else if (copyOnly) {
+            return false;
         }
     }
     if (sources.isEmpty()) {
-        return;
+        return false;
     }
     if (target == trashPath) {
         trash(sources);
-        return;
+        return true;
     }
 
     QStringList valid;
     for (const QString& source : std::as_const(sources)) {
-        // No self-drops or recursive copies. Same-folder drops are moves,
-        // hence no-ops; duplicating there is a clipboard Copy + Paste.
-        if (source == dir || dir.startsWith(source + u'/')
-            || QFileInfo(source).absolutePath() == QDir(dir).absolutePath()) {
+        // Filtering out an enclosing folder would hide an original from
+        // Explorer's replacement checks for the rest of the selection.
+        if (source == dir || dir.startsWith(source + u'/')) return false;
+        // A copy in the same folder gets a fresh name, as in Explorer.
+        if (!copyOnly && QFileInfo(source).absolutePath() == QDir(dir).absolutePath()) {
             continue;
         }
         valid.append(source);
     }
-    if (!startTrackedTransfer(valid, dir, 0, folder)) {
-        return;
+    if (!startTrackedTransfer(valid, dir, action, folder)) {
+        return false;
     }
     // Retain requested icon placement for conflict-free drops onto the desktop.
     // FileOps will handle collisions itself via the common conflict dialog.
@@ -1161,6 +1172,7 @@ void DesktopModel::drop(const QStringList& urls, const QString& target, qreal x,
             }
         }
     }
+    return true;
 }
 
 #include "moc_desktopmodel.cpp"

@@ -8,6 +8,7 @@
 // came just before, if one did. QT_QPA_PLATFORM chooses Wayland or X11.
 // --button adds a second action, --brief requests a short timeout and
 // --ignore records the action without asking for activation.
+// --inline-reply asks for a reply field and prints the received text.
 // --without-token asks for activation but ignores the received token.
 //
 // It prints "window <X11 id, or 0>", then "notified <id>", "token <id>",
@@ -40,6 +41,7 @@ public:
         QDBusConnection bus = QDBusConnection::sessionBus();
         bus.connect(service, path, service, QStringLiteral("ActivationToken"), this, SLOT(token(uint, QString)));
         bus.connect(service, path, service, QStringLiteral("ActionInvoked"), this, SLOT(action(uint, QString)));
+        bus.connect(service, path, service, QStringLiteral("NotificationReplied"), this, SLOT(replied(uint, QString)));
         bus.connect(service, path, service, QStringLiteral("NotificationClosed"), this, SLOT(closed(uint, uint)));
     }
 
@@ -49,6 +51,9 @@ public:
         QStringList actions { QStringLiteral("default"), QStringLiteral("Open") };
         if (QCoreApplication::arguments().contains(QStringLiteral("--button"))) {
             actions << QStringLiteral("reply") << QStringLiteral("Reply");
+        }
+        if (QCoreApplication::arguments().contains(QStringLiteral("--inline-reply"))) {
+            actions << QStringLiteral("inline-reply") << QStringLiteral("Reply");
         }
         const int timeout = QCoreApplication::arguments().contains(QStringLiteral("--brief")) ? 1200 : 120000;
         call << QStringLiteral("vela-notifier") << 0u << QString() << summary << QStringLiteral("Body") << actions
@@ -72,6 +77,7 @@ public slots:
             requestActivate();
         }
     }
+    void replied(uint id, const QString &text) { std::printf("reply %u %s\n", id, qPrintable(text)); }
     void closed(uint id, uint reason) { std::printf("closed %u %u\n", id, reason); }
 
 protected:

@@ -72,7 +72,8 @@ public:
     Q_INVOKABLE void copyAsPath(const QStringList& paths);
     // Files dropped here (dragged): `action` 1 copy, 2 move, 0 automatic
     // (moved if on the same disk, otherwise copied).
-    Q_INVOKABLE void drop(const QStringList& urls, const QString& directory, int action, const QString& request = {},
+    // Returns whether the request was accepted, including a queued conflict.
+    Q_INVOKABLE bool drop(const QStringList& urls, const QString& directory, int action, const QString& request = {},
         const QString& directoryId = {});
     // The `action` for drop() from the keys held now: Ctrl copies, Shift
     // moves, otherwise automatic. QML's DragEvent carries no modifiers.
@@ -227,6 +228,7 @@ private:
         QHash<QString, Conflict> conflicts;
         QHash<QString, vela::files::removal::Identity> promptedSources;
         QString request;
+        QString replacementError(const std::atomic_bool& stop) const;
     };
 
     void publishJob(int id, bool snapshot = false) const;
@@ -235,11 +237,11 @@ private:
         const QString& request);
     void pushUndo(UndoStep step, bool fromDesktop = false, const QString& selectKey = {});
     QString documentCreated(const QString& path, const QString& request, const vela::files::removal::Publication& item);
-    void startTransfer(Transfer transfer, const QString& policy);
-    void requestTransfer(Transfer transfer);
+    bool startTransfer(Transfer transfer, const QString& policy);
+    bool requestTransfer(Transfer transfer);
     void promptNextConflict();
     void applyUndo(std::shared_ptr<const UndoStep> result);
-    void dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop,
+    bool dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop,
         const QString& request, const QString& directoryId = {});
     void sendShellFileDialog(const QByteArray& action, const QStringList& paths, const QString& directoryId = {});
     void startCompression(const QStringList& paths, const QString& format, const QString& request,

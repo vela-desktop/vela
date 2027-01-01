@@ -4354,6 +4354,10 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Einen Buchstaben auswählen</translation>
     </message>
     <message>
+        <source>Orbit keeps its own pinned apps, hidden apps and shortcuts. The first three pins appear on the ring.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Click a letter in the list</source>
         <translation>Klicke auf einen Buchstaben in der Liste</translation>
     </message>
@@ -4713,6 +4717,10 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Ausrichtung der Taskleiste</translation>
     </message>
     <message>
+        <source>Orbit places Start on the left and the clock in the center.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>%1 keeps the apps at the left: the alignment applies with another style</source>
         <translation>%1 hält die Apps links: Die Ausrichtung gilt mit einem anderen Stil</translation>
     </message>
@@ -4832,6 +4840,10 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Geöffnete Fenster und virtuelle Desktops (auch mit Win+Tab)</translation>
     </message>
     <message>
+        <source>Other layouts keep their own position.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Time format</source>
         <translation>Zeitformat</translation>
     </message>
@@ -4898,6 +4910,14 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Right</source>
         <translation>Rechts</translation>
+    </message>
+    <message>
+        <source>Compact Orbit taskbar</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Save space with a shorter bar and smaller gaps.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Show the taskbar on all displays</source>

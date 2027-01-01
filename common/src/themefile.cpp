@@ -95,12 +95,12 @@ const QMap<QString, QStringList>& variants()
     static const QMap<QString, QStringList> list {
         { QStringLiteral("taskbar-variant"),
             { QStringLiteral("default"), QStringLiteral("floating"), QStringLiteral("floating-split"),
-                QStringLiteral("dock") } },
+                QStringLiteral("dock"), QStringLiteral("orbit") } },
         { QStringLiteral("quicksettings-variant"),
             { QStringLiteral("default"), QStringLiteral("glass"), QStringLiteral("classic"),
                 QStringLiteral("expressive") } },
-        // Vela Expressive's Start menu and notification center (Styles.qml).
-        { QStringLiteral("startmenu-variant"), { QStringLiteral("default"), QStringLiteral("expressive") } },
+        { QStringLiteral("startmenu-variant"),
+            { QStringLiteral("default"), QStringLiteral("expressive"), QStringLiteral("orbit") } },
         { QStringLiteral("notifications-variant"), { QStringLiteral("default"), QStringLiteral("expressive") } },
         { QStringLiteral("controls-variant"), { QStringLiteral("default"), QStringLiteral("expressive") } },
         // Where the tonal palette starts (accentsource.h).
@@ -427,6 +427,15 @@ TaskbarLayout taskbarLayout(const QVariantMap& tokens, bool light)
     if (const QVariant variant = themed(tokens, QStringLiteral("taskbar-variant"), light);
         variant.typeId() == QMetaType::QString && !variant.toString().isEmpty()) {
         layout.variant = variant.toString();
+    }
+    // Orbit needs clear space for the clock between Start and the tray.
+    if (layout.variant == QLatin1String("orbit")) {
+        layout.margin = 12;
+        layout.radius = 20;
+        layout.floating = true;
+        layout.fit = true;
+        layout.edge = 2;
+        return layout;
     }
     // A variant other than the default floats and fits unless the keys say no.
     const bool styled = layout.variant != QLatin1String("default");

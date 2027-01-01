@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 pragma Singleton
+pragma ComponentBehavior: Bound
 
 import QtQuick
 import Vela.Controls
@@ -28,13 +29,16 @@ QtObject {
     }
 
     // --- the taskbar (themes/taskbar/) ---
-    readonly property QtObject taskbar: QtObject {
+    readonly property TaskbarStyle taskbar: TaskbarStyle {}
+    component TaskbarStyle: QtObject {
         // The layout: taskbar-variant, -margin, -radius, -fit and -edge, read
         // by themefile.h's taskbarLayout(), the one rule that Start's placement
         // and Settings (the alignment, the preview) read too.
         readonly property var layout: Style.taskbarLayout(Style.theme, Theme.light)
         // Named built-in layouts; existing per-property styles remain compatible.
         readonly property string variant: layout.variant
+        readonly property bool orbit: variant === "orbit"
+        readonly property bool compact: orbit && typeof Config !== "undefined" && !!Config.orbitCompact
         // A look of its own (a style, or the theme's keys for it): the
         // compositor makes the bar glass from 4% alpha.
         readonly property bool chosen: Style.chosenStyles.indexOf("taskbar") >= 0
@@ -86,11 +90,14 @@ QtObject {
         // tall as the pill's buttons with 4 units above and below, plus the
         // margins: Vela Floating's 48 with margins of 10 left a 28-unit pill
         // for 40-unit buttons and a two-line clock, which it cut.
-        readonly property int height: Math.max(styles.size("taskbar-height", 48, 32, 96), floating ? buttonHeight + 8 + 2 * margin : 0)
+        // Keep 32-unit targets in compact Orbit, with two units inside each
+        // end of the pill and four outside. The layer reserves 44 in total.
+        readonly property int height: compact ? buttonHeight + 4 + 2 * margin
+            : Math.max(styles.size("taskbar-height", 48, 32, 96), floating ? buttonHeight + 8 + 2 * margin : 0)
         // Floating: the bar is a pill this far from the window's edges, with
         // these corners; a margin or a radius makes it float.
-        readonly property int margin: layout.margin
-        readonly property int radius: layout.radius
+        readonly property int margin: compact ? 4 : layout.margin
+        readonly property int radius: compact ? pillHeight / 2 : layout.radius
         readonly property bool floating: layout.floating
         // A floating bar that spans the screen keeps this gap at its sides.
         readonly property int sideMargin: styles.size("taskbar-side-margin", margin, 0, 400)
@@ -109,7 +116,7 @@ QtObject {
         readonly property color stroke: Theme.themed("taskbar-stroke", Theme.expressive ? "transparent" : Theme.stroke)
         // The buttons.
         readonly property int buttonWidth: styles.size("taskbar-button-width", 44, 24, 96)
-        readonly property int buttonHeight: styles.size("taskbar-button-height", 40, 24, 96)
+        readonly property int buttonHeight: orbit ? 32 : styles.size("taskbar-button-height", 40, 24, 96)
         // In a floating pill the buttons and the highlights follow its ends
         // (Theme.nested): `gap` inside it above and below, `own` on a bar
         // that does not float, or where the pill's radius is no larger.
@@ -124,7 +131,8 @@ QtObject {
     }
 
     // --- the Start menu (themes/startmenu/) ---
-    readonly property QtObject startMenu: QtObject {
+    readonly property StartStyle startMenu: StartStyle {}
+    component StartStyle: QtObject {
         // A look of its own (a style, or the theme's keys for it): its blur is
         // rounded like the panel, glass from 4%.
         readonly property bool chosen: Style.chosenStyles.indexOf("startmenu") >= 0
@@ -132,6 +140,7 @@ QtObject {
         // and AppTile.qml): a taller search pill, the pinned apps in a tonal
         // container, the selected tile in secondary container.
         readonly property string variant: Theme.themed("startmenu-variant", "default")
+        readonly property bool orbit: variant === "orbit"
         readonly property bool expressive: variant === "expressive"
         // The menu's size with its margins, as in the files (StartMenu.qml
         // takes the panel out of it): 660 x 732 is Vela's 640 x 700 panel.

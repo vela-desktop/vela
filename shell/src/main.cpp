@@ -34,6 +34,7 @@
 #include "foreigntoplevels.h"
 #include "iconprovider.h"
 #include "jumplists.h"
+#include "orbitrelay.h"
 #include "language.h"
 #include "levelmeter.h"
 #include "mediakeys.h"
@@ -63,6 +64,7 @@
 #include "screensharing.h"
 #include "screenwindows.h"
 #include "../../common/primaryoutput.h"
+#include "../../common/startsettings.h"
 #include "workspaces.h"
 #include "windowcapture.h"
 #include "windowicons.h"
@@ -345,6 +347,7 @@ const Panel panels[] = {
     // with the compositor, which handles Alt+Tab.
     { "Switcher", "vela-switcher", layerOverlay, fill, -1, keysNone },
     { "NotificationPopups", "vela-notifications", layerOverlay, bottomRight, 0, keysNone },
+    { "OrbitSharing", "vela-orbit-sharing", layerOverlay, bottom, -1, keysOnDemand },
     // Right-click menus: the whole output, transparent, above everything; a
     // click outside closes them. Arrows, Enter and Esc.
     { "ContextMenu", "vela-context-menu", layerOverlay, fill, -1, keysOnDemand },
@@ -427,6 +430,11 @@ void placeStartMenu(
     QQuickWindow* window, const QString& alignment, const QString& position, const QVariantMap& theme, bool light)
 {
     LayerWindow* layer = LayerWindow::get(window);
+    if (vela::start::isOrbit(theme, light)) {
+        layer->setAnchors(fill);
+        window->setProperty("atLeft", false);
+        return;
+    }
     const bool side = vertical(position);
     const bool left = !side && vela::themes::taskbarLayout(theme, light).appsAtLeft(alignment);
     const LayerWindow::Anchors anchors = side
@@ -439,12 +447,21 @@ void placeStartMenu(
 // The panels whose corner follows the bar's edge and stays there: the
 // notifications in the clock's corner, the volume indicator and the Caps Lock
 // display against the bar (or at the bottom, beside a vertical one).
-void placeForPosition(QQuickWindow* window, const char* qml, const QString& position)
+void placeForPosition(QQuickWindow* window, const char* qml, const Config& config)
 {
     LayerWindow* layer = LayerWindow::get(window);
-    if (qstrcmp(qml, "NotificationPopups") == 0 || qstrcmp(qml, "ClipboardPanel") == 0) {
+    const auto position = config.taskbarPosition();
+    if (qstrcmp(qml, "NotificationPopups") == 0) {
+        // Orbit replaces the clock inside the space reserved by the taskbar.
+        layer->setExclusiveZone(config.orbitTaskbar() ? -1 : 0);
+        layer->setAnchors(config.orbitTaskbar() ? barEdge(position) : trayCorner(position));
+        if (!config.orbitTaskbar()) {
+            layer->setMargins({});
+        }
+    } else if (qstrcmp(qml, "ClipboardPanel") == 0) {
         layer->setAnchors(trayCorner(position));
-    } else if (qstrcmp(qml, "VolumeOsd") == 0 || qstrcmp(qml, "CapsLockOsd") == 0) {
+    } else if (qstrcmp(qml, "VolumeOsd") == 0 || qstrcmp(qml, "CapsLockOsd") == 0
+        || qstrcmp(qml, "OrbitSharing") == 0) {
         layer->setAnchors(position == QLatin1String("top") ? LayerWindow::AnchorTop : LayerWindow::AnchorBottom);
     }
 }
@@ -673,13 +690,14 @@ int main(int argc, char* argv[])
     NotificationStack popups(&notifications);
     TransferMonitor transfers;
     QObject::connect(&transfers, &TransferMonitor::completed, &notifications,
-        [&notifications](const QString& title, const QString& error) {
+        [&notifications, &config](const QString& title, const QString& error) {
             const QString summary = error.isEmpty()
                 ? QCoreApplication::translate("Shell", "File transfer complete")
                 : QCoreApplication::translate("Shell", "File transfer interrupted");
-            notifications.Notify(QStringLiteral("Vela Files"), 0,
-                QStringLiteral("system-file-manager"), summary,
-                error.isEmpty() ? title : error, {}, {}, 6000);
+            const bool brief = config.orbitTaskbar() && error.isEmpty();
+            const QVariantMap hints { { QStringLiteral("x-vela-transfer-complete"), error.isEmpty() } };
+            notifications.Notify(QStringLiteral("Vela Files"), 0, QStringLiteral("system-file-manager"), summary,
+                error.isEmpty() ? title : error, {}, hints, brief ? 2200 : 6000);
         });
     // Sleep or hibernation refused by logind or polkit: said, with the reason.
     QObject::connect(
@@ -731,6 +749,16 @@ int main(int argc, char* argv[])
     FileProperties properties;
     FileActions fileActions;
     Clipboard clipboard;
+    OrbitRelay relay;
+    // Wayland offers have no source identity. The last focused window is
+    // a navigation hint only, never a destination for an automatic drop.
+    relay.setOriginProvider([&windows] {
+        const auto activation = ForeignToplevel::activationCount();
+        for (const auto* window : windows.windows()) {
+            if (activation && window->lastActivated == activation) return window->identifier;
+        }
+        return QString();
+    });
     // The calculator's answers (Start's search): through data control, or
     // as Start, which has the keyboard, when the compositor has none.
     results.setClipboard([&clipboard](const QString& text) {
@@ -831,6 +859,30 @@ int main(int argc, char* argv[])
     }
     QObject::connect(&apps, &AppModel::applicationIconPathsChanged, style, &Appearance::setApplicationIconPaths);
     style->watch();
+    const auto updateStart = [&config, &shell, style] {
+        const bool orbit = vela::start::isOrbit(style->theme(), style->light());
+        shell.setOrbitStart(orbit);
+        config.setOrbitStart(orbit);
+    };
+    updateStart();
+    QObject::connect(style, &Appearance::changed, &shell, updateStart);
+    const auto updateTaskbar = [&config, &power, &relay, &media, style] {
+        const auto layout = vela::themes::taskbarLayout(style->theme(), style->light());
+        const bool orbit = layout.variant == QLatin1String("orbit");
+        config.setOrbitTaskbar(orbit);
+        relay.setEnabled(orbit && power.unlocked());
+        media.setEnabled(orbit && power.unlocked());
+    };
+    updateTaskbar();
+    QObject::connect(style, &Appearance::changed, &relay, updateTaskbar);
+    QObject::connect(&power, &SleepGuard::unlockedChanged, &relay, updateTaskbar);
+    const auto updateReplies = [&] {
+        notifications.setInlineRepliesEnabled(config.orbitTaskbar() && power.unlocked() && !sharing.active());
+    };
+    updateReplies();
+    QObject::connect(&config, &Config::taskbarChanged, &notifications, updateReplies);
+    QObject::connect(&power, &SleepGuard::unlockedChanged, &notifications, updateReplies);
+    QObject::connect(&sharing, &ScreenSharing::changed, &notifications, updateReplies);
     // The distribution's logo may be in the icon theme only: look again now
     // that it is set, and when it changes with the mode.
     config.refreshStartIcon();
@@ -926,6 +978,8 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("Properties"), &properties);
     engine.rootContext()->setContextProperty(QStringLiteral("FileActions"), &fileActions);
     engine.rootContext()->setContextProperty(QStringLiteral("Clip"), &clipboard);
+    engine.rootContext()->setContextProperty(QStringLiteral("Relay"), &relay);
+    engine.rootContext()->setContextProperty(QStringLiteral("Media"), &media);
     engine.rootContext()->setContextProperty(QStringLiteral("Snip"), &snip);
     engine.rootContext()->setContextProperty(QStringLiteral("Status"), &status);
     qmlRegisterSingletonInstance("Vela.Bluetooth", 1, 0, "Bluetooth", &bluetooth);
@@ -947,15 +1001,16 @@ int main(int argc, char* argv[])
             qCritical("vela-shell: can't load the QML interface (%s)", panel.qml);
             return 1;
         }
-        placeForPosition(window, panel.qml, config.taskbarPosition());
+        placeForPosition(window, panel.qml, config);
         QObject::connect(&config, &Config::taskbarChanged, window,
-            [window, qml = panel.qml, &config] { placeForPosition(window, qml, config.taskbarPosition()); });
+            [window, qml = panel.qml, &config] { placeForPosition(window, qml, config); });
         if (qstrcmp(panel.qml, "StartMenu") == 0) {
             startMenu = window;
         } else if (qstrcmp(panel.qml, "NotificationPopups") == 0) {
             notificationPopups = window;
         }
-        if (window == notificationPopups || qstrcmp(panel.qml, "NotificationCenter") == 0) {
+        if (window == notificationPopups || qstrcmp(panel.qml, "NotificationCenter") == 0
+            || qstrcmp(panel.qml, "QuickSettings") == 0) {
             notificationActivation.watch(window, window == notificationPopups);
         }
     }

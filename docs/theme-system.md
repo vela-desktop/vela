@@ -64,8 +64,8 @@ or the compositor's frame scheduling.
 - 22 of the 80 preset files from #205: one of each look; and Vela Expressive's
   Start and notifications surfaces as styles of their own
   (`themes/startmenu/expressive.conf`, `themes/notifications/expressive.conf`).
-- Four installed themes: Vela Official, Vela Floating, Window Glass and Vela
-  Expressive, a look inspired by Material 3 Expressive built on the
+- Vela ships Vela Official, Vela Floating, Window Glass, Vela Orbit and
+  Vela Expressive. The latter takes inspiration from Material 3 Expressive and uses the
   variants below (`controls-`, `motion-`, `quicksettings-`, `startmenu-`,
   `notifications-variant=expressive`, `color-source=wallpaper`).
 - Dynamic color: Material's tonal roles (the Tonal Spot scheme of
@@ -129,10 +129,10 @@ data source, launch/search behavior and focus semantics as Vela Default.
 
 | Key | Surface | IDs |
 | --- | --- | --- |
-| `taskbar-variant` | Taskbar | `default`, `floating`, `floating-split`, `dock` |
+| `taskbar-variant` | Taskbar | `default`, `floating`, `floating-split`, `dock`, `orbit` |
 | `quicksettings-variant` | Quick settings | `default`, `glass`, `classic`, `expressive` |
 | `notifications-variant` | Notification center | `default`, `expressive` |
-| `startmenu-variant` | Start | `default`, `expressive` |
+| `startmenu-variant` | Start | `default`, `expressive`, `orbit` |
 | `controls-variant` | The controls of Vela's apps and shell | `default`, `expressive` |
 | `motion-variant` | What moves in Vela's QML (never the compositor's windows) | `default`, `expressive` |
 | `color-source` | Where the accent comes from when the user leaves it to the theme | `accent`, `wallpaper` |
@@ -146,6 +146,54 @@ are independent: each works alone with any value of the others (the
 without `controls-variant=expressive` takes the colors of the controls in
 use. The others are **initial curated combinations**, not evidence that every
 component already has an independent implementation.
+
+### Vela Orbit
+
+On `main`, [Vela Orbit](../themes/vela-orbit.conf) combines two optional
+variants. The desktop keeps its wallpaper and both light and dark modes.
+The [taskbar](../themes/taskbar/orbit.conf) and [Start](../themes/startmenu/orbit.conf)
+styles can also be selected independently. An unset token still inherits.
+For example, a style that only changes colors leaves Orbit's layout in place.
+
+The three islands sit at the top by default. In Personalization → Taskbar,
+choose Top or Bottom and turn on **Compact Orbit taskbar** to reclaim 20
+logical pixels. The two choices are independent. Standard Orbit reserves
+64 units with 12 above and below the islands. Compact Orbit reserves 44
+with 4 on each side. Both keep the 32-unit buttons. The saved edge and
+alignment of other layouts stay intact. The left island shows the
+active app and opens Start. The clock stays centered as the tray changes.
+The clock and system icons open [one panel](taskbar.md#113-what-opens-from-it) for
+notifications, controls, calendar and session actions. Holding Super
+reveals the existing numbered app buttons. A narrow output also uses that
+strip when the islands would overlap. The Orbit taskbar provides
+[Relay](taskbar.md#93-relay-in-vela-orbit) across outputs and desktops.
+
+On the primary bar, an incoming notification takes the center. Hover to
+expand it and click the reply field to type when the sender supports
+inline replies. The time moves beside the system icons. Volume and brief
+launch or completion feedback can take the same space. Ongoing activities
+return in order of attention, screen sharing, file transfers and music.
+Up to two more remain accessible beside the center, space permitting.
+The shell observes existing services and loads the visible controls on
+demand. A fullscreen app or an output too narrow for the islands keeps
+the ordinary volume indicator. Test concurrent activities and changes
+of primary display with the taskbar QML suite.
+
+[Orbit Start](start-menu.md#orbit-overview) loads its overview only while
+open. It shares the app catalog, search and launch actions with the other
+layouts. Its pins, hidden apps and shortcuts are independent, so organizing
+the ring leaves the other layouts alone. The shell asks for one snapshot per visible window, up to six on
+the current page. Two readbacks at a time leave capacity for other clients.
+Changing pages retires queued work. Orbit can reuse a capture in progress.
+Its own captures notify only the current page, so opening Start leaves the
+other preview layouts alone. Title changes reuse the images, and an
+unavailable preview falls back to the window icon. Below 640 × 416 usable
+units the ordinary Start list remains available.
+
+`OrbitShell` in [test_shell_look.py](../tests/functional/test_shell_look.py)
+exercises hot switching, mixed styles, multiple outputs, workspaces, search,
+keyboard launch and drag handoff. Its seven-window case checks the
+compositor's completed, failed and rejected readbacks per page.
 
 ## Runtime architecture (planned final form)
 

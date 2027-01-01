@@ -3,6 +3,8 @@
 
 #include "config.h"
 
+#include "../../common/shellsnapshot.h"
+#include "../../common/startsettings.h"
 #include "../../common/taskbarsettings.h"
 
 #include "batterysettings.h"
@@ -110,42 +112,42 @@ bool Config::setTaskbarTrayShown(const QStringList& keys)
     return true;
 }
 
+void Config::setOrbitStart(bool orbit)
+{
+    if (orbit != m_orbitStart) {
+        m_orbitStart = orbit;
+        reload();
+    }
+}
+
 bool Config::setStartHidden(const QString& desktopId, bool hidden)
 {
     if (desktopId.isEmpty()) {
         return true;
     }
-    // From the file, not m_startHidden: Settings may have shown an app
-    // again since the last reload, and that must not come back.
+    // Read under the same lock as Settings so showing one app and hiding
+    // another cannot undo each other or affect the other layout.
     QSettings settings;
-    settings.sync();
-    QStringList list = settings.value(QStringLiteral("start/hidden")).toStringList();
-    list.removeAll(QString());
-    list.removeDuplicates();
-    if (list.contains(desktopId) == hidden) {
-        if (list != m_startHidden) {
-            m_startHidden = list;
-            emit startHiddenChanged();
+    const QString key = vela::start::hiddenKey(m_orbitStart);
+    QStringList list;
+    const auto result = vela::ShellSnapshot::save(settings, [&](QSettings& staged) {
+        list = vela::start::stagedList(staged, key);
+        list.removeAll(QString());
+        list.removeDuplicates();
+        if (list.contains(desktopId) == hidden) return false;
+        if (hidden) {
+            list.append(desktopId);
+        } else {
+            list.removeAll(desktopId);
         }
+        vela::start::saveHidden(staged, key, list);
         return true;
+    });
+    if (result == vela::ShellSnapshot::Result::Failed) return false;
+    if (list != m_startHidden) {
+        m_startHidden = list;
+        emit startHiddenChanged();
     }
-    if (hidden) {
-        list.append(desktopId);
-    } else {
-        list.removeAll(desktopId);
-    }
-    if (list.isEmpty()) {
-        settings.remove(QStringLiteral("start/hidden")); // not an @Invalid() empty list
-    } else {
-        settings.setValue(QStringLiteral("start/hidden"), list);
-    }
-    settings.sync();
-    if (settings.status() != QSettings::NoError) {
-        return false;
-    }
-    // At once: the app leaves Start while it is open.
-    m_startHidden = list;
-    emit startHiddenChanged();
     return true;
 }
 
@@ -171,6 +173,8 @@ void Config::reload()
         ? QStringLiteral("left")
         : QStringLiteral("center");
     const QString position = vela::taskbar::position(settings);
+    const QString orbitPosition = vela::taskbar::orbitPosition(settings);
+    const bool orbitCompact = vela::taskbar::orbitCompact(settings);
     const bool endTask = settings.value(QStringLiteral("taskbar/endTask"), true).toBool();
     const bool taskView = settings.value(QStringLiteral("taskbar/taskView"), true).toBool();
     const bool allScreens = settings.value(QStringLiteral("taskbar/allScreens"), true).toBool();
@@ -197,13 +201,16 @@ void Config::reload()
     const bool taskbarProgress = vela::taskbar::enabled(settings, QStringLiteral("taskbar/progress"));
     const bool taskbarNumberHints = vela::taskbar::enabled(settings, QStringLiteral("taskbar/numberHints"));
     if (alignment != m_taskbarAlignment || position != m_taskbarPosition || endTask != m_endTask
-        || taskView != m_taskView || allScreens != m_taskbarAllScreens || showDesktopCorner != m_showDesktopCorner
+        || orbitPosition != m_orbitPosition || orbitCompact != m_orbitCompact || taskView != m_taskView
+        || allScreens != m_taskbarAllScreens || showDesktopCorner != m_showDesktopCorner
         || taskbarWindowsFrom != m_taskbarWindowsFrom || taskbarAppsOn != m_taskbarAppsOn
         || taskbarClickActive != m_taskbarClickActive || taskbarTrayShown != m_taskbarTrayShown
         || taskbarAttention != m_taskbarAttention || taskbarBadges != m_taskbarBadges
         || taskbarProgress != m_taskbarProgress || taskbarNumberHints != m_taskbarNumberHints) {
         m_taskbarAlignment = alignment;
         m_taskbarPosition = position;
+        m_orbitPosition = orbitPosition;
+        m_orbitCompact = orbitCompact;
         m_endTask = endTask;
         m_taskView = taskView;
         m_taskbarAllScreens = allScreens;
@@ -232,14 +239,14 @@ void Config::reload()
         emit clockChanged();
     }
 
-    const bool startPinned = settings.value(QStringLiteral("start/showPinned"), true).toBool();
+    const bool startPinned = settings.value(vela::start::showPinnedKey(m_orbitStart), true).toBool();
     const QString startIconSource = vela::start::icon(settings).source;
     // The same picture, changed in place: a new image under the same name.
     const bool repainted = m_pictureTouched && !startIconSource.isEmpty() && startIconSource == m_startIconSource;
     m_pictureTouched = false;
     // The shortcuts beside Power, in the fixed order whatever the file says.
     const QStringList chosen =
-        settings.value(QStringLiteral("start/shortcuts"), vela::start::defaultShortcuts()).toStringList();
+        settings.value(vela::start::shortcutsKey(m_orbitStart), vela::start::defaultShortcuts()).toStringList();
     QStringList startShortcuts;
     for (const QString& id : vela::start::shortcutIds()) {
         if (chosen.contains(id)) {
@@ -289,7 +296,7 @@ void Config::reload()
         emit clipboardChanged();
     }
 
-    QStringList startHidden = settings.value(QStringLiteral("start/hidden")).toStringList();
+    QStringList startHidden = settings.value(vela::start::hiddenKey(m_orbitStart)).toStringList();
     startHidden.removeAll(QString());
     startHidden.removeDuplicates();
     if (startHidden != m_startHidden) {

@@ -21,6 +21,7 @@ class Config : public QObject {
     // The edge it sits on: "bottom", "top", "left" or "right" (§11 of
     // docs/taskbar.md).
     Q_PROPERTY(QString taskbarPosition READ taskbarPosition NOTIFY taskbarChanged)
+    Q_PROPERTY(bool orbitCompact READ orbitCompact NOTIFY taskbarChanged)
     // "End task" in the taskbar buttons' menu.
     Q_PROPERTY(bool endTask READ endTask NOTIFY taskbarChanged)
     // The Task View button on the taskbar.
@@ -58,12 +59,12 @@ class Config : public QObject {
     // Goes up when the picture chosen changes in place (edited, replaced):
     // the same source, a new image to load.
     Q_PROPERTY(int startIconRevision READ startIconRevision NOTIFY startChanged)
-    // The apps pinned to Start, above all apps (start/showPinned).
+    // Whether Start shows the pins above all apps in this layout.
     Q_PROPERTY(bool startPinned READ startPinned NOTIFY startChanged)
-    // start/hidden: the apps "Hide from Start" took out of Start
+    // The apps "Hide from Start" took out of the selected layout
     // (docs/start-menu.md §5.4), by desktop id.
     Q_PROPERTY(QStringList startHidden READ startHidden NOTIFY startHiddenChanged)
-    // start/shortcuts: the buttons beside Power (§7.2), in their fixed order.
+    // The buttons beside Power (§7.2), in their fixed order.
     Q_PROPERTY(QStringList startShortcuts READ startShortcuts NOTIFY startChanged)
     // start/letterFilter: how a letter of All apps is chosen and let go
     // (startletters.h), in their fixed order.
@@ -80,7 +81,16 @@ public:
 
     QString wallpaper() const { return m_wallpaper; }
     QString taskbarAlignment() const { return m_taskbarAlignment; }
-    QString taskbarPosition() const { return m_taskbarPosition; }
+    QString taskbarPosition() const { return m_orbitTaskbar ? m_orbitPosition : m_taskbarPosition; }
+    bool orbitCompact() const { return m_orbitCompact; }
+    bool orbitTaskbar() const { return m_orbitTaskbar; }
+    void setOrbitTaskbar(bool orbit)
+    {
+        if (m_orbitTaskbar != orbit) {
+            m_orbitTaskbar = orbit;
+            Q_EMIT taskbarChanged();
+        }
+    }
     bool endTask() const { return m_endTask; }
     bool taskView() const { return m_taskView; }
     QString taskbarWindowsFrom() const { return m_taskbarWindowsFrom; }
@@ -89,6 +99,7 @@ public:
     QStringList taskbarTrayShown() const { return m_taskbarTrayShown; }
     // Saves taskbar/trayShown; taskbarChanged follows once written.
     Q_INVOKABLE bool setTaskbarTrayShown(const QStringList& keys);
+    void setOrbitStart(bool orbit);
     // Hides an app from Start, or shows it again; false if it couldn't be
     // saved.
     Q_INVOKABLE bool setStartHidden(const QString& desktopId, bool hidden);
@@ -160,6 +171,9 @@ private:
     QString m_wallpaper;
     QString m_taskbarAlignment;
     QString m_taskbarPosition = QStringLiteral("bottom");
+    bool m_orbitTaskbar = false;
+    QString m_orbitPosition = QStringLiteral("top");
+    bool m_orbitCompact = false;
     QString m_primaryOutput;
     bool m_endTask = true;
     bool m_taskView = true;
@@ -176,6 +190,7 @@ private:
     bool m_clipboardHistory = false;
     bool m_rememberAppUsage = true;
     qint64 m_appUsageClearedAt = 0;
+    bool m_orbitStart = false;
     bool m_startPinned = true;
     QStringList m_startHidden;
     QStringList m_startShortcuts; // set by reload()

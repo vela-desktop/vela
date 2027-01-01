@@ -45,12 +45,38 @@ public:
                 << QStringList();
         m_bus.send(changed);
     }
+    void invalidateTrack()
+    {
+        QDBusMessage changed = QDBusMessage::createSignal(QStringLiteral("/org/mpris/MediaPlayer2"),
+            QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("PropertiesChanged"));
+        changed << QString(playerInterface) << QVariantMap {} << QStringList { QStringLiteral("Metadata") };
+        m_bus.send(changed);
+    }
+
+    QString title;
+    QString art;
+    bool canControl = true;
     bool stuck = false; // never says its status
     int asked = 0;
 
     QString introspect(const QString&) const override { return {}; }
     bool handleMessage(const QDBusMessage& message, const QDBusConnection&) override
     {
+        if (message.member() == QLatin1String("GetAll")) {
+            ++asked;
+            if (stuck) {
+                message.setDelayedReply(true);
+                return true;
+            }
+            const QVariantMap track { { QStringLiteral("xesam:title"), title },
+                { QStringLiteral("xesam:artist"), QStringList { QStringLiteral("A"), QStringLiteral("B") } },
+                { QStringLiteral("mpris:artUrl"), art } };
+            const QVariantMap properties { { QStringLiteral("PlaybackStatus"), m_status },
+                { QStringLiteral("Metadata"), track }, { QStringLiteral("CanControl"), canControl },
+                { QStringLiteral("CanPause"), true }, { QStringLiteral("CanPlay"), true } };
+            m_bus.send(message.createReply(QVariant(properties)));
+            return true;
+        }
         if (message.member() == QLatin1String("Get")) {
             ++asked;
             if (stuck) {
@@ -174,6 +200,74 @@ private slots:
         QVERIFY2(waited.elapsed() < 100, "the shell waited for the players"); // it would for 300
         QTRY_COMPARE(received(), QStringList { QStringLiteral("music Next") });
         QCOMPARE(stuck.asked, 1);
+    }
+
+    void islandTracksPlayers()
+    {
+        MediaKeys keys;
+        FakePlayer video(QStringLiteral("video"), paused);
+        video.title = QStringLiteral("Video");
+        keys.setEnabled(true);
+        QTRY_COMPARE(keys.title(), video.title);
+        QVERIFY(keys.active());
+        QVERIFY(!keys.playing());
+        {
+            FakePlayer music(QStringLiteral("music"), playing);
+            music.title = QStringLiteral("Music");
+            music.art = QStringLiteral("file:///tmp/cover%20art.jpg");
+            QTRY_COMPARE(keys.title(), music.title);
+            QVERIFY(keys.playing());
+            QCOMPARE(keys.artist(), QStringLiteral("A, B"));
+            QCOMPARE(keys.artUrl().toEncoded(), QByteArray("image://filethumb/%2Ftmp%2Fcover%20art.jpg/cover"));
+            QVERIFY(keys.canPlayPause());
+            keys.playPause();
+            QTRY_COMPARE(received(), QStringList { QStringLiteral("music PlayPause") });
+            QTRY_VERIFY(!keys.playing());
+            QCOMPARE(keys.title(), music.title);
+            keys.playPause();
+            QTRY_VERIFY(keys.playing());
+            QCOMPARE(received().count(QStringLiteral("music PlayPause")), 2);
+            music.title = QStringLiteral("Next");
+            music.art = QStringLiteral("https://example.org/cover.png");
+            music.canControl = false;
+            music.invalidateTrack();
+            QTRY_COMPARE(keys.title(), music.title);
+            QVERIFY(keys.artUrl().isEmpty());
+            QVERIFY(!keys.canPlayPause());
+            keys.playPause();
+        }
+        QTRY_COMPARE(keys.title(), video.title);
+        QCOMPARE(received().size(), 2);
+        video.setStatus(stopped);
+        QTRY_VERIFY(!keys.active());
+        QVERIFY(keys.title().isEmpty());
+    }
+
+    void islandRejectsStaleReplies()
+    {
+        MediaKeys keys;
+        FakePlayer music(QStringLiteral("music"), playing);
+        music.title = QStringLiteral("Old");
+        FakePlayer hung(QStringLiteral("hung"), stopped);
+        hung.stuck = true;
+        keys.setEnabled(true);
+        QTRY_VERIFY(hung.asked > 0);
+        keys.setEnabled(false);
+        music.title = QStringLiteral("New");
+        music.art = QStringLiteral("file://remote/cover.png");
+        keys.setEnabled(true);
+        QStringList shown;
+        connect(&keys, &MediaKeys::changed, this, [&] { shown.append(keys.title()); });
+        QTRY_COMPARE(keys.title(), music.title);
+        QCOMPARE(shown, QStringList { music.title });
+        QVERIFY(keys.artUrl().isEmpty());
+        keys.setEnabled(false);
+        QVERIFY(!keys.active());
+        QVERIFY(keys.title().isEmpty());
+        const int before = music.asked;
+        music.setStatus(paused);
+        QTest::qWait(50);
+        QCOMPARE(music.asked, before);
     }
 
     void withoutPlayers()

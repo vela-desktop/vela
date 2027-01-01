@@ -87,6 +87,7 @@ void ScreenSharing::update()
         // A capture shows at once, never late.
         m_grace.stop();
         if (users != m_users) {
+            if (m_users.isEmpty()) m_started.start();
             m_users = users;
             emit changed();
         }

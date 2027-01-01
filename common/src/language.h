@@ -152,7 +152,7 @@ inline void install(const QString& name, std::function<void()> changed = {})
     };
     auto* watcher = new Watcher(QCoreApplication::instance());
     const QString prefix = QStringLiteral(":/i18n/%1_").arg(name);
-    // Qt searches in reverse installation order. Keep Files' English
+    // Qt searches in reverse installation order. Keep the app's English
     // plurals underneath every partial translation, even on live switches.
     const QString english = prefix + QStringLiteral("en.qm");
     if (QFile::exists(english) && watcher->english.load(english)) {

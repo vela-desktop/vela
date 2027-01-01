@@ -1336,7 +1336,7 @@ private slots:
         QDir().mkpath(path("target"));
         m_ops->setEjectGuard([](const QStringList&, const QString&) { return true; });
         QSignalSpy failed(m_ops, &FileOps::failed);
-        m_ops->drop({ QUrl::fromLocalFile(path("source/file.bin")).toString() }, path("target"), 1);
+        QVERIFY(!m_ops->drop({ QUrl::fromLocalFile(path("source/file.bin")).toString() }, path("target"), 1));
         QCOMPARE(failed.size(), 1);
         QCOMPARE(m_ops->activeJobCount(), 0);
         QVERIFY(!QFileInfo::exists(path("target/file.bin")));
@@ -1590,6 +1590,80 @@ private slots:
         QVERIFY(!QFileInfo::exists(path("b/tree/sub/new")));
         QCOMPARE(created.count(), 0);
         QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void copyCannotReplaceItsSource_data()
+    {
+        QTest::addColumn<QString>("relative");
+        QTest::newRow("parent alias") << QStringLiteral("a/note");
+        QTest::newRow("containing folder") << QStringLiteral("a/note/note");
+        QTest::newRow("ancestor") << QStringLiteral("a/note/sub/note");
+    }
+
+    void copyCannotReplaceItsSource()
+    {
+        QFETCH(QString, relative);
+        const auto source = path(relative);
+        write(source, "keep");
+        QVERIFY(QFile::link(path("a"), path("alias")));
+        const auto file = QFile::encodeName(source);
+        struct stat before { };
+        QCOMPARE(::lstat(file.constData(), &before), 0);
+        QSignalSpy created(m_ops, &FileOps::created);
+        const auto error = transfer({ source }, path("alias"), 1);
+        struct stat after { };
+        QCOMPARE(::lstat(file.constData(), &after), 0);
+        QCOMPARE(after.st_ino, before.st_ino);
+        QCOMPARE(read(source), "keep");
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(created.count(), 0);
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void copyCannotReplaceAnotherSource_data()
+    {
+        QTest::addColumn<QString>("input");
+        QTest::addColumn<QString>("other");
+        QTest::newRow("containing folder") << QStringLiteral("a/note") << QStringLiteral("b/note/sub/keep");
+        QTest::newRow("missing identity") << QStringLiteral("a/note") << QStringLiteral("b/note/sub/keep\ufffd");
+        QTest::newRow("merge") << QStringLiteral("a/note/keep") << QStringLiteral("b/note/keep");
+        QTest::newRow("nested merge") << QStringLiteral("a/note/sub/keep") << QStringLiteral("b/note/sub/keep");
+    }
+
+    void copyCannotReplaceAnotherSource()
+    {
+        QFETCH(QString, input);
+        QFETCH(QString, other);
+        write(path(input), "new");
+        write(path(other), "original");
+        const auto error = transfer({ path("a/note"), path(other) }, path("b"), 1);
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(read(path(input)), "new");
+        QCOMPARE(read(path(other)), "original");
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void copyCannotReplaceInsideSelectedDirectory()
+    {
+        write(path("a/note"), "new");
+        write(path("b/sub/note"), "original");
+        QVERIFY(QFile::link(path("b/sub"), path("alias")));
+        const auto error = transfer({ path("a/note"), path("b") }, path("alias"), 1);
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(read(path("a/note")), "new");
+        QCOMPARE(read(path("b/sub/note")), "original");
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void copyOverDistinctHardLink()
+    {
+        write(path("a/note"), "keep");
+        QVERIFY(QDir().mkpath(path("b")));
+        QCOMPARE(
+            ::link(QFile::encodeName(path("a/note")).constData(), QFile::encodeName(path("b/note")).constData()), 0);
+        QCOMPARE(transfer({ path("a/note") }, path("b"), 1), QString());
+        QCOMPARE(read(path("a/note")), "keep");
+        QCOMPARE(read(path("b/note")), "keep");
     }
 
     void mergeIntoSelfViaAlias_data() { fileReplacesFolder_data(); }
@@ -4988,6 +5062,28 @@ private slots:
             QCOMPARE(read(out + QStringLiteral("/@list")), QByteArray("at"));
             QCOMPARE(read(out + QStringLiteral("/plain")), QByteArray("plain"));
         }
+    }
+
+    void copyOnlyDropNeverTrashes()
+    {
+        const auto previous = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] {
+            if (previous.isNull())
+                qunsetenv("XDG_DATA_HOME");
+            else
+                qputenv("XDG_DATA_HOME", previous);
+        });
+        qputenv("XDG_DATA_HOME", m_dir->path().toUtf8());
+        const QString file = path("source/example");
+        const QString bin = path("Trash/files");
+        write(file, "keep");
+        QVERIFY(QDir().mkpath(bin));
+        QVERIFY(!m_ops->drop({ QUrl::fromLocalFile(file).toString() }, bin, 1));
+        QVERIFY(!m_ops->drop({ QUrl::fromLocalFile(file).toString(), QUrl::fromLocalFile(path("missing")).toString() },
+            m_dir->path(), 1));
+        QVERIFY(m_ops->m_pendingTrash.isEmpty());
+        QVERIFY(m_ops->jobs().isEmpty());
+        QCOMPARE(read(file), QByteArray("keep"));
     }
 
     void dropModifiersMapToActions()

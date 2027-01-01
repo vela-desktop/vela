@@ -39,12 +39,19 @@ Item {
             Transfers.activeCount = 0
             Transfers.jobs = []
             Sharing.active = false
+            Media.active = false
+            Media.playing = false
+            Menus.orbitNotificationWidth = 0
             Audio.microphoneUsers = []
             Status.batteryPresent = false
             Status.powerProfile = "balanced"
             Notifications.history.count = 0
             Shell.superHintsHidden()
             Styles.taskbar.floating = false
+            Styles.taskbar.orbit = false
+            Styles.taskbar.compact = false
+            Styles.taskbar.buttonHeight = 40
+            Relay.clear()
             Styles.taskbar.fit = false
             Styles.taskbar.edge = 0
             Styles.taskbar.margin = 0
@@ -64,7 +71,7 @@ Item {
         function addApps(count) {
             for (let i = Tasks.count; i < count; ++i) {
                 Tasks.append({ key: "app-" + i, name: "App " + i, iconName: "application-x-executable",
-                    windowIds: [], iconWindowIds: [], attention: false, activeWindowId: "", badgeCount: "", progress: -1, windowCount: 1, windowActive: false, pinned: false, hasWindows: true, desktopId: "app-" + i + ".desktop" })
+                    windowIds: [], iconWindowIds: [], attention: false, attentionTitle: "", activeWindowId: "", badgeCount: "", progress: -1, windowCount: 1, windowActive: false, pinned: false, hasWindows: true, desktopId: "app-" + i + ".desktop" })
             }
         }
         function addTray(count) {
@@ -226,6 +233,198 @@ Item {
             // Super let go: the count is back.
             button.shortcutNumber = ""
             verify(count.visible)
+        }
+
+        function test_orbit_after_starting_on_a_side_data() {
+            return [{ tag: "left" }, { tag: "right" }]
+        }
+        function test_orbit_after_starting_on_a_side(data) {
+            const style = Styles.taskbar
+            style.position = data.tag
+            Config.clockDate = true
+            addApps(5)
+            addTray(3)
+            showTray(2)
+            const b = createTemporaryObject(barComponent, null, { width: 56, height: 900, primary: true })
+            verify(b)
+            tryVerify(() => b.visible)
+            const clock = child(b, "taskbarClock")
+            const icons = child(b, "systemIcons")
+            const tray = child(b, "taskbarTray")
+            const caffeine = child(b, "caffeine")
+            for (let round = 0; round < 2; ++round) {
+                tryCompare(clock, "width", 56)
+                tryCompare(b.contentItem, "height", 900)
+                style.orbit = style.floating = style.fit = true
+                style.edge = 2
+                style.margin = 12
+                style.buttonHeight = 32
+                style.height = 64
+                style.position = "top"
+                b.width = 1440
+                b.height = 64
+                tryVerify(() => b.orbit && b.contentItem.width === 1440)
+                tryCompare(b.contentItem, "height", 64)
+                tryVerify(() => Math.abs(clock.x + clock.width / 2 - b.width / 2) <= 1)
+                verify(clock.width > 100)
+                verify(icons.width > 32)
+                compare(caffeine.width, 32)
+                verify(tray.x > clock.x + clock.width)
+                verify(icons.x + icons.width <= b.width - 22)
+                separated(b)
+                style.orbit = style.floating = style.fit = false
+                style.margin = style.edge = 0
+                style.height = 48
+                style.buttonHeight = 40
+                style.position = data.tag
+                b.width = 56
+                b.height = 900
+                tryCompare(b.contentItem, "width", 56)
+                tryCompare(icons, "width", 56)
+                verify(icons.y + icons.height <= clock.y)
+            }
+        }
+
+        function test_orbit_primary_switch() {
+            const style = Styles.taskbar
+            style.position = "top"
+            style.orbit = style.floating = style.fit = true
+            style.edge = 2
+            style.margin = 12
+            style.height = 64
+            const first = bar(1440)
+            const second = bar(1200, false)
+            compare(Menus.orbitBar, first)
+            // Either output can report its new role first.
+            second.primary = true
+            first.primary = false
+            compare(Menus.orbitBar, second)
+            compare(Menus.orbitNotificationLimit, second.islandLimit)
+            Menus.orbitFeedback("Finished", false)
+            compare(child(first, "orbitActivity").activity, "")
+            compare(child(second, "orbitActivity").activity, "done")
+            second.primary = false
+            verify(!Menus.orbitReady)
+            first.primary = true
+            compare(Menus.orbitBar, first)
+            compare(Menus.orbitNotificationLimit, first.islandLimit)
+        }
+
+        function test_orbit_concurrent_activities() {
+            const style = Styles.taskbar
+            style.position = "top"
+            style.orbit = style.floating = style.fit = true
+            style.edge = 2
+            style.margin = 12
+            style.height = 64
+            addApps(2)
+            const b = bar(1440)
+            const center = child(b, "orbitActivity")
+            const time = child(b, "orbitTrayClock")
+            const right = child(b, "orbitRightActivity")
+            const left = child(b, "orbitLeftActivity")
+            compare(center.activity, "")
+            verify(!time.visible)
+            Media.active = true
+            tryCompare(center, "activity", "music")
+            tryVerify(() => time.visible)
+            mouseClick(child(b, "orbitPlayPause"))
+            tryVerify(() => Media.playing)
+            Transfers.jobs = [{ title: "Copy", done: 2, total: 5, finished: false }]
+            Transfers.activeCount = 1
+            tryCompare(center, "activity", "transfer")
+            compare(center.progress, 40)
+            tryCompare(right, "kind", "music")
+            Sharing.active = true
+            tryCompare(center, "activity", "sharing")
+            tryCompare(right, "kind", "transfer")
+            tryCompare(left, "kind", "music")
+            Menus.orbitSharingOpen = true
+            tryCompare(center, "activity", "")
+            compare(right.kind, "transfer")
+            compare(left.kind, "music")
+            Menus.orbitSharingOpen = false
+            Tasks.setProperty(0, "attentionTitle", "Build complete")
+            Tasks.setProperty(0, "attention", true)
+            tryCompare(center, "activity", "attention")
+            compare(center.urgentTitle, "Build complete")
+            Tasks.setProperty(0, "attention", false)
+            Menus.orbitNotificationWidth = 430
+            tryCompare(center, "activity", "")
+            verify(time.visible)
+            tryCompare(right, "kind", "sharing")
+            Menus.orbitNotificationWidth = 0
+            tryCompare(center, "activity", "sharing")
+            Apps.launchStarted("Test")
+            tryCompare(center, "activity", "launch")
+            Menus.orbitVolume({ volume: 0.6, muted: false, microphone: false, app: null })
+            tryCompare(center, "activity", "volume")
+            Menus.orbitVolume(null)
+            Menus.orbitFeedback("Finished", false)
+            tryCompare(center, "activity", "done")
+            tryCompare(center, "activity", "sharing")
+            Sharing.active = false
+            Transfers.activeCount = 0
+            Media.active = false
+            tryCompare(center, "activity", "")
+            verify(!time.visible)
+        }
+
+        function test_orbit_islands_data() {
+            return [{ tag: "standard", compact: false }, { tag: "compact", compact: true }]
+        }
+        function test_orbit_islands(data) {
+            const style = Styles.taskbar
+            style.position = data.compact ? "bottom" : "top"
+            style.orbit = true
+            style.compact = data.compact
+            style.height = data.compact ? 44 : 64
+            style.floating = true
+            style.fit = true
+            style.edge = 2
+            style.margin = data.compact ? 4 : 12
+            style.buttonHeight = 32
+            Config.clockDate = true
+            addApps(8)
+            addTray(20)
+            showTray(20)
+            const b = bar(960)
+            verify(b.orbit)
+            const clock = child(b, "taskbarClock")
+            const app = child(b, "orbitActiveApp")
+            const strip = child(b, "taskbarApps")
+            const tray = child(b, "taskbarTray")
+            verify(!strip.visible)
+            verify(child(b, "orbitDate").visible)
+            verify(Math.abs(clock.x + clock.width / 2 - b.width / 2) <= 1)
+            Tasks.setProperty(2, "windowActive", true)
+            tryCompare(app, "text", "App 2")
+            Tasks.setProperty(2, "windowActive", false)
+            Tasks.setProperty(6, "windowActive", true)
+            tryCompare(app, "text", "App 6")
+            verify(Relay.holdText("private text"))
+            const satellite = child(b, "orbitSatellite")
+            tryVerify(() => satellite.visible)
+            compare(satellite.height, style.height - 2 * style.margin)
+            compare(satellite.mapToItem(b.contentItem, 0, 0).y, style.margin)
+            verify(satellite.mapToItem(b.contentItem, satellite.width, 0).x < tray.x)
+            mouseClick(satellite)
+            tryCompare(Shell, "startMenuOpen", true)
+            mouseClick(satellite, 20, 20, Qt.RightButton)
+            tryVerify(() => Menus.entries.length > 0)
+            Menus.entries[Menus.entries.length - 1].action()
+            tryVerify(() => !satellite.visible)
+            verify(Relay.holdText("another item"))
+            Shell.superHeld()
+            tryVerify(() => !b.orbit && strip.visible)
+            verify(satellite.mapToItem(b.contentItem, satellite.width, 0).x < clock.x)
+            Shell.superReleased()
+            tryVerify(() => b.orbit && !strip.visible)
+            b.width = 600
+            tryVerify(() => !b.orbit && strip.visible)
+            verify(satellite.mapToItem(b.contentItem, satellite.width, 0).x < clock.x)
+            b.width = 1280
+            tryVerify(() => b.orbit && !strip.visible)
         }
 
         // A vertical bar gives AM/PM a line of its own, still on a 12-hour

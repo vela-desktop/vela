@@ -139,9 +139,13 @@ private slots:
         SearchResults results(&apps);
         results.setQuery(QStringLiteral("kate"));
         QCOMPARE(results.rowCount(), 1);
+        QSignalSpy started(&apps, &AppModel::launchStarted);
+        QCOMPARE(results.actionAt(0).value("id").toString(), apps.idAt(0));
         QVERIFY(results.activate(0));
         QVERIFY(!results.activate(1));
         QVERIFY(!results.activate(-1));
+        QCOMPARE(started.size(), 1);
+        QCOMPARE(started.first().first().toString(), "Kate");
     }
 
     // Launching records the use, which can reorder the results on the way:
@@ -369,7 +373,35 @@ private slots:
         }
         results.windowsChanged();
         QCOMPARE(results.rowCount(), SearchResults::maxWindows);
+        // The sixth preview still needs its matching outline, though only
+        // five window results are shown in the list.
+        QCOMPARE(results.matchingWindows().size(), 7);
+        QVERIFY(results.matchingWindows().contains("v5"));
+        results.setQuery({});
+        QVERIFY(results.matchingWindows().isEmpty());
         QCOMPARE(resets.count(), 0);
+    }
+
+    void orbitSessionActions()
+    {
+        AppModel apps;
+        apps.reload();
+        SearchResults results(&apps);
+        results.setQuery(QStringLiteral("shut"));
+        QCOMPARE(results.count(), 0);
+        const QVariantMap shutdown { { "title", "Shut down" }, { "id", "powerShutDown" }, { "icon", "power" } };
+        results.setSessionActions({ shutdown });
+        QCOMPARE(results.count(), 1);
+        QCOMPARE(results.actionAt(0).value("kind").toString(), "session");
+        QCOMPARE(results.actionAt(0).value("id").toString(), "powerShutDown");
+        QVERIFY(!results.activate(0)); // only Start's Power menu can confirm this
+        results.setQuery(QStringLiteral("shut dwon"));
+        QCOMPARE(results.count(), 0);
+        results.setQuery(QStringLiteral("shut down"));
+        QCOMPARE(results.count(), 1);
+        results.setSessionActions({});
+        QCOMPARE(results.count(), 0);
+        QVERIFY(results.actionAt(0).isEmpty());
     }
 
     // The calculator (§4.6): one row, first; Enter copies the result, the

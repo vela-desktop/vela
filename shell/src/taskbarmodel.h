@@ -27,6 +27,7 @@ class ForeignToplevelManager;
 class TaskbarModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(QStringList pinnedIds READ pinnedIds WRITE setPinnedIds NOTIFY pinnedIdsChanged)
+    Q_PROPERTY(QStringList runningDesktopIds READ runningDesktopIds NOTIFY itemsChanged)
     // Pinned apps have already been saved (otherwise the defaults are used).
     Q_PROPERTY(bool pinsSaved READ pinsSaved CONSTANT)
 
@@ -46,6 +47,7 @@ public:
         BadgeCountRole,
         ProgressRole,
         HasWindowsRole,
+        AttentionTitleRole,
     };
 
     TaskbarModel(AppModel* apps, ForeignToplevelManager* windows, QObject* parent = nullptr);
@@ -70,6 +72,10 @@ public:
     // The app's most recently used window to the front, never minimized nor
     // launched: false when it has none (the screen sharing menu).
     Q_INVOKABLE bool showApp(const QString& desktopId);
+    // Start distinguishes desktop entries even when they share a taskbar button.
+    QStringList runningDesktopIds() const;
+    Q_INVOKABLE bool showDesktopApp(const QString& desktopId);
+    Q_INVOKABLE bool fullscreenActive() const;
     // The button dragged elsewhere: pinned apps stay before the ones only
     // open, and their order is remembered.
     Q_INVOKABLE void move(int from, int to);
@@ -135,6 +141,7 @@ private:
     QStringList m_pinnedIds;
     QStringList m_unpinnedOrder; // keys of unpinned apps, in order of appearance
     QList<Item> m_items;
+    QHash<QString, ForeignToplevel*> m_recentByDesktopId;
     QPointer<QWindow> m_panel;
     QList<QPointer<ForeignToplevel>> m_windowsWithRect;
     QHash<QString, QRect> m_buttonRects; // by app key

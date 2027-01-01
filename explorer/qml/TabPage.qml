@@ -219,7 +219,7 @@ Item {
                     || !folder.matchesDirectory(destination, identity))
                 return
             const current = revision === owner.viewRevision && owner.currentView && owner.location === destination
-            call(destination, current ? folder.expectArrival() : "", identity)
+            return call(destination, current ? folder.expectArrival() : "", identity)
         }
     }
 
@@ -232,8 +232,7 @@ Item {
             atDestination((directory, request, id) => Ops.createFolder(directory, request, id))()
     }
     function dropHere(urls, action) {
-        if (writable)
-            atDestination((directory, request, id) => Ops.drop(urls, directory, action, request, id))()
+        return writable && atDestination((directory, request, id) => Ops.drop(urls, directory, action, request, id))()
     }
     function beginRename(path, key = folder.listedKey(path)) {
         // A delayed menu action cannot retarget an active draft or retry.

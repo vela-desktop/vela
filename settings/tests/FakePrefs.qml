@@ -31,6 +31,8 @@ QtObject {
     property int themesRevision: 0
     property string taskbarAlignment: "center"
     property string taskbarPosition: "bottom"
+    property string orbitPosition: "top"
+    property bool orbitCompact: false
     // What styleGallery() lists: the themes ("") and each surface's styles.
     property var themes: []
     property var styles: ({})
@@ -68,6 +70,8 @@ QtObject {
         surfaceStyles = { taskbar: "", startmenu: "", notifications: "" }
         taskbarAlignment = "center"
         taskbarPosition = "bottom"
+        orbitPosition = "top"
+        orbitCompact = false
         startIcon = "vela"
         startIconSource = ""
         distributionName = "Test Linux"

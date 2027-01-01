@@ -18,7 +18,8 @@ Card {
     readonly property var layout: Style.taskbarLayout(resolved.tokens, Prefs.shellTheme === "light", Prefs.taskbarAlignment)
     // The taskbar style chosen sets the layout over the theme's.
     readonly property bool byStyle: resolved.layoutFromStyle === true
-    readonly property bool vertical: Prefs.taskbarPosition === "left" || Prefs.taskbarPosition === "right"
+    readonly property bool orbit: layout.variant === "orbit"
+    readonly property bool vertical: !orbit && (Prefs.taskbarPosition === "left" || Prefs.taskbarPosition === "right")
     readonly property bool decided: layout.fit && !vertical
     readonly property string owner: {
         Prefs.themesRevision
@@ -29,6 +30,7 @@ Card {
     icon: "format-justify-center"
     title: qsTr("Taskbar alignment")
     description: !decided ? ""
+        : orbit ? qsTr("Orbit places Start on the left and the clock in the center.")
         : layout.appsAtLeft && byStyle ? qsTr("%1 keeps the apps at the left: the alignment applies with another style").arg(owner)
         : layout.appsAtLeft ? qsTr("%1 keeps the apps at the left: the alignment applies with another theme").arg(owner)
         : byStyle ? qsTr("%1 keeps the apps centered in its pill: the alignment applies with another style").arg(owner)

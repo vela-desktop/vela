@@ -61,6 +61,17 @@ QString iconSource(const QString& icon)
 NotificationServer::NotificationServer(QObject* parent)
     : QAbstractListModel(parent)
 {
+    m_replySenders.setWatchMode(QDBusServiceWatcher::WatchForUnregistration);
+    connect(&m_replySenders, &QDBusServiceWatcher::serviceUnregistered, this, [this](const QString& name) {
+        for (int i = 0; i < count(); ++i) {
+            Notification& n = m_items[size_t(i)];
+            if (n.replyRevision && n.sender == name) {
+                n.replyRevision = 0;
+                Q_EMIT dataChanged(index(i), index(i), { ReplyRevisionRole });
+            }
+        }
+        watchReplySenders();
+    });
 }
 
 NotificationServer::~NotificationServer() = default;
@@ -81,6 +92,7 @@ bool NotificationServer::registerService()
         bus.unregisterObject(QStringLiteral("/org/freedesktop/Notifications"));
         return false;
     }
+    m_replySenders.setConnection(bus);
     return true;
 }
 
@@ -106,6 +118,10 @@ QVariant NotificationServer::data(const QModelIndex& index, int role) const
     case ActionsRole: return n.actions;
     case HasDefaultActionRole: return n.hasDefault;
     case CriticalRole: return n.critical;
+    case ReplyRevisionRole: return n.replyRevision;
+    case ReplyPlaceholderRole: return n.replyPlaceholder;
+    case LowBatteryRole: return n.lowBattery;
+    case TransferCompleteRole: return n.transferComplete;
     }
     return {};
 }
@@ -121,6 +137,10 @@ QHash<int, QByteArray> NotificationServer::roleNames() const
         { ActionsRole, "actions" },
         { HasDefaultActionRole, "hasDefaultAction" },
         { CriticalRole, "critical" },
+        { ReplyRevisionRole, "replyRevision" },
+        { ReplyPlaceholderRole, "replyPlaceholder" },
+        { LowBatteryRole, "lowBattery" },
+        { TransferCompleteRole, "transferComplete" },
     };
 }
 
@@ -174,6 +194,50 @@ void NotificationServer::dismiss(uint id)
     close(id, Reason::Dismissed);
 }
 
+void NotificationServer::setInlineRepliesEnabled(bool enabled)
+{
+    if (m_inlineRepliesEnabled != enabled) {
+        m_inlineRepliesEnabled = enabled;
+        Q_EMIT inlineRepliesEnabledChanged();
+    }
+}
+
+void NotificationServer::watchReplySenders()
+{
+    QStringList names;
+    for (const Notification& n : m_items) {
+        if (n.replyRevision && !names.contains(n.sender)) {
+            names.append(n.sender);
+        }
+    }
+    if (names != m_replySenders.watchedServices()) {
+        m_replySenders.setWatchedServices(names);
+    }
+}
+
+bool NotificationServer::reply(uint id, uint revision, const QString& text)
+{
+    const int row = rowOf(id);
+    if (!m_inlineRepliesEnabled || row < 0 || !revision || text.size() > maxNotificationBodyChars
+        || text.trimmed().isEmpty()) {
+        return false;
+    }
+    const Notification& n = m_items[size_t(row)];
+    if (n.replyRevision != revision || n.sender.isEmpty()) {
+        return false;
+    }
+    // The text belongs only to the client that posted this exact popup.
+    // ActionInvoked and a regular signal would broadcast it on the bus.
+    QDBusMessage signal = QDBusMessage::createTargetedSignal(n.sender, QStringLiteral("/org/freedesktop/Notifications"),
+        QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("NotificationReplied"));
+    signal << id << text;
+    if (!QDBusConnection::sessionBus().send(signal)) {
+        return false;
+    }
+    close(id, Reason::Dismissed);
+    return true;
+}
+
 void NotificationServer::collectPopups()
 {
     std::vector<uint> ids;
@@ -206,8 +270,12 @@ void NotificationServer::setHovered(bool hovered)
 
 QStringList NotificationServer::GetCapabilities()
 {
-    return { QStringLiteral("body"), QStringLiteral("body-markup"), QStringLiteral("body-hyperlinks"),
+    QStringList capabilities { QStringLiteral("body"), QStringLiteral("body-markup"), QStringLiteral("body-hyperlinks"),
         QStringLiteral("actions"), QStringLiteral("icon-static") };
+    if (m_inlineRepliesEnabled) {
+        capabilities.append(QStringLiteral("inline-reply"));
+    }
+    return capabilities;
 }
 
 QString NotificationServer::GetServerInformation(QString& vendor, QString& version, QString& spec_version)
@@ -249,11 +317,18 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
     for (qsizetype i = 0; i + 1 < actions.size(); i += 2) {
         if (actions[i] == QLatin1String("default")) {
             n.hasDefault = true;
+        } else if (actions[i] == QLatin1String("inline-reply") && !caller.isEmpty() && m_inlineRepliesEnabled) {
+            n.replyRevision = m_nextReplyRevision++;
+            n.replyPlaceholder = hints.value(QStringLiteral("x-kde-reply-placeholder-text"))
+                                     .toString()
+                                     .left(maxNotificationSummaryChars);
         } else {
             n.actions.append(QVariantMap { { QStringLiteral("key"), actions[i] }, { QStringLiteral("label"), actions[i + 1] } });
         }
     }
     n.critical = hints.value(QStringLiteral("urgency")).toInt() == 2;
+    n.lowBattery = caller.isEmpty() && !n.critical && hints.value(QStringLiteral("x-vela-low-battery")).toBool();
+    n.transferComplete = caller.isEmpty() && hints.value(QStringLiteral("x-vela-transfer-complete")).toBool();
     n.transient = hints.value(QStringLiteral("transient")).toBool();
     // Vela's own hint: a critical notification that still expires (it passes
     // Do not disturb, but doesn't stay on screen until dismissed).
@@ -281,6 +356,7 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
             beginRemoveRows({}, existing, existing);
             m_items.erase(m_items.begin() + existing);
             endRemoveRows();
+            watchReplySenders();
             Q_EMIT countChanged();
             Q_EMIT popupsVanish();
         }
@@ -322,6 +398,7 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
             close((oldest != m_items.end() ? *oldest : m_items.front()).id, Reason::Expired);
         }
     }
+    watchReplySenders();
     return id;
 }
 
@@ -369,6 +446,7 @@ void NotificationServer::close(uint id, Reason reason, bool announce)
     beginRemoveRows({}, row, row);
     m_items.erase(m_items.begin() + row);
     endRemoveRows();
+    watchReplySenders();
     Q_EMIT countChanged();
     if (!keep) {
         m_images.remove(id);

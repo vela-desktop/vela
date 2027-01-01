@@ -49,12 +49,21 @@ Window {
         target: Sound
         function onOsdRequested(what) {
             // Quick settings already shows the system volume.
-            if (what === "" && Menus.quickSettingsOpen) {
+            if (what === "" && Menus.quickSettingsOpen && (!Styles.taskbar.orbit || Menus.volumeSliderShown)) {
+                if (Styles.taskbar.orbit) Menus.orbitVolume(null)
                 return
             }
             root.brightnessOutput = ""
             root.target = what
-            root.show()
+            const screen = Menus.targetScreen()
+            if (screen && screen.name === Menus.orbitOutput && Menus.orbitNotificationLimit > 0
+                    && !Menus.orbitNotificationWidth && !Menus.orbitSharingOpen && !Tasks.fullscreenActive()) {
+                if (motion.opened) motion.close()
+                Menus.orbitVolume(root)
+                return
+            }
+            if (Styles.taskbar.orbit) Menus.orbitVolume(null)
+            root.show(screen)
         }
     }
     Connections {
@@ -74,6 +83,7 @@ Window {
             // brightness change should never appear on that fallback.
             const screen = Application.screens.find(s => s.name === name)
             if (!screen) return
+            if (Styles.taskbar.orbit) Menus.orbitVolume(null)
             root.target = ""
             root.brightnessOutput = name
             root.brightnessLevel = value

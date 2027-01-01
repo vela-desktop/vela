@@ -2,13 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 pragma Singleton
+pragma ComponentBehavior: Bound
 
 import QtQuick
 import Vela.Shell.Test as ShellTest
 
 QtObject {
     readonly property QtObject notifications: ShellTest.Styles.notifications
-    property QtObject taskbar: QtObject {
+    readonly property StartStyle startMenu: StartStyle {}
+    component StartStyle: QtObject { property bool orbit: true }
+    property TaskbarStyle taskbar: TaskbarStyle {}
+    component TaskbarStyle: QtObject {
+        property bool orbit: false
+        property bool compact: false
         property int height: 48
         property string position: "bottom"
         readonly property bool vertical: position === "left" || position === "right"
