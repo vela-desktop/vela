@@ -782,11 +782,14 @@ class ResourceCampaign(unittest.TestCase):
         atomic_json(source/'state.json', state)
         idle = source/f'{target}-resources-idle.json'
         original = read_json(idle)
-        broken = copy.deepcopy(original)
-        broken['energy_samples'][9]['power_supply'] = {'devices': {'AC': {'type': 'Mains', 'online': 1}}}
-        atomic_json(idle, broken)
-        with self.assertRaisesRegex(BenchError, 'Power source changed'):
-            audit_measurements(source, target, block['profile'], 'overhead')
+        for kind in ('Mains', 'USB_PD_DRP', 'Wireless'):
+            broken = copy.deepcopy(original)
+            for index, online in enumerate((0, 1, 0), start=8):
+                broken['energy_samples'][index]['power_supply'] = {
+                    'devices': {'AC': {'type': kind, 'scope': 'System', 'online': online}}}
+            atomic_json(idle, broken)
+            with self.subTest(kind=kind), self.assertRaisesRegex(BenchError, 'Power source changed'):
+                audit_measurements(source, target, block['profile'], 'overhead')
         atomic_json(idle, original)
         state['conditions_snapshot']['power_sources'] = {}
         atomic_json(source/'state.json', state)
@@ -822,6 +825,13 @@ class ResourceCampaign(unittest.TestCase):
                 with self.subTest(case=case, label=label), self.assertRaisesRegex(BenchError, 'settling'):
                     audit_measurements(source, target, block['profile'], 'overhead')
         restore_v10_evidence(source, target, original)
+        # Older archives did not bind interior power readings to the
+        # greeter snapshot. Keep their original evidence requirements.
+        idle = source / f'{target}-resources-idle.json'
+        raw = read_json(idle)
+        raw['energy_samples'][9]['power_supply'] = {
+            'devices': {'AC': {'type': 'Wireless', 'scope': 'System', 'online': 1}}}
+        atomic_json(idle, raw)
         for spec in (SPEC_V10, SPEC_V9, SPEC_V8):
             archived = dict(original, method=spec['version'], spec=spec)
             atomic_json(path, archived)

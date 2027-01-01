@@ -13,7 +13,14 @@ whole physical block on observed drift, even inside a short window. This
 includes a changed supply, a battery starting or stopping discharge and
 a measured primary backlight below its configured maximum. The controller
 checks the same conditions across all five workloads and during replay.
-Earlier v3–v6 archives keep their original coverage.
+Earlier v3–v10 archives keep their original coverage.
+
+The initial inventory and the P4 sampler use the same rule for external
+power. They compare the `online` value of every non-battery supply except
+those marked `scope=Device`. This includes USB charging modes and wireless
+chargers even when the driver omits `scope`. Adding or removing a system
+supply invalidates the block. A missing reading for a known supply does
+not by itself establish a change.
 
 A battery can report a discharge transition even if its driver omits
 `scope` or reports `Unknown`. P4 v11 rejects the comparison in that case.
@@ -25,7 +32,8 @@ An internal panel may take time to reach maximum brightness after accepting
 the request. At initial setup only, the controller allows up to ten extra
 reads of `actual_brightness`, 100 ms apart. Each read must identify the
 same panel and confirm the requested maximum. If a reported level is below
-maximum, it must reach that exact maximum before measurement starts.
+maximum, including on the first readback of the brightness request, it
+must reach that exact maximum before measurement starts.
 Losing the reading during this wait fails setup. Panels without this
 reading use the requested level. Subsequent checks and offline replay
 reject a reported mismatch immediately.

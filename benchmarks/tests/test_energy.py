@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from vela_bench import BenchError, energy
+from vela_bench import BenchError, conditions, energy
 
 
 class Energy(unittest.TestCase):
@@ -205,6 +205,46 @@ class Energy(unittest.TestCase):
         self.capture_with_read_error("max_brightness")
         with self.assertRaisesRegex(BenchError, "brightness"):
             guard.check(self.samples[0])
+
+    def test_external_power_readback_and_replay_cover_all_online_supplies(self):
+        for kind in ("USB_PD_DRP", "USB_DCP", "USB_CDP", "Wireless", "Unknown"):
+            with self.subTest(kind=kind):
+                self.device("power_supply/charger", type=kind, scope="System", online=1)
+                self.assertEqual(conditions.power_sources(self.root), {"charger": "1"})
+                guard = energy.SampledConditions({"brightness": {"backend": "ddcutil-vcp10"},
+                                                  "power_sources": {"charger": "1"}})
+                self.capture()
+                guard.check(self.samples[-1])
+                self.device("power_supply/charger", online=0)
+                self.assertEqual(conditions.power_sources(self.root), {"charger": "0"})
+                self.capture()
+                with self.assertRaisesRegex(BenchError, "Power source changed"):
+                    guard.check(self.samples[-1])
+
+    def test_hotplug_distinguishes_external_power_from_peripherals(self):
+        self.device("power_supply/mouse", type="USB", scope="Device", online=1)
+        self.device("power_supply/BAT0", type="Battery", scope="System", online=1)
+        snapshot = {"brightness": {"backend": "ddcutil-vcp10"},
+                    "power_sources": conditions.power_sources(self.root)}
+        self.assertEqual(snapshot["power_sources"], {})
+        guard = energy.SampledConditions(snapshot)
+        self.capture()
+        guard.check(self.samples[-1])
+        (self.sysclass / "power_supply/mouse").rename(self.root / "disconnected")
+        self.capture()
+        guard.check(self.samples[-1])
+        self.device("power_supply/dock", type="USB_PD_DRP", online=1)
+        self.capture()
+        with self.assertRaisesRegex(BenchError, "Power source changed"):
+            guard.check(self.samples[-1])
+        sources = conditions.power_sources(self.root)
+        self.assertEqual(sources, {"dock": "1"})
+        guard = energy.SampledConditions(dict(snapshot, power_sources=sources))
+        guard.check(self.samples[-1])
+        self.device("power_supply/dock", scope="Device")
+        self.capture()
+        with self.assertRaisesRegex(BenchError, "Power source changed"):
+            guard.check(self.samples[-1])
 
     def test_partial_readings_never_enable_system_energy_through_a_fallback(self):
         self.battery()

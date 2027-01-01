@@ -256,6 +256,18 @@ def _system(samples, times):
             "energy_j": joules, "mean_power_w": joules * 1_000_000_000 / duration}
 
 
+def _external_sources(devices):
+    # Linux supply types vary by driver. Keep a known source present through
+    # a failed online read, but exclude batteries and peripheral supplies.
+    return {key: device.get("online") for key, device in devices.items()
+            if device.get("scope") != "Device" and device.get("type") != "Battery"}
+
+
+def power_sources(sysfs=Path("/sys")):
+    devices = _inventory(sysfs, "power_supply").get("devices", {})
+    return {key: str(value) for key, value in _external_sources(devices).items() if _counter(value)}
+
+
 class SampledConditions:
     """Track physical changes across all windows, even without usable joule readings."""
 
@@ -269,10 +281,12 @@ class SampledConditions:
     def check(self, sample_row):
         if sample_row["private"]:
             raise BenchError("Physical resource window contains private energy samples")
-        from .conditions import EXTERNAL_POWER_TYPES
         devices = sample_row["power_supply"].get("devices")
-        if devices is not None and self.sources.keys() - devices.keys():
-            raise BenchError("Power source changed during resource sampling")
+        if devices is not None:
+            sources = _external_sources(devices)
+            if (self.sources.keys() - sources.keys()
+                    or any(_counter(value) and self.sources.get(key) != str(value) for key, value in sources.items())):
+                raise BenchError("Power source changed during resource sampling")
         for key, device in (devices or {}).items():
             if device.get("scope") == "Device":
                 continue
@@ -284,9 +298,6 @@ class SampledConditions:
                     value = status == "Discharging"
                     if self.discharging.setdefault(key, value) != value:
                         raise BenchError("Battery changed discharge state during resource sampling")
-            elif device.get("type") in EXTERNAL_POWER_TYPES and _counter(device.get("online")):
-                if self.sources.get(key) != str(device["online"]):
-                    raise BenchError("Power source changed during resource sampling")
         if self.panel["backend"] != "sysfs-backlight":
             return
         light = sample_row["backlight"].get("devices", {}).get(self.panel["device"], {})

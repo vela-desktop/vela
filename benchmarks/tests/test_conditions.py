@@ -320,7 +320,7 @@ class ControlledConditions(unittest.TestCase):
             with self.assertRaisesRegex(BenchError, "Actual panel brightness"):
                 check_actual_brightness(brightness_snapshot(None, "eDP-1", sysfs))
 
-    def panel_readback(self, levels, *, initial):
+    def panel_readback(self, levels, *, initial, applied=None):
         from unittest.mock import Mock
 
         outputs = plasma()
@@ -333,11 +333,20 @@ class ControlledConditions(unittest.TestCase):
         host = Mock()
         host.run.return_value.stdout = encoded(profile["outputs"])
         readings = [dict(panel, value=400) | level for level in levels]
+        # Exercise the setter's readback as well as the subsequent display
+        # verification. Only the temporary brightness file may be written.
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / "class/backlight/panel").mkdir(parents=True)
+        if initial:
+            readings[:0] = [panel, dict(panel, value=400) | (applied or {})]
         with (patch.object(conditions, "user_command"), patch.object(conditions, "set_power"),
               patch.object(conditions, "output_identities", return_value=identities),
               patch.object(conditions, "power_snapshot", return_value="performance"),
               patch.object(conditions, "power_sources", return_value={}),
-              patch.object(conditions, "set_brightness") as self.write_panel,
+              patch.object(conditions, "set_brightness",
+                           side_effect=lambda *args: set_brightness(*args, sysfs=root)) as self.write_panel,
               patch.object(conditions, "brightness_snapshot", side_effect=readings) as self.read_panel,
               patch.object(conditions.time, "sleep") as self.wait_panel):
             operation = conditions.apply_conditions if initial else conditions.verify_conditions
@@ -355,7 +364,15 @@ class ControlledConditions(unittest.TestCase):
         with self.assertRaisesRegex(BenchError, "Actual panel brightness"):
             self.panel_readback([{"actual": 399}] * 11 + [{"actual": 400}], initial=True)
         self.assertEqual(self.wait_panel.call_count, 10)
-        self.assertEqual(self.read_panel.call_count, 11)
+        self.assertEqual(self.read_panel.call_count, 13)
+        self.write_panel.assert_called_once()
+
+    def test_initial_panel_ramp_starts_at_the_setter_readback(self):
+        with self.assertRaisesRegex(BenchError, "became unavailable"):
+            self.panel_readback([{}], initial=True, applied={"actual": 299})
+        result = self.panel_readback([{"actual": 400}], initial=True, applied={"actual": 299})
+        self.assertEqual(result["brightness"]["actual"], 400)
+        self.wait_panel.assert_not_called()
         self.write_panel.assert_called_once()
 
     def test_initial_panel_ramp_does_not_hide_identity_changes_or_missing_readback(self):
