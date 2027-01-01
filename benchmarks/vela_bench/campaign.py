@@ -992,6 +992,7 @@ def execute(
             instruments = not block["fault"] and not (measured and phase == "overhead")
             source = layout.base / "pilots" / attempt["pilot_run_id"]
             pilot_returned = False
+            recovery_errors = []
             try:
                 refreshed = context(host, layout, selected)
                 if "corpus_inventory" in plan["context"]:
@@ -1020,6 +1021,7 @@ def execute(
                     run_id=attempt["pilot_run_id"],
                     fault=block["fault"],
                     campaign_run_id=plan["run_id"],
+                    on_recovery_error=recovery_errors.append,
                     **options,
                 )
                 pilot_returned = True
@@ -1055,7 +1057,7 @@ def execute(
                         attempt["continuation_blocked"] = str(recovery_error)
                 attempt.update(
                     status="interrupted" if cancelled else "failed",
-                    error="Operator interrupted the campaign" if cancelled else str(exc),
+                    error="; ".join(["Operator interrupted the campaign", *recovery_errors]) if cancelled else str(exc),
                 )
                 if continuation:
                     attempt["continuation"] = continuation
@@ -1068,7 +1070,11 @@ def execute(
                     {"event": "block-interrupted" if cancelled else "block-failed", "block_id": block["id"], "error": attempt["error"]},
                     campaign=True,
                 )
-                print(f"Block {attempt['status']}: {attempt['error']}. Resume ID: {plan['run_id']}", flush=True)
+                try:
+                    print(f"Block {attempt['status']}: {attempt['error']}. Resume ID: {plan['run_id']}", flush=True)
+                except (OSError, ValueError):
+                    if not cancelled:
+                        raise
                 if continuation:
                     append_event(journal, {"event": "continue-after-failure", "block_id": block["id"], **continuation}, campaign=True)
                     print("Restoration verified; continuing with the next independent block.", flush=True)

@@ -1580,7 +1580,8 @@ class HostOperations(unittest.TestCase):
         atomic_json(directory / "state.json", state)
         calls = []
         probes = []
-        def probe(host, record, directory, target, scenario, layout):
+        def probe(host, record, directory, target, scenario, layout, *, physical_profile):
+            self.assertIsNone(physical_profile)
             probes.append((target, scenario))
             return {"status": "complete" if target == "vela" else "failed", "error": "unsupported protocol"}
         with patch("vela_bench.pilot.load_setup", return_value=read_json(self.layout.record)), \

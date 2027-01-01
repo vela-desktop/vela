@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from vela_bench import BenchError
 from vela_bench.archive import atomic_json, read_json
@@ -34,6 +35,45 @@ def encode(rows):
 
 
 class PresentationDiagnostics(unittest.TestCase):
+    def test_controlled_refresh_is_rechecked_after_recomputing_the_saved_summary(self):
+        from vela_bench.diagnostics import FRAMES, SCENARIOS
+        from vela_bench.qualification import audit_pilot
+
+        mode = {"width": 1920, "height": 1080, "refresh_mhz": 60000}
+        state = {"run_id": "a" * 32, "stage": "done", "result": "passed", "cleanup_errors": [],
+                 "plan": {"targets": {"vela": {}}, "presentation_probe": True, "controlled_conditions": True},
+                 "conditions_snapshot": {"profile": {"mode": mode}}, "conditions_restore": {"status": "passed"}}
+        with tempfile.TemporaryDirectory() as temporary, patch("vela_bench.qualification.calibration_evidence",
+                                                               return_value={}):
+            root = Path(temporary)
+            atomic_json(root / "state.json", state)
+            atomic_json(root / "vela-session.json", {"fixture_hidden_from_both_trees": True,
+                                                     "graphical_session_target": "active"})
+            atomic_json(root / "vela-conditions.json", {"status": "passed"})
+            for mutation in ({}, {"refresh_ns": 33_333_333}, {"flags": 0}):
+                with self.subTest(mutation=mutation):
+                    for scenario, delay in SCENARIOS.items():
+                        rows = stream(FRAMES, delay)
+                        if delay:
+                            rows[3].update(mutation)
+                        raw = encode(rows)
+                        (root / f"vela-{scenario}.jsonl").write_text(raw)
+                        atomic_json(root / f"vela-{scenario}.json", {
+                            "target": "vela", "scenario": scenario, "status": "complete",
+                            "metrics": parse_probe(raw, delay=delay)})
+                    audited = audit_pilot(root, "vela")
+                    if mutation:
+                        self.assertEqual(audited["status"], "failed")
+                        self.assertIn("fixed refresh", audited["error"])
+                        with self.assertRaisesRegex(BenchError, "fixed refresh"):
+                            pilot_results(root, state)
+                    else:
+                        self.assertEqual(audited["status"], "passed")
+                        self.assertTrue(pilot_results(root, state)["diagnostics_complete"])
+                    # A standalone diagnostic has no fixed physical reference.
+                    uncontrolled = dict(state, conditions_snapshot=None, plan={"targets": {"vela": {}}})
+                    self.assertTrue(pilot_results(root, uncontrolled)["diagnostics_complete"])
+
     def test_collected_transient_cleanup_requires_missing_and_inactive_readbacks(self):
         for code, active, loaded, accepted in ((5, 'inactive', 'not-found', True),
                 (5, 'inactive', 'loaded', False), (5, 'failed', 'not-found', False),
@@ -167,6 +207,32 @@ class PresentationDiagnostics(unittest.TestCase):
             self.assertEqual(result["status"], "failed")
             self.assertIn("deadline", result["error"])
             self.assertNotIn("metrics", result)
+
+    def test_failed_probe_stop_never_publishes_timings_or_hides_a_refresh_failure(self):
+        from vela_bench.diagnostics import FRAMES
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch("vela_bench.diagnostics.stop_instrument", side_effect=BenchError("stop timeout")):
+            root = Path(temporary)
+            layout = Layout(root)
+            profile = {"mode": {"refresh_mhz": 60000}}
+            state = {"run_id": "a" * 32, "stage": "failed", "result": "failed",
+                     "plan": {"targets": {"vela": {}}}, "conditions_snapshot": {"profile": profile}}
+            rows = stream(FRAMES)
+            for refresh in (16_666_667, 0):
+                rows[3]["refresh_ns"] = refresh
+                raw = encode(rows)
+                host = SimpleNamespace(run=lambda *args, **kw: SimpleNamespace(stdout=raw, stderr="", returncode=0))
+                result = run_probe(host, {"uid": 1001, "gid": 1001, "files": {}}, root, "vela", "baseline",
+                                   layout, physical_profile=profile)
+                self.assertEqual(result["status"], "failed")
+                self.assertNotIn("metrics", result)
+                self.assertIn("stop timeout", result["error"])
+                self.assertEqual("fixed refresh" in result["error"], refresh == 0)
+                # Legacy records could include metrics even when the stop failed.
+                atomic_json(root / "vela-baseline.json", dict(result, metrics=parse_probe(raw)))
+                sample = pilot_results(root, state)["samples"][0]
+                self.assertEqual(sample["error"], result["error"])
+                self.assertNotIn("metrics", sample)
 
     def test_pilot_report_retains_the_authorized_sync_test_profile(self):
         from vela_bench.model import vela_environment

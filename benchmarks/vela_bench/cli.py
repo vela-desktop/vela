@@ -283,11 +283,11 @@ def export_latest_campaign(helper, output, *, as_json=False, run_id=None, execut
     return data
 
 
-def _call_launcher(command, *, stdout=None):
+def _call_launcher(command, *, stdout=None, on_interrupt=None):
     # The foreground terminal sends Ctrl+C to the whole process group.
     # The exec'd helper handles it and supervises restoration. A simultaneous
     # KeyboardInterrupt in subprocess.call would prematurely kill that helper.
-    previous = signal.signal(signal.SIGINT, lambda *_: None)
+    previous = signal.signal(signal.SIGINT, on_interrupt or (lambda *_: None))
     try:
         return subprocess.call(command, env=SAFE_ENV, stdout=stdout)  # NOSONAR S8705: fixed launcher/parser, shell-free local CLI.
     finally:
@@ -367,10 +367,21 @@ def _recover_pilot(layout, previous):
     # The installed command independently checks worker state, graphical
     # sessions and the exclusive control lock.
     trusted(layout.helper)
-    status = _call_launcher(["/usr/bin/python3", "-I", str(layout.helper), "recover"])
-    if not status and (state_directory(layout) != previous or _pilot_stage(previous) not in TERMINAL):
+    # The helper ignores Ctrl+C during restoration. Remember the request in
+    # this parent so it cannot launch a fresh campaign after cleanup returns.
+    interrupted = False
+
+    def cancel_after_recovery(*_):
+        nonlocal interrupted
+        interrupted = True
+
+    status = _call_launcher(["/usr/bin/python3", "-I", str(layout.helper), "recover"],
+                            on_interrupt=cancel_after_recovery)
+    if status:
+        return status
+    if state_directory(layout) != previous or _pilot_stage(previous) not in TERMINAL:
         raise BenchError("The previous pilot did not finish restoration")
-    return status
+    return 130 if interrupted else 0
 
 
 def _prepare_launcher(host, layout):

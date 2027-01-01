@@ -31,7 +31,7 @@ from .desktop import EXTENDED_VERSIONS
 from .archive import append_event, atomic_json, durable_mkdir, read_json, resume_journal
 from .discovery import COMPONENTS, sessions, file_hash
 from .host import HostOperationError, require_current_home_isolation
-from .diagnostics import SCENARIOS, pilot_results, run_probe
+from .diagnostics import SCENARIOS, pilot_results, probe_profile, run_probe
 from .conditions import apply_conditions, restore_conditions, restore_non_output_conditions, snapshot_conditions, verify_conditions
 from .input_isolation import InputIsolation, POLICY as INPUT_POLICY, cursor_environment, prepare_cursor_profile
 from .session_profile import POLICY as PROFILE_POLICY, autostart_inventory, prepare_profile
@@ -299,14 +299,59 @@ def _stop_owned_unit(host, layout, unit, run_id):
         return True
 
 
-def _print_terminal_status(directory, current, presentation_probe):
+def _stop_after_error(host, layout, unit, directory):
+    """Wait for ExecStopPost, or recover an owned start job that never ran."""
+    run_id = directory.name
+
+    def read_state():
+        state = read_json(directory / "state.json")
+        if not isinstance(state, dict) or state.get("run_id") != run_id:
+            raise BenchError("Invalid pilot identity after stop")
+        return state
+
+    # A missing or replaced active pointer rules out touching the service.
+    # It says nothing about whether our original worker restored the host.
+    stopped = _stop_owned_unit(host, layout, unit, run_id)
+    current = read_state()
+    if (stopped and current.get("stage") in ("queued", "restoring")
+            and current.get("restore_required") is False):
+        require_workers_stopped(host)
+        recover(host, layout, expected_run_id=run_id)
+        current = read_state()
+    errors = current.get("cleanup_errors")
+    if not isinstance(errors, list) or not all(isinstance(item, str) for item in errors):
+        raise BenchError("Missing pilot cleanup evidence after stop")
+    if not errors and current.get("stage") not in TERMINAL:
+        return [f"Pilot restoration could not be verified for {run_id}"]
+    return errors
+
+
+def _print_status(current, message, **options):
+    try:
+        print(message, **options)
+    except (OSError, ValueError):
+        # A closed terminal or full log must not turn a cancellation into
+        # a controller failure and another stop request.
+        if not current.get("operator_cancelled"):
+            raise
+
+
+def _print_terminal_status(directory, current, presentation_probe, on_recovery_error=None):
+    errors = current.get("cleanup_errors", [])
+    if current.get("operator_cancelled") and on_recovery_error:
+        for error in errors:
+            on_recovery_error(error)
     if current.get("error"):
-        print(current["error"], file=sys.stderr)
-    for error in current.get("cleanup_errors", []):
-        print(error, file=sys.stderr)
+        _print_status(current, current["error"], file=sys.stderr)
+    for error in errors:
+        _print_status(current, error, file=sys.stderr)
     stage = current.get("stage")
-    restoration = "failed" if stage == "cleanup-failed" or current.get("cleanup_errors") else "complete"
-    print(f"Pilot result: {current.get('result')}; restoration: {restoration}.", flush=True)
+    restoration = "failed" if stage == "cleanup-failed" or errors else "complete"
+    _print_status(current, f"Pilot result: {current.get('result')}; restoration: {restoration}.", flush=True)
+    # An interrupted diagnostic can have a partial stream. It must not
+    # trigger another stop while reporting an already cancelled pilot.
+    if current.get("operator_cancelled"):
+        return 130
     if presentation_probe:
         results = pilot_results(directory, current)
         for row in results["samples"]:
@@ -314,14 +359,14 @@ def _print_terminal_status(directory, current, presentation_probe):
             detail = (f"{metrics['presented']} presented, {metrics['discarded']} discarded; "
                       f"submission → presentation p95 {metrics['submission_to_presentation_ms']['p95']:.3f} ms"
                       if metrics else row.get("error", "no samples"))
-            print(f"  {row['target']}/{row['scenario']}: {row['status']}; {detail}", flush=True)
-        print("The coordinator will export the diagnostic report after restoration.", flush=True)
-    return 130 if current.get('operator_cancelled') else 0 if stage == "done" else 1
+            _print_status(current, f"  {row['target']}/{row['scenario']}: {row['status']}; {detail}", flush=True)
+        _print_status(current, "The coordinator will export the diagnostic report after restoration.", flush=True)
+    return 0 if stage == "done" else 1
 
 
 def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), presentation_probe=False, controlled=False,
           calibrate=False, countdown=True, run_id=None, fault=None, campaign_run_id=None, campaign_block_id=None,
-          vela_sync_test=False, expected_conditions=None, cancel_requested=None):
+          vela_sync_test=False, expected_conditions=None, cancel_requested=None, on_recovery_error=None):
     if campaign_run_id is not None and not re.fullmatch(r"[0-9a-f]{32}", campaign_run_id):
         raise BenchError("Invalid campaign identity for controlled pilot")
     record = load_setup(host, layout)
@@ -482,16 +527,16 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
             progress = (stage, current.get("target", ""), current.get("scenario", "") if stage in ("probe", "calibrate", "measure", "exercise") else "")
             if progress != last:
                 last = progress
-                print(f"[{stage}] {progress[1]} {progress[2]}".rstrip(), flush=True)
+                _print_status(current, f"[{stage}] {progress[1]} {progress[2]}".rstrip(), flush=True)
             if stage in TERMINAL or stage == "cleanup-failed":
-                return _print_terminal_status(directory, current, presentation_probe)
+                return _print_terminal_status(directory, current, presentation_probe, on_recovery_error)
             if cancel_requested and cancel_requested():
                 raise KeyboardInterrupt
             if time.monotonic() >= deadline:
                 if _active_run_id(layout) != run_id:
                     final = read_json(directory / "state.json")
                     if final.get("stage") in TERMINAL or final.get("stage") == "cleanup-failed":
-                        return _print_terminal_status(directory, final, presentation_probe)
+                        return _print_terminal_status(directory, final, presentation_probe, on_recovery_error)
                     raise BenchError("Pilot exceeded its supervision/recovery budget; ownership moved to a later run")
                 raise BenchError("Pilot exceeded its supervision/recovery budget; inspect persistent evidence")
             if time.monotonic() - started_waiting > 2:
@@ -510,23 +555,24 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
         # Never wait for PID 1 while holding the control lock needed by
         # ExecStopPost. A cancelled start job may never run ExecStopPost.
         with _uninterruptible_recovery():
-            if start_requested and _stop_owned_unit(host, layout, unit, run_id):
+            if start_requested:
                 try:
-                    current = read_json(directory / "state.json")
-                except (BenchError, OSError):
-                    current = {}
-                if (current.get("stage") in ("queued", "restoring")
-                        and current.get("restore_required") is False):
-                    require_workers_stopped(host)
-                    recover(host, layout, expected_run_id=run_id)
-                    current = read_json(directory / "state.json")
-                cancellation_errors.extend(current.get("cleanup_errors", []))
-        # stderr can be redirected to the same full disk.
-        with suppress(OSError, ValueError):
-            for error in cancellation_errors:
-                print(error, file=sys.stderr)
-        if isinstance(exc, KeyboardInterrupt):
-            return 130
+                    cancellation_errors.extend(_stop_after_error(host, layout, unit, directory))
+                except (BenchError, OSError, ValueError) as stop_error:
+                    cancellation_errors.append(f"Pilot stop or recovery failed: {stop_error}")
+            if isinstance(exc, KeyboardInterrupt):
+                if cancellation_errors:
+                    if on_recovery_error:
+                        for error in cancellation_errors:
+                            on_recovery_error(error)
+                    # stderr can be redirected to the same full disk.
+                    with suppress(OSError, ValueError):
+                        print("Pilot interrupted. Check recovery before starting another run.", file=sys.stderr)
+                        for error in cancellation_errors:
+                            print(error, file=sys.stderr)
+                return 130
+            if cancellation_errors and isinstance(exc, Exception):
+                raise BenchError(f"{exc}. Pilot cleanup: " + "; ".join(cancellation_errors)) from exc
         raise
 
 
@@ -1156,7 +1202,8 @@ def worker(host, layout=Layout()):
                         input_guard.check()
                         verify_session(host, record, state, layout)
                         update(directory, state, "probe", target=target, scenario=scenario)
-                        outcome = run_probe(host, record, directory, target, scenario, layout)
+                        outcome = run_probe(host, record, directory, target, scenario, layout,
+                                            physical_profile=probe_profile(state))
                         if outcome["status"] != "complete":
                             diagnostic_failures.append(f"{target}/{scenario}: {outcome.get('error', 'failed')}")
                         input_guard.check()

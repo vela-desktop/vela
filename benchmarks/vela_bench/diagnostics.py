@@ -60,7 +60,8 @@ def verify_refresh(rows, profile):
         raise BenchError('Presentation feedback does not verify the declared fixed refresh')
 
 
-def parse_probe(raw, *, frames=FRAMES, delay=0, method="wayland-presentation-v1", scope="diagnostic-client-only"):
+def parse_probe(raw, *, frames=FRAMES, delay=0, method="wayland-presentation-v1", scope="diagnostic-client-only",
+                physical_profile=None):
     """Validate bounded unprivileged output before deriving any statistics."""
     if len(raw.encode("utf-8")) > MAX_PROBE_BYTES or not raw.endswith("\n"):
         raise BenchError("Probe stream is oversized or truncated")
@@ -139,6 +140,8 @@ def parse_probe(raw, *, frames=FRAMES, delay=0, method="wayland-presentation-v1"
     intervals = [b["presentation_ns"] - a["presentation_ns"] for a, b in zip(presented, presented[1:])]
     if any(value < 0 for value in intervals):
         raise BenchError("Presentation clock moved backwards")
+    if physical_profile is not None:
+        verify_refresh(presented, physical_profile)
     return {"method": method, "scope": scope, "clock": clocks[0],
             "frames": frames, "presented": len(presented), "discarded": discarded,
             "client_delay_ms": delay, "submission_to_presentation_ms": distribution([
@@ -196,7 +199,17 @@ def probe_command(record, scenario, layout):
                         "--delay-ms", str(SCENARIOS[scenario]), "--timeout", "20"])
 
 
-def run_probe(host, record, directory, target, scenario, layout):
+def probe_profile(state):
+    """Only standalone diagnostics may run without a fixed physical mode."""
+    snapshot = state.get("conditions_snapshot")
+    if snapshot is None and not state.get("plan", {}).get("controlled_conditions"):
+        return None
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("profile"), dict):
+        raise BenchError("Missing controlled display profile for presentation probe")
+    return snapshot["profile"]
+
+
+def run_probe(host, record, directory, target, scenario, layout, *, physical_profile=None):
     if target not in MEASURED or scenario not in SCENARIOS:
         raise BenchError("Unknown fixed presentation diagnostic operation")
     prefix = directory / f"{target}-{scenario}"
@@ -211,7 +224,7 @@ def run_probe(host, record, directory, target, scenario, layout):
         outcome["stderr"] = result.stderr[:16384]
         if result.returncode:
             raise BenchError(f"Probe exited with status {result.returncode}; see its saved stderr")
-        outcome["metrics"] = parse_probe(result.stdout, delay=SCENARIOS[scenario])
+        outcome["metrics"] = parse_probe(result.stdout, delay=SCENARIOS[scenario], physical_profile=physical_profile)
         outcome["status"] = "complete"
     except (BenchError, OSError) as exc:
         outcome["error"] = str(exc)
@@ -220,7 +233,9 @@ def run_probe(host, record, directory, target, scenario, layout):
             stop_instrument(host, record, layout, "probe")
         except (BenchError, OSError) as exc:
             outcome["status"] = "failed"
-            outcome["error"] = outcome.get("error") or ("Probe stop failed: " + str(exc))
+            outcome.pop("metrics", None)
+            failure = f"Probe stop failed: {exc}"
+            outcome["error"] = f"{outcome['error']}. {failure}" if outcome.get("error") else failure
     atomic_json(prefix.with_suffix(".json"), outcome)
     return outcome
 
@@ -253,10 +268,15 @@ def pilot_results(directory, state):
                 raise BenchError("Saved probe scenario identity changed")
             if row.get("status") == "complete":
                 raw = read_bounded_text(prefix.with_suffix(".jsonl"))
-                metrics = parse_probe(raw, delay=delay)
+                metrics = parse_probe(raw, delay=delay, physical_profile=probe_profile(state))
                 if metrics != row.get("metrics"):
                     raise BenchError("Saved probe summary differs from raw evidence")
                 row["raw_jsonl"] = raw
+            else:
+                # Older failed stops could leave unaudited timings attached.
+                # Preserve the diagnostic without publishing those numbers.
+                row.pop("metrics", None)
+                row.pop("raw_jsonl", None)
             samples.append(row)
     complete = bool(samples) and all(row.get("status") == "complete" for row in samples)
     logs = {}

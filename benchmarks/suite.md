@@ -75,6 +75,9 @@ installed targets. The second selects only B3 on Vela with the installed
 launcher. Both use a single start acknowledgement. Read the displayed plan,
 estimated duration and restoration notice before typing `START`. The
 five-second countdown can be interrupted with Ctrl+C before the first block.
+If `run-all` is recovering an earlier pilot, Ctrl+C lets recovery finish
+and cancels the new run. Successful recovery then returns status 130.
+Check any reported restoration errors before starting again.
 Use `--yes` only for a previously approved dedicated machine. Neither command provisions
 the account or installs packages during measurement.
 
@@ -96,7 +99,12 @@ remain available for diagnostics. They cannot complete the five-family matrix.
 The local TTY launcher coordinates supervised workers outside each disposable
 login. Each block restores the original greeter, VT and controlled settings
 before the next one starts. This allows independent recovery and fresh
-condition checks. Stay signed out until the campaign ends. The supervised
+condition checks. The worker verifies fixed refresh during the P0 probes.
+A mismatched frame fails that block. The next independent block can start
+only after successful restoration checks. Archive verification repeats
+the refresh check on the raw feedback.
+
+Stay signed out until the campaign ends. The supervised
 worker acquires a temporary idle inhibitor in the reserved user's session.
 Vela confirms its runtime caffeine state and Plasma uses the session
 ScreenSaver API. The helper records acquisition and release, and a missing
@@ -163,6 +171,7 @@ scripts/vela-bench compare FIRST SECOND --target vela --json --output releases.h
 
 Replace `FIRST` and `SECOND` with the directory paths. With the standalone
 package, use `vela-bench` in place of `scripts/vela-bench`.
+Use `status FIRST --json` to verify an archive without writing to it.
 The export writes both files automatically. Running `report` on an existing
 directory checks the evidence again and replaces the two views there.
 It needs no session, root privileges or new measurements. Each replacement

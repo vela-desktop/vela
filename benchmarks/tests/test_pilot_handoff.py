@@ -125,6 +125,49 @@ class PilotHandoff(unittest.TestCase):
         self.assertEqual(self.state()['stage'], 'failed')
         self.recover.assert_not_called()
 
+    def test_ctrl_c_survives_stop_and_manual_recovery_errors(self):
+        for fault in ("stop", "recover"):
+            self.commands.clear()
+            self.run_id = ("a" if fault == "stop" else "b") * 32
+            self.directory = self.layout.base / "pilots" / self.run_id
+            self.interrupt = "start"
+            self.stop_stage = None
+
+            def operation(argv, **kwargs):
+                result = self.operation(argv, **kwargs)
+                if fault == "stop" and argv[1] == "stop":
+                    raise BenchError("stop failed")
+                return result
+
+            self.host.run.side_effect = operation
+            self.recover.side_effect = OSError("recover failed")
+            with self.subTest(fault=fault), redirect_stderr(io.StringIO()) as errors:
+                # The previous unresolved pilot would correctly refuse a new start.
+                self.active.unlink(missing_ok=True)
+                self.cancel()
+                self.assertIn("interrupted", errors.getvalue().lower())
+                self.assertIn(fault + " failed", errors.getvalue())
+                self.assertEqual(self.commands[-2:], ["start", "stop"])
+                self.assertEqual(self.state()["stage"], "restoring")
+                self.assertTrue(self.state()["operator_cancelled"])
+
+    def test_stop_error_keeps_the_controller_failure(self):
+        def operation(argv, **kwargs):
+            result = self.operation(argv, **kwargs)
+            if argv[1] == "start":
+                raise BenchError("start timed out")
+            if argv[1] == "stop":
+                raise BenchError("stop timed out")
+            return result
+
+        self.host.run.side_effect = operation
+        self.stop_stage = None
+        with self.assertRaisesRegex(BenchError, "start timed out.*stop timed out"):
+            pilot.begin(self.host, ["vela"], layout=self.layout, countdown=False, assume_yes=True,
+                        run_id=self.run_id, campaign_run_id="c" * 32)
+        self.assertEqual(self.commands[-2:], ["start", "stop"])
+        self.assertEqual(self.state()["stage"], "restoring")
+
     def interrupt_with_full_disk(self, operation, *, stderr_full=False):
         self.interrupt = 'start'
         original = getattr(pilot, operation)
@@ -172,11 +215,57 @@ class PilotHandoff(unittest.TestCase):
                 raise KeyboardInterrupt
 
         self.stop_stage = 'cleanup-failed'
+        reported = []
         with patch.object(pilot, 'print', side_effect=notify, create=True) as output:
-            self.cancel()
+            self.cancel(on_recovery_error=reported.append)
         self.assertEqual(self.commands[-1], 'stop')
         output.assert_any_call('restoration failed', file=pilot.sys.stderr)
+        self.assertEqual(reported, ['restoration failed'])
         self.recover.assert_not_called()
+
+    def test_terminal_operator_cancellation_retains_cleanup_failures(self):
+        def finish_worker(message, **kwargs):
+            if message.startswith("Pilot evidence:"):
+                pilot.update(self.directory, self.state(), "cleanup-failed", result="failed",
+                             operator_cancelled=True, cleanup_errors=["profile reset failed"])
+
+        reported = []
+        with patch.object(pilot, "print", side_effect=finish_worker, create=True):
+            self.cancel(on_recovery_error=reported.append)
+        self.assertEqual(reported, ["profile reset failed"])
+        self.assertNotIn("stop", self.commands)
+
+    def test_cancelled_probe_skips_reporting_incomplete_measurements(self):
+        state = dict(stage="cancelled", operator_cancelled=True, cleanup_errors=[])
+        with patch.object(pilot, "pilot_results", side_effect=BenchError("truncated stream")) as report:
+            self.assertEqual(pilot._print_terminal_status(self.directory, state, True), 130)
+        report.assert_not_called()
+
+    def test_terminal_cancellation_survives_unwritable_output(self):
+        for index, stream in enumerate(("stderr", "stdout")):
+            self.run_id = f"{index:032x}"
+            self.directory = self.layout.base / "pilots" / self.run_id
+            reported, warnings = [], []
+
+            def notify(message, **kwargs):
+                if message.startswith("Pilot evidence:"):
+                    pilot.update(self.directory, self.state(), "cleanup-failed", result="failed",
+                                 operator_cancelled=True, error="Interrupted by operator",
+                                 cleanup_errors=["panel restore failed", "profile reset failed"])
+                elif kwargs.get("file") is pilot.sys.stderr:
+                    if stream == "stderr":
+                        raise OSError(errno.ENOSPC, "disk full")
+                    warnings.append(message)
+                elif stream == "stdout" and self.directory.exists():
+                    raise ValueError("closed stream")
+
+            with self.subTest(stream=stream), patch.object(pilot, "print", side_effect=notify, create=True):
+                self.active.unlink(missing_ok=True)
+                self.cancel(on_recovery_error=reported.append)
+                self.assertEqual(reported, ["panel restore failed", "profile reset failed"])
+                self.assertNotIn("stop", self.commands)
+                if stream == "stdout":
+                    self.assertEqual(warnings, ["Interrupted by operator", *reported])
 
     def test_stop_before_first_poll_when_pid_one_never_started_the_worker(self):
         def notify(message, **kwargs):
@@ -194,9 +283,29 @@ class PilotHandoff(unittest.TestCase):
                 atomic_json(self.active, {'run_id': 'b' * 32})
                 raise KeyboardInterrupt
 
+        reported = []
         with patch.object(pilot, 'print', side_effect=notify, create=True):
-            self.cancel()
+            self.cancel(on_recovery_error=reported.append)
+        self.assertIn("restoration could not be verified", " ".join(reported))
         self.assertEqual(self.commands[-1], 'start')
+        self.recover.assert_not_called()
+
+    def test_lost_pointer_still_requires_evidence_from_the_original_worker(self):
+        self.directory.mkdir()
+        state = {"run_id": self.run_id, "stage": "queued", "restore_required": False, "cleanup_errors": []}
+        atomic_json(self.directory / "state.json", state)
+        for pointer in (None, {}, {"run_id": "b" * 32}):
+            with self.subTest(pointer=pointer):
+                if pointer is not None:
+                    atomic_json(self.active, pointer)
+                errors = pilot._stop_after_error(self.host, self.layout, PILOT_UNIT, self.directory)
+                self.assertIn("restoration could not be verified", " ".join(errors))
+        self.finish("cleanup-failed")
+        self.assertEqual(pilot._stop_after_error(self.host, self.layout, PILOT_UNIT, self.directory),
+                         ["restoration failed"])
+        self.finish("failed")
+        self.assertEqual(pilot._stop_after_error(self.host, self.layout, PILOT_UNIT, self.directory), [])
+        self.assertEqual(self.commands, [])
         self.recover.assert_not_called()
 
     def test_repeated_ctrl_c_cannot_cancel_stop_or_its_fallback(self):
