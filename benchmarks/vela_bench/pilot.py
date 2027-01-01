@@ -57,23 +57,34 @@ def properties(text):
     return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
 
 
+def _session_ids(host):
+    try:
+        rows = json.loads(host.run(["loginctl", "list-sessions", "--json=short", "--no-pager"]).stdout)
+    except (ValueError, TypeError) as exc:
+        raise BenchError("Unreadable logind session inventory") from exc
+    if not isinstance(rows, list) or any(
+            not isinstance(row, dict) or type(row.get("session")) not in (str, int)
+            or not re.fullmatch(r"[A-Za-z0-9_-]+", str(row["session"])) for row in rows):
+        raise BenchError("Invalid logind session identity")
+    return [str(row["session"]) for row in rows]
+
+
 def logind_sessions(host):
-    rows = json.loads(host.run(["loginctl", "list-sessions", "--json=short", "--no-pager"]).stdout)
     result = []
-    for row in rows:
-        name = str(row["session"])
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
-            raise BenchError("Invalid logind session identity")
+    for name in _session_ids(host):
         show = ["loginctl", "show-session", name, "--all", "--no-pager"]
         reply = host.run(show, check=False)
         if reply.returncode:
             # Sessions can close between list-sessions and show-session
             # (notably greeter scopes right after DM stop). Skip only if gone.
-            current = json.loads(host.run(["loginctl", "list-sessions", "--json=short", "--no-pager"]).stdout)
-            if any(str(item.get("session")) == name for item in current):
+            if name in _session_ids(host):
                 raise HostOperationError(show, reply.returncode, reply.stdout, reply.stderr)
             continue
-        result.append(dict(properties(reply.stdout), Id=name))
+        session = properties(reply.stdout)
+        if (session.get("Id") != name or session.get("Active") not in ("yes", "no")
+                or not all(session.get(key) for key in ("Class", "State", "Type"))):
+            raise BenchError("Incomplete or inconsistent logind session details")
+        result.append(session)
     return result
 
 
@@ -243,12 +254,49 @@ def _active_run_id(layout):
     return pointer.get("run_id") if isinstance(pointer, dict) else None
 
 
+@contextmanager
+def _handoff_lock(layout):
+    """Serialize active.json changes with stop jobs, independently of ExecStopPost."""
+    fd = os.open(layout.base / "pilots", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _launch_lock(layout, *, wait):
+    with _handoff_lock(layout):
+        # A live worker owns control.lock until exit. Its coordinator needs
+        # this handoff lock to stop it, so only wait for a terminal predecessor.
+        # No other launcher can publish a new active.json while we check.
+        active = layout.base / "active.json"
+        if active.exists():
+            previous = read_json(state_directory(layout) / "state.json")
+            if previous.get("stage") not in TERMINAL:
+                raise BenchError("An active/incompletely restored pilot exists; run recover before starting another")
+        with control_lock(layout, wait=wait):
+            yield active
+
+
+@contextmanager
+def _uninterruptible_recovery():
+    # Keep repeated Ctrl+C from interrupting restoration or killing systemctl
+    # before it queues a stop. Child commands inherit SIG_IGN across exec.
+    previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
 def _stop_owned_unit(host, layout, unit, run_id):
-    """Stop the pilot unit only while active.json still belongs to this run_id."""
-    if _active_run_id(layout) != run_id:
-        return False
-    host.run(["systemctl", "stop", unit], timeout=RECOVERY_SECONDS + 20)
-    return True
+    with _handoff_lock(layout):
+        if _active_run_id(layout) != run_id:
+            return False
+        host.run(["systemctl", "stop", unit], timeout=RECOVERY_SECONDS + 20)
+        return True
 
 
 def _print_terminal_status(directory, current, presentation_probe):
@@ -369,12 +417,9 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
     start_requested = False
     cancellation_errors = []
     try:
-        with control_lock(layout, wait=campaign_run_id is not None):
-            active = layout.base / "active.json"
-            if active.exists():
-                previous = read_json(state_directory(layout) / "state.json")
-                if previous.get("stage") not in TERMINAL:
-                    raise BenchError("An active/incompletely restored pilot exists; run recover before starting another")
+        with _launch_lock(layout, wait=campaign_run_id is not None) as active:
+            if cancel_requested and cancel_requested():
+                return 130
             # Recheck after the notice; another login must not slip into takeover.
             if tty_preconditions(host) != tty:
                 raise BenchError("TTY/logind conditions changed during authorization")
@@ -404,22 +449,23 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
                 atomic_json(active, {"run_id": run_id})
                 require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
                 host.run(["systemctl", "reset-failed", unit], check=False)
+                if cancel_requested and cancel_requested():
+                    raise KeyboardInterrupt
                 # --no-block lets the worker take this same lock after handoff.
                 start_requested = True
                 host.run(["systemctl", "start", "--no-block", unit])
-            except KeyboardInterrupt:
+            except BaseException as exc:
                 # The worker cannot yet have acquired this lock. Revoke the
                 # queued request before releasing it. Once start was attempted,
                 # keep the run nonterminal until PID 1 has stopped the unit.
-                # Preserve the interrupt even if the revocation cannot be
-                # written. The outer handler must still stop the owned unit.
-                with _recovery_evidence(state, "launch cancellation"):
-                    update(directory, state, "restoring" if start_requested else "cancelled",
-                           result="failed", operator_cancelled=True, error="Pilot interrupted during launch")
+                # Even a timed-out systemctl start can have queued the job.
+                # Stop the owned unit even if revocation cannot be written.
+                interrupted = isinstance(exc, KeyboardInterrupt)
+                stage = "restoring" if start_requested else "cancelled" if interrupted else "failed"
+                with _uninterruptible_recovery(), _recovery_evidence(state, "launch revocation"):
+                    update(directory, state, stage, result="failed", operator_cancelled=interrupted,
+                           error="Pilot interrupted during launch" if interrupted else str(exc))
                 cancellation_errors = state["cleanup_errors"]
-                raise
-            except BenchError as exc:
-                update(directory, state, "failed", result="failed", error=str(exc))
                 raise
         print(f"Pilot evidence: {directory}. Cancel: sudo systemctl stop {unit}", flush=True)
         last = None
@@ -442,7 +488,6 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
                     if final.get("stage") in TERMINAL or final.get("stage") == "cleanup-failed":
                         return _print_terminal_status(directory, final, presentation_probe)
                     raise BenchError("Pilot exceeded its supervision/recovery budget; ownership moved to a later run")
-                _stop_owned_unit(host, layout, unit, run_id)
                 raise BenchError("Pilot exceeded its supervision/recovery budget; inspect persistent evidence")
             if time.monotonic() - started_waiting > 2:
                 service = host.run(["systemctl", "show", unit, "--property=ActiveState", "--value"], timeout=5).stdout.strip()
@@ -452,28 +497,32 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
                     if recheck.get("stage") in TERMINAL or recheck.get("stage") == "cleanup-failed":
                         continue
                     if _active_run_id(layout) == run_id:
-                        recover(host, layout, expected_run_id=run_id)
+                        with _uninterruptible_recovery():
+                            recover(host, layout, expected_run_id=run_id)
                     raise BenchError("Pilot unit ended before publishing completion; restoration was retried")
             time.sleep(.5)
-    except KeyboardInterrupt:
+    except BaseException as exc:
         # Never wait for PID 1 while holding the control lock needed by
         # ExecStopPost. A cancelled start job may never run ExecStopPost.
-        if start_requested and _stop_owned_unit(host, layout, unit, run_id):
-            try:
-                current = read_json(directory / "state.json")
-            except (BenchError, OSError):
-                current = {}
-            if (current.get("stage") in ("queued", "restoring")
-                    and current.get("restore_required") is False):
-                require_workers_stopped(host)
-                recover(host, layout, expected_run_id=run_id)
-                current = read_json(directory / "state.json")
-            cancellation_errors.extend(current.get("cleanup_errors", []))
+        with _uninterruptible_recovery():
+            if start_requested and _stop_owned_unit(host, layout, unit, run_id):
+                try:
+                    current = read_json(directory / "state.json")
+                except (BenchError, OSError):
+                    current = {}
+                if (current.get("stage") in ("queued", "restoring")
+                        and current.get("restore_required") is False):
+                    require_workers_stopped(host)
+                    recover(host, layout, expected_run_id=run_id)
+                    current = read_json(directory / "state.json")
+                cancellation_errors.extend(current.get("cleanup_errors", []))
         # stderr can be redirected to the same full disk.
         with suppress(OSError, ValueError):
             for error in cancellation_errors:
                 print(error, file=sys.stderr)
-        return 130
+        if isinstance(exc, KeyboardInterrupt):
+            return 130
+        raise
 
 
 def approved_target_digest(descriptor):
@@ -1262,13 +1311,14 @@ def stop_greeter_manager(host, directory, state, layout):
     atomic_json(directory / 'greeter-user-release.json', evidence)
 
 
-def quiesce_display_manager(host, directory, state, layout):
+def quiesce_display_manager(host, directory, state, layout, *, restarting=False):
     """Freeze authentication before the final session check and DM teardown.
 
     Freeze the cgroup before verifying no personal session opened. SIGSTOP
     keeps it paused while thawing systemd's freezer, then SIGKILL and stop.
     ExecStopPost owns mask removal/thaw even if this worker is interrupted.
     """
+    stage = "restoring" if restarting else "takeover"
     greeter_release_preflight(host, state)
     unit = host.run(['systemctl', 'show', 'display-manager.service', '--property=Id', '--value']).stdout.strip()
     if unit not in ('sddm.service', 'plasmalogin.service'):
@@ -1293,7 +1343,7 @@ def quiesce_display_manager(host, directory, state, layout):
     guard = {'unit': unit, 'mask_requested': False, 'status': 'freezing',
              'start_condition': str(start_condition),
              'restart_override_requested': True, 'created_override_directory': created_override_directory}
-    update(directory, state, 'takeover', display_manager_quiescence=guard)
+    update(directory, state, stage, display_manager_quiescence=guard)
     # Write the complete override to a temporary file and publish it atomically
     # without overwriting an existing file so a crash cannot leave a 0-byte drop-in.
     fd, temporary = tempfile.mkstemp(prefix='.quiescence-', dir=override.parent)
@@ -1314,7 +1364,7 @@ def quiesce_display_manager(host, directory, state, layout):
     if host.run(['systemctl','show',unit,'--property=Restart','--value']).stdout.strip() != 'no':
         raise BenchError('Display-manager automatic restart could not be inhibited')
     guard['conditions'] = display_manager_start_condition(host, unit, start_condition)
-    update(directory, state, 'takeover')
+    update(directory, state, stage)
     host.run(['systemctl', 'freeze', unit], timeout=15)
     if host.run(['systemctl', 'show', unit, '--property=FreezerState', '--value']).stdout.strip() != 'frozen':
         raise BenchError('Display-manager authentication did not freeze')
@@ -1322,7 +1372,7 @@ def quiesce_display_manager(host, directory, state, layout):
     # its unit reference, making both thaw and kill/stop fail.
     require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
     guard['stop_requested'] = True
-    update(directory, state, 'takeover')
+    update(directory, state, stage)
     host.run(['systemctl', 'kill', '--kill-whom=all', '--signal=SIGSTOP', unit], timeout=10)
     # SIGSTOP is already pending on every greeter process. Unfreeze while
     # the unit remains resolvable, then kill and stop it. The missing-path
@@ -1336,6 +1386,10 @@ def quiesce_display_manager(host, directory, state, layout):
     if host.run(['systemctl', 'show', unit, '--property=ActiveState', '--value']).stdout.strip() not in ('inactive','failed'):
         raise BenchError('Quiesced display manager did not stop')
     stop_greeter_manager(host, directory, state, layout)
+    if restarting:
+        # The missing-path condition remains in force until the caller
+        # releases it for the immediate restart. No desktop will run here.
+        return
     # Mask only after the service is stopped; reloading a frozen unit is the
     # plasmalogin.service failure that originally aborted the campaign.
     guard['mask_requested'] = True
@@ -1399,6 +1453,17 @@ def release_display_manager_quiescence(host, directory, state, layout):
     guard['status'] = 'released'
     with _recovery_evidence(state, "display-manager release"):
         update(directory, state, 'restoring')
+
+
+def _release_for_recovery(host, directory, state, layout):
+    """Retry a transient thaw or reload failure before giving up on login."""
+    try:
+        release_display_manager_quiescence(host, directory, state, layout)
+    except (BenchError, OSError) as exc:
+        # Recheck ownership and freezer state on retry. Never start a manager
+        # while its guard may still be in effect, even on the fallback path.
+        state.setdefault("cleanup_errors", []).append(f"Display-manager release failed: {exc}")
+        release_display_manager_quiescence(host, directory, state, layout)
 
 
 def restore_display_manager(host, directory, state):
@@ -1488,9 +1553,16 @@ def restore_hardware_conditions(host, layout, directory, state, record):
         update(directory, state, "restoring", output_greeter_restart=True)
         evidence["greeter_restart"] = True
         atomic_json(path, evidence)
-        stop_requested = True
-        host.run(["systemctl", "stop", "display-manager.service"], timeout=45)
-        stop_greeter_manager(host, directory, state, layout)
+        previous = state.get("display_manager_quiescence")
+        try:
+            quiesce_display_manager(host, directory, state, layout, restarting=True)
+        finally:
+            guard = state.get("display_manager_quiescence")
+            if guard is not previous:
+                # Never leave login frozen when an opening session makes the
+                # restart ineligible. Release the override before any fallback.
+                _release_for_recovery(host, directory, state, layout)
+                stop_requested = guard.get("stop_requested", False)
         require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
         start_attempted = True
         restore_display_manager(host, directory, state)
@@ -1587,10 +1659,10 @@ def recover(host, layout=Layout(), *, expected_run_id=None):
                 preserve_session_stop(directory, state, released)
                 preserve_session_log(directory, state, record, layout)
                 reset_profile(host, record, layout)
-            except OSError as exc:
+            except (BenchError, OSError) as exc:
                 errors.append(f"Reserved profile cleanup failed: {exc}")
-                # A full filesystem can prevent profile recreation even after
-                # a verified stop. Recheck the UID before allowing login.
+                # Unknown mount state or a full filesystem can prevent profile
+                # reset after a verified stop. Recheck the UID before allowing login.
                 user = check_account(record, host, layout)
                 if host.pids(user.pw_uid) or layout.path(f"run/user/{user.pw_uid}").exists():
                     raise BenchError("Reserved UID regained processes/runtime state")
@@ -1642,7 +1714,7 @@ def recover(host, layout=Layout(), *, expected_run_id=None):
                             errors.append(str(exc))
                             greeter_stopped = False
             try:
-                release_display_manager_quiescence(host, directory, state, layout)
+                _release_for_recovery(host, directory, state, layout)
             except (BenchError, OSError) as exc:
                 errors.append(str(exc))
                 stopped = False
@@ -1848,12 +1920,18 @@ def launcher_main(argv=None):
         if args.command == "_pilot":
             return worker(host) or 0
         if args.command == "recover":
-            require_workers_stopped(host)
-            require_no_graphical_sessions(logind_sessions(host))
-        recover(host)
-        if args.command == "recover":
-            state = read_json(state_directory() / "state.json")
+            # Keep a fresh launch from replacing active.json between checking
+            # PID 1 and taking the recovery lock. ExecStopPost must not wait
+            # for this lock, since an in-flight stop may be holding it.
+            with _handoff_lock(Layout()):
+                require_workers_stopped(host)
+                require_no_graphical_sessions(logind_sessions(host))
+                with _uninterruptible_recovery():
+                    recover(host)
+                state = read_json(state_directory() / "state.json")
             print(f"Restoration complete. Pilot result: {state.get('result')}; stage: {state.get('stage')}.")
+        else:
+            recover(host)
         return 0
     except (BenchError, OSError, ValueError, KeyError) as exc:
         print(f"vela-benchmark-launcher: {exc}", file=sys.stderr)

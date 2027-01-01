@@ -453,9 +453,23 @@ def campaign_header(directory):
     return plan, manifest
 
 
+def _coordinator_alive(directory, execution_id):
+    """Only this execution holds the exclusive lock, released even on SIGKILL."""
+    path = directory / f"coordinator-{identity(execution_id)}.lock"
+    try:
+        with path.open("rb") as stream:
+            fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        return False
+    except BlockingIOError:
+        return True
+    return False
+
+
 def running_progress(layout, run_id):
     """Return a provisional snapshot without reading evidence during a run."""
-    plan, manifest = campaign_header(layout.base / "campaigns" / identity(run_id))
+    directory = layout.base / "campaigns" / identity(run_id)
+    plan, manifest = campaign_header(directory)
     if manifest["stage"] != "running":
         return None
     count = manifest.get("checkpoint_count")
@@ -467,7 +481,31 @@ def running_progress(layout, run_id):
               "checkpoint_count": count, "scheduled_blocks": total, "progress": manifest.get("progress")}
     if plan.get("case") == "suite":
         status.update(mode=plan["execution"]["mode"], planned_repetitions=plan["execution"]["repetitions"])
+    if not _coordinator_alive(directory, manifest.get("execution_id")):
+        # A normal exit can race our first manifest read.
+        current = read_json(directory / "manifest.json")
+        if current["stage"] != "running":
+            return None
+        if current.get("execution_id") != manifest["execution_id"]:
+            raise BenchError("Campaign resumed during status check. Request status again")
+        status.update(stage="orphaned", progress=None)
     return status
+
+
+def execution_order(blocks, events):
+    """Match the accepted pilots, excluding abandoned attempts and failed predecessors."""
+    accepted = {b["pilot_run_id"]: b["id"] for b in blocks if b["status"] == "complete"}
+    order = []
+    for event in events:
+        if event["event"] != "block-start" or event.get("pilot_run_id") not in accepted:
+            continue
+        name = accepted[event["pilot_run_id"]]
+        if event["block"]["id"] != name or name in order:
+            raise BenchError("Ambiguous execution order for completed campaign block")
+        order.append(name)
+    if len(order) != len(accepted):
+        raise BenchError("Journal does not identify every completed campaign block")
+    return order
 
 
 def inspect_campaign(directory):
@@ -518,6 +556,8 @@ def inspect_campaign(directory):
     if scheduled and plan["case"] == "suite":
         qualification["scope"] = "primary desktop-suite measurements"
         result.update(suite.summarize(plan, accepted, finalized=manifest["stage"] == "done"))
+        if manifest["stage"] == "done":
+            result["execution_order"] = execution_order(accepted, read_events(directory / "events.jsonl"))
         if manifest["stage"] == "running":
             result["progress"] = manifest.get("progress")
     elif scheduled and not measured and not observed:
@@ -701,7 +741,9 @@ def request_cancel(run_id, layout=Layout()):
         checkpoint = read_json(directory / "manifest.json")
         if read_json(pointer).get("run_id") != run_id or checkpoint["stage"] != "running":
             raise BenchError("Only the active running campaign can be cancelled")
-        execution = identity(checkpoint["execution_id"])
+        execution = identity(checkpoint.get("execution_id"))
+        if not _coordinator_alive(directory, execution):
+            raise BenchError("Campaign coordinator exited. Check status and recover after the worker stops")
         atomic_json(directory / f"cancel-{execution}.json", {"run_id": run_id, "execution_id": execution})
 
 
@@ -889,6 +931,10 @@ def execute(
                 attempt_path = directory / "blocks" / block_id / f"attempt-{record['attempt']:04d}.json"
                 if not attempt_path.exists() or read_json(attempt_path) != record:
                     atomic_json(attempt_path, record)
+        # The global campaign lock is also taken by exports and unrelated
+        # campaigns. Bind liveness to one invocation before publishing running.
+        coordinator = lifecycle.enter_context((directory / f"coordinator-{execution_id}.lock").open("xb"))
+        fcntl.flock(coordinator, fcntl.LOCK_EX)
         lifecycle.enter_context(_checkpoint_abort(directory, run_id, execution_id))
         checkpoint_ids = set(completed)
         manifest.update(stage="running", revision=revision, execution_id=execution_id, checkpoint_count=len(checkpoint_ids))
@@ -945,6 +991,7 @@ def execute(
             remaining -= block.get("measurement_budget_seconds", 30) + block.get("preparation_budget_seconds", 60)
             instruments = not block["fault"] and not (measured and phase == "overhead")
             source = layout.base / "pilots" / attempt["pilot_run_id"]
+            pilot_returned = False
             try:
                 refreshed = context(host, layout, selected)
                 if "corpus_inventory" in plan["context"]:
@@ -975,6 +1022,7 @@ def execute(
                     campaign_run_id=plan["run_id"],
                     **options,
                 )
+                pilot_returned = True
                 if outcome == 130:
                     raise KeyboardInterrupt
                 state = read_json(source / "state.json")
@@ -996,7 +1044,9 @@ def execute(
             except (BenchError, OSError, ValueError, KeyboardInterrupt) as exc:
                 cancelled = isinstance(exc, KeyboardInterrupt)
                 continuation = None
-                if not cancelled:
+                # Only a completed handoff can report a local workload failure.
+                # A coordinator error may itself have forced the worker to stop.
+                if not cancelled and pilot_returned:
                     try:
                         continuation = verify_failed_block_restoration(host, layout, source, plan)
                     except KeyboardInterrupt:
@@ -1694,8 +1744,9 @@ def _read_export(directory):
         flags = vela_environment(plan.get("vela_sync_test", False))
         if not flags or plan != frozen_plan or plan.get("execution", {}).get("vela_runtime_environment", flags) != flags:
             raise BenchError("Exported Vela runtime profile differs from the immutable campaign")
+    events = []
     if "campaign-events.jsonl" in files:
-        read_events(_archived_file(directory, "campaign-events.jsonl"))
+        events = read_events(_archived_file(directory, "campaign-events.jsonl"))
     elif checkpoint and any(row["status"] != "not-run" for row in data["blocks"]):
         raise BenchError("Exported campaign has no journal for its recorded blocks")
     unified = plan.get("case") == "suite"
@@ -1727,6 +1778,12 @@ def _read_export(directory):
             raise BenchError("Exported exercise coverage changed")
     if unified:
         expected = suite.summarize(plan, accepted, finalized=data["stage"] == "done")
+        if data["stage"] == "done":
+            order = execution_order(accepted, events)
+            if "execution_order" in data and data["execution_order"] != order:
+                raise BenchError("Exported execution order differs from the accepted pilots")
+            # Early archives have the same journal but no order in the summary.
+            data["execution_order"] = order
         expected["qualification"] = {"status": "not-requested", "checks": {},
                                      "scope": "primary desktop-suite measurements"}
         expected["execution_complete"] = all(row["status"] in ("complete", "failed") for row in accepted)

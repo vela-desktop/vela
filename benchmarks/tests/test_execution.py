@@ -7,6 +7,7 @@ import contextlib
 import copy
 import io
 from pathlib import Path
+import signal
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -242,6 +243,17 @@ class Execution(unittest.TestCase):
         self.assertEqual(data["stage"], "interrupted")
         self.assertEqual(data["blocks"][0]["status"], "interrupted")
         self.assertEqual(data["blocks"][1]["status"], "not-run")
+
+    def test_controller_failure_stops_even_after_confirmed_worker_recovery(self):
+        self.use_recovered_failure()
+        def supervision_error(*args, **kwargs):
+            self.recoverable_failure(*args, **kwargs)
+            raise BenchError("Control channel failed")
+
+        self.begin.side_effect = supervision_error
+        self.assertEqual(self.campaign(phases=["motion", "overhead"], fast=True), 1)
+        self.assertEqual(self.calls, ["vela"])
+        self.assertEqual(latest(self.layout)["blocks"][0]["error"], "Control channel failed")
 
     def test_recovered_state_waits_for_systemd_worker_deactivation_before_continuing(self):
         self.use_recovered_failure()
@@ -513,6 +525,23 @@ class ExerciseCLI(unittest.TestCase):
         self.assertEqual([command[i + 1] for i, x in enumerate(command) if x == "--phase"], ["motion", "overhead"])
         self.assertEqual([command[i + 1] for i, x in enumerate(command) if x == "--target"], ["vela"])
         export.assert_called_once()
+
+    def test_foreground_launcher_waits_for_child_cleanup_and_restores_ctrl_c(self):
+        from vela_bench.cli import _call_launcher, SAFE_ENV
+        command = ["/usr/bin/python3", "-I", "/fixture/launcher", "recover"]
+        original = signal.getsignal(signal.SIGINT)
+        def run(argv, **kwargs):
+            self.assertEqual(argv, command)
+            self.assertEqual(kwargs, {"env": SAFE_ENV, "stdout": None})
+            signal.raise_signal(signal.SIGINT)
+            return 130
+        with patch("vela_bench.cli.subprocess.call", side_effect=run):
+            self.assertEqual(_call_launcher(command), 130)
+        self.assertEqual(signal.getsignal(signal.SIGINT), original)
+        with (patch("vela_bench.cli.subprocess.call", side_effect=OSError("launcher failed")),
+              self.assertRaisesRegex(OSError, "launcher failed")):
+            _call_launcher(command)
+        self.assertEqual(signal.getsignal(signal.SIGINT), original)
 
     def test_exercise_does_not_bypass_missing_target_check(self):
         with (

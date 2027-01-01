@@ -666,6 +666,37 @@ class SuiteCampaign(unittest.TestCase):
         with self.assertRaisesRegex(BenchError, "Missing completion"):
             campaign.latest(self.layout, run_id=run)
 
+    def test_orphaned_execution_cannot_receive_cancellation_or_claim_live_status(self):
+        self.assertEqual(self.run_suite(phases=["overhead"]), 0)
+        run = campaign.latest(self.layout)["run_id"]
+        root = self.layout.base / "campaigns" / run
+        manifest = read_json(root / "manifest.json")
+        # A crash can leave the last running checkpoint and active pointer
+        # in place. Even another campaign/export holding the global lock
+        # cannot establish that this particular coordinator is still alive.
+        atomic_json(root / "manifest.json", dict(manifest, stage="running"))
+        with campaign.campaign_lock(self.layout):
+            status = campaign.running_progress(self.layout, run)
+            self.assertEqual(status["stage"], "orphaned")
+            with self.assertRaisesRegex(BenchError, "coordinator"):
+                campaign.request_cancel(run, self.layout)
+        self.assertFalse(list(root.glob("cancel-*.json")))
+        pilot = self.layout.base / "pilots" / ("f" * 32)
+        pilot.mkdir()
+        atomic_json(self.layout.base / "active.json", {"run_id": pilot.name})
+        for workers, owner in ((None, run), (BenchError("running"), run), (None, "d" * 32)):
+            atomic_json(pilot / "state.json", {"stage": "restoring", "campaign_run_id": owner})
+            out = io.StringIO()
+            with (self.subTest(workers=workers), patch.object(cli, "require_root"),
+                  patch.object(cli, "require_current_launcher"), patch.object(cli, "trusted"),
+                  patch("vela_bench.pilot.trusted"),
+                  patch.object(cli, "Layout", return_value=self.layout), contextlib.redirect_stdout(out),
+                  patch.object(cli, "require_workers_stopped", side_effect=workers)):
+                self.assertEqual(cli.live_checkpoint(SimpleNamespace(command="status", run_id=run, json=True)), 1)
+                status = json.loads(out.getvalue())
+                self.assertEqual(status["workers_stopped"], workers is None)
+                self.assertEqual("recover" in status["action"], workers is None and owner == run)
+
     def test_incomplete_coverage_is_a_nonzero_exit_with_a_reopenable_report(self):
         self.unsupported = "qt-xwayland"
         self.assertEqual(self.run_suite(phases=["scaling"]), 1)
@@ -881,11 +912,12 @@ class LiveCLI(unittest.TestCase):
     def test_running_status_displays_mode_and_planned_repetitions(self):
         for fast, mode, repetitions in ((True, "fast", 1), (False, "normal", 3)):
             plan = fixture(fast=fast, phases=["overhead"])[0]
-            manifest = {"stage": "running", "checkpoint_count": 0}
+            manifest = {"stage": "running", "checkpoint_count": 0, "execution_id": "2" * 32}
             block = plan["blocks"][0]["id"]
             manifest["progress"] = {"block": block, "target_version": "test", "attempt": 1,
                                     "elapsed_seconds": 60, "estimated_remaining_seconds": 300}
             with (self.subTest(mode=mode), patch.object(campaign, "campaign_header", return_value=(plan, manifest)),
+                  patch.object(campaign, "_coordinator_alive", return_value=True),
                   patch.object(campaign, "latest", side_effect=AssertionError("full audit"))):
                 output = io.StringIO()
                 with contextlib.redirect_stdout(output):

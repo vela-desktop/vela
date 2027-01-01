@@ -4,14 +4,17 @@
 
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import errno
+import fcntl
 import io
+import os
+import signal
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from vela_bench import pilot
+from vela_bench import BenchError, pilot
 from vela_bench.archive import atomic_json, read_json
 from vela_bench.host import Layout, PILOT_UNIT, control_lock
 
@@ -196,7 +199,122 @@ class PilotHandoff(unittest.TestCase):
         self.assertEqual(self.commands[-1], 'start')
         self.recover.assert_not_called()
 
+    def test_repeated_ctrl_c_cannot_cancel_stop_or_its_fallback(self):
+        previous = signal.getsignal(signal.SIGINT)
+        self.stop_stage = None
+
+        def again():
+            self.assertEqual(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
+            signal.raise_signal(signal.SIGINT)
+
+        def operation(argv, **kwargs):
+            if argv[1] == "stop":
+                again()
+            return self.operation(argv, **kwargs)
+
+        def recovery(*args, **kwargs):
+            again()
+            self.recover_stopped(*args, **kwargs)
+
+        self.host.run.side_effect = operation
+        self.recover.side_effect = recovery
+        self.cancel(cancel_requested=lambda: self.commands[-1:] == ["start"])
+        self.assertEqual(self.commands.count('stop'), 1)
+        self.recover.assert_called_once()
+        self.assertEqual(self.state()['stage'], 'failed')
+        self.assertEqual(signal.getsignal(signal.SIGINT), previous)
+
     def test_polled_cancellation_does_not_repeat_supervised_cleanup(self):
-        self.cancel(cancel_requested=Mock(side_effect=[False, True]))
+        self.cancel(cancel_requested=Mock(side_effect=[False, False, False, True]))
         self.assertEqual(self.commands.count('stop'), 1)
         self.recover.assert_not_called()
+
+    def test_cancellation_while_waiting_for_handoff_does_not_publish_a_request(self):
+        self.cancel(cancel_requested=Mock(side_effect=[False, True]))
+        self.assertEqual(self.commands, [])
+        self.assertFalse(self.active.exists())
+        self.assertFalse(self.directory.exists())
+
+    def test_cancellation_during_reset_revokes_the_queue_before_start(self):
+        def cancelled():
+            return "reset-failed" in self.commands
+
+        self.cancel(cancel_requested=cancelled)
+        self.assertEqual(self.commands, ["show", "reset-failed"])
+        self.assertEqual(self.state()["stage"], "cancelled")
+        self.assertTrue(self.state()["operator_cancelled"])
+        self.recover.assert_not_called()
+
+    def assert_handoff_locked(self, *_):
+        fd = os.open(self.directory.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+
+    def test_stop_and_launch_exclude_new_handoffs_without_blocking_stop_post(self):
+        def operation(argv, **kwargs):
+            if argv[1] in ("start", "stop"):
+                self.assert_handoff_locked()
+            return self.operation(argv, **kwargs)
+
+        self.host.run.side_effect = operation
+        self.cancel(cancel_requested=Mock(side_effect=[False, False, False, True]))
+        self.assertEqual(self.commands[-2:], ["start", "stop"])
+
+    def test_competing_campaign_cannot_hold_up_an_active_session_stop(self):
+        self.directory.mkdir()
+        atomic_json(self.active, {"run_id": self.run_id})
+        atomic_json(self.directory / "state.json", {"stage": "measure", "run_id": self.run_id})
+        with (control_lock(self.layout),
+              patch.object(pilot, "control_lock", side_effect=AssertionError("waited behind live worker")),
+              self.assertRaisesRegex(BenchError, "active/incompletely restored")):
+            pilot.begin(self.host, ["vela"], layout=self.layout, countdown=False, assume_yes=True,
+                        run_id="b" * 32, campaign_run_id="c" * 32)
+        self.assertTrue(pilot._stop_owned_unit(self.host, self.layout, PILOT_UNIT, self.run_id))
+        self.assertEqual(self.commands, ["stop"])
+        self.assertEqual(self.state()["stage"], "failed")
+
+    def test_manual_recovery_excludes_launch_from_worker_check_to_completion(self):
+        self.inactive.side_effect = self.assert_handoff_locked
+        self.recover.side_effect = self.assert_handoff_locked
+        with (patch.object(pilot, "Layout", return_value=self.layout), patch.object(pilot, "require_root"),
+              patch.object(pilot, "Host", return_value=self.host), patch.object(pilot, "state_directory"),
+              patch.object(pilot, "read_json", return_value={"stage": "failed"})):
+            self.assertEqual(pilot.launcher_main(["recover"]), 0)
+        self.inactive.assert_called_once_with(self.host)
+        self.recover.assert_called_once_with(self.host)
+
+    def test_controller_errors_wait_for_owned_worker_cleanup(self):
+        for fault in ("print", "read", "show", "start"):
+            self.commands.clear()
+            self.run_id = {"print": "a", "read": "b", "show": "c", "start": "d"}[fault] * 32
+            self.directory = self.layout.base / "pilots" / self.run_id
+
+            def notify(message, **kwargs):
+                if fault == "print" and message.startswith("Pilot evidence:"):
+                    raise BrokenPipeError("simulated failure")
+
+            def operation(argv, **kwargs):
+                if fault == "show" and argv[1:3] == ["show", PILOT_UNIT]:
+                    raise BenchError("simulated failure")
+                result = self.operation(argv, **kwargs)
+                if fault == "start" and argv[1] == "start":
+                    raise BenchError("simulated failure")
+                return result
+
+            def read(path):
+                if fault == "read" and path == self.directory / "state.json" and self.commands[-1] == "start":
+                    raise BenchError("simulated failure")
+                return read_json(path)
+
+            self.host.run.side_effect = operation
+            pilot.time.monotonic.side_effect = [0, 0, 3, 3]
+            with (self.subTest(fault=fault), patch.object(pilot, "print", side_effect=notify, create=True),
+                  patch.object(pilot, "read_json", side_effect=read),
+                  self.assertRaisesRegex((BenchError, OSError), "simulated failure")):
+                pilot.begin(self.host, ["vela"], layout=self.layout, countdown=False, assume_yes=True,
+                            run_id=self.run_id, campaign_run_id="c" * 32)
+            self.assertEqual(self.commands[-2:], ["start", "stop"])
+            self.assertEqual(self.state()["stage"], "failed")
