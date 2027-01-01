@@ -137,6 +137,10 @@ def parse_probe(raw, *, frames=FRAMES, delay=0, method="wayland-presentation-v1"
             or len(feedback) != frames or not presented or integer(final[0], "committed") != frames
             or integer(final[0], "presented") != len(presented) or integer(final[0], "discarded") != discarded):
         raise BenchError("Incomplete or inconsistent probe counts")
+    # Older diagnostics sampled the two clocks independently. A probe that
+    # declares a timed commit must meet the same contract on capture and replay.
+    if "timed_commit" in metadata[0]:
+        verify_timed_commit(rows)
     intervals = [b["presentation_ns"] - a["presentation_ns"] for a, b in zip(presented, presented[1:])]
     if any(value < 0 for value in intervals):
         raise BenchError("Presentation clock moved backwards")

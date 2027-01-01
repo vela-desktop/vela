@@ -1467,9 +1467,23 @@ def quiesce_display_manager(host, directory, state, layout, *, restarting=False)
         raise BenchError('Display-manager automatic restart could not be inhibited')
     guard['conditions'] = display_manager_start_condition(host, unit, start_condition)
     update(directory, state, stage)
-    host.run(['systemctl', 'freeze', unit], timeout=15)
-    if host.run(['systemctl', 'show', unit, '--property=FreezerState', '--value']).stdout.strip() != 'frozen':
-        raise BenchError('Display-manager authentication did not freeze')
+    try:
+        host.run(['systemctl', 'freeze', unit], timeout=15)
+        if host.run(['systemctl', 'show', unit, '--property=FreezerState', '--value']).stdout.strip() != 'frozen':
+            raise BenchError('Display-manager authentication did not freeze')
+    except (BenchError, OSError) as exc:
+        # A rejecting greeter can exit while Restart=no is in force. Only
+        # during recovery, release its remaining scopes under the start
+        # inhibitor without signalling a replacement or claiming a clean stop.
+        if not restarting:
+            raise
+        active = host.run(['systemctl', 'show', unit, '--property=ActiveState', '--value'], timeout=5).stdout.strip()
+        if active not in ('inactive', 'failed'):
+            raise
+        guard['exit_before_freeze'] = {'state': active, 'error': str(exc)}
+        require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
+        stop_greeter_manager(host, directory, state, layout)
+        return
     # Do not mask/reload the frozen unit: on plasmalogin systemd can lose
     # its unit reference, making both thaw and kill/stop fail.
     require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
@@ -1645,11 +1659,15 @@ def restore_hardware_conditions(host, layout, directory, state, record):
     if (first["status"] == "passed" or not first.get("output_restart_eligible")
             or not state["display_manager_was_active"] or state.get("output_greeter_restart")):
         return first
-    stop_requested, start_attempted = False, False
-    try:
-        require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
+
+    def require_reserved_uid_stopped():
         if host.pids(record["uid"]) or layout.path(f"run/user/{record['uid']}").exists():
             raise BenchError("Greeter restart withheld: reserved UID still has processes/runtime state")
+
+    stop_requested = exited = start_attempted = False
+    try:
+        require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
+        require_reserved_uid_stopped()
         # Durable before stopping: interrupted recovery must not create a
         # repeated restart loop on subsequent recover invocations.
         update(directory, state, "restoring", output_greeter_restart=True)
@@ -1665,7 +1683,9 @@ def restore_hardware_conditions(host, layout, directory, state, record):
                 # restart ineligible. Release the override before any fallback.
                 _release_for_recovery(host, directory, state, layout)
                 stop_requested = guard.get("stop_requested", False)
+                exited = "exit_before_freeze" in guard
         require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
+        require_reserved_uid_stopped()
         start_attempted = True
         restore_display_manager(host, directory, state)
         # Resolve the new greeter's credentials/socket and all physical modes
@@ -1676,10 +1696,15 @@ def restore_hardware_conditions(host, layout, directory, state, record):
     except (BenchError, OSError) as exc:
         evidence["restart_error"] = str(exc)
         first["errors"].append("Output greeter recovery: " + str(exc))
-        if stop_requested and not start_attempted:
+        if (stop_requested or exited) and not start_attempted:
             # A refused/failed greeter release must not leave an initially
             # active login manager off. This does not qualify restoration.
             try:
+                # If the service exited on its own we never froze login.
+                # Recheck the seat after releasing the start inhibitor.
+                if exited:
+                    require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
+                require_reserved_uid_stopped()
                 restore_display_manager(host, directory, state)
                 evidence['display_manager_fallback'] = 'started'
                 if isinstance(state.get('greeter_user_release'), dict) and state['greeter_user_release'].get('status') == 'stopping':

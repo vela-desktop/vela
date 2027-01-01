@@ -211,6 +211,9 @@ The JSON retains raw successful feedback, binary identities, clock metadata,
 counts, flag values, submission-to-presentation and presentation-interval
 distributions, and observed client sleep. Reports revalidate the raw stream
 before using saved statistics. Failed and unexecuted scenarios stay visible.
+For probes declaring `flush-before-logging-v1`, the commit timestamps must
+match when presentation and monotonic time use the same clock. Older
+diagnostics sampled the clocks separately and can still be replayed.
 
 These are **unqualified client protocol diagnostics**, not completed B1/B2
 benchmarks or a desktop ranking. With `--probe` alone there is no input or
@@ -1114,6 +1117,13 @@ takeover was interrupted. A physical-input monitor failure persists its error
 and immediately terminates the worker through PID 1 recovery, even if a client
 subprocess is blocked. Successful block receipts are published after teardown
 and input-guard release.
+During the single output recovery restart, a greeter may exit after automatic
+restart is disabled but before the freeze succeeds. Recovery requires systemd
+to confirm an inactive or failed unit before it releases the greeter scopes.
+It removes the owned inhibitor and checks for new graphical sessions and
+reserved-user processes or runtime state before attempting to restore login.
+This exception applies only to recovery. Takeover still requires a verified freeze.
+
 If output recovery has stopped the login manager and greeter release then fails,
 it still attempts to start the initially active login manager. Hardware recovery
 remains failed and the campaign stops; a working login service alone never

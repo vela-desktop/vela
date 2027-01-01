@@ -35,6 +35,24 @@ def encode(rows):
 
 
 class PresentationDiagnostics(unittest.TestCase):
+    def test_timed_probe_cannot_inflate_latency_on_a_shared_clock(self):
+        profile = {"mode": {"refresh_mhz": 60000}}
+        rows = stream(120)
+        for row in rows:
+            if "commit_clock_ns" in row:
+                row["commit_clock_ns"] = 1
+        for physical in (None, profile):
+            with self.subTest(physical=physical), self.assertRaisesRegex(BenchError, "shared clock"):
+                parse_probe(encode(rows), physical_profile=physical)
+
+        # A separate presentation clock can have a different epoch. Older
+        # probes also sampled each clock separately even when the IDs matched.
+        rows[0]["presentation_clock_id"] = 4
+        self.assertEqual(parse_probe(encode(rows))["presented"], 120)
+        rows[0]["presentation_clock_id"] = 1
+        rows[1].pop("timed_commit")
+        self.assertEqual(parse_probe(encode(rows))["presented"], 120)
+
     def test_controlled_refresh_is_rechecked_after_recomputing_the_saved_summary(self):
         from vela_bench.diagnostics import FRAMES, SCENARIOS
         from vela_bench.qualification import audit_pilot
