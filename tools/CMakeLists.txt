@@ -228,6 +228,13 @@ endif()
 add_test(NAME benchmark-probe-cli COMMAND ${Python3_EXECUTABLE}
     ${PROJECT_SOURCE_DIR}/benchmarks/tests/probe_cli.py $<TARGET_FILE:vela-bench-probe>)
 set_tests_properties(benchmark-probe-cli PROPERTIES TIMEOUT 15)
+add_executable(vela-bench-flush-test ../benchmarks/tests/probe_flush.c)
+target_include_directories(vela-bench-flush-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(vela-bench-flush-test PRIVATE PkgConfig::TOOLS_WAYLAND_CLIENT)
+target_link_options(vela-bench-flush-test PRIVATE "LINKER:--wrap=poll" "LINKER:--wrap=clock_gettime")
+target_compile_options(vela-bench-flush-test PRIVATE -Wall -Wextra)
+add_test(NAME benchmark-probe-flush COMMAND vela-bench-flush-test)
+set_tests_properties(benchmark-probe-flush PROPERTIES TIMEOUT 5)
 vela_client_protocol(proto-viewporter ${TOOLS_WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml viewporter)
 vela_client_protocol(proto-fractional-scale
     ${TOOLS_WAYLAND_PROTOCOLS_DIR}/staging/fractional-scale/fractional-scale-v1.xml fractional-scale-v1)

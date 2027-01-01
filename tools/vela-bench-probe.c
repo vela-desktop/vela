@@ -21,6 +21,7 @@
 #include <wayland-client.h>
 
 #include "presentation-time-client-protocol.h"
+#include "vela-bench-flush.h"
 #include "xdg-shell-client-protocol.h"
 
 enum { WIDTH = 640, HEIGHT = 360, BUFFERS = 3 };
@@ -33,7 +34,7 @@ static struct wl_surface *surface;
 static struct wl_callback *frameCallback;
 static uint32_t requested = 120, delayMs, timeoutSeconds = 30;
 static uint32_t committed, presented, discarded, outstanding;
-static uint64_t lastFeedbackNs;
+static uint64_t lastFeedbackNs, deadline;
 static clockid_t presentationClock;
 static bool haveClock, configured, frameReady = true;
 static uint32_t inputRequested, inputReceived, inputSubmitted, inputDeliveredMs;
@@ -231,7 +232,7 @@ static void submit(void)
         presentationClock == CLOCK_MONOTONIC ? record->commitClockNs : now(CLOCK_MONOTONIC);
     wl_surface_commit(surface);
     // Hand off the commit before a slow JSONL reader can stall the probe.
-    if (wl_display_flush(display) < 0) {
+    if (!flushTimedCommit(display, deadline, &running)) {
         fail("could not flush the timed surface commit");
     }
     if (inputReceived) {
@@ -466,7 +467,7 @@ int main(int argc, char **argv)
     // Give the hard SIGALRM failsafe slack beyond the graceful monotonic
     // deadline so normal loop timeouts emit the incomplete summary cleanly.
     alarm(timeoutSeconds + 2);
-    const uint64_t deadline = now(CLOCK_MONOTONIC) + (uint64_t)timeoutSeconds * 1000000000ull;
+    deadline = now(CLOCK_MONOTONIC) + (uint64_t)timeoutSeconds * 1000000000ull;
     bool connectionError = false;
     while (running && (committed < requested || outstanding)) {
         while (wl_display_prepare_read(display) != 0) {
@@ -484,13 +485,11 @@ int main(int argc, char **argv)
             connectionError = true;
             break;
         }
-        const uint64_t current = now(CLOCK_MONOTONIC);
-        if (current >= deadline) {
+        const int pollTimeout = probePollTimeout(deadline);
+        if (!pollTimeout) {
             wl_display_cancel_read(display);
             break;
         }
-        const uint64_t remainingMs = (deadline - current) / 1000000ull;
-        const int pollTimeout = remainingMs < 100 ? (int)remainingMs + 1 : 100;
         struct pollfd descriptor = { .fd = wl_display_get_fd(display), .events = POLLIN | (flush < 0 ? POLLOUT : 0) };
         int result = poll(&descriptor, 1, pollTimeout);
         if (result > 0 && descriptor.revents & POLLIN) {

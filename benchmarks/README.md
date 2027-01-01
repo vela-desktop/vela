@@ -508,6 +508,8 @@ fix for the underlying KWin/amdgpu RA24 format incompatibility; another rejectio
 still stops the campaign.
 
 P2 v5 requires the native probe to flush each commit before logging.
+If the Wayland socket fills, the probe waits for space within the original
+deadline and retries the pending write without repeating the commit.
 Rebuild all benchmark tools and refresh setup together. The current method
 checks the fixed refresh of physical input, calibration and animation
 feedback and validates each B3 stimulus separately. For delayed producers,
@@ -1164,8 +1166,9 @@ then increments the suffix on later resumes. Earlier exports remain available.
 Raw evidence from prior attempts is kept under `attempts/` alongside its records.
 `sudo scripts/vela-bench campaign-report --run-id RUN_ID --output NEW_PARENT`
 re-exports the current checkpoint of a specific campaign. Omit `--run-id` to
-select the latest one. Use `status PATH` and `report PATH` without root to verify
-the plan, journal, hashes and raw evidence for completed blocks. Reports
+select the latest one. Use `status PATH` without root for a read-only check of
+the plan, journal, hashes and raw evidence for completed blocks. Use
+`report PATH` to repeat the checks and replace the generated HTML views. Reports
 distinguish selection completion, instrument qualification and suite coverage.
 
 To remove a completed setup:
@@ -1354,7 +1357,7 @@ The individual coordinator tests use temporary directories and mocked host inven
 
 ```sh
 PYTHONPATH=benchmarks python3 -m unittest discover -s benchmarks/tests -v
-ctest --test-dir build -R '^(benchmark-core|benchmark-probe-cli)$' --output-on-failure
+ctest --test-dir build -R '^(benchmark-core|benchmark-probe-cli|benchmark-probe-flush)$' --output-on-failure
 ctest --test-dir build -R '^functional-benchmark-probe$' --output-on-failure
 ctest --test-dir build -R '^benchmark-plasma-integration$' --output-on-failure
 ```
