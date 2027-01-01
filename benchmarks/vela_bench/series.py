@@ -407,7 +407,9 @@ def _index(rows, target):
 def idle_total(row):
     """Idle windows end at a sampling tick, so raw totals have different exposure."""
     return (row["phase"] == "overhead" and row["scenario"] == "idle"
-            and (row["metric"] == "cpu_seconds" or row["metric"].endswith("/energy_j")))
+            and (row["metric"] in ("cpu_seconds", "collector_cpu_seconds", "collector_children_cpu_seconds",
+                                   "idle_control_cpu_seconds", "collector_transport_cpu_seconds_observed")
+                 or row["metric"].endswith("/energy_j")))
 
 
 def contrasts(left, right, left_target, right_target, repetitions, *, legacy_idle_totals=False):

@@ -77,6 +77,12 @@ controller waits for the next regular sample. An ideal clock with zero-cost
 inventories produces 31 paired resource and energy samples, including both
 endpoints. The audit checks the spacing and the full window duration.
 
+Idle windows can have different lengths. Compare CPU utilization and mean
+power. The session, collector, child, transport and idle inhibitor CPU times
+and the energy totals remain available for diagnosis without a delta. When
+opening an early v11 export, the reader verifies the original collector
+deltas from the block data before excluding them from comparisons.
+
 For active workloads the initial CPU, memory and energy readings finish
 before client startup. The controller waits for a one-second sampling
 deadline or worker completion, whichever comes first. Deadlines are

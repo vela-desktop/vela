@@ -260,7 +260,7 @@ _BOOKKEEPING = (
     "buffer_size/", "canvas_pixels", "capture_count", "checked_pixels", "collector_", "contention/", "different_pixels",
     "distance_pixels", "elapsed_seconds", "excluded_corner_side_pixels", "expected_physical_scale/", "gpu_duration_ms/",
     "idle_control_", "injection_interval_ms/", "input/", "inventory_process_identities", "matching_coordinate_extent_pixels/",
-    "maximum_capture_gap_ms", "maximum_inventory_span_ms", "motion/presented", "motion/submitted", "offscreen_pixels",
+    "maximum_capture_gap_ms", "maximum_inventory_span_ms", "offscreen_pixels",
     "producer/", "samples", "sampling_rate_hz", "vanished_during_inventory",
     "work_end_to_cpu_sample_ms", "worker_end_to_inventory_ms", "workload/", "workload_samples_during_run")
 
@@ -276,6 +276,8 @@ def _outcome(row):
     if row["phase"] == "overhead" and row["scenario"] == "active-animation":
         if metric in ("elapsed_seconds", "workload/presented", "workload/discarded"):
             return True
+    if metric in ("motion/presented", "motion/submitted"):
+        return False
     return not idle_total(row) and not metric.startswith(_BOOKKEEPING)
 
 

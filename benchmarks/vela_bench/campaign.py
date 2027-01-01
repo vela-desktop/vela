@@ -1721,6 +1721,24 @@ def audit_legacy_export(directory, files, data):
     return accepted
 
 
+def _normalize_v11_comparison(data, expected, accepted):
+    # Early v11 exports excluded session CPU and joules but still compared
+    # collector totals. Require an exact replay of that whole comparison
+    # before replacing it in memory. Never trust a subset of saved deltas.
+    pair = expected["desktop_comparison"]
+    saved = data.get("desktop_comparison")
+    if (not pair["differences"] or fingerprint(saved) == fingerprint(pair)
+            or not any(b.get("workload") == "p4-pattern-resources-v11" and b["phase"] == "overhead" for b in accepted)):
+        return
+    rows = expected["series"]
+    deltas, omitted = series.contrasts(rows, rows, pair["left"], pair["right"],
+                                       expected["planned_repetitions"], legacy_idle_totals=True)
+    old = [row for row in deltas if not series.idle_total(row) or
+           row["metric"].startswith(("collector_", "idle_control_"))]
+    if fingerprint(saved) == fingerprint(dict(pair, differences=old, omitted=omitted)):
+        data["desktop_comparison"] = pair
+
+
 def _read_export(directory):
     manifest = read_json(_archived_file(directory, "manifest.json"))
     if manifest.get("kind") not in ("calibration-campaign-export", "execution-campaign-export") or manifest.get("schema") != 1:
@@ -1786,6 +1804,7 @@ def _read_export(directory):
             raise BenchError("Exported exercise coverage changed")
     if unified:
         expected = suite.summarize(plan, accepted, finalized=data["stage"] == "done")
+        _normalize_v11_comparison(data, expected, accepted)
         if data["stage"] == "done":
             order = execution_order(accepted, events)
             if "execution_order" in data and data["execution_order"] != order:

@@ -229,6 +229,27 @@ class Coverage(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(BenchError):
                 suite.summarize(plan, blocks)
 
+    def test_reopen_complete_p2_v4_schedule_but_reject_mixed_methods_and_specs(self):
+        for fault in (None, "mixed", "spec"):
+            plan, blocks = fixture(fast=False, phases=["motion"])
+            spec = measurements.SPEC_V4
+            execution = plan["execution"]
+            for rows in (plan["blocks"], execution["blocks"], blocks):
+                for block in rows:
+                    if block["track"] != "client" or (fault == "mixed" and block["target"] == "vela"):
+                        continue
+                    block.update(workload=spec["version"], measurement_spec=measurements.SPEC if fault == "spec" else spec)
+                    if "audit" in block:
+                        block["audit"]["measurements"].update(method=spec["version"], spec=spec)
+            execution.pop("fingerprint")
+            execution["fingerprint"] = fingerprint(execution)
+            with self.subTest(fault=fault):
+                if fault is None:
+                    self.assertTrue(suite.summarize(plan, blocks)["selection_complete"])
+                else:
+                    with self.assertRaisesRegex(BenchError, "fixed desktop-suite matrix"):
+                        suite.summarize(plan, blocks)
+
     def test_environment_loader_identity_and_mixed_workload_cannot_be_substituted(self):
         for change in ("context", "profile", "mixed", "instrument"):
             plan, blocks = fixture(fast=False, phases=["motion"])
@@ -528,6 +549,44 @@ class SuiteCampaign(unittest.TestCase):
             self.assertEqual(cli.main(["report", str(directory)]), 2)
         self.assertEqual(report.read_text(), "last good report")
         self.assertEqual(explorer.read_bytes(), original[1])
+
+    def test_early_v11_collector_deltas_must_match_recomputed_values(self):
+        def with_collector(host, targets, **options):
+            self.fake_begin(host, targets, **options)
+            path = self.layout.base / "pilots" / options["run_id"] / "fixture.json"
+            result = read_json(path)
+            idle = result["scenarios"]["idle"]["resources"]
+            idle.update(collector_cpu_seconds=1 if targets[0] == "vela" else 2, collector_children_cpu_seconds=.5)
+            atomic_json(path, result)
+
+        self.begin.side_effect = with_collector
+        def early_total(row):
+            return series_default(row) and not row["metric"].startswith("collector_")
+
+        series_default = series.idle_total
+        with patch.object(series, "idle_total", early_total):
+            self.assertEqual(self.run_suite(phases=["overhead"]), 0)
+            directory = self.export()
+        summary = read_json(directory / "summary.json")
+        old = summary["desktop_comparison"]["differences"]
+        totals = [row for row in old if series.idle_total(row)]
+        self.assertEqual(len(totals), 2)
+        current = campaign.read_export(directory)["desktop_comparison"]["differences"]
+        self.assertEqual(current, [row for row in old if not series.idle_total(row)])
+
+        for fault in ("partial", "changed"):
+            altered = copy.deepcopy(summary)
+            rows = altered["desktop_comparison"]["differences"]
+            if fault == "partial":
+                rows.remove(totals[0])
+            else:
+                rows[rows.index(totals[0])]["right_minus_left"] = 42
+            atomic_json(directory / "summary.json", altered)
+            manifest = read_json(directory / "manifest.json")
+            manifest["files"]["summary.json"] = file_hash(directory / "summary.json")
+            atomic_json(directory / "manifest.json", manifest)
+            with self.subTest(fault=fault), self.assertRaisesRegex(BenchError, "five-family"):
+                campaign.read_export(directory)
 
     def test_activity_in_rehashed_summary_and_checkpoint_must_match_pilot(self):
         from vela_bench import activity
