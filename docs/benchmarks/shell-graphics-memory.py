@@ -23,7 +23,8 @@ PANELS = (("toggle-start", "vela-start-menu"), ("notification-center", "vela-not
           ("quick-settings", "vela-quick-settings"), ("clipboard", "vela-clipboard"),
           ("task-view", "vela-task-view"))
 KEPT = 10  # panelGraphicsKept in shell/src/main.cpp
-COMMIT = re.compile(r"^\[(\d+):(\d+):(\d+\.\d+)\].*-> wl_surface[@#](\d+)\.commit\(\)", re.M)
+COMMIT = re.compile(r"^(.*)->[ \t]*wl_surface[@#](\d+)\.commit\(\)", re.M)
+STAMP = re.compile(r"^\[[ \t]*(?:(\d{2}):(\d{2}):)?(\d{1,7}\.\d+)\]")
 
 
 class Desktop(test_shell.RealShell):
@@ -86,14 +87,44 @@ def start_frames(desktop):
     text = desktop.vela.log_text()[mark:]
     desktop.shell_command("toggle-start")
     desktop.vela.wait_for(lambda s: not desktop.mapped(s, "vela-start-menu"), what="Start closed")
+    return start_pacing(text)
+
+
+def start_pacing(text):
+    """Keep the memory sample even when the trace cannot provide frame times."""
     start = re.search(r'get_layer_surface\(.*?wl_surface[@#](\d+).*?"vela-start-menu"', text)
     if not start:
-        raise RuntimeError("Start's layer surface was missing from the Wayland trace")
-    commits = [int(hours) * 3600 + int(minutes) * 60 + float(seconds)
-               for hours, minutes, seconds, surface in COMMIT.findall(text) if surface == start[1]]
-    gaps = [(b - a) * 1000 for a, b in zip(commits, commits[1:])][4:]  # after the first frames' burst
-    if not gaps:
-        raise RuntimeError("Too few commits to measure Start's animation")
+        print("Start's layer surface is missing from the Wayland trace.", file=sys.stderr)
+        return None
+    commits, period = [], None
+    for commit in COMMIT.finditer(text, start.end()):
+        if commit[2] != start[1]:
+            continue
+        stamp = STAMP.match(commit[1])
+        if not stamp:
+            print("Unrecognized Wayland timestamp for Start.", file=sys.stderr)
+            return None
+        hours, minutes, value = stamp.groups()
+        # Wayland 1.24 prints a 32-bit microsecond counter in milliseconds.
+        # Newer traces use wall time, wrapping at midnight.
+        wrap = 86_400_000 if hours else (1 << 32) / 1000
+        if period is not None and period != wrap:
+            print("Inconsistent Wayland timestamps for Start.", file=sys.stderr)
+            return None
+        period = wrap
+        if hours:
+            ms = (int(hours) * 3600 + int(minutes) * 60 + float(value)) * 1000
+        else:
+            ms = float(value)
+        commits.append(ms)
+    if len(commits) < 6:
+        print("Too few timed commits to measure Start's animation.", file=sys.stderr)
+        return None
+    # Skip the initial burst of four intervals.
+    gaps = [(b - a) % period for a, b in zip(commits[4:], commits[5:])]
+    if max(gaps) > period / 2:
+        print("Wayland timestamps for Start went backwards.", file=sys.stderr)
+        return None
     return {"median_ms": round(statistics.median(gaps), 1), "max_ms": round(max(gaps), 1)}
 
 
@@ -121,6 +152,19 @@ def sample(desktop, windows):
     return result
 
 
+def run_sample(windows):
+    """Include the harness's shutdown and Vulkan validation checks."""
+    desktop = Desktop()
+    try:
+        desktop.setUp()
+        result = sample(desktop, windows)
+    finally:
+        clean = desktop.doCleanups()
+    if not clean:
+        raise RuntimeError("The headless session failed its shutdown checks")
+    return result
+
+
 if __name__ == "__main__":
     import harness
 
@@ -134,9 +178,4 @@ if __name__ == "__main__":
     if not harness.gpu_available():
         parser.error("a GPU render node is required")
     test_shell.SHELL = str(args.shell.resolve(strict=True))
-    desktop = Desktop()
-    try:
-        desktop.setUp()
-        print(json.dumps(sample(desktop, args.windows)))
-    finally:
-        desktop.doCleanups()
+    print(json.dumps(run_sample(args.windows)))

@@ -295,3 +295,8 @@ from Task View for its incremental cost. GTT was 66.0 MiB at idle and
 ```sh
 VELA_BUILD=build python3 docs/benchmarks/shell-graphics-memory.py build/shell/vela-shell --windows 4
 ```
+
+The benchmark reads Start's commit times from the Wayland trace. It accepts
+both the millisecond counter in Wayland 1.24 and clock times, including
+counter wrap and midnight. If timing is unavailable, it warns on stderr
+and reports `null` for `start_frames_after` alongside the memory results.
