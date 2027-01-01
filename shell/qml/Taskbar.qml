@@ -115,25 +115,36 @@ Window {
     // drawer. Short of room, the last chosen ones go in the drawer first.
     property string draggedTrayKey: "" // an icon being dragged: "^" shows
     readonly property var trayIcons: {
-        const entries = root.primary ? Tray.entries : []
-        const picked = []
-        for (const key of Config.taskbarTrayShown) {
-            const item = entries.find(entry => entry.key === key)
-            if (item && !item.passive && picked.indexOf(item) < 0) picked.push(item)
+        const entries = root.primary ? Tray.placements : []
+        const byKey = new Map()
+        for (const entry of entries) {
+            if (!byKey.has(entry.key)) byKey.set(entry.key, entry)
         }
-        const urgent = entries.filter(item => item.attention && picked.indexOf(item) < 0)
+        const picked = []
+        const chosen = new Set()
+        for (const key of Config.taskbarTrayShown) {
+            const item = byKey.get(key)
+            if (item && !item.passive && !chosen.has(item.item)) {
+                picked.push(item)
+                chosen.add(item.item)
+            }
+        }
+        const urgent = entries.filter(item => item.attention && !chosen.has(item.item))
         const capacity = Math.floor((root.vertical ? root.trayMaximumHeight : root.trayMaximumWidth) / root.traySlotWidth)
         const essential = Math.floor((root.vertical ? root.trayEssentialHeight : root.trayEssentialWidth) / root.traySlotWidth)
-        // Not on draggedTrayKey: a new list would recreate the icon being
-        // dragged, and lose the drag.
         const drawer = entries.length > picked.length + urgent.length || picked.length + urgent.length > capacity
         const reserved = drawer ? 1 : 0
         const shownUrgent = Math.min(Math.max(0, essential - reserved), urgent.length)
         const shownPicked = Math.min(picked.length, Math.max(0, capacity - reserved - shownUrgent))
         const shown = picked.slice(0, shownPicked).concat(urgent.slice(0, shownUrgent))
-        return { shown: shown, hidden: entries.filter(item => !shown.some(icon => icon.row === item.row)) }
+        const visibleItems = new Set(shown.map(icon => icon.item))
+        return { shown: shown, hidden: entries.filter(item => !visibleItems.has(item.item)) }
     }
     readonly property var hiddenTrayIcons: trayIcons.hidden
+    // Layout changes reconcile by registration id. Title and image updates
+    // reach just their own row directly in the projection.
+    readonly property var shownModel: Tray.createProjection(root)
+    onTrayIconsChanged: if (shownModel) shownModel.setEntries(trayIcons.shown.map(item => Tray.entryAt(item.row)))
 
     function trayKeyShown(key) {
         return Config.taskbarTrayShown.indexOf(key) >= 0
@@ -538,7 +549,7 @@ Window {
         enabled: root.primary
         function onMenuReady(id, anchorX, entries) {
             const fromOverflow = !!Menus.trayOverflow
-            const icon = Tray.entries.find(entry => entry.item === id)
+            const icon = Tray.placements.find(entry => entry.item === id)
             const convert = list => list.map(e => e.separator ? { separator: true } : {
                 text: e.label,
                 icon: e.icon,
@@ -1209,13 +1220,11 @@ Window {
 
         Repeater {
             id: trayRepeater
-            model: root.trayIcons.shown
+            model: root.shownModel
             delegate: TrayIcon {
                 id: trayItem
-                required property var modelData
                 required property int index
                 objectName: "trayIcon-" + index
-                entry: modelData
                 vertical: root.vertical
                 centerOnScreen: () => root.centerOnScreen(trayItem)
                 width: root.vertical ? root.width - 2 * root.inset : root.traySlotWidth
@@ -1226,6 +1235,7 @@ Window {
                 onDropped: p => root.trayDropped(entry.key, p.x, p.y)
                 onDragCanceled: root.trayDragCanceled()
                 onInvoked: button => {
+                    if (root.trayIcons.shown[index]?.item !== entry.item) return
                     const center = root.centerOnScreen(trayItem)
                     if (button === Qt.RightButton) Tray.requestMenu(entry.row, center, true)
                     else if (button === Qt.MiddleButton) Tray.secondaryActivate(entry.row)

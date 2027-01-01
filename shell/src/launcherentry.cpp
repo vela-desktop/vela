@@ -87,24 +87,31 @@ void LauncherEntry::update(const QString& uri, const QVariantMap& properties, co
         entry.urgent = urgent.toBool();
     }
     entry.updated = ++m_revision;
-    emit changed();
+    emit changed({ shortKey(id) });
 }
 
 void LauncherEntry::removeSender(const QString& sender)
 {
     m_watcher->removeWatchedService(sender);
-    bool removed = false;
+    QStringList groups;
     for (auto app = m_entries.begin(); app != m_entries.end();) {
-        removed = app->remove(sender) > 0 || removed;
+        if (app->remove(sender) > 0) {
+            groups.append(shortKey(app.key()));
+        }
         if (app->isEmpty()) {
             app = m_entries.erase(app);
         } else {
             ++app;
         }
     }
-    if (removed) {
-        emit changed();
+    if (!groups.isEmpty()) {
+        emit changed(groups);
     }
+}
+
+QString LauncherEntry::badgeGroup(const QString& desktopId)
+{
+    return shortKey(desktopKey(desktopId));
 }
 
 LauncherEntry::Badge LauncherEntry::badge(const QString& desktopId) const

@@ -22,9 +22,11 @@ public:
 
     explicit LauncherEntry(QObject* parent = nullptr);
     Badge badge(const QString& desktopId) const;
+    // A qualified id and a shorthand can supply one another's badge.
+    static QString badgeGroup(const QString& desktopId);
 
 signals:
-    void changed();
+    void changed(const QStringList& groups);
 
 private slots:
     void update(const QString& uri, const QVariantMap& properties, const QDBusMessage& message);

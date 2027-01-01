@@ -481,7 +481,7 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-taskbar-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-taskbar-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
     target_link_libraries(vela-taskbar-test PRIVATE vela-accessible-probe vela-shell-config vela-controls vela-controlsplugin
-        vela-window-icons Qt6::QuickTest)
+        vela-window-icons vela-tray Qt6::QuickTest)
     # Compile the production pieces unchanged, with private Styles and Menus
     # singletons in their module (directory imports cannot resolve singletons).
     set(taskbar_fakes ${PROJECT_SOURCE_DIR}/tests/taskbar/Styles.qml ${PROJECT_SOURCE_DIR}/tests/taskbar/Menus.qml)

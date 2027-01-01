@@ -45,10 +45,13 @@ QtObject {
     property ListModel tray: ListModel {
         property int revision: 0
         onDataChanged: ++revision
-        readonly property var entries: {
+        onRowsMoved: ++revision
+        function createProjection(owner) { return TrayFactory.createProjection(owner) }
+        function entryAt(row) { return Object.assign({ row: row }, get(row)) }
+        readonly property var placements: {
             revision
             const rows = []
-            for (let i = 0; i < count; ++i) rows.push(Object.assign({ row: i, item: 100 + i }, get(i)))
+            for (let i = 0; i < count; ++i) rows.push(entryAt(i))
             return rows
         }
         property int activatedRow: -1

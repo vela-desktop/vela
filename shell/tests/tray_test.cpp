@@ -94,6 +94,11 @@ public:
     bool handleMessage(const QDBusMessage& message, const QDBusConnection&) override
     {
         if (message.member() == QLatin1String("GetAll")) {
+            ++m_getAllCount;
+            if (m_holdFirstGetAll && m_getAllCount == 1) {
+                m_firstGetAll = message;
+                return true;
+            }
             m_connection.send(message.createReply(QVariant::fromValue(m_properties)));
             return true;
         }
@@ -130,6 +135,12 @@ public:
         m_connection.send(message.createErrorReply(QDBusError::UnknownMethod, message.member()));
         return true;
     }
+    void holdFirstGetAll() { m_holdFirstGetAll = true; }
+    int getAllCount() const { return m_getAllCount; }
+    void refuseFirstGetAll()
+    {
+        m_connection.send(m_firstGetAll.createErrorReply(QDBusError::Failed, QStringLiteral("Unavailable")));
+    }
     // The menu entries clicked, by id.
     QList<int> chosen() const { return m_chosen; }
     void setIgnoreAboutToShow(bool ignore) { m_ignoreAboutToShow = ignore; }
@@ -159,6 +170,9 @@ private:
     QVariantMap m_properties;
     QList<MenuNode> m_menu;
     QList<int> m_chosen;
+    int m_getAllCount = 0;
+    bool m_holdFirstGetAll = false;
+    QDBusMessage m_firstGetAll;
     bool m_ignoreAboutToShow = false;
     bool m_delayLayout = false;
     QList<QDBusMessage> m_pendingLayout;
@@ -264,6 +278,63 @@ private slots:
         QVERIFY(entries.count() > 0);
     }
 
+    void aBurstDuringAFailedRefreshStillGetsTheLatestState()
+    {
+        const auto id = QStringLiteral("burst");
+        FakeItem mail(id, properties(id, id));
+        mail.holdFirstGetAll();
+        mail.registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE(mail.getAllCount(), 1);
+        // All these signals precede the reply on the same connection.
+        for (int i = 1; i <= 20; ++i) {
+            mail.set(QStringLiteral("Title"), QString::number(i));
+        }
+        mail.refuseFirstGetAll();
+        QTRY_COMPARE(entryFor(*m_tray, id).value(QStringLiteral("title")), QStringLiteral("20"));
+        QCOMPARE(mail.getAllCount(), 2);
+    }
+
+    void presentationChangesReachOnlyTheirOwnProjection()
+    {
+        TrayModel& tray = *m_tray;
+        QObject owner;
+        auto* shown = qobject_cast<TrayProjection*>(tray.createProjection(&owner));
+        auto* hidden = qobject_cast<TrayProjection*>(tray.createProjection(&owner));
+        QVERIFY(shown && hidden);
+        FakeItem mail(QStringLiteral("mail"), properties(QStringLiteral("mail"), QStringLiteral("Inbox")));
+        FakeItem chat(QStringLiteral("chat"), properties(QStringLiteral("chat"), QStringLiteral("Chat")));
+        mail.registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE(tray.entries().size(), 1);
+        chat.registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE(tray.entries().size(), 2);
+        shown->setEntries({ tray.entryAt(0) });
+        hidden->setEntries({ tray.entryAt(1) });
+        QSignalSpy layout(&tray, &TrayModel::placementsChanged);
+        QSignalSpy shownChanges(shown, &QAbstractItemModel::dataChanged);
+        QSignalSpy hiddenChanges(hidden, &QAbstractItemModel::dataChanged);
+        QSignalSpy resets(shown, &QAbstractItemModel::modelReset);
+        QSignalSpy moves(shown, &QAbstractItemModel::rowsMoved);
+        QPersistentModelIndex first(shown->index(0));
+        mail.set(QStringLiteral("Title"), QStringLiteral("New mail"));
+        QTRY_COMPARE(shownChanges.count(), 1);
+        QCOMPARE(first.data(Qt::UserRole).toMap().value(QStringLiteral("title")), QStringLiteral("New mail"));
+        QCOMPARE(hiddenChanges.count(), 0);
+        QCOMPARE(layout.count(), 0);
+        shown->setEntries(tray.entries());
+        shown->setEntries({ tray.entryAt(1), tray.entryAt(0) });
+        QCOMPARE(moves.count(), 1);
+        QCOMPARE(first.row(), 1);
+        QCOMPARE(resets.count(), 0);
+        QCOMPARE(shownChanges.count(), 1);
+        mail.set(QStringLiteral("IconName"), QStringLiteral("dialog-warning"));
+        QTRY_COMPARE(shownChanges.count(), 2);
+        QCOMPARE(shownChanges.last().at(0).toModelIndex(), shown->index(1));
+        QCOMPARE(layout.count(), 0);
+        mail.set(QStringLiteral("Status"), QStringLiteral("Passive"));
+        QTRY_COMPARE(layout.count(), 1);
+        QVERIFY(tray.placements().constFirst().toMap().value(QStringLiteral("passive")).toBool());
+    }
+
     void onlyTheDisplayedPixmapIsRetained()
     {
         auto pictures = [](char value) {
@@ -280,6 +351,9 @@ private slots:
             item.registerWith(QStringLiteral("/StatusNotifierItem"));
             QTRY_VERIFY(!m_tray->pixmap(key()).isNull());
             const QString first = key();
+            item.set(QStringLiteral("Title"), QStringLiteral("Changed title"));
+            QTRY_COMPARE(entryFor(*m_tray, id).value(QStringLiteral("title")), QStringLiteral("Changed title"));
+            QCOMPARE(key(), first);
             item.set(QStringLiteral("IconPixmap"), pictures('b'));
             QTRY_VERIFY(key() != first);
             QCOMPARE(m_tray->pixmap(key()).pixel(0, 0), QRgb(0x62626262));

@@ -18,6 +18,14 @@ Window {
 
     readonly property var info: Menus.trayOverflow
     readonly property var entries: info && info.bar ? info.bar.hiddenTrayIcons : []
+    readonly property var drawerModel: Tray.createProjection(root)
+    // Closing the drawer can remove the grabbed delegate before it reports
+    // cancellation. Keep its original bar until the drag ends.
+    property var dragOwner: null
+    function cancelDrag() {
+        if (dragOwner) dragOwner.trayDragCanceled()
+        dragOwner = null
+    }
     property int selected: 0
     property int left: 0 // its start along the bar, on the output
     // The rows that fit on the screen beside the taskbar; the others scroll.
@@ -27,12 +35,17 @@ Window {
         if (top < viewport.contentY) viewport.contentY = top
         else if (top + 36 > viewport.contentY + viewport.height) viewport.contentY = top + 36 - viewport.height
     }
+    function closeEmpty() {
+        if (info && entries.length === 0) Menus.trayOverflow = null
+    }
     onEntriesChanged: {
+        if (drawerModel) drawerModel.setEntries(entries.map(item => Tray.entryAt(item.row)))
         // Empty, it closes: later, not while `entries` itself is changing.
-        if (entries.length === 0 && info) Qt.callLater(() => { if (root.entries.length === 0) Menus.trayOverflow = null })
+        if (entries.length === 0 && info) Qt.callLater(root.closeEmpty)
         selected = Math.max(0, Math.min(selected, entries.length - 1))
     }
     onInfoChanged: {
+        if (dragOwner && dragOwner !== info?.bar) cancelDrag()
         if (!info) {
             motion.close()
             return
@@ -137,14 +150,12 @@ Window {
                     columns: 4
                     Repeater {
                         id: icons
-                        model: root.entries
+                        model: root.drawerModel
                         delegate: TrayIcon {
                             id: icon
                             inFlickable: viewport.interactive
                             required property int index
-                            required property var modelData
                             objectName: "trayOverflowIcon-" + index
-                            entry: modelData
                             centerOnScreen: () => root.centerOnScreen(icon)
                             // Past the drawer: at the bar it would cover the
                             // icons nearest to it.
@@ -155,15 +166,20 @@ Window {
                             // Out onto the taskbar (docs/taskbar.md §8.2).
                             draggable: entry.key !== ""
                             onDragMoved: p => {
+                                if (!root.info?.bar) return
                                 const q = root.toBar(p)
-                                root.info.bar.trayDragMoved(entry.key, q.x, q.y, true)
+                                root.dragOwner = root.info.bar
+                                root.dragOwner.trayDragMoved(entry.key, q.x, q.y, true)
                             }
                             onDropped: p => {
+                                if (!root.dragOwner || root.dragOwner !== root.info?.bar) return
                                 const q = root.toBar(p)
+                                root.dragOwner = null
                                 root.info.bar.trayDropped(entry.key, q.x, q.y, true)
                             }
-                            onDragCanceled: root.info.bar.trayDragCanceled()
+                            onDragCanceled: root.cancelDrag()
                             onInvoked: button => {
+                                if (root.entries[index]?.item !== entry.item) return
                                 root.selected = index
                                 const anchor = root.centerOnScreen(icon)
                                 if (button === Qt.RightButton) {

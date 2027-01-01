@@ -28,14 +28,14 @@ class Workspaces : public QObject {
 public:
     explicit Workspaces(QObject* parent = nullptr);
 
-    int current() const { return m_current; }
-    int count() const { return int(m_names.size()); }
-    QStringList names() const { return m_names; }
-    QVariantMap windows() const { return m_windows; }
-    QString outputOf(const QString& window) const { return m_outputs.value(window).toString(); }
-    bool needsAttention(const QString& window) const { return m_attention.contains(window); }
-    QStringList stickyApps() const { return m_stickyApps; }
-    QVariantList snapGroups() const { return m_snapGroups; }
+    int current() const { return m_state.current; }
+    int count() const { return int(m_state.names.size()); }
+    QStringList names() const { return m_state.names; }
+    QVariantMap windows() const { return m_state.windows; }
+    QString outputOf(const QString& window) const { return m_state.outputs.value(window).toString(); }
+    bool needsAttention(const QString& window) const { return m_state.attention.contains(window); }
+    QStringList stickyApps() const { return m_state.stickyApps; }
+    QVariantList snapGroups() const { return m_state.snapGroups; }
 
     // A window's desktop (-1: all; -2: unknown).
     Q_INVOKABLE int workspaceOf(const QString& window) const;
@@ -59,11 +59,16 @@ signals:
     void changed();
 
 private:
-    QStringList m_names;
-    int m_current = 0;
-    QVariantMap m_windows;
-    QVariantMap m_outputs;
-    QSet<QString> m_attention;
-    QStringList m_stickyApps;
-    QVariantList m_snapGroups;
+    struct Snapshot {
+        QStringList names;
+        int current = 0;
+        QVariantMap windows;
+        QVariantMap outputs;
+        QSet<QString> attention;
+        QStringList stickyApps;
+        QVariantList snapGroups;
+
+        bool operator==(const Snapshot&) const = default;
+    };
+    Snapshot m_state;
 };
