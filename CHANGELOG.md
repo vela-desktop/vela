@@ -15,6 +15,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
   application ID.
 - The lock screen shows a text cursor in the password field and requests
   the default mouse pointer when it opens or you move between displays.
+- The shell uses less graphics memory when you switch between Task View
+  and Snap Assist or between a context menu and Snap Layouts.
 - Apps installed during a session, including Firefox, now get their icons
   in Start and on the taskbar without signing out.
 - Settings > System offers only installed password managers. If yours is

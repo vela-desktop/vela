@@ -42,7 +42,8 @@ public:
     void bindDisplay();
 
     // Register before showing. A layer reads its requested output on each
-    // show. An empty scope selects the app's single xdg_toplevel.
+    // show. Register again between roles to change a hidden layer's scope.
+    // An empty scope selects the app's single xdg_toplevel.
     void registerWindow(QWindow* window, const QString& scope = {}, std::function<QString()> requestedOutput = {});
     bool blurAvailable() const { return m_blurAvailable; }
     // Files can identify Vela from the registry even without a window
