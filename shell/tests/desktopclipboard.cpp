@@ -6,6 +6,7 @@
 #include "links.h"
 #include "permanentremoval.h"
 
+#include <QAbstractItemModelTester>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QScopeGuard>
@@ -70,6 +71,123 @@ class DesktopClipboardTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void moveSelectionOnce()
+    {
+        DesktopModel desktop(nullptr);
+        const QDir folder(desktop.directory());
+        QStringList paths;
+        const auto cleanup = qScopeGuard([&] {
+            for (const auto& path : std::as_const(paths)) {
+                QFile::remove(path);
+            }
+            QSettings().remove(QStringLiteral("desktop-positions"));
+            QSettings().remove(QStringLiteral("desktop"));
+        });
+        for (int n = 0; n < 100; ++n) {
+            QFile file(folder.filePath(QStringLiteral("icon-%1.txt").arg(n)));
+            QVERIFY(file.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+            paths.append(file.fileName());
+        }
+        desktop.refresh();
+        QCOMPARE(desktop.rowCount(), 101); // plus the Recycle Bin
+        const int h = desktop.cellHeight();
+        const int w = desktop.cellWidth();
+        desktop.setAreaWidth(10 * w);
+        desktop.setAreaHeight(105 * h);
+        const auto cell = [&](int row) {
+            const auto idx = desktop.index(row);
+            return QPointF(idx.data(DesktopModel::XRole).toReal(), idx.data(DesktopModel::YRole).toReal());
+        };
+        const auto origin = cell(0);
+        QSignalSpy changed(&desktop, &DesktopModel::dataChanged);
+        // The first target overlaps the second icon's original cell.
+        desktop.moveIcons(paths, 0, h);
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(cell(0), origin);
+        for (int row = 1; row <= 100; ++row) {
+            QCOMPARE(cell(row), origin + QPointF(0, (row + 1) * h));
+        }
+
+        // An explicitly placed Bin wins a collision. Save the resolved cell,
+        // so moving the Bin away later does not move the selection again.
+        const QString bin = QStringLiteral("trash:/");
+        desktop.moveIcons({ bin }, w, 2 * h);
+        desktop.moveIcons(paths, w, 0);
+        QCOMPARE(cell(0), origin + QPointF(w, 2 * h));
+        const auto snapped = cell(1);
+        QVERIFY(snapped != cell(0));
+        QCOMPARE(cell(2), origin + QPointF(w, 3 * h));
+        desktop.moveIcons({ bin }, -w, -2 * h);
+        desktop.refresh();
+        QCOMPARE(cell(1), snapped);
+
+        desktop.setAlignToGrid(false);
+        const auto previous = cell(2);
+        desktop.moveIcons(paths, 0.5, 1.5);
+        desktop.refresh();
+        QCOMPARE(cell(2), previous + QPointF(0.5, 1.5));
+        desktop.setAutoArrange(true);
+        changed.clear();
+        desktop.moveIcons(paths, w, h);
+        QCOMPARE(changed.size(), 0);
+        QCOMPARE(cell(1), origin + QPointF(0, h));
+
+        // A scattered removal exceeds the incremental update budget.
+        QSignalSpy reset(&desktop, &DesktopModel::modelReset);
+        QSignalSpy retired(&desktop, &DesktopModel::retired);
+        for (int row = 1; row <= 100; row += 2) {
+            QVERIFY(QFile::remove(desktop.index(row).data(DesktopModel::PathRole).toString()));
+        }
+        desktop.refresh();
+        QCOMPARE(reset.size(), 1);
+        QCOMPARE(retired.size(), 1);
+        QCOMPARE(retired.first().first().toStringList().size(), 50);
+        QCOMPARE(desktop.rowCount(), 51);
+    }
+
+    void incrementalDesktopRefresh()
+    {
+        DesktopModel desktop(nullptr);
+        QAbstractItemModelTester tester(&desktop, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        desktop.setAreaHeight(900);
+        const QDir folder(desktop.directory());
+        QFile b(folder.filePath(QStringLiteral("b.txt")));
+        QVERIFY(b.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        b.close();
+        desktop.refresh();
+        QPersistentModelIndex survivor(desktop.index(1));
+        QSignalSpy reset(&desktop, &DesktopModel::modelReset);
+        QSignalSpy changed(&desktop, &DesktopModel::dataChanged);
+        QSignalSpy retired(&desktop, &DesktopModel::retired);
+        desktop.refresh();
+        QCOMPARE(changed.size(), 0);
+        QFile a(folder.filePath(QStringLiteral("a.txt")));
+        QVERIFY(a.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        QCOMPARE(a.write("larger"), 6);
+        a.close();
+        desktop.refresh();
+        QCOMPARE(survivor.row(), 2);
+        QCOMPARE(survivor.data(DesktopModel::PathRole).toString(), b.fileName());
+        QCOMPARE(changed.size(), 1);
+        desktop.sortBy(1); // order by size, moving b before a
+        QCOMPARE(survivor.row(), 1);
+        QCOMPARE(retired.size(), 0);
+        QVERIFY(a.remove());
+        desktop.refresh();
+        QCOMPARE(retired.size(), 1);
+        QCOMPARE(retired.first().first().toStringList(), QStringList { a.fileName() });
+        QCOMPARE(reset.size(), 0);
+        QVERIFY(survivor.isValid());
+        desktop.setShowIcons(false);
+        QSignalSpy removed(&desktop, &DesktopModel::rowsRemoved);
+        QVERIFY(b.remove());
+        desktop.refresh();
+        QCOMPARE(removed.size(), 0);
+        desktop.setShowIcons(true);
+        QCOMPARE(desktop.rowCount(), 1);
+        desktop.sortBy(0);
+    }
+
     void emptyOnlyTheConfirmedEntries()
     {
         using namespace vela::files::removal;
@@ -711,6 +829,7 @@ int main(int argc, char** argv)
     qputenv("XDG_CACHE_HOME", home.filePath(QStringLiteral("cache")).toUtf8());
     qputenv("XDG_STATE_HOME", home.filePath(QStringLiteral("state")).toUtf8());
     QGuiApplication app(argc, argv);
+    QCoreApplication::setOrganizationName(QStringLiteral("Vela"));
     DesktopClipboardTest test;
     return QTest::qExec(&test, argc, argv);
 }

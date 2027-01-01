@@ -114,6 +114,8 @@ public:
     Q_INVOKABLE QString pathAt(int row) const;
     Q_INVOKABLE bool isDirAt(int row) const;
     Q_INVOKABLE int indexOf(const QString& path) const;
+    // Files and directories still present, each in the caller's order.
+    Q_INVOKABLE QVariantMap splitPaths(const QStringList& paths) const;
     Q_INVOKABLE QString listedKey(const QString& path) const;
     // The first entry after `from` whose name starts with `prefix` (typing in
     // the view).

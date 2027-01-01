@@ -609,25 +609,18 @@ QVariantList Places::favorites() const
     return out;
 }
 
-bool Places::isFavorite(const QString& path) const
-{
-    return ::isFavorite(path);
-}
-
 bool Places::allFavorites(const QStringList& paths) const
 {
-    if (paths.isEmpty()) {
-        return false;
-    }
-    const QStringList favList = favoriteFiles();
-    const QSet<QString> favs(favList.cbegin(), favList.cend());
-    return std::all_of(paths.cbegin(), paths.cend(), [&favs](const QString& path) { return favs.contains(path); });
+    return ::allFavorites(paths);
 }
 
-void Places::setFavorite(const QString& path, bool on)
+void Places::setFavorites(const QStringList& paths, bool on)
 {
-    ::setFavorite(path, on);
-    emit favoritesChanged();
+    if (!paths.isEmpty()) {
+        ::setFavorites(paths, on);
+        // The desktop may already have applied this change while the menu was open.
+        emit favoritesChanged();
+    }
 }
 
 void Places::refreshRecent(int limit)

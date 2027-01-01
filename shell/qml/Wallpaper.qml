@@ -139,15 +139,14 @@ Window {
 
     // "Add to Favorites" (Explorer's Home): only for files.
     function favoriteEntry(files) {
-        const all = files.length > 0 && files.every(p => FileActions.isFavorite(p))
+        const all = FileActions.allFavorites(files)
         return all
-            ? { key: "file.favorite", text: qsTr("Remove from &Favorites"), icon: "starred-symbolic", action: () => files.forEach(p => FileActions.setFavorite(p, false)) }
-            : { key: "file.favorite", text: qsTr("Add to &Favorites"), icon: "starred-symbolic", enabled: files.length > 0, action: () => files.forEach(p => FileActions.setFavorite(p, true)) }
+            ? { key: "file.favorite", text: qsTr("Remove from &Favorites"), icon: "starred-symbolic", action: () => FileActions.setFavorites(files, false) }
+            : { key: "file.favorite", text: qsTr("Add to &Favorites"), icon: "starred-symbolic", enabled: files.length > 0, action: () => FileActions.setFavorites(files, true) }
     }
 
     // One or more files: the icon row, then Open, Open with...
-    function fileEntries(paths) {
-        const items = paths.map(p => icons.itemFor(p)).filter(i => i)
+    function fileEntries(items) {
         if (items.length === 0) {
             return []
         }
@@ -253,12 +252,7 @@ Window {
                 if (drop.source && drop.source.isDesktopIcon) {
                     const dx = drop.x - icons.dragPress.x
                     const dy = drop.y - icons.dragPress.y
-                    for (const path of icons.selectedPaths()) {
-                        const it = icons.itemFor(path)
-                        if (it) {
-                            Desktop.moveTo(path, it.cellX + dx, it.cellY + dy)
-                        }
-                    }
+                    Desktop.moveIcons(icons.selectedPaths(), dx, dy)
                     drop.accept(Qt.MoveAction)
                     return
                 }
@@ -269,6 +263,22 @@ Window {
 
         function selectedPaths() {
             return Object.keys(selection).filter(p => selection[p])
+        }
+        function iconAt(row: int): DesktopIcon {
+            return repeater.itemAt(row) as DesktopIcon
+        }
+        function selectedItems() {
+            // Keep selection order without rescanning the repeater for each path.
+            const paths = selectedPaths()
+            const byPath = Object.create(null)
+            for (let i = 0, found = 0; i < repeater.count && found < paths.length; ++i) {
+                const item = iconAt(i)
+                if (item && isSelected(item.path)) {
+                    byPath[item.path] = item
+                    ++found
+                }
+            }
+            return paths.map(p => byPath[p]).filter(item => item)
         }
         function isSelected(path) {
             return selection[path] === true
@@ -296,13 +306,13 @@ Window {
             }
             const s = {}
             for (let i = Math.min(from, to); i <= Math.max(from, to); ++i) {
-                s[repeater.itemAt(i).path] = true
+                s[iconAt(i).path] = true
             }
             selection = s
         }
         function indexOf(path) {
             for (let i = 0; i < repeater.count; ++i) {
-                if (repeater.itemAt(i) && repeater.itemAt(i).path === path) {
+                if (iconAt(i)?.path === path) {
                     return i
                 }
             }
@@ -310,7 +320,7 @@ Window {
         }
         function itemFor(path) {
             const i = indexOf(path)
-            return i >= 0 ? repeater.itemAt(i) : null
+            return i >= 0 ? iconAt(i) : null
         }
         function startRename(path, key = Desktop.listedKey(path)) {
             if (!key || key !== Desktop.listedKey(path))
@@ -341,10 +351,10 @@ Window {
         // The menu for the selection or the background (the Menu key or
         // Shift+F10).
         function keyboardMenu() {
-            const paths = selectedPaths()
-            const item = paths.length > 0 ? itemFor(paths[0]) : null
+            const items = selectedItems()
+            const item = items[0]
             if (item) {
-                root.openMenu(root.fileEntries(paths), item.x + item.width / 2, item.y + item.height / 2, true)
+                root.openMenu(root.fileEntries(items), item.x + item.width / 2, item.y + item.height / 2, true)
             } else {
                 root.openMenu(root.desktopEntries(), 40, 40, true)
             }
@@ -354,14 +364,14 @@ Window {
             const current = itemFor(anchorPath)
             if (!current) {
                 if (repeater.count > 0) {
-                    selectOnly(repeater.itemAt(0).path)
+                    selectOnly(iconAt(0).path)
                 }
                 return
             }
             let best = null
             let bestDistance = 1e9
             for (let i = 0; i < repeater.count; ++i) {
-                const other = repeater.itemAt(i)
+                const other = iconAt(i)
                 const ox = other.x - current.x
                 const oy = other.y - current.y
                 if ((dx !== 0 && Math.sign(ox) !== dx) || (dy !== 0 && Math.sign(oy) !== dy)) {
@@ -430,7 +440,7 @@ Window {
             } else if (ctrl && event.key === Qt.Key_A) {
                 const s = {}
                 for (let i = 0; i < repeater.count; ++i) {
-                    s[repeater.itemAt(i).path] = true
+                    s[iconAt(i).path] = true
                 }
                 selection = s
             } else if (ctrl && event.key === Qt.Key_C) {
@@ -510,7 +520,7 @@ Window {
                 band.height = Math.abs(mouse.y - origin.y)
                 const s = {}
                 for (let i = 0; i < repeater.count; ++i) {
-                    const it = repeater.itemAt(i)
+                    const it = icons.iconAt(i)
                     if (it.x < band.x + band.width && it.x + it.width > band.x
                         && it.y < band.y + band.height && it.y + it.height > band.y) {
                         s[it.path] = true
@@ -541,25 +551,27 @@ Window {
             z: 2
         }
 
+        component DesktopIcon: Item {
+            required property int index
+            required property string name
+            required property string path
+            required property string url
+            required property string iconName
+            required property bool isDir
+            required property bool isApp
+            required property bool isTrash
+            required property bool hasThumbnail
+            required property double modified // seconds: a new thumbnail if the file changes
+            required property real cellX
+            required property real cellY
+        }
+
         Repeater {
             id: repeater
             model: root.primary ? Desktop : null
 
-            delegate: Item {
+            delegate: DesktopIcon {
                 id: icon
-                required property int index
-                required property string name
-                required property string path
-                required property string url
-                required property string iconName
-                required property bool isDir
-                required property bool isApp
-                required property bool isTrash
-                required property bool hasThumbnail
-                required property double modified // seconds: a new thumbnail if the file changes
-                required property real cellX
-                required property real cellY
-
                 readonly property bool selected: icons.isSelected(path)
                 readonly property bool renaming: icons.renamingPath === path
                 readonly property bool isDesktopIcon: true // to recognize them when they come back to the desktop
@@ -784,7 +796,7 @@ Window {
                     }
                     function menu(mouse) {
                         const p = mapToItem(icons, mouse.x, mouse.y)
-                        root.openMenu(root.fileEntries(icons.selectedPaths()), p.x, p.y)
+                        root.openMenu(root.fileEntries(icons.selectedItems()), p.x, p.y)
                     }
                     onClicked: mouse => { if (mouse.button === Qt.RightButton) menu(mouse) }
                     function openIcon() {
@@ -819,8 +831,7 @@ Window {
                                 }
                                 const press = iconMouse.mapToItem(icons, centroid.pressPosition.x, centroid.pressPosition.y)
                                 icons.dragPress = Qt.point(press.x, press.y)
-                                icons.dragUrls = icons.selectedPaths().filter(p => p !== "trash:/")
-                                    .map(p => icons.itemFor(p).url)
+                                icons.dragUrls = icons.selectedItems().filter(i => !i.isTrash).map(i => i.url)
                             }
                         }
                     }

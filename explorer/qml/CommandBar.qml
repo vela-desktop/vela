@@ -47,7 +47,7 @@ Item {
             usable: bar.hasSelection
             onClicked: {
                 const m = bar.tab.model
-                const files = m.selectedPaths().filter(p => !m.isDirAt(m.indexOf(p)))
+                const files = m.splitPaths(m.selectedPaths()).files
                 if (files.length > 0) Ops.share(files)
             }
         }

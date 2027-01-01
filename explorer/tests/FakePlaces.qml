@@ -28,7 +28,8 @@ QtObject {
     function pin(path) { pinned = pinned.concat([path]) }
     function unpin(path) { pinned = pinned.filter(p => p !== path) }
     function allFavorites(paths) { return false }
-    function isFavorite(path) { return false }
+    signal favoritesRequested(var paths, bool on)
+    function setFavorites(paths, on) { favoritesRequested(paths, on) }
     function displayName(path) { return path.substring(path.lastIndexOf("/") + 1) }
     function iconFor(path) { return "folder" }
     function isMediaFolder(path) { return path === "/home/ada/Pictures" }

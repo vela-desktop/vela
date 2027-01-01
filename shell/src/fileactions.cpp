@@ -183,12 +183,12 @@ bool FileActions::pasteLinks(const QString& directory, const QString& directoryI
     return any;
 }
 
-bool FileActions::isFavorite(const QString& path) const
+bool FileActions::allFavorites(const QStringList& paths) const
 {
-    return ::isFavorite(path);
+    return ::allFavorites(paths);
 }
 
-void FileActions::setFavorite(const QString& path, bool on) const
+void FileActions::setFavorites(const QStringList& paths, bool on) const
 {
-    ::setFavorite(path, on);
+    ::setFavorites(paths, on);
 }
