@@ -130,7 +130,12 @@ def _strips(traces, phase, scenario, title, note=""):
     for trace in samples:
         values = trace["intervals"]
         duration = sum(values)
-        rate = f"{1000 * len(values) / duration:.2f} fps" if duration > 0 else "—"
+        rate = f"{1000 * len(values) / duration:.2f} fps" if duration > 0 and len(values) >= 100 else "—"
+        if "presented" in trace:
+            rate += f' · {trace["presented"]}/{trace["submitted"]} presented'
+        if trace.get("window"):
+            begin, end = trace["window"]
+            rate += f' · {(end-begin)/1e9:.2f} s observed'
         points = " ".join(f"{i},{100 - 100 * v / ceiling:.2f}" for i, v in enumerate(values))
         target = trace["target"]
         peak = max(values)
@@ -313,9 +318,23 @@ def _resources(platform):
               if metric.startswith(("system/", "component/"))]
     readings = (_table(("Scenario", "Desktop", "Source and metric", "Reading", "Unit"), energy)
                 if energy else "<p>No energy source has complete readings.</p>")
+    columns = ("elapsed_seconds", "cpu_seconds", "workload/presented", "workload/discarded", "cpu_ms_per_presented_frame")
+    animation = [(target.capitalize(), *(_value(rows, "active-animation", column) for column in columns))
+                 for target, rows in platform.items()]
+    observer = [(scenario, target.capitalize(), _value(rows, scenario, "collector_cpu_seconds"),
+                 _value(rows, scenario, "collector_children_cpu_seconds"))
+                for target, rows in platform.items() for scenario in suite.RESOURCES
+                if (scenario, "collector_cpu_seconds") in rows]
+    charts += _card("Animation work", _table(
+        ("Desktop", "Window (s)", "CPU (s)", "Presented", "Discarded", "CPU (ms/presented frame)"), animation),
+        "Account CPU includes client startup and completion. Each block uses its own presented frame count.")
+    if observer:
+        charts += _card("Collector CPU", _table(("Scenario", "Desktop", "Controller (s)", "Exited children (s)"), observer),
+                        "Children include health checks and reaped launch transports. Transport observations can overlap. "
+                        "Collector costs remain in the measured energy.")
     return charts + _card("Energy and GPU counters", readings,
                           "System and component measurements have different scopes. CPU usage cannot establish "
-                          "power draw. See coverage for missing GPU utilization, GPU memory and energy readings.")
+                          "power draw. Idle windows vary in length, so compare watts. See coverage for missing readings.")
 
 
 def sections(data, traces, curves=(), edges=None):

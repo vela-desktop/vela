@@ -13,6 +13,17 @@ def render(plan, blocks, traces=(), curves=(), edges=None):
 
 
 class StaticViews(unittest.TestCase):
+    def test_animation_and_collector_costs_keep_separate_denominators(self):
+        plan, blocks = fixture(phases=["overhead"], targets=["vela"])
+        scenes = blocks[0]["audit"]["measurements"]["scenarios"]
+        scenes["active-animation"]["resources"].update(cpu_seconds=1.8, elapsed_seconds=40,
+            workload=dict(presented=900, discarded=900, submitted=1800))
+        scenes["idle"]["resources"].update(collector_cpu_seconds=.5, collector_children_cpu_seconds=.75)
+        text = render(plan, blocks)
+        self.assertIn("<td>Vela</td><td>40</td><td>1.8</td><td>900</td><td>900</td><td>2</td>", text)
+        self.assertIn("<td>idle</td><td>Vela</td><td>0.5</td><td>0.75</td>", text)
+        self.assertIn("Transport observations can overlap", text)
+
     def test_selected_phases_and_bound_endpoints(self):
         plan, blocks = fixture(phases=["responsiveness"], targets=["plasma"], fast=False)
         for b in blocks:
@@ -33,7 +44,7 @@ class StaticViews(unittest.TestCase):
         plan, blocks = fixture(phases=["motion"], targets=["vela"], fast=False)
         samples = blocks[0]["audit"]["measurements"]["scenarios"]["neutral"]["motion"]
         samples["presentation_intervals_ms"] = dict(samples["presentation_intervals_ms"], samples=99)
-        trace = dict(target="vela", phase="motion", scenario="neutral", repetition=3, intervals=[10, 30, 20])
+        trace = dict(target="vela", phase="motion", scenario="neutral", repetition=3, intervals=[10, 30, 20] * 40)
         text = render(plan, blocks, [trace, dict(trace, scenario="implicit", intervals=[999])])
         self.assertIn("<td>Vela</td><td>12</td><td>—</td>", text)
         self.assertIn("R3</b> · 50.00 fps · 30 ms peak", text)

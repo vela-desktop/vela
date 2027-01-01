@@ -208,8 +208,22 @@ def _highlights(rows, names, repeated, *, slow="", edges=()):
                              (_pixel_location(row, names, edges) if metric == "different_pixel_fraction" else "")))
             break
     feature("overhead", "platform", "idle", "session_pss_mib_median", "Session memory at idle · PSS")
-    feature("overhead", "platform", "active-animation", "cpu_percent_one_logical_cpu",
-            "Account CPU use during animation")
+    animation = {metric: row for (phase, _, scenario, metric), row in index.items()
+                 if phase == "overhead" and scenario == "active-animation"}
+    if cpu := animation.get("cpu_percent_one_logical_cpu"):
+        columns = [("Window (s)", "elapsed_seconds"), ("CPU (s)", "cpu_seconds"),
+                   ("Presented", "workload/presented"), ("Discarded", "workload/discarded"),
+                   ("CPU (ms/presented frame)", "cpu_ms_per_presented_frame")]
+        available = [(label, animation[key]) for label, key in columns if key in animation]
+        text = _describe(cpu, names, repeated)
+        tables = []
+        if available:
+            text += " A longer run or fewer presented frames can lower the CPU percentage."
+            headings = ["Block medians" if repeated else "Single pass", *(label for label, _ in available)]
+            values = [(name, *(_observations(row, names)[i][1] for _, row in available))
+                      for i, name in enumerate(names)]
+            tables.append((headings, values))
+        findings.append(("Account CPU use during animation", text, *tables))
     return findings
 
 
@@ -256,10 +270,18 @@ def _separated(row):
     return span is not None and not span[0] <= 0 <= span[1]
 
 
+def _outcome(row):
+    from .series import idle_total
+    metric = row["metric"].removeprefix("loaded_minus_control/")
+    if row["phase"] == "overhead" and row["scenario"] == "active-animation":
+        if metric in ("elapsed_seconds", "workload/presented", "workload/discarded"):
+            return True
+    return not idle_total(row) and not metric.startswith(_BOOKKEEPING)
+
+
 def release_changes(metrics):
     """Group every separated outcome by metric. Return groups, tested and bookkeeping counts."""
-    outcomes = [r for r in metrics if r["right_minus_left_range"] is not None
-                and not r["metric"].removeprefix("loaded_minus_control/").startswith(_BOOKKEEPING)]
+    outcomes = [r for r in metrics if r["right_minus_left_range"] is not None and _outcome(r)]
     tested, groups = {}, {}
     for row in outcomes:
         key = row["phase"], row["track"], row["metric"]

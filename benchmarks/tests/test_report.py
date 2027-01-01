@@ -86,6 +86,19 @@ class Report(unittest.TestCase):
                 with self.assertRaises(OSError):
                     report_data._evidence(root, files, name)
 
+    def test_historical_package_flags_cannot_enable_unsupported_deltas(self):
+        from vela_bench.explorer import render_explorer
+        data = archive("motion")
+        self.assertTrue(data["performance_comparison_available"])
+        data["plan"]["context"]["environment"]["packages"]["versions"] = {"glibc": "2.42"}
+        self.assertFalse(report.desktop_differences(data))
+        text = render(data)
+        self.assertIn("Partial runtime inventory", text)
+        self.assertNotIn("Vela minus Plasma", text)
+        explorer, _ = render_explorer(data, [])
+        self.assertIn("No desktop comparisons", explorer)
+        self.assertNotIn('id="overlay"', explorer)
+
     def test_document_policy_and_package_claims(self):
         data = archive("responsiveness")
         identity = data["plan"]["context"]["targets"]
@@ -109,6 +122,22 @@ class Report(unittest.TestCase):
         self.assertNotIn("src=", explorer)
         self.assertIn("file-mismatch", presentation._version("vela", {"artifact": {
             "package": "vela", "version": "0.3", "status": "file-mismatch"}}))
+
+    def test_two_presentations_cannot_qualify_an_effective_frame_rate(self):
+        def losses(blocks):
+            sample = blocks[0]["audit"]["measurements"]["scenarios"]["neutral"]["motion"]
+            sample.update(presented=2, discarded=598, gaps_over_1_5_refresh_periods=0,
+                          window_monotonic_ns=[1_000_000_000, 11_000_000_000],
+                          presentation_intervals_ms=dict(sample["presentation_intervals_ms"], samples=1, mean=16))
+        data = archive("motion", targets=["vela"], change=losses)
+        keys = {row["metric"]: row["median"] for row in report.measured_series(data)}
+        self.assertNotIn("motion/effective_fps", keys)
+        self.assertEqual(keys["motion/presented_fraction"], 2/600)
+        self.assertEqual(keys["motion/observation_seconds"], 10)
+        text = render(data)
+        self.assertIn("Presented 2 / 600", text)
+        self.assertIn("fps withheld", text)
+        self.assertNotIn("62.5 fps", text)
 
     def test_header_counts_every_animation_and_names_the_slowest(self):
         def stalls(blocks):

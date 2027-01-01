@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Desktop benchmarks now stop and recover more reliably after interruptions.
+  Reports show how many frames reached the display and distinguish idle
+  power from the total energy spent during a sample.
+
 - The XDG desktop portal now recognizes the shell and User Account Control.
   Opening the dialog or restarting the portal no longer logs a missing
   application ID.

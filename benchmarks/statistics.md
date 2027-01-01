@@ -97,6 +97,10 @@ controls. Only selected families contribute. Each recording contributes its
 presented frame count minus one to the denominator, including each load
 and control within a B3 block. The B3 control counts
 are a subset of the displayed totals. The slowest block can be a control.
+The header also shows presented and submitted frames and the observation
+duration where recorded. Leading and trailing discards are outside the
+interval rate. The report withholds effective fps below 100 observed intervals.
+Check `motion/presented_fraction` alongside every rate.
 
 For load sensitivity, the report selects the load with the largest
 positive minimum lower bound of the paired p95 change across the observed
@@ -181,5 +185,9 @@ These calculations leave the recorded statistics and checkpoints intact.
   and the observed launch transport appear separately, without subtraction.
   The transport can exit between samples. A workload's own elapsed time,
   when present, covers only its recorded start and end. Keep the surrounding
-  resource window and verified work counts alongside it. See
+  resource window and verified work counts alongside it. Idle comparisons use
+  mean power and CPU percentage because windows may end at different times.
+  Totals remain available per recording. For animation, inspect elapsed time,
+  delivered frames, discards and CPU milliseconds per presented frame before
+  interpreting a percentage change. See
   [energy.md](energy.md) for source scopes, sampling and exclusions.

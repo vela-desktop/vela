@@ -289,6 +289,16 @@ def _desktop(result):
                     yield name, _Metric("loaded_minus_control/" + _PAUSE, "ms", [-value["control"], value["loaded"]])
 
 
+def animation_cost(data):
+    """Keep the CPU and frame count of each block together before taking medians."""
+    frames = data.get("workload", {}).get("presented")
+    if frames is None:
+        return None
+    if type(frames) is not int or frames < 1:
+        raise BenchError("No presented animation frames for CPU accounting")
+    return _Metric("cpu_ms_per_presented_frame", "ms/frame", 1000 * data["cpu_seconds"] / frames, frames)
+
+
 def _metrics(block):
     if block["track"] == "desktop":
         yield from _desktop(block["audit"]["desktop_observation"])
@@ -298,7 +308,12 @@ def _metrics(block):
         if block["track"] == "client":
             points = _client(sample, scenarios.get(name + "-control"))
         elif "resources" in sample:
-            points = _resources(sample["resources"])
+            resources = sample["resources"]
+            points = _resources(resources)
+            if name == "active-animation":
+                from .platform_workloads import VERSION
+                if block["audit"]["measurements"].get("method") == VERSION and (cost := animation_cost(resources)):
+                    yield name, cost
         else:
             points = _scaling(sample["metrics"])
         for point in points:
@@ -387,7 +402,13 @@ def _index(rows, target):
             for r in rows if r["target"] == target and not r["metric"].startswith(diagnostics)}
 
 
-def contrasts(left, right, left_target, right_target, repetitions):
+def idle_total(row):
+    """Idle windows end at a sampling tick, so raw totals have different exposure."""
+    return (row["phase"] == "overhead" and row["scenario"] == "idle"
+            and (row["metric"] == "cpu_seconds" or row["metric"].endswith("/energy_j")))
+
+
+def contrasts(left, right, left_target, right_target, repetitions, *, legacy_idle_totals=False):
     """Right minus left. Signed effects, counts and intervals use absolute units."""
     before, after = _index(left, left_target), _index(right, right_target)
     comparisons, excluded = [], []
@@ -397,6 +418,8 @@ def contrasts(left, right, left_target, right_target, repetitions):
         if not a or not b or a["interval"] != b["interval"] or any(
                 row["independent_blocks"] != repetitions for row in (a, b)):
             excluded.append(dict(item, reason="unmatched metric or missing repetitions"))
+            continue
+        if not legacy_idle_totals and idle_total(item):
             continue
         if item["metric"] in ("offscreen_pixels", "different_pixels"):
             areas = {s.get("samples") for row in (a, b) for s in row["blocks"]}

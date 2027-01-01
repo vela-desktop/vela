@@ -114,8 +114,11 @@ restoration before resuming. The dedicated physical abort shortcut is
 Ctrl+Alt+Esc. Inspect cleanup errors and use the recovery procedure before
 returning the seat to service.
 
-While the coordinator is running, `status RUN_ID` reads only the plan and
-the latest manifest. Its provisional checkpoint count can lag a publication.
+While the coordinator is running, `status RUN_ID` checks the execution
+lock, plan and latest manifest. An `orphaned` result means the coordinator
+exited without a final status. A worker can still own the seat. Cancellation
+requires a live coordinator. Wait for worker shutdown, follow the recovery
+instructions from status and verify restoration before resuming. Its provisional checkpoint count can lag a publication.
 The JSON response has kind `campaign-progress` and omits performance data.
 Both views show mode and repetition count. The current block, version,
 attempt and time estimate refer to the start of that block.
@@ -199,8 +202,11 @@ hardware, profile, instruments and remaining targets. Preserve the earlier
 export. `compare` reopens both archives and prints identity differences.
 An unverified or changed environment, an unrelated target update, missing
 coverage, a diagnostic profile or a different method prevents an unqualified
-comparison. A package query must identify runtime packages beyond the
-desktop being measured. For B3, keep the same pinned CPU set and Vulkan
+comparison. The inventory must identify versions for Qt, Wayland and
+the graphics stack. A partial runtime inventory, even one shared by both
+archives, cannot qualify a comparison. The report lists accepted blocks in
+journal order, excluding earlier failed attempts. It warns if retries moved
+a block. Different actual orders prevent release comparisons. For B3, keep the same pinned CPU set and Vulkan
 queue families per method. Producer and contention queues may differ.
 For B5, the observed local workload method, Qt version and font digest
 must agree across repetitions and desktops, with the B4 application
@@ -316,6 +322,9 @@ retry of a passed workload. Press Ctrl+C during a workload to stop the
 private session. The lab records an `interrupted` event, writes the partial
 report and exits with status 130. Use `--resume` to retry the interrupted
 block and any remaining work while preserving verified checkpoints.
+If all checkpoints exist and a required capability was unsupported,
+`--resume` rebuilds the limited report without launching another desktop
+and returns a nonzero status.
 
 Inspect `report.html`, `summary.json`, `plan.json` and
 `BLOCK/attempt-N/evidence/`. In each evidence directory, `renderer.json`

@@ -85,7 +85,18 @@ class InstalledArtifacts(unittest.TestCase):
         self.assertEqual(runtime["status"], "unavailable")
         self.assertFalse(discovery.runtime_packages_observed({"packages": runtime}))
         self.assertFalse(discovery.runtime_packages_observed({"packages": target}))
-        self.assertTrue(discovery.runtime_packages_observed(self.fedora()["environment"]))
+        self.assertEqual(discovery.runtime_inventory(self.fedora()["environment"]), "partial")
+        for manager, packages in (("rpm", ["glibc", "libwayland-client", "qt6-qtbase", "mesa-vulkan-drivers"]),
+                                  ("pacman", ["glibc", "wayland", "qt6-base", "nvidia-utils"]),
+                                  ("dpkg-query", ["libc6", "libwayland-server0", "libqt6gui6t64", "libgl1-mesa-dri"])):
+            with self.subTest(manager=manager):
+                versions = {packages[0]: "1"}
+                env = {"packages": {"status": "observed", "manager": manager, "versions": versions}}
+                self.assertTrue(discovery.runtime_packages_observed(env, historical=True))
+                for name in packages[1:]:
+                    self.assertFalse(discovery.runtime_packages_observed(env))
+                    versions[name] = "2"
+                self.assertTrue(discovery.runtime_packages_observed(env))
 
     def test_overlaid_binary_and_stale_metadata_cannot_claim_package_revision(self):
         original = self.fedora()

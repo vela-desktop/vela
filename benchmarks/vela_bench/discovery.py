@@ -31,11 +31,11 @@ RUNTIME_PACKAGES = {
                "egl-wayland", "libinput", "libxkbcommon", "xorg-xwayland", "pipewire", "wireplumber"),
     "rpm": ("glibc", "kernel-core", "systemd", "wlroots", "qt6-qtbase", "qt6-qtbase-gui", "qt6-qtwayland",
             "qt6-qtdeclarative", "libwayland-client", "libwayland-server", "libdrm", "mesa-libEGL", "mesa-libgbm",
-            "mesa-dri-drivers", "mesa-vulkan-drivers", "vulkan-loader", "libinput", "libxkbcommon",
+            "mesa-dri-drivers", "mesa-vulkan-drivers", "xorg-x11-drv-nvidia-libs", "vulkan-loader", "libinput", "libxkbcommon",
             "xorg-x11-server-Xwayland", "pipewire", "wireplumber"),
-    "dpkg-query": ("libc6", "systemd", "libwlroots-0.20", "libqt6core6t64", "libqt6gui6", "qt6-wayland",
+    "dpkg-query": ("libc6", "systemd", "libwlroots-0.20", "libqt6core6t64", "libqt6gui6", "libqt6gui6t64", "qt6-wayland",
                    "libqt6quick6", "libwayland-client0", "libwayland-server0", "libdrm2", "libegl-mesa0",
-                   "libgbm1", "libgl1-mesa-dri", "mesa-vulkan-drivers", "libvulkan1", "libinput10",
+                   "libgbm1", "libgl1-mesa-dri", "mesa-vulkan-drivers", "nvidia-driver", "libvulkan1", "libinput10",
                    "libxkbcommon0", "xwayland", "pipewire", "wireplumber"),
 }
 QUERY_FLAGS = {
@@ -261,8 +261,31 @@ def package_subset(inventory, selected):
             "missing": [n for n in inventory["missing"] if n in selected]}
 
 
-def runtime_packages_observed(environment):
-    """A successful query can return only the desktop being compared."""
+def runtime_inventory(environment):
+    """Distinguish a query result from usable Qt, Wayland and graphics identities."""
+    packages = environment.get("packages")
+    if not isinstance(packages, dict) or packages.get("status") != "observed":
+        return "unavailable"
+    keys = {
+        "pacman": (("qt6-base",), ("wayland",), ("mesa", "nvidia-utils", "vulkan-radeon", "vulkan-intel")),
+        "rpm": (("qt6-qtbase", "qt6-qtbase-gui"), ("libwayland-client", "libwayland-server"),
+                ("mesa-dri-drivers", "mesa-vulkan-drivers", "mesa-libEGL", "xorg-x11-drv-nvidia-libs")),
+        "dpkg-query": (("libqt6core6t64", "libqt6gui6", "libqt6gui6t64"),
+                       ("libwayland-client0", "libwayland-server0"),
+                       ("libgl1-mesa-dri", "mesa-vulkan-drivers", "libegl-mesa0", "nvidia-driver")),
+    }
+    groups = keys.get(packages.get("manager"))
+    versions = packages.get("versions")
+    if not groups or not isinstance(versions, dict) or not any(
+            versions.get(name) for name in RUNTIME_PACKAGES[packages["manager"]]):
+        return "unavailable"
+    return "observed" if all(any(versions.get(name) for name in group) for group in groups) else "partial"
+
+
+def runtime_packages_observed(environment, *, historical=False):
+    """Preserve the original acceptance predicate when verifying stored summaries."""
+    if not historical:
+        return runtime_inventory(environment) == "observed"
     packages = environment.get("packages")
     if not isinstance(packages, dict) or packages.get("status") != "observed":
         return False

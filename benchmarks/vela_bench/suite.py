@@ -321,12 +321,19 @@ def summarize(plan, blocks, *, finalized=True):
             common_load = False
     common_app = consistent_application(application_identities(plan, valid))
     environment = plan["context"].get("environment", {})
-    packages_observed = runtime_packages_observed(environment)
+    from . import desktop, measurements, platform_workloads
+    current = (desktop.VERSION, measurements.VERSION, platform_workloads.VERSION)
+    historical = all(b["workload"] not in current for b in plan["blocks"])
+    packages_observed = runtime_packages_observed(environment, historical=historical)
     gaps = []
     series = statistics_by_block(valid, gaps=gaps)
     paired = (finalized and common_load and common_app and packages_observed and complete
               and len(plan["execution"]["targets"]) == 2 and not plan.get("vela_sync_test", False))
-    comparisons, omitted = contrasts(series, series, "plasma", "vela", plan["execution"]["repetitions"]) if paired else ([], [])
+    # The original totals are part of the saved summary of older archives.
+    # Views and new comparisons always use rates for variable idle windows.
+    legacy = any(b["workload"] in platform_workloads.SESSION_VERSIONS[:-1] for b in valid)
+    comparisons, omitted = contrasts(series, series, "plasma", "vela", plan["execution"]["repetitions"],
+                                     legacy_idle_totals=legacy) if paired else ([], [])
     if not common_app:
         omitted.append({"phase": "overhead", "track": "platform", "scenario": "local-application",
                         "reason": APPLICATION_MISMATCH})

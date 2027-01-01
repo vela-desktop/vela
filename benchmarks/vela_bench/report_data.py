@@ -132,7 +132,9 @@ def report_context(directory, data):
             if "motion" in sample:
                 events = _records(directory, files, prefix + scenario + "-motion.jsonl")
                 if events:
-                    traces.append(dict(label, intervals=_intervals(events, sample["motion"])))
+                    motion = sample["motion"]
+                    traces.append(dict(label, intervals=_intervals(events, motion), presented=motion["presented"],
+                                       submitted=motion["submitted"], window=motion.get("window_monotonic_ns")))
             if "input" in sample:
                 stem = prefix + ("" if scenario == "neutral" else scenario + "-") + "input"
                 events = _records(directory, files, stem + ".jsonl")

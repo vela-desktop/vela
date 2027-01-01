@@ -58,7 +58,7 @@ def fake_result(phase, track, *, unsupported=None, value=10):
                                             distribution)
         if phase in ("motion", "slow-apps"):
             sample["motion"] = {"presentation_intervals_ms": distribution, "submission_to_presentation_ms": distribution,
-                                "presented": 600, "discarded": 0, "gaps_over_1_5_refresh_periods": 2}
+                                "presented": 600, "submitted": 600, "discarded": 0, "gaps_over_1_5_refresh_periods": 2}
         if phase == "slow-apps" and name in ("explicit", "implicit"):
             sample["producer"] = copy.deepcopy(producer)
         if phase == "slow-apps" and name in ("cpu", "gpu"):
@@ -82,7 +82,9 @@ def fake_result(phase, track, *, unsupported=None, value=10):
 def fixture(*, fast=True, phases=None, targets=("vela", "plasma"), unsupported=None, sync=False, environment=None):
     context = {"uid": 1001, "corpus_inventory": {},
                "environment": {"kernel": "test", "packages": {"status": "observed", "manager": "rpm",
-                                                             "versions": {"glibc": "2.42-1"}}},
+                                                             "versions": {"glibc": "2.42-1", "qt6-qtbase": "6.10",
+                                                                          "libwayland-client": "1.24",
+                                                                          "mesa-vulkan-drivers": "26.3"}}},
                "targets": {t: {"components": {"shell": {"sha256": "1" * 64}}} for t in targets},
                "launcher_files": {"tool": "a" * 64}}
     if environment is not None:
@@ -269,6 +271,28 @@ class ArchiveComparison(unittest.TestCase):
                          stage="done", execution_complete=True, resolved_conditions={"mode": "native"})
         self.right = copy.deepcopy(self.left)
         self.right["run_id"] = "b"*32
+
+    def test_compare_matches_actual_order_of_accepted_attempts(self):
+        blocks = self.left["blocks"]
+        for i, block in enumerate(blocks):
+            block["pilot_run_id"] = f"{i:032x}"
+        events = [dict(event="block-start", block={"id": b["id"]}, pilot_run_id=b["pilot_run_id"]) for b in blocks]
+        self.left["execution_order"] = campaign.execution_order(blocks, events)
+        retry = [dict(events[0], pilot_run_id="a"*32), *events[1:], events[0]]
+        self.right["execution_order"] = campaign.execution_order(blocks, retry)
+        self.assertEqual(self.right["execution_order"][-1], blocks[0]["id"])
+        self.assertFalse(compare_results(self.left, self.right)["performance_comparison_available"])
+        with self.assertRaisesRegex(BenchError, "every completed"):
+            campaign.execution_order(blocks, events[:-1])
+        with self.assertRaisesRegex(BenchError, "Ambiguous"):
+            campaign.execution_order(blocks, [*events, events[0]])
+
+    def test_shared_partial_runtime_cannot_qualify_release_deltas(self):
+        for archive in (self.left, self.right):
+            archive["plan"]["context"]["environment"]["packages"]["versions"] = {"glibc": "2.42-1"}
+        result = compare_results(self.left, self.right, target="vela")
+        self.assertFalse(result["performance_comparison_available"])
+        self.assertFalse(result["targets"]["vela"]["metrics"])
 
     def test_external_vela_update_allows_matched_metrics_and_surfaces_artifact_change(self):
         self.right["plan"]["context"]["targets"]["vela"]["components"]["shell"]["sha256"] = "9"*64
