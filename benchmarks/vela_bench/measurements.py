@@ -28,6 +28,7 @@ MOTION_WARMUP, MOTION_SAMPLES = 30, 600
 SLOW_MOTION_TIMEOUT = 170
 PRODUCER_TIMEOUT = 230
 PRODUCER_ACQUIRE_EVIDENCE = 'pending-after-client-flush-v1'
+GPU_CLOCK_TOLERANCE_NS = 1_000_000
 MOTION_TIMEOUT = 55
 MOTION_RUN_TIMEOUT = 65
 CONTENTION_START_TIMEOUT = 30
@@ -202,7 +203,7 @@ def producer_metrics(rows, mode, window, *, physical_output_required=True, uid=N
                 or not completed['submitted_monotonic_ns'] <= commit['monotonic_ns'] <= completed['observed_monotonic_ns']
                 or type(completed.get('gpu_duration_ms')) not in (int, float)
                 or not 0 < completed['gpu_duration_ms'] < 5000
-                or completed['gpu_duration_ms'] * 1_000_000 > completed['observed_monotonic_ns'] - completed['submitted_monotonic_ns'] + 1_000_000):
+                or completed['gpu_duration_ms'] * 1_000_000 > completed['observed_monotonic_ns'] - completed['submitted_monotonic_ns'] + GPU_CLOCK_TOLERANCE_NS):
             raise BenchError('GPU job/fence/clock evidence is invalid')
     stamps = [r['monotonic_ns'] for r in commits]
     feedback_ids = [r.get('frame') for r in visible + discarded]

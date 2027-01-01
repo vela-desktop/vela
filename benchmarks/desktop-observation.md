@@ -62,23 +62,30 @@ has observed the maximized window.
 ### When capture misses the trajectory
 
 For a B2 drag or resize and each B3 drag, v9 checks for an initial,
-intermediate and final geometry. A capture lies fully inside the movement
-when it starts at or after the first displacement receipt ends and finishes
-by the start of the last displacement. If such a capture exists but only
-the two endpoints appear, the action fails. If capture misses that entire
-opportunity, the verified destination can still establish displacement.
+intermediate and final geometry. A capture just after the first displacement
+can still show the origin while the display processes the move. An unchanged
+capture only establishes a missed intermediate state if it starts at least
+one scheduled step (75 ms) after the first displacement receipt ends and
+finishes by the start of the last displacement. If such a capture exists
+and only the two endpoints appear, the action fails. An earlier capture
+that already shows movement still counts for response timing.
+
+Reaching the destination before the last move or leaving it after arrival
+invalidates the action even if the captures include intermediate positions.
+When the captures leave the trajectory unresolved, the verified destination
+can still establish displacement.
 The action records `movement_observation` as `endpoint-only` when no
 intermediate geometry was observed. All gesture, identity, distance,
 stable destination and release checks still apply.
 
-For example, the first capture can straddle the first displacement and
-the next can start after the last displacement. No capture interval in
-that pair establishes how the window reached its destination. V9 leaves
+For example, a 5–15 ms capture can show the origin when the display
+responds after 20 ms. With 750 ms between captures the next one is already
+past the last move. Neither image establishes the trajectory. V9 leaves
 response, stable-state timing, pause and repeat count unavailable, records
 the gaps and omits the corresponding loaded-minus-control differences.
 A single observed intermediate geometry supports timing but leaves pause
-and repeat count unavailable. Previously accepted v9 observations retain
-their original fields and timing on replay.
+and repeat count unavailable. Replay applies the same checks to v9 traces.
+Earlier released methods keep their original capture timing rules.
 
 ## Shell panel motion
 
@@ -187,6 +194,16 @@ the action. Delayed producers need both a commit and visible feedback
 during the action. The GPU case requires
 timestamp-based calibration. Device and account identities are checked
 across the load records. Contention does not establish global saturation.
+
+For the v9 drag, work during the capture window alone cannot qualify a
+load. The producer can stall for the full 600 ms movement while the capture
+tool keeps sampling the stable tail. At least one GPU job or one pair of
+successive counter readings from the same worker must show work between
+the end of the first displacement receipt and the start of the last.
+Subtract the time available outside the gesture from the measured work,
+allowing 1 ms for GPU timestamp uncertainty. A positive remainder proves
+overlap even when the counters are sampled only every 500 ms. A late
+completion read by itself cannot establish overlap.
 
 For each B3 control and load, v6 and v7 check the visual change on opening and
 the return to baseline on closing. It requires the scene to lose native

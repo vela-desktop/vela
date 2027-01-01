@@ -358,19 +358,22 @@ def timed_movement(rows, actions, position):
     if (tail[0]['begin_monotonic_ns'] < moves[-1]['after_monotonic_ns']
             or any(position(row) != final for row in tail)):
         raise BenchError('Missing stable window samples after the final pointer movement')
-    post = [row for row in rows[2:] if row['begin_monotonic_ns'] >= moves[0]['after_monotonic_ns']]
-    if len({tuple(position(row)) for row in [rows[1], *post]}) < 3:
-        # A capture spanning either injection cannot establish when its pixels
-        # were sampled. A complete interior capture still rules out accepting
-        # a jump from the initial geometry straight to the destination.
-        if any(row['end_monotonic_ns'] <= moves[-1]['before_monotonic_ns'] for row in post):
-            raise BenchError('Insufficient distinct window geometries during movement')
-        if any(row['end_monotonic_ns'] <= moves[-1]['before_monotonic_ns'] and position(row) == final
-               for row in rows[2:]):
-            raise BenchError('Window reached the destination before the final pointer movement')
-        # A capture spanning the gesture still precedes every later capture.
-        if any(position(a) == final and position(b) != final for a, b in zip(rows[2:], rows[3:])):
-            raise BenchError('Window moved again after reaching the destination')
+    first, last = moves[0]['after_monotonic_ns'], moves[-1]['before_monotonic_ns']
+    post = [row for row in rows[2:] if row['begin_monotonic_ns'] >= first]
+    endpoint_only = all(position(row) in (initial, final) for row in post)
+    # During the first step the display may still show the origin. Require a
+    # full step before treating an unchanged capture as evidence of a jump,
+    # but retain any earlier visible response for timing.
+    interior = first + POINTER['step_ms'] * 1_000_000
+    if endpoint_only and any(row['begin_monotonic_ns'] >= interior and row['end_monotonic_ns'] <= last
+                             for row in post):
+        raise BenchError('Insufficient distinct window geometries during movement')
+    if any(row['end_monotonic_ns'] <= last and position(row) == final for row in rows[2:]):
+        raise BenchError('Window reached the destination before the final pointer movement')
+    # A capture spanning the gesture still precedes every later capture.
+    if any(position(a) == final and position(b) != final for a, b in zip(rows[2:], rows[3:])):
+        raise BenchError('Window moved again after reaching the destination')
+    if endpoint_only:
         # Override both grid timing bounds in extended observations. Only the
         # destination was verified, so neither delay enters a load comparison.
         return dict(_unavailable_timing(), movement_observation='endpoint-only',

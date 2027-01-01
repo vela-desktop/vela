@@ -58,6 +58,38 @@ class PointerTiming(unittest.TestCase):
                 else:
                     self.assert_endpoint_only(result)
 
+    def test_first_displacement_can_be_pending_at_the_only_interior_capture(self):
+        # A 20 ms display delay leaves the 5–15 ms capture at the origin.
+        # With 750 ms spacing, the next capture sees only the destination.
+        rows, inputs = sparse_motion(offset=105)
+        immediate = desktop_base.action_metrics(rows, inputs, 'drag')
+        self.assertEqual(immediate['first_observed_response_upper_ms'], 15)
+        rows[2]['markers'] = rows[1]['markers']
+        self.assert_endpoint_only(desktop_base.action_metrics(rows, inputs, 'drag'))
+        # A read may sample anywhere in its interval. Once even its beginning
+        # is a full step after the first receipt, a jump must be rejected.
+        first = inputs[2]['after_monotonic_ns']
+        threshold = first + desktop_base.POINTER['step_ms'] * 1_000_000
+        rows[2].update(begin_monotonic_ns=threshold-1, end_monotonic_ns=threshold+10_000_000)
+        self.assert_endpoint_only(desktop_base.action_metrics(rows, inputs, 'drag'))
+        rows[2]['begin_monotonic_ns'] = threshold
+        with self.assertRaisesRegex(BenchError, 'distinct window geometries'):
+            desktop_base.action_metrics(rows, inputs, 'drag')
+
+    def test_intermediate_position_cannot_mask_an_early_arrival_or_reversal(self):
+        rows, inputs = sparse_motion(spacing=150, offset=140)
+        measured = desktop_base.action_metrics(rows, inputs, 'drag')
+        self.assertEqual(measured['first_observed_stable_state_upper_ms'], 650)
+        # Departure from the destination, even when it was reached on time.
+        rows[7]['markers'] = rows[1]['markers']
+        with self.subTest(fault='reversal'), self.assertRaisesRegex(BenchError, 'after reaching the destination'):
+            desktop_base.action_metrics(rows, inputs, 'drag')
+        # Keep one intermediate geometry, then arrive 400 ms before the last move.
+        for row in rows[3:]:
+            row['markers'] = rows[-1]['markers']
+        with self.subTest(fault='early'), self.assertRaisesRegex(BenchError, 'before the final pointer movement'):
+            desktop_base.action_metrics(rows, inputs, 'drag')
+
     def test_captures_spanning_moves_do_not_hide_a_sampled_jump(self):
         rows, inputs = sparse_motion()
         # Capture starts before the first move and the next spans the last.
@@ -137,11 +169,16 @@ class PointerTiming(unittest.TestCase):
                     digest = hashlib.sha256(raw).hexdigest()
                     row.update(reader(None, raw, digest), backend=measured(target).capture,
                                image_file=filename, image_sha256=digest)
-                with self.subTest(kind=kind, target=target), patch.object(
-                        desktop_base, 'image_bytes', side_effect=lambda path: files[path.name]):
-                    result = desktop.metrics(action, Path('synthetic'), target, PROFILE, {'scene': stream}, UID,
-                                             pixel_reader=reader)
-                    self.assert_endpoint_only(result)
+                # The last unchanged image may straddle the displacement or
+                # be captured just after it, before the next display update.
+                for offset in (-5, 5):
+                    begin = inputs[2]['before_monotonic_ns'] + offset * 1_000_000
+                    rows[2].update(begin_monotonic_ns=begin, end_monotonic_ns=begin+10_000_000)
+                    with self.subTest(kind=kind, target=target, offset=offset), patch.object(
+                            desktop_base, 'image_bytes', side_effect=lambda path: files[path.name]):
+                        result = desktop.metrics(action, Path('synthetic'), target, PROFILE, {'scene': stream}, UID,
+                                                 pixel_reader=reader)
+                        self.assert_endpoint_only(result)
 
     def test_unsampled_load_cannot_create_a_paired_timing_delta(self):
         normal = desktop_base.action_metrics(frames('drag'), actions('drag'), 'drag')
@@ -325,9 +362,69 @@ class PointerTiming(unittest.TestCase):
 
 class LoadWindows(unittest.TestCase):
     def actions(self):
-        return [{'id': name, 'captures': [{'begin_monotonic_ns': start * 1_000_000_000},
-                                         {'end_monotonic_ns': (start+2) * 1_000_000_000}]}
-                for name, start in [('launcher', 1), ('launcher-close', 4), ('drag', 7)]]
+        result = [{'id': name, 'kind': kind, 'captures': [{'begin_monotonic_ns': start * 1_000_000_000},
+                                                          {'end_monotonic_ns': (start+2) * 1_000_000_000}]}
+                  for name, kind, start in [('launcher', 'launcher-open', 1), ('launcher-close', 'launcher-close', 4),
+                                            ('drag', 'drag', 7)]]
+        moves = actions('drag')
+        for move in moves:
+            for key in ('before_monotonic_ns', 'after_monotonic_ns'):
+                move[key] += 7_000_000_000
+        moves[-1].update(before_monotonic_ns=9_001_000_000, after_monotonic_ns=9_002_000_000)
+        result[-1]['injections'] = moves
+        return result
+
+    def test_capture_tail_cannot_hide_a_producer_stalled_through_the_drag(self):
+        for mode in ('explicit', 'implicit'):
+            rows = gpu_rows(mode, frames=65)
+            rows[0]['desktop_static'] = True
+            with self.subTest(mode=mode):
+                desktop.load_evidence(rows, mode, self.actions(), 1001)
+                # The drag runs from 7.316 to 7.917 s. Jobs before and after
+                # it satisfy the broader 7–9 s capture window and 2 s gap cap.
+                for row in rows:
+                    if row.get('frame', 0) >= 47 or row['event'] == 'producer-summary':
+                        for key in row:
+                            if key.endswith('monotonic_ns'):
+                                row[key] += 1_500_000_000
+                with self.assertRaisesRegex(BenchError, 'drag:.*GPU work'):
+                    desktop.load_evidence(rows, mode, self.actions(), 1001)
+                # Reading an old job late does not establish work during the drag.
+                next(r for r in rows if r['event'] == 'gpu-complete' and r['frame'] == 46)[
+                    'observed_monotonic_ns'] = 7_500_000_000
+                with self.assertRaisesRegex(BenchError, 'drag:.*GPU work'):
+                    desktop.load_evidence(rows, mode, self.actions(), 1001)
+                legacy = desktop.load_evidence(rows, mode, self.actions(), 1001, method=desktop.SPEC_V7['version'])
+                self.assertNotIn('actions', legacy)
+
+    def test_contention_must_overlap_motion_even_with_sparse_counters(self):
+        for mode in ('cpu', 'gpu'):
+            with self.subTest(mode=mode):
+                # Only one pair spans the gesture. 905 ms of work in the
+                # 2 s capture window is enough to pass either aggregate gate.
+                rows = [r for r in load_rows(mode) if r.get('sequence') != 15]
+                for row in rows:
+                    if row.get('sequence', 0) >= 16:
+                        row['sequence'] -= 1
+                        row['chunks' if mode == 'cpu' else 'jobs'] -= 199
+                        row[mode + '_time_ns'] -= 895_000_000
+                        if mode == 'gpu' and row['sequence'] == 15:
+                            row['last_submit_ns'] = 7_995_000_000
+                if mode == 'gpu':
+                    rows[-1].update(submitted=5801, completed=5801)
+                desktop.observed_load_metrics(rows, mode, [7_000_000_000, 9_000_000_000], 1001, capture=True)
+                with self.assertRaisesRegex(BenchError, 'drag:.*work'):
+                    desktop.load_evidence(rows, mode, self.actions(), 1001)
+
+                # Two samples inside the gesture are unnecessary if the
+                # measured work cannot fit entirely before and after it.
+                for row in rows:
+                    if row.get('sequence', 0) >= 15:
+                        row[mode + '_time_ns'] += 500_000_000
+                        row['chunks' if mode == 'cpu' else 'jobs'] += 100
+                if mode == 'gpu':
+                    rows[-1].update(submitted=5901, completed=5901)
+                desktop.load_evidence(rows, mode, self.actions(), 1001)
 
     def test_aggregate_cannot_hide_a_weak_drag_load(self):
         for mode in ('cpu', 'gpu', 'explicit', 'implicit'):

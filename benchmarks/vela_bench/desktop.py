@@ -16,7 +16,7 @@ from .calibration import Lines,stop_process
 from .diagnostics import user_command,stop_instrument
 from .desktop_pixels import DETECTOR, LEGACY_DETECTOR, evidence
 from .measurements import PRODUCER_ACQUIRE_EVIDENCE, SPEC_V3 as P2_SPEC_V3, SPEC_V4 as P2_SPEC_V4
-from .measurements import producer_metrics
+from .measurements import GPU_CLOCK_TOLERANCE_NS, producer_metrics
 from .pixels import PNGRowCache
 from .platform_workloads import scaling_actions
 from .targets import DESKTOPS, measured
@@ -752,6 +752,42 @@ def observed_load_metrics(rows, mode, window, uid, *, capture, method=VERSION):
                               interior=method == VERSION)
 
 
+def _require_drag_work(rows, mode, injections):
+    """Prove that some measured work fell inside the pointer movement."""
+    start = injections[2]['after_monotonic_ns']
+    end = injections[-2]['before_monotonic_ns']
+    tolerance = 0 if mode == 'cpu' else GPU_CLOCK_TOLERANCE_NS
+
+    def overlaps(begin, finish, work_ns):
+        # A completion can be read late. Subtract all time the work could
+        # have occupied outside the gesture, including the clock tolerance.
+        outside = max(0, start - begin) + max(0, finish - end)
+        return begin < end and start < finish and work_ns > outside + tolerance
+
+    if mode in ('explicit', 'implicit'):
+        for job in rows:
+            if job['event'] != 'gpu-complete':
+                continue
+            duration = job['gpu_duration_ms'] * 1_000_000
+            if overlaps(job['submitted_monotonic_ns'], job['observed_monotonic_ns'], duration):
+                return
+    else:
+        # CPU workers have independent counters. A contention sample can
+        # cover most of a drag, so requiring two interior reads is too strict.
+        previous = {}
+        counter = mode + '_time_ns'
+        for sample in rows:
+            if sample['event'] != mode + '-load-sample':
+                continue
+            worker = sample.get('worker')
+            before = previous.get(worker)
+            if before and overlaps(before['monotonic_ns'], sample['monotonic_ns'], sample[counter] - before[counter]):
+                return
+            previous[worker] = sample
+    device = 'CPU' if mode == 'cpu' else 'GPU'
+    raise BenchError(f'No verified {device} work during pointer movement')
+
+
 def load_evidence(rows, mode, actions, uid, *, method=VERSION):
     """Verify each measured action separately so idle gaps cannot mask an underload."""
     def sample(first, last):
@@ -765,6 +801,8 @@ def load_evidence(rows, mode, actions, uid, *, method=VERSION):
         for action in actions:
             try:
                 observation = sample(action, action)
+                if action['kind'] == 'drag':
+                    _require_drag_work(rows, mode, action['injections'])
             except BenchError as exc:
                 raise BenchError(f"{action['id']}: {exc}") from exc
             if mode in ('explicit', 'implicit'):
