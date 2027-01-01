@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Task View and Alt+Tab do less work when many windows are open. Moving
+  several desktop icons keeps their offsets from the start of the drag.
+- Quick Settings keeps newer Wi-Fi scan results when an older request
+  finishes late. You can retry sharing after KDE Connect fails to start.
 - The XDG desktop portal now recognizes the shell and User Account Control.
   Opening the dialog or restarting the portal no longer logs a missing
   application ID.
