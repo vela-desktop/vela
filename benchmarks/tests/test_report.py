@@ -19,7 +19,7 @@ from vela_bench.discovery import file_hash
 class Report(unittest.TestCase):
     def test_curves_stop_at_the_tail_budget_and_exclude_warmup(self):
         rows, injections = input_rows()
-        audit = measurements.input_metrics(rows, injections)
+        audit = measurements.input_metrics(rows, injections, profile={"mode": {"refresh_mhz": 60000}})
         next(r for r in rows if r.get("event") == "presented" and r["frame"] == 2)["presentation_ns"] += 200000
         bounds = report_data._latencies(rows, injections, audit)
         self.assertEqual([len(values) for values in bounds], [measurements.INPUT_SAMPLES] * 2)

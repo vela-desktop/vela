@@ -1,0 +1,185 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Scheduled pointer movements and per-action B3 load qualification."""
+from threading import Event
+import time
+import unittest
+from unittest.mock import MagicMock, Mock, patch
+
+from test_contention import load_rows
+from test_desktop import actions, frames
+from test_measurements import gpu_rows
+from vela_bench import BenchError, desktop, desktop_base, series
+
+
+class PointerTiming(unittest.TestCase):
+    def test_same_immediate_response_at_different_capture_rates(self):
+        for spacing in (100, 110, 300, 500):
+            with self.subTest(spacing=spacing):
+                captures, inputs = frames('drag'), actions('drag')
+                moves = inputs[2:-1]
+                for i, frame in enumerate(captures[2:], 1):
+                    begin = (200 + i * spacing) * 1_000_000
+                    frame.update(begin_monotonic_ns=begin, end_monotonic_ns=begin + 10_000_000)
+                    step = sum(move['after_monotonic_ns'] <= begin for move in moves)
+                    frame['markers'][0]['x'] = 32 + 18 * step
+                release = captures[-1]['end_monotonic_ns'] + 1
+                inputs[-1].update(before_monotonic_ns=release, after_monotonic_ns=release+1)
+                result = desktop_base.action_metrics(captures, inputs, 'drag')
+                self.assertEqual(result['first_observed_response_lower_ms'], 0)
+                self.assertLessEqual(result['first_observed_response_upper_ms'], spacing+10)
+                self.assertIsNotNone(result['first_observed_stable_state_upper_ms'])
+                self.assertEqual(result['unchanged_adjacent_observations'], None if spacing == 500 else 0)
+                self.assertEqual(result['longest_observed_unchanged_interval_upper_ms'], None if spacing == 500 else 0)
+                data = {'actions': [{'id': 'window-drag', 'metrics': result}], 'spec': desktop.SPEC}
+                block = dict(status='complete', track='desktop', phase='motion', target='vela',
+                             repetition=1, audit={'desktop_observation':data})
+                gaps = []
+                series.statistics_by_block([block], gaps=gaps)
+                expected = {'unchanged_adjacent_observations', 'longest_observed_unchanged_interval_upper_ms'}
+                self.assertEqual({gap['metric'] for gap in gaps}, expected if spacing == 500 else set())
+
+    def test_wrong_final_step_unstable_tail_and_missed_deadline(self):
+        for fault in ('missed', 'direction', 'unsettled', 'late', 'early', 'release', 'premature'):
+            with self.subTest(fault=fault), self.assertRaises(BenchError):
+                captures, inputs = frames('drag'), actions('drag')
+                if fault == 'missed':
+                    for row in captures[-3:]:
+                        row['markers'][0]['x'] -= 18
+                elif fault == 'direction':
+                    for row in captures[-3:]:
+                        row['markers'][0].update(x=32, y=194)
+                elif fault == 'unsettled':
+                    captures[-2]['markers'][0]['x'] -= 18
+                elif fault in ('late', 'early'):
+                    for key in ('before_monotonic_ns', 'after_monotonic_ns'):
+                        inputs[5][key] += 40_000_000 if fault == 'late' else -1
+                elif fault == 'release':
+                    inputs[-1].update(before_monotonic_ns=1_190_000_000, after_monotonic_ns=1_191_000_000)
+                else:
+                    captures[2]['markers'][0]['x'] += 18
+                desktop_base.action_metrics(captures, inputs, 'drag')
+
+    def test_historical_drag_replay_keeps_press_timing_and_capture_pacing(self):
+        captures, inputs = frames('drag'), actions('drag')
+        for i, move in enumerate(inputs[2:-1], 2):
+            stamp = captures[i]['end_monotonic_ns'] + 1
+            move.update(before_monotonic_ns=stamp, after_monotonic_ns=stamp+1)
+        legacy = desktop_base.action_metrics(captures, inputs, 'drag', scheduled=False)
+        self.assertEqual(legacy['first_observed_response_lower_ms'], 84)
+        self.assertEqual(legacy['first_observed_response_upper_ms'], 195)
+        with self.assertRaisesRegex(BenchError, 'monotonic schedule'):
+            desktop_base.action_metrics(captures, inputs, 'drag')
+
+    def test_motion_continues_while_captures_wait_and_errors_release_the_button(self):
+        commands = [event['command'] for event in actions('drag')]
+        path = [commands[0], *commands[2:-1]]
+        for failure in (None, 'capture', 'inject'):
+            sent, reached = [], Event()
+            def pulse(command, *, cancelled=None):
+                sent.append(command)
+                if command == path[2] and failure == 'inject':
+                    reached.set()
+                    raise BenchError('inject')
+                if command == path[-1]:
+                    reached.set()
+                return {'after_monotonic_ns': time.monotonic_ns()}
+            def receive(index):
+                if index == 2:
+                    if failure == 'capture':
+                        raise BenchError('capture')
+                    self.assertTrue(reached.wait(3))
+            def run():
+                desktop_base.capture_samples(receive, [], lambda rows: desktop_base.pointer_motion(pulse, path), True)
+            if failure:
+                with self.assertRaisesRegex(BenchError, failure):
+                    run()
+            else:
+                run()
+                self.assertEqual(sent, commands)
+            self.assertEqual(sent[-1], 'up')
+            self.assertEqual(sent.count('up'), 1)
+
+    def test_capture_failure_during_seat_check_suppresses_pending_move_before_release(self):
+        path = [event['command'] for event in actions('drag') if event['command'].startswith('point ')]
+        entered, stop, cancelled = Event(), Event(), Event()
+        def guard():
+            if len(controller.active_injections) == 2 and not entered.is_set():
+                entered.set()
+                if stop.wait(3):
+                    cancelled.set()
+
+        controller = desktop.Controller(None, {'before_input': guard}, MagicMock(), 'vela', None, None,
+                                        self.fail, None, {})
+        controller.active_injections = []
+        controller.keyboard = Mock()
+        controller.input_lines = Mock()
+        controller.input_lines.next.side_effect = lambda _: {'after_monotonic_ns': time.monotonic_ns()}
+        with patch.object(desktop_base, 'Event', return_value=stop), self.assertRaisesRegex(BenchError, 'capture'):
+            with desktop_base.pointer_motion(controller.pulse, path):
+                self.assertTrue(entered.wait(3))
+                raise BenchError('capture')
+        self.assertTrue(cancelled.is_set())
+        expected = [path[0], 'down', 'up']
+        self.assertEqual([row['command'] for row in controller.active_injections], expected)
+        self.assertEqual([call.args[0] for call in controller.keyboard.stdin.write.call_args_list],
+                         [(command + '\n').encode() for command in expected])
+
+
+class LoadWindows(unittest.TestCase):
+    def actions(self):
+        return [{'id': name, 'captures': [{'begin_monotonic_ns': start * 1_000_000_000},
+                                         {'end_monotonic_ns': (start+2) * 1_000_000_000}]}
+                for name, start in [('launcher', 1), ('launcher-close', 4), ('drag', 7)]]
+
+    def test_aggregate_cannot_hide_a_weak_drag_load(self):
+        for mode in ('cpu', 'gpu', 'explicit', 'implicit'):
+            with self.subTest(mode=mode):
+                if mode in ('explicit', 'implicit'):
+                    rows = gpu_rows(mode, frames=65)
+                    rows[0]['desktop_static'] = True
+                    for row in rows:
+                        if row['event'] == 'gpu-complete' and row['submitted_monotonic_ns'] >= 7_000_000_000:
+                            row['gpu_duration_ms'] = 45
+                else:
+                    rows = load_rows(mode)
+                    key = 'cpu_time_ns' if mode == 'cpu' else 'gpu_time_ns'
+                    for row in rows:
+                        if key in row and row['sequence'] > 14:
+                            row[key] = 14 * 450_000_000 + (row['sequence']-14)*5_000_000
+                legacy = desktop.load_evidence(rows, mode, self.actions(), 1001, method=desktop.SPEC_V7['version'])
+                self.assertNotIn('actions', legacy)
+                with self.assertRaisesRegex(BenchError, 'drag:'):
+                    desktop.load_evidence(rows, mode, self.actions(), 1001)
+
+    def test_samples_outside_the_action_cannot_supply_all_its_work(self):
+        for kind in ('cpu', 'gpu'):
+            rows = load_rows(kind)
+            actions = self.actions()
+            actions[-1]['captures'][0]['begin_monotonic_ns'] = 7_450_000_000
+            actions[-1]['captures'][-1]['end_monotonic_ns'] = 8_550_000_000
+            for row in rows:
+                if row.get('sequence', 0) >= 16:
+                    missed = min(row['sequence'] - 15, 2)
+                    row['chunks' if kind == 'cpu' else 'jobs'] -= missed * 100
+                    row[kind + '_time_ns'] -= missed * 450_000_000
+                    if kind == 'gpu' and row['sequence'] <= 17:
+                        row['last_submit_ns'] = 7_499_000_000
+            if kind == 'gpu':
+                rows[-1].update(submitted=5800, completed=5800)
+            desktop.observed_load_metrics(rows, kind, [7_450_000_000, 8_550_000_000], 1001,
+                                          capture=True, method=desktop.SPEC_V7['version'])
+            with self.subTest(kind=kind), self.assertRaisesRegex(BenchError, 'drag:'):
+                desktop.load_evidence(rows, kind, actions, 1001)
+
+    def test_verified_actions_keep_their_own_sample_windows(self):
+        sample = desktop.load_evidence(load_rows('cpu'), 'cpu', self.actions(), 1001)
+        self.assertEqual(sample['window_monotonic_ns'], [1_000_000_000, 9_000_000_000])
+        self.assertEqual(set(sample['actions']), {'launcher', 'launcher-close', 'drag'})
+        self.assertEqual(sample['actions']['drag']['window_monotonic_ns'], [7_000_000_000, 9_000_000_000])
+        rows = gpu_rows(frames=65)
+        rows[0]['desktop_static'] = True
+        sample = desktop.load_evidence(rows, 'explicit', self.actions(), 1001)
+        drag = sample['actions']['drag']['metrics']
+        self.assertNotIn('submitted', drag)
+        self.assertEqual(drag['gpu_duration_ms']['samples'], 13)

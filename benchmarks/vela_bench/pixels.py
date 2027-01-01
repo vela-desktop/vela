@@ -177,16 +177,21 @@ def pattern_size(metadata, output_size, scale):
     keys = ('logical_width','logical_height','buffer_width','buffer_height','scale120','sequence')
     if any(type(metadata.get(k)) is not int or metadata[k] <= 0 for k in keys):
         raise BenchError('Invalid native pattern geometry')
-    if (metadata.get('event') != 'pattern' or metadata.get('method') != 'coordinate-pattern-v1'
+    if (metadata.get('event') != 'pattern' or metadata.get('method') not in ('coordinate-pattern-v1', 'coordinate-pattern-v2')
             or metadata.get('protocol') != 'wayland' or metadata.get('viewport') is not True
             or metadata['scale120'] != round(scale*120)):
         raise BenchError('Pattern did not receive the requested fractional scale')
     bw, bh = metadata['buffer_width'], metadata['buffer_height']
     if (bw != (metadata['logical_width']*metadata['scale120']+60)//120
             or bh != (metadata['logical_height']*metadata['scale120']+60)//120
-            or bw > width+2 or bh > height+2):
+            or bw > width+2 or bh > height+2
+            or (metadata['method'] == 'coordinate-pattern-v2' and bw*bh > 1 << 24)):
         raise BenchError('Pattern buffer/viewport does not fit the physical output')
     return bw, bh
+
+
+def address_rgb(address):
+    return address & 255, (address >> 8) & 255, (address >> 16) & 255
 
 
 def pattern_metrics(path, metadata, output_size, scale, *, row_cache=None):
@@ -194,6 +199,7 @@ def pattern_metrics(path, metadata, output_size, scale, *, row_cache=None):
     if [width,height] != list(output_size):
         raise BenchError('Pattern capture is not physical output size')
     bw, bh = pattern_size(metadata, output_size, scale)
+    linear = metadata['method'] == 'coordinate-pattern-v2' and max(bw, bh) > 4096
     votes = Counter()
     # Voting only locates an unscaled coordinate field. The entire expected
     # buffer rectangle is checked below, never just its surviving good pixels.
@@ -201,7 +207,10 @@ def pattern_metrics(path, metadata, output_size, scale, *, row_cache=None):
         for x in range(0,width,4):
             i=(y*width+x)*3
             r,g,b=rgb[i:i+3]
-            px,py=r+256*(b>>4),g+256*(b&15)
+            if linear:
+                py, px = divmod(r + (g << 8) + (b << 16), bw)
+            else:
+                px,py=r+256*(b>>4),g+256*(b&15)
             ox,oy=x-px,y-py
             if px < bw and py < bh and -2 <= ox <= width-bw+2 and -2 <= oy <= height-bh+2:
                 votes[(ox,oy)]+=1
@@ -214,7 +223,7 @@ def pattern_metrics(path, metadata, output_size, scale, *, row_cache=None):
     bad, checked, offscreen = 0, 0, 0
     bounds=[bw,bh,-1,-1]
     ox,oy=origin
-    # Every smaller buffer is an exact prefix of a larger pattern. Check the
+    # For equal address strides a smaller pattern is a prefix. Check the
     # first column and row beyond the claimed extent for the same coordinates.
     # Repeated matches distinguish a stale frame from isolated background RGB.
     for edge in (((bw, y) for y in range(bh)), ((x, bh) for x in range(bw))):
@@ -222,7 +231,8 @@ def pattern_metrics(path, metadata, output_size, scale, *, row_cache=None):
         for x, y in edge:
             if 0 <= ox+x < width and 0 <= oy+y < height:
                 i = ((oy+y)*width+ox+x)*3
-                if tuple(rgb[i:i+3]) == (x&255, y&255, ((x>>8)&15)*16+((y>>8)&15)):
+                expected = address_rgb(y*bw+x) if linear else (x&255, y&255, ((x>>8)&15)*16+((y>>8)&15))
+                if tuple(rgb[i:i+3]) == expected:
                     matches += 1
                     if matches >= 8:
                         raise BenchError('Coordinate pattern continues beyond the reported buffer')
@@ -235,7 +245,7 @@ def pattern_metrics(path, metadata, output_size, scale, *, row_cache=None):
                 checked+=1
                 continue
             i=((oy+y)*width+ox+x)*3
-            expected=(x&255,y&255,((x>>8)&15)*16+((y>>8)&15))
+            expected = address_rgb(y*bw+x) if linear else (x&255,y&255,((x>>8)&15)*16+((y>>8)&15))
             different=tuple(rgb[i:i+3]) != expected
             bad += different
             if not different:
@@ -244,6 +254,7 @@ def pattern_metrics(path, metadata, output_size, scale, *, row_cache=None):
     if not checked:
         raise BenchError('Coordinate pattern has no pixels outside the excluded corners')
     return {'origin':list(origin),'buffer_size':[bw,bh],'checked_pixels':checked,
+            **({'row_major': True} if linear else {}),
             'different_pixels':bad,'offscreen_pixels':offscreen,'excluded_corner_side_pixels':corner,
             'matching_coordinate_extent_pixels':[bounds[2]-bounds[0]+1,bounds[3]-bounds[1]+1],
             'geometry_verified':True,'pixel_equality':bad == 0 and offscreen == 0,

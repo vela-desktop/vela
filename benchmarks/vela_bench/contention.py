@@ -61,7 +61,7 @@ def ready(rows,kind,uid):
     return seen==set(range(len(meta['workers'])))
 
 
-def bounds(rows, window, keys, *, verify_progress):
+def bounds(rows, window, keys, *, verify_progress, interior=False):
     if len(rows)<2:
         raise BenchError('Insufficient contention progress samples')
     previous = None
@@ -89,13 +89,20 @@ def bounds(rows, window, keys, *, verify_progress):
         previous=row
     if rows[0]['monotonic_ns']>window[0] or rows[-1]['monotonic_ns']<window[1]:
         raise BenchError('Contention did not cover the complete input/motion window')
-    # Enclose the full measured interval; retain the sampling uncertainty.
+    if interior:
+        # External samples include work before or after a short desktop action.
+        # Coverage was checked above. Compute achieved load strictly inside.
+        samples = [row for row in rows if window[0] <= row['monotonic_ns'] <= window[1]]
+        if len(samples) < 2:
+            raise BenchError('Insufficient contention samples inside the stimulus')
+        return samples[0], samples[-1], (samples[-1]['monotonic_ns'] - samples[0]['monotonic_ns']) / 1e9
+    # Historical methods enclose the window with the nearest external samples.
     before=max((row for row in rows if row['monotonic_ns']<=window[0]),key=lambda r:r['monotonic_ns'])
     after=min((row for row in rows if row['monotonic_ns']>=window[1]),key=lambda r:r['monotonic_ns'])
     return before,after,(after['monotonic_ns']-before['monotonic_ns'])/1e9
 
 
-def metrics(rows, kind, window, uid, *, capture=False, verify_progress=True):
+def metrics(rows, kind, window, uid, *, capture=False, verify_progress=True, interior=False):
     meta=metadata(rows,kind,uid)
     if (len(window)!=2 or any(type(v) is not int or v<0 for v in window) or window[1]<=window[0]
             or rows[-1].get('event')!=kind+'-load-summary' or rows[-1].get('complete') is not True
@@ -115,7 +122,7 @@ def metrics(rows, kind, window, uid, *, capture=False, verify_progress=True):
             stream=[r for r in samples if r.get('worker')==identity['worker']]
             if any(any(r.get(k)!=v for k,v in identity.items()) or not re.fullmatch('[0-9a-f]{16}',r.get('checksum','')) for r in stream):
                 raise BenchError('CPU sample worker identity/checksum changed')
-            before,after,elapsed=bounds(stream, window, ('chunks', 'cpu_time_ns'), verify_progress=verify_progress)
+            before,after,elapsed=bounds(stream, window, ('chunks', 'cpu_time_ns'), verify_progress=verify_progress, interior=interior)
             cpu=(after['cpu_time_ns']-before['cpu_time_ns'])/1e9
             chunks=after['chunks']-before['chunks']
             if not chunks>0 or not SPEC['cpu']['minimum_worker_cpu_fraction']<=cpu/elapsed<=1.05:
@@ -142,7 +149,7 @@ def metrics(rows, kind, window, uid, *, capture=False, verify_progress=True):
                     or not .9 * SPEC['gpu']['target_job_ms'] <= duration <= 1.1 * SPEC['gpu']['target_job_ms']):
                 raise BenchError('GPU contention did not establish timestamp-calibrated work')
         before,after,elapsed=bounds(samples, window, ('jobs', 'gpu_time_ns', 'last_submit_ns'),
-                                    verify_progress=verify_progress)
+                                    verify_progress=verify_progress, interior=interior)
         previous = None
         for row in samples:
             submitted = integer(row, 'last_submit_ns')

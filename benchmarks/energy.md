@@ -8,7 +8,11 @@ establish the energy used by the desktop under test.
 
 Each condition has two independent results in `resources.energy`. A missing
 or unreliable reading has status `unsupported` and a reason. Other resource
-metrics remain usable. Earlier v3–v6 archives keep their original coverage.
+metrics remain usable when the sensor is unavailable. P4 v11 rejects the
+whole physical block on observed drift, even inside a short window. This
+includes a changed supply, a battery starting or stopping discharge and
+a measured primary backlight below its configured maximum. The controller
+checks the same conditions across all five workloads and during replay. Earlier v3–v6 archives keep their original coverage.
 
 ## Reading the numbers
 

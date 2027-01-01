@@ -9,7 +9,7 @@ import uuid
 from . import BenchError
 from .archive import atomic_json, decode_json, read_json
 from .calibration import parse_input, require_uinput
-from .diagnostics import SCENARIOS, distribution, parse_probe, read_bounded_text
+from .diagnostics import SCENARIOS, distribution, parse_probe, read_bounded_text, verify_refresh
 from .host import FAULT_UNIT, Layout, load_setup, qualification_lock, require_workers_stopped, trusted
 from .input_isolation import POLICY as INPUT_POLICY
 from .pixels import image_hash
@@ -45,6 +45,8 @@ def calibration_evidence(directory, target, *, expected_mode=None, evidence_file
         rows = [decode_json(line) for line in read_bounded_text(prefix.with_suffix(".jsonl")).splitlines()]
         injections = read_json(prefix.with_suffix(".injections.json"))
         metrics = parse_input(rows, injections, count=count, delay=delay)
+        if not private and expected_mode is not None:
+            verify_refresh(rows, {"mode": expected_mode})
         accounting = saved.get("session_accounting")
         if (saved.get("status") != "passed" or saved.get("uinput_cleanup") != "passed"
                 or not isinstance(accounting, dict)
@@ -205,7 +207,9 @@ def audit_pilot(directory, target, fault=None, *, instruments=True, evidence_fil
                 saved = read_json(prefix.with_suffix(".json"))
                 if not isinstance(saved, dict):
                     raise BenchError(f"Invalid probe evidence: {prefix.with_suffix('.json').name}")
-                metrics = parse_probe(read_bounded_text(prefix.with_suffix(".jsonl")), delay=delay)
+                raw = read_bounded_text(prefix.with_suffix(".jsonl"))
+                metrics = parse_probe(raw, delay=delay)
+                verify_refresh([decode_json(line) for line in raw.splitlines()], state["conditions_snapshot"]["profile"])
                 checks["presentation_" + scenario] = saved.get("status") == "complete" and saved.get("metrics") == metrics
             snapshot = state.get("conditions_snapshot")
             expected_mode = (snapshot.get("profile", {}).get("mode")

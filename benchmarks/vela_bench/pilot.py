@@ -385,6 +385,11 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
                 raise BenchError("Install required benchmark instruments first: setup --tools-dir BUILD/tools")
             trusted(path)
         require_uinput()
+    if calibrate or resource_only:
+        from .diagnostics import TIMED_COMMIT
+        from .host import probe_bytes
+        if TIMED_COMMIT.encode() not in probe_bytes(layout.probe):
+            raise BenchError("Rebuild vela-bench-probe with timed commit support and refresh setup before takeover")
     user = check_account(record, host, layout)
     if host.pids(user.pw_uid) or layout.path(f"run/user/{user.pw_uid}").exists():
         raise BenchError("Reserved account is in use; not starting a concurrent pilot")
@@ -743,6 +748,53 @@ def verify_session(host, record, state, layout=Layout(), *, final=False):
     return evidence
 
 
+def audit_workload_clocks(directory, target, start, end, files=None):
+    """Bind all workload records, including raw load streams, to the guarded seat interval."""
+    from .archive import decode_json
+
+    def check(value):
+        if isinstance(value, list):
+            for item in value:
+                check(item)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                if key == "input_received_monotonic_ns" and item == 0:
+                    continue  # animation frames and the initial input-ready surface
+                if key == "monotonic_ns" or key.endswith("_monotonic_ns") or key == "last_submit_ns":
+                    for stamp in item if isinstance(item, list) else (item,):
+                        # Workspace timestamps can be encoded as decimal strings by Qt.
+                        if isinstance(stamp, str) and stamp.isdecimal():
+                            stamp = int(stamp)
+                        if type(stamp) is not int or not start <= stamp <= end:
+                            raise BenchError(f"{path.name} {key} outside the physical workload window")
+                elif isinstance(item, (list, dict)):
+                    check(item)
+
+    prefixes = tuple(f"{target}-{label}" for label in
+                     ("measure-", "measurements.", "desktop", "producer-", "contention-", "resources-"))
+    for path in directory.iterdir():
+        if not path.name.startswith(prefixes) or path.suffix not in (".json", ".jsonl"):
+            continue
+        if path.is_symlink() or not path.is_file() or (files is not None and path.name not in files):
+            raise BenchError("Unbound physical workload evidence")
+        if path.suffix == ".json":
+            check(read_json(path))
+        else:
+            with path.open(encoding="utf-8") as stream:
+                shared_clock = False
+                for line in stream:
+                    row = decode_json(line)
+                    check(row)
+                    if isinstance(row, dict) and row.get("event") == "clock":
+                        shared_clock = row.get("presentation_clock_id") == row.get("monotonic_clock_id")
+                    if shared_clock and isinstance(row, dict) and row.get("event") == "commit":
+                        # Historical probes read CLOCK_MONOTONIC twice before logging.
+                        stamp = row.get("commit_clock_ns")
+                        logged = row.get("monotonic_ns")
+                        if type(stamp) is not int or type(logged) is not int or not start <= stamp <= logged:
+                            raise BenchError(f"{path.name} commit clock outside the physical workload window")
+
+
 def audit_suite_session(directory, target, context, state, evidence_files=None):
     """Reopen physical session receipts for the unified matrix, never private fixtures."""
     from .conditions import audit_condition_readback
@@ -799,6 +851,7 @@ def audit_suite_session(directory, target, context, state, evidence_files=None):
         if (any(type(t) is not int or t <= 0 for t in timeline)
                 or any(a >= b for a, b in zip(timeline, timeline[1:]))):
             raise BenchError("Physical read-backs must bracket the measurement in monotonic time")
+        audit_workload_clocks(directory, target, timeline[4], timeline[5], evidence_files)
         # Older archives predate the optional kernel readings. New launchers
         # must preserve the samples even when no thermal sensor is exposed.
         if "system_activity" in state or any(name.endswith("/vela_bench/activity.py")
@@ -1123,6 +1176,7 @@ def worker(host, layout=Layout()):
                         update(directory, state, "calibrate", target=target, scenario=condition)
                         sample = run_input(host, record, directory, target, layout, health,
                             delay=40 if condition == "input-delay" else 0,
+                            physical_profile=state["conditions_snapshot"]["profile"],
                             capture_profile=state["conditions_snapshot"]["profile"] if condition == "input-capture" else None,
                             on_instrument=input_guard.allow_instrument)
                         calibration.append(sample)
@@ -1152,8 +1206,9 @@ def worker(host, layout=Layout()):
                             run_workload = implementation(phase).run_workload
                         workload_record = (dict(record, corpus_inventory=request["corpus_inventory"])
                                            if "corpus_inventory" in request else record)
-                        if phase in ("scaling", "overhead"):
+                        if phase in ("scaling", "overhead") or request["workload"] in EXTENDED_VERSIONS:
                             workload_record = dict(workload_record,
+                                measurement_conditions=state["conditions_snapshot"],
                                 before_input=lambda: check_input_target(input_guard, target_vt, layout),
                                 output_identities=state["conditions_snapshot"]["output_identities"])
                         if suite_block:

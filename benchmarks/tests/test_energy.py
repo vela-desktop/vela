@@ -148,6 +148,58 @@ class Energy(unittest.TestCase):
         self.samples[0]["power_supply"]["devices"]["BAT0"]["power_now_uw"] = 0
         self.unsupported(self.result()["system-energy"])
 
+    def test_physical_conditions_distinguish_sensor_gaps_from_known_drift(self):
+        self.battery()
+        snapshot = {"brightness": {"backend": "sysfs-backlight", "device": "panel",
+                                   "value": 230, "maximum": 400}, "power_sources": {"AC": "0"}}
+        for _ in range(3):
+            self.capture()
+
+        def verify(samples, reference):
+            conditions = energy.SampledConditions(reference)
+            for reading in samples:
+                conditions.check(reading)
+
+        verify(self.samples, snapshot)
+        # A short battery window already precludes an energy estimate.
+        # A contradictory reading still invalidates CPU and memory comparisons.
+        self.unsupported(self.result()["system-energy"])
+        for group, key, change in (
+                ("backlight", "panel", {"value": 230}),
+                ("backlight", "panel", {"maximum": 800}),
+                ("power_supply", "AC", {"online": 1}),
+                ("power_supply", "BAT0", {"status": "Charging"})):
+            altered = copy.deepcopy(self.samples)
+            altered[1][group]["devices"][key].update(change)
+            with self.subTest(change=change), self.assertRaisesRegex(BenchError, "during resource sampling"):
+                verify(altered, snapshot)
+        for change in ("added", "removed", "not-charging"):
+            altered = copy.deepcopy(self.samples)
+            devices = altered[1]["power_supply"]["devices"]
+            if change == "added":
+                devices["USB_PD"] = {"type": "USB_PD", "online": 1}
+            elif change == "removed":
+                del devices["AC"]
+            else:
+                devices["BAT0"]["status"] = "Not charging"
+            with self.subTest(change=change), self.assertRaisesRegex(BenchError, "during resource sampling"):
+                verify(altered, snapshot)
+        # A stable but dimmed panel is just as misleading as a transient one.
+        dim = copy.deepcopy(self.samples)
+        for reading in dim:
+            reading["backlight"]["devices"]["panel"]["value"] = 37
+        with self.assertRaisesRegex(BenchError, "brightness"):
+            verify(dim, snapshot)
+        # Do not attribute a disabled laptop panel to the active external monitor.
+        verify(dim, dict(snapshot, brightness={"backend": "ddcutil-vcp10"}))
+        self.samples[1]["power_supply"]["devices"]["mouse"]["status"] = "Discharging"
+        self.samples[1]["power_supply"]["devices"]["AC"] = {"error": "permission denied"}
+        self.samples[1]["backlight"] = {"error": "sysfs class unavailable"}
+        verify(self.samples, snapshot)
+        self.samples[1]["private"] = True
+        with self.assertRaisesRegex(BenchError, "private"):
+            verify(self.samples, snapshot)
+
     def test_no_permissions_or_only_peripheral_do_not_create_zero_watts(self):
         self.device("powercap/rapl:0", name="core", energy_uj=100)
         self.device("power_supply/keyboard", type="Battery", scope="Device", status="Discharging")

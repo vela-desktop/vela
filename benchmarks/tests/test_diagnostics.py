@@ -16,7 +16,7 @@ from vela_bench.host import Layout
 
 def stream(frames=3, delay=0):
     rows = [{"event": "clock", "presentation_clock_id": 1, "monotonic_clock_id": 1},
-            {"event": "probe", "schema": 1, "method": "wayland-presentation-v1",
+            {"event": "probe", "schema": 1, "method": "wayland-presentation-v1", "timed_commit": "flush-before-logging-v1",
              "scope": "diagnostic-client-only", "frames": frames, "delay_requested_ms": delay}]
     for frame in range(1, frames + 1):
         timestamp = frame * max(16_000_000, delay * 1_000_000)

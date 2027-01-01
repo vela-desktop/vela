@@ -140,7 +140,7 @@ def _resources(data):
         ("work_end_to_cpu_sample_ms", "ms"), ("worker_end_to_inventory_ms", "ms"),
         ("workload_samples_during_run", "count"),
         ("vanished_during_inventory", "count"), ("maximum_inventory_span_ms", "ms"),
-        ("collector_cpu_seconds", "s"), ("collector_transport_samples", "count"),
+        ("collector_cpu_seconds", "s"), ("collector_children_cpu_seconds", "s"), ("collector_transport_samples", "count"),
         ("idle_control_cpu_seconds", "s"), ("idle_control_pss_mib_median", "MiB"),
         ("collector_transport_cpu_seconds_observed", "s"), ("collector_transport_pss_mib_max", "MiB")))
     if "elapsed_seconds" in data:
@@ -240,7 +240,7 @@ def _desktop_actions(actions, *, separate_panel_gaps=False):
                 reason = "insufficient observations during active motion"
                 yield name, _Metric(_PAUSE, "ms", None, reason=reason)
                 repeat = "unchanged_adjacent_observations"
-                if separate_panel_gaps and name in ("panel-open", "panel-close") and metrics.get(repeat) is None:
+                if separate_panel_gaps and metrics.get(repeat) is None:
                     yield name, _Metric(repeat, "count", None, reason=reason)
             else:
                 yield name, _Metric(_PAUSE, "ms", [0, upper])

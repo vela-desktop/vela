@@ -27,7 +27,7 @@ from .calibration import require_uinput
 from .discovery import campaign_targets, discover, file_hash
 from .host import Layout, campaign_lock, load_setup, qualification_lock, require_workers_stopped, trusted
 from .model import MEASUREMENTS, fingerprint, load_campaign, make_plan, vela_environment
-from .platform_workloads import CORPUS_VERSIONS, SESSION_VERSIONS, VERSION as PLATFORM_VERSION
+from .platform_workloads import ACTIVE_VERSIONS, CORPUS_VERSIONS, SESSION_VERSIONS
 from .qualification import P0_INSTRUMENTS, audit_pilot, evidence_name, qualification_summary
 from .targets import MEASURED, MEASURED_TITLES
 
@@ -235,7 +235,7 @@ def audit_block(source, block, plan, state, *, evidence_files=None):
             if "corpus_inventory" in expected:
                 checks['corpus_inventory_binding']=(audit['measurements'].get('corpus_inventory')==expected['corpus_inventory']
                     and audit['measurements'].get('corpus_uid')==plan['context']['uid'])
-            if block["phase"] == "overhead" or expected["workload"] == PLATFORM_VERSION:
+            if block["phase"] == "overhead" or expected["workload"] in ACTIVE_VERSIONS:
                 # Bind the actual login even when the scaling corpus has no
                 # supported clients from which to obtain a process UID.
                 session = read_json(source / evidence_name(f"{block['target']}-session.json", evidence_files))
@@ -243,7 +243,7 @@ def audit_block(source, block, plan, state, *, evidence_files=None):
                     raise BenchError("Platform session differs from the planned benchmark account")
             checks['measurement_method_binding']=(audit['measurements'].get('method')==expected['workload']
                 and audit['measurements'].get('spec')==expected['block']['measurement_spec'])
-            if expected["workload"] == PLATFORM_VERSION and checks["measurement_method_binding"]:
+            if expected["workload"] in ACTIVE_VERSIONS and checks["measurement_method_binding"]:
                 verify_platform_identity(context, state, block["target"], audit["measurements"])
         if desktop_block(plan, block):
             from .desktop import EXTENDED_VERSIONS, audit_observation

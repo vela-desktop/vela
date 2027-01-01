@@ -36,6 +36,30 @@ def distribution(values):
             "max": ordered[-1], "mean": statistics.mean(ordered)}
 
 
+TIMED_COMMIT = 'flush-before-logging-v1'
+
+
+def verify_timed_commit(rows):
+    if not any(row.get('event') == 'probe' and row.get('timed_commit') == TIMED_COMMIT for row in rows):
+        raise BenchError('Missing timed commit evidence. Rebuild vela-bench-probe and refresh setup')
+    clock = next(row for row in rows if row['event'] == 'clock')
+    if clock['presentation_clock_id'] == clock['monotonic_clock_id'] and any(
+            row['commit_clock_ns'] != row['monotonic_ns'] for row in rows if row['event'] == 'commit'):
+        raise BenchError('Commit timestamps disagree in a shared clock domain')
+
+
+def verify_refresh(rows, profile):
+    """Require VSYNC feedback compatible with the selected physical mode."""
+    mode = profile.get('mode') if isinstance(profile, dict) else None
+    mhz = mode.get('refresh_mhz') if isinstance(mode, dict) else None
+    if type(mhz) is not int or mhz <= 0:
+        raise BenchError('Missing fixed refresh for physical presentation feedback')
+    period = 1_000_000_000_000 / mhz
+    shown = [r for r in rows if r.get('event') == 'presented']
+    if not shown or any(not row['flags'] & 1 or abs(row['refresh_ns'] - period) > .03 * period for row in shown):
+        raise BenchError('Presentation feedback does not verify the declared fixed refresh')
+
+
 def parse_probe(raw, *, frames=FRAMES, delay=0, method="wayland-presentation-v1", scope="diagnostic-client-only"):
     """Validate bounded unprivileged output before deriving any statistics."""
     if len(raw.encode("utf-8")) > MAX_PROBE_BYTES or not raw.endswith("\n"):

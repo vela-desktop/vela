@@ -32,7 +32,7 @@ def native_pattern(row,profile):
         raise BenchError('Invalid interaction output profile')
     keys=('sequence','monotonic_ns','logical_width','logical_height','buffer_width','buffer_height','scale120')
     if (not isinstance(row,dict) or any(type(row.get(k)) is not int or row[k]<=0 for k in keys)
-            or row.get('event')!='pattern' or row.get('method')!='coordinate-pattern-v1'
+            or row.get('event')!='pattern' or row.get('method') not in ('coordinate-pattern-v1', 'coordinate-pattern-v2')
             or row.get('protocol')!='wayland' or row.get('viewport') is not True
             or type(row.get('maximized')) is not bool or row['scale120']!=120
             or row['logical_width']!=row['buffer_width'] or row['logical_height']!=row['buffer_height']
@@ -101,7 +101,7 @@ def run(scene,keyboard,target,profile,ready,keyboard_lines,failure_path=None,bef
         raise
 
 
-def audit(raw,target,profile):
+def audit(raw,target,profile,*,oracle='coordinate-pattern-v2'):
     row=decode_json(raw)
     if (not isinstance(row,dict) or row.get('event')!='window-interaction-complete' or row.get('method')!=METHOD
             or row.get('target')!=target or row.get('spec')!=SPEC
@@ -120,6 +120,8 @@ def audit(raw,target,profile):
     previous=None
     for event in events:
         native_pattern(event,profile)
+        if event['method'] != oracle:
+            raise BenchError('Window interaction coordinate pattern differs from the planned method')
         if ((previous is None and event['sequence']!=1)
                 or (previous and (event['sequence']!=previous['sequence']+1 or event['monotonic_ns']<previous['monotonic_ns']))
                 or not row['begin_monotonic_ns']<=event['monotonic_ns']<=row['end_monotonic_ns']):

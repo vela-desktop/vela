@@ -1,13 +1,13 @@
 # Reading the P3 desktop observations
 
 The desktop track of the [benchmark suite](README.md#p3-native-desktop-observation)
-uses `p3-desktop-observation-v7`. Its evidence describes visible changes on
+uses `p3-desktop-observation-v9`. Its evidence describes visible changes on
 the captured output. Keep these results separate from the neutral client's
 presentation feedback. Neither method measures optical input latency.
 
 ## Native scene readiness
 
-In P3 v7 the Qt client reports readiness after its first backing-store
+Since P3 v7 the Qt client reports readiness after its first backing-store
 flush. The flush does not prove that the window is visible. The Vela and
 Plasma integration tests wait for the same marker in two consecutive
 captures. The controller checks the captured pixels independently of the
@@ -48,9 +48,16 @@ Launcher and switcher detection requires at least 12 changed samples on the
 32 × 18 RGB grid. The smaller window menu requires four samples on both
 opening and closing. A sample changes when the sum of absolute RGB differences
 exceeds 30. A panel must stay open until Escape and return to the closed
-baseline. Movement timing uses the identified window's position or size from
-the button press. Background changes and pointer placement cannot establish
-a window response. The restoration interval starts with the second command,
+baseline. P3 v9 times window position or size from the first displacement.
+A separate worker issues nine moves on a monotonic schedule. The first is
+due 100 ms after the button press and the rest follow every 75 ms. Each
+receipt must start at or after its deadline and finish within 35 ms. The
+last two captures must begin after the last move and agree at the requested
+destination within two physical pixels per axis. The button is released
+after capture. Fewer than two intermediate observations leave the pause
+and repeat count unavailable. The fixed path removes the dependence of
+input speed on capture cost. Capture cadence still limits resolution.
+Background changes and pointer placement cannot establish a window response. The restoration interval starts with the second command,
 after the controller has observed the maximized window.
 
 ## Shell panel motion
@@ -154,7 +161,10 @@ The explicit and implicit producers request 150 ms of work, keep their
 exposed color static and must show pending acquire synchronization at the
 client flush. Read `gpu_duration_ms.p50` for achieved job time. The admission
 range is 75–225 ms. The separate CPU and GPU contention cases must show
-continued progress across the observation window. The GPU case requires
+continued progress across the observation window. V9 checks each loaded
+action separately as well. At least two counter samples must fall inside
+the action. Delayed producers need both a commit and visible feedback
+during the action. The GPU case requires
 timestamp-based calibration. Device and account identities are checked
 across the load records. Contention does not establish global saturation.
 
@@ -174,10 +184,10 @@ establish a slowdown. If either measurement is unavailable, the difference
 is null. Compare independent blocks. The five launcher interactions in one
 session share that session and do not provide five independent repetitions.
 
-Historical v1–v6 archives retain their original timing, load calculations
+Historical v1–v7 archives retain their original timing, load calculations
 and pixel detectors. V4 introduced the interval differences also used in v5 through v7.
 Older v3 differences of upper bounds carry less information. An offline
-audit can reopen a complete v4, v5 or v6 matrix. Resume and release comparisons
+audit can reopen a complete v4, v5, v6 or v7 matrix. Resume and release comparisons
 require matching instruments and methods in every block.
 
 ## Reopening a private observation

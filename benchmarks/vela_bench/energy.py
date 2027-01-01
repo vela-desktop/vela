@@ -240,6 +240,43 @@ def _system(samples, times):
             "energy_j": joules, "mean_power_w": joules * 1_000_000_000 / duration}
 
 
+class SampledConditions:
+    """Track physical changes across all windows, even without usable joule readings."""
+
+    def __init__(self, snapshot):
+        # The saved level belongs to the greeter. Measurements require the
+        # maximum of the same panel, checked against the applied level if known.
+        self.panel = snapshot["brightness"]
+        self.sources = dict(snapshot["power_sources"])
+        self.discharging = {}
+
+    def check(self, sample_row):
+        if sample_row["private"]:
+            raise BenchError("Physical resource window contains private energy samples")
+        from .conditions import EXTERNAL_POWER_TYPES
+        devices = sample_row["power_supply"].get("devices")
+        if devices is not None and self.sources.keys() - devices.keys():
+            raise BenchError("Power source changed during resource sampling")
+        for key, device in (devices or {}).items():
+            if device.get("scope") == "Device" or "error" in device:
+                continue
+            if device.get("type") == "Battery":
+                status = device.get("status")
+                if device.get("scope") == "System" and status in ("Discharging", "Charging", "Full", "Not charging"):
+                    value = status == "Discharging"
+                    if self.discharging.setdefault(key, value) != value:
+                        raise BenchError("System battery changed discharge state during resource sampling")
+            elif device.get("type") in EXTERNAL_POWER_TYPES and _counter(device.get("online")):
+                if self.sources.get(key) != str(device["online"]):
+                    raise BenchError("Power source changed during resource sampling")
+        if self.panel["backend"] != "sysfs-backlight":
+            return
+        light = sample_row["backlight"].get("devices", {}).get(self.panel["device"], {})
+        for key in ("maximum", "value"):
+            if _counter(light.get(key)) and light[key] != self.panel["maximum"]:
+                raise BenchError("Panel brightness changed during resource sampling")
+
+
 def metrics(samples, rows):
     """Audit the raw energy and matching resource samples without sysfs access."""
     if not isinstance(samples, list) or len(samples) < 2 or len(samples) != len(rows):

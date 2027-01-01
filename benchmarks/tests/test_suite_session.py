@@ -200,6 +200,43 @@ class PhysicalSession(unittest.TestCase):
         with self.assertRaisesRegex(BenchError, "profile"):
             self.audit()
 
+    def test_workload_records_must_fit_the_guarded_physical_window(self):
+        import json
+        self.receipts()
+        for name, row in (("resources-idle.json", {"samples": [{"begin_monotonic_ns": 6, "end_monotonic_ns": 7}]}),
+                          ("resources-idle.json", {"controller_cleanup_end_monotonic_ns": 7}),
+                          ("measurements.json", {"scenarios": {"scaling": {"capture": {"begin_monotonic_ns": 6}}}}),
+                          ("desktop.json", {"actions": [{"injections": [{"after_monotonic_ns": 7}]}]}),
+                          ("desktop-load-cpu.jsonl", {"monotonic_ns": 6}),
+                          ("measure-input.jsonl", {"input_received_monotonic_ns": 0, "monotonic_ns": 6}),
+                          ("measure-neutral-motion.jsonl", {"received_monotonic_ns": 7}),
+                          ("producer-explicit.jsonl", {"observed_monotonic_ns": 7})):
+            with self.subTest(name=name, row=row):
+                path = self.directory / ("vela-" + name)
+                encoded = json.dumps(row)
+                path.write_text(encoded + "\n")
+                pilot.audit_suite_session(self.directory, "vela", self.context, self.state)
+                path.write_text(encoded.replace(": 7", ": 8").replace(": 6", ": 5") + "\n")
+                with self.assertRaisesRegex(BenchError, "outside the physical workload window"):
+                    pilot.audit_suite_session(self.directory, "vela", self.context, self.state)
+                path.unlink()
+
+    def test_commit_clock_is_bounded_only_in_the_session_clock_domain(self):
+        import json
+        self.receipts()
+        path = self.directory / "vela-measure-input.jsonl"
+        self.files[path.name] = None
+        for clock, stamp in ((1, 6), (2, 1_000), (1, 5), (1, 8)):
+            rows = [{"event": "clock", "presentation_clock_id": clock, "monotonic_clock_id": 1},
+                    {"event": "commit", "commit_clock_ns": stamp, "monotonic_ns": 7}]
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            with self.subTest(clock=clock, stamp=stamp):
+                if clock == 2 or stamp == 6:
+                    self.audit()
+                else:
+                    with self.assertRaisesRegex(BenchError, "commit clock outside"):
+                        self.audit()
+
     def test_uid_accounting_must_contain_the_same_desktop_in_every_sample(self):
         self.receipts()
         self.state["campaign_block"]["block"]["phase"] = "overhead"

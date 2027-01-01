@@ -16,9 +16,9 @@ from .calibration import (
     INPUT_EXIT_GRACE, INPUT_PROBE_GRACE, MEASUREMENT_INPUT_TIMEOUT, UINPUT_DISCOVERY_SECONDS, UINPUT_READY_TIMEOUT,
     Lines, parse_input, run_input, stop_process,
 )
-from .diagnostics import distribution, parse_probe, stop_instrument, user_command
+from .diagnostics import distribution, parse_probe, stop_instrument, user_command, verify_refresh, verify_timed_commit
 
-VERSION = 'p2-neutral-client-v4'
+VERSION = 'p2-neutral-client-v5'
 PHASES = ('responsiveness', 'motion', 'slow-apps')
 INPUT_WARMUP, INPUT_SAMPLES = 5, 100
 MOTION_WARMUP, MOTION_SAMPLES = 30, 600
@@ -52,10 +52,12 @@ SPEC_V1 = {'version': 'p2-neutral-client-v1', 'input_warmup_actions': INPUT_WARM
         'gpu_producer_contention_excluded': False}
 SPEC_V2=dict(SPEC_V1,version='p2-neutral-client-v2',cpu_contention_workload=True,gpu_contention_workload=True,contention=contention.SPEC)
 SPEC_V3 = dict(SPEC_V2, version='p2-neutral-client-v3', motion_window='first-measured-commit-to-latest-measured-feedback')
-SPEC = dict(SPEC_V3, version=VERSION, producer_acquire_evidence=PRODUCER_ACQUIRE_EVIDENCE,
+SPEC_V4 = dict(SPEC_V3, version='p2-neutral-client-v4', producer_acquire_evidence=PRODUCER_ACQUIRE_EVIDENCE,
             contention=dict(contention.SPEC, maximum_idle_ns=contention.MAX_IDLE_NS))
-SPECS = {spec['version']: spec for spec in (SPEC_V1, SPEC_V2, SPEC_V3, SPEC)}
-PAIRED_VERSIONS = (SPEC_V2['version'], SPEC_V3['version'], VERSION)
+SPEC = dict(SPEC_V4, version=VERSION, physical_input='fixed-refresh-v1', load_windows='input-and-motion-v1')
+SPECS = {spec['version']: spec for spec in (SPEC_V1, SPEC_V2, SPEC_V3, SPEC_V4, SPEC)}
+ORDERED_VERSIONS = (SPEC_V4['version'], VERSION)
+PAIRED_VERSIONS = (SPEC_V2['version'], SPEC_V3['version'], *ORDERED_VERSIONS)
 
 
 def records(path):
@@ -76,13 +78,17 @@ def native(rows):
         raise BenchError('Measurement requires the declared native Wayland SHM client')
 
 
-def input_metrics(rows, injections, *, method=VERSION):
+def input_metrics(rows, injections, *, profile=None, physical_output_required=True, method=VERSION):
     native(rows)
     parse_input(rows, injections, count=INPUT_WARMUP + INPUT_SAMPLES)
+    if method == VERSION:
+        verify_timed_commit(rows)
+    if physical_output_required and method == VERSION:
+        verify_refresh(rows, profile)
     inputs = {row['action_id']: row for row in rows if row.get('event') == 'input'}
     commits = {row['input_id']: row for row in rows if row.get('event') == 'commit'}
     feedback = {row['frame']: row for row in rows if row.get('event') == 'presented'}
-    if method == VERSION:
+    if method in ORDERED_VERSIONS:
         for action, next_injection in enumerate(injections[1:], 1):
             if feedback[commits[action]['frame']]['received_monotonic_ns'] > next_injection['before_monotonic_ns']:
                 raise BenchError('Input feedback arrived after the next injection started')
@@ -111,15 +117,17 @@ def input_metrics(rows, injections, *, method=VERSION):
 def motion_metrics(raw, rows, profile, *, physical_output_required=True, method=VERSION):
     native(rows)
     parse_probe(raw, frames=MOTION_WARMUP + MOTION_SAMPLES)
+    if method == VERSION:
+        verify_timed_commit(rows)
     shown = [row for row in rows if row.get('event') == 'presented' and row['frame'] > MOTION_WARMUP]
     discarded = [row for row in rows if row.get('event') == 'discarded' and row['frame'] > MOTION_WARMUP]
     if len(shown) < 2:
         raise BenchError('Insufficient measured presentation feedback')
     period = 1_000_000_000_000 / profile['mode']['refresh_mhz']
     physical = not any(not row['flags'] & 1 or not row['refresh_ns'] or abs(row['refresh_ns'] - period) > .03 * period for row in shown)
-    if physical_output_required and not physical:
-        raise BenchError('Presentation feedback does not verify the declared fixed refresh')
-    ordered = sorted(shown, key=lambda row: row['frame']) if method == VERSION else shown
+    if physical_output_required:
+        verify_refresh(shown, profile)
+    ordered = sorted(shown, key=lambda row: row['frame']) if method in ORDERED_VERSIONS else shown
     gaps = [b['presentation_ns'] - a['presentation_ns'] for a, b in zip(ordered, ordered[1:])]
     commits = [r for r in rows if r.get('event') == 'commit' and r['frame'] > MOTION_WARMUP]
     return {'method': method, 'scope': 'neutral-client-active-animation',
@@ -130,7 +138,7 @@ def motion_metrics(raw, rows, profile, *, physical_output_required=True, method=
             'gaps_over_1_5_refresh_periods': sum(gap > 1.5 * period for gap in gaps),
             'refresh_period_ns': period, 'missed_kernel_vblanks': None,
             'window_monotonic_ns': [commits[0]['monotonic_ns'],
-                max(r['received_monotonic_ns'] for r in shown + discarded) if method in (SPEC_V3['version'], VERSION) else shown[-1]['received_monotonic_ns']],
+                max(r['received_monotonic_ns'] for r in shown + discarded) if method in (SPEC_V3['version'], *ORDERED_VERSIONS) else shown[-1]['received_monotonic_ns']],
             'p99_available': False, 'desktop_motion': False, 'physical_output_verified': physical}
 
 
@@ -180,10 +188,10 @@ def producer_metrics(rows, mode, window, *, physical_output_required=True, uid=N
             or len([r for r in rows if r.get('event') == 'calibrated']) != 1
             or len([r for r in rows if r.get('event') == 'producer-summary']) != 1):
         raise BenchError('GPU producer did not establish continued buffer production')
-    if method == VERSION and (meta.get('acquire_evidence') != PRODUCER_ACQUIRE_EVIDENCE
+    if method in ORDERED_VERSIONS and (meta.get('acquire_evidence') != PRODUCER_ACQUIRE_EVIDENCE
             or rows.index(next(r for r in rows if r.get('event') == 'calibrated')) >= rows.index(commits[0])):
         raise BenchError('GPU producer requires calibration before commits and verified acquire evidence at client flush')
-    if method == VERSION:
+    if method in ORDERED_VERSIONS:
         verify_producer_calibration(rows[1])
     for index, (commit, completed) in enumerate(zip(commits, done), 1):
         if (type(commit.get('frame')) is not int or commit['frame'] != index
@@ -212,7 +220,14 @@ def producer_metrics(rows, mode, window, *, physical_output_required=True, uid=N
             or stamps[0] > window[0] or stamps[-1] < window[1] - 2_000_000_000
             or type(summary.get('monotonic_ns')) is not int or summary['monotonic_ns'] < window[1]):
         raise BenchError('GPU producer did not cover the measurement window continuously')
-    duration = [r['gpu_duration_ms'] * 1_000_000 for r in done]
+    # Separate job submission from observation. A late read of the GPU
+    # counter must not move an earlier job into the stimulus window.
+    measured_jobs = done
+    if method == VERSION:
+        measured_jobs = [job for job, stamp in zip(done, stamps) if window[0] <= stamp < window[1]]
+        if not measured_jobs or not any(window[0] <= stamp < window[1] for stamp in visibility):
+            raise BenchError('GPU producer has no commit or visible update during the stimulus')
+    duration = [r['gpu_duration_ms'] * 1_000_000 for r in measured_jobs]
     measured = distribution(duration)
     if not 75 <= measured['p50'] <= 225:
         raise BenchError('GPU timestamps did not establish the fixed 150 ms workload within 50% tolerance')
@@ -248,13 +263,13 @@ def run_motion(host, record, directory, target, layout, profile, label):
     return outcome
 
 
-def input_result(directory, target, label, *, method=VERSION):
+def input_result(directory, target, label, profile, *, method=VERSION):
     prefix = directory / (target + '-measure-' + label + 'input')
     saved = read_json(prefix.with_suffix('.json'))
     if saved.get('status') != 'passed' or saved.get('uinput_cleanup') != 'passed':
         raise BenchError('Input measurement or uinput cleanup failed')
     _, rows = records(prefix.with_suffix('.jsonl'))
-    return input_metrics(rows, read_json(prefix.with_suffix('.injections.json')),method=method)
+    return input_metrics(rows, read_json(prefix.with_suffix('.injections.json')), profile=profile, method=method)
 
 
 def paired_metrics(control, loaded):
@@ -270,6 +285,21 @@ def paired_metrics(control, loaded):
             'animation_p95_interval_delta_ms': loaded['motion']['presentation_intervals_ms']['p95'] - control['motion']['presentation_intervals_ms']['p95'],
             'animation_gap_count_delta': loaded['motion']['gaps_over_1_5_refresh_periods'] - control['motion']['gaps_over_1_5_refresh_periods'],
             'scope': 'same-block-neutral-client-paired-control', 'causal_isolation_from_gpu_contention': False}
+
+
+def load_metrics(rows, kind, sample, uid, *, method=VERSION):
+    """Validate the combined recording and each independently timed stimulus."""
+    start, end = [sample[k]['window_monotonic_ns'] for k in ('input', 'motion')]
+    def check(window):
+        if kind in ('cpu', 'gpu'):
+            return contention.metrics(rows, kind, window, uid, verify_progress=method in ORDERED_VERSIONS,
+                                      interior=method == VERSION)
+        return producer_metrics(rows, kind, window, uid=uid, method=method)
+    result = check([start[0], end[1]])
+    if method == VERSION:
+        for window in (start, end):
+            check(window)
+    return result
 
 
 def run_contention(host,record,directory,target,layout,kind,measure,control,health,progress):
@@ -306,8 +336,7 @@ def run_contention(host,record,directory,target,layout,kind,measure,control,heal
                     future.result(timeout=CONTENTION_STOP_TIMEOUT)
                     if process.wait(timeout=5):
                         raise BenchError('Contention helper failed')
-                    window=[sample['input']['window_monotonic_ns'][0],sample['motion']['window_monotonic_ns'][1]]
-                    sample['contention']=contention.metrics(lines.records,kind,window,record['uid'])
+                    sample['contention'] = load_metrics(lines.records, kind, sample, record['uid'])
                     sample['degradation']=paired_metrics(control,sample)
                     health()
                     return sample
@@ -334,7 +363,7 @@ def run_workload(host, record, directory, target, layout, profile, phase, health
                 progress((label or 'neutral-') + 'input')
             health()
             run_input(host, record, directory, target, layout, health, measurement_name='measure-' + label + 'input')
-            sample['input'] = input_result(directory, target, label)
+            sample['input'] = input_result(directory, target, label, profile)
         if do_motion:
             if progress:
                 progress((label or 'neutral-') + 'motion')
@@ -383,8 +412,7 @@ def run_workload(host, record, directory, target, layout, profile, phase, health
                         future.result(timeout=12)
                         if process.wait(timeout=5):
                             raise BenchError('GPU producer exited unsuccessfully')
-                        window = [sample['input']['window_monotonic_ns'][0], sample['motion']['window_monotonic_ns'][1]]
-                        sample['producer'] = producer_metrics(lines.records, mode, window, uid=record['uid'])
+                        sample['producer'] = load_metrics(lines.records, mode, sample, record['uid'])
                         if mode == 'implicit':
                             explicit = result['scenarios']['explicit']['producer']['device']
                             if any(sample['producer']['device'][key] != explicit[key] for key in ('vendor_id','device_id','drm_major','drm_minor')):
@@ -435,7 +463,7 @@ def audit_measurements(directory, target, profile, phase):
         label = '' if name == 'neutral' else name + '-'
         row = {}
         if phase != 'motion':
-            row['input'] = input_result(directory, target, label,method=method)
+            row['input'] = input_result(directory, target, label, profile, method=method)
         if phase != 'responsiveness':
             prefix = directory / f'{target}-measure-{name}-motion'
             outcome = read_json(prefix.with_suffix('.json'))
@@ -445,12 +473,11 @@ def audit_measurements(directory, target, profile, phase):
                 raise BenchError('Motion summary differs from raw evidence')
         if name in ('explicit', 'implicit'):
             _, rows = records(directory / f'{target}-producer-{name}.jsonl')
-            window = [row['input']['window_monotonic_ns'][0], row['motion']['window_monotonic_ns'][1]]
             session = read_json(directory/f'{target}-session.json')
             uid = session.get('session', {}).get('User', '')
             if not isinstance(uid, str) or not uid.isdigit() or int(uid) <= 0:
                 raise BenchError('Missing reserved producer session UID')
-            row['producer'] = producer_metrics(rows, name, window, uid=int(uid), method=method)
+            row['producer'] = load_metrics(rows, name, row, int(uid), method=method)
             row['degradation'] = paired_metrics(actual[name + '-control'], row)
             if name == 'implicit':
                 explicit = actual['explicit']['producer']['device']
@@ -462,8 +489,7 @@ def audit_measurements(directory, target, profile, phase):
             uid=session.get('session',{}).get('User','')
             if not isinstance(uid,str) or not uid.isdigit() or int(uid)<=0 or saved.get('contention_uid')!=int(uid):
                 raise BenchError('Contention UID differs from the reserved login session')
-            window=[row['input']['window_monotonic_ns'][0],row['motion']['window_monotonic_ns'][1]]
-            row['contention']=contention.metrics(load, name, window, int(uid), verify_progress=method == VERSION)
+            row['contention']=load_metrics(load, name, row, int(uid), method=method)
             row['degradation']=paired_metrics(actual[name+'-control'],row)
             if name=='gpu':
                 gpu=row['contention']['source']

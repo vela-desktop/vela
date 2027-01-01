@@ -1,7 +1,7 @@
 # Session resource measurement (P4)
 
 The [`overhead` phase](README.md#measure-scaling-and-session-resources-p4)
-of `p4-pattern-resources-v10` records five separate conditions.
+of `p4-pattern-resources-v11` records five separate conditions.
 Every repetition starts a fresh session. The controller inventories shared
 services, then allows ten seconds for startup to settle. Screen capture and
 presentation calibration stay off throughout this phase. The regular and
@@ -48,6 +48,13 @@ hash, and a final completion record. These checks cover application work.
 Presentation time and input latency are outside their scope.
 
 ## Accounting boundaries
+
+V11 reports controller CPU and the CPU of reaped child processes separately.
+The latter includes health checks and can overlap sampled transport CPU.
+Neither number is subtracted from the resource totals. The whole-machine
+energy reading includes these costs. For an A/A check, repeat the same
+profile on the same host, compare collector CPU, sampling cadence and
+mean watts, and inspect thermal drift before comparing desktops.
 
 The installed runner samples the reserved UID's cgroup v2 `cpu.stat` and
 the live processes' `smaps_rollup` at roughly one-second intervals. It takes

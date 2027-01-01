@@ -183,7 +183,7 @@ static void submit(void)
     }
     uint64_t delayBegin = now(CLOCK_MONOTONIC);
     struct timespec pause = { .tv_sec = delayMs / 1000, .tv_nsec = (delayMs % 1000) * 1000000l };
-    while (running && nanosleep(&pause, &pause) < 0 && errno == EINTR) { }
+    while (delayMs && running && nanosleep(&pause, &pause) < 0 && errno == EINTR) { }
     if (!running) {
         return;
     }
@@ -225,13 +225,23 @@ static void submit(void)
     wl_callback_add_listener(frameCallback, &frameListener, NULL);
     wl_surface_attach(surface, buffer->object, 0, 0);
     wl_surface_damage_buffer(surface, 0, 0, WIDTH, HEIGHT);
-    record->commitClockNs = now(presentationClock);
     inputSubmitted = inputReceived;
+    record->commitClockNs = now(presentationClock);
+    const uint64_t commitMonotonicNs =
+        presentationClock == CLOCK_MONOTONIC ? record->commitClockNs : now(CLOCK_MONOTONIC);
+    wl_surface_commit(surface);
+    // Hand off the commit before a slow JSONL reader can stall the probe.
+    if (wl_display_flush(display) < 0) {
+        fail("could not flush the timed surface commit");
+    }
+    if (inputReceived) {
+        printf("{\"event\":\"input\",\"action_id\":%u,\"received_monotonic_ns\":%" PRIu64 ",\"delivered_ms\":%u}\n",
+            inputReceived, inputReceiptNs, inputDeliveredMs);
+    }
     printf("{\"event\":\"commit\",\"frame\":%u,\"commit_clock_ns\":%" PRIu64 ",\"monotonic_ns\":%" PRIu64
            ",\"delay_elapsed_ns\":%" PRIu64 ",\"input_id\":%u,\"input_received_monotonic_ns\":%" PRIu64
            ",\"input_delivered_ms\":%u}\n",
-        id, record->commitClockNs, now(CLOCK_MONOTONIC), actualDelay, inputReceived, inputReceiptNs, inputDeliveredMs);
-    wl_surface_commit(surface);
+        id, record->commitClockNs, commitMonotonicNs, actualDelay, inputReceived, inputReceiptNs, inputDeliveredMs);
     buffer->busy = true;
     frameReady = false;
     ++committed;
@@ -270,8 +280,6 @@ static void keyboardKey(
     inputReceiptNs = now(CLOCK_MONOTONIC);
     inputDeliveredMs = time;
     ++inputReceived;
-    printf("{\"event\":\"input\",\"action_id\":%u,\"received_monotonic_ns\":%" PRIu64 ",\"delivered_ms\":%u}\n",
-        inputReceived, inputReceiptNs, time);
     submit();
 }
 static void modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t depressed, uint32_t latched,
@@ -374,6 +382,7 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--help")) {
             puts("Usage: vela-bench-probe [--frames 1..10000] [--inputs 1..1000 [--hold]] [--delay-ms 0..1000] "
                  "[--timeout 1..3600]\n"
+                 "Timed commits: flush-before-logging-v1\n"
                  "JSONL presentation diagnostic; --inputs observes F24 press to client submission/feedback.\n"
                  "--hold keeps the last input frame until stdin closes. No optical or whole-desktop latency claim.");
             return 0;
@@ -421,7 +430,8 @@ int main(int argc, char **argv)
         fail("requires wl_seat for input calibration");
     }
     printf("{\"event\":\"probe\",\"schema\":1,\"method\":\"%s\","
-           "\"scope\":\"%s\",\"display_protocol\":\"wayland\",\"window_protocol\":\"xdg-shell\","
+           "\"timed_commit\":\"flush-before-logging-v1\",\"scope\":\"%s\",\"display_protocol\":\"wayland\","
+           "\"window_protocol\":\"xdg-shell\","
            "\"buffer_backend\":\"wl_shm\",\"buffer_width\":%d,\"buffer_height\":%d,\"frames\":%u,\"delay_requested_"
            "ms\":%u}\n",
         inputRequested ? "wayland-input-presentation-v1" : "wayland-presentation-v1",

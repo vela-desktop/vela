@@ -11,7 +11,8 @@ P0 qualification passed on the initial machine on 2026-10-22, including
 the eight real-TTY calibration, crash and hang blocks with verified
 restoration. P1 exercises and earlier fast subsets of P2, P3 and P4 also
 have physical evidence. That evidence applies only to the versions tested.
-The integrated P5 campaign still needs independent physical qualification.
+An earlier P5 campaign completed 48 blocks with P2 v4, P3 v7 and P4 v10.
+The current P2 v5, P3 v9 and P4 v11 combination needs physical qualification.
 Private development runs cannot supply it.
 
 ## Try the available commands
@@ -461,7 +462,7 @@ their combined execution and coverage rules.
 ## P2 neutral-client measurements
 
 P2 implementation is complete for its declared client-only scope in
-`p2-neutral-client-v4`: input, animation, paired delayed producers and separate
+`p2-neutral-client-v5`: input, animation, paired delayed producers and separate
 CPU/GPU contention. Native shell/window observations belong to P3; complete
 five-family comparison belongs to P5. Physical qualification of the current method
 is still open, and normal repetitions remain deferred by the operator.
@@ -506,7 +507,15 @@ are exported in `conditions-recovery.json`. This is a recovery measure, not a
 fix for the underlying KWin/amdgpu RA24 format incompatibility; another rejection
 still stops the campaign.
 
-The versioned `p2-neutral-client-v4` workload fixes these samples for both modes:
+P2 v5 requires the native probe to flush each commit before logging.
+Rebuild all benchmark tools and refresh setup together. The current method
+checks the fixed refresh of physical input, calibration and animation
+feedback and validates each B3 stimulus separately. For delayed producers,
+only commits inside the measured interval contribute to the median. For
+contention, the first and last samples inside each interval must establish
+progress under the specified load. The streams must cover the whole window.
+
+The versioned `p2-neutral-client-v5` workload fixes these samples for both modes:
 
 - Input: five warm-up actions plus 100 measured F24 responses, one outstanding
   action at a time. Save and validate all 105 actions and matching feedback;
@@ -642,13 +651,14 @@ command with environment variables does not select this mode: the supervised
 launcher deliberately sanitizes its environment. `--vela-sync-test` is also
 available for `session-test`, `qualify`, `plan`, `run` and `observe`.
 
-P3 has its own fixed observation workload, [`p3-desktop-observation-v7`](desktop-observation.md), and
+P3 has its own fixed observation workload, [`p3-desktop-observation-v9`](desktop-observation.md), and
 keeps its results separate from P2 client timings. It reuses the same
 supervised campaign, account isolation, calibration, condition verification,
 checkpoint/resume, restoration and offline export. It does not change the
 desktops' effects, shortcuts or animation settings.
 
-V7 follows native Qt events and waits for the first client flush. V6 added
+V9 schedules pointer steps independently of capture and verifies each load
+during the individual action. V7 follows native Qt events and waits for the first client flush. V6 added
 launcher focus checks and scene continuity during observed loads.
 V5 validates scene corners with a per-channel tolerance and restricts
 workspace cleanup to identified additions. Vela uses a pair in its disposable
@@ -791,7 +801,7 @@ for reuse decisions, timing limitations and the P4 implementation order.
 
 ## Measure scaling and session resources (P4)
 
-The fixed `p4-pattern-resources-v10` workloads run through `run` with
+The fixed `p4-pattern-resources-v11` workloads run through `run` with
 independent `scaling` and `overhead` selections. They use the same isolated
 sessions, immutable block receipts, three repetitions/default or one/`--fast`,
 checkpoint/resume, hardware restoration and raw-data re-audit. Initial fast
@@ -828,12 +838,18 @@ with the same work per block. Drop a phase to run the other alone. Resume
 with the original selection and `--resume RUN_ID`. Changing tools or the
 workload version requires a fresh campaign. The runner measures the installed
 desktop. Building these tools leaves that installation unchanged.
-The reader still recognizes v3 through v9 archives. It rechecks the original
+The reader still recognizes v3 through v10 archives. It rechecks the original
 evidence and rejects summaries that rely on ambiguous energy readings,
 incomplete window transitions or inconsistent process records. Run a fresh
-campaign for the v10 checks that require new evidence.
+campaign for the v11 checks that require new evidence.
 
 ### Scaling
+
+In P4 v11 the native client reports `coordinate-pattern-v2`. When either
+axis exceeds 4,096 pixels, the RGB channels encode the low, middle and
+high bytes of the row-major pixel index. This prevents a repeated strip
+4,096 pixels away from passing equality. The smaller pattern and historical
+v1 checks retain their original per-axis encoding.
 
 `scaling` runs the native Wayland coordinate pattern at 100/125/150/175/200%,
 each opened, snapped left/right, maximized and restored: 25 captures per

@@ -413,7 +413,12 @@ def brightness_snapshot(host, primary, sysfs=Path("/sys")):
                 raise BenchError('Invalid backlight brightness value') from exc
             if not 0 <= value <= maximum or maximum <= 0:
                 raise BenchError('Invalid backlight brightness range')
+            try:
+                actual = int((selected / 'actual_brightness').read_text())
+            except (OSError, ValueError):
+                actual = None
             return {'backend': 'sysfs-backlight', 'device': selected.name, 'value': value, 'maximum': maximum,
+                    **({'actual': actual} if actual is not None else {}),
                     'connector': physical.name, 'edid_sha256': edid}
     ddc = physical / "ddc"
     endpoint = ddc.resolve() if ddc.exists() else None
@@ -511,11 +516,14 @@ def set_power(host, profile):
         raise BenchError("Platform power-profile read-back differs from requested state")
 
 
+EXTERNAL_POWER_TYPES = ("Mains", "USB", "USB_C", "USB_PD")
+
+
 def power_sources(sysfs=Path("/sys")):
     result = {}
     for path in (sysfs / "class/power_supply").glob("*"):
         try:
-            if (path / "type").read_text().strip() in ("Mains", "USB", "USB_C", "USB_PD"):
+            if (path / "type").read_text().strip() in EXTERNAL_POWER_TYPES:
                 result[path.name] = (path / "online").read_text().strip()
         except OSError:
             continue
@@ -574,6 +582,13 @@ def apply_conditions(host, record, layout, target, snapshot):
     return verify_conditions(host, record, layout, target, snapshot)
 
 
+def check_actual_brightness(brightness):
+    """Some drivers expose a separate applied level alongside the requested one."""
+    if brightness.get("backend") == "sysfs-backlight" and "actual" in brightness:
+        if type(brightness["actual"]) is not int or brightness["actual"] != brightness["maximum"]:
+            raise BenchError("Actual panel brightness differs from the controlled maximum")
+
+
 def verify_conditions(host, record, layout, target, snapshot):
     began = time.monotonic_ns()
     actual = normalized_outputs(host.run(user_command(record, layout, "display", display_command(layout, target)), timeout=32).stdout, target)
@@ -586,6 +601,7 @@ def verify_conditions(host, record, layout, target, snapshot):
     if any(brightness.get(key) != snapshot["brightness"].get(key) for key in
            ("backend", "connector", "edid_sha256", "maximum", "bus", "device")) or brightness["value"] != brightness["maximum"]:
         raise BenchError("Hardware brightness/identity changed during the block")
+    check_actual_brightness(brightness)
     if power_snapshot(host) != "performance" or power_sources() != snapshot["power_sources"]:
         raise BenchError("Power profile or power source changed during the block")
     return {"status": "passed", "begin_monotonic_ns": began, "end_monotonic_ns": time.monotonic_ns(),
@@ -621,6 +637,7 @@ def audit_condition_readback(snapshot, target, observed):
                 or any(brightness.get(key) != snapshot["brightness"].get(key)
                        for key in ("backend", "connector", "edid_sha256", "maximum", "bus", "device"))):
             raise BenchError("Physical brightness read-back differs from the controlled endpoint")
+        check_actual_brightness(brightness)
     except (AttributeError, KeyError, TypeError, ValueError, StopIteration) as exc:
         raise BenchError("Incomplete physical condition read-back") from exc
 

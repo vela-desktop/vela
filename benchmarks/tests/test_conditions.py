@@ -300,6 +300,26 @@ class ControlledConditions(unittest.TestCase):
                 set_brightness(host, snapshot, 100, sysfs)
             self.assertFalse(any("setvcp" in call for call in host.calls))
 
+    def test_actual_panel_level_must_match_maximum_when_reported(self):
+        from vela_bench.conditions import check_actual_brightness
+        with tempfile.TemporaryDirectory() as tmp:
+            sysfs = Path(tmp)
+            drm = sysfs / "class/drm/card0-eDP-1"
+            drm.mkdir(parents=True)
+            (drm / "status").write_text("connected")
+            (drm / "edid").write_bytes(b"A"*128)
+            panel = sysfs / "class/backlight/panel"
+            panel.mkdir(parents=True)
+            (panel / "device").symlink_to(drm)
+            (panel / "brightness").write_text("400")
+            (panel / "max_brightness").write_text("400")
+            check_actual_brightness(brightness_snapshot(None, "eDP-1", sysfs))
+            (panel / "actual_brightness").write_text("400")
+            check_actual_brightness(brightness_snapshot(None, "eDP-1", sysfs))
+            (panel / "actual_brightness").write_text("37")
+            with self.assertRaisesRegex(BenchError, "Actual panel brightness"):
+                check_actual_brightness(brightness_snapshot(None, "eDP-1", sysfs))
+
     def test_power_profile_readback_is_mandatory_and_governor_is_not_a_substitute(self):
         class Host:
             def run(self, command, **kwargs):

@@ -17,7 +17,7 @@ def transcript(target='vela',profile=None,begin=12_000_000_000):
     profile=profile or {'mode':{'width':1920,'height':1080}}
     def pattern(sequence,stamp,maximized):
         w,h=(profile['mode']['width'],int(profile['mode']['height']*.9)) if maximized else (401,301)
-        return {'event':'pattern','method':'coordinate-pattern-v1','protocol':'wayland','viewport':True,
+        return {'event':'pattern','method':'coordinate-pattern-v2','protocol':'wayland','viewport':True,
             'sequence':sequence,'monotonic_ns':stamp,'scale120':120,'logical_width':w,'logical_height':h,
             'buffer_width':w,'buffer_height':h,'maximized':maximized}
     initial=pattern(1,begin,False)
@@ -46,6 +46,18 @@ class WindowInteractions(unittest.TestCase):
             self.assertEqual(result['verified_actions'],24)
             self.assertFalse(result['capture_enabled'])
             self.assertFalse(result['latency_measurement'])
+
+    def test_interaction_requires_one_planned_pattern_method_throughout(self):
+        row = transcript()
+        row['pattern_events'][7]['method'] = 'coordinate-pattern-v1'
+        with self.assertRaisesRegex(BenchError, 'planned method'):
+            interactions.audit(json.dumps(row), 'vela', self.profile)
+        for event in row['pattern_events']:
+            event['method'] = 'coordinate-pattern-v1'
+        with self.assertRaisesRegex(BenchError, 'planned method'):
+            interactions.audit(json.dumps(row), 'vela', self.profile)
+        old = interactions.audit(json.dumps(row), 'vela', self.profile, oracle='coordinate-pattern-v1')
+        self.assertEqual(old['verified_actions'], 24)
 
     def test_later_configure_cannot_contradict_verified_restore(self):
         row = transcript()
