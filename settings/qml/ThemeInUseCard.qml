@@ -12,8 +12,9 @@ import Vela.Controls
 // navigate() with what to reveal); nothing changes here.
 Card {
     id: card
-    readonly property var tokens: { Prefs.visualTheme; Prefs.surfaceStyles; Prefs.themesRevision; return Prefs.resolveTheme(Prefs.visualTheme).tokens }
-    readonly property string themeName: { Prefs.themesRevision; return Prefs.displayName("", Prefs.visualTheme) || Prefs.visualTheme }
+    property AppliedLook applied: AppliedLook {}
+    readonly property var tokens: applied.tokens
+    readonly property string themeName: applied.title
     readonly property bool accentDark: "accent" in tokens || "dark.accent" in tokens
     readonly property bool accentLight: "accent" in tokens || "light.accent" in tokens
     // Whether the wallpaper has a usable color (Style.wallpaperColor).
@@ -31,7 +32,7 @@ Card {
 
     function styleName(surface) {
         Prefs.themesRevision
-        const chosen = Prefs.surfaceStyles[surface] || ""
+        const chosen = applied.styles[surface] || ""
         if (chosen === "") {
             return qsTr("From the theme")
         }

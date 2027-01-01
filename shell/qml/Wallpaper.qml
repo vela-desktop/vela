@@ -75,46 +75,46 @@ Window {
 
     // The background: View, Sort by, Refresh, Undo, New...
     function desktopEntries() {
-        const system = (key, text, icon, name) => ({ key: key, text: text, icon: icon, enabled: System.available(name), action: () => System.trigger(name) })
-        const size = (text, value, shortcut) => ({ text: text, radio: true, checked: Desktop.iconSize === value, shortcut: shortcut, action: () => Desktop.iconSize = value })
-        const sort = (text, value) => ({ text: text, radio: true, checked: Desktop.sortMode === value, action: () => Desktop.sortBy(value) })
+        const system = (key, text, icon, name) => ({ key: key, get text() { return text() }, icon: icon, enabled: System.available(name), action: () => System.trigger(name) })
+        const size = (text, value, shortcut) => ({ get text() { return text() }, radio: true, checked: Desktop.iconSize === value, get shortcut() { return shortcut() }, action: () => Desktop.iconSize = value })
+        const sort = (text, value) => ({ get text() { return text() }, radio: true, checked: Desktop.sortMode === value, action: () => Desktop.sortBy(value) })
         const folderKey = FileActions.directoryId(Desktop.directory)
         const clipboard = Desktop.clipboardToken
         const newEntries = [
-            { text: qsTr("&Folder"), icon: "folder-new", action: () => folderKey && Desktop.createFolder(folderKey) },
-            { text: qsTr("&Shortcut"), icon: "insert-link", action: () => folderKey && Menus.newShortcut(Desktop.directory, root.screen ? root.screen.name : Shell.primaryScreen, folderKey) },
+            { get text() { return qsTr("&Folder") }, icon: "folder-new", action: () => folderKey && Desktop.createFolder(folderKey) },
+            { get text() { return qsTr("&Shortcut") }, icon: "insert-link", action: () => folderKey && Menus.newShortcut(Desktop.directory, root.screen ? root.screen.name : Shell.primaryScreen, folderKey) },
             { separator: true },
-            { text: qsTr("&Text Document"), icon: "text-plain", action: () => folderKey && Desktop.createFile("", "", folderKey) }
+            { get text() { return qsTr("&Text Document") }, icon: "text-plain", action: () => folderKey && Desktop.createFile("", "", folderKey) }
         ]
         Desktop.templates().forEach(t => newEntries.push({ text: t.name.replace(/&/g, "&&"), icon: t.icon, action: () => folderKey && Desktop.createFile(t.path, t.key, folderKey) }))
         const entries = [
-            { key: "desktop.view", text: qsTr("&View"), icon: "view-list-icons", children: [
-                size(qsTr("&Large icons"), 0, qsTr("Ctrl+Shift+2")),
-                size(qsTr("&Medium icons"), 1, qsTr("Ctrl+Shift+3")),
-                size(qsTr("&Small icons"), 2, qsTr("Ctrl+Shift+4")),
+            { key: "desktop.view", get text() { return qsTr("&View") }, icon: "view-list-icons", children: [
+                size(() => qsTr("&Large icons"), 0, () => qsTr("Ctrl+Shift+2")),
+                size(() => qsTr("&Medium icons"), 1, () => qsTr("Ctrl+Shift+3")),
+                size(() => qsTr("&Small icons"), 2, () => qsTr("Ctrl+Shift+4")),
                 { separator: true },
-                { text: qsTr("&Auto arrange icons"), checked: Desktop.autoArrange, action: () => Desktop.autoArrange = !Desktop.autoArrange },
-                { text: qsTr("Al&ign icons to grid"), checked: Desktop.alignToGrid, action: () => Desktop.alignToGrid = !Desktop.alignToGrid },
+                { get text() { return qsTr("&Auto arrange icons") }, checked: Desktop.autoArrange, action: () => Desktop.autoArrange = !Desktop.autoArrange },
+                { get text() { return qsTr("Al&ign icons to grid") }, checked: Desktop.alignToGrid, action: () => Desktop.alignToGrid = !Desktop.alignToGrid },
                 { separator: true },
-                { text: qsTr("Show desktop &icons"), checked: Desktop.showIcons, action: () => Desktop.showIcons = !Desktop.showIcons }
+                { get text() { return qsTr("Show desktop &icons") }, checked: Desktop.showIcons, action: () => Desktop.showIcons = !Desktop.showIcons }
             ] },
-            { key: "desktop.sort", text: qsTr("S&ort by"), icon: "view-sort", children: [
-                sort(qsTr("&Name"), 0), sort(qsTr("&Size"), 1), sort(qsTr("Item &type"), 2), sort(qsTr("Date &modified"), 3)
+            { key: "desktop.sort", get text() { return qsTr("S&ort by") }, icon: "view-sort", children: [
+                sort(() => qsTr("&Name"), 0), sort(() => qsTr("&Size"), 1), sort(() => qsTr("Item &type"), 2), sort(() => qsTr("Date &modified"), 3)
             ] },
-            { key: "desktop.refresh", text: qsTr("R&efresh"), icon: "view-refresh", action: () => Desktop.refresh() }
+            { key: "desktop.refresh", get text() { return qsTr("R&efresh") }, icon: "view-refresh", action: () => Desktop.refresh() }
         ]
         if (Desktop.undoText !== "") {
             const token = Desktop.undoToken
             const label = Desktop.undoText
-            entries.push({ key: "desktop.undo",
-                           text: qsTr("&Undo ") + label, icon: "edit-undo", shortcut: "Ctrl+Z",
+            entries.push({ key: "desktop.undo", commandId: "undo:" + token,
+                           get text() { return qsTr("&Undo ") + label }, icon: "edit-undo", shortcut: "Ctrl+Z",
                            get enabled() { return Desktop.undoToken === token },
                            action: () => Desktop.undoOffered(token) })
         }
         if (Desktop.canPaste) {
             entries.push(
-                { key: "desktop.paste", text: qsTr("&Paste"), icon: "edit-paste", shortcut: "Ctrl+V", action: () => { if (folderKey && clipboard === Desktop.clipboardToken) Desktop.paste(folderKey) } },
-                { key: "desktop.pasteShortcut", text: qsTr("Paste &shortcut"), icon: "insert-link", action: () => {
+                { key: "desktop.paste", get text() { return qsTr("&Paste") }, icon: "edit-paste", shortcut: "Ctrl+V", action: () => { if (folderKey && clipboard === Desktop.clipboardToken) Desktop.paste(folderKey) } },
+                { key: "desktop.pasteShortcut", get text() { return qsTr("Paste &shortcut") }, icon: "insert-link", action: () => {
                     if (folderKey && clipboard === Desktop.clipboardToken) {
                         FileActions.pasteLinks(Desktop.directory, folderKey)
                         Desktop.refresh()
@@ -123,12 +123,12 @@ Window {
         }
         entries.push(
             { separator: true },
-            { key: "desktop.new", text: qsTr("&New"), icon: "list-add", children: newEntries },
+            { key: "desktop.new", get text() { return qsTr("&New") }, icon: "list-add", children: newEntries },
             { separator: true },
-            system("desktop.display", qsTr("&Display settings"), "monitor-symbolic", "display"),
-            system("desktop.personalize", qsTr("&Personalize"), "draw-brush-symbolic", "personalize"),
+            system("desktop.display", () => qsTr("&Display settings"), "monitor-symbolic", "display"),
+            system("desktop.personalize", () => qsTr("&Personalize"), "draw-brush-symbolic", "personalize"),
             { separator: true },
-            { key: "desktop.terminal", text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(Desktop.directory) }
+            { key: "desktop.terminal", get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", action: () => System.openTerminal(Desktop.directory) }
         )
         const services = serviceEntries([Desktop.directory])
         if (services.length > 0) {
@@ -141,8 +141,8 @@ Window {
     function favoriteEntry(files) {
         const all = files.length > 0 && files.every(p => FileActions.isFavorite(p))
         return all
-            ? { key: "file.favorite", text: qsTr("Remove from &Favorites"), icon: "starred-symbolic", action: () => files.forEach(p => FileActions.setFavorite(p, false)) }
-            : { key: "file.favorite", text: qsTr("Add to &Favorites"), icon: "starred-symbolic", enabled: files.length > 0, action: () => files.forEach(p => FileActions.setFavorite(p, true)) }
+            ? { key: "file.favorite", get text() { return qsTr("Remove from &Favorites") }, icon: "starred-symbolic", action: () => files.forEach(p => FileActions.setFavorite(p, false)) }
+            : { key: "file.favorite", get text() { return qsTr("Add to &Favorites") }, icon: "starred-symbolic", enabled: files.length > 0, action: () => files.forEach(p => FileActions.setFavorite(p, true)) }
     }
 
     // One or more files: the icon row, then Open, Open with...
@@ -154,10 +154,10 @@ Window {
         const first = items[0]
         if (first.isTrash && items.length === 1) {
             return [
-                { text: qsTr("&Open"), icon: "document-open", shortcut: qsTr("Enter"), action: () => Desktop.openOnScreen([first.path], root.screen ? root.screen.name : Shell.primaryScreen) },
-                { text: qsTr("&Empty Recycle Bin"), icon: "trash-empty", enabled: !Desktop.trashEmpty(), action: () => icons.askEmptyTrash() },
+                { get text() { return qsTr("&Open") }, icon: "document-open", get shortcut() { return qsTr("Enter") }, action: () => Desktop.openOnScreen([first.path], root.screen ? root.screen.name : Shell.primaryScreen) },
+                { get text() { return qsTr("&Empty Recycle Bin") }, icon: "trash-empty", enabled: !Desktop.trashEmpty(), action: () => icons.askEmptyTrash() },
                 { separator: true },
-                { key: "file.properties", text: qsTr("P&roperties"), icon: "document-properties", shortcut: qsTr("Alt+Enter"), enabled: false }
+                { key: "file.properties", get text() { return qsTr("P&roperties") }, icon: "document-properties", get shortcut() { return qsTr("Alt+Enter") }, enabled: false }
             ]
         }
         const files = items.filter(i => !i.isTrash).map(i => i.path)
@@ -166,42 +166,42 @@ Window {
         const originalPath = single?.path ?? ""
         const originalKey = originalPath ? Desktop.listedKey(originalPath) : ""
         const entries = [{ iconRow: [
-            { key: "file.cut", icon: "edit-cut", text: qsTr("Cut"), action: () => Desktop.cut(files) },
-            { key: "file.copy", icon: "edit-copy", text: qsTr("Copy"), action: () => Desktop.copy(files) },
-            { key: "file.rename", icon: "edit-rename", text: qsTr("Rename"), enabled: !!originalKey, action: () => icons.startRename(originalPath, originalKey) },
-            { key: "file.share", icon: "document-share", text: qsTr("Share"), enabled: items.some(i => !i.isDir && !i.isTrash), action: () => Menus.share(items.filter(i => !i.isDir && !i.isTrash).map(i => i.path), root.screen ? root.screen.name : Shell.primaryScreen) },
-            { key: "file.delete", icon: "edit-delete", text: qsTr("Delete"), action: () => Desktop.trash(files, removal) }
+            { key: "file.cut", icon: "edit-cut", get text() { return qsTr("Cut") }, action: () => Desktop.cut(files) },
+            { key: "file.copy", icon: "edit-copy", get text() { return qsTr("Copy") }, action: () => Desktop.copy(files) },
+            { key: "file.rename", icon: "edit-rename", get text() { return qsTr("Rename") }, enabled: !!originalKey, action: () => icons.startRename(originalPath, originalKey) },
+            { key: "file.share", icon: "document-share", get text() { return qsTr("Share") }, enabled: items.some(i => !i.isDir && !i.isTrash), action: () => Menus.share(items.filter(i => !i.isDir && !i.isTrash).map(i => i.path), root.screen ? root.screen.name : Shell.primaryScreen) },
+            { key: "file.delete", icon: "edit-delete", get text() { return qsTr("Delete") }, action: () => Desktop.trash(files, removal) }
         ] }]
-        entries.push({ key: "file.open", text: qsTr("&Open"), icon: "document-open", shortcut: qsTr("Enter"), action: () => Desktop.openOnScreen(files, root.screen ? root.screen.name : Shell.primaryScreen) })
+        entries.push({ key: "file.open", get text() { return qsTr("&Open") }, icon: "document-open", get shortcut() { return qsTr("Enter") }, action: () => Desktop.openOnScreen(files, root.screen ? root.screen.name : Shell.primaryScreen) })
         if (single && !single.isDir && !single.isApp) {
             const apps = Apps.appsForFile(single.path)
             const openWith = apps.map(a => ({ text: a.name.replace(/&/g, "&&"), icon: a.icon, action: () => Apps.launchWithFile(a.id, single.url) }))
             if (openWith.length > 0) {
                 openWith.push({ separator: true })
             }
-            openWith.push({ text: qsTr("Choose another app"), action: () => Menus.chooseApp(single.path, root.screen ? root.screen.name : Shell.primaryScreen) })
-            entries.push({ key: "file.openWith", text: qsTr("Open &with"), icon: "document-open", children: openWith })
+            openWith.push({ get text() { return qsTr("Choose another app") }, action: () => Menus.chooseApp(single.path, root.screen ? root.screen.name : Shell.primaryScreen) })
+            entries.push({ key: "file.openWith", get text() { return qsTr("Open &with") }, icon: "document-open", children: openWith })
         }
         if (single && single.isDir) {
-            entries.push({ key: "file.terminal", text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(single.path) })
+            entries.push({ key: "file.terminal", get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", action: () => System.openTerminal(single.path) })
         }
         if (single && single.isApp) {
             const id = Apps.idForDesktopFile(single.path)
             if (id !== "") {
                 entries.push(Shell.startPins.indexOf(id) >= 0
-                    ? { key: "file.pinStart", text: qsTr("Unpin from &Start"), icon: "window-unpin", action: () => Shell.unpinFromStart(id) }
-                    : { key: "file.pinStart", text: qsTr("Pin to &Start"), icon: "window-pin", action: () => Shell.pinToStart(id) })
+                    ? { key: "file.pinStart", get text() { return qsTr("Unpin from &Start") }, icon: "window-unpin", action: () => Shell.unpinFromStart(id) }
+                    : { key: "file.pinStart", get text() { return qsTr("Pin to &Start") }, icon: "window-pin", action: () => Shell.pinToStart(id) })
             }
         }
         entries.push(
             favoriteEntry(items.filter(i => !i.isTrash && !i.isDir).map(i => i.path)),
-            { key: "file.compress", text: qsTr("Co&mpress to"), icon: "archive-insert", children: [
-                { text: qsTr("&ZIP file"), icon: "application-zip", action: () => Desktop.compress(files, "zip", removal) },
-                { text: qsTr("&7z file"), icon: "application-x-7z-compressed", action: () => Desktop.compress(files, "7z", removal) },
-                { text: qsTr("&TAR file"), icon: "application-x-tar", action: () => Desktop.compress(files, "tar", removal) }
+            { key: "file.compress", get text() { return qsTr("Co&mpress to") }, icon: "archive-insert", children: [
+                { get text() { return qsTr("&ZIP file") }, icon: "application-zip", action: () => Desktop.compress(files, "zip", removal) },
+                { get text() { return qsTr("&7z file") }, icon: "application-x-7z-compressed", action: () => Desktop.compress(files, "7z", removal) },
+                { get text() { return qsTr("&TAR file") }, icon: "application-x-tar", action: () => Desktop.compress(files, "tar", removal) }
             ] },
-            { key: "file.copyPath", text: qsTr("Copy as &path"), icon: "edit-copy-path", shortcut: qsTr("Ctrl+Shift+C"), action: () => Desktop.copyAsPath(files) },
-            { key: "file.createShortcut", text: qsTr("Create &shortcut"), icon: "insert-link", action: () => { FileActions.createLinks(files, Desktop.directory, removal); Desktop.refresh() } }
+            { key: "file.copyPath", get text() { return qsTr("Copy as &path") }, icon: "edit-copy-path", get shortcut() { return qsTr("Ctrl+Shift+C") }, action: () => Desktop.copyAsPath(files) },
+            { key: "file.createShortcut", get text() { return qsTr("Create &shortcut") }, icon: "insert-link", action: () => { FileActions.createLinks(files, Desktop.directory, removal); Desktop.refresh() } }
         )
         const services = serviceEntries(files)
         if (services.length > 0) {
@@ -209,7 +209,7 @@ Window {
         }
         entries.push(
             { separator: true },
-            { key: "file.properties", text: qsTr("P&roperties"), icon: "document-properties", shortcut: qsTr("Alt+Enter"), action: () => Menus.showProperties(files, root.screen ? root.screen.name : Shell.primaryScreen) }
+            { key: "file.properties", get text() { return qsTr("P&roperties") }, icon: "document-properties", get shortcut() { return qsTr("Alt+Enter") }, action: () => Menus.showProperties(files, root.screen ? root.screen.name : Shell.primaryScreen) }
         )
         return entries
     }
@@ -570,13 +570,14 @@ Window {
                 Drag.proposedAction: Qt.MoveAction
                 Drag.mimeData: ({ "text/uri-list": icons.dragUrls.join("\r\n") })
                 Drag.imageSource: Theme.fileIcons + encodeURIComponent(icon.iconName)
-                // Qt 6.7 has no imageSourceSize. On newer Qt keep the
-                // drag image in sync when the desktop icon size changes.
                 Component.onCompleted: {
-                    if (Drag.imageSourceSize !== undefined)
-                        Drag.imageSourceSize = Qt.binding(() => Qt.size(Desktop.iconPixels, Desktop.iconPixels))
+                    // Qt 6.7 uses the image provider's natural size.
+                    if ("imageSourceSize" in icon.Drag)
+                        icon.Drag.imageSourceSize = Qt.binding(() => Qt.size(Desktop.iconPixels, Desktop.iconPixels))
                 }
-                Drag.hotSpot: Qt.point(Desktop.iconPixels / 2, Desktop.iconPixels / 2)
+                Drag.hotSpot: "imageSourceSize" in icon.Drag
+                    ? Qt.point(Desktop.iconPixels / 2, Desktop.iconPixels / 2)
+                    : Qt.point(32, 32) // the provider defaults to 64 pixels
 
                 // A folder or the Recycle Bin: files can be dropped on it.
                 DropArea {

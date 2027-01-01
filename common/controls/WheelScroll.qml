@@ -3,7 +3,7 @@
 
 import QtQuick
 
-// The mouse wheel over a Flickable, a ListView or a GridView
+// The wheel over a Flickable, ListView, GridView, TableView or TreeView
 // (common/src/wheelscroller.h): a line in it, `WheelScroll {}`, and every
 // view moves by the same distance a notch, none lost however fast the wheel
 // turns. Every scrolling view has one: scripts/check-qml-scroll.py.

@@ -40,7 +40,7 @@ T.Slider {
     signal released(real value)
 
     implicitWidth: 200
-    implicitHeight: expressiveShape ? 40 : 32
+    implicitHeight: Theme.controlHeightFor(expressiveShape)
     padding: 0
     focusPolicy: Qt.TabFocus
     hoverEnabled: true // do not inherit platform-dependent hover defaults

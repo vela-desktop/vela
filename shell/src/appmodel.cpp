@@ -456,7 +456,13 @@ void AppModel::updateWatchPaths(const QStringList& directories, WatchPaths wante
     }
     if (failedPaths != m_failedWatchPaths) {
         if (!failedPaths.isEmpty()) {
-            const QString paths = qJoin(failedPaths.cbegin(), failedPaths.cend(), QString(), QStringLiteral(", "));
+            QString paths;
+            for (const auto& path : std::as_const(failedPaths)) {
+                if (!paths.isEmpty()) {
+                    paths += QStringLiteral(", ");
+                }
+                paths += path;
+            }
             qWarning().noquote() << "vela-shell: cannot watch application paths:" << paths;
         }
         m_failedWatchPaths = std::move(failedPaths);

@@ -77,7 +77,7 @@ generation in the boot menu. To stay on one commit, use
 ### What the module sets up
 
 Besides the session, its user services and PAM for the lock screen, it turns on
-what Vela's own controls use: polkit, the GTK and wlr portals, PipeWire's
+what Vela's own controls use: polkit, the [Vela](desktop-portals.md), GTK and wlr portals, PipeWire's
 real-time priority, Xwayland, NetworkManager, Bluetooth, UPower, UDisks, power
 profiles (unless TLP, TuneD or auto-cpufreq is enabled) and access to external
 monitors' brightness for the user at the computer. Most are defaults: your

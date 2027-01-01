@@ -67,6 +67,8 @@ void vela_workspaces_destroy(struct vela_workspaces *workspaces);
 // refocus_after: the keyboard goes to a window of the new desktop (not when
 // it's already being given to a window there).
 void vela_workspaces_switch(struct vela_server *server, int index, bool refocus_after);
+// Resolve at the point of use. A removed desktop has no index.
+int vela_workspaces_index(const struct vela_workspaces *ws, uint64_t id);
 void vela_workspaces_switch_on(struct vela_server *server, int index, bool refocus_after, struct vela_output *output);
 int vela_workspaces_add(struct vela_server *server); // the new desktop's index
 void vela_workspaces_remove(struct vela_server *server, int index);

@@ -22,6 +22,7 @@ Item {
     property real scaleFrom: 1
     property int duration: Theme.slow
     property bool instantExit: false
+    property real initialOpacity: 0
     // Leaving: the content takes no input.
     readonly property bool closing: exit.running
     // Showing or entering, not leaving.
@@ -95,7 +96,7 @@ Item {
         exit.stop()
         if (!turningBack) {
             away = 1
-            opacity = 0
+            opacity = initialOpacity
         }
         enter.restart()
         // The keys go back where they were before the exit took them.

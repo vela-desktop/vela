@@ -62,7 +62,10 @@ signals:
     void sideways(qreal distance);
 
 private slots:
-    void release();
+    void positionChanged();
+    void movementEnded();
+    bool release();
+    void forgetEdge() { m_edge.reset(); }
 
 private:
     // Animated by the view for `duration`, or over by the next frame; or set,
@@ -87,8 +90,16 @@ private:
     bool m_zooms = false;
     bool m_ownSideways = false;
     // Where the wheel is taking the view, until it gets there.
+    bool m_launched = false;
     std::optional<qreal> m_goalX;
     std::optional<qreal> m_goalY;
+    // A ListView can revise an estimated end as the last delegates appear.
+    struct ListEdge {
+        Qt::Orientation axis;
+        qreal estimate = 0;
+        qreal request = 0;
+    };
+    std::optional<ListEdge> m_edge;
     // Sub-threshold hi-res wheel remainders accumulated between ticks.
     qreal m_remainderX = 0;
     qreal m_remainderY = 0;
@@ -98,5 +109,10 @@ private:
         QVariant deceleration;
         QVariant maximumVelocity;
     };
+    bool applyFlick(Flick parameters);
+    void clearGoals();
+    bool restoreFlick();
     std::optional<Flick> m_own;
+    quint64 m_input = 0;
+    quint64 m_revision = 0;
 };

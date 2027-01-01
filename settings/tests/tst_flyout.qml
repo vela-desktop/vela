@@ -18,9 +18,69 @@ Item {
     Choice { id: choice; model: ["Center", "Left", "Right"] }
     Choice { id: many; model: Array.from({ length: 60 }, (_, i) => "Entry " + i) }
 
+    Dialog {
+        id: dialog
+        title: "Keyboard layout"
+        Choice { id: layout; model: ["ANSI", "ISO", "JIS"] }
+    }
+    SignalSpy { id: selected; target: layout; signalName: "chosen" }
+
+    Button { id: behind; text: "Behind"; x: 8; y: 310 }
+    SignalSpy { id: clicked; target: behind; signalName: "clicked" }
+
     TestCase {
         name: "Flyout"
         when: windowShown
+
+        function test_dismiss_outside_consumes_the_click() {
+            choice.visible = false
+            many.visible = false
+            more.visible = true
+            more.x = 250
+            more.y = 10
+            clicked.clear()
+            mouseClick(more)
+            const popup = findChild(more, "menu")
+            tryCompare(popup, "opened", true)
+            mouseClick(behind)
+            tryCompare(popup, "visible", false)
+            compare(clicked.count, 0)
+            mouseClick(behind)
+            compare(clicked.count, 1)
+        }
+
+        function test_inside_dialog_data() {
+            return [{tag: "keyboard", keys: true}, {tag: "pointer", keys: false}]
+        }
+        function test_inside_dialog(row) {
+            dialog.open()
+            waitForRendering(layout)
+            layout.currentIndex = 0
+            selected.clear()
+            layout.forceActiveFocus()
+            if (row.keys)
+                keyClick(Qt.Key_Space)
+            else
+                mouseClick(layout)
+            tryCompare(layout.popup, "opened", true, 1000)
+            verify(layout.enabled)
+            verify(!dialog.current)
+            if (row.keys) {
+                keyClick(Qt.Key_Down)
+                keyClick(Qt.Key_Return)
+            } else {
+                const list = layout.popup.contentItem
+                tryVerify(() => !!list.itemAtIndex(1))
+                mouseClick(list.itemAtIndex(1))
+            }
+            tryCompare(layout.popup, "visible", false)
+            tryCompare(dialog, "current", true)
+            compare(selected.count, 1)
+            compare(selected.signalArguments[0][0], 1)
+            verify(layout.activeFocus)
+            keyClick(Qt.Key_Escape)
+            tryCompare(dialog, "visible", false)
+        }
 
         function test_place_data() {
             const rows = []

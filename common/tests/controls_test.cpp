@@ -7,8 +7,13 @@
 // with VELA_TEST_ANIMATION_EFFECTS=no it turns animation effects off, and the
 // tests that need them on skip themselves (two ctest entries).
 
+#include "accessibleprobe.h"
 #include "controls.h"
+#include "iconprovider.h"
+#include "inputmethod.h"
+#include "look.h"
 #include "quicktest.h"
+#include "sheet.h"
 
 #include <QAccessible>
 #include <QQmlEngine>
@@ -26,11 +31,16 @@ public slots:
         // reader is there.
         QAccessible::setActive(true);
         vela::controls::install(*engine, Appearance::Mode::Apps);
+        engine->addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
     }
 };
 
 int main(int argc, char** argv)
 {
+    qmlRegisterType<vela::test::Look>("Vela.Test", 1, 0, "TestLook");
+    qmlRegisterType<vela::test::Sheet>("Vela.Test", 1, 0, "TestSheet");
+    qmlRegisterType<vela::test::InputMethod>("Vela.Test", 1, 0, "TestInputMethod");
+    vela::test::AccessibleProbe::install();
     Setup setup;
     return vela::test::quickTestMain(argc, argv, "controls", QUICK_TEST_SOURCE_DIR, &setup);
 }

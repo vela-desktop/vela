@@ -12,6 +12,7 @@ TextInput {
 
     color: Theme.text
     selectionColor: Theme.accent
+    selectedTextColor: Theme.selectedInk
     font.pixelSize: Theme.fontBody
     selectByMouse: true
     persistentSelection: true // the menu takes the keyboard: the selection must stay
@@ -25,5 +26,5 @@ TextInput {
             menu.key(event)
     }
 
-    TextMenu { id: menu }
+    TextMenu { id: menu; objectName: "textMenu" }
 }

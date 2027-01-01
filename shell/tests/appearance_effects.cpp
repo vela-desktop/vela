@@ -13,6 +13,7 @@
 #include "mica.h"
 #include "scheme.h"
 #include "wallpapercolor.h"
+#include "windowmaterial.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -501,6 +502,8 @@ private slots:
         QCOMPARE(style.touchTolerance(), 8);
         QCOMPARE(style.touchDoubleTapTime(), 500);
         style.watch();
+        const auto generation = style.generation();
+        QSignalSpy touch(&style, &Appearance::touchChanged);
         QSignalSpy look(&style, &Appearance::changed);
         QVERIFY(writeConf("touch-hold-time=1750\ntouch-tolerance=64\ntouch-double-tap-time=20\n"));
         QTRY_COMPARE(style.touchHoldTime(), 1750);
@@ -509,6 +512,8 @@ private slots:
         QVERIFY(writeConf("touch-hold=no\ntouch-hold-time=600\ntouch-tolerance=2\n"));
         QTRY_COMPARE(style.touchHoldTime(), 0);
         QCOMPARE(style.touchTolerance(), 4);
+        QCOMPARE(touch.count(), 2);
+        QCOMPARE(style.generation(), generation);
         QCOMPARE(look.count(), 0);
     }
 
@@ -605,6 +610,235 @@ private slots:
         QSaveFile later(themes + QStringLiteral("/later.conf"));
         QVERIFY(later.open(QIODevice::WriteOnly) && later.write("radius=12\n") == 10 && later.commit());
         QTRY_COMPARE(appearance.theme().value(QStringLiteral("radius")).toDouble(), 12.0);
+    }
+
+    void windowFillsAndBars_data()
+    {
+        QTest::addColumn<bool>("light");
+        QTest::addColumn<bool>("active");
+        QTest::addColumn<QColor>("tint");
+        for (const bool light : { false, true }) {
+            for (const bool active : { true, false }) {
+                for (const QColor& tint : { QColor(), QColor(0x996644), QColor(0x00ff00), QColor(0xffffff) }) {
+                    const QByteArray id = QByteArray(light ? "light-" : "dark-") + (active ? "active-" : "inactive-")
+                        + (tint.isValid() ? tint.name().toLatin1() : QByteArray("base"));
+                    QTest::newRow(id.constData()) << light << active << tint;
+                }
+            }
+        }
+    }
+
+    void windowFillsAndBars()
+    {
+        using namespace vela::material;
+        QFETCH(bool, light);
+        QFETCH(bool, active);
+        QFETCH(QColor, tint);
+        QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+        const auto restore = qScopeGuard([&] {
+            shell.remove(QStringLiteral("appearance/appTheme"));
+            shell.remove(QStringLiteral("appearance/shellTheme"));
+            shell.sync();
+            QFile::remove(wallpaperTintCachePath());
+        });
+        shell.setValue(QStringLiteral("appearance/appTheme"), light ? "light" : "dark");
+        shell.setValue(QStringLiteral("appearance/shellTheme"), light ? "dark" : "light");
+        shell.sync();
+        if (tint.isValid()) {
+            saveWallpaperTint(tint);
+        }
+        const QColor mica = micaFromTint(tint, active, light);
+        const QColor ink = foreground(light, active);
+        // Keep one live simulated app and the opposite shell mode.
+        Appearance app;
+        Appearance desktop(nullptr, Appearance::Mode::Shell);
+        const auto bar = [&] {
+            const auto colors = desktop.titleBars(tint, light);
+            return active ? colors.active : colors.inactive;
+        };
+        const auto content = [&] { return active ? app.background() : app.backgroundInactive(); };
+        QCOMPARE(app.light(), light);
+        QCOMPARE(desktop.light(), !light);
+        QCOMPARE(content(), mica);
+        QCOMPARE(bar(), mica);
+        const auto palette = app.tonal().value(QStringLiteral("surface")).value<QColor>();
+        const auto change = [&](const QByteArray& tokens) {
+            QVERIFY(writeTheme(QStringLiteral("material"), tokens));
+            QVERIFY(writeConf("theme=material\n"));
+            app.watchAndReload();
+            desktop.watchAndReload();
+        };
+        change("controls-variant=expressive\n");
+        QCOMPARE(content(), palette);
+        QCOMPARE(bar(), palette);
+        if (!tint.isValid()) {
+            // Fixed regression budgets for the neutral wallpaper and
+            // default accent, rounded down to two decimal places.
+            const double rest = light ? (active ? 15.68 : 3.07) : (active ? 16.29 : 5.03);
+            const double hover = light ? (active ? 14.46 : 2.83) : (active ? 13.57 : 4.16);
+            for (const auto& reference : { mica, palette }) {
+                QVERIFY(contrast(ink, reference) >= rest);
+                QVERIFY(contrast(ink, hovered(reference, light)) >= hover);
+            }
+        }
+        for (bool expressive : { false, true }) {
+            const QByteArray prefix = QByteArray(expressive ? "controls-variant=expressive\n" : "")
+                + (light ? "light." : "dark.") + (expressive ? "surfaceBase=" : "background=");
+            for (const auto& color : { QColor(light ? "#000000" : "#ffffff"), QColor::fromRgba(0x00abcdefu),
+                     QColor::fromRgba(0x55332211u) }) {
+                change(prefix + color.name(QColor::HexArgb).toLatin1() + "\n");
+                QCOMPARE(content(), color);
+                QCOMPARE(bar(), mica);
+            }
+            const QColor good(light ? "#fffeff" : "#080819");
+            change(prefix + good.name().toLatin1() + "\n");
+            QCOMPARE(content(), good);
+            QCOMPARE(bar(), good);
+        }
+        change("controls-variant=expressive\nsurfaceBase=#ff2244\nbackground=#00332211\n");
+        QCOMPARE(content(), QColor::fromRgba(0x00332211u));
+        QCOMPARE(bar(), mica);
+    }
+
+    void rejectsBrokenInheritanceAndRetriesInPlace()
+    {
+        QVERIFY(writeTheme(QStringLiteral("usable"), "radius=9\naccent=#d43d33\n"));
+        QVERIFY(writeConf("theme=usable\n"));
+        Appearance style;
+        style.watch();
+        const QVariantMap before = style.theme();
+        const quint64 first = style.generation();
+        QVERIFY(writeTheme(QStringLiteral("broken"), "inherits=parent\nradius=3\n"));
+        QVERIFY(writeTheme(QStringLiteral("parent"), "schema-version=42\naccent=#482a58\n"));
+        QVERIFY(writeConf("theme=broken\n"));
+        QSignalSpy changes(&style, &Appearance::changed);
+        style.watchAndReload();
+        QCOMPARE(style.theme(), before);
+        QCOMPARE(style.appliedTheme(), QStringLiteral("usable"));
+        QCOMPARE(style.generation(), first);
+        QCOMPARE(changes.count(), 0);
+        const Appearance cold;
+        QVERIFY(cold.theme().isEmpty());
+
+        // Directory notifications from the writes have already settled.
+        QTest::qWait(350);
+        QFile parent(qEnvironmentVariable("XDG_CONFIG_HOME") + QStringLiteral("/vela/themes/parent.conf"));
+        QVERIFY(parent.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(parent.write("schema-version=1\naccent=#482a58\nunknown=5\n") > 0);
+        parent.close();
+        QTRY_COMPARE(changes.count(), 1);
+        QCOMPARE(style.generation(), first + 1);
+        QCOMPARE(style.appliedTheme(), QStringLiteral("broken"));
+        QCOMPARE(style.theme().value(QStringLiteral("radius")).toDouble(), 3.0);
+        QCOMPARE(style.theme().value(QStringLiteral("accent")).value<QColor>(), QColor(0x482a58));
+
+        const QVariantMap corrected = style.theme();
+        QVERIFY(writeConf("theme=usable\ntaskbar-style=absent\nanimation-effects=no\n"));
+        style.watchAndReload();
+        QCOMPARE(style.theme(), corrected);
+        QVERIFY(!style.animationEffects());
+        QVERIFY(writeTheme(QStringLiteral("parent"), "inherits=broken\n"));
+        QVERIFY(writeConf("theme=broken\n"));
+        style.watchAndReload();
+        QCOMPARE(style.theme(), corrected);
+        QVERIFY(style.animationEffects());
+    }
+
+    void lockPreviewFollowsShellIndependently()
+    {
+        QSettings settings(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+        const QString appKey = QStringLiteral("appearance/appTheme");
+        const QString shellKey = QStringLiteral("appearance/shellTheme");
+        const auto restore = qScopeGuard([&] {
+            settings.remove(appKey);
+            settings.remove(shellKey);
+            settings.sync();
+        });
+        settings.setValue(appKey, QStringLiteral("dark"));
+        settings.setValue(shellKey, QStringLiteral("dark"));
+        settings.sync();
+        Appearance style;
+        const auto initial = style.generation();
+        QSignalSpy modes(&style, &Appearance::shellModeChanged);
+        QSignalSpy colors(&style, &Appearance::changed);
+
+        settings.setValue(shellKey, QStringLiteral("light"));
+        settings.sync();
+        style.watchAndReload();
+        QVERIFY(style.shellLight());
+        QVERIFY(!style.light());
+        QCOMPARE(modes.size(), 1);
+        QCOMPARE(colors.size(), 0);
+        QCOMPARE(style.generation(), initial);
+
+        // Settings and its preview must both see the new pair in the signal.
+        connect(&style, &Appearance::shellModeChanged, &style, [&] {
+            QVERIFY(!style.shellLight());
+            QVERIFY(style.light());
+            QCOMPARE(style.generation(), initial + 1);
+        });
+        settings.setValue(shellKey, QStringLiteral("dark"));
+        settings.setValue(appKey, QStringLiteral("light"));
+        settings.sync();
+        style.watchAndReload();
+        style.watchAndReload();
+        QCOMPARE(modes.size(), 2);
+        QCOMPARE(colors.size(), 1);
+    }
+
+    void reentrantPreviewRefresh()
+    {
+        QSettings settings(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+        const QString key = QStringLiteral("appearance/shellTheme");
+        const auto restore = qScopeGuard([&] {
+            settings.remove(key);
+            settings.sync();
+        });
+        settings.setValue(key, QStringLiteral("dark"));
+        settings.sync();
+        Appearance style(nullptr, Appearance::Mode::Shell);
+        const auto initial = style.generation();
+        QSignalSpy colors(&style, &Appearance::changed);
+        QSignalSpy modes(&style, &Appearance::shellModeChanged);
+        connect(&style, &Appearance::shellModeChanged, &style, [&] {
+            QCOMPARE(style.light(), style.shellLight());
+            if (style.shellLight()) {
+                settings.setValue(key, QStringLiteral("dark"));
+                settings.sync();
+                style.watchAndReload();
+            }
+        });
+        settings.setValue(key, QStringLiteral("light"));
+        settings.sync();
+        style.watchAndReload();
+        QVERIFY(!style.light());
+        QCOMPARE(modes.size(), 2);
+        QCOMPARE(colors.size(), 1);
+        QCOMPARE(style.generation(), initial + 2);
+    }
+
+    void rapidModeChanges()
+    {
+        QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+        const QString key = QStringLiteral("appearance/appTheme");
+        const auto restore = qScopeGuard([&] {
+            shell.remove(key);
+            shell.sync();
+        });
+        Appearance style;
+        const QString prefix = style.iconMode();
+        const bool light = style.light();
+        QStringList prefixes;
+        connect(&style, &Appearance::iconModeChanged, this, [&] { prefixes.append(style.iconMode()); });
+        for (const bool mode : { !light, light }) {
+            shell.setValue(key, mode ? "light" : "dark");
+            shell.sync();
+            style.watchAndReload();
+            QCOMPARE(style.light(), mode);
+        }
+        QTest::qWait(600);
+        QCOMPARE(style.iconMode(), prefix);
+        QVERIFY(prefixes.isEmpty());
     }
 
     // A new icon theme in kdeglobals (Settings, or KDE's own settings): the

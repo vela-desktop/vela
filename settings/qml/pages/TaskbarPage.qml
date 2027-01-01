@@ -16,14 +16,12 @@ Page {
 
     CardGroup {
         title: qsTr("Taskbar items")
-        Card {
+        SwitchRow {
             icon: "view-grid"
             title: qsTr("Task view")
             description: qsTr("Open windows and virtual desktops (also with Win+Tab)")
-            trailing: Switch {
-                checked: Prefs.taskView
-                onToggled: Prefs.taskView = checked
-            }
+            checked: Prefs.taskView
+            onRequested: value => Prefs.taskView = value
         }
     }
 
@@ -57,139 +55,111 @@ Page {
     CardGroup {
         title: qsTr("Taskbar behaviors")
         // The edge of every display it sits on (docs/taskbar.md §11).
-        Card {
+        ChoiceRow {
             icon: "view-split-left-right"
             title: qsTr("Taskbar position")
-            trailing: Choice {
-                objectName: "taskbarPosition"
-                readonly property var values: ["bottom", "top", "left", "right"]
-                model: [qsTr("Bottom"), qsTr("Top"), qsTr("Left"), qsTr("Right")]
-                currentIndex: Math.max(0, values.indexOf(Prefs.taskbarPosition))
-                onChosen: index => Prefs.taskbarPosition = values[index]
-            }
+            controlName: "taskbarPosition"
+            readonly property var values: ["bottom", "top", "left", "right"]
+            model: [qsTr("Bottom"), qsTr("Top"), qsTr("Left"), qsTr("Right")]
+            currentIndex: Math.max(0, values.indexOf(Prefs.taskbarPosition))
+            onChosen: index => Prefs.taskbarPosition = values[index]
         }
         // Disabled, with the reason, while a pill places the apps itself.
         TaskbarAlignmentCard {}
-        Card {
+        ChoiceRow {
             title: qsTr("Show windows from")
-            trailing: Choice {
-                model: [qsTr("This desktop"), qsTr("All desktops")]
-                currentIndex: Prefs.taskbarWindowsFrom === "all" ? 1 : 0
-                onChosen: index => Prefs.taskbarWindowsFrom = index === 1 ? "all" : "desktop"
-            }
+            model: [qsTr("This desktop"), qsTr("All desktops")]
+            currentIndex: Prefs.taskbarWindowsFrom === "all" ? 1 : 0
+            onChosen: index => Prefs.taskbarWindowsFrom = index === 1 ? "all" : "desktop"
         }
-        Card {
+        SwitchRow {
             icon: "video-display"
             title: qsTr("Show the taskbar on all displays")
             description: qsTr("With multiple monitors: Start, apps and the clock on each one; notification area on the main one")
-            trailing: Switch {
-                checked: Prefs.taskbarAllScreens
-                onToggled: Prefs.taskbarAllScreens = checked
-            }
+            checked: Prefs.taskbarAllScreens
+            onRequested: value => Prefs.taskbarAllScreens = value
         }
-        Card {
+        ChoiceRow {
             title: qsTr("Show apps on")
-            trailing: Choice {
-                usable: Prefs.taskbarAllScreens
-                model: [qsTr("All taskbars"), qsTr("The taskbar where the window is open")]
-                currentIndex: Prefs.taskbarAppsOn === "window" ? 1 : 0
-                onChosen: index => Prefs.taskbarAppsOn = index === 1 ? "window" : "all"
-            }
+            usable: Prefs.taskbarAllScreens
+            model: [qsTr("All taskbars"), qsTr("The taskbar where the window is open")]
+            currentIndex: Prefs.taskbarAppsOn === "window" ? 1 : 0
+            onChosen: index => Prefs.taskbarAppsOn = index === 1 ? "window" : "all"
         }
-        Card {
+        ChoiceRow {
             title: qsTr("When I click the app in front with several windows")
-            trailing: Choice {
-                model: [qsTr("Show its windows"), qsTr("Switch to the next one")]
-                currentIndex: Prefs.taskbarClickActive === "next" ? 1 : 0
-                onChosen: index => Prefs.taskbarClickActive = index === 1 ? "next" : "previews"
-            }
+            model: [qsTr("Show its windows"), qsTr("Switch to the next one")]
+            currentIndex: Prefs.taskbarClickActive === "next" ? 1 : 0
+            onChosen: index => Prefs.taskbarClickActive = index === 1 ? "next" : "previews"
         }
-        Card {
+        SwitchRow {
             icon: "user-desktop"
             title: qsTr("Show desktop from taskbar corner")
             description: qsTr("Click the far-right edge of any taskbar to show or restore your windows (also with Super+D)")
-            trailing: Switch {
-                checked: Prefs.showDesktopCorner
-                onToggled: Prefs.showDesktopCorner = checked
-            }
+            checked: Prefs.showDesktopCorner
+            onRequested: value => Prefs.showDesktopCorner = value
         }
-        Card {
+        SwitchRow {
             icon: "process-stop"
             title: qsTr("End task")
             description: qsTr("In the taskbar buttons' menu, to close an app that isn't responding right away")
-            trailing: Switch {
-                checked: Prefs.endTask
-                onToggled: Prefs.endTask = checked
-            }
+            checked: Prefs.endTask
+            onRequested: value => Prefs.endTask = value
         }
     }
 
     CardGroup {
         title: qsTr("Badges and attention")
-        Card {
+        SwitchRow {
             title: qsTr("Flash apps that need attention")
-            trailing: Switch {
-                checked: Prefs.taskbarAttention
-                onToggled: Prefs.taskbarAttention = checked
-            }
+            checked: Prefs.taskbarAttention
+            onRequested: value => Prefs.taskbarAttention = value
         }
-        Card {
+        SwitchRow {
             title: qsTr("Show badges on apps")
-            trailing: Switch {
-                checked: Prefs.taskbarBadges
-                onToggled: Prefs.taskbarBadges = checked
-            }
+            checked: Prefs.taskbarBadges
+            onRequested: value => Prefs.taskbarBadges = value
         }
-        Card {
+        SwitchRow {
             title: qsTr("Show progress on apps")
-            trailing: Switch {
-                checked: Prefs.taskbarProgress
-                onToggled: Prefs.taskbarProgress = checked
-            }
+            checked: Prefs.taskbarProgress
+            onRequested: value => Prefs.taskbarProgress = value
         }
     }
 
     CardGroup {
         title: qsTr("Keyboard")
-        Card {
+        ChoiceRow {
             title: qsTr("Super+1…9, 0")
-            trailing: Choice {
-                model: [qsTr("Taskbar apps"), qsTr("Virtual desktops"), qsTr("Off")]
-                currentIndex: Prefs.superNumberKeys === "desktops" ? 1 : Prefs.superNumberKeys === "off" ? 2 : 0
-                onChosen: index => Prefs.superNumberKeys = ["apps", "desktops", "off"][index]
-            }
+            model: [qsTr("Taskbar apps"), qsTr("Virtual desktops"), qsTr("Off")]
+            currentIndex: Prefs.superNumberKeys === "desktops" ? 1 : Prefs.superNumberKeys === "off" ? 2 : 0
+            onChosen: index => Prefs.superNumberKeys = ["apps", "desktops", "off"][index]
         }
-        Card {
+        SwitchRow {
             title: qsTr("Show numbers while holding Super")
-            trailing: Switch {
-                enabled: Prefs.superNumberKeys === "apps"
-                checked: Prefs.taskbarNumberHints
-                onToggled: Prefs.taskbarNumberHints = checked
-            }
+            usable: Prefs.superNumberKeys === "apps"
+            checked: Prefs.taskbarNumberHints
+            onRequested: value => Prefs.taskbarNumberHints = value
         }
     }
 
     CardGroup {
         title: qsTr("Clock")
-        Card {
+        SwitchRow {
             icon: "view-calendar"
             title: qsTr("Show the date")
             description: qsTr("Under the time in the taskbar's clock")
-            trailing: Switch {
-                objectName: "clockDate"
-                checked: Prefs.clockDate
-                onToggled: Prefs.clockDate = checked
-            }
+            controlName: "clockDate"
+            checked: Prefs.clockDate
+            onRequested: value => Prefs.clockDate = value
         }
-        Card {
+        SwitchRow {
             icon: "chronometer"
             title: qsTr("Show seconds")
             description: qsTr("In the taskbar's clock")
-            trailing: Switch {
-                objectName: "clockSeconds"
-                checked: Prefs.clockSeconds
-                onToggled: Prefs.clockSeconds = checked
-            }
+            controlName: "clockSeconds"
+            checked: Prefs.clockSeconds
+            onRequested: value => Prefs.clockSeconds = value
         }
     }
 

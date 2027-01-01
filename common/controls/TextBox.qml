@@ -18,19 +18,32 @@ C.TextField {
     property string styleVariant: Theme.controlsVariant
     readonly property bool expressive: styleVariant === "expressive"
     implicitWidth: 240
-    implicitHeight: expressive ? 40 : 32
+    implicitHeight: Theme.controlHeightFor(expressive)
     color: Theme.text
     placeholderTextColor: expressive ? Theme.surfaceVariantText : Theme.textTertiary
     // Expressive: the selection in primary (M3 publishes none; Vela's, as
     // Fluent's accent).
     selectionColor: expressive ? Theme.primary : Theme.accent
-    selectedTextColor: expressive ? Theme.primaryText : "white"
+    selectedTextColor: expressive ? Theme.primaryText : Theme.selectedInk
     font.pixelSize: Theme.fontBody
     leftPadding: expressive ? 16 : 11
     rightPadding: expressive ? 16 : 11
     hoverEnabled: true // not dependent on platform style hints (also works offscreen)
     verticalAlignment: TextInput.AlignVCenter
     echoMode: password ? TextInput.Password : TextInput.Normal
+    // Never reveal the last typed character, even on platforms with
+    // a nonzero style hint. Reset the active input context only when
+    // this field owns it. For a fresh edit history, retire the field
+    // afterwards (ReplyField), even if it is already empty.
+    passwordMaskDelay: 0
+    InputPrivacy.concealed: password
+    function discardInput() {
+        if (activeFocus && inputMethodComposing)
+            Qt.inputMethod.reset()
+        text = ""
+        if (inputMethodComposing)
+            clear()
+    }
     passwordCharacter: "●"
     inputMethodHints: password ? (Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText) : Qt.ImhNone
     background: Fill {

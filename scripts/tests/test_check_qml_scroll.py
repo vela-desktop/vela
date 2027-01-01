@@ -91,6 +91,18 @@ Flickable {
 
 
 class Repository(unittest.TestCase):
+    def test_developer_views_require_their_own_handler(self):
+        for folder in ("toolkit/gallery", "toolkit/example"):
+            for kind in ("TableView", "TreeView"):
+                with self.subTest(folder=folder, view=kind), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    path = root / folder / "Page.qml"
+                    path.parent.mkdir(parents=True)
+                    path.write_text(f"{kind} {{ delegate: Item {{ WheelScroll {{}} }} }}")
+                    self.assertEqual([r.rule for r in m.check(root)], [f"{kind} without a WheelScroll"])
+                    path.write_text(f"{kind} {{ WheelScroll {{}} }}")
+                    self.assertEqual(m.check(root), [])
+
     def test_nothing_to_report(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

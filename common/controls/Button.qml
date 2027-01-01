@@ -13,6 +13,7 @@ import QtQuick.Templates as T
 // activates it too, like Space.
 T.Button {
     id: control
+    Accessible.name: text
     property bool accent: false
     property bool subtle: false
     property alias usable: control.enabled
@@ -22,27 +23,42 @@ T.Button {
     // Expressive, subtle: a text button on the inverse surface (a
     // snackbar's action), in inverse primary.
     property bool onInverse: false
+    readonly property color ink: {
+        if (subtle)
+            return expressive ? textTint : Theme.text
+        if (expressive)
+            return Theme.legibleOn(fill.color, accent ? Theme.primaryText : Theme.secondaryContainerText)
+        return accent ? Theme.readableOn(fill.color, Theme.accentText) : Theme.legibleOn(fill.color, Theme.text)
+    }
     readonly property color textTint: onInverse ? Theme.inversePrimary : Theme.primary
 
     // Expressive: M3's small button (40 high, 16 on each side; an icon-only
     // one is the 40 small icon button). Its 20 px icon stays Vela's 16, the
     // icon theme's grid; disabled stays Vela's 0.45 opacity in both looks.
-    implicitWidth: Math.max(subtle && text === "" ? (expressive ? 40 : 32) : (expressive ? 88 : 96), implicitContentWidth + leftPadding + rightPadding)
-    implicitHeight: expressive ? 40 : 32
+    implicitWidth: Math.max(subtle && text === "" ? Theme.controlHeightFor(expressive) : (expressive ? 88 : 96), implicitContentWidth + leftPadding + rightPadding)
+    implicitHeight: Theme.controlHeightFor(expressive)
     leftPadding: expressive ? (text === "" ? 8 : 16) : 12
     rightPadding: expressive ? (text === "" ? 8 : 16) : 12
-    spacing: 8
+    spacing: Theme.gap
     focusPolicy: Qt.TabFocus
     hoverEnabled: true // not dependent on platform style hints (also works offscreen)
     opacity: enabled ? 1 : 0.45
-    icon.width: 16
-    icon.height: 16
+    icon.width: Theme.iconSmall
+    icon.height: Theme.iconSmall
     font.pixelSize: Theme.fontBody
     // M3's label large is Medium.
     font.weight: expressive ? Font.Medium : Font.Normal
 
-    Keys.onReturnPressed: event => { if (!event.isAutoRepeat) clicked() }
-    Keys.onEnterPressed: event => { if (!event.isAutoRepeat) clicked() }
+    function activate(event) {
+        if (event.isAutoRepeat || !enabled)
+            return
+        if (action)
+            action.trigger(control)
+        else
+            clicked()
+    }
+    Keys.onReturnPressed: event => activate(event)
+    Keys.onEnterPressed: event => activate(event)
 
     // Expressive: Material's state layer (Theme.stateHover, statePressed)
     // of the content's color over the fill, so the states read in both
@@ -62,6 +78,7 @@ T.Button {
         : height / 2
 
     background: Fill {
+        id: fill
         radius: Math.min(control.shape, height / 2)
         color: control.expressive
             ? (control.subtle
@@ -72,7 +89,7 @@ T.Button {
             : (control.subtle ? (control.down ? Theme.subtlePressed : control.hovered || control.checked ? Theme.subtleHover : Theme.subtleRest)
                 : control.accent ? (control.hovered ? Theme.accentFillHover : Theme.accentFill)
                 : (control.down ? Theme.controlPressed : control.hovered ? Theme.controlHover : Theme.control))
-        border.width: control.expressive ? 0 : control.subtle ? 0 : 1
+        border.width: control.expressive ? 0 : control.subtle ? 0 : Theme.hairline
         border.color: control.accent ? Qt.rgba(0, 0, 0, 0.1) : Theme.controlStroke
         // The corners morph on M3's fast spatial curve (Spatial); the
         // default look's radius doesn't change, so nothing moves there.
@@ -85,26 +102,33 @@ T.Button {
     }
 
     contentItem: Item {
-        implicitWidth: row.implicitWidth
+        id: content
+        readonly property real reserved: glyph.name !== "" ? glyph.width + (control.text ? control.spacing : 0) : 0
+        implicitWidth: reserved + (control.text ? label.implicitWidth : 0)
         implicitHeight: row.implicitHeight
         Row {
             id: row
             anchors.centerIn: parent
             spacing: control.spacing
             Icon {
+                id: glyph
                 visible: name !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 name: control.icon.name
                 size: control.icon.width
                 onAccent: control.accent
+                accentInk: control.ink
             }
             Text {
+                id: label
                 objectName: "label"
+                width: Math.min(implicitWidth, Math.max(0, control.availableWidth - content.reserved))
+                elide: Text.ElideRight
                 visible: control.text !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 text: control.text
-                color: control.expressive ? (control.accent ? Theme.primaryText : control.subtle ? control.textTint : Theme.secondaryContainerText)
-                                          : (control.accent ? Theme.accentText : Theme.text)
+                color: control.ink
+                textFormat: Text.PlainText
                 font: control.font
             }
         }

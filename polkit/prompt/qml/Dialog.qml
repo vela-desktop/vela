@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Window
@@ -18,7 +20,8 @@ Window {
     title: qsTr("User Account Control")
 
     readonly property bool canAnswer: Request.asking && !Request.checking && !Request.unavailable
-                                      && (field.text !== "" || Request.echo)
+                                      && !Request.closing && !!field.item && !field.composing
+                                      && (field.length > 0 || Request.echo)
     readonly property var selectedIdentity: {
         for (const identity of Request.identities) {
             if (identity.uid === Request.selectedUid)
@@ -31,8 +34,15 @@ Window {
     function answer() {
         if (!canAnswer)
             return
-        Request.respond(field.text)
-        field.text = ""
+        Request.respond(field.answer())
+    }
+
+    function beginQuestion() {
+        // Retire the previous editor state before a new question can
+        // change a concealed reply into a visible field.
+        field.reset(!Request.echo)
+        field.takeFocus()
+        Qt.callLater(window.reveal, fieldRow)
     }
 
     // Scrolls the dialog's content so that `item` is in view.
@@ -49,17 +59,22 @@ Window {
     }
     onWidthChanged: updateBlur()
     onHeightChanged: updateBlur()
-    Component.onCompleted: updateBlur()
+    Component.onCompleted: {
+        updateBlur()
+        if (Request.asking)
+            beginQuestion()
+    }
 
     Connections {
         target: Request
-        function onAsked() {
-            field.text = ""
-            field.forceActiveFocus()
-            Qt.callLater(window.reveal, fieldRow)
+        function onAsked() { window.beginQuestion() }
+        function onSelectedUidChanged() { field.reset() }
+        function onClosingChanged() { if (Request.closing) field.reset() }
+        function onConversationChanged() {
+            if (Request.checking || Request.unavailable || !Request.asking)
+                field.reset()
         }
         function onRetried() {
-            field.text = ""
             shake.restart()
         }
     }
@@ -67,7 +82,7 @@ Window {
     // --- the veil ---
     Rectangle {
         anchors.fill: parent
-        color: Theme.veil
+        color: Theme.veilFor(window)
         opacity: 0
         Component.onCompleted: opacity = Qt.binding(() => Request.closing ? 0 : 1)
         Behavior on opacity { Eased { duration: Request.closing ? Theme.normal : Theme.slow } }
@@ -86,14 +101,20 @@ Window {
         focus: true
         Keys.onEscapePressed: Request.cancel()
 
-        RectangularShadow {
+        Loader {
+            // Like Vela.Controls.Shadow, do not allocate a shader effect
+            // when the scene graph cannot render one in offscreen tests.
+            active: GraphicsInfo.api === GraphicsInfo.Vulkan
             anchors.fill: panel
-            radius: panel.radius
-            blur: 48
-            offset: Qt.vector2d(0, 16)
-            color: Qt.rgba(0, 0, 0, 0.45)
             opacity: panel.opacity
             scale: panel.scale
+            onLoaded: Effects.ownShadowMaterial(item)
+            sourceComponent: RectangularShadow {
+                radius: panel.radius
+                blur: 48
+                offset: Qt.vector2d(0, 16)
+                color: Qt.rgba(0, 0, 0, 0.45)
+            }
         }
 
         Rectangle {
@@ -318,6 +339,7 @@ Window {
                                             Accessible.role: Request.chooseIdentity ? Accessible.RadioButton : Accessible.StaticText
                                             Accessible.name: modelData.name
                                             Accessible.checked: selected
+                                            Accessible.onPressAction: if (Request.chooseIdentity) Request.selectIdentity(modelData.uid)
                                             Keys.onSpacePressed: Request.selectIdentity(modelData.uid)
 
                                             Row {
@@ -406,18 +428,18 @@ Window {
                                 id: fieldRow
                                 width: parent.width
                                 height: field.height
-                                TextBox {
+                                ReplyField {
                                     id: field
-                                    objectName: "password"
+                                    objectName: "reply"
+                                    editorName: "password"
                                     width: parent.width
-                                    password: !Request.echo
                                     enabled: !Request.unavailable && !Request.closing
-                                    readOnly: Request.checking
+                                    readOnly: !Request.asking || Request.checking
                                     placeholderText: Request.echo ? "" : qsTr("Password")
+                                    question: Request.promptText !== "" ? Request.promptText : qsTr("Password")
                                     focus: true
-                                    Accessible.name: Request.promptText !== "" ? Request.promptText : qsTr("Password")
                                     onAccepted: window.answer()
-                                onActiveFocusChanged: if (activeFocus) Qt.callLater(window.reveal, fieldRow)
+                                    onActiveFocusChanged: if (activeFocus) Qt.callLater(window.reveal, fieldRow)
                                 }
                                 // Its beats in twelfths of `fast`: 270 ms at Vela's
                                 // speed, scaled with every other duration.
@@ -500,17 +522,19 @@ Window {
                 Row {
                     anchors { fill: parent; margins: 24 }
                     spacing: 8
-                    Button {
+                    AnswerButton {
+                        request: field.item
                         width: (parent.width - 8) / 2
                         accent: true
                         text: qsTr("Yes")
                         usable: window.canAnswer
-                        onClicked: window.answer()
+                        onAnswered: window.answer()
                     }
-                    Button {
+                    AnswerButton {
+                        request: field.item
                         width: (parent.width - 8) / 2
                         text: qsTr("No")
-                        onClicked: Request.cancel()
+                        onAnswered: Request.cancel()
                     }
                 }
             }

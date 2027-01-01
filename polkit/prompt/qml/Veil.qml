@@ -21,7 +21,7 @@ Window {
 
     Rectangle {
         anchors.fill: parent
-        color: Theme.veil
+        color: Theme.veilFor(window)
         opacity: 0
         Component.onCompleted: opacity = Qt.binding(() => Request.closing ? 0 : 1)
         Behavior on opacity { Eased { duration: Request.closing ? Theme.normal : Theme.slow } }

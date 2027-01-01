@@ -31,6 +31,7 @@ Window {
     function show() {
         const question = BluetoothPrompts.dialog
         if (question.id === undefined) {
+            view.discardAnswer()
             motion.close()
             return
         }
@@ -61,7 +62,10 @@ Window {
         height: d.panelHeight
         scaleFrom: 1.05
         duration: Theme.normal
-        onClosed: root.visible = false
+        onClosed: {
+            root.visible = false
+            d.question = {}
+        }
 
         Shadow {
             id: shadow
@@ -86,8 +90,12 @@ Window {
                 x: 24
                 y: 24
                 width: parent.width - 48
+                enabled: motion.opened
                 question: d.question
-                onAnswered: (response, value) => BluetoothPrompts.answer(response, value)
+                onAnswered: (response, value) => {
+                    if (enabled && d.question.id === BluetoothPrompts.dialog.id)
+                        BluetoothPrompts.answer(response, value)
+                }
             }
             // An answer refused (a code out of range, the screen locked...).
             Text {

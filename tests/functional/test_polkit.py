@@ -131,6 +131,13 @@ class PromptTests(unittest.TestCase):
         # deliver the first password before the field has keyboard focus.
         self.vela.input = self.enterContext(self.vela.input_session())
 
+    def test_prompt_uses_vulkan_even_with_a_different_qt_default(self):
+        prompt = Prompt(self.vela, QT_FORCE_STDERR_LOGGING="1", QSG_RHI_BACKEND="opengl", QT_QUICK_BACKEND="software")
+        prompt.show()
+        self.vela.wait_for_log("vela-polkit-prompt: Qt Quick renders with Vulkan")
+        prompt.send("cancel")
+        self.assertEqual(prompt.wait_exit(), 0)
+
     def test_answer_is_sent_and_done_closes(self):
         prompt = Prompt(self.vela)
         state = prompt.show()
@@ -141,13 +148,18 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(prompt.wait_exit(), 0)
         self.vela.wait_for(no_prompt, what="the prompt gone")
 
-    def test_prompt_uses_vulkan_whatever_the_qt_default(self):
-        prompt = Prompt(self.vela, QT_FORCE_STDERR_LOGGING="1", QSG_RHI_BACKEND="opengl",
-                        QT_QUICK_BACKEND="software")
+    def test_plain_question_starts_with_new_edit_history(self):
+        prompt = Prompt(self.vela)
         prompt.show()
-        self.vela.wait_for_log("vela-polkit-prompt: Qt Quick renders with Vulkan")
-        prompt.send("cancel")
-        self.assertEqual(prompt.wait_exit(), 0)
+        with self.vela.input_session() as send:
+            send("sleep", KEYMAP_PAUSE, "type", "sample", "key", "ctrl+a", "key", "BackSpace", "sleep", "80")
+            prompt.send("request 1 Visible answer")
+            send("sleep", KEYMAP_PAUSE, "key", "ctrl+z", "type", "plain", "key", "Return", "key", "Return")
+            self.assertEqual(prompt.read_line(), "response plain")
+            self.assertFalse(prompt.pending)
+            prompt.assert_silent(seconds=0.2)
+            prompt.send("done")
+            self.assertEqual(prompt.wait_exit(), 0)
 
     def test_wrong_answer_then_retry(self):
         prompt = Prompt(self.vela)

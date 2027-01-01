@@ -170,6 +170,7 @@ set(VELA_QML_FILES
     qml/TaskbarButton.qml
     qml/TaskbarApps.qml
     qml/StartMenu.qml
+    qml/StartFooter.qml
     qml/GlassEdge.qml
     qml/startkeys.js
     qml/AppTile.qml
@@ -181,11 +182,8 @@ set(VELA_QML_FILES
     qml/NotificationPopups.qml
     qml/NotificationToast.qml
     qml/Menus.qml
-    qml/menufilter.js
     qml/Styles.qml
     qml/ContextMenu.qml
-    qml/MenuPanel.qml
-    qml/MenuStack.qml
     qml/MenuTextField.qml
     qml/MenuTextBox.qml
     qml/TextMenu.qml
@@ -193,9 +191,14 @@ set(VELA_QML_FILES
     qml/BluetoothDialog.qml
     qml/BluetoothDevices.qml
     qml/SourceChooser.qml
+    qml/DialogWindow.qml
+    qml/PropertiesWindow.qml
     qml/PropertiesDialog.qml
     qml/CheckBox.qml
     qml/QuickSettings.qml
+    qml/WifiDraft.qml
+    qml/WifiKey.qml
+    qml/QuickToggle.qml
     qml/QsTile.qml
     qml/QuickSettingsTile.qml
     qml/NotificationCenter.qml
@@ -203,6 +206,7 @@ set(VELA_QML_FILES
     qml/NotificationList.qml
     qml/FullPanel.qml
     qml/TaskView.qml
+    qml/DesktopActions.qml
     qml/CapsLockOsd.qml
     qml/DesktopOsd.qml
     qml/VolumeOsd.qml
@@ -212,6 +216,7 @@ set(VELA_QML_FILES
     qml/TrayIcon.qml
     qml/TrayOverflow.qml
     qml/TaskbarTooltip.qml
+    qml/FileDialogsWindow.qml
     qml/FileDialogs.qml
     qml/ClipboardPanel.qml
     qml/ClipboardList.qml
@@ -439,6 +444,7 @@ if(VELA_BUILD_TOOLS)
         THEMES_DIR="${PROJECT_SOURCE_DIR}/themes"
         THEME_QML="${PROJECT_SOURCE_DIR}/common/controls/Theme.qml"
         STYLES_QML="${PROJECT_SOURCE_DIR}/shell/qml/Styles.qml"
+        WINDOW_MATERIAL_H="${PROJECT_SOURCE_DIR}/common/src/windowmaterial.h"
         THEMEFILE_CPP="${PROJECT_SOURCE_DIR}/common/src/themefile.cpp")
     target_compile_options(vela-themefile-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-themefile-test PRIVATE vela-themefile vela-theme-tokens Qt6::Core Qt6::Gui Qt6::Test)
@@ -592,10 +598,10 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME shell-service-models COMMAND vela-service-models-test TIMEOUT 90)
 
     # Switches backed by NetworkManager move at once and come back if the
-    # service fails (src/requested.h), against a fake on a private bus.
+    # service fails (common/src/requested.h), against a fake on a private bus.
     qt_add_executable(vela-requested-switches-test
         tests/requested_switches.cpp
-        src/requested.h)
+        ${PROJECT_SOURCE_DIR}/common/src/requested.h)
     target_include_directories(vela-requested-switches-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/src)
     target_compile_options(vela-requested-switches-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-requested-switches-test PRIVATE vela-system-status Qt6::Test)
@@ -697,7 +703,7 @@ if(VELA_BUILD_TOOLS)
 endif()
 
 vela_add_translations(vela-shell i18n
-    SOURCE_TARGETS vela-settings-catalog vela-shell vela-bluetooth-client vela-bluetooth-ui
+    SOURCE_TARGETS vela-settings-catalog vela-shell vela-controls vela-bluetooth-client vela-bluetooth-ui
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
     vela-battery vela-shell-config vela-calculator vela-toplevels vela-clipboard

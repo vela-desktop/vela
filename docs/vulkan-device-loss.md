@@ -92,40 +92,97 @@ and Files exit without a signal with reconnection enabled.
 
 ## Qt Quick windows across a restart
 
-On the 0.3 branch Files and Settings render with Vulkan. With Qt 6.12.1, a Vulkan
-window left alone while Qt replaces a broken Wayland connection keeps its
-swapchain for the old display. After a compositor restart both apps then
-crashed or never came back, while their OpenGL builds recovered.
+In 0.3 Files and Settings select Vulkan for every session. With Qt 6.12.1,
+resetting the Wayland connection could leave the render thread presenting to
+a swapchain for the old display. This also reproduced on the preceding
+Files and Settings builds when explicitly selecting Vulkan. A new surface
+may even have the same handle. Keeping a Qt window object alive is useful
+for its state, but it does not make the old swapchain reusable.
 
-[`recoverAfterReconnect()`](../common/src/windowrecovery.cpp) watches for
-screen removal and for the compositor global going away on Qt's registry
-queue. The latter covers Qt's placeholder screen when all monitors have gone.
-Only a connection error starts recovery, so unplugging a monitor keeps the
-window. It releases the background effects and calls `QWindow::destroy()` while
-the old display still exists, which retires the swapchain through the normal
-platform surface event. Once Qt has a working connection it binds the effects
-again and shows the window. The process, its QML state and models survive.
+[Application](../common/src/windowrecovery.cpp) observes screen removal and
+retirement of the compositor global on Qt's registry queue. The latter
+covers Qt's placeholder screen when all monitors have gone. Only a
+connection error starts recovery. On that signal the application drops
+borrowed Wayland objects and calls `QWindow::destroy()` on its Qt Quick
+windows while the old display still exists. This lets Qt Quick retire its
+swapchain through the normal platform surface event. After Qt reconnects
+and the display is healthy, Vela rebinds its effects and restores the
+surviving visible roots with the active one last. An ordinary monitor
+removal keeps the platform windows. A hidden window can remain a live
+document, so discard the document only on an accepted close.
 
-The authentication prompt draws with Vulkan too and crashed the same way, but
-it has nothing to recover: the agent it answers to ends with the compositor.
-It removes `QT_WAYLAND_RECONNECT` from its own environment, so Qt exits as soon
-as the connection breaks ([polkit agent](polkit-agent.md#43-queue-and-cancellation)).
+QtWayland 6.7 and 6.8 can release the surface during hide before
+Qt Quick has retired its swapchain. On Mesa this could abort even a
+normal close. On those versions [the rendering policy](../common/src/renderingpolicy.cpp)
+sends the platform surface retirement event at the start of the hide.
+It covers secondary Qt Quick windows as well as application roots.
+A refused close keeps the surface. Qt 6.9 and newer use their normal
+event order. The [window test](../common/tests/windows_test.cpp) checks
+a fresh frame after hide and show, a refused close and reopening after
+an accepted close. Run it under Vela through `test_apps.WindowEffects`.
 
-A Qt file dialog drawn in process owns a second Vulkan surface. It is closed
-through its normal path first, since restoring only its platform window leaves
-a dialog that cannot be dismissed. Reopen it after the restart.
+A transient in-process Qt file dialog owns a second Vulkan surface.
+Cancel it through its normal close path before destroying the parent.
+Restoring only its platform window can leave an unresponsive dialog.
+The Background page test reopens it after reconnect and dismisses it
+with Escape. This check uses Qt's own dialog with portals disabled.
 
-Some state is lost, as it was with OpenGL. A maximized window comes back
-maximized but forgets its previous size. The Display page keeps its own
-connection and needs Settings to be reopened. xdg-shell tells a client nothing
-about being minimized, so a minimized window can reappear.
+Settings ends shortcut recording and creates a new output management
+client. It never replays a pending display preview. Each maximized or
+fullscreen app window remembers its last normal size. A client shortcut
+can change the Qt window state before the compositor sends the size for
+the restored window. Vela 0.3 waits for Qt to deliver the compositor's
+reply before applying the saved size once. A platform state event covers
+the case where the dimensions stay the same. This keeps the default for
+other clients and leaves subsequent manual resizes alone.
 
-`Recovery` in [test_apps.py](../tests/functional/test_apps.py) kills only the
-disposable supervised child, with and without outputs, maximized and under a
-file dialog. It requires the same process, new buffers on the new connection
-and a new frame after input. It does not reset the GPU. `PromptAcrossARestart`
-and `AgentTests` in [test_polkit.py](../tests/functional/test_polkit.py) do the
-same under an open prompt.
+Window placement and compositor-only state can change. In particular
+xdg-shell sends no minimized state to a client, so a minimized window
+can reappear.
+
+[Recovery](../tests/functional/test_apps.py) kills only the disposable
+supervised child. It checks post-restart buffer attachments, new
+swapchains where Qt logs them, effects, tab state, independent journal
+windows and output management. It restores a window from the compositor
+and uses F10 and F11 in a resized test client to check both client
+requests. Repeat while animating, after unplugging all outputs and with
+a second rapid restart. The 0.3 check used a Radeon
+RX 9070 XT with RADV, virtual outputs from 60 to 360 Hz at 100%, 125% and
+150%, and Qt 6.12.1. It exercised connection loss, without resetting
+the GPU or testing physical hotplug.
+
+The authentication prompt uses Vulkan too. Its agent exits with the
+compositor. The prompt clears `QT_WAYLAND_RECONNECT` before starting Qt
+so a disconnect ends the request. [The prompt and agent tests](../tests/functional/test_polkit.py)
+check that a fresh request works after the supervisor restarts the
+compositor. See [queue and cancellation](polkit-agent.md#43-queue-and-cancellation).
+
+## Reopening a window on Mesa Venus
+
+Hiding a Qt 6.12.1 window retires its Wayland role and commits a null
+buffer. An immediate show can assign another role to the same surface.
+On Fedora 45 with Mesa Venus 26.3.2 and wlroots 0.20.2 the Wayland trace
+showed a presentation worker attaching the **previous** frame after the
+null commit. The compositor then rejected the next role because the
+surface still had a buffer. All ten unmodified runs disconnected. Forcing
+scene graph release still reproduced the failure. Deferring native window
+destruction until the next event loop turn missed immediate reopens.
+
+Since 0.3 [Vela's Qt Quick clients](../common/src/renderingpolicy.cpp)
+default to `VN_PERF=no_async_present` before creating the application.
+This Mesa Venus option orders the present with the hide. It preserves
+the Vulkan render loop, live panels and the normal graphics retention
+period. It may make a Venus render thread wait longer in present.
+Vela's external launch helpers drop the injected default. An explicit
+driver setting, even an empty value, takes precedence and can restore
+the original behavior. Other Vulkan drivers do not use this option.
+
+In the same VM, 100 independent runs of
+[`WindowTest::discovery`](../common/tests/windows_test.cpp) passed with
+five immediate hide, resize and show cycles per run, followed by another
+show after restoring the peer's blur. Each cycle requires a new swap.
+Repeat on Qt or Mesa updates with the option explicitly cleared and
+remove this workaround when both forms of reopening work without it.
 
 ## Resource and synchronization ownership
 

@@ -189,7 +189,7 @@ Window {
             objectName: "volumePill"
             anchors.fill: parent
             radius: root.expressive ? height / 2 : Theme.radiusOverlay
-            color: Theme.surface
+            color: Theme.panel(root, Theme.surface)
             border.width: root.expressive ? 0 : 1
             border.color: Theme.stroke
 

@@ -11,8 +11,9 @@ Experimental channel. The targets for 0.3–0.6 are provisional. See
 so far.
 
 <a id="03--touch-pen-input-methods-and-on-screen-keyboard-indicative"></a>
+<a id="03--input-and-experimental-hdr-indicative"></a>
 
-## 0.3 — Input and experimental HDR (indicative)
+## 0.3 — Input, UI toolkit and experimental HDR (indicative)
 
 Everything merged into `main` ships in the next Beta (0.3); until then it is on
 the Experimental channel.
@@ -45,6 +46,12 @@ the Experimental channel.
   aligned Arch, Fedora and Ubuntu packaging around a single branch-specific
   version defined in `packaging/versions.conf`
   ([#373](https://github.com/vela-desktop/vela/pull/373)).
+- The shell and Files now share the same [context menu stack](renderer.md#14-context-menus).
+  Settings cards give their controls accessible names
+  ([#465](https://github.com/vela-desktop/vela/pull/465),
+  [#484](https://github.com/vela-desktop/vela/pull/484)).
+  App tooltips use the shared `HoverTip` to stay inside the window
+  ([#488](https://github.com/vela-desktop/vela/pull/488)).
 - **Benchmarks (`vela-bench`):** isolated TTY session qualification (P0,
   [#353](https://github.com/vela-desktop/vela/pull/353)), campaign core
   planner, resumable instrument checks and offline reports (P1,
@@ -67,7 +74,8 @@ keyboard.
 - **Touch, pressure-sensitive pen and tablet mode.**
   [Steps 1 and 2](touch.md#11-steps) cover native `wl_touch`, pointer
   compatibility including X11, pen buttons, gestures, decorations and
-  controls that work without hover. Step 3 covers pen pressure, tilt,
+  controls that work without hover. Hardware validation remains open.
+  Step 3 covers pen pressure, tilt, eraser, curves,
   tablet mode and sensor rotation.
   Mapping multiple external touchscreens to outputs remains explicitly
   outside the initial design unless separately scoped.
@@ -93,6 +101,37 @@ rotation/scaling and gestures, touch-only unlock and password entry,
 IME/Xwayland interoperability; no regressions for existing desktop
 input, compositor or GPU behavior.
 
+The **[Vela UI Toolkit](ui-toolkit.md)** targets 0.3. A developer
+should be able to build a complete Vela application in Qt Quick using
+the same components as the desktop. A change to a shared control should
+reach the shell and applications together, including keyboard navigation,
+screen-reader access, touch interaction and fractional scaling.
+
+- Consolidate `Vela.Controls`, themes and motion into one internal toolkit.
+  Define shared design tokens for color, typography, spacing, shape,
+  iconography, effects and animation. Keep compositor decorations aligned
+  through the same values while the compositor stays in C17 without Qt.
+- Provide controls, layouts, navigation, actions, dialogs and menus,
+  together with window and application setup. Remove dependencies from
+  shared UI code back into the shell. Document how to build and use it
+  and prove it with a [two-window application](ui-toolkit.md#the-reference-application)
+  built independently of the desktop. Exercise large collections,
+  concurrent edits and recovery from failed operations.
+- Use the [component inventory](ui-toolkit.md#component-inventory) to
+  track adoption in the shell, Settings, Files and other first-party
+  Qt Quick interfaces. Test both looks, including transitions between
+  touch, keyboard and mouse. The shared menu move, gallery and preference
+  rows are early steps. [Completion](ui-toolkit.md#what-completes-03)
+  requires real workflows and a comparison of the whole migration
+  against the desktop before it began.
+
+**[Desktop portals](desktop-portals.md)** also target 0.3. Give apps a
+dedicated file chooser with Files navigation and selection. Publish
+application colors and reduced motion through the Settings portal.
+Select both backends only in Vela. Keep the existing GTK and KDE
+fallbacks and wlr capture. Support Wayland window parenting for the
+chooser, including across displays.
+
 **Experimental HDR** is a parallel candidate for 0.3. The initial scope of
 [renderer stage S7](renderer.md#11-stages) is 10-bit HDR output on compatible
 DRM/KMS displays, with Wayland `color-management-v1` support for parametric
@@ -113,17 +152,12 @@ taskbar layouts such as uncombined buttons, system sounds, font and regional
 settings, and printing/scanning integration. Which of these belongs in 0.4
 is provisional.
 
-**Vela UI Toolkit:** consolidate the existing shared `Vela.Controls`, theme
-and motion infrastructure into a reusable Qt Quick/QML toolkit for the
-redesign. Define common design tokens, typography, iconography, controls,
-layouts, dialogs, menus, effects and animation policies, with keyboard and
-screen-reader accessibility, touch input and fractional scaling built in.
-Migrate the shell, Settings, Files and other first-party Qt interfaces
-incrementally, and remove dependencies from shared UI code back into the
-shell. Keep compositor-owned chrome visually aligned through shared design
-tokens without introducing a Qt dependency into the compositor. Reuse Qt
-rather than replacing it; a separate toolkit repository is an option once
-its boundaries and build interfaces are established.
+Use the [0.3 toolkit](ui-toolkit.md) to develop the new
+default look. Explore typography, icons, layouts, materials and motion in
+the gallery, then apply them across the desktop. Compare the compositor's
+decorations with the shell and applications on the same display. Preserve
+interaction, accessibility and compatibility with existing themes as
+each surface adopts the design.
 
 **Design development is intentionally independent of release integration.**
 A dedicated long-lived branch may be used for gradual exploration and
@@ -144,12 +178,12 @@ ideas, not a commitment to imitate another desktop.
 
 Candidate larger systems work:
 
-- **Vela UI Toolkit maturation:** extend the toolkit with reusable application
-  patterns, documented and versioned QML/CMake interfaces, component tests
-  and example applications. Use it for new first-party applications and
-  complete any remaining migrations from the 0.4 redesign. Evaluate
+- **Vela UI Toolkit maturation:** extend the application patterns, examples
+  and component tests as new first-party applications adopt the toolkit.
+  Complete any remaining migrations from the 0.4 redesign. Define versioning
+  and compatibility for the documented QML and CMake interfaces. Evaluate
   standalone packaging, an independent repository and third-party developer
-  support once the interfaces are sufficiently stable.
+  support once those interfaces are sufficiently stable.
 - Per-display ICC profiles and broader color-management support.
 - Hybrid/multi-GPU rendering and device selection, plus optional
   per-monitor virtual desktops where the architecture permits.
@@ -180,9 +214,11 @@ own design, cost/maintenance analysis and definition of done.
 | **Always-on-top** | in PR | [#108](https://github.com/vela-desktop/vela/pull/108) | draft; review and test | unassigned (deferred from 0.2) |
 | **Desktop preferences** | [#236](https://github.com/vela-desktop/vela/issues/236) | [#235](https://github.com/vela-desktop/vela/pull/235) | open fix PR | 0.2.x / 0.3 candidate |
 | **Text input and IME** | reconcile with OSK | — | not implemented | 0.3 proposed |
-| **Touch, pen and tablet mode** | [Touch and pen](touch.md) | [#94](https://github.com/vela-desktop/vela/pull/94) | steps 1 and 2 in draft, step 3 planned | 0.3 proposed |
+| **Touch, pen and tablet mode** | [Touch and pen](touch.md) | [#94](https://github.com/vela-desktop/vela/pull/94) | steps 1 and 2 merged, hardware checks and step 3 pending | 0.3 proposed |
 | **On-screen keyboard** | [#95](https://github.com/vela-desktop/vela/pull/95) | #95 (design) | design open, code pending | 0.3 proposed |
 | **Experimental HDR** (renderer S7) | [renderer §11](renderer.md#11-stages) | — | not implemented | 0.3 candidate |
+| **Vela UI Toolkit** | [Toolkit guide](ui-toolkit.md) | [#440](https://github.com/vela-desktop/vela/pull/440) | application toolkit, gallery, reference app and desktop migrations in review | 0.3 |
+| **Desktop portals** | [Portal guide](desktop-portals.md) | based on [#440](https://github.com/vela-desktop/vela/pull/440) | Files, Settings and cross-client Wayland dialogs | 0.3 |
 | **Benchmark suite** | in PR | [#109](https://github.com/vela-desktop/vela/pull/109) | P0–P2 merged ([#353](https://github.com/vela-desktop/vela/pull/353), [#355](https://github.com/vela-desktop/vela/pull/355), [#358](https://github.com/vela-desktop/vela/pull/358)); further stages ongoing | 0.3 / unassigned |
 
 ## Next — Not yet assigned to a release
@@ -192,7 +228,6 @@ provisional targets.
 
 | Candidate | Status |
 |---|---|
-| Native xdg-desktop-portal-vela backend where beneficial | Design separately; retain GTK for generic dialogs and xdg-desktop-portal-wlr for screencast/screenshots until a tested replacement exists |
 | Window rules, remembering position/size, cross-monitor/desktop shortcuts and picture-in-picture | Unscheduled |
 | Super+P projection menu, mirroring and improved VRR/animation policy | Unscheduled; physical display validation required |
 | External touchscreen-to-output mapping beyond initial #94 scope | Unscheduled |

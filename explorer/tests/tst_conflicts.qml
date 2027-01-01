@@ -69,13 +69,13 @@ Item {
         function test_error_above_pending_conflict() {
             firstConflict()
             win.showError("Failed elsewhere")
-            const top = win.activePrompt
+            const top = win.inputRoute.overlay
             verify(top !== prompt)
             waitForRendering(top)
             mouseClick(findChild(top, "button:ok"))
             tryCompare(top, "visible", false)
             compare(answers.count, 0)
-            verify(win.activePrompt === prompt)
+            verify(prompt.current)
             keyClick(Qt.Key_Escape)
             tryCompare(answers, "count", 1)
             compare(answers.signalArguments[0][0], "cancel")
@@ -83,7 +83,7 @@ Item {
 
         function test_delayed_action_data() {
             const rows = []
-            for (const kind of ["item", "rename"]) {
+            for (const kind of ["item", "overflow", "rename"]) {
                 rows.push({ tag: kind, kind, changed: false })
                 rows.push({ tag: kind + "-changed", kind, changed: true })
             }
@@ -98,8 +98,11 @@ Item {
             const key = page.model.listedKey(path)
             verify(key)
             const command = row.kind === "rename" ? "file.rename" : "file.delete"
-            const entry = page.itemEntries([path])[0].iconRow.find(e => e.key === command)
-            verify(entry)
+            const button = findChild(page, "command:" + command)
+            tryVerify(() => button && button.enabled)
+            const entry = row.kind === "item"
+                ? page.itemEntries([path])[0].iconRow.find(e => e.key === command)
+                : button.entry([path])
             if (row.changed) {
                 verify(Ops.replaceFixture())
                 page.model.reload()
@@ -125,7 +128,7 @@ Item {
 
         function test_next_question(data) {
             firstConflict()
-            verify(win.activePrompt === prompt && prompt.text.includes("first.txt"))
+            verify(prompt.current && prompt.text.includes("first.txt"))
             blocked()
             if (data.accessible)
                 verify(Ops.press(findChild(prompt, "button:replace")))

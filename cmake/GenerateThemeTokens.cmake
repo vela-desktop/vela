@@ -6,8 +6,8 @@ cmake_minimum_required(VERSION 3.22)
 # The tokens a theme file may set (common/src/themefile.h), with their type:
 # every `readonly property <color|int|real|bool|string> <name>: ... themed("<token>"`
 # of Theme.qml (the shared colors, radii and variants), plus the shell surface
-# style tokens declared in controls/surface-tokens.txt (verified against
-# shell/qml/Styles.qml by shell-themefile).
+# and window material tokens declared in controls/surface-tokens.txt
+# (verified against their readers by shell-themefile).
 set(THEME_QML "${CONTROLS}/Theme.qml")
 set(SURFACE_TOKENS "${CONTROLS}/surface-tokens.txt")
 set(theme_tokens "")

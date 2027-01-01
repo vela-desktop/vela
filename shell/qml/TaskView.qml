@@ -14,7 +14,9 @@ FullPanel {
     id: root
 
     // The current desktop or the one previewed with a hover or a hold.
-    property int shown: Desktops.current
+    property string shownKey
+    readonly property int shown: shownKey && Desktops.keys.includes(shownKey)
+        ? Desktops.keys.indexOf(shownKey) : Desktops.current
     property var windows: [] // [{id, title, appId, workspace}]
     property int revision: 0 // grows at every preview ready
     property var aspects: ({}) // id -> preview width/height
@@ -26,7 +28,7 @@ FullPanel {
             close()
             return
         }
-        shown = Desktops.current
+        shownKey = ""
         Menus.taskViewOpen = true
         refresh()
         Capture.capture(windows.map(w => w.id))
@@ -46,7 +48,8 @@ FullPanel {
     onHeightChanged: updateBlur()
     function close() {
         motion.close(!visible)
-        renaming = -1
+        renaming = ""
+        peek.stop()
         // The desktop chosen here arrives a moment later: no name in the
         // middle of the output.
         releaseFlag.restart()
@@ -79,7 +82,8 @@ FullPanel {
         function onChanged() {
             if (root.visible) {
                 root.refresh()
-                if (root.shown >= Desktops.count) root.shown = Desktops.current
+                if (!Desktops.keys.includes(root.renaming))
+                    root.renaming = ""
             }
         }
     }
@@ -99,7 +103,7 @@ FullPanel {
     Rectangle {
         id: backdrop
         anchors.fill: parent
-        color: Theme.backdrop
+        color: Theme.panel(root.host, Theme.backdrop)
         opacity: motion.opacity
         MouseArea {
             anchors.fill: parent
@@ -114,38 +118,39 @@ FullPanel {
         Menus.open(entries, p.x, p.y, { screen: root.Screen.name })
     }
     function windowMenu(w) {
-        const moveTo = []
-        for (let i = 0; i < Desktops.count; ++i) {
-            if (i !== w.workspace) {
-                const index = i
-                moveTo.push({ text: Desktops.names[i].replace(/&/g, "&&"), action: () => Desktops.moveWindow(w.id, index) })
-            }
-        }
-        moveTo.push({ separator: true })
-        moveTo.push({ text: qsTr("&New desktop"), icon: "list-add", action: () => Desktops.moveWindowToNew(w.id) })
+        const moveTo = actions.destinations(w.id, w.workspace)
+        if (moveTo.length > 0)
+            moveTo.push({ separator: true })
+        moveTo.push({ get text() { return qsTr("&New desktop") }, icon: "list-add", action: () => Desktops.moveWindowToNew(w.id) })
         const appSticky = Desktops.stickyApps.indexOf(w.appId) >= 0
         return [
-            { text: qsTr("Snap &left"), icon: "window-snap-left", action: () => { Shell.windowAction(w.id, "snap-left"); root.close() } },
-            { text: qsTr("Snap &right"), icon: "window-snap-right", action: () => { Shell.windowAction(w.id, "snap-right"); root.close() } },
+            { get text() { return qsTr("Snap &left") }, icon: "window-snap-left", action: () => { Shell.windowAction(w.id, "snap-left"); root.close() } },
+            { get text() { return qsTr("Snap &right") }, icon: "window-snap-right", action: () => { Shell.windowAction(w.id, "snap-right"); root.close() } },
             { separator: true },
-            { text: qsTr("&Move to"), enabled: w.workspace !== -1, children: moveTo },
-            { text: qsTr("&Show this window on all desktops"), checked: w.workspace === -1, action: () => Desktops.setWindowSticky(w.id, w.workspace !== -1) },
-            { text: qsTr("Show windows from this &app on all desktops"), checked: appSticky, enabled: w.appId !== "", action: () => Desktops.setAppSticky(w.id, !appSticky) },
+            { get text() { return qsTr("&Move to") }, enabled: w.workspace !== -1, children: moveTo },
+            { get text() { return qsTr("&Show this window on all desktops") }, checked: w.workspace === -1, action: () => Desktops.setWindowSticky(w.id, w.workspace !== -1) },
+            { get text() { return qsTr("Show windows from this &app on all desktops") }, checked: appSticky, enabled: w.appId !== "", action: () => Desktops.setAppSticky(w.id, !appSticky) },
             { separator: true },
-            { text: qsTr("&Close"), icon: "window-close", action: () => Shell.windowAction(w.id, "close") }
+            { get text() { return qsTr("&Close") }, icon: "window-close", action: () => Shell.windowAction(w.id, "close") }
         ]
     }
-    property int renaming: -1
-    function desktopMenu(index) {
-        return [
-            { text: qsTr("&Rename"), icon: "edit-rename", action: () => root.renaming = index },
-            { text: qsTr("Choose &background"), icon: "draw-brush-symbolic", action: () => { System.trigger("personalize"); root.close() } },
-            { separator: true },
-            { text: qsTr("Move &left"), icon: "go-previous", enabled: index > 0, action: () => Desktops.move(index, index - 1) },
-            { text: qsTr("Move r&ight"), icon: "go-next", enabled: index < Desktops.count - 1, action: () => Desktops.move(index, index + 1) },
-            { separator: true },
-            { text: qsTr("&Close"), icon: "window-close", enabled: Desktops.count > 1, action: () => Desktops.remove(index) }
-        ]
+    property string renaming
+    property string draft
+    function rename(key) {
+        const index = Desktops.keys.indexOf(key)
+        if (visible && index >= 0) {
+            draft = Desktops.names[index]
+            renaming = key
+        }
+    }
+    DesktopActions {
+        id: actions
+        source: Desktops
+        onRenameRequested: key => root.rename(key)
+        onBackgroundRequested: {
+            System.trigger("personalize")
+            root.close()
+        }
     }
 
     // Everything but the backdrop grows in from 1.03, and goes at once.
@@ -395,6 +400,8 @@ FullPanel {
                         delegate: Column {
                             id: desk
                             required property int index
+                            readonly property string key: Desktops.keys[index] ?? ""
+                            readonly property bool editing: key !== "" && root.renaming === key
                             readonly property bool current: index === Desktops.current
                             spacing: 8
 
@@ -447,14 +454,16 @@ FullPanel {
                                         id: deskClose
                                         anchors.fill: parent
                                         hoverEnabled: true
-                                        onClicked: Desktops.remove(desk.index)
+                                        property string target
+                                        onPressed: target = desk.key
+                                        onClicked: Desktops.remove(target)
                                     }
                                 }
                                 HoverHandler {
                                     id: deskHover
                                     onHoveredChanged: {
                                         if (hovered) {
-                                            peek.target = desk.index
+                                            peek.target = desk.key
                                             peek.restart()
                                         } else {
                                             peek.stop()
@@ -465,17 +474,20 @@ FullPanel {
                                     anchors.fill: parent
                                     TouchPress { id: deskTouch }
                                     acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    property string target
+                                    onPressed: target = desk.key
                                     onClicked: mouse => {
+                                        if (target !== desk.key || !target) return
                                         if (deskTouch.touching && deskTouch.moved) return
                                         const held = deskTouch.held()
                                         if (held) {
                                             peek.stop()
-                                            root.shown = desk.index
+                                            root.shownKey = target
                                         }
                                         if (mouse.button === Qt.RightButton || held) {
-                                            root.openMenu(root.desktopMenu(desk.index), parent, mouse.x, mouse.y)
+                                            root.openMenu(actions.desktopMenu(target), parent, mouse.x, mouse.y)
                                         } else {
-                                            Desktops.switchTo(desk.index)
+                                            Desktops.switchTo(target)
                                             root.close()
                                         }
                                     }
@@ -484,7 +496,12 @@ FullPanel {
                                     id: drop
                                     anchors.fill: parent
                                     keys: ["vela-window"]
-                                    onDropped: drag => Desktops.moveWindow(drag.source.windowId, desk.index)
+                                    property string target
+                                    onEntered: target = desk.key
+                                    onDropped: drag => {
+                                        if (target && target === desk.key)
+                                            Desktops.moveWindow(drag.source.windowId, target)
+                                    }
                                 }
                             }
                             // The name; with "Rename" (or a double click) it
@@ -493,10 +510,11 @@ FullPanel {
                                 width: desktops.cardWidth
                                 height: 24
                                 Text {
-                                    visible: root.renaming !== desk.index
+                                    visible: !desk.editing
                                     anchors.centerIn: parent
                                     width: parent.width
                                     text: Desktops.names[desk.index] || ""
+                                    textFormat: Text.PlainText
                                     color: Theme.text
                                     font.pixelSize: Theme.fontBody
                                     font.weight: desk.current ? Font.DemiBold : Font.Normal
@@ -504,11 +522,13 @@ FullPanel {
                                     elide: Text.ElideRight
                                     MouseArea {
                                         anchors.fill: parent
-                                        onDoubleClicked: root.renaming = desk.index
+                                        property string target
+                                        onPressed: target = desk.key
+                                        onDoubleClicked: if (target === desk.key) root.rename(target)
                                     }
                                 }
                                 Rectangle {
-                                    visible: root.renaming === desk.index
+                                    visible: desk.editing
                                     anchors.fill: parent
                                     radius: Theme.radius
                                     color: Theme.dialog
@@ -516,24 +536,26 @@ FullPanel {
                                     border.color: Theme.accent
                                 }
                                 MenuTextField {
-                                    visible: root.renaming === desk.index
+                                    visible: desk.editing
                                     anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
                                     verticalAlignment: TextInput.AlignVCenter
                                     horizontalAlignment: TextInput.AlignHCenter
                                     onVisibleChanged: {
                                         if (visible) {
-                                            text = Desktops.names[desk.index]
+                                            text = root.draft
                                             selectAll()
                                             forceActiveFocus()
                                         }
                                     }
+                                    onTextEdited: if (desk.editing) root.draft = text
                                     onAccepted: {
-                                        if (text.trim() !== "") Desktops.rename(desk.index, text.trim())
-                                        root.renaming = -1
+                                        if (!desk.editing) return
+                                        if (text.trim() !== "") Desktops.rename(root.renaming, text.trim())
+                                        root.renaming = ""
                                         content.forceActiveFocus()
                                     }
                                     Keys.onEscapePressed: {
-                                        root.renaming = -1
+                                        root.renaming = ""
                                         content.forceActiveFocus()
                                     }
                                 }
@@ -591,8 +613,8 @@ FullPanel {
     // Hovering a desktop, after a moment its windows show.
     Timer {
         id: peek
-        property int target: 0
+        property string target
         interval: 250
-        onTriggered: root.shown = target
+        onTriggered: if (Desktops.keys.includes(target)) root.shownKey = target
     }
 }

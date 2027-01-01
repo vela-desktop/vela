@@ -129,11 +129,10 @@
   },
   {
     "classification": "lint", "issue": "#496", "date": "2026-12-29",
-    "scope": "Path end, alphabet wheel and taskbar volume",
+    "scope": "Alphabet wheel and taskbar volume",
     "reason": "These use a fixed viewport or consume wheel deltas for a specific gesture.",
     "evidence": "scripts/tests/test_check_qml_scroll.py",
     "sites": [
-      "explorer/qml/AddressBar.qml scroll: 2a9e6dda84a57554",
       "shell/qml/Alphabet.qml scroll: e215e7b55c57e7c9",
       "shell/qml/TaskbarApps.qml scroll: 8ddb985d8b96c556"
     ]

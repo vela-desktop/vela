@@ -274,7 +274,7 @@ Item {
         function test_dialog_shape_and_actions() {
             dialog.open()
             tryCompare(dialog, "visible", true)
-            const panel = findChild(dialog, "button:delete").parent.parent.parent
+            const panel = findChild(dialog, "dialogPanel")
             compare(panel.radius, Theme.shapeExtraLarge)
             compare(panel.border.width, 0)
             const title = findChild(dialog, "title")

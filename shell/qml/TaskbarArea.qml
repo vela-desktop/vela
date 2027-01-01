@@ -13,7 +13,10 @@ MouseArea {
     readonly property alias touch: finger
     // During a mouse grab the area follows the drag outside its bounds
     // while the hover handler keeps its last position until release.
-    readonly property bool pointing: !finger.touching && (pressed ? containsMouse : pointer.hovered)
+    // A touch in another window suspends hover without moving the mouse.
+    // Re-arm the delay even if the pointer returns inside this same button.
+    readonly property bool pointing: Navigation.hoverAllowed && !finger.touching
+        && (pressed ? containsMouse : pointer.hovered)
 
     TouchPress {
         id: finger

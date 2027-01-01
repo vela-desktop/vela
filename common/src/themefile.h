@@ -59,9 +59,6 @@ const LayerInfo& layerInfo(Layer layer);
 // "taskbar" -> Taskbar; "" -> Theme; anything else -> LayerCount.
 Layer layerFor(const QString& surface);
 
-// The theme when vela.conf names none: Vela Official.
-QString defaultTheme();
-
 // The format this Vela reads; a file asking for another one is not used.
 constexpr int schemaVersion = 1;
 // The longest inherits= chain: more is a mistake, not a theme.

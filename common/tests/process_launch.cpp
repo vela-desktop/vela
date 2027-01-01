@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Real child processes: no private SDF setting leaks, but a user override does.
+// Only inherited rendering options should reach other applications.
 #include "processlaunch.h"
 
 #include <QCoreApplication>
@@ -18,13 +18,24 @@ constexpr auto setting = "QSG_DISTANCEFIELD_ANTIALIASING";
 constexpr auto retained = "VELA_PROCESS_LAUNCH_TEST_KEEP";
 constexpr auto activation = "XDG_ACTIVATION_TOKEN";
 
+QString venusSetting(const QString& aa)
+{
+    if (aa == QLatin1String("subpixel")) {
+        return QStringLiteral("no_async_queue_submit");
+    }
+    return aa == QLatin1String("gray") ? QStringLiteral("no_async_present") : QString();
+}
+
 /** Check isolation and the activation token observed inside an actual child. */
 bool childIsCorrect(const QString& expected, const QString& token = {})
 {
     const bool aa = expected == QLatin1String("unset")
         ? !qEnvironmentVariableIsSet(setting)
         : qEnvironmentVariableIsSet(setting) && qEnvironmentVariable(setting) == expected;
-    return aa && qgetenv(retained) == "retained"
+    const bool present = expected == QLatin1String("unset")
+        ? !qEnvironmentVariableIsSet("VN_PERF")
+        : qEnvironmentVariableIsSet("VN_PERF") && qEnvironmentVariable("VN_PERF") == venusSetting(expected);
+    return aa && present && qgetenv(retained) == "retained"
         && (token.isNull() || qgetenv(activation) == token.toUtf8());
 }
 
@@ -84,6 +95,7 @@ bool reusedProcessesAreCurrent()
         const QString expected = mode == 0 ? QStringLiteral("unset") : QStringLiteral("subpixel");
         if (mode != 0) {
             qputenv(setting, "subpixel");
+            qputenv("VN_PERF", "no_async_queue_submit");
         }
         const QStringList arguments { QStringLiteral("--probe"), expected, token };
         child.setProgram(program);
@@ -154,6 +166,7 @@ bool chosenCursorReachesApps()
 bool checkCase(const QString& expected)
 {
     qunsetenv(retained);
+    vela::process::setPrivateEnvironmentDefault("VN_PERF", "no_async_present");
     vela::process::setPrivateEnvironmentDefault(setting, "gray");
     vela::process::setPrivateEnvironmentDefault(setting, "gray"); // idempotence
     // Variables set after policy initialization must reach new children too.
@@ -162,7 +175,9 @@ bool checkCase(const QString& expected)
     const bool correctParent = expected == QLatin1String("unset")
         ? parentValue == QLatin1String("gray")
         : parentValue == expected;
-    if (!correctParent || !launchChildren(expected)) {
+    const auto present =
+        expected == QLatin1String("unset") ? QStringLiteral("no_async_present") : venusSetting(expected);
+    if (!correctParent || qEnvironmentVariable("VN_PERF") != present || !launchChildren(expected)) {
         std::fprintf(stderr, "FAIL: child process environment (%s)\n", qPrintable(expected));
         return false;
     }
@@ -196,6 +211,7 @@ int main(int argc, char** argv)
     }
 
     qunsetenv(setting);
+    qunsetenv("VN_PERF");
     if (!checkCase(QStringLiteral("unset"))) {
         return 1;
     }
@@ -207,16 +223,18 @@ int main(int argc, char** argv)
     // Later environment changes must survive: launchers cannot use a startup
     // snapshot, which would discard updated Wayland activation tokens too.
     qputenv(setting, "subpixel");
+    qputenv("VN_PERF", "no_async_queue_submit");
     if (!launchChildren(QStringLiteral("subpixel"))) {
         std::fprintf(stderr, "FAIL: later environment change was discarded\n");
         return 1;
     }
 
     // Fresh parents distinguish user-supplied values from injected defaults.
-    for (const auto& value : { QStringLiteral("subpixel"), QString() }) {
+    for (const auto& value : { QStringLiteral("subpixel"), QStringLiteral("gray"), QString() }) {
         QProcess overridden;
         QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
         environment.insert(QString::fromLatin1(setting), value);
+        environment.insert(QStringLiteral("VN_PERF"), venusSetting(value));
         environment.insert(QString::fromLatin1(retained), QStringLiteral("retained"));
         overridden.setProcessEnvironment(environment);
         overridden.start(QCoreApplication::applicationFilePath(), { QStringLiteral("--override-parent"), value });

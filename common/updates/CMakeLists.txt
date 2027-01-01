@@ -9,8 +9,7 @@ add_library(vela-updates-client STATIC
     updates.cpp
     updates.h)
 set_target_properties(vela-updates-client PROPERTIES AUTOMOC ON)
-# requested.h: the switch shown at once (shell/src).
-target_include_directories(vela-updates-client PUBLIC ${PROJECT_SOURCE_DIR}/common ${PROJECT_SOURCE_DIR}/shell/src)
+target_include_directories(vela-updates-client PUBLIC ${PROJECT_SOURCE_DIR}/common ${PROJECT_SOURCE_DIR}/common/src)
 target_compile_options(vela-updates-client PRIVATE -Wall -Wextra)
 target_link_libraries(vela-updates-client PUBLIC Qt6::Core Qt6::DBus)
 if(NOT VELA_BUILD_UPDATER)

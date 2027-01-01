@@ -21,6 +21,7 @@ QtObject {
         property string startIconSource: ""
         property int startIconRevision: 0
         property bool clockDate: false
+        readonly property string timeFormat: clockFormat
         property string clockFormat: "HH:mm"
         property bool notificationCount: true
     }
@@ -45,10 +46,11 @@ QtObject {
     property ListModel tray: ListModel {
         property int revision: 0
         onDataChanged: ++revision
+        onRowsMoved: ++revision
         readonly property var entries: {
             revision
             const rows = []
-            for (let i = 0; i < count; ++i) rows.push(Object.assign({ row: i, item: 100 + i }, get(i)))
+            for (let i = 0; i < count; ++i) rows.push(Object.assign({ row: i }, get(i)))
             return rows
         }
         property int activatedRow: -1

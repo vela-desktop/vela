@@ -13,6 +13,7 @@
 #include "themefile.h"
 #include "touch_config.h"
 #include "velaconf.h"
+#include "windowmaterial.h"
 
 #include <QDir>
 #include <QFile>
@@ -20,8 +21,10 @@
 #include <QFont>
 #include <QGuiApplication>
 #include <QPixmapCache>
+#include <QPointer>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSettings>
 
@@ -86,6 +89,24 @@ Appearance::Appearance(QObject* parent, Mode mode)
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(100);
     connect(&m_debounce, &QTimer::timeout, this, &Appearance::watchAndReload);
+    // Coalesce cache invalidation. In particular A -> B -> A cannot
+    // publish a late B to QML once A is current again.
+    m_iconRefresh.setSingleShot(true);
+    m_iconRefresh.setInterval(300);
+    connect(&m_iconRefresh, &QTimer::timeout, this, [this] {
+        const QString mode = light() ? QStringLiteral("l/") : QStringLiteral("d/");
+        const bool modeChanged = mode != m_iconMode;
+        const bool revised = m_current.iconTheme != m_publishedIconTheme;
+        m_iconMode = mode;
+        m_publishedIconTheme = m_current.iconTheme;
+        if (revised) {
+            ++m_iconRevision;
+            emit iconRevisionChanged();
+        }
+        if (modeChanged) {
+            emit iconModeChanged();
+        }
+    });
     reload();
 }
 
@@ -113,36 +134,9 @@ void Appearance::setApplicationIconPaths(const QStringList& paths)
 
 void Appearance::watch()
 {
-    // Whoever writes the files replaces them: the directories are watched too.
-    const QString shellConfig = QSettings(QStringLiteral("Vela"), QStringLiteral("vela-shell")).fileName();
-    // The chosen theme and styles and what they inherit too: editing one shows
-    // at once.
-    QStringList paths { shellConfig, wallpaperTintCachePath(), wallpaperColorCachePath(),
-        vela::language::configPath() };
-    // KDE's icon theme and font, in kdeglobals or a Global Theme's defaults.
-    paths += vela::kde::configFiles(QStringLiteral("kdeglobals"));
-    paths += m_loaded.files();
-    for (const QString& path : std::as_const(paths)) {
-        if (path.isEmpty()) {
-            continue;
-        }
-        const QFileInfo info(path);
-        if (info.exists() && !m_watcher.files().contains(path)) {
-            m_watcher.addPath(path);
-        }
-        if (info.dir().exists() && !m_watcher.directories().contains(info.absolutePath())) {
-            m_watcher.addPath(info.absolutePath());
-        }
-    }
-    // The themes' and styles' directories: a file added, removed or replaced
-    // there (the chosen one may be missing yet) shows at once too.
-    for (int i = 0; i < vela::themes::LayerCount; ++i) {
-        for (const QString& dir : vela::themes::watchedDirectories(vela::themes::Layer(i))) {
-            if (!m_watcher.directories().contains(dir)) {
-                m_watcher.addPath(dir);
-            }
-        }
-    }
+    auto files = vela::kde::configFiles(QStringLiteral("kdeglobals"));
+    files.append(wallpaperTintCachePath());
+    vela::look::watch(m_watcher, files + m_watchedThemes);
     if (!m_watching) {
         m_watching = true;
         connect(&m_watcher, &QFileSystemWatcher::fileChanged, &m_debounce, qOverload<>(&QTimer::start));
@@ -155,6 +149,20 @@ void Appearance::watchAndReload()
     // In this order: a change between the two is read or announced.
     watch();
     reload();
+}
+
+QVariantMap Appearance::appliedStyles() const
+{
+    QVariantMap styles;
+    for (int i = vela::themes::Taskbar; i < vela::themes::LayerCount; ++i) {
+        styles.insert(QLatin1String(vela::themes::layerInfo(vela::themes::Layer(i)).directory), m_current.choice[i]);
+    }
+    return styles;
+}
+
+bool Appearance::styledLayout(bool light) const
+{
+    return vela::themes::setsTaskbarLayout(m_current.loaded.layers[vela::themes::Taskbar].tokens, light);
 }
 
 QStringList Appearance::chosenStyles() const
@@ -194,7 +202,27 @@ QVariantMap Appearance::tonalOf(const QColor& source, bool light) const
 
 QColor Appearance::schemeSource(bool light) const
 {
-    return vela::accent::schemeSource(m_theme, light, m_accentSource, m_chosenAccent, m_wallpaperColor);
+    return m_current.schemeSource(light);
+}
+
+QColor Appearance::Snapshot::schemeSource(bool mode) const
+{
+    return vela::accent::schemeSource(theme, mode, accentSource, chosenAccent, wallpaperColor);
+}
+
+Appearance::TitleBars Appearance::titleBars(const QColor& tint, bool appsLight) const
+{
+    const QColor mica = micaFromTint(tint, true, appsLight);
+    const QColor inactive = micaFromTint(tint, false, appsLight);
+    const auto& theme = m_current.theme;
+    if (!vela::material::customized(theme, appsLight)) {
+        return { mica, inactive };
+    }
+    const auto palette = appsLight == light() ? m_current.tonal : tonalOf(schemeSource(appsLight), appsLight);
+    const QColor tonal = palette.value(QStringLiteral("surface")).value<QColor>();
+    const QColor fill = vela::material::windowFill(theme, appsLight, tonal);
+    return { vela::material::titleBar(fill, mica, tonal, appsLight, true),
+        vela::material::titleBar(fill, inactive, tonal, appsLight, false) };
 }
 
 void Appearance::applySystemFont()
@@ -257,118 +285,91 @@ void Appearance::reload()
         m_hiddenMenuEntries = hidden;
         emit hiddenMenuEntriesChanged();
     }
-    const bool shellLight = shell.value(QStringLiteral("appearance/shellTheme")).toString() == QLatin1String("light");
-    if (m_shellLight != shellLight) {
-        m_shellLight = shellLight;
-        emit shellModeChanged();
-    }
-    const bool light = m_mode == Mode::Shell
-        ? shellLight
-        : shell.value(QStringLiteral("appearance/appTheme")).toString() == QLatin1String("light");
-    QColor chosen(shell.value(QStringLiteral("appearance/accent")).toString());
-    if (!chosen.isValid()) {
-        chosen = vela::defaults::accent();
-    }
-    const vela::accent::Source source =
-        vela::accent::sourceFromString(shell.value(QStringLiteral("appearance/accentSource")).toString());
-    const QColor wallpaper = cachedWallpaperColor();
+    Snapshot next;
+    const auto [files, configuredTheme, shellLight, config] = next.read(shell, m_mode == Mode::Shell, m_current);
     const QColor tint = cachedWallpaperTint();
-    const QColor mica = micaFromTint(tint, true, light);
-    const QColor micaInactive = micaFromTint(tint, false, light);
-    const auto config = vela::conf::read(vela::language::configPath());
-    const vela::conf::Motion motion = vela::conf::motion(config);
+    next.mica = micaFromTint(tint, true, next.light);
+    next.micaInactive = micaFromTint(tint, false, next.light);
     const int holdTime = vela::conf::flag(config, QStringLiteral("touch-hold"), true)
         ? vela_touch_hold_time(config.value(QStringLiteral("touch-hold-time")).toUtf8().constData())
         : 0;
     const int doubleTapTime =
         vela_touch_double_tap_time(config.value(QStringLiteral("touch-double-tap-time")).toUtf8().constData());
     const int tolerance = vela_touch_tolerance(config.value(QStringLiteral("touch-tolerance")).toUtf8().constData());
-    if (holdTime != m_touchHoldTime || doubleTapTime != m_touchDoubleTapTime || tolerance != m_touchTolerance) {
-        m_touchHoldTime = holdTime;
-        m_touchDoubleTapTime = doubleTapTime;
-        m_touchTolerance = tolerance;
-        emit touchChanged();
+    const bool inputChanged =
+        holdTime != m_touchHoldTime || doubleTapTime != m_touchDoubleTapTime || tolerance != m_touchTolerance;
+    m_touchHoldTime = holdTime;
+    m_touchDoubleTapTime = doubleTapTime;
+    m_touchTolerance = tolerance;
+    // Touch settings do not invalidate the palette. Notify after publishing
+    // both, unless a synchronous reload has already superseded these values.
+    const auto notifyTouch =
+        qScopeGuard([guard = QPointer<Appearance>(this), inputChanged, holdTime, doubleTapTime, tolerance] {
+            if (inputChanged && guard && guard->touchHoldTime() == holdTime
+                && guard->touchDoubleTapTime() == doubleTapTime && guard->touchTolerance() == tolerance) {
+                emit guard->touchChanged();
+            }
+        });
+    next.iconTheme = configuredIconTheme();
+    if (files != m_watchedThemes) {
+        m_watchedThemes = files;
+        if (m_watching) {
+            watch();
+        }
     }
-    // The icon theme chosen in Settings (or in KDE): a new one reloads the
-    // icons as a new mode does.
-    const QString iconTheme = configuredIconTheme();
-    const bool iconThemeChanged = iconTheme != m_iconTheme;
-    vela::themes::Loaded loaded = vela::themes::loadConfigured(vela::language::configPath());
-    const QStringList files = loaded.files();
-    const bool filesChanged = files != m_loaded.files();
-    if (filesChanged) {
-        for (const QString& file : m_loaded.files()) {
-            if (!files.contains(file)) {
-                m_watcher.removePath(file);
+    next.accent =
+        vela::accent::userAccent(next.theme, next.light, next.accentSource, next.chosenAccent, next.wallpaperColor)
+            .color;
+    next.tonalSource = next.schemeSource(next.light);
+    next.otherTonalSource = next.schemeSource(!next.light);
+    // HCT solving is only necessary for a new source or mode.
+    next.tonal =
+        next.tonalSource == m_current.tonalSource && next.light == m_current.light && !m_current.tonal.isEmpty()
+        ? m_current.tonal
+        : tonalOf(next.tonalSource, next.light);
+    const QColor fill =
+        vela::material::windowFill(next.theme, next.light, next.tonal.value(QStringLiteral("surface")).value<QColor>());
+    next.background = fill.isValid() ? fill : next.mica;
+    next.backgroundInactive = fill.isValid() ? fill : next.micaInactive;
+    // A shell-only edit updates the lock preview without invalidating the
+    // app palette. Publish both modes before notifying either observer.
+    const bool previewChanged = m_shellLight != shellLight;
+    const bool fileChanged = m_configuredTheme != configuredTheme;
+    m_configuredTheme = configuredTheme;
+    m_shellLight = shellLight;
+    if (next == m_current) {
+        if (previewChanged) {
+            emit shellModeChanged();
+        } else if (fileChanged) {
+            // The lock reads the files afresh, even when the running app
+            // keeps the last good package. Repair can restore that exact one.
+            emit previewThemeChanged();
+        }
+        return;
+    }
+    const bool first = !m_generation;
+    const bool icons = first || next.light != light() || next.iconTheme != m_current.iconTheme;
+    m_current = std::move(next);
+    ++m_generation;
+    if (icons) {
+        applyIconTheme(light(), m_current.iconTheme);
+        if (first) {
+            m_iconMode = light() ? QStringLiteral("l/") : QStringLiteral("d/");
+            m_publishedIconTheme = m_current.iconTheme;
+        } else {
+            // KIconLoader empties its own cache on receipt of a D-Bus signal.
+            m_iconRefresh.start();
+        }
+    }
+    if (!first) {
+        if (previewChanged) {
+            const QPointer<Appearance> guard(this);
+            const auto published = m_generation;
+            emit shellModeChanged();
+            if (!guard || m_generation != published) {
+                return; // A synchronous reload already published the newer generation.
             }
         }
+        emit changed();
     }
-    const QVariantMap theme = loaded.merged();
-    // A style chosen or dropped changes the blur look even with the same keys.
-    const bool themeChanged = theme != m_theme || loaded.layers != m_loaded.layers;
-    m_loaded = std::move(loaded);
-    m_theme = theme;
-    if (filesChanged && m_watching) {
-        watch();
-    }
-    // The accent after the theme: it may ask for the wallpaper's.
-    m_accentSource = source;
-    m_chosenAccent = chosen;
-    const bool wallpaperChanged = wallpaper != m_wallpaperColor;
-    m_wallpaperColor = wallpaper;
-    const QColor accent = vela::accent::userAccent(theme, light, source, chosen, wallpaper).color;
-    // The palette only when its source or the mode changed: the quantized
-    // wallpaper is cached, but a scheme is still some HCT solving.
-    const QColor tonalSource = schemeSource(light);
-    const bool tonalChanged = m_tonal.isEmpty() || tonalSource != m_tonalSource || light != m_light;
-    if (tonalChanged) {
-        m_tonalSource = tonalSource;
-        m_tonal = tonalOf(tonalSource, light);
-    }
-    // The other mode's palette too: with the shell dark and the apps light,
-    // the title bars take the light palette's surface, whose source may
-    // change (the chosen accent) while this mode's stays (the wallpaper's).
-    const QColor otherSource = schemeSource(!light);
-    const bool otherChanged = otherSource != m_otherTonalSource;
-    m_otherTonalSource = otherSource;
-    if (light == m_light && accent == m_accent && mica == m_mica && micaInactive == m_micaInactive
-        && !iconThemeChanged) {
-        // Only the theme, the palette, the wallpaper's color (Settings shows
-        // it) or the motion: the icons stay as they are.
-        if (themeChanged || tonalChanged || otherChanged || wallpaperChanged || motion.effects != m_animationEffects
-            || motion.duration != m_animationDuration) {
-            m_animationEffects = motion.effects;
-            m_animationDuration = motion.duration;
-            emit changed();
-        }
-        return;
-    }
-    m_animationEffects = motion.effects;
-    m_animationDuration = motion.duration;
-    const bool first = !m_accent.isValid();
-    m_light = light;
-    m_accent = accent;
-    m_mica = mica;
-    m_micaInactive = micaInactive;
-    m_iconTheme = iconTheme;
-    applyIconTheme(light); // before QML asks for the icons
-    const QString mode = light ? QStringLiteral("l/") : QStringLiteral("d/");
-    if (first) {
-        m_iconMode = mode;
-        return;
-    }
-    emit changed();
-    // The image://icon prefix a moment later, when the icon caches
-    // (KIconLoader's too, which gets the D-Bus signal) are empty: only then
-    // QML asks for the icons again.
-    QTimer::singleShot(300, this, [this, mode, iconThemeChanged] {
-        if (mode != m_iconMode) {
-            m_iconMode = mode;
-            emit iconModeChanged();
-        }
-        if (iconThemeChanged) {
-            ++m_iconRevision;
-            emit iconRevisionChanged();
-        }
-    });
 }

@@ -4,7 +4,7 @@
 # Vela.Controls (docs/polkit-agent.md §8): theme, controls and blur shared by
 # Vela's Qt Quick interfaces (the shell, Settings, Files, the polkit dialog).
 #
-# From C++: link vela-controls and vela-controlsplugin,
+# From C++: link Vela::Controls,
 # Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin) and, before loading QML,
 # vela::controls::install(engine, mode).
 find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Qml Quick QuickControls2 Svg WaylandClient)
@@ -18,30 +18,19 @@ target_link_libraries(vela-process PUBLIC Qt6::Core PRIVATE vela-kdeconfig) # th
 # KDE's configuration files (kdeglobals, kcminputrc) read and written as
 # KConfig does, without KDE (docs/system-appearance.md).
 add_library(vela-kdeconfig STATIC src/kdeconfig.cpp src/kdeconfig.h)
-# cursor_size.h: the cursor sizes the compositor takes.
-target_include_directories(vela-kdeconfig PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src
-    PRIVATE ${PROJECT_SOURCE_DIR}/compositor/src)
+target_include_directories(vela-kdeconfig PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(vela-kdeconfig PRIVATE -Wall -Wextra)
 target_link_libraries(vela-kdeconfig PUBLIC Qt6::Core PRIVATE Qt6::DBus)
 set_target_properties(vela-kdeconfig PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-# The pages of Settings and what its search finds there, shared by Settings
-# and Start's search (docs/start-menu.md §4.4). Its texts are translated in
-# both programs, from their own context.
-add_library(vela-settings-catalog STATIC src/settingscatalog.cpp src/settingscatalog.h)
-target_include_directories(vela-settings-catalog PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_compile_options(vela-settings-catalog PRIVATE -Wall -Wextra)
-target_link_libraries(vela-settings-catalog PUBLIC Qt6::Core)
-if(NOT VELA_BUILD_UPDATER)
-    target_compile_definitions(vela-settings-catalog PRIVATE VELA_UPDATES_MANAGED_BY_SYSTEM)
+if(NOT VELA_TOOLKIT_ONLY)
+    # Files and the desktop share item creation, Recycle Bin selection and removal.
+    add_library(vela-removal STATIC src/permanentremoval.cpp src/permanentremoval.h src/fileidentity.h src/newitem.cpp src/newitem.h)
+    set_target_properties(vela-removal PROPERTIES AUTOMOC ON)
+    target_include_directories(vela-removal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_options(vela-removal PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-removal PUBLIC Qt6::Core)
 endif()
-
-# Files and the desktop share item creation, Recycle Bin selection and removal.
-add_library(vela-removal STATIC src/permanentremoval.cpp src/permanentremoval.h src/fileidentity.h src/newitem.cpp src/newitem.h)
-set_target_properties(vela-removal PROPERTIES AUTOMOC ON)
-target_include_directories(vela-removal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_compile_options(vela-removal PRIVATE -Wall -Wextra)
-target_link_libraries(vela-removal PUBLIC Qt6::Core)
 
 # Explicit Qt Quick text policy, independent from the Vela.Controls module.
 add_library(vela-rendering STATIC src/renderingpolicy.cpp)
@@ -49,6 +38,11 @@ target_include_directories(vela-rendering PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src
 target_compile_options(vela-rendering PRIVATE -Wall -Wextra)
 target_link_libraries(vela-rendering PUBLIC Qt6::Quick PRIVATE vela-process Qt6::WaylandClient
     PkgConfig::CONTROLS_WAYLAND_CLIENT)
+# Some Qt packages export all graphics libraries on Qt6::Quick. Retain
+# only the ones the client uses, even without distribution linker flags.
+if(VELA_TOOLKIT_ONLY)
+    target_link_options(vela-rendering INTERFACE "LINKER:--as-needed")
+endif()
 
 # vela-color: Material's HCT color space, tonal palettes, the Tonal Spot
 # scheme and a wallpaper's source color, ported from Material Color
@@ -85,9 +79,9 @@ qt_extract_metatypes(vela-dates)
 vela_add_model(vela-navigation-buttons navigationbuttons Qt6::Gui)
 qt_extract_metatypes(vela-navigation-buttons)
 
-include("${PROJECT_SOURCE_DIR}/cmake/VelaGeneratedHeader.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/VelaGeneratedHeader.cmake")
 vela_generated_header(vela-theme-tokens "${CMAKE_CURRENT_BINARY_DIR}/themetokens/themetokens.h"
-    "${PROJECT_SOURCE_DIR}/cmake/GenerateThemeTokens.cmake"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/GenerateThemeTokens.cmake"
     ARGS "-DCONTROLS=${CMAKE_CURRENT_SOURCE_DIR}/controls"
     DEPENDS controls/Theme.qml controls/surface-tokens.txt)
 target_include_directories(vela-theme-tokens INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -112,7 +106,7 @@ add_custom_command(
     DEPENDS ${xml}
     COMMENT "Generating the ext-background-effect-v1 client")
 
-set(discovery_xml ${PROJECT_SOURCE_DIR}/protocols/vela-surface-discovery-v1.xml)
+set(discovery_xml ${CMAKE_CURRENT_SOURCE_DIR}/../protocols/vela-surface-discovery-v1.xml)
 set(discovery_protocol ${CONTROLS_GENERATED_DIR}/vela-surface-discovery-v1)
 add_custom_command(
     OUTPUT ${discovery_protocol}-client-protocol.h ${discovery_protocol}-protocol.c
@@ -125,6 +119,10 @@ target_compile_options(vela-surface-discovery PRIVATE -Wall -Wextra)
 target_include_directories(vela-surface-discovery PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR})
 target_link_libraries(vela-surface-discovery PUBLIC Qt6::Gui PRIVATE PkgConfig::CONTROLS_WAYLAND_CLIENT)
 
+add_library(vela-look STATIC src/looksettings.cpp src/looksettings.h)
+target_compile_options(vela-look PRIVATE -Wall -Wextra)
+target_link_libraries(vela-look PUBLIC vela-themefile Qt6::Gui PRIVATE vela-languages)
+
 # Only Settings and the shell follow the touch capability across reconnects.
 add_library(vela-touchscreen STATIC src/touchscreenwatch.cpp src/touchscreenwatch.h)
 target_compile_options(vela-touchscreen PRIVATE -Wall -Wextra)
@@ -135,6 +133,11 @@ qt_add_library(vela-controls STATIC)
 
 set(CONTROLS_QML_FILES
     controls/Theme.qml
+    controls/AppWindow.qml
+    controls/PageLayout.qml
+    controls/PageMessage.qml
+    controls/RoleText.qml
+    controls/OverlayScope.qml
     controls/TonalSurface.qml
     controls/Fill.qml
     controls/Eased.qml
@@ -145,24 +148,45 @@ set(CONTROLS_QML_FILES
     controls/FocusRing.qml
     controls/Button.qml
     controls/AnswerButton.qml
+    controls/Command.qml
+    controls/CommandLayout.qml
+    controls/CommandStrip.qml
+    controls/ToolButton.qml
     controls/Switch.qml
+    controls/PreferenceSwitch.qml
     controls/Slider.qml
     controls/TextBox.qml
+    controls/ReplyField.qml
     controls/ListItem.qml
     controls/RoundClip.qml
     controls/Shadow.qml
     controls/PanelMotion.qml
+    controls/Choice.qml
+    controls/Flyout.qml
     controls/Dialog.qml
     controls/HoverTip.qml
+    controls/MenuStack.qml
+    controls/MenuPanel.qml
+    controls/menufilter.js
     controls/StartIcon.qml
+    controls/Breadcrumbs.qml
+    controls/LocationHistory.qml
+    controls/NavigationPane.qml
+    controls/NavigationRow.qml
     controls/NavigationShortcuts.qml
     controls/TouchPress.qml
     controls/WheelScroll.qml)
+# RectangularShadow joined QtQuick.Effects in Qt 6.9. On older Qt,
+# supply the same subset used by Shadow and the authentication dialog.
+if(Qt6_VERSION VERSION_LESS 6.9)
+    list(APPEND CONTROLS_QML_FILES controls/compat/RectangularShadow.qml)
+endif()
 foreach(file IN LISTS CONTROLS_QML_FILES)
     get_filename_component(name ${file} NAME)
     set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS ${name})
 endforeach()
 set_source_files_properties(controls/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(controls/MenuPanel.qml PROPERTIES QT_QML_INTERNAL_TYPE TRUE)
 
 qt_add_qml_module(vela-controls
     URI Vela.Controls
@@ -185,6 +209,8 @@ qt_add_qml_module(vela-controls
         src/iconprovider.h
         src/language.h
         src/mica.h
+        src/inputprivacy.cpp
+        src/inputprivacy.h
         src/pixelaligneditem.cpp
         src/pixelaligneditem.h
         src/quickitems.h
@@ -193,14 +219,15 @@ qt_add_qml_module(vela-controls
         src/wheelscroller.cpp
         src/wheelscroller.h
         src/windowrecovery.cpp
-        src/windowrecovery.h
         src/waylandpresence.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c)
 
-target_include_directories(vela-controls PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR} ${PROJECT_SOURCE_DIR}/compositor/src)
+target_include_directories(vela-controls PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../compositor/src)
 target_compile_options(vela-controls PRIVATE -Wall -Wextra)
 target_link_libraries(vela-controls PUBLIC
+    vela-look
     vela-color # Style.tonal (appearance.cpp)
     vela-navigation-buttons
     vela-dates # Dates (controlsregistration.h)
@@ -220,19 +247,41 @@ target_link_libraries(vela-controls PUBLIC
     Qt6::WaylandClient
     PkgConfig::CONTROLS_WAYLAND_CLIENT)
 
+# A single in-tree entry point for clients. Keep the two underlying
+# targets for tools that inspect sources, including lupdate.
+add_library(vela-ui INTERFACE)
+add_library(Vela::Controls ALIAS vela-ui)
+target_link_libraries(vela-ui INTERFACE vela-controls vela-controlsplugin)
+target_compile_features(vela-ui INTERFACE cxx_std_20)
+
+if(VELA_TOOLKIT_ONLY)
+    return()
+endif()
+
+# The pages of Settings and what its search finds there, shared by Settings
+# and Start's search (docs/start-menu.md §4.4). Its texts are translated in
+# both programs, from their own context.
+add_library(vela-settings-catalog STATIC src/settingscatalog.cpp src/settingscatalog.h)
+target_include_directories(vela-settings-catalog PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(vela-settings-catalog PRIVATE -Wall -Wextra)
+target_link_libraries(vela-settings-catalog PUBLIC Qt6::Core)
+if(NOT VELA_BUILD_UPDATER)
+    target_compile_definitions(vela-settings-catalog PRIVATE VELA_UPDATES_MANAGED_BY_SYSTEM)
+endif()
+
 # The shared pieces under Qt Quick Test (tests/tst_*.qml): their states,
 # fades, keyboard and accessibility, with animation effects on and off.
 if(VELA_BUILD_TOOLS)
     find_package(Qt6 6.5 REQUIRED COMPONENTS QuickTest)
-    # All three Quick Test runners install the same accessibility probe.
+    # The desktop Quick Test runners install the same accessibility probe.
     add_library(vela-accessible-probe STATIC tests/accessibleprobe.h)
     target_link_libraries(vela-accessible-probe PUBLIC Qt6::Gui Qt6::Qml)
 
-    qt_add_executable(vela-controls-test tests/controls_test.cpp)
+    qt_add_executable(vela-controls-test tests/controls_test.cpp tests/inputmethod.h tests/look.h tests/sheet.h)
     target_compile_definitions(vela-controls-test PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_compile_options(vela-controls-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-controls-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)
-    target_link_libraries(vela-controls-test PRIVATE vela-controls vela-controlsplugin Qt6::QuickTest)
+    target_link_libraries(vela-controls-test PRIVATE vela-accessible-probe vela-controls vela-controlsplugin Qt6::QuickTest)
     vela_add_qt_test(NAME controls COMMAND vela-controls-test TIMEOUT 120)
     vela_add_qt_test(NAME controls-no-effects COMMAND vela-controls-test TIMEOUT 120
         ENVIRONMENT "VELA_TEST_ANIMATION_EFFECTS=no")
@@ -254,6 +303,11 @@ if(VELA_BUILD_TOOLS)
     endforeach()
 
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+    qt_add_executable(vela-windows-test tests/windows_test.cpp)
+    target_compile_options(vela-windows-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-windows-test PRIVATE Vela::Controls Qt6::Test)
+    vela_add_qt_test(NAME controls-windows COMMAND vela-windows-test engines badRoot ISOLATE_XDG)
+
     # The mouse's side buttons as Back and Forward requests (navigationbuttons.cpp).
     qt_add_executable(vela-navigation-buttons-test tests/navigation_buttons_test.cpp)
     target_include_directories(vela-navigation-buttons-test PRIVATE src)

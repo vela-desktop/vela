@@ -13,6 +13,7 @@ import Vela.Controls
 // scrolls.
 Flickable {
     id: view
+    property QtObject style: Styles.quickSettings
     // The open device's path, empty if none.
     property string expanded: ""
     // Its height once every device has finished opening or closing: the
@@ -44,7 +45,7 @@ Flickable {
             model: Bluetooth.paired
             delegate: ListItem {
                 id: device
-                outerRadius: Styles.quickSettings.radius // 16 inside the quick settings' panel
+                outerRadius: view.style.radius // 16 inside the quick settings' panel
                 outerGap: 16
                 required property var modelData
                 readonly property bool open: view.expanded === modelData.path

@@ -12,12 +12,15 @@
 
 #include "accessibleprobe.h"
 #include "controls.h"
+#include "iconprovider.h"
+#include "look.h"
 #include "quicktest.h"
 
 #include <QAccessible>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickStyle>
 #include <QtQml/qqmlextensionplugin.h>
 
 Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
@@ -34,6 +37,7 @@ public slots:
         QAccessible::setActive(true);
         vela::test::AccessibleProbe::install();
         vela::controls::install(*engine, Appearance::Mode::Apps);
+        engine->addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
         qmlRegisterSingletonType(QUrl::fromLocalFile(QStringLiteral(FAKE_BLUETOOTH)), "Vela.Bluetooth", 1, 0,
             "Bluetooth");
         qmlRegisterSingletonType(QUrl::fromLocalFile(QStringLiteral(FAKE_UPDATES)), "Vela.Updates", 1, 0, "Updates");
@@ -45,11 +49,19 @@ public slots:
         }
         prefs->setParent(engine);
         engine->rootContext()->setContextProperty(QStringLiteral("Prefs"), prefs);
+        auto* sources = prefs->property("windowSources").value<QObject*>();
+        for (const auto* name : { "Router", "About", "Catalog", "Audio" }) {
+            engine->rootContext()->setContextProperty(QString::fromLatin1(name), sources);
+        }
     }
 };
 
 int main(int argc, char** argv)
 {
+    // Use the same Qt Quick Controls style as the installed application.
+    // Load it before the first QML engine imports its plugins.
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
+    qmlRegisterType<vela::test::Look>("Vela.Test", 1, 0, "TestLook");
     Setup setup;
     return vela::test::quickTestMain(argc, argv, "settings", QUICK_TEST_SOURCE_DIR, &setup);
 }
