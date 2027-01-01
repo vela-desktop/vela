@@ -194,13 +194,21 @@ enlarged their redraw area.
   layer. Both request focus on demand.
 
 `FullPanelWindows` keeps each QML page alive and lends it a hidden window.
-It prefers a kept surface on the requested display. On another display
-it replaces the surface and keeps the device. Each show gets a fresh layer
-role. A scope change also updates surface discovery and clears the previous
+It prefers a kept surface on the requested display. Each show gets a fresh
+layer role. A scope change updates surface discovery and clears the previous
 blur region. Only the visible page can set blur or dismiss its window.
 A panel still open or animating out keeps its window. The other page can
 then use a second window with its own timer, as when a window menu opens
 over Snap Layouts. Neither window needs a swapchain until shown.
+
+On a one-way move, the host keeps its device and replaces its surface.
+If the other panel returns to the previous display while that device is
+still kept, the pair uses both windows, one per display. This stops each
+round trip from leaving more command buffers in the same device (§6).
+The 10 seconds start when each window hides. Time spent with a panel open
+does not expire its display history. Moving just one panel between displays
+still uses a single device. The pair is capped at two windows on any number
+of displays, so a third display can still require a new surface.
 
 Measured against `8cc2110f` with identical RelWithDebInfo builds on a
 Ryzen 9 9950X, Radeon RX 9070 XT, RADV Mesa 26.3.3, Qt 6.12.1, one
@@ -233,6 +241,16 @@ maps per build gave medians of 3.19 and 3.31 ms and p95 of 4.98 and
 5.70 ms. At 150%, 12 warm maps per build gave medians of 3.77 and 3.63 ms.
 On a reused surface Snap Assist already knows the fractional scale. Its
 border matched a second opening of the separate window at both scales.
+
+On two 1080p displays at 100 Hz, alternate the window menu on the first
+display and Snap Layouts on the second, dismissing each with Escape.
+Over 60 openings, always moving one device grew from 524.2 MiB after
+the second close to 535.1 MiB after the last. Keeping a surface on each
+display from the first return costs one extra swapchain and device.
+VRAM held at 644.5–644.6 MiB from opening 10 to 60, close to the
+644.4 MiB on `8cc2110f`. After 11 seconds it returned to 403.8 MiB
+(403.7 MiB idle). This trades the single-window saving on alternating
+displays for stable memory and reuse of both swapchains.
 
 Run `VELA_BUILD=build python3 tests/functional/run.py test_shell_look.SharedPanelWindows`
 to check actual Wayland surface lifetimes, configure order, blur, focus,

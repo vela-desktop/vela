@@ -506,12 +506,14 @@ class SharedPanelWindows(test_shell.RealShell):
     TASK = "vela-task-view"
     ASSIST = "vela-snap-assist"
 
-    def cycle(self, send, key, name):
+    def cycle(self, send, key, name, output=None):
         offset = len(self.vela.log_text())
         send("key", key)
         state = self.vela.wait_for(lambda s: self.mapped(s, name) and s["focusedLayer"] == name,
                                    what=f"{name} with keyboard focus")
         layer = self.layer(state, name)
+        if output is not None:
+            self.assertEqual(layer["output"], output)
         send("sleep", 300, "key", "Escape")
         self.vela.wait_for(lambda s: not self.mapped(s, name) and s["focused"], what=f"{name} dismissed")
         self.check_desktop()
@@ -564,7 +566,7 @@ class SharedPanelWindows(test_shell.RealShell):
                                what="focus returned to the window")
         self.check_desktop()
 
-    def test_a_new_role_on_another_scale_replaces_the_surface(self):
+    def test_alternating_displays_keep_one_surface_each_after_the_first_move(self):
         window = self.vela.open_focused(640, 360, decorated=True)
         self.vela.command("test-output add 1920x1080")
         state = self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two displays")
@@ -572,18 +574,41 @@ class SharedPanelWindows(test_shell.RealShell):
         self.assertEqual(second["scale"], 1.5)
         layout = "vela-snap-layouts"
         with self.input_session() as send:
-            menu = self.cycle(send, "alt+space", "vela-context-menu")
+            def on_first():
+                return self.cycle(send, "alt+space", "vela-context-menu", "HEADLESS-1")
+
+            def on_second(replacing=None):
+                start = len(self.vela.log_text())
+                self.shell_command(f"snap-layouts {window} HEADLESS-2 320 180 1")
+                state = self.vela.wait_for(lambda s: s["focusedLayer"] == layout, what="Snap Layouts has focus")
+                layer = self.layer(state, layout)
+                self.assertEqual(layer["output"], second["name"])
+                self.assertEqual((layer["w"], layer["h"]), (second["w"], second["h"]))
+                if replacing:
+                    self.assertIn(f"wl_surface{replacing}.destroy()", self.vela.log_text()[start:])
+                    # The retention period starts on hide, not on the move.
+                    time.sleep(PanelGraphics.KEPT + 1)
+                send("key", "Escape")
+                self.vela.wait_for(lambda s: not self.mapped(s, layout), what="Snap Layouts closed")
+                return test_shell.QtShell.reopen_trace(self, self.vela.log_text()[start:], layout)
+
+            # A one-way move keeps a single device. A return trip should stop
+            # replacing the swapchain on every subsequent change of display.
+            menu = on_first()
+            other = on_second(replacing=menu)
             offset = len(self.vela.log_text())
-            self.shell_command(f"snap-layouts {window} HEADLESS-2 320 180 1")
-            state = self.vela.wait_for(lambda s: s["focusedLayer"] == layout, what="Snap Layouts has focus")
-            layer = self.layer(state, layout)
-            self.assertEqual(layer["output"], second["name"])
-            self.assertEqual((layer["w"], layer["h"]), (second["w"], second["h"]))
-            send("key", "Escape")
-            self.vela.wait_for(lambda s: not self.mapped(s, layout), what="Snap Layouts closed")
+            first = on_first()
+            self.assertNotEqual(first, other)
+            for _ in range(2):
+                self.assertEqual(on_second(), other)
+                self.assertEqual(on_first(), first)
             log = self.vela.log_text()[offset:]
-            self.assertIn(f"wl_surface{menu}.destroy()", log)
-            test_shell.QtShell.reopen_trace(self, log, layout)
+            for surface in (first, other):
+                self.assertNotIn(f"wl_surface{surface}.destroy()", log)
+            self.vela.wait_for(lambda _: self.vela.log_text()[offset:].count("menu overlays released its graphics") == 2,
+                               timeout=15, read_state=False, what="both menu windows released")
+            for surface in (first, other):
+                self.assertEqual(self.vela.log_text()[offset:].count(f"wl_surface{surface}.destroy()"), 1)
         self.check_desktop()
 
     def test_a_visible_assist_keeps_its_own_surface(self):

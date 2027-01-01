@@ -403,8 +403,8 @@ QQuickWindow* loadPanel(QQmlApplicationEngine& engine, const Panel& panel)
 }
 
 // Two panels with the same geometry and layer settings can keep one
-// swapchain and render thread. Only overlapping panels need graphics
-// for the second window. Retargeting reuses the device on a new surface.
+// swapchain and render thread. Overlap and repeated use of both panels
+// on different displays can use a second window.
 class FullPanelWindows : public QObject {
 public:
     FullPanelWindows(ShellController& shell, LayerWindow::Layer level, int zone,
@@ -429,7 +429,7 @@ public:
         if (engine.rootObjects().size() == loaded) {
             return false;
         }
-        auto* panel = qobject_cast<QQuickItem*>(engine.rootObjects().last());
+        auto* panel = qobject_cast<QQuickItem*>(engine.rootObjects().constLast());
         if (!panel) {
             return false;
         }
@@ -447,21 +447,39 @@ public:
     }
 
 private:
-    QQuickWindow* available(const QString& output)
+    QQuickWindow* available(const QString& output, const QString& scope)
     {
+        QQuickWindow* kept = nullptr;
         QQuickWindow* spare = nullptr;
         for (auto& window : m_windows) {
             if (window.isVisible()) {
                 continue;
             }
-            if (window.handle() && window.screen() && window.screen()->name() == output) {
+            if (!window.handle()) {
+                if (!spare) {
+                    spare = &window;
+                }
+            } else if (window.screen() && window.screen()->name() == output) {
                 return &window;
-            }
-            if (!spare || (!spare->handle() && window.handle())) {
-                spare = &window;
+            } else if (!kept || LayerWindow::get(&window)->scope() == scope) {
+                kept = &window;
             }
         }
-        return spare;
+        if (!kept) {
+            m_departed.clear();
+            return spare;
+        }
+
+        // Move the existing device once. If the other panel returns to the
+        // previous display while that device is still kept, retain both
+        // surfaces. Repeated moves leave command buffers in the same QRhi.
+        // A single panel changing displays still needs only one window.
+        if (spare && m_departed && m_departed->name() == output && LayerWindow::get(kept)->scope() != scope) {
+            m_departed.clear();
+            return spare;
+        }
+        m_departed = spare ? kept->screen() : nullptr;
+        return kept;
     }
 
     void show(QQuickItem* panel, const QString& scope)
@@ -470,7 +488,7 @@ private:
         if (output.isEmpty()) {
             output = m_shell.primaryScreen();
         }
-        auto* window = available(output);
+        auto* window = available(output, scope);
         if (!window) {
             qCWarning(lcPanels, "No free window for %s", qPrintable(scope));
             panel->setVisible(false);
@@ -491,6 +509,7 @@ private:
 
     ShellController& m_shell;
     std::array<QQuickWindow, 2> m_windows;
+    QPointer<QScreen> m_departed;
 };
 
 // Start opens above its button: at the bottom left where the apps are at the
