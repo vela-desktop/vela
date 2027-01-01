@@ -224,9 +224,16 @@ def _load(client, traces):
         row = rows.get((mode, _FPS))
         return _number(row["range"][0]) if row else "—"
 
-    worst = max(sorted(_LOADS), key=pacing)
-    reason = ("This load had the highest share of long intervals in one block. " if pacing(worst)[0] else
-              "No load produced a long interval. This load had the lowest effective rate in one block. ")
+    scores = {mode: pacing(mode) for mode in sorted(_LOADS)}
+    worst = max(scores, key=scores.get)
+    if scores[worst][0]:
+        reason = "This load had the highest share of long intervals in one block. "
+    elif all((mode, _FPS) in rows for rows in client.values() for mode in _LOADS):
+        reason = "No load produced a long interval. This load had the lowest effective rate in one block. "
+    elif math.isfinite(scores[worst][1]):
+        reason = "Only some loads have complete frame rates. This trace shows an eligible load. "
+    else:
+        reason = "No load has enough intervals in every repetition to rank frame rates. This trace is an example. "
     table = []
     for mode, name in _LOADS.items():
         for target, rows in client.items():
@@ -238,8 +245,8 @@ def _load(client, traces):
         ("Load", "Desktop", "Loaded p50 · ms", "Control p95 · ms", "Loaded p95 · ms",
          "Change in p95 · ms", "Lowest fps", "Long intervals", "Discarded"), table),
         "Each load has its own control. The change pairs the two observations within each block before taking "
-        "the median. Positive bounds mean longer input latency under load. The lowest effective "
-        "frame rate comes from the slowest block. Long intervals and discarded "
+        "the median. Positive bounds mean longer input latency under load. Lowest fps requires at least "
+        "100 observed intervals in every repetition of that load. Long intervals and discarded "
         "frames are listed separately for each loaded repetition.")
         + _strips(traces, "slow-apps", worst, "Frame pacing under load · " + _LOADS[worst], reason))
 

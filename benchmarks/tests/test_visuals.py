@@ -93,6 +93,30 @@ class StaticViews(unittest.TestCase):
         self.assertNotIn("111 ms peak", text)
         self.assertNotIn("333 ms peak", text)
 
+    def test_load_strip_does_not_rank_unavailable_rates(self):
+        plan, blocks = fixture(phases=["slow-apps"], targets=["vela"])
+        scenarios = next(b["audit"]["measurements"]["scenarios"] for b in blocks if b["track"] == "client")
+        for sample in scenarios.values():
+            motion = sample["motion"]
+            motion.update(presented=100, discarded=500, gaps_over_1_5_refresh_periods=0)
+            motion["presentation_intervals_ms"] = dict(motion["presentation_intervals_ms"], samples=99, mean=16)
+        traces = [dict(target="vela", phase="slow-apps", scenario=mode, repetition=1, intervals=[16] * 99)
+                  for mode in ("cpu", "gpu", "explicit", "implicit")]
+        text = render(plan, blocks, traces)
+        self.assertNotIn("lowest effective rate", text)
+        self.assertIn("No load has enough intervals", text)
+        self.assertIn("99 intervals", text)
+
+        # A single eligible load can be identified without ranking the others.
+        gpu = scenarios["gpu"]["motion"]
+        gpu.update(presented=101, discarded=499)
+        gpu["presentation_intervals_ms"]["samples"] = 100
+        traces[1]["intervals"].append(16)
+        text = render(plan, blocks, traces)
+        self.assertIn("Frame pacing under load · GPU contention", text)
+        self.assertIn("62.50 fps", text)
+        self.assertNotIn("lowest effective rate", text)
+
     def test_matched_effect_uses_control_in_each_block(self):
         plan, blocks = fixture(phases=["slow-apps"], targets=["vela"], fast=False)
         for b in blocks:

@@ -100,6 +100,8 @@ are a subset of the displayed totals. The slowest block can be a control.
 The header also shows presented and submitted frames and the observation
 duration where recorded. Leading and trailing discards are outside the
 interval rate. The report withholds effective fps below 100 observed intervals.
+If there are no long intervals, the load chart ranks rates only with complete
+coverage. It labels an illustrative trace when no load has an eligible rate.
 Check `motion/presented_fraction` alongside every rate. Release comparisons
 include this fraction among outcomes. Submitted and presented counts remain
 in the full table as supporting evidence.
