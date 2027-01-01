@@ -3,9 +3,9 @@
 
 // vela-shell: Vela's taskbar and Start menu.
 //
-// Every shell piece is a "layer-shell" window: the compositor knows it's part
-// of the desktop (not an app), keeps it above or below the windows and
-// reserves space for it on the output.
+// Layer-shell windows tell the compositor where to stack the shell and
+// which space to reserve on each output. Compatible panels can take turns
+// in the same window.
 
 #include "alloc/new_handler.h"
 #include "renderingpolicy.h"
@@ -482,7 +482,7 @@ private:
             // next show needs the new namespace and its own blur region.
             layer->setScope(scope);
             trackPanel(window, layer);
-            vela::controls::effects()->setBlur(window, { });
+            vela::controls::effects()->setBlur(window, {});
         }
         m_shell.placeOnScreen(window, output);
         panel->setParentItem(window->contentItem());

@@ -227,6 +227,13 @@ build). The first Task View map varied from 14.55 to 15.37 ms across
 build medians. These small samples include input delivery and polling.
 Physical presentation and VRR still need hardware verification.
 
+With the shortcuts in reverse order, four panels retained about 930 MiB
+versus 631 MiB at both 125% (60 Hz) and 150% (360 Hz). At 125%, 40 warm
+maps per build gave medians of 3.19 and 3.31 ms and p95 of 4.98 and
+5.70 ms. At 150%, 12 warm maps per build gave medians of 3.77 and 3.63 ms.
+On a reused surface Snap Assist already knows the fractional scale. Its
+border matched a second opening of the separate window at both scales.
+
 Run `VELA_BUILD=build python3 tests/functional/run.py test_shell_look.SharedPanelWindows`
 to check actual Wayland surface lifetimes, configure order, blur, focus,
 mixed-scale displays, overlap and release.
