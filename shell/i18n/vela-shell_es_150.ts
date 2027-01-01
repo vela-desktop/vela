@@ -1655,11 +1655,11 @@
     </message>
     <message>
         <source>Date format</source>
-        <translation type="unfinished"></translation>
+        <translation>Formato de fecha</translation>
     </message>
     <message>
         <source>calendar day month year order american european iso region</source>
-        <translation type="unfinished"></translation>
+        <translation>calendario día mes año orden americano europeo iso región</translation>
     </message>
     <message>
         <source>Language</source>
@@ -1867,15 +1867,15 @@
     </message>
     <message>
         <source>Suspend after</source>
-        <translation type="unfinished"></translation>
+        <translation>Suspender después de</translation>
     </message>
     <message>
         <source>suspend sleep standby idle timeout battery laptop</source>
-        <translation type="unfinished"></translation>
+        <translation>suspender reposo modo espera tiempo de inactividad batería portátil</translation>
     </message>
     <message>
         <source>Lock screen</source>
-        <translation type="unfinished"></translation>
+        <translation>Pantalla de bloqueo</translation>
     </message>
     <message>
         <source>lock screen background picture wallpaper media controls playback music</source>
