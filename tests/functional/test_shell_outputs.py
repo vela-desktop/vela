@@ -417,5 +417,52 @@ class TransformedOutputs(test_shell.RealShell):
                                     f"{action} on {name}: the button at {button}, outside {output}")
 
 
+class TaskbarSurfaces(test_shell.RealShell):
+    change_surfaces = True
+
+    def button_rects(self, mark=0):
+        rects = {}
+        for match in re.finditer(r"zwlr_foreign_toplevel_handle_v1([@#]\d+)\.set_rectangle\("
+                                 r"wl_surface([@#]\d+), (-?\d+), (-?\d+), (\d+), (\d+)\)",
+                                 self.vela.log_text()[mark:]):
+            if int(match[5]) > 0:
+                rects[match[1], match[2]] = tuple(map(int, match.groups()[2:]))
+        return rects
+
+    def test_move_buttons_while_one_key_is_ambiguous(self):
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: sum(layer["namespace"] == "vela-taskbar" and layer["mapped"]
+                                         for layer in s["layers"]) == 2, timeout=15, what="two taskbars")
+        self.vela.open_window(app_id="org.vela.first")
+        self.vela.wait_for(lambda _: len(self.button_rects()) == 2, read_state=False,
+                           what="one task with two minimize targets")
+        initial = self.button_rects()
+        self.assertEqual(len({handle for handle, _ in initial}), 1)
+        self.assertEqual(len({surface for _, surface in initial}), 2)
+        mark = len(self.vela.log_text())
+        self.surfaces.change(b"t")
+        self.vela.wait_for(lambda _: re.search(r"vela_surface_watch_v1[@#]\d+\.surface\(nil\)",
+                                               self.vela.log_text()[mark:]), read_state=False,
+                           what="one ambiguous taskbar")
+        mark = len(self.vela.log_text())
+        self.vela.open_window(app_id="org.vela.second")
+        self.vela.wait_for(lambda _: len(self.button_rects(mark)) >= 2, read_state=False,
+                           what="two buttons on the unambiguous output")
+        visible = self.button_rects(mark)
+        shown = {surface for _, surface in visible}
+        self.assertEqual(len(shown), 1)
+        for key in initial.keys() & visible.keys():
+            self.assertNotEqual(initial[key], visible[key])
+        self.assertEqual(len(initial.keys() & visible.keys()), 1)
+        other = next(surface for _, surface in initial if surface not in shown)
+        mark = len(self.vela.log_text())
+        self.surfaces.change(b"r")
+        self.vela.wait_for(lambda _: len(self.button_rects(mark)) >= 2, read_state=False,
+                           what="both new positions replayed on the recovered taskbar")
+        restored = self.button_rects(mark)
+        self.assertEqual(restored, {(handle, other): rect for (handle, _), rect in visible.items()})
+        self.check_desktop()
+
+
 if __name__ == "__main__":
     unittest.main()

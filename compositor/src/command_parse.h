@@ -93,7 +93,8 @@ struct vela_blur_look_args {
 
 bool vela_command_parse_blur_look(const char *arguments, struct vela_blur_look_args *out);
 
-// workspace switch|close <n>, new [switch], rename <n> <name>, move <from> <to>
+// workspace switch|close <n>, new [switch], rename <n> <name>, move <from> <to>.
+// <n> accepts an index or @id. Relative moves use move @id left|right.
 enum vela_workspace_verb {
     VELA_WORKSPACE_INVALID,
     VELA_WORKSPACE_SWITCH,
@@ -105,6 +106,9 @@ enum vela_workspace_verb {
 
 struct vela_workspace_args {
     enum vela_workspace_verb verb;
+    // A non-zero id is resolved at execution. For an id-based move,
+    // b is the direction (-1 or +1), otherwise the destination index.
+    uint64_t id;
     int a;
     int b;
     bool switch_to_new;
@@ -154,6 +158,7 @@ struct vela_window_action_args {
     bool has_origin;
     char origin[128];
     int workspace;
+    uint64_t workspace_id;
 };
 
 bool vela_command_parse_window_action(const char *action, struct vela_window_action_args *out);

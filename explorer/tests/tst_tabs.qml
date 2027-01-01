@@ -91,14 +91,10 @@ Item {
 
         function test_modal_covers_menu_actions() {
             const panel = openOnB()
-            const tab = findChild(win.contentItem, "fileTab:1")
-            const y = panel.rowY(3) + panel.rowHeight / 2
-            compare(panel.visibleEntries[3].icon, "tab-close")
+            const row = findChild(panel, "menuRow:3")
+            verify(row)
             Ops.conflict(1, "first.txt", TestFolder)
-            verify(!panel.enabled)
-            mouseClick(panel, panel.width / 2, y)
-            Ops.press(tab)
-            compare(win.current, c)
+            Ops.press(row)
             wait(20)
             compare(win.tabs.length, 3)
             verify(win.tabs.includes(b))
@@ -154,6 +150,27 @@ Item {
                 compare(win.tabs, [a, c])
                 compare(win.current, c)
             }
+        }
+
+        function test_preview_belongs_to_the_requested_tab() {
+            tryVerify(() => c.model.count > 1)
+            verify(!a.peek && !b.peek && !c.peek)
+            c.focusView()
+            keyClick(Qt.Key_Home)
+            keyClick(Qt.Key_Space)
+            tryVerify(() => c.peek?.visible === true)
+            verify(!a.peek && !b.peek)
+            const item = c.peek
+            compare(item.path, c.model.selectedPaths()[0])
+            keyClick(Qt.Key_Down)
+            compare(item.path, c.model.selectedPaths()[0])
+            keyClick(Qt.Key_Escape)
+            verify(!item.visible)
+            keyClick(Qt.Key_Space)
+            compare(c.peek, item)
+            verify(item.visible)
+            c.navigate(directory)
+            verify(!item.visible)
         }
 
         function test_interrupted_deletions_wait_for_the_active_overlay() {

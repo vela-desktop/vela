@@ -5,7 +5,10 @@
 #include "processenvironment.h"
 #include "waylandpresence.h"
 
+#include <QCoreApplication>
 #include <QGuiApplication>
+#include <QLibraryInfo>
+#include <QPlatformSurfaceEvent>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 #include <QSurfaceFormat>
@@ -18,6 +21,37 @@ namespace {
 
 std::once_flag textOnce;
 std::once_flag antialiasingOnce;
+
+#if QT_VERSION < QT_VERSION_CHECK(6, 9, 0)
+// QtWayland 6.7 and 6.8 reset the platform surface inside hide(), before
+// QWindow sends SurfaceAboutToBeDestroyed. Send it at the visible change
+// so Qt Quick releases its swapchain before Mesa retires the event queue.
+// Watch each showing, including Qt's own dialogs and shell layer windows.
+class WaylandSurfaceFilter final : public QObject {
+public:
+    using QObject::QObject;
+
+    bool eventFilter(QObject* object, QEvent* event) override
+    {
+        if (event->type() != QEvent::Show) {
+            return false;
+        }
+        auto* window = qobject_cast<QQuickWindow*>(object);
+        if (window && window->surfaceType() == QSurface::VulkanSurface) {
+            connect(
+                window, &QWindow::visibleChanged, window,
+                [window](bool visible) {
+                    if (!visible && window->handle()) {
+                        QPlatformSurfaceEvent retiring(QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed);
+                        QCoreApplication::sendEvent(window, &retiring);
+                    }
+                },
+                Qt::SingleShotConnection);
+        }
+        return false;
+    }
+};
+#endif
 
 // Qt already has the registry. Match only the name without binding an
 // object, starting a second connection or making a display round trip.
@@ -51,11 +85,16 @@ void configureGrayscaleAntialiasing()
     });
 }
 
-/** Configure the two text policies once, before QGuiApplication starts its scene graph. */
+/** Set the process defaults before Qt or the Vulkan loader can start workers. */
 void configureApplication()
 {
     configureTextRenderer();
     configureGrayscaleAntialiasing();
+    // Mesa Venus can commit the final frame on a worker after QtWayland
+    // has unmapped a surface. A second xdg role then disconnects the app.
+    // Order presents with hide on that driver, keeping the swapchain and
+    // Qt's render thread. Other drivers do not consume this Venus option.
+    process::setPrivateEnvironmentDefault("VN_PERF", "no_async_present");
 }
 
 void selectVulkan()
@@ -76,6 +115,12 @@ void selectVulkan()
     QSurfaceFormat format = QSurfaceFormat::defaultFormat();
     format.setSwapInterval(0);
     QSurfaceFormat::setDefaultFormat(format);
+#if QT_VERSION < QT_VERSION_CHECK(6, 9, 0)
+    if (QLibraryInfo::version() < QVersionNumber(6, 9)
+        && QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))) {
+        qGuiApp->installEventFilter(new WaylandSurfaceFilter(qGuiApp));
+    }
+#endif
 }
 
 void requireVulkan(QQuickWindow* window)

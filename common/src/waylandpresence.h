@@ -6,7 +6,7 @@
 #include <QtWaylandClient/QWaylandClientExtension>
 
 // Observe Qt's own registry queue without binding another copy of the
-// global.
+// global. A borrowed handle can still compare equal just after removal.
 // Use only for interfaces Vela advertises once per display.
 class WaylandPresence final : public QWaylandClientExtension {
 public:
@@ -15,12 +15,15 @@ public:
         , m_interface(interface)
     {
         setParent(parent);
+        connect(this, &QWaylandClientExtension::activeChanged, this, [this] { ++m_generation; });
         initialize();
     }
 
     const wl_interface* extensionInterface() const override { return m_interface; }
     void bind(wl_registry*, int, int) override { }
+    quint64 generation() const { return isActive() ? m_generation : 0; }
 
 private:
     const wl_interface* m_interface;
+    quint64 m_generation = 0;
 };

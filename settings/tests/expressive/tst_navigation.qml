@@ -26,12 +26,13 @@ Item {
         spacing: 2
         Repeater {
             model: ["home", "system"]
-            delegate: NavigationEntry {
+            delegate: NavigationRow {
                 required property string modelData
                 objectName: "navigation:" + modelData
                 width: parent.width
-                title: modelData
-                icon: "preferences-system"
+                destination: modelData
+                text: modelData
+                icon.name: "preferences-system"
                 selected: root.section === modelData
                 onActivated: root.section = modelData
             }
@@ -61,7 +62,7 @@ Item {
             compare(system.radius, system.height / 2)
             tryVerify(() => Colors.same(system.color, Theme.secondaryContainer), 5000)
             verify(!findChild(system, "selectionBar").visible, "no bar")
-            const title = findChild(system, "title")
+            const title = findChild(system, "label")
             verify(Colors.same(title.color, Theme.secondaryContainerText))
             compare(title.font.weight, Theme.weightLabel)
             mouseMove(system, 100, 18)
@@ -72,8 +73,8 @@ Item {
         function test_the_others_are_state_layers() {
             const home = entry("home")
             tryVerify(() => Colors.same(home.color, stateLayer(0)), 5000)
-            verify(Colors.same(findChild(home, "title").color, Theme.text))
-            compare(findChild(home, "title").font.weight, Font.Normal)
+            verify(Colors.same(findChild(home, "label").color, Theme.text))
+            compare(findChild(home, "label").font.weight, Font.Normal)
             mouseMove(home, 100, 18)
             tryVerify(() => Colors.same(home.color, stateLayer(Theme.stateHover)), 5000)
             mousePress(home, 100, 18)

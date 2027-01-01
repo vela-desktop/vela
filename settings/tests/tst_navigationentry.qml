@@ -7,7 +7,7 @@ import Vela.Controls
 import "../qml"
 import "../../common/tests/colors.js" as Colors
 
-// Settings' navigation list (NavigationEntry.qml, Main.qml's delegate) in
+// Settings' navigation list (NavigationRow.qml, Main.qml's delegate) in
 // the default look: the page in use on the hover color with the accent's
 // bar, the others subtle until hovered or pressed; a click asks for the page.
 Item {
@@ -24,12 +24,13 @@ Item {
         spacing: 2
         Repeater {
             model: ["home", "system", "network"]
-            delegate: NavigationEntry {
+            delegate: NavigationRow {
                 required property string modelData
                 objectName: "navigation:" + modelData
                 width: parent.width
-                title: modelData
-                icon: "preferences-system"
+                destination: modelData
+                text: modelData
+                icon.name: "preferences-system"
                 selected: root.section === modelData
                 onActivated: root.section = modelData
             }
@@ -59,7 +60,7 @@ Item {
             compare(bar.width, 3)
             compare(bar.height, 16)
             verify(Colors.same(bar.color, Theme.accentFill))
-            const title = findChild(system, "title")
+            const title = findChild(system, "label")
             verify(Colors.same(title.color, Theme.text))
             compare(title.font.weight, Font.Normal)
             verify(!findChild(entry("home"), "selectionBar").visible)

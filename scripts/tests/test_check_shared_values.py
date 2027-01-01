@@ -30,7 +30,7 @@ DECORATION_C = """
 class SharedValues(unittest.TestCase):
     def test_the_repository_agrees(self):
         self.assertEqual(m.check(m.MOTION_H.read_text(), m.THEME_QML.read_text(), m.PROMPT_CPP.read_text(),
-                                 m.DECORATION_C.read_text()), [])
+                                 m.DECORATION_PALETTE.read_text()), [])
 
     def test_equal_copies_pass(self):
         self.assertEqual(m.check(MOTION_H, THEME_QML, PROMPT_CPP, DECORATION_C), [])

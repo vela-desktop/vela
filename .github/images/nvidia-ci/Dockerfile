@@ -27,7 +27,7 @@ RUN pacman -Syu --noconfirm --needed \
     # for test_accessibility's real Win+Enter launcher, as Vela's packages
     # depend on it; wl-clipboard for the wl-paste that test_shell's
     # ClipboardHistory reads the pasted image with.
-        breeze-icons noto-fonts python-dbus python-gobject dbus glib2 xorg-xrandr xorg-xrdb xorg-xprop xdg-terminal-exec \
+        breeze-icons noto-fonts python-dbus python-gobject dbus glib2 xdg-desktop-portal xorg-xrandr xorg-xrdb xorg-xprop xdg-terminal-exec \
         wl-clipboard \
     # NVIDIA's Vulkan ICD needs libXext and libglvnd, and its EGL the external
     # platforms nvidia-utils depends on (Qt's Wayland windows need egl-wayland2

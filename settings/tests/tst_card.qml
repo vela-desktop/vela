@@ -11,6 +11,7 @@ import "../qml"
 // Colors, Themes...) is a button for the keyboard and screen readers too; a
 // card that only holds controls is neither.
 Item {
+    id: root
     width: 700
     height: 400
 
@@ -50,6 +51,43 @@ Item {
             }
         }
     }
+    Item {
+        id: trial
+        width: 670
+        height: 350
+        visible: false
+        property bool value
+        property bool refuse
+        property var asked: []
+        Item { id: start; activeFocusOnTab: true; width: 10; height: 12 }
+        CardGroup {
+            id: group
+            y: 25
+            width: parent.width
+            SwitchRow {
+                id: power
+                title: "Bluetooth"
+                accessibleName: "Radio"
+                controlName: "power"
+                checked: trial.value
+                onRequested: value => {
+                    trial.asked.push(value)
+                    if (!trial.refuse)
+                        trial.value = value
+                }
+            }
+            ChoiceRow {
+                id: edge
+                title: "Taskbar position"
+                accessibleName: "Bottom"
+                model: ["Bottom", "Top", "Left", "Right"]
+                controlName: "position"
+                currentIndex: 0
+            }
+        }
+        Item { id: end; activeFocusOnTab: true; y: 320; width: 10; height: 12 }
+    }
+
     SignalSpy { id: clicks; target: link; signalName: "clicked" }
 
     TestCase {
@@ -67,6 +105,53 @@ Item {
 
         function init() {
             clicks.clear()
+        }
+
+        function cleanup() {
+            trial.visible = false
+            power.visible = power.usable = edge.usable = true
+            trial.value = trial.refuse = false
+            trial.asked = []
+        }
+
+        function test_preference_controls() {
+            trial.visible = true
+            const toggle = findChild(power, "power")
+            const picker = findChild(edge, "position")
+            verify(waitForRendering(power))
+            compare(AccessibleProbe.state(toggle).name, "Radio")
+            compare(AccessibleProbe.state(toggle).role, Accessible.CheckBox)
+            compare(AccessibleProbe.state(picker).name, "Bottom")
+            edge.title = "Bar"
+            compare(AccessibleProbe.state(picker).name, "Bottom")
+            mouseClick(power, 95, 15)
+            compare(trial.asked.length, 0)
+            start.forceActiveFocus()
+            keyClick(Qt.Key_Tab)
+            verify(toggle.activeFocus)
+            keyClick(Qt.Key_Space)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Enter)
+            mouseClick(toggle)
+            verify(AccessibleProbe.toggle(toggle))
+            compare(trial.asked, [true, false, true, false, true])
+            keyClick(Qt.Key_Tab)
+            verify(picker.activeFocus)
+            keyClick(Qt.Key_Tab)
+            verify(end.activeFocus)
+            trial.value = false
+            compare(toggle.checked, false)
+            trial.refuse = true
+            mouseClick(toggle)
+            compare(toggle.checked, false)
+            compare(trial.asked.length, 6)
+            power.usable = edge.usable = false
+            verify(!toggle.enabled && !picker.enabled && power.enabled && edge.enabled)
+            compare(power.opacity, 1)
+            mouseClick(toggle)
+            compare(trial.asked.length, 6)
+            power.visible = false
+            verify(edge.roundTop && edge.roundBottom)
         }
 
         function test_a_clickable_card_works_with_the_keyboard() {

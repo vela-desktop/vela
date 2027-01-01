@@ -21,7 +21,10 @@ for path in \
     /usr/lib/vela/report/vela_report/cli.py \
     /usr/share/xdg-desktop-portal/vela-portals.conf \
     /usr/share/xdg-desktop-portal/portals/vela.portal \
+    /usr/share/xdg-desktop-portal/portals/vela-apps.portal \
     /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.service \
+    /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.apps.service \
+    /usr/lib/systemd/user/xdg-desktop-portal-vela-apps.service \
     /usr/share/libalpm/hooks/vela-qt-private-rebuild.hook \
     /usr/lib/systemd/user/vela-session.target \
     /usr/lib/udev/rules.d/70-vela-i2c.rules \
@@ -46,7 +49,7 @@ for program in /usr/bin/vela-shell /usr/lib/vela/vela-polkit-prompt; do
 done
 vela-report --help >/dev/null || fail "The reporting CLI cannot load its Python modules"
 for helper in vela-bluetooth vela-brightness vela-login-watch vela-polkit-agent vela-polkit-prompt vela-report-gui \
-    vela-update-daemon vela-update-state xdg-desktop-portal-vela; do
+    vela-update-daemon vela-update-state xdg-desktop-portal-vela xdg-desktop-portal-vela-apps; do
     test -x "/usr/lib/vela/$helper" || fail "Missing helper: /usr/lib/vela/$helper"
 done
 # Without sd-bus the helper builds, but can't change a laptop's backlight.
@@ -97,6 +100,16 @@ grep -Fxq 'org.freedesktop.impl.portal.Inhibit=vela' /usr/share/xdg-desktop-port
 if ! grep -Fxq 'default=gtk;kde' /usr/share/xdg-desktop-portal/vela-portals.conf; then
     fail "Vela portal preferences must prefer GTK with an optional KDE fallback"
 fi
+grep -Fxq 'Exec=/usr/lib/vela/xdg-desktop-portal-vela' /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.service \
+    || fail "Invalid Inhibit portal activation path"
+grep -Fxq 'Exec=/usr/lib/vela/xdg-desktop-portal-vela-apps' /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.vela.apps.service \
+    || fail "Invalid portal activation path"
+grep -Fxq 'ExecStart=/usr/lib/vela/xdg-desktop-portal-vela-apps' /usr/lib/systemd/user/xdg-desktop-portal-vela-apps.service \
+    || fail "Invalid portal unit path"
+for interface in FileChooser Settings; do
+    grep -Fxq "org.freedesktop.impl.portal.${interface}=vela-apps;gtk;kde" /usr/share/xdg-desktop-portal/vela-portals.conf \
+        || fail "Vela must provide the $interface portal"
+done
 for interface in ScreenCast Screenshot; do
     if ! grep -Fxq "org.freedesktop.impl.portal.${interface}=wlr" /usr/share/xdg-desktop-portal/vela-portals.conf; then
         fail "Vela portal preferences must keep ${interface} on wlr"

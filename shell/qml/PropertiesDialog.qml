@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
@@ -9,15 +11,14 @@ import Vela.Controls
 // Permissions (in place of "Security": read, write, execute for owner, group
 // and others) and Details. OK applies and closes, Apply applies and stays,
 // Cancel closes.
-Window {
+Item {
     id: root
-    visible: false
+    required property DialogWindow host
     // The dialog with room for its shadow around it (docs/visual-coherence.md
     // §6.9).
     readonly property real room: shadow.reach
     width: room + 440 + room
     height: room + 600 + room
-    color: "transparent"
 
     property var paths: []
     property var info: ({})
@@ -38,23 +39,15 @@ Window {
     property string defaultAppIcon: ""
     property string error: ""
 
-    Connections {
-        target: Menus
-        function onPropertiesRequested(paths, screen) {
-            Shell.placeOnScreen(root, screen || Shell.primaryScreen)
-            root.load(paths)
-            root.tab = 0
-            root.visible = true
-            motion.open()
-            panel.forceActiveFocus()
-        }
+    function openProperties(list, screen) {
+        Shell.placeOnScreen(host, screen || Shell.primaryScreen)
+        load(list)
+        tab = 0
+        host.reveal()
+        motion.open()
+        panel.forceActiveFocus()
     }
-    // From Explorer too (vela-files), through the shell's socket.
-    Connections {
-        target: Shell
-        function onPropertiesRequested(paths) { Menus.showProperties(paths, Shell.primaryScreen) }
-        function onPropertiesOnScreenRequested(paths, screen) { Menus.showProperties(paths, screen) }
-    }
+
     Connections {
         target: Properties
         function onSizeCounted(token, bytes, onDisk, files, folders) {
@@ -160,8 +153,8 @@ Window {
         motion.close()
     }
 
-    onActiveChanged: {
-        if (!active && motion.opened && !Menus.isOpen) {
+    function deactivate() {
+        if (motion.opened && !Menus.isOpen) {
             close()
         }
     }
@@ -196,8 +189,9 @@ Window {
         width: 440
         height: 600
         scaleFrom: 1.05
+        initialOpacity: Theme.firstFade(Screen.refreshRate)
         duration: Theme.normal
-        onClosed: root.visible = false
+        onClosed: root.host.visible = false
 
         Shadow {
             id: shadow
@@ -401,14 +395,15 @@ Window {
                 Repeater {
                     model: [{ who: qsTr("Owner"), shift: 6 }, { who: qsTr("Group"), shift: 3 }, { who: qsTr("Others"), shift: 0 }]
                     delegate: Row {
+                        id: permissionRow
                         required property var modelData
                         spacing: 16
-                        Label { text: modelData.who; width: 104 }
+                        Label { text: permissionRow.modelData.who; width: 104 }
                         Repeater {
                             model: [{ what: qsTr("Read"), bit: 4 }, { what: qsTr("Write"), bit: 2 }, { what: root.info.isDir ? qsTr("Open") : qsTr("Execute"), bit: 1 }]
                             delegate: CheckBox {
                                 required property var modelData
-                                readonly property int mask: modelData.bit << parent.modelData.shift
+                                readonly property int mask: modelData.bit << permissionRow.modelData.shift
                                 text: modelData.what
                                 usable: !!root.info.mine
                                 checked: (root.permissions & mask) !== 0

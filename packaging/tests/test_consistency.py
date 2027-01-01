@@ -239,6 +239,12 @@ class UbuntuBuildDepends(unittest.TestCase):
 class PortalRuntimeDependencies(unittest.TestCase):
     """The selected screen capture portal must not be a weak dependency."""
 
+    def test_portal_frontend_is_required(self):
+        self.assertRegex(read("packaging/fedora/vela.spec"), r"(?m)^Requires:\s+xdg-desktop-portal$")
+        self.assertIn("xdg-desktop-portal", deb_package_fields()["DEPENDS"])
+        for pkg in ("PKGBUILD", "PKGBUILD.beta"):
+            self.assertIn("'xdg-desktop-portal'", read("packaging/arch/" + pkg))
+
     def test_fedora_wlr_is_required_not_recommended(self):
         spec = read("packaging/fedora/vela.spec")
         self.assertRegex(spec, r"(?m)^Requires:\s+xdg-desktop-portal-wlr$")

@@ -40,8 +40,10 @@ Item {
             Transfers.jobs = []
             Sharing.active = false
             Audio.microphoneUsers = []
+            Menus.batteryLabel = "On battery · 80%"
             Status.batteryPresent = false
             Status.powerProfile = "balanced"
+            Status.powerProfiles = ["power-saver", "balanced", "performance"]
             Notifications.history.count = 0
             Shell.superHintsHidden()
             Styles.taskbar.floating = false
@@ -69,7 +71,7 @@ Item {
         }
         function addTray(count) {
             for (let i = Tray.count; i < count; ++i)
-                Tray.append({ icon: Qt.resolvedUrl("../../images/vela_splash_169.svg").toString(), title: "Tray " + i, key: "tray-" + i, attention: false, passive: false })
+                Tray.append({ icon: Qt.resolvedUrl("../../images/vela_splash_169.svg").toString(), item: 100 + i, title: "Tray " + i, key: "tray-" + i, attention: false, passive: false })
         }
         function showTray(count) {
             const keys = []
@@ -283,7 +285,16 @@ Item {
                 compare(Menus.entries[0].header, "On battery · 80%")
                 compare(Menus.entries.filter(e => e.radio).map(e => e.checked), [false, true, false])
             }
-            Menus.entries.find(e => e.radio && !e.checked).action()
+            // The service can change the active or available profiles with
+            // the menu still open. Keep each action tied to its original ID.
+            Menus.batteryLabel = "On battery · 79%"
+            compare(Menus.entries[0].header, "On battery · 79%")
+            const profiles = Menus.entries.filter(e => e.radio)
+            Status.powerProfile = "performance"
+            compare(profiles.map(e => e.checked), [false, false, true])
+            Status.powerProfiles = ["performance", "power-saver"]
+            compare(profiles.map(e => e.enabled), [true, false, true])
+            profiles[0].action()
             compare(Status.powerProfile, "power-saver")
         }
 
@@ -713,6 +724,51 @@ Item {
             tryCompare(overflow, "visible", false)
         }
 
+        function test_tray_keeps_the_chosen_item_data() {
+            return [ { tag: "moved", remove: false }, { tag: "gone", remove: true } ]
+        }
+        function test_tray_keeps_the_chosen_item(data) {
+            addTray(3)
+            Tray.setProperty(2, "title", "Tray 1")
+            const b = bar(1000)
+            const overflow = createTemporaryObject(overflowComponent, null)
+            mouseClick(child(b, "trayOverflowButton"))
+            tryVerify(() => overflow.visible)
+            overflow.requestActivate()
+            tryVerify(() => overflow.active)
+            keyClick(Qt.Key_Right)
+            compare(overflow.selected, 1)
+            if (data.remove)
+                Tray.remove(1)
+            else
+                Tray.move(1, 0, 1)
+            keyClick(Qt.Key_Return)
+            compare(Tray.activatedRow, data.remove ? -1 : 0)
+            if (data.remove) {
+                verify(overflow.visible)
+                keyClick(Qt.Key_Home)
+                keyClick(Qt.Key_Return)
+                compare(Tray.activatedRow, 0)
+            }
+            tryCompare(overflow, "visible", false)
+        }
+
+        function test_tray_reopened_before_empty_close() {
+            addTray(1)
+            const b = bar(1000)
+            const overflow = createTemporaryObject(overflowComponent, null)
+            mouseClick(child(b, "trayOverflowButton"))
+            tryVerify(() => overflow.visible)
+            Tray.clear()
+            addTray(1)
+            Menus.trayOverflow = { bar: b, center: 300, screen: b.screen.name }
+            wait(20)
+            verify(overflow.visible)
+            compare(overflow.selected, 0)
+            Tray.clear()
+            tryCompare(overflow, "visible", false)
+        }
+
         // On every edge: 8 from the taskbar for its own items, 8 past the
         // drawer for the drawer's, and on the screen past a drawer as tall.
         function test_tooltip_rests_past_the_drawer_data() {
@@ -741,6 +797,10 @@ Item {
                 return data.tag === "bottom" ? tooltip.height - p.y - panel.height : data.tag === "top" ? p.y
                     : data.tag === "left" ? p.x : tooltip.width - p.x - panel.width
             }
+            // The previous gesture may have been a touch, which suppresses
+            // tooltips across windows until the mouse moves again.
+            mouseMove(b.contentItem, 2, 2)
+            tryVerify(() => Navigation.hoverAllowed)
             Menus.tooltip = { owner: b, text: "Task view", center: 300, screen: b.screen.name }
             tryVerify(() => tooltip.visible)
             fuzzyCompare(gap(), 8, 1)

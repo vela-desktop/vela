@@ -11,7 +11,9 @@ import Vela.Controls
 Item {
     id: view
     property var tab
+    property bool chooser: false
     property var operations: null
+    readonly property var hostWindow: Window.window
     property var model: tab.model
     property string mode: "large" // large, medium, small
 
@@ -79,7 +81,7 @@ Item {
             tab: view.tab
             scroller: scrollBar
             scrollStep: 24
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            acceptedButtons: view.chooser ? Qt.LeftButton : Qt.LeftButton | Qt.RightButton
             rowsIn: (left, top, right, bottom) => {
                 const r0 = Math.max(0, Math.floor(top / view.cellHeight))
                 const r1 = Math.floor(bottom / view.cellHeight)
@@ -109,11 +111,26 @@ Item {
             required property string iconName
             required property bool hasThumbnail
             required property var modified
+            required property string modifiedText
+            required property string type
+            required property string sizeText
+            required property string location
             width: view.cellWidth
             height: view.cellHeight
             Accessible.role: Accessible.ListItem
             Accessible.name: cell.name
-            readonly property bool editing: view.tab.renamingPath === cell.path
+            property bool pooled: false
+            Accessible.ignored: pooled
+            Accessible.description: [type, sizeText, modifiedText, view.model.search ? location : ""].filter(Boolean).join(", ")
+            Accessible.selectable: true
+            Accessible.selected: selected
+            Accessible.focusable: true
+            Accessible.focused: !pooled && !!view.tab.viewFocused && view.model.currentIndex === index
+            Accessible.onPressAction: {
+                if (!pooled && enabled && visible && index >= 0 && view.model.pathAt(index) === path
+                        && !view.hostWindow?.inputBlocked) view.tab.activate(index)
+            }
+            readonly property bool editing: !view.chooser && view.tab.renamingPath === cell.path
             onEditingChanged: {
                 if (editing) view.renameTarget = cell
                 else if (view.renameTarget === cell) view.renameTarget = null
@@ -122,7 +139,6 @@ Item {
             // Some GridViews (including Qt 6.7 and 6.8) reassign an index
             // on a jump beyond the cache without emitting pooled or reused.
             // Suppress the old cell's fade until the new roles have arrived.
-            property bool pooled: false
             GridView.onPooled: { pooled = true; fill.animated = false }
             GridView.onReused: { pooled = false; fill.animated = true }
             function resumeFade() { if (!pooled) fill.animated = true }
@@ -140,7 +156,7 @@ Item {
                 objectName: "cellFill"
                 anchors { fill: parent; margins: 2 }
                 radius: Theme.radius
-                color: cellDrop.receiving ? Theme.selectionHover
+                color: cellDrop.containsDrag ? Theme.selectionHover
                     : cell.selected ? (cellMouse.containsMouse ? Theme.selectionHover : Theme.selection)
                     : cellMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
                 border.width: view.model.currentIndex === cell.index && view.tab.viewFocused ? 1 : 0
@@ -159,16 +175,15 @@ Item {
                 cut: cell.isCut
                 link: cell.isLink
             }
-            Text {
+            RoleText {
+                role: cell.small ? RoleText.Body : RoleText.Detail
                 visible: !cell.editing
                 x: cell.small ? 34 : 6
                 y: cell.small ? (parent.height - height) / 2 : icon.y + icon.height + 6
                 width: cell.small ? parent.width - 40 : parent.width - 12
                 text: cell.name
-                textFormat: Text.PlainText
                 color: Theme.text
                 opacity: cell.isCut ? 0.6 : 1
-                font.pixelSize: cell.small ? Theme.fontBody : Theme.fontCaption + 1
                 horizontalAlignment: cell.small ? Text.AlignLeft : Text.AlignHCenter
                 wrapMode: cell.small ? Text.NoWrap : Text.Wrap
                 maximumLineCount: cell.small ? 1 : 2
@@ -180,16 +195,17 @@ Item {
                 tab: view.tab
                 entry: cell
                 scroll: touchScroll
+                chooser: view.chooser
                 dragIconSize: 48
             }
-            FileDropArea {
+            DropArea {
                 id: cellDrop
                 anchors.fill: parent
-                enabled: !!view.operations && cell.isDir
-                onFilesEntered: drag => {
-                    if (drag.urls.map(u => u.toString()).indexOf(cell.url) >= 0) drag.accepted = false
+                enabled: !view.chooser && !!view.operations && cell.isDir
+                onEntered: drag => {
+                    if (!drag.hasUrls || drag.urls.map(u => u.toString()).indexOf(cell.url) >= 0) drag.accepted = false
                 }
-                onFilesDropped: drop => {
+                onDropped: drop => {
                     const urls = drop.urls.map(u => u.toString())
                     if (urls.indexOf(cell.url) >= 0) return
                     const act = view.operations.dropActionFromModifiers()
@@ -198,21 +214,18 @@ Item {
                 }
             }
         }
+    }
 
-        Text {
-            visible: view.model.count === 0 && !view.model.loading
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 24
-            text: view.model.search !== "" ? qsTr("No items match your search.") : view.model.exists ? qsTr("This folder is empty.") : qsTr("Can't find this folder.")
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
-        }
+    FolderStatus {
+        folder: view.model
+        tab: view.tab
+        anchors { left: grid.left; right: grid.right; top: grid.top; margins: Theme.pageInset }
     }
 
     TouchScroll {
         id: touchScroll
         viewport: grid
-        enabled: !view.tab.quickPeekVisible
+        enabled: view.chooser || !view.tab.quickPeekVisible
         bars: [scrollBar]
     }
     ScrollBar {
@@ -228,12 +241,12 @@ Item {
         onWheel: event => view.tab.zoom(event.angleDelta.y > 0 ? 1 : -1)
     }
 
-    FileDropArea {
-        enabled: !!view.operations
+    DropArea {
+        enabled: !view.chooser && !!view.operations
         anchors.fill: grid
         z: -2
-        onFilesEntered: drag => { if (!view.tab.writable) drag.accepted = false }
-        onFilesDropped: drop => {
+        onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
+        onDropped: drop => {
             const act = view.operations.dropActionFromModifiers()
             view.tab.dropHere(drop.urls.map(u => u.toString()), act)
             drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)

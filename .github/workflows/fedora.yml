@@ -72,7 +72,7 @@ jobs:
           qt6-qtbase-devel qt6-qtbase-private-devel
           qt6-qtdeclarative-devel qt6-qtsvg-devel
           qt6-qtwayland-devel qt6-qttools-devel layer-shell-qt-devel
-          gtest-devel python3 dbus-daemon shared-mime-info
+          gtest-devel python3 dbus-daemon shared-mime-info bsdtar
           pipewire-devel wireplumber-devel pipewire pipewire-utils wireplumber systemd-devel
 
       - name: Restore Fedora compiler cache

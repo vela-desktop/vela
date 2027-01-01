@@ -18,7 +18,7 @@ from harness import tool
 import test_shell
 
 
-class NotificationActivation(test_shell.RealShell):
+class NotificationClient(test_shell.RealShell):
     def prepare_shell(self):
         if not os.path.exists(tool("vela-notifier")):
             self.skipTest("vela-notifier not built (needs Qt Gui and D-Bus)")
@@ -119,8 +119,8 @@ class NotificationActivation(test_shell.RealShell):
         self.assertEqual(events, [f"token {notification}", f"action {notification} {action}",
                                   f"closed {notification} 2"])
 
-    # ----------------------------------------------------------- the cases --
 
+class NotificationActivation(NotificationClient):
     def check_popup_opens(self, platform, touch=False):
         app = self.start_app(platform)
         if touch:
@@ -489,6 +489,123 @@ class NotificationActivation(test_shell.RealShell):
         self.vela.wait_for(lambda s: s["focused"] == other, what="the other app focused again")
         ask()
         self.assertEqual(self.vela.state()["focused"], other, "one click raised the app twice")
+
+
+class ChangingDiscovery(NotificationClient):
+    change_surfaces = True
+
+    def without_blur(self):
+        mark = len(self.vela.log_text())
+        self.surfaces.change(b"m")
+        self.vela.wait_for(lambda _: re.search(r"ext_background_effect_manager_v1[@#]\d+\.destroy\(",
+                                               self.vela.log_text()[mark:]), read_state=False,
+                           what="blur manager removed")
+        app = self.start_app("wayland")
+        self.cover()
+        return app
+
+    def test_synchronous_token_during_dismissal(self):
+        app = self.without_blur()
+        notification = self.notify("Dismiss immediately")
+        mark = len(self.vela.log_text())
+        self.click_popup()
+        self.assert_opened(app, notification)
+        trace = self.vela.log_text()[mark:]
+        self.assertNotIn(".get_background_effect(", trace)
+        self.assertEqual(trace.count(".get_activation_token("), 1)
+        self.assertNotIn(".refresh(", trace[:trace.index(".get_activation_token(")])
+        self.check_desktop()
+
+    def hold_match(self):
+        app = self.without_blur()
+        self.slow_animations()
+        notification = self.notify("A late match")
+        state = self.vela.wait_for(lambda s: self.layer(s, "vela-notifications"), timeout=8, what="a popup")
+        popup = self.layer(state, "vela-notifications")
+        time.sleep(0.9 * test_shell.TIME_SCALE)
+        mark = len(self.vela.log_text())
+        self.surfaces.change(b"n")
+        self.vela.wait_for(lambda _: re.search(r"vela_surface_watch_v1[@#]\d+\.surface\(nil\)",
+                                               self.vela.log_text()[mark:]),
+                           read_state=False, what="the popup's discovery key became ambiguous")
+        return app, notification, popup
+
+    def click_while_pending(self, send, popup):
+        mark = len(self.vela.log_text())
+        send("move", popup["x"] + 100, popup["y"] + popup["h"] - 40, "sleep", 100, "click", "left")
+        self.vela.wait_for(lambda _: len(re.findall(r"wl_pointer[@#]\d+\.button\(",
+                                                    self.vela.log_text()[mark:])) >= 2,
+                           read_state=False, interval=0.005, what="popup press and release")
+        self.assertNotIn(".get_activation_token(", self.vela.log_text()[mark:])
+        return mark
+
+    def test_delayed_match_uses_the_click(self):
+        app, notification, popup = self.hold_match()
+        with self.input_session() as send:
+            mark = self.click_while_pending(send, popup)
+            self.surfaces.change(b"r")
+            self.assert_opened(app, notification)
+        trace = self.vela.log_text()[mark:]
+        serials = re.findall(r"wl_pointer[@#]\d+\.button\((\d+),", trace)
+        request = re.findall(r"xdg_activation_token_v1[@#]\d+\.set_serial\((\d+),", trace)
+        self.assertEqual(len(request), 1)
+        self.assertIn(request[0], serials[:2])
+        self.check_desktop()
+
+    def test_another_press_does_not_replace_the_click(self):
+        app, notification, popup = self.hold_match()
+        with self.input_session() as send:
+            mark = self.click_while_pending(send, popup)
+            # A second press goes to the same process, before discovery
+            # answers. It supersedes the compositor's pointer grab.
+            send("click", "middle")
+            self.vela.wait_for(lambda _: len(re.findall(r"wl_pointer[@#]\d+\.button\(",
+                                                        self.vela.log_text()[mark:])) >= 4,
+                               read_state=False, interval=0.005, what="a later click in the shell")
+            self.assertNotIn(".get_activation_token(", self.vela.log_text()[mark:])
+            self.surfaces.change(b"r")
+            self.vela.wait_for(lambda _: f"closed {notification} 2" in self.app_events(),
+                               read_state=False, what="one action after the second click")
+        trace = self.vela.log_text()[mark:]
+        serials = re.findall(r"wl_pointer[@#]\d+\.button\((\d+),", trace)
+        request = re.findall(r"xdg_activation_token_v1[@#]\d+\.set_serial\((\d+),", trace)
+        self.assertEqual(request, [serials[0]])
+        self.assertEqual(self.app_events().count(f"action {notification} default"), 1)
+        self.assertNotEqual(self.vela.state()["focused"], app)
+
+    def test_hidden_popup_cannot_lend_a_later_surface(self):
+        app = self.without_blur()
+        first = self.notify("End this showing")
+        self.vela.wait_for(lambda s: self.layer(s, "vela-notifications"), what="a popup")
+        mark = len(self.vela.log_text())
+        self.surfaces.change(b"n")
+        self.vela.wait_for(lambda _: re.search(r"vela_surface_watch_v1[@#]\d+\.surface\(nil\)",
+                                               self.vela.log_text()[mark:]),
+                           read_state=False, what="a pending surface")
+        self.click_popup()
+        self.vela.wait_for(lambda s: not self.layer(s, "vela-notifications"), what="popup hidden")
+        self.surfaces.change(b"r")
+        self.vela.wait_for(lambda _: f"closed {first} 2" in self.app_events(),
+                           read_state=False, what="completed even without a match")
+        self.assertNotIn(".get_activation_token(", self.vela.log_text()[mark:])
+        self.assertEqual(self.app_events().count(f"action {first} default"), 1)
+        second = self.notify("A different showing")
+        self.click_popup()
+        self.assert_opened(app, second)
+        self.assertNotIn(f"token {first}", self.app_events())
+        self.check_desktop()
+
+    def test_seat_gone_before_a_late_match(self):
+        _, notification, popup = self.hold_match()
+        with self.input_session() as send:
+            mark = self.click_while_pending(send, popup)
+            self.surfaces.change(b"sr")
+            self.vela.wait_for(lambda _: f"closed {notification} 2" in self.app_events(),
+                               read_state=False, what="one action without a token after losing the seat")
+        self.assertNotIn(".get_activation_token(", self.vela.log_text()[mark:])
+        self.assertEqual(self.app_events().count(f"action {notification} default"), 1)
+        self.assertNotIn(f"token {notification}", self.app_events())
+        self.check_desktop()
 
 
 if __name__ == "__main__":

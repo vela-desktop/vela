@@ -24,7 +24,7 @@ import unittest
 import zlib
 
 import harness
-from harness import BUILD, ROOT, TIME_SCALE, Image, PrivateBus, Session, tool
+from harness import BUILD, ROOT, TIME_SCALE, Image, PrivateBus, Session, SurfaceChanges, tool
 
 SHELL = os.path.join(BUILD, "shell", "vela-shell")
 
@@ -43,6 +43,7 @@ class RealShell(unittest.TestCase):
     compositor_env = {} # more for the compositor (fake monitors, test_brightness.py)
     shell_env = {} # more for the shell (a stopped clock, test_personalization.py)
     shell_settings = ""
+    change_surfaces = False
 
     def prepare_shell(self):
         pass
@@ -52,7 +53,11 @@ class RealShell(unittest.TestCase):
         self.bus = PrivateBus()
         address = self.bus.start()
         self.addCleanup(self.bus.stop)
-        self.vela = Session(size="1920x1080@100", env={
+        session = Session
+        if self.change_surfaces:
+            self.surfaces = SurfaceChanges(self)
+            session = self.surfaces.session
+        self.vela = session(size="1920x1080@100", env={
             "VELA_SYNC_FILE": os.environ.get("VELA_QT_SYNC_FILE", "0"), "DBUS_SESSION_BUS_ADDRESS": address,
             "VELA_DEBUG_ANIMATION": "1", **self.compositor_env})
         self.vela.start()
@@ -214,6 +219,59 @@ class RealShell(unittest.TestCase):
     def close_panel(self, send, namespace):
         send("key", "Escape")
         self.vela.wait_for(lambda s: not self.mapped(s, namespace), timeout=5, what=f"{namespace} closed")
+
+
+class DesktopMenus(RealShell):
+    def desktops(self):
+        return self.vela.query("workspace new\nworkspace new\nworkspace rename 1 Same\n"
+                               "workspace rename 2 Same\nworkspaces")["ids"]
+
+    def task_view_menu(self, send):
+        send("key", "super+Tab")
+        layer = self.layer(self.vela.wait_for(lambda s: self.mapped(s, "vela-task-view"),
+                                             what="Task View"), "vela-task-view")
+        # Three desktops and New desktop, 208 wide with a gap of 16.
+        send("sleep", "450", "move", layer["x"] + layer["w"] // 2 - 112,
+             layer["y"] + layer["h"] - 110, "sleep", "250", "click", "right")
+        self.vela.wait_for(lambda s: s["focusedLayer"] == "vela-context-menu", what="the desktop menu")
+
+    def test_task_view_close_after_reorder(self):
+        first, _, last = self.desktops()
+        with self.input_session() as send:
+            self.task_view_menu(send)
+            self.vela.command("workspace move 1 2")
+            send("sleep", "300", "key", "End", "key", "Return")
+            self.vela.wait_for(lambda s: s["workspaces"] == 2, what="the selected desktop closed")
+        self.assertEqual(self.vela.query("workspaces")["ids"], [first, last])
+        self.check_desktop()
+
+    def test_task_view_reorder_while_editing(self):
+        first, selected, last = self.desktops()
+        with self.input_session() as send:
+            self.task_view_menu(send)
+            send("key", "Home", "key", "Return")
+            self.vela.wait_for(lambda s: s["focusedLayer"] == "vela-task-view", what="renaming")
+            send("sleep", "300", "key", "b", "sleep", "150")
+            self.vela.command("workspace move 1 2")
+            send("sleep", "300", "key", "Return")
+            self.vela.wait_for(lambda _: self.vela.query("workspaces")["names"][2] == "b", what="name applied to B")
+        data = self.vela.query("workspaces")
+        self.assertEqual(data["ids"], [first, last, selected])
+        self.assertEqual(data["names"][1], "Same")
+        self.check_desktop()
+
+    def test_window_menu_move_after_reorder(self):
+        _, selected, _ = self.desktops()
+        window = self.vela.open_window()
+        with self.input_session() as send:
+            send("key", "alt+space", "sleep", "500", "key", "End", "key", "Up", "key", "Up", "key", "Right")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-context-menu"), what="the window menu")
+            self.vela.command("workspace move 1 2")
+            send("sleep", "300", "key", "Return")
+            self.vela.wait_for(lambda s: s.window(window)["workspace"] != 0, what="window moved")
+        data = self.vela.query("workspaces")
+        self.assertEqual(data["ids"][data["windows"][window]], selected)
+        self.check_desktop()
 
 
 @unittest.skipUnless(shutil.which("wl-paste"), "wl-paste needed to read the selected PNG")

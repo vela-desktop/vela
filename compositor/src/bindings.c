@@ -278,7 +278,10 @@ void vela_window_action(
         // The snap group from the taskbar: all its windows to the front.
         vela_snap_activate_group(server, view);
         break;
-    case VELA_WINDOW_ACTION_MOVE_TO: vela_workspaces_move_view(server, view, action->workspace); break;
+    case VELA_WINDOW_ACTION_MOVE_TO:
+        vela_workspaces_move_view(server, view,
+            action->workspace_id ? vela_workspaces_index(server->workspaces, action->workspace_id) : action->workspace);
+        break;
     case VELA_WINDOW_ACTION_MOVE_TO_NEW: vela_workspaces_move_view(server, view, vela_workspaces_add(server)); break;
     case VELA_WINDOW_ACTION_STICKY:
     case VELA_WINDOW_ACTION_UNSTICKY:

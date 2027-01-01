@@ -56,6 +56,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - File Explorer no longer crashes when you type a name with no matching
   first letter before selecting a file.
 
+- In a Vela session, applications using the desktop portal can open and
+  save files with File Explorer's navigation and views. For sandboxed
+  apps, choose "Allow editing" to let the app write back to the selected
+  files.
+  Apps can also follow Vela's colors and reduced motion preference.
+
 - File Explorer finishes loading a slow folder even when other apps keep
   adding files. It groups changes into a follow-up refresh.
 
@@ -147,6 +153,30 @@ under "Unreleased" in the pull request that makes a user-visible change.
   rendering no longer disconnects the app or closes the desktop session
   when Vela is waiting for that frame.
 
+- After a touch, moving the mouse over a taskbar button shows its
+  preview or tooltip again. Pressing a preview with a finger or pen
+  keeps it open until you release or cancel.
+
+- Opening and closing menus repeatedly uses less memory. Vela now
+  releases the shader for each shadow strip when it removes the menu.
+
+- Menus in File Explorer and the shell keep the chosen item when labels
+  change or entries move. Dialogs keep keyboard focus as text wraps.
+  File Explorer and Settings share navigation, breadcrumbs and preference
+  controls with the rest of Vela. Page titles use the available space on
+  first open. Menus and choices resize when the font changes. Both existing
+  looks remain available.
+
+- While you choose a password manager in Settings, screen reader actions
+  can no longer switch pages or activate Undo behind the dialog. Closing
+  it returns focus to the previous control when it is still available.
+
+- Scrolling with the mouse wheel reaches the end of lists with uneven
+  rows, even when the last row is taller than expected.
+
+- After a long scroll in File Explorer, selected icons show their own
+  highlight immediately, including on Qt 6.7 and 6.8.
+
 - Vela can be compiled on x86-64 CPUs older than x86-64-v3. They are still not
   supported, Vela may not run at full performance on them, and the packages do
   not change. `vela-update` warns, asks whether to continue and builds for the
@@ -166,7 +196,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 - File Explorer, Settings and the authentication dialog now draw with Vulkan,
   like the shell and the compositor, instead of OpenGL. Apps opened from File
-  Explorer and Settings keep their own graphics settings.
+  Explorer and Settings keep their own graphics settings. Closing or
+  reopening a window on Qt 6.7 and 6.8 no longer crashes the app when
+  Wayland retires its Vulkan surface.
 
 - Tooltips, menus and window previews are no longer hidden. The tooltips of the
   icons in the taskbar's hidden icons panel appeared behind it and now rest

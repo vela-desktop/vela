@@ -510,6 +510,26 @@ class Windows(unittest.TestCase):
     def test_switch_desktop_during_fullscreen_restore(self):
         self.leave_during_restore(fullscreen=True)
 
+    def test_delayed_desktop_actions(self):
+        window = self.vela.open_window()
+        data = self.vela.query("workspace new\nworkspace new\nworkspace rename 1 Same\nworkspace rename 2 Same\nworkspaces")
+        first, selected, last = data["ids"]
+        # The menu knows the desktop id while the list and the active
+        # desktop change. Send the queued command after the change.
+        data = self.vela.query(f"workspace close @{first}\nworkspace move @{selected} right\nworkspaces")
+        self.assertEqual(data["ids"], [last, selected])
+        self.vela.command(f"workspace switch @{last}")
+        self.vela.wait_for(lambda s: s["workspace"] == 0, what="desktop C")
+        self.vela.command(f"window {window} move-to @{last}")
+        self.vela.wait_for(lambda s: s.window(window)["workspace"] == 0, what="window on C")
+        self.vela.command(f"window {window} move-to @{selected}")
+        self.vela.wait_for(lambda s: s.window(window)["workspace"] == 1, what="window on B")
+        data = self.vela.query(f"workspace close @{selected}\nworkspace new\n"
+                               f"window {window} move-to @{selected}\nworkspace switch @{selected}\nworkspaces")
+        self.assertNotIn(selected, data["ids"])
+        self.assertEqual(data["current"], 0)
+        self.assertEqual(data["windows"][window], 0)
+
     def test_virtual_desktops(self):
         window = self.vela.open_window()
         self.vela.keys("super+ctrl+d") # a new desktop, and we go there

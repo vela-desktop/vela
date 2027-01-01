@@ -27,6 +27,9 @@ public:
     // Takes ownership of a dedicated connection (also used by protocol tests).
     Displays(wl_display* connection, QObject* parent);
     ~Displays() override;
+    void reconnect();
+    // Takes ownership of a replacement dedicated connection.
+    void replaceConnection(wl_display* connection);
 
     bool available() const;
     bool pending() const;

@@ -4,6 +4,7 @@
 import QtQuick
 import QtTest
 import Vela.Controls
+import Vela.Test 1.0
 import "colors.js" as Colors
 
 // Switch: Qt's toggling (a binding on `checked` survives it), the track's
@@ -143,6 +144,22 @@ Item {
             keyClick(Qt.Key_Space)
             compare(control.checked, false)
             compare(toggles.count, 2)
+        }
+
+        function test_accessible_toggle_requests_once() {
+            verify(AccessibleProbe.toggle(control))
+            compare(toggles.count, 1)
+            verify(root.backing && control.checked)
+            root.backing = false
+            compare(control.checked, false)
+            control.usable = false
+            try {
+                AccessibleProbe.toggle(control)
+                compare(toggles.count, 1)
+                verify(!control.checked)
+            } finally {
+                control.usable = true
+            }
         }
 
         function test_accessible() {

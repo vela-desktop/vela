@@ -38,7 +38,8 @@ Item {
     LevelBar { id: level; x: 450; y: 130; level: 0.5 }
     MoreMenu { id: more; x: 450; y: 160; entries: [{ text: "Remove", action: () => {} }] }
     PictureTile { id: tile; x: 450; y: 220; text: "Vela"; selected: true }
-    PageHeader { id: header; x: 20; y: 380; crumbs: [{ name: "system", title: "System" }] }
+    MenuStack { id: headerMenu; anchors.fill: parent }
+    PageHeader { id: header; x: 20; y: 380; width: 420; menus: headerMenu; crumbs: [{ name: "system", title: "System" }] }
     UndoBar { id: bar; x: 20; y: 600 }
 
     TestCase {
@@ -156,7 +157,7 @@ Item {
         }
 
         function test_page_header_weight() {
-            const crumb = header.children[0].children[0]
+            const crumb = findChild(header, "crumbLabel")
             compare(crumb.font.weight, Font.Bold)
         }
 

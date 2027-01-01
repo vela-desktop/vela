@@ -178,7 +178,7 @@ and `Link`; Settings `Toggle.qml` and `Slider.qml`; Properties a `Check`; the
 night light page a `Radio`; the file dialogs a `Field`; the Notification Center
 a `SmallButton`; Files a `ToolButton`. Each copy decides alone whether to
 animate, and most don't. Yet `TextBox` (a `QtQuick.Controls.Basic` `TextField`)
-and Settings' `Choice` (a `ComboBox`) already show the other way: Qt's
+and the shared `Choice` (a `ComboBox`) already show the other way: Qt's
 behavior, Vela's look.
 
 **D13. Quick Settings doesn't move** [§6.10]. It enters with a fade and 12 units
@@ -652,6 +652,33 @@ to recompute them:
   Windows does, would be a change of behavior, not of look, and is not part of
   this plan.
 
+For 0.3 the shell and QML use the same
+[window material](../common/src/windowmaterial.h). A theme's background
+takes precedence over the Expressive surface and then Mica. A translucent
+override stays on the content with Mica on the opaque bar. The compositor
+and shell share [title ink and hover values](../common/src/decorationpalette.h).
+A custom bar has to preserve at least the lower contrast of Vela Official
+and Expressive, measured separately at rest and over the hover fill. A
+hover indistinguishable from the bar also falls back to Mica, including
+black over black on an inactive light window.
+
+These are the RGB8 references from `shell-appearance-effects` with the
+default accent, no wallpaper tint and no wallpaper source color. Each
+pair gives Official and Expressive in that order. The live comparison
+uses the actual tint and palette.
+
+| App mode and state | Title and button ink | Fills | Contrast at rest | Contrast on Minimize and Maximize hover |
+|---|---|---|---|---|
+| Dark active | #ffffff | #202020 / #121318 | 16.29 / 18.55 | 13.58 / 16.07 |
+| Dark inactive | #9a9a9a | #2b2b2b / #121318 | 5.03 / 6.59 | 4.17 / 5.71 |
+| Light active | #1a1a1a | #f3f3f3 / #faf8ff | 15.68 / 16.52 | 14.47 / 15.26 |
+| Light inactive | #8f8f8f | #f9f9f9 / #faf8ff | 3.07 / 3.07 | 2.84 / 2.84 |
+
+Close uses its own white ink over #c42b1c on hover.
+`test_shell_look.BarContrast` checks the final pixels after changing
+the app mode independently of the shell. The test samples both windows
+and each button at rest and during hover.
+
 Old and new processes can meet after an update (the shell is relaunched, the
 compositor isn't): an old compositor ignores the extra argument and the unknown
 `mica` line, so the bar loses its tint until the next login; a new compositor
@@ -927,6 +954,7 @@ Its whole interface:
 | `offset` (point), `scaleFrom` (1) | where and how big the panel starts; both × `Theme.motion` |
 | `duration` (`Theme.slow`) | the entering movement's; dialogs and menus pass `Theme.normal`. The fade in is always `fast`, the exit always `normal` |
 | `instantExit` (false) | menus, previews, Alt+Tab, Task View (K5) |
+| `initialOpacity` (0) | A new menu starts at the midpoint of the first refresh interval on the fade curve. A swap before the animation clock advances already shows content. The fade still uses `Theme.fast`. |
 | `open()`, `close()`, `closing`, `closed()` | `open()` during a close turns back from the current values; the content takes no input while `closing`, neither mouse nor keys (the keys go back to where they were if it turns back); `closed()` when an exit finishes and no reopening came |
 | `moving`, `area` | entering or leaving; the blur region: while `moving` the rectangle covering the panel along its whole travel, at rest the panel |
 
@@ -1208,7 +1236,27 @@ without animation effects, and no notch is lost however fast the wheel turns.
 It adds each notch to where the view is already going and moves the view with
 its own `flick()`, through public API: the view knows it is moving, so its
 scroll bar shows. The other way starts at once from where the view is. At an
-end the event goes on to what is around the view.
+end the event goes on to what is around the view. With Qt 6.7 a
+`Flickable` at its limit can consume the notch anyway. In that case the
+filter leaves the event unaccepted and skips the view's own handler so
+the outer view receives it. Qt 6.8 and later handle this directly.
+
+In 0.3 the wheel keeps its fractional destination between events and
+calculates each flick to the nearest pixel. Starting between pixels used
+to shorten a 10 ms flick by a millisecond with effects disabled. Three
+notches from 504.25 px stopped at 718 px instead of 720 px.
+[The regression test](../common/tests/tst_wheelscroll.qml) checks both
+directions, a burst of ten notches and the scroll bar during movement.
+
+A `ListView` estimates the size of rows it has yet to show. If the estimate
+grows during a wheel movement, Qt can stop a few pixels short of the end.
+`WheelScroll` keeps the distance the user requested. Once the list reaches
+the estimated limit it can finish that distance within the updated bounds.
+It never jumps a whole viewport or overrides snapping or highlight ranges.
+Changing the model, resizing the view, dragging or setting a new position
+at the end of the flick cancels the correction. [The list tests](../common/tests/tst_wheellimits.qml)
+cover both axes and directions, partial movements and input from a handler
+that runs while the view is stopping.
 
 | Property | For |
 |---|---|
@@ -1219,7 +1267,7 @@ end the event goes on to what is around the view.
 
 Nothing may move the view while the wheel does: a row that passes under a
 still pointer becomes the current one of a menu or a drop-down, and bringing it
-into view stopped the wheel there. Settings' `Choice` ignores the hover while
+into view stopped the wheel there. The shared `Choice` ignores the hover while
 its rows move, and a menu brings only the keyboard's row into view.
 
 It tells the devices apart by the event's source, which QML's `WheelEvent`
@@ -1234,7 +1282,8 @@ scroll bar stays hidden. A handler in each view is how Files came to differ.
 
 **Keeping it so.** The `qml-scroll` lane
 ([`check-qml-scroll.py`](../scripts/check-qml-scroll.py)) fails on a
-`Flickable`, `ListView` or `GridView` without a `WheelScroll` and on any use of
+`Flickable`, `ListView`, `GridView`, `TableView` or `TreeView` without a
+`WheelScroll` and on any use of
 `pixelDelta`. An exception says why in a comment: `// scroll: the wheel over an
 app is its volume`.
 

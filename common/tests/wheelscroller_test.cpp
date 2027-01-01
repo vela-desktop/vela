@@ -99,6 +99,21 @@ Item {
 class WheelScrollerTest : public QObject {
     Q_OBJECT
 
+public slots:
+    void shrinkAfterCancel()
+    {
+        QQuickItem* view = item(QStringLiteral("still"));
+        view->setProperty("contentHeight", view->height() + m_space);
+    }
+
+    void wheelAfterCancel()
+    {
+        QQuickItem* view = item(QStringLiteral("still"));
+        disconnect(view, SIGNAL(movementEnded()), this, SLOT(wheelAfterCancel()));
+        view->setProperty("contentY", 400);
+        send(view, { 0, -15 }, { 0, -120 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
+    }
+
 private slots:
     void init()
     {
@@ -236,6 +251,38 @@ private slots:
         QCOMPARE(drags->property("flickDeceleration"), ownDecel);
     }
 
+    void resizeDuringTouchpadTakeover_data()
+    {
+        QTest::addColumn<int>("space");
+        QTest::newRow("fits") << 0;
+        QTest::newRow("two pixels left") << 2;
+    }
+    void resizeDuringTouchpadTakeover()
+    {
+        QFETCH(int, space);
+        m_space = space;
+        QQuickItem* view = item(QStringLiteral("still"));
+        connect(view, SIGNAL(movementEnded()), this, SLOT(shrinkAfterCancel()));
+        send(view, { 0, -15 }, { 0, -120 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
+        QVERIFY(view->property("moving").toBool());
+        send(view, { 0, -5 }, { 0, -60 }, Qt::ScrollUpdate, Qt::MouseEventSynthesizedBySystem);
+        QCOMPARE(view->property("contentHeight").toReal(), view->height() + space);
+        QCOMPARE(view->property("contentY").toReal(), space);
+    }
+
+    void wheelDuringTouchpadTakeover()
+    {
+        QQuickItem* view = item(QStringLiteral("still"));
+        const QVariant deceleration = view->property("flickDeceleration");
+        connect(view, SIGNAL(movementEnded()), this, SLOT(wheelAfterCancel()));
+        send(view, { 0, -15 }, { 0, -120 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
+        QVERIFY(view->property("moving").toBool());
+        send(view, { 0, -5 }, { 0, -60 }, Qt::ScrollUpdate, Qt::MouseEventSynthesizedBySystem);
+        QTRY_VERIFY(!view->property("moving").toBool());
+        QCOMPARE(view->property("contentY").toReal(), 472);
+        QCOMPARE(view->property("flickDeceleration"), deceleration);
+    }
+
     // Tiny hi-res wheel ticks advance reliably across repeated events.
     void hiResWheelTicksAccumulate()
     {
@@ -309,6 +356,7 @@ private:
         0 };
     std::unique_ptr<QQuickView> m_view;
     quint64 m_time = 0;
+    int m_space = 0;
 };
 
 } // namespace

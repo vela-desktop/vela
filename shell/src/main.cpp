@@ -77,7 +77,7 @@
 #include <QLocale>
 #include <QLoggingCategory>
 #include <QMetaEnum>
-#include <QMouseEvent>
+#include <QSinglePointEvent>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -87,7 +87,6 @@
 #include <QPointer>
 #include <QScreen>
 #include <QStyleHints>
-#include <QSurfaceFormat>
 #include <QTimer>
 #include <QtDebug>
 #include <QtQml/QQmlExtensionPlugin>
@@ -124,8 +123,8 @@ protected:
     {
         if (watched == m_window && (event->type() == QEvent::MouseButtonPress
                 || event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::MouseMove)) {
-            const auto* mouse = static_cast<QMouseEvent*>(event);
-            if (mouse->button() == Qt::LeftButton || (mouse->buttons() & Qt::LeftButton)) {
+            const auto* mouse = dynamic_cast<const QSinglePointEvent*>(event);
+            if (mouse && (mouse->button() == Qt::LeftButton || (mouse->buttons() & Qt::LeftButton))) {
                 const QPointF local = mouse->position();
                 const QPointF global = mouse->globalPosition();
                 const QString screenName = m_window->screen() ? m_window->screen()->name() : QStringLiteral("none");
@@ -352,7 +351,7 @@ const Panel panels[] = {
     { "SourceChooser", "vela-share", layerOverlay, centered, 0, keysOnDemand },
     // The Bluetooth agent's questions (docs/bluetooth.md §9.3).
     { "BluetoothDialog", "vela-bluetooth-question", layerOverlay, centered, 0, keysOnDemand },
-    { "PropertiesDialog", "vela-properties", layerTop, centered, 0, keysOnDemand },
+    { "PropertiesWindow", "vela-properties", layerTop, centered, 0, keysOnDemand },
     { "QuickSettings", "vela-quick-settings", layerTop, bottomRight, 0, keysOnDemand },
     { "NotificationCenter", "vela-notification-center", layerTop, bottomRight, 0, keysOnDemand },
     // The desktop's name in the center of the output.
@@ -371,7 +370,7 @@ const Panel panels[] = {
     // notifications and the volume, which are there too: over the panels it
     // would be in front anyway, shown last (docs/visual-coherence.md §6.14).
     { "TaskbarTooltip", "vela-taskbar-tooltip", layerOverlay, bottomLeft, 0, keysNone, {}, true },
-    { "FileDialogs", "vela-file-dialogs", layerTop, centered, 0, keysOnDemand },
+    { "FileDialogsWindow", "vela-file-dialogs", layerTop, centered, 0, keysOnDemand },
     { "ClipboardPanel", "vela-clipboard", layerTop, bottomRight, 0, keysOnDemand },
 };
 
@@ -947,36 +946,17 @@ int main(int argc, char* argv[])
     // §6.6): both modes and the accent (acrylic tint, title bars, the snap
     // preview), and the title bars' Mica colors in the apps' mode, with the
     // formula Vela's apps use for their content (mica.h).
-    // A theme's accent and window background (themes/<name>.conf) win, as in
-    // Theme.qml: the title bars match the apps' content. A see-through
-    // background (Window Glass) keeps Mica on the title bars, as in Lowell137's
-    // fork: an opaque bar over glass content.
+    // Window materials follow the apps' mode even when the shell uses
+    // the opposite one. Appearance also checks the fixed title glyphs.
     auto sendLook = [&config, style, &tint] {
         const QVariant themeAccent = vela::themes::themed(style->theme(), QStringLiteral("accent"), style->light());
         const QColor accent = themeAccent.typeId() == QMetaType::QColor ? themeAccent.value<QColor>() : style->accent();
         ShellController::sendToCompositor("theme " + config.shellTheme().toLatin1() + ' '
             + config.appTheme().toLatin1() + ' ' + accent.name().toLatin1());
         const bool appsLight = config.appTheme() == QLatin1String("light");
-        const QVariant background = vela::themes::themed(style->theme(), QStringLiteral("background"), appsLight);
-        const bool themed = background.typeId() == QMetaType::QColor && background.value<QColor>().alpha() == 255;
-        // The expressive variant's windows are the palette's opaque surface
-        // (Theme.qml's background): the title bars too, active or not, or
-        // a Mica bar would sit over tonal content. The theme's own surface
-        // role (surfaceBase) if it sets one, as Theme.qml.
-        const bool expressive = !background.isValid()
-            && vela::themes::themed(style->theme(), QStringLiteral("controls-variant"), appsLight).toString()
-                == QLatin1String("expressive");
-        QColor active = micaFromTint(tint, true, appsLight);
-        QColor inactive = micaFromTint(tint, false, appsLight);
-        if (themed) {
-            active = inactive = background.value<QColor>();
-        } else if (expressive) {
-            const QVariant surfaceBase = vela::themes::themed(style->theme(), QStringLiteral("surfaceBase"), appsLight);
-            active = inactive = surfaceBase.typeId() == QMetaType::QColor
-                ? surfaceBase.value<QColor>()
-                : style->tonalOf(style->schemeSource(appsLight), appsLight).value(QStringLiteral("surface")).value<QColor>();
-        }
-        ShellController::sendToCompositor("mica " + active.name().toLatin1() + ' ' + inactive.name().toLatin1());
+        const auto bars = style->titleBars(tint, appsLight);
+        ShellController::sendToCompositor(
+            "mica " + bars.active.name().toLatin1() + ' ' + bars.inactive.name().toLatin1());
         // The blur's look (the blur-* keys): the theme's for every acrylic
         // surface, then each panel's from the theme and its own style only, so
         // that choosing a taskbar style leaves the Start menu as it was. A

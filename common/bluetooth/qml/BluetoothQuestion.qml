@@ -24,8 +24,8 @@ FocusScope {
     // The user types the code on the device: only Cancel here.
     readonly property bool shown: kind === "show-passkey" || kind === "show-pin"
     readonly property string code: kind === "show-pin" ? (question.pin || "") : (question.passkey || "")
-    readonly property bool valid: kind === "enter-passkey" ? /^[0-9]{6}$/.test(field.text)
-                                : kind === "enter-pin" ? field.text.length > 0 : !shown
+    readonly property bool valid: !field.composing && (kind === "enter-passkey" ? field.length === 6
+                                : kind === "enter-pin" ? field.length > 0 : !shown)
     property real now: Date.now()
     readonly property int secondsLeft: question.deadline ? Math.max(0, Math.ceil((question.deadline - now) / 1000)) : -1
 
@@ -35,13 +35,13 @@ FocusScope {
     // The field when there is one, otherwise the question itself.
     function takeFocus() {
         if (typed)
-            field.forceActiveFocus()
+            field.takeFocus()
         else
             view.forceActiveFocus()
     }
     function accept() {
         if (valid)
-            answered("accept", typed ? field.text : "")
+            answered("accept", typed ? field.answer() : "")
     }
     function decline() {
         // A code to confirm, or a request to allow, is refused; typing a
@@ -49,9 +49,10 @@ FocusScope {
         answered(kind === "confirm-passkey" || kind === "authorize-pairing" || kind === "authorize-service" ? "reject" : "cancel", "")
     }
 
-    onQuestionChanged: field.text = ""
-    Keys.onReturnPressed: accept()
-    Keys.onEnterPressed: accept()
+    function discardAnswer() { field.reset(false) }
+    onQuestionChanged: discardAnswer()
+    Keys.onReturnPressed: event => { if (!event.isAutoRepeat) accept() }
+    Keys.onEnterPressed: event => { if (!event.isAutoRepeat) accept() }
 
     Timer {
         interval: 1000
@@ -122,17 +123,18 @@ FocusScope {
             color: Theme.textSecondary
             font.pixelSize: Theme.fontBody
         }
-        TextBox {
+        ReplyField {
             id: field
-            objectName: "field"
+            editorName: "field"
             visible: view.typed
             width: Math.min(parent.width, 240)
             maximumLength: view.kind === "enter-passkey" ? 6 : 16
             validator: RegularExpressionValidator {
                 regularExpression: view.kind === "enter-passkey" ? /[0-9]{0,6}/ : /[^\x00-\x1f\x7f]*/
             }
-            inputMethodHints: view.kind === "enter-passkey" ? Qt.ImhDigitsOnly : Qt.ImhNoPredictiveText
-            Accessible.name: view.kind === "enter-passkey" ? qsTr("Code") : qsTr("PIN")
+            plainHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                | (view.kind === "enter-passkey" ? Qt.ImhDigitsOnly : Qt.ImhNone)
+            question: view.kind === "enter-passkey" ? qsTr("Code") : qsTr("PIN")
         }
         Text {
             objectName: "timeLeft"
@@ -143,19 +145,21 @@ FocusScope {
         }
         Row {
             spacing: 8
-            Button {
+            AnswerButton {
+                request: view.question.id
                 objectName: "accept"
                 visible: !view.shown
                 accent: true
                 usable: view.valid
                 text: view.kind === "authorize-pairing" || view.kind === "authorize-service" ? qsTr("Allow") : qsTr("Pair")
-                onClicked: view.accept()
+                onAnswered: view.accept()
             }
-            Button {
+            AnswerButton {
+                request: view.question.id
                 objectName: "decline"
                 visible: view.declinable
                 text: view.kind === "authorize-pairing" || view.kind === "authorize-service" ? qsTr("Deny") : qsTr("Cancel")
-                onClicked: view.decline()
+                onAnswered: view.decline()
             }
         }
     }

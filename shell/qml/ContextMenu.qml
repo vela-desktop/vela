@@ -32,6 +32,8 @@ FullPanel {
 
     MenuStack {
         id: stack
+        hiddenEntries: Style.hiddenMenuEntries
+        fill: Theme.panel(root.host, Theme.popup)
         anchors.fill: parent
         onOpening: options => {
             // The requested output, or the main one (the output stays the last

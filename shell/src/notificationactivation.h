@@ -20,6 +20,7 @@
 #include <functional>
 
 class QWindow;
+class WaylandPresence;
 
 class NotificationActivation : public QWaylandClientExtensionTemplate<NotificationActivation>,
                                public QtWayland::xdg_activation_v1 {
@@ -31,6 +32,7 @@ public:
 
     NotificationActivation();
     ~NotificationActivation() override;
+    quint64 seatGeneration() const;
 
     void watch(QWindow* window, bool popups);
     void touchDown(wl_surface* surface, int id, uint serial);
@@ -52,4 +54,5 @@ private:
     QPointer<QWindow> m_center;
     Input m_popupInput;
     Input m_centerInput;
+    WaylandPresence* const m_seat;
 };
