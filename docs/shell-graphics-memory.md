@@ -363,10 +363,11 @@ was 1 ms. The output missed 4 of 3,805 frame deadlines on the base and
 one driver. They do not measure physical presentation.
 
 To repeat the memory measurement, run the command below for each binary
-with the same compositor and test tools. The script starts a private
-headless session. In `first_open_mib`, subtract the clipboard reading
-from Task View for its incremental cost. GTT was 66.0 MiB at idle and
-226.1 MiB with all five panels kept on both builds.
+with the same compositor and test tools. `VELA_BUILD` selects those tools
+and the compositor. The shell executable can come from a separate build.
+The script starts a private headless session. In `first_open_mib`, subtract
+the clipboard reading from Task View for its incremental cost. GTT was
+66.0 MiB at idle and 226.1 MiB with all five panels kept on both builds.
 
 ```sh
 VELA_BUILD=build python3 docs/benchmarks/shell-graphics-memory.py build/shell/vela-shell --windows 4

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2027 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Check the shell benchmark against synthetic WAYLAND_DEBUG traces."""
+"""Check the shell benchmark's trace parser and test lifecycle without a GPU."""
 
 import importlib.util
 import io
@@ -58,6 +58,16 @@ class StartFrames(unittest.TestCase):
         self.assertIsNone(result["start_frames_after"])
         self.assertEqual(result["closed_11s"], {"vram": 123})
         self.assertIn("Start", errors.getvalue())
+
+    def test_explicit_shell_runs_when_the_tools_build_has_no_shell(self):
+        shell = self.benchmark.test_shell
+        with (patch.object(shell.RealShell, "__unittest_skip__", True, create=True),
+              patch.object(shell, "SHELL", sys.executable),
+              patch.object(shell.RealShell, "setUp") as setup,
+              patch.object(self.benchmark, "sample", return_value={"windows": 4})):
+            self.assertEqual(self.benchmark.run_sample(4), {"windows": 4})
+            setup.assert_called_once()
+            self.assertTrue(shell.RealShell.__unittest_skip__)
 
     def test_failed_shutdown_rejects_the_sample(self):
         class BadSession(unittest.TestCase):

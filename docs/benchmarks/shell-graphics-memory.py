@@ -10,6 +10,7 @@ Prints one JSON object. The output is headless, 1920x1080 at 100 Hz."""
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import statistics
@@ -29,6 +30,9 @@ STAMP = re.compile(r"^\[[ \t]*(?:(\d{2}):(\d{2}):)?(\d{1,7}\.\d+)\]")
 
 
 class Desktop(test_shell.RealShell):
+    # RealShell checks VELA_BUILD at import. This script validates its own
+    # executable, which can come from a different build than the tools.
+    __unittest_skip__ = False
     shell_settings = "[clipboard]\nhistory=true\n"
 
     def __init__(self, windows):
@@ -178,6 +182,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.windows < 0:
         parser.error("--windows must be non-negative")
+    if not args.shell.is_file() or not os.access(args.shell, os.X_OK):
+        parser.error(f"expected a shell executable at {args.shell}")
     harness.isolate_from_host()
     if not harness.gpu_available():
         parser.error("a GPU render node is required")
