@@ -31,14 +31,17 @@ namespace {
 template <typename Work, typename Done> void run(QObject* owner, Work work, Done done)
 {
     using T = std::invoke_result_t<Work>;
-    auto* watcher = new QFutureWatcher<T>(owner);
+    auto watcher = std::make_unique<QFutureWatcher<T>>();
     auto result = std::make_shared<QPromise<T>>();
-    QObject::connect(watcher, &QFutureWatcher<T>::finished, owner, [watcher, done] {
-        watcher->deleteLater();
-        done(watcher->result());
-    });
+    QObject::connect(
+        watcher.get(), &QFutureWatcherBase::finished, owner, [watcher = watcher.get(), done = std::move(done)] {
+            watcher->deleteLater();
+            done(watcher->result());
+        });
     result->start();
     watcher->setFuture(result->future());
+    // Transfer the configured watcher before the worker can finish.
+    watcher.release()->setParent(owner);
     QThreadPool::globalInstance()->start([result, work] {
         result->addResult(work());
         result->finish();

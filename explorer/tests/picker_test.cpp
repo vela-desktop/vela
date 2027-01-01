@@ -7,6 +7,8 @@
 #include "wire.h"
 
 #include <QFile>
+#include <QFutureWatcher>
+#include <QPointer>
 #include <QScopeGuard>
 #include <QSemaphore>
 #include <QSignalSpy>
@@ -502,6 +504,30 @@ private slots:
         QCOMPARE(picker.folder()->path(), usb.path());
     }
 
+    void closeDuringSlowVisit()
+    {
+        QTemporaryDir root;
+        const auto inode = vela::files::removal::directoryObject(root.path()).inode;
+        QVERIFY(inode);
+        delay().start(inode);
+        auto release = qScopeGuard([] { delay().stop(); });
+        QPointer<QFutureWatcherBase> watcher;
+        {
+            Picker picker({ { "method", "OpenFile" }, { "folder", root.path() } });
+            picker.begin();
+            watcher = picker.findChild<QFutureWatcherBase*>();
+            QVERIFY(watcher);
+            QTRY_VERIFY(delay().guiRead.load() || delay().paused.available());
+            QVERIFY(!delay().guiRead.load());
+            QVERIFY(delay().paused.tryAcquire());
+        }
+        QVERIFY(!watcher);
+        release.dismiss();
+        delay().stop();
+        QTRY_VERIFY(!QThreadPool::globalInstance()->activeThreadCount());
+        QCoreApplication::processEvents();
+    }
+
     void redirectSlowVisit()
     {
         QTemporaryDir root;
@@ -524,7 +550,7 @@ private slots:
         release.dismiss();
         delay().stop();
         QTRY_VERIFY(!QThreadPool::globalInstance()->activeThreadCount());
-        QCoreApplication::processEvents();
+        QTRY_VERIFY(!picker.findChild<QFutureWatcherBase*>());
         QCOMPARE(entered.count(), 1);
         QCOMPARE(picker.folder()->path(), fast.path());
         writeFile(fast.filePath("arrived"));
