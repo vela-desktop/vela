@@ -180,6 +180,57 @@ Each of six changes makes these tests fail: destroying the surface on hide,
 not destroying it at the release, not releasing, not restoring the flags,
 not stopping the timer, and not rebuilding the curve-renderer Shapes.
 
+### Sharing a hidden window between panels
+
+On `main` for 0.3, the 10-second timer belongs to the window. Two panels
+can take turns using its graphics if they already need the same size, layer,
+exclusive zone and keyboard policy. This keeps small panels small and
+preserves the threaded render loop. The full-layer window in §4 would have
+enlarged their redraw area.
+
+- Task View and Snap Assist cover the usable output above the taskbar.
+  Both request exclusive keyboard focus on the top layer.
+- Context menus and Snap Layouts cover the entire output on the overlay
+  layer. Both request focus on demand.
+
+`FullPanelWindows` keeps each QML page alive and lends it a hidden window.
+It prefers a kept surface on the requested display. On another display
+it replaces the surface and keeps the device. Each show gets a fresh layer
+role. A scope change also updates surface discovery and clears the previous
+blur region. Only the visible page can set blur or dismiss its window.
+A panel still open or animating out keeps its window. The other page can
+then use a second window with its own timer, as when a window menu opens
+over Snap Layouts. Neither window needs a swapchain until shown.
+
+Measured against `8cc2110f` with identical RelWithDebInfo builds on a
+Ryzen 9 9950X, Radeon RX 9070 XT, RADV Mesa 26.3.3, Qt 6.12.1, one
+headless 1920×1080 display at 100 Hz and four client windows. Two paired
+runs in opposite build order gave the same resident shell VRAM to 0.1 MiB.
+Press Escape after each shortcut and restore the snapped window with
+Super+Right after dismissing Snap Assist. Read the counters in §1 after
+each close, keeping the sequence within 10 seconds.
+
+| Last panel closed | Separate windows (MiB) | Shared windows (MiB) |
+| --- | ---: | ---: |
+| Idle | 202.5 | 202.5 |
+| Task View (Super+Tab) | 323.2 | 323.2 |
+| Snap Assist (Super+Left) | 443.5 | 323.2 |
+| Context menu (Alt+Space) | 563.8 | 443.5 |
+| Snap Layouts (Super+Z) | 684.1 | 443.5 |
+| 11 seconds later | 202.6 | 202.5 |
+
+Using both pairs saved 240.6 MiB of VRAM and 64.0 MiB of GTT. There is
+no saving for Task View alone or for the five distinct panels in §1.
+Across three warm repetitions per session, median key-to-map time went
+from 3.21 to 3.01 ms and p95 from 4.79 to 4.91 ms (24 openings per
+build). The first Task View map varied from 14.55 to 15.37 ms across
+build medians. These small samples include input delivery and polling.
+Physical presentation and VRR still need hardware verification.
+
+Run `VELA_BUILD=build python3 tests/functional/run.py test_shell_look.SharedPanelWindows`
+to check actual Wayland surface lifetimes, configure order, blur, focus,
+mixed-scale displays, overlap and release.
+
 ## 6. Changes in Qt
 
 The first three were measured with Qt 6.12.0's QtGui rebuilt with the change,

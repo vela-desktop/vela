@@ -10,10 +10,8 @@ import Vela.Controls
 // desktop's windows on top, with previews; the desktops and "New desktop" at
 // the bottom. Hovering a desktop shows its windows; a window dragged onto a
 // desktop moves there. Right-click or hold for the menus of docs/renderer.md §14.10.
-Window {
+FullPanel {
     id: root
-    visible: false
-    color: "transparent"
 
     // The current desktop or the one previewed with a hover or a hold.
     property int shown: Desktops.current
@@ -24,7 +22,7 @@ Window {
 
     function open() {
         const target = Menus.targetScreen()
-        if (visible && Menus.onScreen(root, target)) {
+        if (visible && onScreen(target)) {
             close()
             return
         }
@@ -32,8 +30,7 @@ Window {
         Menus.taskViewOpen = true
         refresh()
         Capture.capture(windows.map(w => w.id))
-        Menus.placeOnTargetScreen(root, target)
-        visible = true
+        showOn(target)
         motion.open()
         content.forceActiveFocus()
         updateBlur()
@@ -41,8 +38,8 @@ Window {
     // The whole background blurred; the size comes from the compositor after
     // the first opening.
     function updateBlur() {
-        if (visible) {
-            Effects.setBlur(root, [Qt.rect(0, 0, width, height)])
+        if (visible && host) {
+            Effects.setBlur(host, [Qt.rect(0, 0, width, height)])
         }
     }
     onWidthChanged: updateBlur()
@@ -89,17 +86,12 @@ Window {
     Connections {
         target: Capture
         function onThumbnailReady(identifier) {
-            root.revision++
+            if (root.visible) root.revision++
         }
     }
-    // Removing a display can hide the layer without a focus change.
-    // Reset the toggle so one swipe reopens it on the remaining display.
+    // A gesture moving this panel to a different display hides it first.
     onVisibleChanged: if (!visible && motion.opened) close()
-    onActiveChanged: {
-        if (!active && visible && !Menus.isOpen) {
-            close()
-        }
-    }
+    onDismiss: hidden => { if (hidden || !Menus.isOpen) close() }
 
     // The backdrop: the blurred wallpaper, darkened, fading in with the rest
     // (K5: it appears animated, it vanishes at once). A click on the empty
@@ -119,7 +111,7 @@ Window {
     // The right-click menu, in output coordinates.
     function openMenu(entries, item, x, y) {
         const p = item.mapToItem(null, x, y)
-        Menus.open(entries, p.x, p.y, { screen: root.screen ? root.screen.name : "" })
+        Menus.open(entries, p.x, p.y, { screen: root.Screen.name })
     }
     function windowMenu(w) {
         const moveTo = []
