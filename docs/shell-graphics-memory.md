@@ -1,6 +1,8 @@
 # Shell graphics memory
 
-> **Status:** Accepted. **Checked:** 24 November 2026, `66bdff57` and this change.
+> **Status:** Accepted. **Checked:** 1 January 2027 for 0.3. See §7 for
+> the current shell defaults. Sections 1–6 record the November 2026 work
+> on panel lifetime and the separate Qt experiments.
 >
 > **Remaining:** four changes in Qt (§6): a command buffer leak on every destroyed swapchain, VMA's block size, which would take the shell from 212.6 to about 102 MiB of VRAM at idle, remembering a per-font check that slows a panel's first frame, and curve-renderer Shapes left empty on a new scene graph, which the shell works around.
 
@@ -313,3 +315,65 @@ loaded by the shell through `LD_LIBRARY_PATH`.
   renderer and back. The setter marks every path `DirtyAll`; the renderer is
   chosen only in `updatePolish()`, so it stays the same and the first frame
   computes the paths once, as on the panel's first opening.
+
+## 7. Depth and stencil in the 2D shell
+
+On the 0.3 branch, `vela-shell` supplies `QSG_NO_DEPTH_BUFFER=1` once,
+before Qt Quick reads its defaults. This covers the taskbar, wallpaper,
+panels and snipping overlays on every output. The shell honors an inherited
+value, including an empty one, and removes its own default when launching
+applications. On Qt 6.12.1, an **empty** value restores depth. Even `0`
+is nonempty.
+
+The [threaded render loop](https://codebrowser.dev/qt6/qtdeclarative/src/quick/scenegraph/qsgthreadedrenderloop.cpp.html#949)
+can omit the whole depth/stencil attachment. Calling
+[`setDepthBufferFor2D(false)`](https://doc.qt.io/qt-6/qquickgraphicsconfiguration.html#setDepthBufferFor2D)
+alone controls depth writes without guaranteeing that saving. The shell
+uses axis-aligned rectangular clips and explicit masks for rounded content.
+A rotated clip, a custom stencil operation or a 3D scene would require
+revisiting this choice. Keep the default local to the shell.
+
+Qt can batch fewer opaque draws without depth. Check map times, frame
+pacing, scrolled lists, masks and blur when the scene or Qt version changes.
+The threaded loop and the 10-second retention period stay in place.
+Releasing a panel sooner would move its next opening onto the slower
+rebuild path in §3. The allocator blocks in §2 remain per window.
+
+### Measurements against `8cc2110f`
+
+Ryzen 9 9950X, Radeon RX 9070 XT, RADV Mesa 26.3.3, Qt 6.12.1,
+RelWithDebInfo, one headless 1920×1080 output at 100 Hz. Open four
+320×200 test windows, then open and close Start, Notification Center,
+Quick Settings, Clipboard and Task View in that order. The figures are
+resident VRAM for the shell alone, rounded independently.
+
+| State | Base | Shell default |
+| --- | ---: | ---: |
+| Idle with four windows | 202.5 MiB | 188.8 MiB |
+| After the five panels, surfaces kept | 651.5 MiB | 618.1 MiB |
+| Task View alone added to the first four | 120.7 MiB | 109.3 MiB |
+| 11 seconds after closing the panels | 202.6 MiB | 188.9 MiB |
+
+In a separate timing run, three pairs of sessions alternated which build
+ran first. Each session reopened the five panels five times. Across the
+75 reopens per build, command-to-map latency went from 1.26 to 1.29 ms
+at the median and from 4.72 to 4.12 ms at p95. The polling interval
+was 1 ms. The output missed 4 of 3,805 frame deadlines on the base and
+3 of 3,815 with the shell default. These are headless observations on
+one driver. They do not measure physical presentation.
+
+To repeat the memory measurement, run the command below for each binary
+with the same compositor and test tools. `VELA_BUILD` selects those tools
+and the compositor. The shell executable can come from a separate build.
+The script starts a private headless session. In `first_open_mib`, subtract
+the clipboard reading from Task View for its incremental cost. GTT was
+66.0 MiB at idle and 226.1 MiB with all five panels kept on both builds.
+
+```sh
+VELA_BUILD=build python3 docs/benchmarks/shell-graphics-memory.py build/shell/vela-shell --windows 4
+```
+
+The benchmark reads Start's commit times from the Wayland trace. It accepts
+both the millisecond counter in Wayland 1.24 and clock times, including
+counter wrap and midnight. If timing is unavailable, it warns on stderr
+and reports `null` for `start_frames_after` alongside the memory results.

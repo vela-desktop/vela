@@ -38,6 +38,14 @@ def resident_gpu_kib(pid):
     return total
 
 
+def task_view_log(desktop):
+    """Include the graphics settings of windows assigned a role on first use."""
+    desktop.check_desktop()
+    desktop.shell_command("task-view")
+    desktop.vela.wait_for(lambda s: desktop.mapped(s, "vela-task-view"), what="Task View open")
+    return desktop.vela.log_text()
+
+
 @unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
 class PanelGraphics(test_shell.RealShell):
     """A hidden panel keeps its QRhi for 10 s, then gives it back
@@ -46,6 +54,12 @@ class PanelGraphics(test_shell.RealShell):
     shell_env = {"QT_LOGGING_RULES": "vela.shell.panels.debug=true"}
     KEPT = 10 # panelGraphicsKept in shell/src/main.cpp
     NC = "vela-notification-center"
+
+    def test_shell_windows_default_to_no_depth_buffer(self):
+        log = task_view_log(self)
+        for window in ("vela-taskbar", "vela-start-menu", self.NC, "vela-quick-settings",
+                       "vela-clipboard", "vela-task-view"):
+            self.assertIn(f"{window} 2D depth buffer off", log)
 
     def released(self, offset):
         return self.vela.log_text()[offset:].count(f"{self.NC} released its graphics")
@@ -155,6 +169,14 @@ class PanelGraphics(test_shell.RealShell):
         difference = max(abs(a - b) for new, old in zip(cold.rows, warm.rows) for a, b in zip(new, old))
         self.assertLessEqual(difference, 3, "reopened after the release, Start's symbols are missing")
         self.check_desktop()
+
+
+class ExplicitPanelDepth(test_shell.RealShell):
+    # Qt reads the setting once per process. An empty value restores depth.
+    shell_env = {**PanelGraphics.shell_env, "QSG_NO_DEPTH_BUFFER": ""}
+
+    def test_shell_honors_an_inherited_empty_value(self):
+        self.assertIn("vela-task-view 2D depth buffer on", task_view_log(self))
 
 
 # Black and white stripes 4 pixels wide: blurred they become one gray, seen

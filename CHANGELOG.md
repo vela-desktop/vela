@@ -10,6 +10,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- The shell uses less video memory at idle and while keeping recently
+  closed panels ready to reopen.
 - The XDG desktop portal now recognizes the shell and User Account Control.
   Opening the dialog or restarting the portal no longer logs a missing
   application ID.
