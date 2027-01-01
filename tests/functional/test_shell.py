@@ -981,7 +981,8 @@ class QtShell(RealShell):
         self.vela.command("test-output add 1920x1080")
         state = self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two displays")
         outputs = {o["name"]: o for o in state["outputs"]}
-        for namespace, key in (("vela-start-menu", "super"), ("vela-quick-settings", "super+a")):
+        for namespace, key in (("vela-start-menu", "super"), ("vela-quick-settings", "super+a"),
+                               ("vela-task-view", "super+Tab")):
             with self.subTest(panel=namespace):
                 previous = None
                 for name in ("HEADLESS-1", "HEADLESS-1", "HEADLESS-2", "HEADLESS-2", "HEADLESS-1"):

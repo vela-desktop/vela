@@ -149,6 +149,11 @@ void BackgroundEffects::registerWindow(QWindow* window, const QString& scope, st
 {
     auto& entry = entryFor(window);
     if (entry.watch) {
+        // A hidden shell window can acquire a different layer role on
+        // its next show. Keep one set of connections for its lifetime.
+        if (!entry.watch->isWatching()) {
+            entry.watch->setRole(scope, std::move(requestedOutput));
+        }
         return;
     }
     entry.watch = SurfaceWatch::get(window);

@@ -6,14 +6,17 @@ import QtTest
 import Vela.Taskbar.Test
 
 Item {
-    Component { id: assistComponent; SnapAssist { width: 1280; height: 720 } }
+    id: scene
+    width: 1280
+    height: 720
+    Component { id: assistComponent; SnapAssist {} }
     TestCase {
         name: "SnapAssistLifecycle"
         when: windowShown
         property var assist
 
         function init() {
-            assist = createTemporaryObject(assistComponent, null)
+            assist = createTemporaryObject(assistComponent, scene)
             verify(assist)
             Shell.snapAssistRequested(JSON.stringify({window: "origin", output: "",
                 tile: [0, 0, 6, 12], occupied: [], candidates: ["first", "second"]}))
