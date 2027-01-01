@@ -224,8 +224,7 @@ struct CaptureCallbacks {
 
 WindowCapture::WindowCapture(QObject* parent)
     : QObject(parent)
-    , m_previews([this](quint64 token, const QString& id, bool screen) { return startPreview(token, id, screen); },
-          [this](quint64 token) { cancelPreview(token); })
+    , m_previews(*this)
 {
     auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
     if (!wayland || !wayland->display()) {
@@ -308,7 +307,7 @@ bool WindowCapture::startPreview(quint64 token, const QString& id, bool screen)
     return true;
 }
 
-void WindowCapture::cancelPreview(quint64 token)
+void WindowCapture::cancelPreview(quint64 token) noexcept
 {
     for (qsizetype i = 0; i < m_jobs.size(); ++i) {
         if (m_jobs.at(i)->token == token) {

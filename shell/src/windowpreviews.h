@@ -10,8 +10,6 @@
 #include <QQueue>
 #include <QQuickImageProvider>
 
-#include <functional>
-
 class PreviewPool;
 
 // One immutable snapshot. Only delegates bound to this frame see its completion.
@@ -63,9 +61,22 @@ class PreviewPool : public QObject {
     Q_OBJECT
 
 public:
-    using Start = std::function<bool(quint64, const QString&, bool)>;
-    using Cancel = std::function<void(quint64)>;
-    PreviewPool(Start start, Cancel cancel);
+    // The backend owns the pool. Releasing the last session can cancel
+    // work during destruction, when an absent or throwing callback is unsafe.
+    class Backend {
+    public:
+        virtual bool startPreview(quint64 token, const QString& id, bool screen) = 0;
+        virtual void cancelPreview(quint64 token) noexcept = 0;
+
+    protected:
+        ~Backend() = default;
+    };
+
+    explicit PreviewPool(Backend& backend)
+        : m_backend(backend)
+    {
+    }
+
     PreviewSession* open(QObject* owner, const QStringList& windows, const QStringList& screens);
     void complete(quint64 token, QImage image);
     void forget(const QString& id);
@@ -81,8 +92,7 @@ private:
     void dispatch();
     void cancel(PreviewFrame* frame);
 
-    Start m_start;
-    Cancel m_cancel;
+    Backend& m_backend;
     quint64 m_serial = 0;
     int m_running = 0;
     QQueue<quint64> m_queue;

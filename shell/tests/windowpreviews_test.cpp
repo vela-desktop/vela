@@ -11,19 +11,23 @@
 
 #include <memory>
 
-class Capture : public QObject {
+class Capture : public QObject, private PreviewPool::Backend {
     Q_OBJECT
 
 public:
     QStringList started;
     QList<quint64> tokens;
     QList<quint64> cancelled;
-    PreviewPool pool { [this](quint64 token, const QString& id, bool) {
-                          started.append(id);
-                          tokens.append(token);
-                          return id != QStringLiteral("missing");
-                      },
-        [this](quint64 token) { cancelled.append(token); } };
+    PreviewPool pool { *this };
+
+    bool startPreview(quint64 token, const QString& id, bool) override
+    {
+        started.append(id);
+        tokens.append(token);
+        return id != QStringLiteral("missing");
+    }
+
+    void cancelPreview(quint64 token) noexcept override { cancelled.append(token); }
 
     Q_INVOKABLE QObject* previews(QObject* owner, const QStringList& ids, const QStringList& screens)
     {
@@ -160,6 +164,42 @@ private slots:
         }
         QCOMPARE(capture.cancelled.size(), 5);
         QVERIFY(!capture.started.contains("gone"));
+    }
+
+    void destructionDefersWorkForTheOtherPanel()
+    {
+        Capture capture;
+        QObject other;
+        {
+            QObject transient;
+            {
+                QObject first;
+                capture.pool.open(&first, { "a", "b", "c", "d" }, {});
+                capture.pool.open(&transient, { "abandoned" }, {});
+                capture.pool.open(&other, { "e" }, {});
+            }
+            QCOMPARE(capture.cancelled.size(), 4);
+            QCOMPARE(capture.started.size(), 4);
+        }
+        // The second panel disappeared before the queued dispatch ran.
+        QTRY_COMPARE(capture.started.size(), 5);
+        QCOMPARE(capture.started.last(), QStringLiteral("e"));
+    }
+
+    void onlyLiveChoosersCountSharedScreens()
+    {
+        Capture capture;
+        auto* a = capture.pool.open(this, {}, { "screen:1", "screen:2" });
+        auto* b = capture.pool.open(this, {}, { "screen:1", "screen:2" });
+        QSignalSpy first(a, &PreviewSession::screensReady);
+        QSignalSpy second(b, &PreviewSession::screensReady);
+        capture.deliver(1);
+        QCOMPARE(second.size(), 0);
+        a->close();
+        capture.deliver(2);
+        QCOMPARE(first.size(), 0);
+        QCOMPARE(second.size(), 1);
+        b->close();
     }
 
     void chooserDeadline()

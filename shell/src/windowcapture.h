@@ -27,7 +27,7 @@ struct ext_image_copy_capture_manager_v1;
 //
 // It uses libwayland directly, on Qt's connection: events arrive on the
 // default queue, which Qt dispatches in the main thread.
-class WindowCapture : public QObject {
+class WindowCapture : public QObject, private PreviewPool::Backend {
     Q_OBJECT
 
 public:
@@ -64,8 +64,8 @@ private:
     friend struct CaptureCallbacks;
 
     void finishJob(Job* job, bool ok);
-    bool startPreview(quint64 token, const QString& id, bool screen);
-    void cancelPreview(quint64 token);
+    bool startPreview(quint64 token, const QString& id, bool screen) override;
+    void cancelPreview(quint64 token) noexcept override;
 
     wl_registry* m_registry = nullptr;
     wl_shm* m_shm = nullptr;

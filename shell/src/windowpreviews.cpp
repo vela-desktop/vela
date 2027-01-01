@@ -40,12 +40,6 @@ void PreviewSession::close()
     deleteLater();
 }
 
-PreviewPool::PreviewPool(Start start, Cancel cancelJob)
-    : m_start(std::move(start))
-    , m_cancel(std::move(cancelJob))
-{
-}
-
 PreviewSession* PreviewPool::open(QObject* owner, const QStringList& windows, const QStringList& screens)
 {
     auto* session = new PreviewSession(owner);
@@ -74,7 +68,11 @@ PreviewSession* PreviewPool::open(QObject* owner, const QStringList& windows, co
         if (screen) {
             ++session->m_screens;
             connect(frame, &PreviewFrame::ready, session, [session] {
-                if (session->m_pool && --session->m_screens == 0) {
+                if (!session->m_pool) {
+                    return;
+                }
+                --session->m_screens;
+                if (session->m_screens == 0) {
                     emit session->screensReady();
                 }
             });
@@ -98,7 +96,7 @@ void PreviewPool::dispatch()
         if (!frame || m_pending.value(frame->id) != frame) {
             continue;
         }
-        if (!m_start(token, frame->id, frame->screen)) {
+        if (!m_backend.startPreview(token, frame->id, frame->screen)) {
             m_pending.remove(frame->id);
             continue;
         }
@@ -122,7 +120,7 @@ void PreviewPool::cancel(PreviewFrame* frame)
     if (frame->running) {
         frame->running = false;
         --m_running;
-        m_cancel(frame->token);
+        m_backend.cancelPreview(frame->token);
     }
 }
 
@@ -163,7 +161,10 @@ void PreviewPool::release(PreviewSession* session)
     }
     session->m_frames.clear();
     m_queue.removeIf([this](quint64 token) { return !m_frames.contains(token); });
-    dispatch();
+    // Never launch another panel's capture inside an owner's destructor.
+    if (!m_queue.isEmpty() && m_running < limit) {
+        QMetaObject::invokeMethod(this, &PreviewPool::dispatch, Qt::QueuedConnection);
+    }
 }
 
 QImage PreviewPool::image(quint64 token) const
