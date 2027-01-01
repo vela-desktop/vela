@@ -12,7 +12,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 - Desktop benchmarks now stop and recover more reliably after interruptions.
   Reports show how many frames reached the display and distinguish idle
-  power from the total energy spent during a sample.
+  power from the total energy spent during a sample. Slow screen capture
+  can still confirm a window reached its destination even when the report
+  cannot measure the movement.
 
 - The XDG desktop portal now recognizes the shell and User Account Control.
   Opening the dialog or restarting the portal no longer logs a missing

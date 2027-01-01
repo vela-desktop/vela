@@ -95,6 +95,9 @@ class DesktopObservation(unittest.TestCase):
                        "first_observed_response_lower_ms": 1, "first_observed_response_upper_ms": 81}
             actions.append(dict(id=name, kind="launcher-open" if count is None else "launcher-close",
                                 metrics=metrics, captures=[{"image_file": "sample.png"}]))
+        actions.append(dict(id="window-drag", kind="drag", captures=[{"image_file": "sample.png"}],
+                            metrics={"distance_pixels": 162, "movement_observation": "endpoint-only",
+                                     "longest_observed_unchanged_interval_upper_ms": None}))
         data = dict(execution_mode="observe", run_id="a"*32, stage="done", selection_complete=True,
                     qualification={"status": "not-requested"}, plan={}, blocks=[], families={},
                     observations=[dict(id="motion-vela-r1", phase="motion", result={"actions": actions})])
@@ -102,6 +105,8 @@ class DesktopObservation(unittest.TestCase):
             render_export(Path("/unused"), data)
         html = write.call_args.args[1]
         self.assertIn("Too few intermediate samples", html)
+        self.assertIn("Destination verified · trajectory unobserved · 162.0 physical pixels", html)
+        self.assertNotIn("Identified movement", html)
         self.assertEqual(html.count("Unchanged adjacent observations 0"), 1)
         self.assertEqual(html.count("Longest observed pause upper bound 0.0 ms"), 1)
         self.assertEqual(html.count("Maximum capture gap 133.0 ms"), 2)

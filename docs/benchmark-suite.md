@@ -1189,7 +1189,9 @@ They require a new setup of all instruments and a fresh campaign.
 - P3 v9 uses [scheduled pointer events](../benchmarks/desktop-observation.md)
   because the desktop adapters have different capture costs. Require the
   requested destination and a stable tail. A scheduling miss invalidates
-  the action. Each loaded action has independent load evidence.
+  the action. When capture misses the trajectory entirely, report the
+  verified displacement and withhold movement timing and pause estimates.
+  Each loaded action has independent load evidence.
 - P4 v11 binds sampled power conditions to the configured monitor and
   supplies, verifies presentation feedback and tracks collector child CPU.
   A 24-bit row-major pattern identifies wide or tall buffers within the

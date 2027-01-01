@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Scheduled pointer movements and per-action B3 load qualification."""
+import hashlib
+from pathlib import Path
 from threading import Event
 import time
 import unittest
@@ -8,11 +10,166 @@ from unittest.mock import MagicMock, Mock, patch
 
 from test_contention import load_rows
 from test_desktop import actions, frames
+from test_desktop_v2 import PROFILE, UID, picture, source
 from test_measurements import gpu_rows
 from vela_bench import BenchError, desktop, desktop_base, series
+from vela_bench.targets import measured
+
+
+def sparse_motion(kind='drag', *, spacing=750, offset=95):
+    rows, inputs = frames('drag'), actions('drag')
+    start = [80, 80, 640, 360]
+    path = desktop.pointer_path(start, PROFILE, kind)
+    for i, command in enumerate([path[0], 'down', *path[1:], 'up']):
+        inputs[i].update(command=command, action_id=i+1)
+    # The first capture can straddle the first displacement. Sample the window
+    # at the start of each capture, with immediate updates after each receipt.
+    for i, row in enumerate(rows):
+        if i >= 2:
+            begin = inputs[1]['after_monotonic_ns'] + (offset + (i-2)*spacing) * 1_000_000
+            row.update(begin_monotonic_ns=begin, end_monotonic_ns=begin+10_000_000)
+        step = sum(move['after_monotonic_ns'] <= row['begin_monotonic_ns'] for move in inputs[2:-1])
+        growth = round(120 * step / 9) if kind == 'resize' else 0
+        x = 80 + (18 * step if kind == 'drag' else 0)
+        row['markers'][0].update(x=x+16, y=96)
+        row['rectangles'] = {str(desktop.SCENE): [x, 80, 640+growth, 360+growth]}
+    release = rows[-1]['end_monotonic_ns'] + 1
+    inputs[-1].update(before_monotonic_ns=release, after_monotonic_ns=release+1)
+    return rows, inputs
 
 
 class PointerTiming(unittest.TestCase):
+    def assert_endpoint_only(self, metrics):
+        self.assertEqual(metrics['movement_observation'], 'endpoint-only')
+        self.assertGreaterEqual(metrics['distance_pixels'], 80)
+        for field in ('first_observed_response_lower_ms', 'first_observed_response_upper_ms',
+                      'first_observed_stable_state_lower_ms', 'first_observed_stable_state_upper_ms',
+                      'unchanged_adjacent_observations', 'longest_observed_unchanged_interval_upper_ms'):
+            self.assertIsNone(metrics[field])
+
+    def test_slow_capture_uses_real_intervals_and_preserves_sampled_trajectories(self):
+        for spacing, offset, observed in ((600, 95, True), (625, 95, False), (750, 95, False), (750, 175, True)):
+            with self.subTest(spacing=spacing, offset=offset):
+                rows, inputs = sparse_motion(spacing=spacing, offset=offset)
+                result = desktop_base.action_metrics(rows, inputs, 'drag')
+                if observed:
+                    self.assertNotIn('movement_observation', result)
+                    self.assertIsNotNone(result['first_observed_response_upper_ms'])
+                else:
+                    self.assert_endpoint_only(result)
+
+    def test_captures_spanning_moves_do_not_hide_a_sampled_jump(self):
+        rows, inputs = sparse_motion()
+        # Capture starts before the first move and the next spans the last.
+        last = inputs[-2]['before_monotonic_ns']
+        rows[3].update(begin_monotonic_ns=last-5_000_000, end_monotonic_ns=last+5_000_000)
+        self.assert_endpoint_only(desktop_base.action_metrics(rows, inputs, 'drag'))
+        # A complete observation inside the trajectory still requires a third geometry.
+        rows[3]['end_monotonic_ns'] = last
+        for x in (rows[1]['markers'][0]['x'], rows[-1]['markers'][0]['x']):
+            rows[3]['markers'][0]['x'] = x
+            with self.assertRaisesRegex(BenchError, 'distinct window geometries'):
+                desktop_base.action_metrics(rows, inputs, 'drag')
+
+    def test_capture_spanning_all_moves_still_proves_a_later_reversal(self):
+        rows, inputs = sparse_motion()
+        rows[2]['end_monotonic_ns'] = inputs[-2]['after_monotonic_ns'] + 1
+        rows[2]['markers'] = rows[-1]['markers']
+        self.assert_endpoint_only(desktop_base.action_metrics(rows, inputs, 'drag'))
+        rows[3]['markers'] = rows[1]['markers']
+        with self.assertRaisesRegex(BenchError, 'destination'):
+            desktop_base.action_metrics(rows, inputs, 'drag')
+
+    def test_sparse_drag_requires_the_signed_destination_in_each_direction(self):
+        for x, y, dx, dy in ((80, 80, 162, 0), (560, 80, -162, 0), (320, 24, 0, 162), (320, 336, 0, -162)):
+            with self.subTest(direction=(dx, dy)):
+                rows, inputs = sparse_motion()
+                for i, row in enumerate(rows):
+                    row['markers'][0].update(x=x+16+(dx if i >= 3 else 0), y=y+16+(dy if i >= 3 else 0))
+                path = desktop_base.drag_path(rows[1]['markers'][0], 1280, 720)
+                for event, command in zip(inputs, [path[0], 'down', *path[1:], 'up'], strict=True):
+                    event['command'] = command
+                self.assert_endpoint_only(desktop_base.action_metrics(rows, inputs, 'drag'))
+                for row in rows[3:]:
+                    row['markers'][0].update(x=x+16-dx, y=y+16-dy)
+                with self.assertRaisesRegex(BenchError, 'destination'):
+                    desktop_base.action_metrics(rows, inputs, 'drag')
+
+    def test_endpoint_only_still_checks_path_tail_and_receipts(self):
+        for fault in ('missed', 'unstable', 'early-release', 'late-move', 'missing-receipt', 'premature', 'reversed'):
+            rows, inputs = sparse_motion()
+            if fault == 'missed':
+                for row in rows[3:]:
+                    row['markers'][0]['x'] -= 18
+            elif fault == 'unstable':
+                rows[-2]['markers'][0]['x'] -= 18
+            elif fault == 'early-release':
+                inputs[-1]['before_monotonic_ns'] = rows[-1]['begin_monotonic_ns']
+            elif fault == 'late-move':
+                inputs[3]['after_monotonic_ns'] += 40_000_000
+            elif fault == 'premature':
+                rows[2]['markers'] = rows[-1]['markers']
+            elif fault == 'reversed':
+                rows[4]['markers'] = rows[1]['markers']
+            else:
+                del inputs[3]
+            with self.subTest(fault=fault), self.assertRaises(BenchError):
+                desktop_base.action_metrics(rows, inputs, 'drag')
+
+    def test_slow_resize_and_loaded_drag_with_original_pixels_on_both_backends(self):
+        reader = desktop.capture_reader()
+        for kind in ('resize', 'drag'):
+            name = 'window-resize' if kind == 'resize' else 'cpu-loaded-drag'
+            rows, inputs = sparse_motion(kind)
+            stream = [{'event': 'scene-ready', 'protocol': 'wayland', 'width': 640, 'height': 360},
+                      source(1, 50_000_000),
+                      {'event': 'resize-request' if kind == 'resize' else 'move-request',
+                       'id': desktop.SCENE, 'accepted': True, 'monotonic_ns': 218_000_000}]
+            if kind == 'resize':
+                stream.append(source(2, 925_000_000, 760, 480))
+            action = dict(id=name, kind=kind, captures=rows, injections=inputs)
+            images = [picture(row['rectangles'][str(desktop.SCENE)]) for row in (rows[1], rows[-1])]
+            for target in ('vela', 'plasma'):
+                files = {}
+                for i, row in enumerate(rows):
+                    filename = f'{target}-desktop-{name}-{i:02d}.png'
+                    raw = files[filename] = images[int(i >= 3)]
+                    digest = hashlib.sha256(raw).hexdigest()
+                    row.update(reader(None, raw, digest), backend=measured(target).capture,
+                               image_file=filename, image_sha256=digest)
+                with self.subTest(kind=kind, target=target), patch.object(
+                        desktop_base, 'image_bytes', side_effect=lambda path: files[path.name]):
+                    result = desktop.metrics(action, Path('synthetic'), target, PROFILE, {'scene': stream}, UID,
+                                             pixel_reader=reader)
+                    self.assert_endpoint_only(result)
+
+    def test_unsampled_load_cannot_create_a_paired_timing_delta(self):
+        normal = desktop_base.action_metrics(frames('drag'), actions('drag'), 'drag')
+        sparse = desktop_base.action_metrics(*sparse_motion(), 'drag')
+        panel = desktop_base.action_metrics(frames(), actions(), 'launcher-open')
+        reference = [dict(id=f'{mode}-{condition}-{name}', metrics=normal if name == 'drag' else panel)
+                     for mode in desktop.SPEC['loads'] for condition in ('control', 'loaded')
+                     for name in ('launcher', 'launcher-close', 'drag')]
+        observations = [dict(a, metrics=sparse) if a['id'] == 'cpu-loaded-drag' else a for a in reference]
+        pairs = desktop.paired_effects(observations)
+        for key in ('first_observed_response_ms', 'first_observed_stable_state_ms'):
+            self.assertIsNone(pairs['cpu']['drag'][key]['loaded_minus_control_bounds'])
+        result = dict(actions=observations, spec=desktop.SPEC, paired_effects=pairs)
+        block = dict(status='complete', track='desktop', phase='slow-apps', target='vela',
+                     repetition=1, audit={'desktop_observation': result})
+        gaps = []
+        measured_rows = series.statistics_by_block([block], gaps=gaps)
+        missing = [g for g in gaps if g['scenario'] == 'cpu-loaded-drag']
+        self.assertEqual(len(missing), 4)
+        self.assertTrue(all('trajectory' in g['reason'] for g in missing))
+        self.assertEqual(sum(g['scenario'] == 'cpu-drag' for g in gaps), 3)
+        baseline = dict(result, actions=reference, paired_effects=desktop.paired_effects(reference))
+        compared = series.statistics_by_block([dict(block, target='plasma', audit={'desktop_observation': baseline})])
+        deltas, omitted = series.contrasts(compared, measured_rows, 'plasma', 'vela', 1)
+        self.assertEqual(len([r for r in omitted if r['scenario'] == 'cpu-drag']), 3)
+        self.assertEqual({r['metric'] for r in deltas if r['scenario'] == 'cpu-drag'},
+                         {'loaded_minus_control/maximum_capture_gap_ms'})
+
     def test_same_immediate_response_at_different_capture_rates(self):
         for spacing in (100, 110, 300, 500):
             with self.subTest(spacing=spacing):
@@ -102,7 +259,7 @@ class PointerTiming(unittest.TestCase):
 
     def test_missing_press_receipt_still_releases_and_keeps_the_original_failure(self):
         path = [event['command'] for event in actions('drag') if event['command'].startswith('point ')]
-        for fault in ('down', 'capture', 'up'):
+        for fault in ('down', 'capture', 'cancel', 'up'):
             sent = []
 
             def pulse(command, *, cancelled=None):
@@ -114,10 +271,11 @@ class PointerTiming(unittest.TestCase):
                 return {'after_monotonic_ns': time.monotonic_ns()}
 
             with self.subTest(fault=fault), patch.object(desktop_base, 'move_deadlines', return_value=()):
-                with self.assertRaisesRegex(BenchError, '^' + fault + '$') as raised:
+                failure = KeyboardInterrupt if fault == 'cancel' else BenchError
+                with self.assertRaisesRegex(failure, '^' + fault + '$') as raised:
                     with desktop_base.pointer_motion(pulse, path[:1]):
-                        if fault == 'capture':
-                            raise BenchError('capture')
+                        if fault in ('capture', 'cancel'):
+                            raise failure(fault)
                 self.assertEqual(sent, [path[0], 'down', 'up'])
                 if fault != 'up':
                     self.assertEqual(raised.exception.__notes__, ['Pointer release failed: up'])

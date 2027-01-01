@@ -35,7 +35,7 @@ available cores. These differences preclude physical performance rankings.
 | Phase | Checks |
 | --- | --- |
 | Responsiveness | One launcher open/close warm-up and five measured pairs. The controller searches for the installed scene and verifies its receipt, account and distinct visible marker. Show-desktop must hide and restore the original scene. Alt+Tab must show a change while Alt is held and transfer focus between two identified processes. Escape must close the window menu and restore focus. |
-| Motion | An accepted system move and resize follow fixed pointer paths. At least three distinct geometries and at least 80 pixels of displacement are required. Meta and Escape must open and close the shell's launcher panel. Snap left/right and maximize must change the window. Restore starts from a captured maximized window. The workspace round trip must return to the original topology. |
+| Motion | An accepted system move and resize follow fixed pointer paths with at least 80 pixels of displacement. Timing requires three distinct geometries. Meta and Escape must open and close the shell's launcher panel. Snap left/right and maximize must change the window. Restore starts from a captured maximized window. The workspace round trip must return to the original topology. |
 | Slow applications | Each of four loads gets a fresh unloaded control and a loaded run of launcher open, launcher close and drag. All 24 sequences must be present in their fixed order. |
 
 The first two images establish a pre-action baseline. The controller requests
@@ -54,11 +54,31 @@ due 100 ms after the button press and the rest follow every 75 ms. Each
 receipt must start at or after its deadline and finish within 35 ms. The
 last two captures must begin after the last move and agree at the requested
 destination within two physical pixels per axis. The button is released
-after capture. Fewer than two intermediate observations leave the pause
-and repeat count unavailable. The fixed path removes the dependence of
-input speed on capture cost. Capture cadence still limits resolution.
-Background changes and pointer placement cannot establish a window response. The restoration interval starts with the second command,
-after the controller has observed the maximized window.
+after capture. The fixed path keeps input speed independent of capture cost.
+Background changes and pointer placement cannot establish a window response.
+The restoration interval starts with the second command, after the controller
+has observed the maximized window.
+
+### When capture misses the trajectory
+
+For a B2 drag or resize and each B3 drag, v9 checks for an initial,
+intermediate and final geometry. A capture lies fully inside the movement
+when it starts at or after the first displacement receipt ends and finishes
+by the start of the last displacement. If such a capture exists but only
+the two endpoints appear, the action fails. If capture misses that entire
+opportunity, the verified destination can still establish displacement.
+The action records `movement_observation` as `endpoint-only` when no
+intermediate geometry was observed. All gesture, identity, distance,
+stable destination and release checks still apply.
+
+For example, the first capture can straddle the first displacement and
+the next can start after the last displacement. No capture interval in
+that pair establishes how the window reached its destination. V9 leaves
+response, stable-state timing, pause and repeat count unavailable, records
+the gaps and omits the corresponding loaded-minus-control differences.
+A single observed intermediate geometry supports timing but leaves pause
+and repeat count unavailable. Previously accepted v9 observations retain
+their original fields and timing on replay.
 
 ## Shell panel motion
 

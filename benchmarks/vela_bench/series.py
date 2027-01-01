@@ -219,6 +219,8 @@ def _desktop_actions(actions, *, separate_panel_gaps=False):
         if name in ("launcher-0", "close-0"):
             continue
         metrics = action["metrics"]
+        movement_gap = ("destination verified but capture missed the trajectory"
+                        if metrics.get("movement_observation") == "endpoint-only" else None)
         prefix, _, index = name.partition("-")
         if prefix in groups and index in ("1", "2", "3", "4", "5"):
             groups[prefix].append(metrics)
@@ -226,7 +228,7 @@ def _desktop_actions(actions, *, separate_panel_gaps=False):
             for field in _TIMINGS:
                 upper = metrics.get(field + "_upper_ms")
                 if upper is None:
-                    yield name, _Metric(field, "ms", None, reason="no sampled bound for this visual state")
+                    yield name, _Metric(field, "ms", None, reason=movement_gap or "no sampled bound for this visual state")
                 else:
                     yield name, _Metric(field, "ms", [metrics[field + "_lower_ms"], upper])
         if "captures" in action:
@@ -237,7 +239,7 @@ def _desktop_actions(actions, *, separate_panel_gaps=False):
         if _PAUSE in metrics:
             upper = metrics[_PAUSE]
             if upper is None:
-                reason = "insufficient observations during active motion"
+                reason = movement_gap or "insufficient observations during active motion"
                 yield name, _Metric(_PAUSE, "ms", None, reason=reason)
                 repeat = "unchanged_adjacent_observations"
                 if separate_panel_gaps and metrics.get(repeat) is None:

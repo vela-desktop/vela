@@ -162,6 +162,11 @@ def sampled_timing(rows, injection, responds, settled):
     return sampled_transition(rows, injection, responds, settled)[0]
 
 
+def _unavailable_timing():
+    return {'first_observed_response_lower_ms': None, 'first_observed_response_upper_ms': None,
+            'first_observed_stable_state_lower_ms': None, 'first_observed_stable_state_upper_ms': None}
+
+
 def sampled_transition(rows, injection, responds, settled):
     """Bound a sampled response and the first stable suffix after that response.
 
@@ -173,8 +178,7 @@ def sampled_transition(rows, injection, responds, settled):
     post = [row for row in rows if row['begin_monotonic_ns'] >= after]
     if len(post) < 2:
         raise BenchError('Insufficient observations after the desktop stimulus')
-    result = {'first_observed_response_lower_ms':None, 'first_observed_response_upper_ms':None,
-              'first_observed_stable_state_lower_ms':None, 'first_observed_stable_state_upper_ms':None}
+    result = _unavailable_timing()
     def bounds(name, index):
         lower = post[index-1]['begin_monotonic_ns'] - after if index else 0
         result['first_observed_'+name+'_lower_ms'] = lower / 1e6
@@ -356,7 +360,21 @@ def timed_movement(rows, actions, position):
         raise BenchError('Missing stable window samples after the final pointer movement')
     post = [row for row in rows[2:] if row['begin_monotonic_ns'] >= moves[0]['after_monotonic_ns']]
     if len({tuple(position(row)) for row in [rows[1], *post]}) < 3:
-        raise BenchError('Insufficient distinct window geometries during movement')
+        # A capture spanning either injection cannot establish when its pixels
+        # were sampled. A complete interior capture still rules out accepting
+        # a jump from the initial geometry straight to the destination.
+        if any(row['end_monotonic_ns'] <= moves[-1]['before_monotonic_ns'] for row in post):
+            raise BenchError('Insufficient distinct window geometries during movement')
+        if any(row['end_monotonic_ns'] <= moves[-1]['before_monotonic_ns'] and position(row) == final
+               for row in rows[2:]):
+            raise BenchError('Window reached the destination before the final pointer movement')
+        # A capture spanning the gesture still precedes every later capture.
+        if any(position(a) == final and position(b) != final for a, b in zip(rows[2:], rows[3:])):
+            raise BenchError('Window moved again after reaching the destination')
+        # Override both grid timing bounds in extended observations. Only the
+        # destination was verified, so neither delay enters a load comparison.
+        return dict(_unavailable_timing(), movement_observation='endpoint-only',
+                    unchanged_adjacent_observations=None, longest_observed_unchanged_interval_upper_ms=None)
     timing, transient = sampled_transition(post, moves[0], lambda row: position(row) != initial,
                                            lambda row: position(row) == final)
     if transient is None:

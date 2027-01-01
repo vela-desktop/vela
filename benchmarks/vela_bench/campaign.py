@@ -1224,6 +1224,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
                               f"{metric['first_observed_response_upper_ms']:.1f} ms")
                     if action["kind"] in ("drag", "resize"):
                         detail += f"; {metric['distance_pixels']:.1f} physical pixels"
+                elif metric.get("movement_observation") == "endpoint-only":
+                    detail = f"Destination verified · trajectory unobserved · {metric['distance_pixels']:.1f} physical pixels"
                 elif action["kind"] in ("drag", "resize"):
                     detail = f"Identified movement: {metric['distance_pixels']:.1f} physical pixels"
                 else:
