@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from vela_bench import BenchError,desktop
+from vela_bench import BenchError, desktop, desktop_base
 from vela_bench.desktop_pixels import DETECTOR, LEGACY_DETECTOR, evidence
 from vela_bench.pixels import PNGRowCache, png_bytes
 
@@ -43,18 +43,21 @@ def source(sequence,stamp,w=640,h=360,active=True,identity=desktop.SCENE):
             'id':identity,'sequence':sequence,'monotonic_ns':stamp,'width':w,'height':h,'active':active,'maximized':False,'scale':1}
 
 
-def resize(directory):
+def resize(directory, *, historical=False):
     captures=[]
     stream=[{'event':'scene-ready','protocol':'wayland','width':640,'height':360},source(1,50_000_000)]
     path=desktop.pointer_path([80,80,640,360],PROFILE,'resize')
     commands=[path[0],'down',*path[1:],'up']
     injections=[]
     for i,c in enumerate(commands):
-        stamp=211_000_000+i*70_000_000 if i<2 else 111_000_000+i*100_000_000
+        if historical:
+            stamp=211_000_000+i*70_000_000 if i<2 else 111_000_000+i*100_000_000
+        else:
+            stamp = [211, 281, *(382+j*75 for j in range(9)), 1211][i]*1_000_000
         injections.append({'event':'injected','action_id':i+1,'command':c,'before_monotonic_ns':stamp,'after_monotonic_ns':stamp+1_000_000})
     stream.append({'event':'resize-request','accepted':True,'id':desktop.SCENE,'monotonic_ns':282_000_000})
     for i in range(12):
-        growth=max(0,i-2)*13
+        growth = max(0,i-2)*13 if historical else (0,0,0,13,27,40,67,80,93,120,120,120)[i]
         w,h=640+growth,360+growth
         rect=[80,80,w,h]
         name=f'vela-desktop-window-resize-{i:02d}.png'
@@ -148,11 +151,16 @@ class DesktopEvidence(unittest.TestCase):
                 with self.subTest(broken=broken),self.assertRaises(BenchError):
                     desktop.metrics(b,directory,'vela',PROFILE,b['source_streams'],UID)
 
-    def test_move_and_resize_response_is_the_window_geometry_after_the_press(self):
+    def test_v7_move_and_resize_response_remains_relative_to_press(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory=Path(temporary)
-            a=resize(directory)
-            actual=desktop.metrics(a,directory,'vela',PROFILE,a['source_streams'],UID)
+            a=resize(directory, historical=True)
+            def measure(action, **options):
+                return desktop.metrics(action, directory, 'vela', PROFILE, action['source_streams'], UID,
+                                       method=desktop.SPEC_V7['version'], **options)
+            actual=measure(a)
+            with self.assertRaisesRegex(BenchError, 'monotonic schedule'):
+                desktop.metrics(a,directory,'vela',PROFILE,a['source_streams'],UID)
             press=a['injections'][1]
             # The first capture begun after the press is unchanged; the next
             # shows the grown window: bounds from the press, not the point.
@@ -164,7 +172,7 @@ class DesktopEvidence(unittest.TestCase):
             # moves, is no response of the window.
             b=copy.deepcopy(a)
             b['captures'][2]['tiles']=[0xffffff]*len(b['captures'][2]['tiles'])
-            changed=desktop.metrics(b,directory,'vela',PROFILE,b['source_streams'],UID,check_pixels=False)
+            changed=measure(b,check_pixels=False)
             self.assertEqual(changed['first_observed_response_upper_ms'],actual['first_observed_response_upper_ms'])
             # The window grows up to the last capture: no settled size, so
             # no settling bound, whatever the output's tiles do.
@@ -174,7 +182,7 @@ class DesktopEvidence(unittest.TestCase):
                 row['rectangles'][str(desktop.SCENE)]=list(settled['captures'][-2]['rectangles'][str(desktop.SCENE)])
             settled['source_streams']['scene'][-1].update(width=settled['captures'][-2]['rectangles'][str(desktop.SCENE)][2],
                                                          height=settled['captures'][-2]['rectangles'][str(desktop.SCENE)][3])
-            value=desktop.metrics(settled,directory,'vela',PROFILE,settled['source_streams'],UID,check_pixels=False)
+            value=measure(settled,check_pixels=False)
             self.assertEqual(value['first_observed_stable_state_upper_ms'],
                              (settled['captures'][-2]['end_monotonic_ns']-press['before_monotonic_ns'])/1e6)
 
@@ -404,7 +412,8 @@ class DesktopEvidence(unittest.TestCase):
                 if isinstance(item, BaseException):
                     raise item
                 return item
-            c.input_lines = SimpleNamespace(next=next_input)
+            c.input_lines = desktop_base.DesktopInput(c.keyboard)
+            c.input_lines.next = next_input
             cap_script = '''import json
 for i in range(12):
     print(json.dumps({"event":"capture","index":i,"backend":"ext-image-copy-capture-v1","width":1280,"height":720,
@@ -431,6 +440,8 @@ for i in range(12):
                 return SimpleNamespace(returncode=0, stdout='inactive\n', stderr='')
             c.host.run = run
             c.result['actions'].clear()
+            c.input_lines = desktop_base.DesktopInput(c.keyboard)
+            c.input_lines.next = next_input
             pulses = iter([
                 {'event': 'injected', 'action_id': 1, 'before_monotonic_ns': 250, 'after_monotonic_ns': 251},
                 BenchError('Instrument output deadline'),

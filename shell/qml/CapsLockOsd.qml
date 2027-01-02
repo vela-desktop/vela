@@ -21,7 +21,8 @@ Window {
     // The pill with room for its shadow around it, cut where the window
     // meets the taskbar: the pill rests 12 units from it (VolumeOsd.qml).
     readonly property real room: shadow.reach
-    readonly property bool fromTop: Styles.taskbar.position === "top"
+    property QtObject barStyle: Styles.taskbar
+    readonly property bool fromTop: barStyle.position === "top"
     width: room + motion.width + room
     height: room + motion.height + 12
     color: "transparent"
@@ -98,7 +99,7 @@ Window {
             objectName: "capsLockPill"
             anchors.fill: parent
             radius: root.expressive ? height / 2 : Theme.radiusOverlay
-            color: Theme.surface
+            color: Theme.panel(root, Theme.surface)
             border.width: root.expressive ? 0 : 1
             border.color: Theme.stroke
             Accessible.role: Accessible.AlertMessage

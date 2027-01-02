@@ -354,6 +354,25 @@ File read(QIODevice& in, const QString& origin, Layer layer)
     return file;
 }
 
+bool Resolved::complete() const
+{
+    if (!unreadable.isEmpty()) {
+        return false;
+    }
+    for (const Problem& problem : problems) {
+        switch (problem.kind) {
+        case Problem::InvalidParent:
+        case Problem::MissingParent:
+        case Problem::InheritanceCycle:
+        case Problem::ChainTooLong:
+        case Problem::UnsupportedSchema:
+        case Problem::TooLarge: return false;
+        default: break; // an invalid key only loses that key
+        }
+    }
+    return true;
+}
+
 Resolved resolve(const QString& name, Layer layer)
 {
     Resolved resolved;
@@ -368,9 +387,14 @@ Resolved resolve(const QString& name, Layer layer)
         }
         QFile in(path);
         if (!in.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            resolved.unreadable = current;
             break;
         }
         File file = read(in, current, layer);
+        if (in.error() != QFileDevice::NoError) {
+            resolved.unreadable = current;
+            break;
+        }
         resolved.problems += file.problems;
         const auto problem = [&resolved, &current](Problem::Kind kind, int line, const QString& value) {
             resolved.problems.append({ kind, current, line, {}, value });
@@ -466,6 +490,33 @@ Loaded load(const Choice& choice)
 Loaded loadConfigured(const QString& velaConf)
 {
     return load(configured(velaConf));
+}
+
+bool Loaded::complete(const Choice& choice) const
+{
+    for (int i = 0; i < LayerCount; ++i) {
+        if (!layers[i].complete()
+            || (layers[i].files.isEmpty() && !choice[i].isEmpty() && (i != Theme || choice[i] != defaultTheme()))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+QStringList Loaded::watchedFiles() const
+{
+    QStringList paths = files();
+    for (const Resolved& layer : layers) {
+        if (!layer.unreadable.isEmpty()) {
+            paths.append(layer.unreadable);
+        }
+        for (const Problem& problem : layer.problems) {
+            if (problem.kind == Problem::UnsupportedSchema || problem.kind == Problem::TooLarge) {
+                paths.append(problem.file);
+            }
+        }
+    }
+    return paths;
 }
 
 bool Loaded::styled(Layer layer) const

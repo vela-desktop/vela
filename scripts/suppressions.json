@@ -129,11 +129,10 @@
   },
   {
     "classification": "lint", "issue": "#496", "date": "2026-12-29",
-    "scope": "Path end, alphabet wheel and taskbar volume",
+    "scope": "Alphabet wheel and taskbar volume",
     "reason": "These use a fixed viewport or consume wheel deltas for a specific gesture.",
     "evidence": "scripts/tests/test_check_qml_scroll.py",
     "sites": [
-      "explorer/qml/AddressBar.qml scroll: 2a9e6dda84a57554",
       "shell/qml/Alphabet.qml scroll: e215e7b55c57e7c9",
       "shell/qml/TaskbarApps.qml scroll: 8ddb985d8b96c556"
     ]
@@ -154,13 +153,12 @@
     ]
   },
   {
-    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
-    "scope": "Benchmark CLI process calls",
+    "classification": "false-positive", "issue": "#496", "date": "2027-01-01",
+    "scope": "Benchmark CLI foreground launcher call",
     "reason": "An administrator invokes the local launcher or parser using argument vectors.",
     "evidence": "benchmarks/tests/test_execution.py",
     "sites": [
-      "benchmarks/vela_bench/cli.py NOSONAR S8705 d36e846c3b5bfda6",
-      "benchmarks/vela_bench/cli.py NOSONAR S8705 2860acdf9152a8a9"
+      "benchmarks/vela_bench/cli.py NOSONAR S8705 e9bdb7c97c46278c"
     ]
   },
   {

@@ -96,7 +96,7 @@ These globals are withheld from sandboxed clients and from Xwayland
 | Purpose | Globals |
 |---|---|
 | Reading the screen or other windows | `zwlr_screencopy_manager_v1`, `ext_image_copy_capture_manager_v1`, `ext_output_image_capture_source_manager_v1`, `ext_foreign_toplevel_image_capture_source_manager_v1` |
-| Discovering surfaces on the same connection | `vela_surface_discovery_v1` |
+| Discovering surfaces and pointer hover on the same connection | `vela_surface_discovery_v1` |
 | Listing and driving other windows | `ext_foreign_toplevel_list_v1`, `zwlr_foreign_toplevel_manager_v1`, `vela_toplevel_identifier_v1`, `vela_toplevel_icon_v1` |
 | Parenting a window to another client's exported surface | `zxdg_importer_v1`, `zxdg_importer_v2` |
 | The clipboard without focus | `zwlr_data_control_manager_v1`, `ext_data_control_manager_v1` |
@@ -107,8 +107,9 @@ These globals are withheld from sandboxed clients and from Xwayland
 
 In 0.3, sandboxed applications can export their own Wayland windows
 through xdg-foreign v1 or v2. Both versions use one registry so a
-dialog service can import a handle from either kind of client. The
-opaque handle identifies the exported surface while the export lasts.
+[dialog service](desktop-portals.md#parent-windows) can import a handle
+from either kind of client. The opaque handle identifies the exported
+surface while the export lasts.
 It grants no window enumeration and conveys no application identity.
 Vela accepts the xdg-dialog modal hint. The application remains
 responsible for blocking input to its own windows.

@@ -36,7 +36,7 @@ Item {
 
     Accessible.role: Accessible.Button
     Accessible.name: entry.title
-    Accessible.onPressAction: root.invoked(Qt.LeftButton)
+    Accessible.onPressAction: if (visible && enabled) root.invoked(Qt.LeftButton)
 
     Fill {
         anchors {

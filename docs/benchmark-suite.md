@@ -11,10 +11,10 @@ The same scenarios and metric definitions serve both comparisons.
 > resource conditions, and per-case evidence for offline comparison.
 > [Run the suite and interpret results](../benchmarks/suite.md).
 >
-> **Physical evidence.** The initial machine passed P0 and P1 and fast
-> subsets of earlier P2–P4 methods. Those runs predate the integrated
-> `desktop-suite-v1` plan and cannot qualify it. End-to-end P5 real-TTY
-> validation remains open. Private virtual runs have separate coverage flags.
+> **Physical evidence.** Earlier physical runs include a 48-block integrated
+> campaign with P2 v4, P3 v7 and P4 v10. They do not qualify the revised
+> methods on the 0.3 development branch. A fresh physical campaign and
+> fault-recovery checks remain necessary. Private virtual runs have separate coverage flags.
 > Sections below on historical implementations describe their original
 > scope and must be read with their stated method versions.
 
@@ -1155,7 +1155,7 @@ relative changes; relative changes from near-zero baselines need care.
 
 The [operator guide](../benchmarks/suite.md) is normative for current
 commands. The immutable plan expands each repetition into eight independent
-sessions per desktop using P2 v4, P3 v7 and P4 v10. Normal mode and fast
+sessions per desktop using P2 v5, P3 v9 and P4 v11. Normal mode and fast
 mode exercise the same cases. A single acknowledgement covers the entire
 selected schedule, restoration and offline export. The report distinguishes
 execution, primary coverage, replication, comparison eligibility and missing
@@ -1178,6 +1178,40 @@ the installed plan and verifies window transitions and process continuity.
 The reader can reopen complete P4 v7, v8 and v9 matrices if the evidence
 passes the consistency and energy rollover checks. New comparisons require
 matching methods on both sides.
+
+The following changes supersede the corresponding earlier procedures.
+They require a new setup of all instruments and a fresh campaign.
+
+- P2 v5 flushes the Wayland submission before writing input and commit
+  records. Controls and physical input must establish the same fixed
+  refresh as the animation. Check the producer delay and CPU or GPU load
+  inside each stimulus. An aggregate can hide an idle second phase.
+- P3 v9 uses [scheduled pointer events](../benchmarks/desktop-observation.md)
+  because the desktop adapters have different capture costs. Require the
+  requested destination and a stable tail. A scheduling miss invalidates
+  the action. A capture showing the origin during the first 75 ms step can
+  precede the display response. If the trajectory remains unresolved,
+  report the verified displacement and withhold movement timing and pause
+  estimates. Reject early arrival and reversal after arrival. Each loaded
+  action has independent load evidence. A drag also requires evidence of
+  work during the movement itself.
+- P4 v11 binds sampled power conditions to the configured monitor and
+  supplies, verifies presentation feedback and tracks collector child CPU.
+  A 24-bit row-major pattern identifies wide or tall buffers within the
+  16 MiPixel limit. See [resource accounting](../benchmarks/resources.md).
+- Every physical workload must fit its session's guarded monotonic interval.
+  Comparisons include actual accepted pilot order and require Qt, Wayland
+  and graphics runtime identities. Cross-check the raw journal on replay.
+  Keep the original three repetitions as descriptive evidence. Repeat the
+  full experiment with reversed initial order before interpreting small
+  differences. Record temperature, sampled power, collector cost and frame
+  delivery for the same workload.
+
+Offline regression tests include slower capture adapters, terminal frame
+losses, a transient power change and weak load hidden by an earlier busy
+period. Historical P2 v4, P3 v4–v7 and P4 v7–v10 matrices retain their
+recorded workload definitions. Current physical session, calibration and
+comparison checks can still reject insufficient evidence.
 
 The [private lab](../benchmarks/suite.md#private-wayland-lab) runs the same
 case matrix with an explicit virtual scope. Separate controls, fixture input,
@@ -1252,7 +1286,7 @@ remain P3–P5 work.
 ### P2 implementation and acceptance scope
 
 The historical `p2-neutral-client-v2` workload has been superseded by
-[`p2-neutral-client-v4`](../benchmarks/README.md#p2-neutral-client-measurements).
+[`p2-neutral-client-v5`](../benchmarks/README.md#p2-neutral-client-measurements).
 Both use the same executor after fresh instrument calibration.
 Each block keeps its own raw evidence and can
 be resumed only under the same immutable selection, installation and hardware
@@ -1324,7 +1358,10 @@ whole B1/B2/B3 families or the suite complete.
 
 The fixed CPU helper starts one pinned integer worker for every allowed CPU,
 capped at 32. Reports retain allowed CPU count, selected CPUs, worker PIDs,
-work chunks/checksums and CLOCK_PROCESS_CPUTIME_ID counters. All workers must
+work chunks/checksums and CPU time per worker. The original v2 helper read
+`CLOCK_PROCESS_CPUTIME_ID`. The current helper uses
+[`CLOCK_THREAD_CPUTIME_ID`](../benchmarks/README.md#p2-neutral-client-measurements)
+for each single-threaded worker, including under a CPU time limit. All workers must
 make progress across the measured interval and achieve at least 0.25 CPU
 seconds per sampled wall second. Their 500 ms samples expose a maximum 2 s
 gap tolerance and the enclosing interval's uncertainty. EOF stops and reaps
@@ -1360,7 +1397,7 @@ normal repetitions remain deferred; no old acceptance is transferred to v2.
 
 ### P3 implementation and acceptance scope
 
-`observe` now runs [`p3-desktop-observation-v7`](../benchmarks/desktop-observation.md).
+`observe` now runs [`p3-desktop-observation-v9`](../benchmarks/desktop-observation.md).
 The following description covers the superseded `p3-desktop-observation-v2`
 workload, with independently selectable responsiveness/motion/slow-apps phases, one repetition
 in fast mode or three in normal mode. It uses the common privileged campaign
@@ -1490,7 +1527,7 @@ historical v1 physical results above remain labelled with their original scope.
 ### P4 implementation and acceptance scope
 
 See the [P4 operator guide](../benchmarks/README.md#measure-scaling-and-session-resources-p4)
-for the current `p4-pattern-resources-v10` workload and the
+for the current `p4-pattern-resources-v11` workload and the
 [resource guide](../benchmarks/resources.md) for all five conditions,
 including local Qt work and optional energy readings.
 

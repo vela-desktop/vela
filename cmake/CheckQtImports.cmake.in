@@ -8,7 +8,7 @@ if(NOT CMAKE_ARGC EQUAL 5 OR NOT IS_ABSOLUTE "${CMAKE_ARGV4}")
 endif()
 execute_process(
     COMMAND "@CMAKE_NM@" -D -C -u "${CMAKE_ARGV4}"
-    COMMAND "@Python3_EXECUTABLE@" "@PROJECT_SOURCE_DIR@/scripts/check-qt-imports.py"
+    COMMAND "@Python3_EXECUTABLE@" "@VELA_QT_IMPORT_CHECK@"
     COMMAND_ERROR_IS_FATAL ANY)
 
 # Vela's own programs draw with Vulkan or on the CPU. Qt may still load an

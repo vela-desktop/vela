@@ -22,6 +22,7 @@ class ProbeFailures(unittest.TestCase):
         result = self.invoke(["--help"], env={})
         self.assertEqual(result.returncode, 0)
         self.assertIn("diagnostic", result.stdout)
+        self.assertIn("flush-before-logging-v1", result.stdout.split())
 
     def test_invalid_options_fail_before_connecting(self):
         for args in (["--frames", "0"], ["--frames", "-1"], ["--frames", "10001"],

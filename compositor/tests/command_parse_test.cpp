@@ -283,6 +283,18 @@ TEST(CommandParse, Workspaces)
     EXPECT_FALSE(parse("workspace switch 3x").valid);
     EXPECT_FALSE(parse("workspace close 99999999999").valid);
     EXPECT_FALSE(parse("workspace dance").valid);
+    parsed = parse("workspace rename @18446744073709551615 Name");
+    ASSERT_TRUE(parsed.valid);
+    EXPECT_EQ(parsed.data.workspace.id, UINT64_MAX);
+    EXPECT_STREQ(parsed.data.workspace.name, "Name");
+    EXPECT_EQ(parse("workspace switch @42").data.workspace.id, 42u);
+    EXPECT_EQ(parse("workspace move @2 left").data.workspace.b, -1);
+    EXPECT_EQ(parse("workspace move @2 right").data.workspace.b, 1);
+    EXPECT_EQ(parse("window active move-to @123").data.window.parsed_action.workspace_id, 123u);
+    for (const char *bad : { "workspace move @2 0", "workspace close @", "workspace switch @0", "workspace switch @-1",
+             "workspace rename @2x hi", "workspace close @1 extra", "workspace move @18446744073709551616 right" }) {
+        EXPECT_FALSE(parse(bad).valid) << bad;
+    }
 }
 
 TEST(CommandParse, Brightness)
@@ -327,7 +339,8 @@ TEST(CommandParse, WindowActions)
     EXPECT_EQ(parse("window active app-unsticky").data.window.parsed_action.kind, VELA_WINDOW_ACTION_APP_UNSTICKY);
     // Out of the twelfths, an empty tile, a workspace atoi read as 0: nothing.
     for (const char *line : { "window active snap 0 0 13 12", "window active snap 6 0 6 12", "window active snap 0 0 6",
-             "window active move-to abc", "window active dance" }) {
+             "window active move-to abc", "window active move-to @0", "window active move-to @1 @2",
+             "window active dance" }) {
         parsed = parse(line);
         EXPECT_TRUE(parsed.valid) << line;
         EXPECT_EQ(parsed.data.window.parsed_action.kind, VELA_WINDOW_ACTION_UNKNOWN) << line;

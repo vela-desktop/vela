@@ -132,9 +132,9 @@ Page {
                                 } else if (net.modelData.secure && (!net.modelData.known
                                     || Network.passwordRequiredSsid === net.modelData.ssid)) {
                                     passwordDialog.ssid = net.modelData.ssid
-                                    password.text = ""
+                                    password.reset()
                                     passwordDialog.open()
-                                    password.forceActiveFocus()
+                                    password.takeFocus()
                                 } else {
                                     Network.connectWifi(net.modelData.ssid, "")
                                 }
@@ -232,23 +232,29 @@ Page {
         property string ssid
         title: qsTr("Connect to ") + ssid
         buttons: [
-            { text: qsTr("Next"), accent: true, value: "ok", enabled: password.text.length >= 8 },
+            { text: qsTr("Next"), accent: true, value: "ok", enabled: !password.composing && password.length >= 8 },
             { text: qsTr("Cancel"), value: "cancel" }
         ]
-        onChosen: value => { if (value === "ok") Network.connectWifi(ssid, password.text) }
+        onChosen: value => {
+            if (value === "ok" && !password.composing)
+                Network.connectWifi(ssid, password.answer())
+            password.reset()
+        }
+        onDismissed: password.reset()
         Column {
             width: parent.width
             spacing: 8
             Text {
+                id: wifiLabel
                 text: qsTr("Enter the network security key")
                 color: Theme.text
                 font.pixelSize: Theme.fontBody
             }
-            TextBox {
+            ReplyField {
                 id: password
                 width: parent.width
-                echoMode: TextInput.Password
-                Keys.onReturnPressed: passwordDialog.accept()
+                question: wifiLabel.text
+                onAccepted: passwordDialog.accept()
             }
         }
     }

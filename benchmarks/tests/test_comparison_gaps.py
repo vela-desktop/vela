@@ -43,6 +43,17 @@ def console(comparison):
 
 
 class ComparisonGaps(unittest.TestCase):
+    def test_conflicting_online_values_after_identical_unknown_snapshots_block_comparison(self):
+        left = archive("overhead")
+        left["resolved_conditions"]["power_sources"] = {"AC": None}
+        left["blocks"][0]["audit"]["observed_power_sources"] = {"AC": "1"}
+        right = copy.deepcopy(left)
+        self.assertTrue(compare(left, right, target="vela")["performance_comparison_available"])
+        right["blocks"][0]["audit"]["observed_power_sources"]["AC"] = "0"
+        result = compare(left, right, target="vela")
+        self.assertFalse(result["performance_comparison_available"])
+        self.assertIn("observed_power_sources.AC", [row["field"] for row in result["differences"]])
+
     def test_external_update_requires_unchanged_b3_placement_even_when_counts_match(self):
         from test_contention import load_rows
         from vela_bench import contention

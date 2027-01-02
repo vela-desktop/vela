@@ -84,11 +84,14 @@ def virtual_feedback():
     # Keep the production calculation (including physical_output_verified)
     # unchanged. Only the test process can accept missing virtual VSYNC flags.
     return patch.multiple(measurements,
+                          input_metrics=partial(measurements.input_metrics, physical_output_required=False),
                           motion_metrics=partial(measurements.motion_metrics, physical_output_required=False),
                           producer_metrics=partial(measurements.producer_metrics, physical_output_required=False))
 
 
-def review(directory, target, workload):
+def review(directory, target, workload, *, method=measurements.VERSION):
+    if method not in measurements.ORDERED_VERSIONS:
+        raise BenchError('Unexpected P2 method')
     scope = development_scope(target, directory, workload)
     if read_json(directory / 'development-scope.json') != scope:
         raise BenchError('Private P2 scope or output profile changed')
@@ -100,7 +103,7 @@ def review(directory, target, workload):
         for phase in PHASES[workload]:
             path = directory / phase
             result = measurements.audit_measurements(path, target, scope['profile'], phase)
-            if result['method'] != measurements.VERSION:
+            if result['method'] != method:
                 raise BenchError('Unexpected P2 method')
             if phase == 'slow-apps':
                 metrics = result['scenarios']
@@ -113,7 +116,7 @@ def review(directory, target, workload):
                 metrics.update(result['scenarios']['neutral'])
             evidence.extend(sorted(path.glob('*.json*')))
     digests = {str(file.relative_to(directory)): hashlib.sha256(file.read_bytes()).hexdigest() for file in evidence}
-    return dict(scope, status='passed', method=measurements.VERSION, raw_audit=True,
+    return dict(scope, status='passed', method=method, raw_audit=True,
                 cleanup_verified=True, metrics=metrics, calibration=calibration, sha256=digests)
 
 
@@ -142,7 +145,7 @@ def collect(manager, record, directory, target, layout, outputs, health, workloa
 
 def audit(directory):
     saved = read_json(directory / 'selftest-result.json')
-    result = review(directory, saved['target'], saved['workload'])
+    result = review(directory, saved['target'], saved['workload'], method=saved.get('method'))
     if result != saved:
         raise BenchError('Private P2 summary or raw evidence changed')
     return result

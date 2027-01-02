@@ -12,10 +12,22 @@ import QtQuick.Templates as T
 // off, where it jumps.
 T.Switch {
     id: control
+    Accessible.onToggleAction: requestToggle()
     property string styleVariant: Theme.controlsVariant
     readonly property bool expressive: styleVariant === "expressive"
     property bool showLabel: !expressive
     property alias usable: control.enabled
+
+    // A compact row can forward its larger pointer target here. Keep
+    // one checkable control, one keyboard stop and one toggled signal.
+    function requestToggle() {
+        if (enabled && visible) {
+            toggle()
+            toggled()
+        }
+    }
+    Keys.onReturnPressed: event => { if (!event.isAutoRepeat) requestToggle() }
+    Keys.onEnterPressed: event => { if (!event.isAutoRepeat) requestToggle() }
 
     implicitWidth: leftPadding + implicitContentWidth + rightPadding
     implicitHeight: expressive ? 40 : 32

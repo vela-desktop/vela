@@ -63,7 +63,9 @@ Item {
         readonly property bool shownDown: down || litDown
         readonly property bool shownHovered: hovered || lit
         // bare: no fill of its own, but the focus ring still shows.
+        readonly property alias fillColor: surface.color
         background: Fill {
+            id: surface
             topLeftRadius: half.roundLeft ? half.corner : 0
             bottomLeftRadius: half.roundLeft ? half.corner : 0
             topRightRadius: half.roundRight ? half.corner : 0
@@ -165,12 +167,14 @@ Item {
             name: tile.icon
             size: 18
             onAccent: tile.checked
+            accentInk: Theme.readableOn(mainButton.fillColor, "white")
         }
         Chevron {
             visible: tile.split || tile.menu
             x: face.inline ? parent.width / 2 + 6 : tile.split ? parent.width - 21 : parent.width - 18
             anchors.verticalCenter: parent.verticalCenter
-            color: tile.checked ? "white" : Theme.text
+            color: tile.checked ? Theme.readableOn(tile.split && !face.inline
+                ? detailsButton.fillColor : mainButton.fillColor, "white") : Theme.text
         }
         TapHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus

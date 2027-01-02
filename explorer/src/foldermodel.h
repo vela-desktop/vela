@@ -10,6 +10,7 @@
 #include <QCollator>
 #include <QFileSystemWatcher>
 #include <QSet>
+#include <QSocketNotifier>
 #include <QTimer>
 
 #include <atomic>
@@ -81,7 +82,11 @@ public:
         bool thumbnail = false;
     };
 
-    explicit FolderModel(QObject* parent = nullptr);
+    enum class Use { Files, PickOne, PickMany };
+    explicit FolderModel(QObject* parent = nullptr, Use use = Use::Files);
+    // Folders are always available for navigation. Every other entry
+    // must match one of the case-sensitive globs or MIME types, if any.
+    void setFileFilter(bool directoriesOnly, const QStringList& globs = {}, const QStringList& types = {});
     ~FolderModel() override;
 
     int rowCount(const QModelIndex& parent = QModelIndex()) const override;
@@ -90,6 +95,7 @@ public:
 
     QString path() const { return m_path; }
     void setPath(const QString& path);
+    void setVisitedPath(const QString& path, const QString& id);
     QString search() const { return m_search; }
     void setSearch(const QString& search);
     bool loading() const { return m_loading; }
@@ -101,6 +107,7 @@ public:
     bool sortDescending() const { return m_sortDescending; }
     Q_INVOKABLE void sortBy(int column, bool descending);
 
+    static QStringList subfolders(const QString& path, bool hidden);
     Q_INVOKABLE void reload();
     QString directoryId() const { return m_directoryId; }
     Q_INVOKABLE bool matchesDirectory(const QString& path, const QString& id) const;
@@ -116,6 +123,7 @@ public:
     Q_INVOKABLE int indexOf(const QString& path) const;
     // Files and directories still present, each in the caller's order.
     Q_INVOKABLE QVariantMap splitPaths(const QStringList& paths) const;
+    vela::files::removal::Identity listedIdentity(int row) const;
     Q_INVOKABLE QString listedKey(const QString& path) const;
     // The first entry after `from` whose name starts with `prefix` (typing in
     // the view).
@@ -150,6 +158,9 @@ signals:
     void countChanged();
     void viewChanged();
     void selectionChanged();
+    // A user choice or explicit preselection, independent of automatic
+    // refreshes that update role bindings and remap row numbers.
+    void selectionEdited();
     void currentIndexChanged();
     // Reveal an entry after the last batch. A completed file operation
     // can also request inline editing.
@@ -160,7 +171,9 @@ private:
     void setRangeAnchor(int row);
     void scheduleRefresh();
     void start(bool refresh);
-    void receive(quint64 generation, const QString& directory, QList<Entry> entries, bool finished);
+    struct Watch;
+    void receive(quint64 generation, const QString& directory, std::shared_ptr<Watch> watch, QList<Entry> entries,
+        bool finished);
     void finishArrival();
     void watchDirectory(const QString& id);
     void merge(QList<Entry> fresh); // update: compares and changes only what's needed
@@ -171,8 +184,13 @@ private:
     void resort(); // order or filter changed: everything is redone, keeping the selection
     void readClipboard(); // cut files are shown faded
     bool lessThan(const Entry& a, const Entry& b) const;
+    bool selectableInBatch(int row) const;
     void emitSelection(const QSet<int>& changed);
 
+    const Use m_use;
+    bool m_directoriesOnly = false;
+    QStringList m_globs;
+    QStringList m_types;
     QString m_path;
     QString m_search;
     bool m_loading = false;
@@ -205,6 +223,7 @@ private:
     QCollator m_collator;
     std::shared_ptr<std::atomic<quint64>> m_generation;
     QFileSystemWatcher m_watcher;
+    std::unique_ptr<QSocketNotifier> m_notification;
     QTimer m_refresh;
 };
 

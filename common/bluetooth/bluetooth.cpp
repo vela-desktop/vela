@@ -223,7 +223,7 @@ void Bluetooth::setPowered(bool on)
             // An older request's refusal stays in the log: the switch has
             // moved on.
             if (reply.type() == QDBusMessage::ErrorMessage && m_power.relevant(id)) {
-                refused(reply, false);
+                refused(reply, Refusal::Power);
                 m_power.refused(id);
             } else if (reply.type() == QDBusMessage::ReplyMessage && m_power.pending(id)) {
                 // Reversal or no-op: the daemon accepted without changing the
@@ -383,7 +383,7 @@ void Bluetooth::call(const QString& name, const QVariantList& arguments, int tim
         if (reply.type() == QDBusMessage::ErrorMessage && refusal == Refusal::Logged) {
             qWarning("vela-bluetooth: %s: %s: %s", qPrintable(name), qPrintable(reply.errorName()), qPrintable(reply.errorMessage()));
         } else if (reply.type() == QDBusMessage::ErrorMessage) {
-            refused(reply, refusal == Refusal::OnDevice);
+            refused(reply, refusal);
         }
         if (done) {
             done(reply);
@@ -398,8 +398,9 @@ void Bluetooth::deviceCall(const QString& name, const QString& path, const QVari
     call(name, QVariantList { QVariant::fromValue(QDBusObjectPath(path)) } + extra, callTimeout, {}, Refusal::OnDevice);
 }
 
-void Bluetooth::refused(const QDBusMessage& reply, bool onDevice)
+void Bluetooth::refused(const QDBusMessage& reply, Refusal source)
 {
+    const auto show = [this, source](const QString& message) { setError(message, source); };
     const QString name = reply.errorName();
     if (name == errorPrefix + QLatin1String("Cancelled") || name == errorPrefix + QLatin1String("UnknownQuestion")
         || name == errorPrefix + QLatin1String("QuestionClosed")) {
@@ -407,32 +408,34 @@ void Bluetooth::refused(const QDBusMessage& reply, bool onDevice)
     }
     if (name == errorPrefix + QLatin1String("Busy")) {
         const QString busy = m_devices.value(reply.errorMessage()).value(QStringLiteral("name")).toString();
-        setError(busy.isEmpty() ? tr("Bluetooth is busy. Try again in a moment.") : tr("Wait for %1 to finish pairing.").arg(busy));
+        show(busy.isEmpty() ? tr("Bluetooth is busy. Try again in a moment.")
+                            : tr("Wait for %1 to finish pairing.").arg(busy));
     } else if (name == errorPrefix + QLatin1String("Failed")) {
         // A device's failure is shown with the device (its error and
         // message).
-        if (!onDevice) {
-            setError(reply.errorMessage());
+        if (source != Refusal::OnDevice) {
+            show(reply.errorMessage());
         }
     } else if (name == errorPrefix + QLatin1String("Inactive")) {
-        setError(tr("Bluetooth can't be changed while the screen is locked or another session is in use."));
+        show(tr("Bluetooth can't be changed while the screen is locked or another session is in use."));
     } else if (name == errorPrefix + QLatin1String("NotAllowed")) {
-        setError(tr("This app isn't allowed to change Bluetooth."));
+        show(tr("This app isn't allowed to change Bluetooth."));
     } else if (name == errorPrefix + QLatin1String("UnknownAdapter")) {
-        setError(tr("There's no Bluetooth adapter."));
+        show(tr("There's no Bluetooth adapter."));
     } else if (name == errorPrefix + QLatin1String("UnknownDevice")) {
-        setError(tr("The device isn't there anymore."));
+        show(tr("The device isn't there anymore."));
     } else if (name == errorPrefix + QLatin1String("InvalidValue")) {
-        setError(tr("That code isn't valid."));
+        show(tr("That code isn't valid."));
     } else if (name == QLatin1String("org.freedesktop.DBus.Error.InvalidArgs")) {
-        setError(tr("That name can't be used. Use up to 248 characters, without control characters."));
+        show(tr("That name can't be used. Use up to 248 characters, without control characters."));
     } else {
-        setError(tr("Bluetooth isn't responding."));
+        show(tr("Bluetooth isn't responding."));
     }
 }
 
-void Bluetooth::setError(const QString& error)
+void Bluetooth::setError(const QString& error, Refusal source)
 {
+    m_errorSource = source;
     if (m_error != error) {
         m_error = error;
         emit errorChanged();
@@ -536,6 +539,7 @@ void Bluetooth::onPropertiesChanged(const QString& interface, const QVariantMap&
 
 void Bluetooth::setProperties(const QVariantMap& values)
 {
+    const QVariantMap before = available() ? m_adapter : QVariantMap {};
     const bool wasPowered = available() && m_adapter.value(QStringLiteral("powered")).toBool();
     bool powerTouched = false;
     for (auto it = values.cbegin(); it != values.cend(); ++it) {
@@ -558,7 +562,18 @@ void Bluetooth::setProperties(const QVariantMap& values)
         }
     }
     const bool nowPowered = available() && m_adapter.value(QStringLiteral("powered")).toBool();
-    if (powerTouched && nowPowered != wasPowered) {
+    // Power is requested on the selected adapter. A replacement can have
+    // both the same path and the same power. Retire the request even if
+    // the original adapter is selected again before its refusal arrives.
+    // With no adapter, an unblock request follows the first one to appear.
+    if (!before.isEmpty()
+        && (!available() || before.value(QStringLiteral("address")) != m_adapter.value(QStringLiteral("address"))
+            || before.value(QStringLiteral("path")) != m_adapter.value(QStringLiteral("path")))) {
+        m_power.cancel();
+        if (m_errorSource == Refusal::Power) {
+            clearError();
+        }
+    } else if (powerTouched && nowPowered != wasPowered) {
         m_power.reported(nowPowered);
     }
     emit changed();

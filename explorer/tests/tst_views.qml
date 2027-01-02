@@ -59,6 +59,50 @@ Item {
         name: "FilesViews"
         when: windowShown
 
+        function test_accessible_rows_data() {
+            return [{tag: "Details", view: details}, {tag: "Icons", view: icons}]
+        }
+        function test_accessible_rows(data) {
+            const view = data.view
+            view.visible = true
+            fakeTab.viewFocused = true
+            fakeTab.actions = []
+            folder.select(0)
+            const list = flickable(view)
+            view.ensureVisible(0)
+            tryVerify(() => !!list.itemAtIndex(0))
+            const item = list.itemAtIndex(0)
+            compare(item.Accessible.role, Accessible.ListItem)
+            compare(item.Accessible.name, item.name)
+            verify(item.Accessible.description.includes(item.modifiedText))
+            verify(item.Accessible.description.includes(item.type))
+            verify(item.Accessible.selectable && item.Accessible.selected)
+            verify(item.Accessible.focusable && item.Accessible.focused)
+            item.Accessible.pressAction()
+            compare(fakeTab.actions, [["open", 0]])
+            folder.select(1)
+            verify(!item.Accessible.selected && !item.Accessible.focused)
+            fakeTab.viewFocused = false
+            folder.clearSelection()
+            view.visible = false
+        }
+        function test_keyboard_sort() {
+            details.visible = true
+            const button = findChild(details, "fileColumn:3")
+            verify(button && button.activeFocusOnTab)
+            compare(button.Accessible.role, Accessible.Button)
+            button.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Return)
+            compare(folder.sortColumn, 3)
+            verify(!folder.sortDescending)
+            keyClick(Qt.Key_Space)
+            verify(folder.sortDescending)
+            verify(button.Accessible.description.length > 0)
+            folder.sortBy(0, false)
+            details.horizontalOffset = 0
+            details.visible = false
+        }
+
         function initTestCase() {
             tryCompare(folder, "count", 300, 5000)
             // Away from every row: no hover.
@@ -372,6 +416,35 @@ Item {
             waitForRendering(view)
             fakeTab.actions = []
             return touchEvent(view)
+        }
+        function test_touch_chooser_data() { return test_touch_items_data() }
+        function test_touch_chooser(row) {
+            const view = row.view
+            view.chooser = true
+            try {
+                const f = startTouch(view)
+                f.press(0, view, 100, row.y).commit()
+                wait(600)
+                f.release(0, view, 100, row.y).commit()
+                wait(32)
+                mouseClick(view, 100, row.y, Qt.RightButton)
+                mouseClick(view, 100, row.y, Qt.MiddleButton)
+                if (view === icons) {
+                    f.press(0, view, 280, 180).commit()
+                    wait(600)
+                    f.release(0, view, 280, 180).commit()
+                }
+                compare(fakeTab.actions, [], "no Files commands in a chooser")
+                for (let i = 0; i < 2; ++i) {
+                    wait(40)
+                    f.press(0, view, 100, row.y).commit()
+                    f.release(0, view, 100, row.y).commit()
+                }
+                const tap = [["press", 0, Qt.LeftButton], ["release", 0, Qt.LeftButton]]
+                compare(fakeTab.actions, tap.concat(tap, [["open", 0]]))
+            } finally {
+                view.chooser = false
+            }
         }
         function test_touch_items(row) {
             const view = row.view

@@ -3,14 +3,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Every view scrolls the same distance a notch of the wheel
 (docs/visual-coherence.md §6.13), in the QML of the shell, Settings, Files,
-the polkit prompt and Vela.Controls:
+the polkit prompt, Vela.Controls and the toolkit examples:
 
-1. A Flickable, a ListView or a GridView holds a WheelScroll: on its own it
-   loses the notches that come before the last one's movement ends.
+1. Every Flickable, ListView, GridView, TableView and TreeView holds a
+   WheelScroll. The default animation can lose notches mid-scroll.
 2. No `pixelDelta`: on Wayland the wheel has one too, so it doesn't tell a
    touchpad from a mouse. WheelScroll knows which it was.
-3. No Qt Quick Controls ScrollView, TableView or TreeView, which
-   WheelScroll doesn't cover: add it there first.
+3. WheelScroll needs the actual Flickable. Don't wrap it in a ScrollView.
 
 A reported line passes with a comment on it, or on the line above, saying why:
 `// scroll: the wheel is the volume's here`. Any other report fails."""
@@ -24,9 +23,9 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 DIRECTORIES = ("shell/qml", "settings/qml", "explorer/qml", "polkit/prompt/qml", "common/controls",
-               "common/bluetooth/qml")
-VIEWS = ("Flickable", "ListView", "GridView")
-UNCOVERED = ("ScrollView", "TableView", "TreeView")
+               "common/bluetooth/qml", "toolkit/gallery", "toolkit/example")
+VIEWS = ("Flickable", "ListView", "GridView", "TableView", "TreeView")
+UNCOVERED = ("ScrollView",)
 EXEMPT = re.compile(r"//\s*scroll:\s*\S")
 OPENING = re.compile(r"([A-Z]\w*)\s*$")
 STRING = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\]|\\.)*`')

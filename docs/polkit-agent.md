@@ -304,6 +304,12 @@ Behavior:
   indeterminate bar runs.
 - A `retry` clears the field, shakes it and says "The password is incorrect.
   Try again."
+- In 0.3 each question gets a fresh [reply field](../common/controls/ReplyField.qml).
+  A retry, change of identity, response or dismissal drops the editor,
+  its input method composition and its undo history. An echoed question
+  never switches the previous password editor to normal text. This
+  isolates the UI state. Qt does not guarantee erasure of string copies
+  from process memory.
 - A `request` with no password field on screen (e.g. after a fingerprint
   timeout) shows one.
 - The dialog never grows past its output. The band with Yes and No stays in
@@ -363,10 +369,10 @@ of the dialog is still to do (§12).
 ## 8. `Vela.Controls`
 
 One theme and one set of controls for every Qt Quick interface of Vela.
-Before it, `Theme.qml` existed in three copies (shell, Settings, Files) that
-had drifted apart; Files also compiles `MenuPanel.qml` straight from
-`shell/qml`, which it still does, with `MenuStack.qml` (its shadow is now
-`Vela.Controls`' `Shadow`).
+It replaced three copies of `Theme.qml` in the shell, Settings and Files
+that had drifted apart. The [menu stack](ui-toolkit.md#move-the-shared-menus)
+also lives here. The shell and Files share its panel, filter and input
+handling while each manages its own window.
 
 - **The module.** A static QML module, `Vela.Controls`, in `common/`:
   - `Theme` (singleton): Windows 11's Fluent colors and sizes, named after

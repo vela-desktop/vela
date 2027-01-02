@@ -12,14 +12,12 @@ Page {
     readonly property var prefs: Prefs
 
     CardGroup {
-        Card {
+        ChoiceRow {
             icon: "input-mouse"
             title: qsTr("Primary mouse button")
-            trailing: Choice {
-                model: [qsTr("Left"), qsTr("Right")]
-                currentIndex: page.prefs.mouseLeftHanded ? 1 : 0
-                onChosen: index => page.prefs.mouseLeftHanded = index === 1
-            }
+            model: [qsTr("Left"), qsTr("Right")]
+            currentIndex: page.prefs.mouseLeftHanded ? 1 : 0
+            onChosen: index => page.prefs.mouseLeftHanded = index === 1
         }
         Card {
             icon: "transform-move"
@@ -34,14 +32,12 @@ Page {
                 onReleased: value => page.prefs.mouseSpeed = Math.round(value)
             }
         }
-        Card {
+        SwitchRow {
             icon: "edit-select"
             title: qsTr("Enhance pointer precision")
             description: qsTr("The pointer goes further when you move the mouse faster (acceleration)")
-            trailing: Switch {
-                checked: page.prefs.mousePrecision
-                onToggled: page.prefs.mousePrecision = checked
-            }
+            checked: page.prefs.mousePrecision
+            onRequested: value => page.prefs.mousePrecision = value
         }
     }
 

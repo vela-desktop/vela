@@ -519,6 +519,42 @@ private slots:
         QCOMPARE(workspaces.snapGroups().size(), 1);
     }
 
+    void desktopKeysSurviveReorder()
+    {
+        Workspaces desktops;
+        commands.clear();
+        desktops.update(R"({"names":["A","Same","Same"],"ids":[1,9007199254740993,3]})");
+        const QString key = desktops.keys().value(1);
+        QCOMPARE(key, QStringLiteral("9007199254740993"));
+        desktops.update(R"({"names":["Same","Same"],"ids":[3,9007199254740993],"windows":{"w":0}})");
+        desktops.switchTo(key);
+        desktops.rename(key, QStringLiteral("Work"));
+        desktops.move(key, -1);
+        desktops.moveWindow(QStringLiteral("w"), key);
+        desktops.remove(key);
+        QCOMPARE(commands,
+            QByteArrayList({ "workspace switch @9007199254740993", "workspace rename @9007199254740993 Work",
+                "workspace move @9007199254740993 left", "window w move-to @9007199254740993",
+                "workspace close @9007199254740993" }));
+        commands.clear();
+        // Only the second key changes. Notify once, even on a repeated snapshot.
+        QSignalSpy changes(&desktops, &Workspaces::changed);
+        const QByteArray replaced = R"({"names":["Same","Same"],"ids":[3,4],"windows":{"w":0}})";
+        desktops.update(replaced);
+        desktops.update(replaced);
+        QCOMPARE(changes.count(), 1);
+        desktops.remove(key);
+        desktops.moveWindow(QStringLiteral("w"), key);
+        desktops.rename(key, "Wrong");
+        desktops.move(key, 1);
+        desktops.switchTo(key);
+        desktops.update(R"({"names":["Same","Same"],"ids":[3,3]})");
+        desktops.remove("3");
+        desktops.update(R"({"names":["Same","Same"]})");
+        desktops.remove("0");
+        QVERIFY(commands.isEmpty());
+    }
+
     // One taskbar per display: its desktop's and display's windows, the
     // badges and the attention its settings let through.
     void perDisplayTaskbar()

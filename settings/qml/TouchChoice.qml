@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
+import Vela.Controls
 
 // A failed write leaves the saved string unchanged. ComboBox has already
 // moved its index before chosen, so restore it even without a change signal.

@@ -203,11 +203,10 @@ Item {
             compare(tiles().filter(t => t.focusPolicy === Qt.TabFocus).map(t => t.text), ["Dock"])
         }
 
-        // vela.conf names a style that is gone (removed, or one of the names
-        // before the renames): the theme's look is in use, and it says so.
+        // A missing style can be replaced from the keyboard.
         function test_a_style_that_isnt_installed_says_so() {
             Prefs.setSurfaceStyle("taskbar", "windows-10")
-            compare(header().description, "\"windows-10\" isn't installed: the theme's look is in use")
+            compare(header().description, "\"windows-10\" isn't installed")
             chooser.expanded = true
             tryVerify(() => tiles().length === 3)
             verify(findChild(chooser, "missingStyle").visible)

@@ -72,6 +72,7 @@ Window {
 
                 NotificationToast {
                     id: toast
+                    color: Theme.panel(root, Theme.popup)
                     width: parent.width
                     notificationId: slot.model.notificationId
                     appName: slot.model.appName

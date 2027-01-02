@@ -5,6 +5,7 @@
 // async recent files (recently-used.xbel), media folder detection, UDisks2
 // signal debouncing and multi-partition eject on a private D-Bus session.
 
+#include "picker.h"
 #include "places.h"
 
 #include <QDBusArgument>
@@ -16,11 +17,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUrl>
+#include <algorithm>
 
 using ManagedObjects = QMap<QDBusObjectPath, QMap<QString, QVariantMap>>;
 Q_DECLARE_METATYPE(ManagedObjects)
@@ -41,6 +44,7 @@ class FakeObjectManager : public QObject {
 
 public:
     int calls = 0;
+    bool firstMounted = true;
 
 public Q_SLOTS:
     Q_SCRIPTABLE ManagedObjects GetManagedObjects()
@@ -73,6 +77,10 @@ public Q_SLOTS:
         };
         addPartition(p1Path, "/dev/vela-fake-sdb1", "/run/media/test/p1");
         addPartition(p2Path, "/dev/vela-fake-sdb2", "/run/media/test/p2");
+        if (!firstMounted) {
+            objects[p1Path][QStringLiteral("org.freedesktop.UDisks2.Filesystem")][QStringLiteral("MountPoints")] =
+                QVariant::fromValue(QList<QByteArray> {});
+        }
         return objects;
     }
 };
@@ -89,8 +97,20 @@ public:
     {
     }
     bool busy = false;
+    QString mountPath;
+    bool dismissed = false;
 
 public Q_SLOTS:
+    Q_SCRIPTABLE QString Mount(const QVariantMap&)
+    {
+        m_log->append(QStringLiteral("mount:") + m_id);
+        if (dismissed) {
+            sendErrorReply(QStringLiteral("org.freedesktop.UDisks2.Error.NotAuthorizedDismissed"), QString());
+            return {};
+        }
+        return mountPath;
+    }
+
     Q_SCRIPTABLE void Unmount(const QVariantMap&)
     {
         m_log->append(QStringLiteral("unmount:") + m_id);
@@ -267,6 +287,56 @@ private slots:
         }
         QVERIFY(!places.isMediaFolder(m_home.path()));
         QVERIFY(!places.isMediaFolder(QString()));
+    }
+
+    void chooserMountsOnlyAfterActivation()
+    {
+        if (!m_hasPrivateBus) {
+            QSKIP("Private D-Bus session not available");
+        }
+        const auto service = QStringLiteral("org.freedesktop.UDisks2");
+        const auto root = QStringLiteral("/org/freedesktop/UDisks2");
+        const auto volume = root + QStringLiteral("/block_devices/sdb1");
+        QDBusConnection bus = QDBusConnection::systemBus();
+        QVERIFY(bus.registerService(service));
+        auto cleanup = qScopeGuard([&] {
+            bus.unregisterObject(volume);
+            bus.unregisterObject(root);
+            bus.unregisterService(service);
+        });
+        QTemporaryDir usb;
+        QVERIFY(usb.isValid());
+        QStringList log;
+        FakeObjectManager devices;
+        devices.firstMounted = false;
+        FakeFilesystem drive(QStringLiteral("sdb1"), &log);
+        drive.mountPath = usb.path();
+        QVERIFY(bus.registerObject(root, &devices, QDBusConnection::ExportScriptableSlots));
+        QVERIFY(bus.registerObject(volume, &drive, QDBusConnection::ExportScriptableSlots));
+        Places places(nullptr, Places::Use::Picker);
+        const auto listed = [&] {
+            const auto drives = places.drives();
+            return std::any_of(drives.begin(), drives.end(), [&](const QVariant& item) {
+                return item.toMap().value(QStringLiteral("volume")).toString() == volume;
+            });
+        };
+        QTRY_VERIFY(listed());
+        vela::files::Picker picker({ { "method", "OpenFile" }, { "folder", m_home.path() } });
+        connect(&picker, &vela::files::Picker::mountRequested, &places, &Places::mount);
+        connect(&places, &Places::mounted, &picker, &vela::files::Picker::mounted);
+        picker.begin();
+        QTRY_COMPARE(picker.folder()->path(), m_home.path());
+        QVERIFY(log.isEmpty());
+        drive.dismissed = true;
+        picker.openVolume(volume);
+        QTRY_VERIFY(!picker.busy());
+        QCOMPARE(log, QStringList { "mount:sdb1" });
+        QVERIFY(picker.error().isEmpty());
+        QCOMPARE(picker.folder()->path(), m_home.path());
+        drive.dismissed = false;
+        picker.openVolume(volume);
+        QTRY_COMPARE(picker.folder()->path(), usb.path());
+        QCOMPARE(log, (QStringList { "mount:sdb1", "mount:sdb1" }));
     }
 
     void udisksDebounceAndMultiPartitionEject()

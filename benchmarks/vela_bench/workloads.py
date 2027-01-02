@@ -16,5 +16,7 @@ def implementation(phase):
     raise BenchError('Unknown fixed measurement phase')
 
 
-def audit_measurements(directory, target, profile, phase):
+def audit_measurements(directory, target, profile, phase, sampled=None):
+    if phase == "overhead" and sampled is not None:
+        return platform_workloads.audit_measurements(directory, target, profile, phase, sampled=sampled)
     return implementation(phase).audit_measurements(directory, target, profile, phase)

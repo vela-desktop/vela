@@ -11,15 +11,14 @@ import Vela.Controls
 // - "Choose another app": suggested apps and all the others, "Just once" or
 //   "Always" (it becomes the default app for that file type);
 // - New > Shortcut: the two-step wizard (the item, then the name).
-Window {
+Item {
     id: root
-    visible: false
+    required property DialogWindow host
     // The dialog with room for its shadow around it (docs/visual-coherence.md
     // §6.9).
     readonly property real room: shadow.reach
     width: room + motion.width + room
     height: room + motion.height + room
-    color: "transparent"
 
     property string mode: "" // "share", "openWith" or "shortcut"
     // Share
@@ -37,25 +36,12 @@ Window {
     property int step: 0
     property string error: ""
 
-    Connections {
-        target: Menus
-        function onShareRequested(paths, screen) { root.openShare(paths, screen) }
-        function onOpenWithRequested(path, screen) { root.openWith(path, screen) }
-        function onNewShortcutRequested(folder, screen, directoryId) { root.openShortcut(folder, screen, directoryId) }
-    }
-    // From Explorer too.
-    Connections {
-        target: Shell
-        function onShareRequested(paths) { root.openShare(paths, Shell.primaryScreen) }
-        function onOpenWithRequested(path) { root.openWith(path, Shell.primaryScreen) }
-        function onNewShortcutRequested(folder, screen, directoryId) { root.openShortcut(folder, screen, directoryId) }
-        function onShareOnScreenRequested(paths, screen) { root.openShare(paths, screen) }
-        function onOpenWithOnScreenRequested(path, screen) { root.openWith(path, screen) }
-    }
-
-    function show(screen) {
-        Shell.placeOnScreen(root, screen || Shell.primaryScreen)
-        visible = true
+    function show(screen, nextMode) {
+        // Moving to another output destroys the old layer, and Qt can
+        // restore its last configured size. Size the new form afterwards.
+        Shell.placeOnScreen(host, screen || Shell.primaryScreen)
+        mode = nextMode
+        host.reveal()
         motion.open()
         panel.forceActiveFocus()
     }
@@ -64,9 +50,8 @@ Window {
     }
     function openShare(list, screen) {
         paths = list
-        mode = "share"
         FileActions.findDevices()
-        show(screen)
+        show(screen, "share")
     }
     function openWith(file, screen) {
         path = file
@@ -76,8 +61,7 @@ Window {
         chosen = suggested.length > 0 ? suggested[0].id : ""
         appSearch.text = ""
         filterApps()
-        mode = "openWith"
-        show(screen)
+        show(screen, "openWith")
         appSearch.forceActiveFocus()
     }
     // The apps that match what is typed, the strongest first in each group
@@ -110,8 +94,7 @@ Window {
         error = ""
         targetField.text = ""
         nameField.text = ""
-        mode = "shortcut"
-        show(screen)
+        show(screen, "shortcut")
         targetField.forceActiveFocus()
     }
     function launchChosen(always) {
@@ -147,30 +130,23 @@ Window {
         return Qt.point((Screen.width - root.width) / 2 + p.x, (Screen.height - root.height) / 2 + p.y)
     }
 
-    onActiveChanged: {
-        if (!active && motion.opened && !Menus.isOpen) {
+    function deactivate() {
+        if (motion.opened && !Menus.isOpen) {
             close()
         }
     }
 
-    component Title: Text {
+    component Title: RoleText {
         width: parent.width
-        color: Theme.text
-        font.pixelSize: 20
-        font.weight: Font.DemiBold
-        wrapMode: Text.WordWrap
+        role: RoleText.Subtitle
     }
-    component Section: Text {
-        color: Theme.text
-        font.pixelSize: Theme.fontBody
-        font.weight: Font.DemiBold
-        topPadding: 8
+    component Section: RoleText {
+        role: RoleText.Label
+        topPadding: Theme.gap
     }
-    component Note: Text {
+    component Note: RoleText {
         width: parent.width
-        color: Theme.textSecondary
-        font.pixelSize: Theme.fontBody
-        wrapMode: Text.WordWrap
+        secondary: true
     }
     // A row with an icon (Share targets, apps); `checked`, the chosen app.
     component Choice: ListItem {
@@ -217,9 +193,10 @@ Window {
         width: root.mode === "openWith" ? 440 : root.mode === "shortcut" ? 500 : 420
         height: (root.mode === "share" ? share.height : root.mode === "openWith" ? openWith.height : shortcut.height) + 48
         scaleFrom: 1.05
+        initialOpacity: Theme.firstFade(Screen.refreshRate)
         duration: Theme.normal
         onClosed: {
-            root.visible = false
+            root.host.visible = false
             root.mode = ""
         }
 

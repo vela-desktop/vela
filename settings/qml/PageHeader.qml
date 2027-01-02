@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
 // The page title with the path, like Windows 11: "System  ›  Display", where
-// the earlier pieces are links. In a narrow window the path shrinks to fit, and
-// past a readable size the page's own name is cut.
-Row {
+// the earlier pieces are links.
+Breadcrumbs {
     id: header
-    property var crumbs: [] // [{name, title}]
+    property var crumbs: []
+    required property MenuStack menus
     signal navigate(string name)
-    spacing: 12
 
     property real maximumWidth: Infinity
     FontMetrics {
@@ -20,47 +20,23 @@ Row {
         font.pixelSize: Theme.fontTitle
         font.weight: Theme.weightEmphasis
     }
-    readonly property int fontSize: {
-        const gaps = (header.crumbs.length - 1) * 24
-        const natural = header.crumbs.reduce((sum, crumb) => sum + metrics.advanceWidth(crumb.title), 0)
-            + (header.crumbs.length - 1) * metrics.advanceWidth("›")
-        return natural + gaps <= header.maximumWidth ? Theme.fontTitle
-            : Math.max(20, Math.floor(Theme.fontTitle * (header.maximumWidth - gaps) / natural))
+    // Reserve the arrows and the pixel of padding for each heading.
+    // Once the text reaches 20 px, Breadcrumbs moves parents into the menu.
+    readonly property real textWidth: {
+        void metrics.font // advanceWidth() alone does not track font changes.
+        return crumbs.reduce((sum, crumb) => sum + Math.ceil(metrics.advanceWidth(crumb.title)), 0)
     }
+    readonly property real gapWidth: Math.max(0, crumbs.length - 1) * 32 + crumbs.length
+    implicitWidth: Math.max(0, Math.min(maximumWidth, textWidth + gapWidth))
+    fontSize: !textWidth || textWidth + gapWidth <= width ? Theme.fontTitle
+        : Math.max(20, Math.floor(Theme.fontTitle * (width - gapWidth) / textWidth))
 
-    Repeater {
-        model: header.crumbs
-        delegate: Row {
-            id: piece
-            required property var modelData
-            required property int index
-            readonly property bool current: index === header.crumbs.length - 1
-            spacing: 12
-            Text {
-                id: crumb
-                text: piece.modelData.title
-                width: piece.current ? Math.max(0, Math.min(implicitWidth, header.maximumWidth - piece.x)) : implicitWidth
-                elide: Text.ElideRight
-                color: piece.current ? Theme.text : crumbMouse.containsMouse ? Theme.textSecondary : Theme.textTertiary
-                font.pixelSize: header.fontSize
-                // Expressive: M3's emphasized headline (Bold).
-                font.weight: Theme.weightEmphasis
-                MouseArea {
-                    id: crumbMouse
-                    anchors.fill: parent
-                    enabled: !piece.current
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: header.navigate(piece.modelData.name)
-                }
-            }
-            Text {
-                visible: !piece.current
-                anchors.verticalCenter: crumb.verticalCenter
-                text: "›"
-                color: Theme.textTertiary
-                font.pixelSize: header.fontSize - 4
-            }
-        }
+    heading: true
+    items: crumbs.map(c => ({ key: c.name, title: c.title }))
+    overflowLabel: qsTr("Parent pages")
+    onActivated: key => navigate(key)
+    onShowMenu: (entries, opener, initial, keyboard) => {
+        const p = opener.mapToItem(menus, 0, opener.height)
+        menus.open(entries, p.x, p.y + 2, { keyboard, initialCommand: initial })
     }
 }

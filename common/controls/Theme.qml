@@ -43,8 +43,18 @@ QtObject {
 
     // --- the window: Mica, the same as Vela's title bar; expressive, the
     // opaque surface (the title bar too: main.cpp's sendLook) ---
-    property bool windowActive: true // the app's Main.qml updates it
-    readonly property color background: themed("background", expressive ? surfaceTone : windowActive ? Style.mica : Style.micaInactive)
+    readonly property color background: Style.background
+    readonly property color backgroundInactive: Style.backgroundInactive
+
+    function opaque(tint: color): color {
+        return Qt.rgba(tint.r, tint.g, tint.b, 1)
+    }
+
+    // Only the inside of a panel falls back. Its shadow and the rest of
+    // the layer window keep their alpha, including while discovery runs.
+    function panel(window: Window, tint: color): color {
+        return tint.a === 1 || (window && Effects.forWindow(window).ready) ? tint : opaque(tint)
+    }
 
     // --- controls and surfaces ---
     // Expressive: controls on surface container high, with state layers of
@@ -85,7 +95,9 @@ QtObject {
     readonly property color smoke: Qt.rgba(0, 0, 0, 0.3) // behind a window's dialogs
     // The veil over the screen behind a system dialog (UAC): dark in light
     // mode too, like Windows.
-    readonly property color veil: Effects.blurAvailable ? Qt.rgba(0, 0, 0, light ? 0.35 : 0.45) : Qt.rgba(0, 0, 0, 0.6)
+    function veilFor(window: Window): color {
+        return Qt.rgba(0, 0, 0, window && Effects.forWindow(window).ready ? (light ? 0.35 : 0.45) : 0.6)
+    }
     // Expressive: a filled field on surface container highest; the ring in
     // outline, 3:1 with the surfaces.
     readonly property color field: themed("field", expressive ? surfaceContainerHighest : light ? "#ffffff" : "#1e1e1e") // a text field while typing
@@ -160,8 +172,18 @@ QtObject {
     // (contrast at least 3:1, WCAG's for large text and controls), else the
     // other one.
     function readableOn(background, preferred) {
-        const text = luminanceOf(preferred)
-        return contrastOf(background, preferred) >= 3 ? asColor(preferred) : Qt.color(text > 0.5 ? "#000000" : "#ffffff")
+        return inkOn(background, preferred, 3)
+    }
+    // A custom foreground can also be transparent. Compare the resulting
+    // pixel with its fill, including the alpha of any state layer.
+    function inkOn(background, preferred, minimum) {
+        const base = asColor(background)
+        const fill = base.a === 1 ? base : mix(opaque(Style.background), base, base.a)
+        const ink = asColor(preferred)
+        const pixel = ink.a === 1 ? ink : mix(fill, ink, ink.a)
+        if (contrastOf(fill, pixel) >= minimum)
+            return ink
+        return Qt.color(contrastOf(fill, "#000000") >= contrastOf(fill, "#ffffff") ? "#000000" : "#ffffff")
     }
     // A "#rrggbb" string or a color as a color: Qt.color() takes only
     // strings.
@@ -189,10 +211,11 @@ QtObject {
     // there at 4.5:1 (WCAG's for body text), else black or white, whichever
     // reads better. A theme can tint it, never make it unreadable.
     function legibleOn(background, preferred) {
-        if (contrastOf(background, preferred) >= 4.5)
-            return asColor(preferred)
-        return Qt.color(contrastOf(background, "#000000") >= contrastOf(background, "#ffffff") ? "#000000" : "#ffffff")
+        return inkOn(background, preferred, 4.5)
     }
+    readonly property color selectedInk: legibleOn(accent, "#ffffff")
+    readonly property color dialogInk: legibleOn(dialog, text)
+    readonly property color dialogDetail: legibleOn(dialog, textSecondary)
     // Material's color roles: Style.tonal, the Tonal Spot palette of the
     // theme's primary or of the effective accent (the wallpaper's, when
     // asked: accentsource.h), each one themable. A theme that sets only
@@ -238,10 +261,13 @@ QtObject {
     readonly property color link: expressive ? primary : light ? Qt.darker(accent, 1.3) : Qt.lighter(accent, 1.5)
     // Icons of the theme matching the mode ("image://icon/v<n>/l/<name>": the
     // icon theme's revision and the mode, so a new theme or mode reloads
-    // them). Always white on the accent.
+    // them). A symbolic icon takes the same ink as its label on a fill.
     readonly property int iconRevision: Style.iconRevision
     readonly property string icons: "image://icon/v" + iconRevision + "/" + Style.iconMode
-    readonly property string iconsOnAccent: Style.iconMode === "l/" ? "image://icon/v" + iconRevision + "/w/" : icons
+    function symbols(ink: color): string {
+        return icons + "t" + ink.toString().slice(-6) + "/"
+    }
+    readonly property string iconsOnAccent: symbols(accentText)
     // Files', folders' and places' icons ("image://fileicon/v<n>/l/<name>").
     readonly property string fileIcons: "image://fileicon/v" + iconRevision + "/" + Style.iconMode
     // An image://icon or image://fileicon address made elsewhere (a
@@ -304,6 +330,23 @@ QtObject {
             dialog: { blur: 48, offset: 16, opacity: 0.45 }
         }
     }
+    // Layout metrics in logical pixels, independent of theme packages.
+    readonly property int gapSmall: 4
+    readonly property int gap: 8
+    readonly property int inset: 16
+    readonly property int pageInset: 24
+    readonly property int hairline: 1
+    // Previews can select the other built-in variant in this engine.
+    function controlHeightFor(isExpressive) { return isExpressive ? 40 : 32 }
+    function rowHeightFor(isExpressive) { return isExpressive ? 56 : 40 }
+    readonly property int controlHeight: controlHeightFor(expressive)
+    readonly property int rowHeight: rowHeightFor(expressive)
+    readonly property int touchTarget: 48
+    readonly property int iconSmall: 16
+    readonly property int iconMedium: 20
+    readonly property int iconNavigation: 22
+    readonly property int iconStatus: 24
+
     readonly property int fontCaption: Math.max(9, Math.min(24, themed("fontCaption", 12)))
     readonly property int fontBody: Math.max(10, Math.min(28, themed("fontBody", 14)))
     readonly property int fontBodyLarge: Math.max(12, Math.min(36, themed("fontBodyLarge", 18)))
@@ -331,11 +374,34 @@ QtObject {
     readonly property int fast: Math.round(scale.fast * duration) // fades in, state fills
     readonly property int normal: animationEffects ? Math.round(scale.normal * duration) : fast // exits, popups, dialogs, page changes
     readonly property int slow: animationEffects ? Math.round(scale.slow * duration) : fast // panels and windows entering the scene
-    readonly property int long: animationEffects ? Math.round(scale.long * duration) : fast // what moves across the whole window
+    readonly property int longDuration: animationEffects ? Math.round(scale.long * duration) : fast // what moves across the whole window
     readonly property int attentionPulseInterval: 400 // on/off cadence for a taskbar attention request
     // cubic-bezier(0, 0, 0.2, 1): a decisive start, a soft landing. For exits
     // too, which are shorter: one that starts slowly seems to ignore the click.
     readonly property var decelerate: [0.0, 0.0, 0.2, 1.0, 1.0, 1.0]
+
+    // A panel can be created, polished and swapped before the animation
+    // clock advances. Sample the fade at the middle of the first frame
+    // instead of presenting a fully transparent panel. Solve x(t) for
+    // the same cubic curve used by Eased, once at opening.
+    function firstFade(refresh) {
+        const rate = refresh > 0 ? refresh : 60
+        const elapsed = Math.min(0.5, 500 / (rate * Math.max(1, fast)))
+        let lo = 0
+        let hi = 1
+        for (let i = 0; i < 12; ++i) {
+            const t = (lo + hi) / 2
+            const s = 1 - t
+            const x = 3 * s * s * t * decelerate[0] + 3 * s * t * t * decelerate[2] + t * t * t
+            if (x < elapsed)
+                lo = t
+            else
+                hi = t
+        }
+        const t = (lo + hi) / 2
+        const s = 1 - t
+        return 3 * s * s * t * decelerate[1] + 3 * s * t * t * decelerate[3] + t * t * t
+    }
 
     // --- spatial motion: QML only, the compositor keeps the curve above
     // (windows don't bounce). motion-variant=expressive moves positions,

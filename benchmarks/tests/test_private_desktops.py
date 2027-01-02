@@ -15,6 +15,11 @@ import selftest
 
 
 class PrivateDesktops(unittest.TestCase):
+    def test_offline_suite_has_the_full_ctest_time_budget(self):
+        for suite in ("systemd", "full"):
+            cases = {name: timeout for name, _, timeout, _ in selftest.cases(suite, Path("build"))}
+            self.assertGreaterEqual(cases["cpu"], 120)
+
     def test_idle_tests_put_both_units_in_the_owned_slice_and_clear_manager_variables(self):
         manager = idle_integration.GuardManager.__new__(idle_integration.GuardManager)
         manager.slice = 'vela_selftest_' + 'e' * 32 + '.slice'

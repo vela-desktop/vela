@@ -15,8 +15,8 @@ from .archive import atomic_json,read_json,decode_json
 from .calibration import Lines,stop_process
 from .diagnostics import user_command,stop_instrument
 from .desktop_pixels import DETECTOR, LEGACY_DETECTOR, evidence
-from .measurements import PRODUCER_ACQUIRE_EVIDENCE, SPEC_V3 as P2_SPEC_V3
-from .measurements import producer_metrics
+from .measurements import PRODUCER_ACQUIRE_EVIDENCE, SPEC_V3 as P2_SPEC_V3, SPEC_V4 as P2_SPEC_V4
+from .measurements import GPU_CLOCK_TOLERANCE_NS, producer_metrics
 from .pixels import PNGRowCache
 from .platform_workloads import scaling_actions
 from .targets import DESKTOPS, measured
@@ -28,7 +28,7 @@ marker=desktop_base.marker
 validate_frames=desktop_base.validate_frames
 # Keep the original raw action functions available for historical callers.
 action_metrics=desktop_base.action_metrics
-VERSION='p3-desktop-observation-v7'
+VERSION='p3-desktop-observation-v9'
 PHASES=('responsiveness','motion','slow-apps')
 SPEC_V3=dict(desktop_base.LEGACY_SPEC,version='p3-desktop-observation-v3',phases=list(PHASES),pixel_audit=LEGACY_DETECTOR,
           menu_changed_tiles_minimum=4,producer_static_pixels=True,scene_method='native-desktop-scene-v2',alt_tab='held-native-switcher-and-identified-focus-return',
@@ -38,7 +38,7 @@ SPEC_V3=dict(desktop_base.LEGACY_SPEC,version='p3-desktop-observation-v3',phases
           loads=['explicit','implicit','cpu','gpu'],load_controls='fresh-launcher-and-window-drag-before-each-load',
           contention=dict(contention.SPEC,capture=True,controls='fresh-launcher-and-drag-without-load'),observed_stable_state='coarse-fingerprint-only; not-usable-or-animation-completion')
 SPEC_V2=dict(SPEC_V3,version='p3-desktop-observation-v2')
-SPEC_V4=dict(SPEC_V3,version='p3-desktop-observation-v4',base=desktop_base.SPEC,timing='sampled-intervals-v1',
+SPEC_V4=dict(SPEC_V3,version='p3-desktop-observation-v4',base=desktop_base.SPEC_V4,timing='sampled-intervals-v1',
           pointer_timing='identified-window-geometry-from-button-press',restore_timing='from-restore-after-observed-maximize',
           motion=['drag','panel-open','panel-close',*SPEC_V3['motion'][1:]],
           panel_motion='native-launcher-focus-and-endpoint-grid-transients-v1',
@@ -49,9 +49,12 @@ SPEC_V5 = dict(SPEC_V4, version='p3-desktop-observation-v5', pixel_audit=DETECTO
                workspaces='vela-disposable-pair-before-login-plasma-owned-id-v2')
 SPEC_V6 = dict(SPEC_V5, version='p3-desktop-observation-v6', load_scene='launcher-focus-and-drag-on-one-scene-v1',
                panel_gaps='separate-pause-and-repeat-count')
-SPEC = dict(SPEC_V6, version=VERSION, scene_method='native-desktop-scene-v3')
-SPECS = {spec['version']: spec for spec in (desktop_base.LEGACY_SPEC, SPEC_V2, SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6, SPEC)}
-LOAD_SCENE_VERSIONS = (SPEC_V6['version'], VERSION)
+SPEC_V7 = dict(SPEC_V6, version='p3-desktop-observation-v7', scene_method='native-desktop-scene-v3')
+SPEC = dict(SPEC_V7, version=VERSION, base=desktop_base.SPEC, pointer=desktop_base.POINTER,
+            pointer_timing='identified-window-geometry-from-first-move', load_windows='overall-and-each-action')
+SPECS = {spec['version']: spec for spec in (
+    desktop_base.LEGACY_SPEC, SPEC_V2, SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6, SPEC_V7, SPEC)}
+LOAD_SCENE_VERSIONS = (SPEC_V6['version'], SPEC_V7['version'], VERSION)
 WORKSPACE_VERSIONS = (SPEC_V5['version'], *LOAD_SCENE_VERSIONS)
 INTERVAL_VERSIONS = (SPEC_V4['version'], *WORKSPACE_VERSIONS)
 EXTENDED_VERSIONS = (SPEC_V2['version'], SPEC_V3['version'], *INTERVAL_VERSIONS)
@@ -335,17 +338,24 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
         selected=[p[:2] if kind=='drag' else p[2:] for p in positions]
         initial=start[:2] if kind=='drag' else start[2:]
         distance=sum((a-b)**2 for a,b in zip(selected[-1],initial))**.5
-        if distance<80 or len({tuple(p) for p in selected})<3:
+        if distance<80 or (method != VERSION and len({tuple(p) for p in selected})<3):
             raise BenchError('Insufficient observed native movement/resize')
         if kind=='resize' and any(abs(a-b)>2 for a,b in zip(rect[2:],[final_state['width'],final_state['height']])):
             raise BenchError('Resized pixels differ from native geometry')
         result.update(distance_pixels=distance,observed_geometry=positions,missed_refreshes=None)
         if current:
-            desktop_base.check_pointer_clock(rows,receipts)
             def geometry(row):
-                rect=row['rectangles'][str(SCENE)]
+                rect=row['rectangles'].get(str(SCENE))
+                if not rect:
+                    raise BenchError('Missing identified window geometry')
                 return rect[:2] if kind=='drag' else rect[2:]
-            result.update(desktop_base.movement_timing(rows,receipts[1],geometry))
+            if method == VERSION:
+                if requests[0]['monotonic_ns'] > receipts[2]['before_monotonic_ns']:
+                    raise BenchError('Native move/resize request arrived after the first pointer movement')
+                result.update(desktop_base.timed_movement(rows, receipts, geometry))
+            else:
+                desktop_base.check_pointer_clock(rows,receipts)
+                result.update(desktop_base.movement_timing(rows,receipts[1],geometry))
         else:
             pauses=[]
             run_start=0
@@ -474,20 +484,13 @@ class Controller:
             raise BenchError('; '.join(errors))
     def input(self):
         self.keyboard=self.host.spawn([str(self.layout.helper.parent/'vela-bench-input'),'--desktop'],self.errors)
-        self.input_lines=Lines(self.keyboard)
+        self.input_lines = desktop_base.DesktopInput(self.keyboard)
         self.sysfs=desktop_base.input_device(self.input_lines.next(time.monotonic()+5))
         if self.on_instrument is not None:
             self.on_instrument(self.sysfs)
         time.sleep(.5)
-    def pulse(self,command):
-        self.health()
-        self.keyboard.stdin.write((command+'\n').encode())
-        self.keyboard.stdin.flush()
-        receipt=self.input_lines.next(time.monotonic()+5)
-        receipt['command']=command
-        if self.active_injections is not None:
-            self.active_injections.append(receipt)
-        return receipt
+    def pulse(self, command, *, cancelled=None):
+        return self.input_lines.pulse(command, self.record, self.health, self.active_injections, cancelled=cancelled)
     def workspace(self, operation='state', owned_id=None):
         if operation != 'state' and not measured(self.target).owns_workspace:
             raise BenchError(DESKTOPS[self.target].title + ' workspace access is read-only')
@@ -515,7 +518,7 @@ class Controller:
             try:
                 process=self.host.spawn(command,errors)
                 lines=Lines(process,max_record_bytes=desktop_base.MAX_CAPTURE_RECORD_BYTES)
-                for index in range(12):
+                def receive(index):
                     self.health()
                     row=lines.next(time.monotonic()+30)
                     validate_frames([row],self.target,self.profile,self.directory,name,partial=True,offset=index,
@@ -524,8 +527,7 @@ class Controller:
                         raise BenchError('Capture lacks declared native scene geometry')
                     rows.append(row)
                     self.collect()
-                    if index>=1:
-                        callback(index,rows)
+                desktop_base.capture_samples(receive, rows, callback, kind in ('drag', 'resize'))
                 if process.wait(timeout=5):
                     raise BenchError('Desktop capture process failed')
                 self.collect()
@@ -536,7 +538,7 @@ class Controller:
                 return action
             except BaseException as exc:
                 action['source_streams']={role:list(rows) for role,rows in self.streams.items()}
-                action['error']=str(exc)
+                action['error']=desktop_base.observation_error(exc)
                 raise
             finally:
                 self.active_injections=None
@@ -549,20 +551,11 @@ class Controller:
                     self.pulse(command)
         return self.capture(name,kind,inject)
     def pointer(self,name,kind):
-        path=None
-        def move(i,rows):
-            nonlocal path
-            if i==1:
-                rect=rows[1]['rectangles'].get(str(SCENE))
-                if not rect:
-                    raise BenchError('No identified scene before system move/resize')
-                path=pointer_path(rect,self.profile,kind)
-                self.pulse(path[0])
-                self.pulse('down')
-            elif i<11:
-                self.pulse(path[i-1])
-            else:
-                self.pulse('up')
+        def move(rows):
+            rect=rows[1]['rectangles'].get(str(SCENE))
+            if not rect:
+                raise BenchError('No identified scene before system move/resize')
+            return desktop_base.pointer_motion(self.pulse, pointer_path(rect, self.profile, kind))
         return self.capture(name,kind,move)
     def point(self,x,y):return self.pulse(f"point {round(x*65535/(self.profile['mode']['width']-1))} {round(y*65535/(self.profile['mode']['height']-1))}")
     def close(self):
@@ -723,9 +716,7 @@ def loaded(c,mode):
             if process.wait(timeout=5):
                 raise BenchError('Observed load helper failed')
             actions=c.result['actions'][start:]
-            window=[actions[0]['captures'][0]['begin_monotonic_ns'],actions[-1]['captures'][-1]['end_monotonic_ns']]
-            metric = observed_load_metrics(lines.records, mode, window, c.record['uid'], capture=True)
-            c.result['loads'][mode]={'window_monotonic_ns':window,'metrics':metric}
+            c.result['loads'][mode] = load_evidence(lines.records, mode, actions, c.record['uid'])
         except BaseException:
             failed=True
             raise
@@ -753,9 +744,73 @@ def observed_load_metrics(rows, mode, window, uid, *, capture, method=VERSION):
         if method in INTERVAL_VERSIONS:
             if not rows or rows[0].get('desktop_static') is not True:
                 raise BenchError('Observed producer must keep exposed pixels static')
-            return producer_metrics(rows, mode, window, uid=uid)
+            if method == VERSION:
+                return producer_metrics(rows, mode, window, uid=uid)
+            return producer_metrics(rows, mode, window, uid=uid, method=P2_SPEC_V4['version'])
         return producer_metrics(rows, mode, window, uid=uid, method=P2_SPEC_V3['version'])
-    return contention.metrics(rows, mode, window, uid, capture=capture, verify_progress=method in INTERVAL_VERSIONS)
+    return contention.metrics(rows, mode, window, uid, capture=capture, verify_progress=method in INTERVAL_VERSIONS,
+                              interior=method == VERSION)
+
+
+def _require_drag_work(rows, mode, injections):
+    """Prove that some measured work fell inside the pointer movement."""
+    start = injections[2]['after_monotonic_ns']
+    end = injections[-2]['before_monotonic_ns']
+    tolerance = 0 if mode == 'cpu' else GPU_CLOCK_TOLERANCE_NS
+
+    def overlaps(begin, finish, work_ns):
+        # A completion can be read late. Subtract all time the work could
+        # have occupied outside the gesture, including the clock tolerance.
+        outside = max(0, start - begin) + max(0, finish - end)
+        return begin < end and start < finish and work_ns > outside + tolerance
+
+    if mode in ('explicit', 'implicit'):
+        for job in rows:
+            if job['event'] != 'gpu-complete':
+                continue
+            duration = job['gpu_duration_ms'] * 1_000_000
+            if overlaps(job['submitted_monotonic_ns'], job['observed_monotonic_ns'], duration):
+                return
+    else:
+        # CPU workers have independent counters. A contention sample can
+        # cover most of a drag, so requiring two interior reads is too strict.
+        previous = {}
+        counter = mode + '_time_ns'
+        for sample in rows:
+            if sample['event'] != mode + '-load-sample':
+                continue
+            worker = sample.get('worker')
+            before = previous.get(worker)
+            if before and overlaps(before['monotonic_ns'], contention.sample_end(sample), sample[counter] - before[counter]):
+                return
+            previous[worker] = sample
+    device = 'CPU' if mode == 'cpu' else 'GPU'
+    raise BenchError(f'No verified {device} work during pointer movement')
+
+
+def load_evidence(rows, mode, actions, uid, *, method=VERSION):
+    """Verify each measured action separately so idle gaps cannot mask an underload."""
+    def sample(first, last):
+        window = [first['captures'][0]['begin_monotonic_ns'], last['captures'][-1]['end_monotonic_ns']]
+        metric = observed_load_metrics(rows, mode, window, uid, capture=method != SPEC_V2['version'], method=method)
+        return {'window_monotonic_ns': window, 'metrics': metric}
+
+    evidence = sample(actions[0], actions[-1])
+    if method == VERSION:
+        evidence['actions'] = {}
+        for action in actions:
+            try:
+                observation = sample(action, action)
+                if action['kind'] == 'drag':
+                    _require_drag_work(rows, mode, action['injections'])
+            except BenchError as exc:
+                raise BenchError(f"{action['id']}: {exc}") from exc
+            if mode in ('explicit', 'implicit'):
+                # Submission and feedback totals describe the full producer
+                # lifetime. Only the duration distribution is window-specific.
+                observation['metrics'] = {'gpu_duration_ms': observation['metrics']['gpu_duration_ms']}
+            evidence['actions'][action['id']] = observation
+    return evidence
 
 
 def run_observation(host,record,directory,target,layout,profile,phase,health,progress=None,*,on_instrument=None):
@@ -808,7 +863,7 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
         desktop_base.check_input_sequence(result['actions'])
         result['status']='passed'
     except (BenchError,OSError,ValueError,KeyError,TypeError,TimeoutError,subprocess.TimeoutExpired) as exc:
-        result['failures'].append(str(exc))
+        result['failures'].append(desktop_base.observation_error(exc))
     finally:
         if c:
             try:
@@ -862,7 +917,7 @@ def audit_observation(directory,target,profile,phase):
         if saved.get('base')!=base:
             raise BenchError('P3 base evidence changed')
         desktop_base.audit_observation(directory,target,profile,phase,saved=base,uid=uid,pixel_reader=read_pixels,
-                                 intervals=method in INTERVAL_VERSIONS)
+                                 intervals=method in INTERVAL_VERSIONS, scheduled=method == VERSION)
         if base['actions'][-1]['captures'][-1]['end_monotonic_ns']>saved['actions'][0]['captures'][0]['begin_monotonic_ns']:
             raise BenchError('P3 base/extension clocks overlap')
     if phase=='motion':
@@ -907,14 +962,14 @@ def audit_observation(directory,target,profile,phase):
         gpu_identity=None
         for mode in SPEC['loads']:
             actions=[a for a in saved['actions'] if a['id'].startswith(mode+'-loaded-')]
-            window=[actions[0]['captures'][0]['begin_monotonic_ns'],actions[-1]['captures'][-1]['end_monotonic_ns']]
             rows=[decode_json(line) for line in (directory/f'{target}-desktop-load-{mode}.jsonl').read_text().splitlines()]
             if mode in ('explicit','implicit') and (not rows or rows[0].get('uid')!=uid or rows[0].get('desktop_static') is not True):
                 raise BenchError('Observed producer UID differs')
-            value = observed_load_metrics(rows, mode, window, uid, capture=method!=SPEC_V2['version'], method=method)
-            if saved['loads'][mode]!={'window_monotonic_ns':window,'metrics':value}:
+            evidence = load_evidence(rows, mode, actions, uid, method=method)
+            if saved['loads'][mode] != evidence:
                 raise BenchError('Observed load differs from source evidence')
             if mode!='cpu':
+                value = evidence['metrics']
                 identity=value['device'] if mode in ('explicit','implicit') else value['source']
                 keys=('vendor_id','device_id','drm_major','drm_minor')
                 if gpu_identity and any(identity[k]!=gpu_identity[k] for k in keys):

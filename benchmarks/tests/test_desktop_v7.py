@@ -482,8 +482,9 @@ class CleanupEvidence(unittest.TestCase):
                                    dict(PROFILE,primary='HEADLESS-1'), lambda:None, None, {'actions':[]})
             self.addCleanup(c.errors.close)
             c.keyboard = SimpleNamespace(stdin=BytesIO())
-            c.input_lines = Mock()
-            c.input_lines.next.side_effect = [receipt('point',211), BenchError('input interrupted')]
+            c.input_lines = desktop_base.DesktopInput(c.keyboard)
+            c.input_lines.next = Mock(side_effect=[receipt('point',211), BenchError('input interrupted'),
+                                                   receipt('down',212,2)])
             frame = {'rectangles':{str(desktop.SCENE):[80,80,640,360]}, 'end_monotonic_ns':210_000_000}
             with (patch.object(desktop, 'Lines') as capture, patch.object(desktop, 'validate_frames'),
                   patch.object(desktop, 'stop_process', side_effect=subprocess.TimeoutExpired('capture', 5)),
@@ -495,6 +496,8 @@ class CleanupEvidence(unittest.TestCase):
             self.assertEqual(len(action['injections']),1)
             self.assertTrue(action['injections'][0]['command'].startswith('point '))
             self.assertIn('input interrupted',action['error'])
+            self.assertEqual(c.input_lines.next.call_count, 2)
+            self.assertEqual(c.keyboard.stdin.getvalue().splitlines()[-2:], [b'down', b'up'])
             self.assertIn('unit stop failed',action['cleanup_error'])
             self.assertIn('timed out',action['cleanup_error'])
 

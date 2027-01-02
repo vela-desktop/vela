@@ -830,6 +830,11 @@ static void draw(void)
                 const int top = y < height / 2;
                 const int on = top ? (left ? y & 1 : x & 1) : (left ? (x ^ y) & 1 : (x % 16 == 0 || y % 16 == 0));
                 color = on ? 0xff000000u : 0xffffffffu;
+            } else if (benchmark && (width > 4096 || height > 4096)) {
+                // A 12-bit field per axis wraps on ultrawide and portrait displays.
+                // A row-major address fits the suite's 16 MiPixel capture budget.
+                const uint32_t address = (uint32_t)y * (uint32_t)width + (uint32_t)x;
+                color = 0xff000000u | ((address & 255u) << 16) | (address & 0xff00u) | (address >> 16);
             } else {
                 const uint32_t r = (uint32_t)x & 255;
                 const uint32_t g = (uint32_t)y & 255;
@@ -864,7 +869,7 @@ static void draw(void)
     if (benchmark) {
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
-        printf("{\"event\":\"pattern\",\"method\":\"coordinate-pattern-v1\",\"protocol\":\"wayland\","
+        printf("{\"event\":\"pattern\",\"method\":\"coordinate-pattern-v2\",\"protocol\":\"wayland\","
                "\"viewport\":true,\"sequence\":%u,\"logical_width\":%d,\"logical_height\":%d,"
                "\"scale120\":%u,\"buffer_width\":%d,\"buffer_height\":%d,\"maximized\":%s,"
                "\"monotonic_ns\":%llu}\n",
@@ -1197,7 +1202,7 @@ static const struct xdg_toplevel_listener toplevelListener = {
 int main(int argc, char** argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--describe")) {
-        puts("coordinate-pattern-v1");
+        puts("coordinate-pattern-v2");
         return 0;
     }
     int arg = 1;

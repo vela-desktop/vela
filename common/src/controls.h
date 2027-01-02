@@ -10,8 +10,13 @@
 
 #include "appearance.h"
 
+#include <QPointer>
+#include <QWindow>
+
 class BackgroundEffects;
+class QQmlApplicationEngine;
 class QQmlEngine;
+class QQuickWindow;
 
 namespace vela::controls {
 
@@ -21,6 +26,38 @@ namespace vela::controls {
 // Rendering is configured explicitly by each Vela UI app, not by linking
 // the controls library.
 Appearance* install(QQmlEngine& engine, Appearance::Mode mode);
+
+// Process ownership is separate from the engines, which may be replaced
+// without interrupting the language watcher or the application's models.
+class Application final : public QObject {
+    Q_OBJECT
+
+public:
+    static Application& start(const QString& catalog, Appearance::Mode mode = Appearance::Mode::Apps);
+    Appearance* attach(QQmlEngine& engine, const QStringList& iconPaths = {});
+    // Load one hidden root and install its Vulkan check and effect watch.
+    // The owner connects any startup work, then calls show().
+    QQuickWindow* loadWindow(QQmlApplicationEngine& engine, const QString& uri, const QString& component);
+
+signals:
+    void languageChanged();
+    // Discard any borrowed handles and unfinished interactions on the
+    // old display. New per-display services can bind after Qt reconnects.
+    void displayLost();
+    void displayRestored();
+
+private:
+    void watchDisplay();
+    void checkDisplay();
+    void restoreWindows();
+    bool m_reconnecting = false;
+    bool m_quitting = false;
+    QList<QPointer<QQuickWindow>> m_windows;
+    QList<QPair<QPointer<QQuickWindow>, QWindow::Visibility>> m_restore;
+    Application(const QString& catalog, Appearance::Mode mode);
+    QString m_catalog;
+    Appearance::Mode m_mode;
+};
 
 // The same application-owned object as QML's Effects, null before install().
 BackgroundEffects* effects();

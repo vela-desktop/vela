@@ -98,7 +98,7 @@ inline QString defaultIconTheme()
 // Call at startup, when the mode changes and when the theme does. With KDE's
 // platform the icons come from KIconLoader, which colors the monochrome ones
 // with the app's palette: that follows the mode too.
-inline void applyIconTheme(bool light)
+inline void applyIconTheme(bool light, const QString& base = configuredIconTheme())
 {
     // Qt's generic platform theme can advertise only :/icons (for example
     // on a standalone Wayland desktop without the KDE platform plugin).
@@ -132,7 +132,6 @@ inline void applyIconTheme(bool light)
     // The platform's theme, remembered before QIcon gets Vela's: "System
     // default" falls back to it later, even when a choice was saved.
     vela::icons::platformTheme();
-    const QString base = configuredIconTheme();
     auto exists = [](const QString& name) {
         const QStringList paths = QIcon::themeSearchPaths();
         return std::any_of(paths.begin(), paths.end(),
@@ -223,7 +222,17 @@ public:
             if (key[0] == u'w') {
                 tint = Qt::white;
             }
-            name = QUrl::fromPercentEncoding(key.mid(2).toUtf8());
+            // A symbolic icon keeps its mode and revision in the cache
+            // key even when the ink is the same in both themes.
+            int offset = 2;
+            if (key[0] != u'w' && key.size() > 10 && key[2] == u't' && key[9] == u'/') {
+                const QColor asked = QColor::fromString(u'#' + key.mid(3, 6));
+                if (asked.isValid()) {
+                    tint = asked;
+                    offset = 10;
+                }
+            }
+            name = QUrl::fromPercentEncoding(key.mid(offset).toUtf8());
         } else if (key.size() > 8 && key[0] == u't' && key[7] == u'/') {
             const QColor asked = QColor::fromString(u'#' + key.mid(1, 6));
             if (asked.isValid()) {

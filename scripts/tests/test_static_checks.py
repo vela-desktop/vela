@@ -529,7 +529,7 @@ class QmlControlsLaneTests(SourceLaneTests):
 
     def test_the_shared_ones_pass(self):
         result = self.run_lane({
-            "settings/qml/Flyout.qml": "T.Popup {\n",
+            "common/controls/Flyout.qml": "T.Popup {\n",
             "settings/qml/B.qml": "Flyout {\n    HoverTip { }\n    MoreMenu { }\n    TextMenu { }\n}\n",
             "settings/qml/C.qml": "// Not a Popup, a ToolTip. Nor a Menu\nItem { property string a: \"Menu\" }\n",
         })

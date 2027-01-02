@@ -9,7 +9,9 @@ import uuid
 from . import BenchError
 from .archive import atomic_json, decode_json, read_json
 from .calibration import parse_input, require_uinput
-from .diagnostics import SCENARIOS, distribution, parse_probe, read_bounded_text
+from .conditions import audit_condition_readback
+from .energy import SampledConditions, merge_power_readings
+from .diagnostics import SCENARIOS, distribution, parse_probe, probe_profile, read_bounded_text, verify_refresh
 from .host import FAULT_UNIT, Layout, load_setup, qualification_lock, require_workers_stopped, trusted
 from .input_isolation import POLICY as INPUT_POLICY
 from .pixels import image_hash
@@ -45,6 +47,8 @@ def calibration_evidence(directory, target, *, expected_mode=None, evidence_file
         rows = [decode_json(line) for line in read_bounded_text(prefix.with_suffix(".jsonl")).splitlines()]
         injections = read_json(prefix.with_suffix(".injections.json"))
         metrics = parse_input(rows, injections, count=count, delay=delay)
+        if not private and expected_mode is not None:
+            verify_refresh(rows, {"mode": expected_mode})
         accounting = saved.get("session_accounting")
         if (saved.get("status") != "passed" or saved.get("uinput_cleanup") != "passed"
                 or not isinstance(accounting, dict)
@@ -172,6 +176,21 @@ def audit_pilot(directory, target, fault=None, *, instruments=True, evidence_fil
         conditions = read_json(directory / evidence_name(f"{target}-conditions.json", evidence_files))
         if not isinstance(conditions, dict):
             raise BenchError(f"Invalid conditions evidence: {target}-conditions.json")
+        # Standalone qualification and measurement skip the suite session
+        # audit. Reopen the applied panel level even for faults and overhead.
+        # Older status-only receipts have no physical endpoint to compare.
+        snapshot = state.get("conditions_snapshot")
+        if ("brightness" in conditions or isinstance(snapshot, dict)
+                and ("brightness" in snapshot or "source" in snapshot)):
+            sampled = SampledConditions(snapshot)
+            audit_condition_readback(snapshot, target, conditions, sampled=sampled)
+            if None in snapshot["power_sources"].values():
+                readings = state.get("power_readbacks", {}).get(target, [])
+                if not isinstance(readings, list):
+                    raise BenchError("Invalid power source readbacks")
+                for reading in readings:
+                    sampled.check_sources(reading)
+                details["observed_power_sources"] = sampled.sources
         checks["hardware_verified"] = conditions.get("status") == "passed"
         if fault:
             supervision = state.get("supervision") if isinstance(state.get("supervision"), dict) else {}
@@ -197,7 +216,10 @@ def audit_pilot(directory, target, fault=None, *, instruments=True, evidence_fil
                     and plan.get("presentation_probe") is False)
                 return {"schema": 1, "method": "uid-resource-lifecycle-v2", "target": target, "fault": None,
                         "status": "passed" if all(checks.values()) else "failed", "checks": checks,
-                        "performance_comparison_available": False}
+                        "performance_comparison_available": False, **details}
+            physical_profile = probe_profile(state)
+            if physical_profile is None:
+                raise BenchError("Missing controlled display profile for qualification")
             for scenario, delay in SCENARIOS.items():
                 prefix = directory / f"{target}-{scenario}"
                 for suffix in (".json", ".jsonl"):
@@ -205,11 +227,10 @@ def audit_pilot(directory, target, fault=None, *, instruments=True, evidence_fil
                 saved = read_json(prefix.with_suffix(".json"))
                 if not isinstance(saved, dict):
                     raise BenchError(f"Invalid probe evidence: {prefix.with_suffix('.json').name}")
-                metrics = parse_probe(read_bounded_text(prefix.with_suffix(".jsonl")), delay=delay)
+                raw = read_bounded_text(prefix.with_suffix(".jsonl"))
+                metrics = parse_probe(raw, delay=delay, physical_profile=physical_profile)
                 checks["presentation_" + scenario] = saved.get("status") == "complete" and saved.get("metrics") == metrics
-            snapshot = state.get("conditions_snapshot")
-            expected_mode = (snapshot.get("profile", {}).get("mode")
-                             if isinstance(snapshot, dict) and isinstance(snapshot.get("profile"), dict) else None)
+            expected_mode = physical_profile.get("mode")
             if (not isinstance(expected_mode, dict)
                     or type(expected_mode.get("width")) is not int or expected_mode["width"] <= 0
                     or type(expected_mode.get("height")) is not int or expected_mode["height"] <= 0):
@@ -308,6 +329,7 @@ def qualify(host, targets, *, assume_yes=False, layout=Layout()):
         print(f"Qualification evidence: {summary_path}", flush=True)
 
         reference = None
+        known_power = {}
         try:
             for block in blocks:
                 if tty_preconditions(host) != origin:
@@ -321,10 +343,13 @@ def qualify(host, targets, *, assume_yes=False, layout=Layout()):
                 block.update(status="running", pilot_run_id=run_id)
                 atomic_json(summary_path, report)
                 print(f"[{block['target']}/{block['case']}]", flush=True)
+                recovery_errors = []
                 outcome = begin(host, [block["target"]], seconds=5, assume_yes=True, layout=layout,
                                 controlled=True, calibrate=fault is None, countdown=False, run_id=run_id,
-                                fault=fault, expected_conditions=reference)
+                                fault=fault, expected_conditions=reference, on_recovery_error=recovery_errors.append)
                 if outcome == 130:
+                    if recovery_errors:
+                        block["cleanup_errors"] = recovery_errors
                     raise KeyboardInterrupt
                 pilot_dir = layout.base / "pilots" / run_id
                 trusted(pilot_dir / "state.json")
@@ -346,6 +371,7 @@ def qualify(host, targets, *, assume_yes=False, layout=Layout()):
                     raise BenchError("Pilot identity differs from authorized qualification")
                 snapshot = state["conditions_snapshot"]
                 reference = condition_identity(snapshot)
+                merge_power_readings(known_power, audit)
                 block.update(status="complete", profile=snapshot["profile"])
                 atomic_json(summary_path, report)
                 if block["case"] == "calibration-2":

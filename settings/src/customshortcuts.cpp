@@ -203,12 +203,19 @@ CustomShortcuts::CustomShortcuts(
 
 CustomShortcuts::~CustomShortcuts()
 {
+    releaseDisplay();
+}
+
+void CustomShortcuts::releaseDisplay()
+{
     stopRecording();
     if (m_manager) {
         zwp_keyboard_shortcuts_inhibit_manager_v1_destroy(m_manager);
+        m_manager = nullptr;
     }
     if (m_registry) {
         wl_registry_destroy(m_registry);
+        m_registry = nullptr;
     }
 }
 

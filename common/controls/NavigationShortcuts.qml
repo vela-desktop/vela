@@ -10,6 +10,24 @@ Item {
     id: nav
 
     property QtObject targetWindow: Window.window
+    // Set scope to the active tab or page. A press never crosses a
+    // change of scope, even if it is waiting for window activation.
+    property QtObject scope: targetWindow
+    readonly property var route: targetWindow ? Navigation.forWindow(targetWindow) : null
+    readonly property bool receiving: enabled && route !== null && route.handler === nav
+        && !route.overlay && !!scope
+    property var registered: null
+    onRouteChanged: {
+        if (registered)
+            registered.unregisterHandler(nav)
+        registered = route
+        if (registered)
+            registered.registerHandler(nav)
+    }
+    onScopeChanged: if (route) route.invalidate()
+    onEnabledChanged: if (route) route.invalidate()
+    onBackEnabledChanged: if (route) route.invalidate()
+    onForwardEnabledChanged: if (route) route.invalidate()
     property bool backEnabled: true
     property bool forwardEnabled: true
 
@@ -22,24 +40,24 @@ Item {
 
     Shortcut {
         sequences: [StandardKey.Back]
-        enabled: nav.backEnabled
+        enabled: nav.receiving && nav.backEnabled
         onActivated: nav.back()
     }
 
     Shortcut {
         sequences: [StandardKey.Forward]
-        enabled: nav.forwardEnabled
+        enabled: nav.receiving && nav.forwardEnabled
         onActivated: nav.forward()
     }
 
     Connections {
         target: Navigation
         function onBackRequested(window) {
-            if (nav.backEnabled && window && window === nav.targetWindow)
+            if (nav.receiving && nav.backEnabled && window && window === nav.targetWindow)
                 nav.back()
         }
         function onForwardRequested(window) {
-            if (nav.forwardEnabled && window && window === nav.targetWindow)
+            if (nav.receiving && nav.forwardEnabled && window && window === nav.targetWindow)
                 nav.forward()
         }
     }

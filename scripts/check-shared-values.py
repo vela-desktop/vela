@@ -4,7 +4,7 @@
 """The values the compositor and QML both use, written on each side and kept
 equal here (docs/visual-coherence.md §6.4): the four durations and the curve
 of compositor/src/motion.h and common/controls/Theme.qml, the polkit prompt's
-wait for its fade-out, and the title bar buttons' hover (decoration.c), which
+wait for its fade-out, and the title bar buttons' hover (decorationpalette.h), which
 is Theme.subtleHover (§6.6)."""
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MOTION_H = ROOT / "compositor/src/motion.h"
 THEME_QML = ROOT / "common/controls/Theme.qml"
 PROMPT_CPP = ROOT / "polkit/prompt/main.cpp"
-DECORATION_C = ROOT / "compositor/src/decoration.c"
+DECORATION_PALETTE = ROOT / "common/src/decorationpalette.h"
 TOKENS = ("fast", "normal", "slow", "long")
 NUMBER = r"-?\d+(?:\.\d+)?"
 
@@ -62,12 +62,12 @@ def prompt_fade_out(text: str) -> float:
 
 
 def bar_hover(text: str) -> tuple[float, float]:
-    """decoration.c's hover alphas: white in dark mode, black in light mode."""
+    """decorationpalette.h's hover alphas: white in dark mode, black in light mode."""
     values = []
     for mode in ("DARK", "LIGHT"):
         m = re.search(rf"^#define\s+HOVER_{mode}_ALPHA\s+({NUMBER})f?\s*$", text, re.M)
         if not m:
-            raise ValueError(f"decoration.c: HOVER_{mode}_ALPHA not found")
+            raise ValueError(f"decorationpalette.h: HOVER_{mode}_ALPHA not found")
         values.append(float(m[1]))
     return values[0], values[1]
 
@@ -97,7 +97,7 @@ def check(motion_h: str, theme_qml: str, prompt_cpp: str, decoration_c: str) -> 
     if c_curve != q_curve:
         failures.append(f"decelerate: {c_curve} in motion.h, {q_curve} in Theme.qml")
     if bar != subtle:
-        failures.append(f"title bar hover {bar} (dark, light) in decoration.c, Theme.subtleHover {subtle}")
+        failures.append(f"title bar hover {bar} (dark, light) in decorationpalette.h, Theme.subtleHover {subtle}")
     if fade_out < q_scale["normal"]:
         failures.append(f"polkit prompt: fadeOutMs {fade_out:g} is shorter than Theme.normal "
                         f"({q_scale['normal']:g}): the process would exit during its fade")
@@ -105,7 +105,7 @@ def check(motion_h: str, theme_qml: str, prompt_cpp: str, decoration_c: str) -> 
 
 
 def main() -> int:
-    failures = check(MOTION_H.read_text(), THEME_QML.read_text(), PROMPT_CPP.read_text(), DECORATION_C.read_text())
+    failures = check(MOTION_H.read_text(), THEME_QML.read_text(), PROMPT_CPP.read_text(), DECORATION_PALETTE.read_text())
     for failure in failures:
         print(f"ERROR: {failure}", file=sys.stderr)
     if failures:

@@ -154,6 +154,7 @@ struct vela_input {
     struct wlr_surface *app_cursor;
     int32_t app_cursor_x, app_cursor_y;
     struct wl_listener app_cursor_destroy;
+    struct wl_listener pointer_focus;
     struct vela_cursor_config cursor; // the theme and size loaded (cursor_config.h)
 
     struct wl_listener new_input;

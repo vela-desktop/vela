@@ -17,9 +17,8 @@ Column {
     // Read again when a file changes.
     readonly property var styles: { Prefs.themesRevision; return Prefs.styleGallery(surface) }
     readonly property string chosen: Prefs.surfaceStyles[surface] || ""
-    // vela.conf names a style that isn't there (removed, renamed): the shell
-    // draws the theme's look, and the gallery says so.
-    readonly property bool missing: chosen !== "" && !styles.some(s => s.name === chosen)
+    // A configured style can disappear or acquire a broken parent.
+    readonly property bool missing: chosen !== "" && !styles.some(s => s.name === chosen && s.usable !== false)
     // The cards: From the theme ("", the theme's pictures or those of a theme
     // it builds on), then the styles.
     readonly property var entries: {
@@ -35,6 +34,7 @@ Column {
             images: theme.images || []
         }].concat(styles.map(s => ({
             name: s.name,
+            usable: s.usable !== false,
             text: s.text,
             subtitle: s.author ? qsTr("Original author: %1").arg(s.author) : "",
             images: s.images
@@ -52,9 +52,11 @@ Column {
 
     // The arrows move between cards (PictureTile), Space applies one.
     function moveFocus(from, step) {
-        const to = from + step
-        if (to >= 0 && to < entries.length) {
-            tiles.itemAt(to).forceActiveFocus(Qt.TabFocusReason)
+        for (let to = from + step; to >= 0 && to < entries.length; to += step) {
+            if (tiles.itemAt(to).enabled) {
+                tiles.itemAt(to).forceActiveFocus(Qt.TabFocusReason)
+                break
+            }
         }
     }
     function use(style) {
@@ -67,16 +69,17 @@ Column {
             return
         }
         const surface_ = surface
-        root.offerUndo(style === "" ? qsTr("The theme's style is in use") : qsTr("%1 is in use").arg(Prefs.displayName(surface, style) || style),
-            () => Prefs.setSurfaceStyle(surface_, previous))
+        const valid = Prefs.resolveTheme(Prefs.visualTheme).complete !== false
+        root.offerUndo(!valid ? qsTr("Check the selected theme and styles") : style === "" ? qsTr("The theme's style is in use") : qsTr("%1 is in use").arg(Prefs.displayName(surface, style) || style),
+            () => { if ((Prefs.surfaceStyles[surface_] || "") === style) Prefs.setSurfaceStyle(surface_, previous) })
     }
 
     Card {
         objectName: "missingStyle"
         visible: gallery.missing
         icon: "dialog-warning"
-        title: qsTr("\"%1\" isn't installed").arg(gallery.chosen)
-        description: qsTr("vela.conf names a style Vela can't find, so the theme's look is in use. Choose one below")
+        title: qsTr("Vela could not load \"%1\"").arg(gallery.chosen)
+        description: qsTr("Choose another style or check the files listed under Themes")
     }
 
     Grid {
@@ -95,9 +98,10 @@ Column {
                 width: gallery.tileWidth
                 pictureHeight: gallery.pictureHeight
                 text: modelData.text
-                subtitle: modelData.subtitle
+                enabled: modelData.usable !== false
+                subtitle: enabled ? modelData.subtitle : qsTr("Check this style and its parent files")
                 // From the theme while what vela.conf names isn't there.
-                selected: modelData.name === "" ? gallery.chosen === "" || gallery.missing : gallery.chosen === modelData.name
+                selected: modelData.name === "" ? gallery.chosen === "" || gallery.missing : !gallery.missing && gallery.chosen === modelData.name
                 tabStop: selected
                 onArrow: (dx, dy) => gallery.moveFocus(index, dx + dy * grid.columns)
                 onClicked: gallery.use(modelData.name)

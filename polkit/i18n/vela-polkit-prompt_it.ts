@@ -4,6 +4,10 @@
 <context>
     <name>Dialog</name>
     <message>
+        <source>OK</source>
+        <translation>OK</translation>
+    </message>
+    <message>
         <source>User Account Control</source>
         <translation>Controllo dell&apos;account utente</translation>
     </message>
@@ -61,6 +65,17 @@
     <message>
         <source>Authentication isn&apos;t available right now.</source>
         <translation>L&apos;autenticazione al momento non è disponibile.</translation>
+    </message>
+</context>
+<context>
+    <name>Switch</name>
+    <message>
+        <source>On</source>
+        <translation>Attivato</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Disattivato</translation>
     </message>
 </context>
 </TS>

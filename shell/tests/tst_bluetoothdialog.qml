@@ -5,6 +5,7 @@ import QtQuick
 import QtTest
 import Vela.Bluetooth
 import Vela.Controls
+import Vela.Test
 import "../qml"
 import "../../common/tests/dialogs.js" as Dialogs
 
@@ -105,6 +106,37 @@ Item {
             type("654321")
             keyClick(Qt.Key_Return)
             compare(BluetoothPrompts.answers, ["accept 654321"])
+        }
+
+        function test_completion_discards_the_editor_before_exit() {
+            ask("enter-pin")
+            shownActive()
+            type("12")
+            const previous = find("field")
+            AccessibleProbe.compose(previous, "p")
+            verify(previous.inputMethodComposing)
+            close()
+            compare(previous.length, 0)
+            verify(!previous.inputMethodComposing)
+            verify(!previous.enabled)
+            ask("enter-pin", { id: "8" })
+            shownActive()
+            keyClick(Qt.Key_Z, Qt.ControlModifier)
+            compare(find("field").length, 0)
+            compare(BluetoothPrompts.answers.length, 0)
+        }
+
+        function test_no_answer_to_a_replacement_question() {
+            ask("confirm-passkey", { passkey: "123456" })
+            shownActive()
+            const pair = find("accept")
+            mousePress(pair)
+            verify(pair.pressed)
+            ask("confirm-passkey", { passkey: "654321", id: "8" })
+            mouseRelease(pair)
+            compare(BluetoothPrompts.answers, [])
+            mouseClick(pair)
+            compare(BluetoothPrompts.answers, ["accept"])
         }
 
         function test_buttons() {

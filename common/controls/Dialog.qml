@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic as C
 
@@ -27,17 +28,31 @@ Item {
     property int dialogWidth: 460
     default property alias content: extra.data
     readonly property bool closing: motion.closing
+    property alias fallbackFocus: inputScope.fallback
+    readonly property bool current: inputScope.current
+    readonly property var overlayReturnPath: inputScope.returnPath
     property int opening: 0
+    property Item keyRecorder: null
+    readonly property Item recording: current && keyRecorder?.activeFocus ? keyRecorder : null
+    onRecordingChanged: inputScope.route?.setRecorder(dialog, recording)
     signal chosen(string value)
+    signal dismissed()
+
+    OverlayScope { id: inputScope; owner: dialog }
+    Accessible.role: Accessible.Dialog
+    Accessible.name: title
+    Accessible.description: text
 
     anchors.fill: parent
     visible: false
-    z: 1000
+    z: inputScope.layer
 
     function open() {
         ++opening
-        scroller.contentY = 0
+        inputScope.enter()
         visible = true
+        scroller.contentY = 0
+        actionView.contentY = 0
         motion.open()
         panel.forceActiveFocus()
     }
@@ -48,9 +63,56 @@ Item {
         if (value !== undefined)
             chosen(value)
     }
+    // Cycle only over the visible tab stops inside this dialog. A newly
+    // focused editor can be below the fold of a long confirmation.
+    function step(forward) {
+        if (!current || closing)
+            return
+        const first = Window.activeFocusItem || panel
+        let next = first
+        let windowStart = null
+        do {
+            next = next.nextItemInFocusChain(forward)
+            if (!next || next === windowStart)
+                break
+            if (!windowStart)
+                windowStart = next
+            if (motion.inside(next) && next.activeFocusOnTab && next.enabled && next.visible) {
+                next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+                return
+            }
+        } while (next !== first)
+        panel.forceActiveFocus()
+    }
+
+    function reveal(item) {
+        if (!current || closing)
+            return
+        const view = inputScope.contains(item, body) ? scroller
+            : inputScope.contains(item, actions) ? actionView : null
+        if (!view)
+            return
+        const bounds = item.mapToItem(view.contentItem, 0, 0, item.width, item.height)
+        const top = Math.min(bounds.y - 4, Math.max(view.contentY, bounds.y + bounds.height + 4 - view.height))
+        view.contentY = Math.max(0, Math.min(top, view.contentHeight - view.height))
+    }
+    function afterLayout() {
+        if (current)
+            reveal(Window.activeFocusItem)
+    }
+    Connections {
+        target: dialog.Window.window
+        function onActiveFocusItemChanged() { dialog.reveal(dialog.Window.activeFocusItem) }
+    }
+    Connections {
+        target: inputScope.route
+        enabled: dialog.current
+        function onTabRequested(forward) { dialog.step(forward) }
+    }
+
     // What Enter does: the accent button, if it can be pressed.
     function accept() {
-        const accent = buttons.find(b => b.accent)
+        const accent = dialog.buttons.find(b => b.accent)
         if (accent && usable(accent))
             close(accent.value)
     }
@@ -69,11 +131,15 @@ Item {
     PanelMotion {
         id: motion
         anchors.centerIn: parent
-        width: Math.min(dialog.dialogWidth, dialog.width - 48)
+        width: Math.max(0, Math.min(dialog.dialogWidth, dialog.width - 48))
         height: panel.height
         scaleFrom: 1.05
         duration: Theme.normal
-        onClosed: dialog.visible = false
+        onClosed: {
+            dialog.visible = false
+            inputScope.leave()
+            dialog.dismissed()
+        }
 
         Shadow {
             target: panel
@@ -83,6 +149,10 @@ Item {
 
         Rectangle {
             id: panel
+            objectName: "dialogPanel"
+            // A flyout owns the route through its opener. Disabling that
+            // opener would dismiss the flyout on the very same press.
+            enabled: dialog.current || inputScope.contains(inputScope.route?.overlay, panel)
             width: parent.width
             height: scroller.height + footer.height
             radius: dialog.expressive ? Theme.shapeExtraLarge : Theme.radiusOverlay
@@ -100,6 +170,8 @@ Item {
                 height: Math.min(body.height, Math.max(0, dialog.height - 48 - footer.height))
                 contentWidth: width
                 contentHeight: body.height
+                onHeightChanged: if (dialog.current) Qt.callLater(dialog.afterLayout)
+                onContentHeightChanged: if (dialog.current) Qt.callLater(dialog.afterLayout)
                 clip: contentHeight > height
                 interactive: contentHeight > height
                 boundsBehavior: Flickable.StopAtBounds
@@ -110,6 +182,7 @@ Item {
 
                 Column {
                     id: body
+                    onPositioningComplete: if (dialog.current) Qt.callLater(dialog.afterLayout)
                     x: 24
                     width: scroller.width - 48
                     topPadding: 24
@@ -119,10 +192,10 @@ Item {
                     Text {
                         objectName: "title"
                         width: parent.width
-                        text: dialog.title
                         textFormat: Text.PlainText
+                        text: dialog.title
                         visible: text !== ""
-                        color: Theme.text
+                        color: Theme.dialogInk
                         // M3's headline small: 24 (Regular) where the body is
                         // 14, scaled with a theme's body size.
                         font.pixelSize: dialog.expressive ? Math.round(Theme.fontBody * 24 / 14) : Theme.fontSubtitle
@@ -132,11 +205,11 @@ Item {
                     Text {
                         objectName: "text"
                         width: parent.width
-                        text: dialog.text
                         textFormat: Text.PlainText
+                        text: dialog.text
                         visible: text !== ""
                         // M3: the supporting text in on surface variant.
-                        color: dialog.expressive ? Theme.textSecondary : Theme.text
+                        color: dialog.expressive ? Theme.dialogDetail : Theme.dialogInk
                         font.pixelSize: Theme.fontBody
                         wrapMode: Text.Wrap
                     }
@@ -152,34 +225,57 @@ Item {
                 id: footer
                 objectName: "footer"
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: dialog.expressive ? 0 : 1 }
-                // Expressive: the buttons (40) and the 24 below them; the
-                // body's bottom padding is the 24 above.
-                height: dialog.expressive ? 64 : 80
+                // Keep one row where labels fit. Even a small window
+                // leaves room to reach the body and every action.
+                readonly property real paddingTop: dialog.expressive ? 0 : 24
+                height: Math.min(Math.max(0, dialog.height - 132), actionView.contentHeight)
                 color: dialog.expressive ? "transparent" : Theme.dialogFooter
                 bottomLeftRadius: Theme.radiusOverlay - 1
                 bottomRightRadius: Theme.radiusOverlay - 1
-                Row {
-                    anchors { fill: parent; margins: 24; topMargin: dialog.expressive ? 0 : 24 }
-                    spacing: 8
-                    // Expressive: from the trailing edge, so the first button
-                    // (the accent one, where Fluent puts it first) is closest
-                    // to it.
-                    layoutDirection: dialog.expressive ? Qt.RightToLeft : Qt.LeftToRight
-                    Repeater {
-                        model: dialog.buttons
-                        delegate: AnswerButton {
-                            request: dialog.opening + ":" + modelData.value
-                            required property var modelData
-                            objectName: "button:" + modelData.value
-                            styleVariant: dialog.styleVariant
-                            width: dialog.expressive ? implicitWidth : (parent.width - 8 * (dialog.buttons.length - 1)) / dialog.buttons.length
-                            text: modelData.text
-                            accent: !dialog.expressive && modelData.accent === true
-                            // Expressive: the accent action tonal, the others
-                            // text buttons (M3's dialog actions).
-                            subtle: dialog.expressive && modelData.accent !== true
-                            usable: dialog.usable(modelData)
-                            onAnswered: dialog.close(modelData.value)
+                Flickable {
+                    id: actionView
+                    anchors.fill: parent
+                    contentHeight: actions.height + footer.paddingTop + 24
+                    clip: interactive
+                    interactive: contentHeight > height
+                    boundsBehavior: Flickable.StopAtBounds
+                    onHeightChanged: if (dialog.current) Qt.callLater(dialog.afterLayout)
+                    WheelScroll {}
+                    Flow {
+                        id: actions
+                        x: 24
+                        y: footer.paddingTop
+                        width: Math.max(0, actionView.width - 48)
+                        spacing: 8
+                        layoutDirection: dialog.expressive ? Qt.RightToLeft : Qt.LeftToRight
+                        onPositioningComplete: if (dialog.current) Qt.callLater(dialog.afterLayout)
+                        readonly property int columns: {
+                            let widest = 1
+                            for (let i = 0; i < choices.count; ++i)
+                                widest = Math.max(widest, choices.itemAt(i)?.implicitWidth ?? 0)
+                            return Math.max(1, Math.min(choices.count, Math.floor((width + spacing) / (widest + spacing))))
+                        }
+                        Repeater {
+                            id: choices
+                            // Do not destroy the focused button on retranslation.
+                            model: dialog.buttons.length
+                            delegate: AnswerButton {
+                                required property int index
+                                readonly property var choice: dialog.buttons[index] ?? { text: "", value: "", enabled: false }
+                                request: dialog.opening + ":" + choice.value
+                                objectName: "button:" + choice.value
+                                styleVariant: dialog.styleVariant
+                                width: dialog.expressive ? Math.min(implicitWidth, actions.width)
+                                    : (actions.width - actions.spacing * (actions.columns - 1)) / actions.columns
+                                text: choice.text
+                                accent: !dialog.expressive && choice.accent === true
+                                subtle: dialog.expressive && choice.accent !== true
+                                usable: dialog.usable(choice)
+                                onAnswered: {
+                                    if (dialog.current && !dialog.closing)
+                                        dialog.close(choice.value)
+                                }
+                            }
                         }
                     }
                 }

@@ -13,6 +13,7 @@ SPEC={'cpu':{'method':'pinned-integer-contention-v1','worker_cap':32,'iterations
       'capture':False,'controls':'fresh-input-and-motion-no-load-before-each-load',
       'saturation_claimed':False}
 MAX_IDLE_NS = 2_000_000_000
+CLOCK_TOLERANCE_NS = 1_000_000
 
 
 def integer(row,key,minimum=0):
@@ -61,7 +62,15 @@ def ready(rows,kind,uid):
     return seen==set(range(len(meta['workers'])))
 
 
-def bounds(rows, window, keys, *, verify_progress):
+def sample_end(row, *, interior=True):
+    """Latest possible time of the counter read in current methods."""
+    stamp = integer(row, 'monotonic_ns', 1)
+    if interior and row['event'] == 'cpu-load-sample':
+        return integer(row, 'observed_monotonic_ns', stamp)
+    return stamp
+
+
+def bounds(rows, window, keys, *, verify_progress, interior=False):
     if len(rows)<2:
         raise BenchError('Insufficient contention progress samples')
     previous = None
@@ -71,12 +80,24 @@ def bounds(rows, window, keys, *, verify_progress):
             raise BenchError('Lost/reordered contention samples')
         stamp=integer(row,'monotonic_ns',1)
         if previous is not None:
-            gap=stamp-previous['monotonic_ns']
-            if not 0<gap<=SPEC['maximum_sample_gap_ns']:
+            gap=sample_end(row, interior=interior)-previous['monotonic_ns']
+            if (stamp <= previous['monotonic_ns'] or stamp < sample_end(previous, interior=interior)
+                    or gap > SPEC['maximum_sample_gap_ns']):
                 raise BenchError('Contention progress gap')
             for key in keys:
                 if integer(row,key)<previous[key]:
                     raise BenchError('Contention counter reset')
+            if interior:
+                # Each pinned worker or serial GPU queue finishes its work
+                # before sampling. Check each pair in P2 v5 and P3 v9, with
+                # a small allowance for skew between clock reads.
+                count, clock = keys[:2]
+                work = row[clock] - previous[clock]
+                if (row[count] > previous[count]) != (work > 0) or work > gap + CLOCK_TOLERANCE_NS:
+                    raise BenchError('Inconsistent contention counters between samples')
+                # Only the GPU producer emits an unconditional EOF reading.
+                if not work and not (count == 'jobs' and index == len(rows)):
+                    raise BenchError('Contention counters stalled before sample')
             if verify_progress:
                 if row[keys[0]] > previous[keys[0]]:
                     last_progress = stamp
@@ -87,15 +108,22 @@ def bounds(rows, window, keys, *, verify_progress):
             for key in keys:
                 integer(row,key)
         previous=row
-    if rows[0]['monotonic_ns']>window[0] or rows[-1]['monotonic_ns']<window[1]:
+    if sample_end(rows[0], interior=interior)>window[0] or rows[-1]['monotonic_ns']<window[1]:
         raise BenchError('Contention did not cover the complete input/motion window')
-    # Enclose the full measured interval; retain the sampling uncertainty.
+    if interior:
+        # External samples include work before or after a short desktop action.
+        # Coverage was checked above. Compute achieved load strictly inside.
+        samples = [row for row in rows if window[0] <= row['monotonic_ns'] and sample_end(row) <= window[1]]
+        if len(samples) < 2:
+            raise BenchError('Insufficient contention samples inside the stimulus')
+        return samples[0], samples[-1], (sample_end(samples[-1]) - samples[0]['monotonic_ns']) / 1e9
+    # Historical methods enclose the window with the nearest external samples.
     before=max((row for row in rows if row['monotonic_ns']<=window[0]),key=lambda r:r['monotonic_ns'])
     after=min((row for row in rows if row['monotonic_ns']>=window[1]),key=lambda r:r['monotonic_ns'])
     return before,after,(after['monotonic_ns']-before['monotonic_ns'])/1e9
 
 
-def metrics(rows, kind, window, uid, *, capture=False, verify_progress=True):
+def metrics(rows, kind, window, uid, *, capture=False, verify_progress=True, interior=False):
     meta=metadata(rows,kind,uid)
     if (len(window)!=2 or any(type(v) is not int or v<0 for v in window) or window[1]<=window[0]
             or rows[-1].get('event')!=kind+'-load-summary' or rows[-1].get('complete') is not True
@@ -105,7 +133,7 @@ def metrics(rows, kind, window, uid, *, capture=False, verify_progress=True):
     result={'method':SPEC[kind]['method'],'kind':kind,'uid':uid,'window_monotonic_ns':window,
             'window_covered':True,'saturation_claimed':False,'capture':capture,'source':meta}
     samples=[r for r in rows if r.get('event')==kind+'-load-sample']
-    if any(integer(r,'monotonic_ns')>summary['monotonic_ns'] for r in samples):
+    if any(sample_end(r, interior=interior)>summary['monotonic_ns'] for r in samples):
         raise BenchError('Contention samples occur after completion')
     if kind=='cpu':
         if len(rows)!=len(samples)+2 or summary.get('workers_reaped')!=len(meta['workers']) or integer(summary,'end_request_monotonic_ns')<window[1]:
@@ -115,7 +143,7 @@ def metrics(rows, kind, window, uid, *, capture=False, verify_progress=True):
             stream=[r for r in samples if r.get('worker')==identity['worker']]
             if any(any(r.get(k)!=v for k,v in identity.items()) or not re.fullmatch('[0-9a-f]{16}',r.get('checksum','')) for r in stream):
                 raise BenchError('CPU sample worker identity/checksum changed')
-            before,after,elapsed=bounds(stream, window, ('chunks', 'cpu_time_ns'), verify_progress=verify_progress)
+            before,after,elapsed=bounds(stream, window, ('chunks', 'cpu_time_ns'), verify_progress=verify_progress, interior=interior)
             cpu=(after['cpu_time_ns']-before['cpu_time_ns'])/1e9
             chunks=after['chunks']-before['chunks']
             if not chunks>0 or not SPEC['cpu']['minimum_worker_cpu_fraction']<=cpu/elapsed<=1.05:
@@ -142,7 +170,7 @@ def metrics(rows, kind, window, uid, *, capture=False, verify_progress=True):
                     or not .9 * SPEC['gpu']['target_job_ms'] <= duration <= 1.1 * SPEC['gpu']['target_job_ms']):
                 raise BenchError('GPU contention did not establish timestamp-calibrated work')
         before,after,elapsed=bounds(samples, window, ('jobs', 'gpu_time_ns', 'last_submit_ns'),
-                                    verify_progress=verify_progress)
+                                    verify_progress=verify_progress, interior=interior)
         previous = None
         for row in samples:
             submitted = integer(row, 'last_submit_ns')
@@ -152,6 +180,10 @@ def metrics(rows, kind, window, uid, *, capture=False, verify_progress=True):
                 if row['jobs'] > previous['jobs']:
                     if submitted < previous['monotonic_ns'] or submitted <= previous['last_submit_ns']:
                         raise BenchError('GPU job advances without a new submission timestamp')
+                    if interior and row['jobs'] == previous['jobs'] + 1:
+                        elapsed_ns = row['monotonic_ns'] - submitted
+                        if row['gpu_time_ns'] - previous['gpu_time_ns'] > elapsed_ns + CLOCK_TOLERANCE_NS:
+                            raise BenchError('GPU time counter exceeds the single job submission interval')
                 elif submitted != previous['last_submit_ns'] or row['gpu_time_ns'] != previous['gpu_time_ns']:
                     raise BenchError('GPU load counters changed without a completed job')
             previous = row

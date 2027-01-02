@@ -21,6 +21,7 @@ QtObject {
         property string startIconSource: ""
         property int startIconRevision: 0
         property bool clockDate: false
+        readonly property string timeFormat: clockFormat
         property string clockFormat: "HH:mm"
         property bool notificationCount: true
     }

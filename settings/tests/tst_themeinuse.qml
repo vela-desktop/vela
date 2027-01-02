@@ -29,6 +29,17 @@ Item {
         name: "ThemeInUse"
         when: windowShown
 
+        function test_retains_live_roles_for_incomplete_theme() {
+            Prefs.tokens = { glass: { accent: "#345678" } }
+            Prefs.visualTheme = "glass"
+            Prefs.incomplete = ["glass"]
+            compare(card.applied.name, Style.appliedTheme)
+            compare(card.tokens, Style.theme)
+            Prefs.incomplete = []
+            compare(card.applied.name, "glass")
+            verify(card.accentLight)
+        }
+
         function line(name) {
             return findChild(card, name)
         }

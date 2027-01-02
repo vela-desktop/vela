@@ -19,6 +19,24 @@ from vela_bench.model import fingerprint
 
 
 class IdleTests(unittest.TestCase):
+    def test_live_power_change_stops_the_window_and_preserves_the_reading(self):
+        from test_platform_workloads import sample
+
+        conditions = work.energy.SampledConditions({"brightness": {"backend": "ddcutil-vcp10"},
+                                                    "power_sources": {"AC": "0"}})
+        readings = [dict(private=False, end_monotonic_ns=i*1_000_000_000,
+                         power_supply={"devices": {"AC": {"type": "Mains", "online": i}}}) for i in range(2)]
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with (patch.object(work, 'time') as clock, patch.object(work, 'stop_instrument') as stop,
+              patch.object(work.resources, 'snapshot', side_effect=[sample(), sample(2_000_000_000)]),
+              patch.object(work.energy, 'sample', side_effect=readings)):
+            clock.monotonic_ns.return_value = 1_000_000_000
+            with self.assertRaisesRegex(BenchError, 'Power source changed'):
+                work.resource_condition(None, {'uid': 1001}, directory, 'vela', None, 'idle', lambda: None, None,
+                                        conditions=conditions)
+        stop.assert_called_once()
+        self.assertEqual(read_json(directory/'vela-resources-idle.json')['energy_samples'], readings)
+
     def idle(self, cost=0, delay=1):
         from test_platform_workloads import sample
 
@@ -262,7 +280,7 @@ class ResourceArchives(unittest.TestCase):
                 block.update(workload=spec['version'], measurement_spec=spec)
 
     def test_complete_prior_methods_reopen_with_their_own_specifications(self):
-        for platform in (work.SPEC_V7, work.SPEC_V8, work.SPEC_V9):
+        for platform in (work.SPEC_V7, work.SPEC_V8, work.SPEC_V9, work.SPEC_V10):
             with self.subTest(version=platform['version']):
                 plan, _ = fixture(phases=['motion', 'scaling', 'overhead'])
                 schedule = plan['execution']
@@ -289,11 +307,11 @@ class ResourceArchives(unittest.TestCase):
         with self.assertRaisesRegex(BenchError, 'matrix'):
             suite.verify_schedule(plan)
 
-    def test_p5_reopens_v9_but_rejects_rehashed_mixed_v9_v10_platform_blocks(self):
+    def test_p5_reopens_v9_but_rejects_rehashed_mixed_v9_v11_platform_blocks(self):
         plan, _ = fixture(phases=['motion', 'scaling', 'overhead'])
         schedule = plan['execution']
         self.assertEqual({b['workload'] for b in plan['blocks'] if b['track'] == 'platform'},
-                         {'p4-pattern-resources-v10'})
+                         {'p4-pattern-resources-v11'})
         for blocks in (schedule['blocks'], plan['blocks']):
             for block in blocks:
                 if block['track'] == 'platform':
@@ -313,7 +331,7 @@ class ResourceArchives(unittest.TestCase):
         rows = lab.schedule(**selection)
         plan = dict(kind=lab.KIND, selection=selection, blocks=rows, physical_acceptance=False,
                     limitations=lab.LIMITS, activity_method=activity.METHOD)
-        for spec in (work.SPEC_V7, work.SPEC_V8, work.SPEC_V9):
+        for spec in (work.SPEC_V7, work.SPEC_V8, work.SPEC_V9, work.SPEC_V10):
             self.historical(rows, spec)
             atomic_json(directory / 'plan.json', dict(plan, fingerprint=fingerprint(plan)))
             self.assertEqual(lab.read_plan(directory, historical=True)['blocks'], rows)

@@ -38,25 +38,41 @@ def _read(path, field, *, numeric=False):
 
 
 def _device(group, path):
-    def number(field):
-        return _read(path, field, numeric=True)
     if group == "powercap":
+        def number(field):
+            return _read(path, field, numeric=True)
         return {"name": _read(path, "name"), "enabled": number("enabled"),
                 "max_energy_range_uj": number("max_energy_range_uj"),
                 "max_power_range_uw": number("max_power_range_uw"), "energy_uj": number("energy_uj")}
+
+    # Keep readable evidence of drift even if a different field fails.
+    # The error disqualifies this sample from whole-system energy estimates.
+    source = {}
+
+    def read(field, *, numeric=False):
+        try:
+            return _read(path, field, numeric=numeric)
+        except PermissionError:
+            source["error"] = "permission denied"
+        except (OSError, ValueError):
+            source["error"] = "unreadable counter or state"
+        return None
+
     if group == "backlight":
-        actual = number("actual_brightness")
-        return {"source": "actual_brightness" if actual is not None else "brightness",
-                "value": actual if actual is not None else number("brightness"), "maximum": number("max_brightness")}
-    source = {"type": _read(path, "type"), "scope": _read(path, "scope")}
+        actual = read("actual_brightness", numeric=True)
+        source.update(source="actual_brightness" if actual is not None else "brightness",
+                      value=actual if actual is not None else read("brightness", numeric=True),
+                      maximum=read("max_brightness", numeric=True))
+        return source
+    source.update(type=read("type"), scope=read("scope"))
     if source["scope"] == "Device":
         return source
     if source["type"] == "Battery":
-        energy = number("energy_now")
-        source.update(status=_read(path, "status"), present=number("present"), capacity=number("capacity"),
-                      energy_now_uwh=energy, power_now_uw=number("power_now") if energy is None else None)
+        energy = read("energy_now", numeric=True)
+        source.update(status=read("status"), present=read("present", numeric=True), capacity=read("capacity", numeric=True),
+                      energy_now_uwh=energy, power_now_uw=read("power_now", numeric=True) if energy is None else None)
     else:
-        source["online"] = number("online")
+        source["online"] = read("online", numeric=True)
     return source
 
 
@@ -211,7 +227,7 @@ def _system(samples, times):
     if len(sources) != 1:
         return _unsupported("power source changed")
     if (not lights[0] or any(row != lights[0] for row in lights)
-            or any(light.get("source") not in ("actual_brightness", "brightness")
+            or any("error" in light or light.get("source") not in ("actual_brightness", "brightness")
                    or not _counter(light.get("maximum"), 1) or not _counter(light.get("value"))
                    or light["value"] > light["maximum"] for light in lights[0].values())):
         return _unsupported("backlight missing or unstable")
@@ -238,6 +254,87 @@ def _system(samples, times):
     return {"status": "valid", "source": source, "scope": "whole-system-discharging-battery", "method": method,
             "capacity_percent": [capacity[0], capacity[-1]], "backlights": lights[0],
             "energy_j": joules, "mean_power_w": joules * 1_000_000_000 / duration}
+
+
+def _external_sources(devices, known=()):
+    # Keep presence separate from a missing online reading. A completely
+    # unreadable entry can retain a known identity but cannot prove a new one.
+    result = {}
+    for key, device in devices.items():
+        if device.get("scope") == "Device" or device.get("type") == "Battery":
+            continue
+        online = device.get("online")
+        if device.get("type") or _counter(online) or key in known:
+            result[key] = str(online) if _counter(online) else None
+    return result
+
+
+def power_sources(sysfs=Path("/sys"), *, known=()):
+    devices = _inventory(sysfs, "power_supply").get("devices", {})
+    return _external_sources(devices, known)
+
+
+def merge_power_readings(known, audit):
+    """Keep the first observed state even when every greeter snapshot had a gap."""
+    readings = {name: value for name, value in audit.get("observed_power_sources", {}).items()
+                if value is not None}
+    if any(known.get(name, value) != value for name, value in readings.items()):
+        raise BenchError("Power source changed between accepted blocks")
+    known.update(readings)
+
+
+def accepted_power_readings(blocks):
+    known = {}
+    for block in blocks:
+        if block["status"] == "complete":
+            merge_power_readings(known, block["audit"])
+    return known
+
+
+class SampledConditions:
+    """Track physical changes across all windows, even without usable joule readings."""
+
+    def __init__(self, snapshot):
+        # The saved level belongs to the greeter. Measurements require the
+        # maximum of the same panel, checked against the applied level if known.
+        self.panel = snapshot["brightness"]
+        self.sources = dict(snapshot["power_sources"])
+        self.discharging = {}
+
+    def check_sources(self, observed, *, during="the block"):
+        """Learn the first available state without rewriting the greeter snapshot."""
+        if not isinstance(observed, dict) or self.sources.keys() != observed.keys():
+            raise BenchError(f"Power source changed during {during}")
+        for key, value in observed.items():
+            if value is None:
+                continue
+            if not isinstance(value, str) or not value.isdecimal() or self.sources[key] not in (None, value):
+                raise BenchError(f"Power source changed during {during}")
+            self.sources[key] = value
+
+    def check(self, sample_row):
+        if sample_row["private"]:
+            raise BenchError("Physical resource window contains private energy samples")
+        devices = sample_row["power_supply"].get("devices")
+        if devices is not None:
+            self.check_sources(_external_sources(devices, self.sources), during="resource sampling")
+        for key, device in (devices or {}).items():
+            if device.get("scope") == "Device":
+                continue
+            if device.get("type") == "Battery":
+                status = device.get("status")
+                # Drivers may omit scope. A change still invalidates the
+                # comparison, but _system requires explicit attribution for joules.
+                if status in ("Discharging", "Charging", "Full", "Not charging"):
+                    value = status == "Discharging"
+                    if self.discharging.setdefault(key, value) != value:
+                        raise BenchError("Battery changed discharge state during resource sampling")
+        if self.panel["backend"] != "sysfs-backlight":
+            return
+        light = sample_row["backlight"].get("devices", {}).get(self.panel["device"], {})
+        for key in ("maximum", "value"):
+            if _counter(light.get(key)) and light[key] != self.panel["maximum"]:
+                raise BenchError("Panel brightness changed during resource sampling")
 
 
 def metrics(samples, rows):

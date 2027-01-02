@@ -9,10 +9,8 @@ import Vela.Controls
 // the next space follows. Esc or a click elsewhere closes. Spaces are in
 // twelfths of the output's usable area (the window covers exactly that: the
 // taskbar stays out).
-Window {
+FullPanel {
     id: root
-    visible: false
-    color: "transparent"
 
     property var zones: [] // the spaces to fill, in order
     property int current: 0 // the one whose windows are being chosen
@@ -52,10 +50,6 @@ Window {
                 return
             }
             const screen = Qt.application.screens.find(s => s.name === state.output)
-            if (screen && screen !== root.screen) {
-                root.visible = false
-                Shell.placeOnScreen(root, screen.name)
-            }
             photos.close()
             root.zones = zones
             root.origin = state.window
@@ -63,8 +57,9 @@ Window {
             root.candidates = state.candidates.map(id => ({
                 id: id, title: Capture.title(id)
             }))
+            root.showOn(screen)
+            if (!root.visible) return
             photos.start(state.candidates)
-            root.visible = true
             content.opacity = 0
             appear.restart()
             content.forceActiveFocus()
@@ -91,6 +86,7 @@ Window {
 
     function close() {
         visible = false
+        appear.stop()
         zones = []
         candidates = []
         origin = ""
@@ -113,8 +109,8 @@ Window {
             Math.round(height * z[3] / 12) - Math.round(height * z[1] / 12))
     }
     function updateBlur() {
-        if (visible) {
-            Effects.setBlur(root, zones.slice(current).map(z => {
+        if (visible && host) {
+            Effects.setBlur(host, zones.slice(current).map(z => {
                 const r = zoneRect(z)
                 return Qt.rect(r.x + 4, r.y + 4, r.width - 8, r.height - 8)
             }))
@@ -122,7 +118,7 @@ Window {
     }
     onWidthChanged: updateBlur()
     onHeightChanged: updateBlur()
-    onActiveChanged: if (!active && visible && !Menus.isOpen) close()
+    onDismiss: hidden => { if (hidden || !Menus.isOpen) close() }
 
     NumberAnimation { id: appear; target: content; property: "opacity"; to: 1; duration: Theme.normal }
 
@@ -151,8 +147,8 @@ Window {
                 width: area.width - 8
                 height: area.height - 8
                 radius: Theme.radiusOverlay
-                color: Theme.light ? (active ? Qt.rgba(0.94, 0.94, 0.96, 0.78) : Qt.rgba(0.94, 0.94, 0.96, 0.5))
-                    : (active ? Qt.rgba(0.12, 0.12, 0.14, 0.72) : Qt.rgba(0.12, 0.12, 0.14, 0.45))
+                color: Theme.panel(root.host, Theme.light ? (active ? Qt.rgba(0.94, 0.94, 0.96, 0.78) : Qt.rgba(0.94, 0.94, 0.96, 0.5))
+                    : (active ? Qt.rgba(0.12, 0.12, 0.14, 0.72) : Qt.rgba(0.12, 0.12, 0.14, 0.45)))
                 border.width: 1
                 border.color: Theme.stroke
 
