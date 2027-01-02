@@ -274,14 +274,14 @@ void Network::startScan()
             QStringLiteral("device"), QStringLiteral("wifi"), QStringLiteral("list"), QStringLiteral("--rescan"),
             QStringLiteral("yes") },
         30000, [this, revision](vela::ProcessResult result) {
-            if (std::exchange(m_scanPending, false)) {
-                // The radio may have been re-enabled while the previous scan was running.
-                startScan();
-                return;
-            }
             if (result.ok && revision == m_revision && validTerse(result.output, 4)) {
                 ++m_scanRevision;
                 publishWifi(readWifi(result.output));
+            }
+            if (std::exchange(m_scanPending, false)) {
+                // Keep the latest result visible while retrying after a radio change.
+                startScan();
+                return;
             }
             m_scanning = false;
             emit scanningChanged();

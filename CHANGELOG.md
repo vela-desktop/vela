@@ -12,8 +12,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 - Task View and Alt+Tab do less work when many windows are open. Moving
   several desktop icons keeps their offsets from the start of the drag.
-- Quick Settings keeps newer Wi-Fi scan results when an older request
-  finishes late. You can retry sharing after KDE Connect fails to start.
+- Quick Settings keeps the latest Wi-Fi results visible when an older
+  request finishes late or a second scan fails. You can retry sharing
+  after KDE Connect fails to start.
 - Desktop benchmarks now stop and recover more reliably after interruptions.
   Reports show how many frames reached the display and distinguish idle
   power from the total energy spent during a sample. Slow screen capture

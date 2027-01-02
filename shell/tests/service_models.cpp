@@ -461,6 +461,50 @@ private slots:
         QCOMPARE(m_model->wifiNetworks().constFirst().toMap().value("ssid").toString(), QString("New"));
     }
 
+    void successfulScanSurvivesFailedRetry()
+    {
+        makeModel();
+        QSignalSpy scanning(m_model.get(), &Network::scanningChanged);
+        QSignalSpy wifi(m_model.get(), &Network::wifiNetworksChanged);
+        response("scan", ":Fresh:90:WPA2\n");
+        response("known", "Fresh:802-11-wireless\n");
+        option("scan", "gate", "release-first");
+        option("wifi", "gate", "release-cache");
+        m_model->scan();
+        QTRY_COMPARE(count("scan"), 1);
+        QTRY_COMPARE(count("wifi"), 1);
+
+        m_model->scan();
+        response("scan", ":Rejected:40:--\n");
+        option("scan", "gate", "release-retry");
+        option("scan", "code", 3);
+        option("wifi", "code", 3);
+        saveFile(m_dir->filePath("release-first"), {});
+        QTRY_COMPARE(count("scan"), 2);
+        QVERIFY(m_model->scanning());
+        QCOMPARE(scanning.count(), 1);
+        QCOMPARE(m_model->wifiNetworks().size(), 1);
+        QCOMPARE(m_model->wifiNetworks().constFirst().toMap().value("ssid").toString(), QString("Fresh"));
+
+        // The older cache can supply saved profiles while the retry is busy.
+        saveFile(m_dir->filePath("release-cache"), {});
+        QTRY_COMPARE(wifi.count(), 2);
+        const auto first = m_model->wifiNetworks();
+        QCOMPARE(first.size(), 1);
+        QCOMPARE(first.constFirst().toMap().value("ssid").toString(), QString("Fresh"));
+        QVERIFY(first.constFirst().toMap().value("known").toBool());
+
+        saveFile(m_dir->filePath("release-retry"), {});
+        QTRY_VERIFY(!m_model->scanning());
+        QTRY_COMPARE(count("wifi"), 2);
+        QTRY_COMPARE(count("known"), 2);
+        QTRY_VERIFY(clientsStopped());
+        QCOMPARE(scanning.count(), 2);
+        QCOMPARE(wifi.count(), 2);
+        QCOMPARE(count("scan"), 2);
+        QCOMPARE(m_model->wifiNetworks(), first);
+    }
+
     void recipientDiscoveryRecovers_data()
     {
         QTest::addColumn<QString>("failure");
